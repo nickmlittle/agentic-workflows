@@ -39,6 +39,10 @@ SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 clock = time.time
 
 
+class NoAgent(AeError):
+    """No agent of that name was opened here."""
+
+
 @dataclass
 class Agent:
     name: str  # as its worktree: the project, a dash, and the task
@@ -233,7 +237,13 @@ def _note(agent: Agent, thread: str, question: str, began: int) -> None:
 
 def send(name: str, text: str) -> Sent:
     """Type a message into an agent's terminal, or hold it until that's safe."""
-    agent = refresh(find(name))
+    try:
+        agent = refresh(find(name))
+    except NoAgent as error:
+        raise NoAgent(
+            f"{error} ae can only message agents it opened.",
+            "Put it on your ticket instead, with `ae ticket comment`.",
+        ) from None
     if not text.strip():
         raise AeError("There's nothing in the message.")
     if len(text) > LONGEST:
@@ -375,7 +385,7 @@ def everyone() -> list[Agent]:
 def get(name: str) -> Agent:
     agent = _load(name)
     if agent is None:
-        raise AeError(f"There's no agent called {name}.", "See who there is with `ae list`.")
+        raise NoAgent(f"There's no agent called {name}.", "See who there is with `ae list`.")
     return agent
 
 

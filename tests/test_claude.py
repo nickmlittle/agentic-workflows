@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 from contracts import ToolContract
@@ -74,6 +75,25 @@ def running(module, standin_terminal, tmp_path):
         return agents.get("shop-login").doing
 
     return run
+
+
+def test_an_agent_may_read_its_instructions_and_the_notes_without_asking(module, tmp_path):
+    allowed = settings_passed(module.start(Start("shop-login", tmp_path)))["permissions"]
+
+    assert allowed == {
+        "allow": ["Read(~/.claude/skills/ae-lead/**)", "Read(~/.config/ae/projects/**)"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("folder", "rule"),
+    [
+        (PurePosixPath("/opt/my tools/skills"), "Read(//opt/my tools/skills/**)"),
+        (PureWindowsPath(r"D:\Allowed\skills"), "Read(//d/Allowed/skills/**)"),
+    ],
+)
+def test_a_folder_outside_the_home_folder_is_named_in_full(folder, rule):
+    assert claude._may_read(folder) == rule
 
 
 def settings_passed(launch):

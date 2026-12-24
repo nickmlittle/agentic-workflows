@@ -1,14 +1,14 @@
 """`ae open`, `ae focus`, `ae close`, and `ae finish` closing the agent, with stand-ins."""
 
 import json
-import os
+import shutil
 
 import pytest
 
-from ae import agents, tools
+from ae import agents, briefing, tools
 from ae.errors import AeError
 from ae.settings import Choice, Settings, ToolSettings, save_settings
-from ae.status import STOPPED, WORKING
+from ae.status import STOPPED
 
 
 @pytest.fixture
@@ -66,8 +66,8 @@ def test_role_and_level_pick_the_model_effort_and_permissions(ae, shop, terminal
 
     name, *chosen, message = _opened(terminal).launch.command[2:]
     assert chosen == expected
-    assert (asked[1] if "--role" in asked else "developer") in message
-    assert "ae ticket show 12" in message
+    role = asked[1] if "--role" in asked else "developer"
+    assert message == briefing.first_message(tools.get("standin"), "shop", role, "12")
 
 
 def test_open_answers_in_json(ae, shop, terminal, home):
@@ -100,6 +100,29 @@ def test_open_before_setup_says_so(ae, shop):
 
     assert result.exit_code == 1
     assert "ae setup" in result.stderr
+
+
+def test_open_without_the_skill_leaves_nothing_behind(ae, shop, terminal, home, standin_tool):
+    shutil.rmtree(standin_tool.skill_folder)
+
+    result = ae("open", "fix-login")
+
+    assert result.exit_code == 1
+    assert "ae setup" in result.stderr
+    assert not (home / "Projects" / "shop-fix-login").exists()
+    assert terminal.opened == {}
+
+
+def test_a_message_to_a_lead_ae_did_not_open_says_where_to_put_it(ae, shop, terminal, monkeypatch):
+    ae("open", "fix-login", "--ticket", "12")
+    monkeypatch.setenv("AE_AGENT", "shop-fix-login")
+
+    result = ae("send", "lead", "12 is ready", "--json")
+
+    assert result.exit_code == 1
+    refusal = json.loads(result.stdout)
+    assert "no agent called lead" in refusal["error"]
+    assert "ae ticket comment" in refusal["next_step"]
 
 
 def test_a_failed_open_keeps_the_worktree_and_can_be_run_again(

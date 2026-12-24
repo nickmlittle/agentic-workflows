@@ -109,8 +109,10 @@ def _use(monkeypatch, kind, module):
 
 @pytest.fixture
 def standin_tool(monkeypatch):
-    """An AI tool called "standin" that `ae.tools.get` finds."""
-    return _use(monkeypatch, tools, StandInTool())
+    """An AI tool called "standin" that `ae.tools.get` finds, with the ae-lead skill."""
+    tool = _use(monkeypatch, tools, StandInTool())
+    tool.set_up()
+    return tool
 
 
 @pytest.fixture
