@@ -31,9 +31,15 @@ def question(tool: Tool) -> str:
     folder = tool.skill_folder / NAME
     if _is_ours(folder):
         return ""
-    if _digests(folder):
+    if replaces(tool):
         return f"Replace {folder}, which ae didn't make? It's kept in {_place_to_keep_it()}."
     return f"Add ae's instructions for agents to {folder}? They're used only when ae opens an agent."
+
+
+def replaces(tool: Tool) -> bool:
+    """Whether a skill that ae didn't make is in its place."""
+    folder = tool.skill_folder / NAME
+    return not _is_ours(folder) and bool(_digests(folder))
 
 
 def install(tool: Tool) -> None:

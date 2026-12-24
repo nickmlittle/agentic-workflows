@@ -47,13 +47,89 @@ class Repo:
     shared: bool  # it has an `origin`
     on_github: bool
     empty: bool  # it needs a first commit
+    branches: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Answers:
+    """The owner's answers about a project while they choose.
+
+    Settings say that work may be pushed by naming no main branch. So whether it stays is
+    kept apart from the branch here: not knowing the branch must never read as "may be pushed".
+    """
+
+    stays: bool
+    main: str
+    others: ProjectSettings = ProjectSettings()  # but for its `local_main`
+    agreed: str = ""  # what the owner said yes to about where its tickets live
+
+    def as_settings(self, project: str) -> ProjectSettings:
+        if self.stays and not self.main:
+            raise AeError(
+                f"ae can't tell which is the main branch of {project}, so nothing was saved.",
+                "Choose it first.",
+            )
+        return replace(
+            self.others,
+            tickets_repo=self._tickets_repo,
+            local_main=self.main if self.stays else "",
+            # On the laptop the owner approves every merge.
+            lead_may_merge_small_fixes=self.others.lead_may_merge_small_fixes and not self.stays,
+        )
+
+    def store(self, project: str) -> tickets.Store:
+        return tickets.open_store(project, replace(self.others, tickets_repo=self._tickets_repo))
+
+    @property
+    def _tickets_repo(self) -> str:
+        return self.others.tickets_repo if self.others.tickets == "github" else ""
+
+
+def answers_for(repo: Repo, before: ProjectSettings | None, has_gh: bool = True) -> Answers:
+    """What's answered now, or for a new project what to suggest."""
+    now = before or ProjectSettings()
+    if not has_gh:
+        now = replace(now, lead_may_merge_small_fixes=False)
+    there = now.local_main in repo.branches or not repo.branches
+    main = now.local_main if there and now.local_main else _likely_main(repo.folder)
+    return Answers(bool(now.local_main) if before else True, main, now)
+
+
+def question_about_tickets(project: str, answers: Answers) -> str:
+    """What the owner must agree to first. Empty for nothing. Refuses if they can't be read."""
+    store = answers.store(project)
+    store.check()
+    return store.setup_question()
+
+
+def change(project: str, before: ProjectSettings | None, answers: Answers) -> None:
+    """Save the answers, unless they're no longer the ones the owner was shown."""
+    settings = answers.as_settings(project)
+    if load_project(project) != before:
+        raise AeError(
+            f"The answers about {project} were changed elsewhere meanwhile, so nothing was saved.",
+            "Leave this page and open it again to see them.",
+        )
+    _save(project, settings, answers)
+
+
+def _save(project: str, settings: ProjectSettings, answers: Answers) -> None:
+    if not tickets.choose(project, settings, lambda question: question == answers.agreed):
+        raise AeError(
+            f"What there is to agree to about {settings.tickets_repo} has changed.",
+            "Nothing was saved. Save the answers again to see it.",
+        )
 
 
 def look_at(project: str) -> Repo:
     folder = worktrees.main_checkout(project)
     origin = _git(folder, "remote", "get-url", "origin")
     return Repo(
-        folder, bool(origin), bool(ON_GITHUB.search(origin)), worktrees.needs_first_commit(folder)
+        folder,
+        bool(origin),
+        bool(ON_GITHUB.search(origin)),
+        worktrees.needs_first_commit(folder),
+        tuple(_branches(folder)),
     )
 
 
@@ -64,12 +140,19 @@ def suggest(repo: Repo, stays: bool) -> ProjectSettings:
     return ProjectSettings()
 
 
-def take_on(project: str, stays: bool) -> ProjectSettings:
+def take_on(project: str, stays: bool, answers: Answers | None = None) -> ProjectSettings:
     """Save the owner's one answer about a new project, and what goes with it.
 
     If it was answered before, such as when its lead couldn't be opened then, this one counts.
+    `answers` are the others, if the owner changed any.
     """
     repo = look_at(project)
+    if answers:
+        settings = replace(answers, stays=stays or not repo.shared).as_settings(project)
+        if repo.empty:
+            worktrees.add_first_commit(repo.folder)
+        _save(project, settings, answers)
+        return settings
     settings = suggest(repo, stays)
     if not settings.local_main and (stays or not repo.shared):
         # Saved like this, it would say that the work may be pushed.
@@ -174,7 +257,7 @@ def _choose_tickets(
     project: str, folder: Path, answers: ProjectSettings, has_gh: bool
 ) -> ProjectSettings:
     while has_gh and _wants_github(answers.tickets == "github"):
-        repo = text("Which repo, as owner/name?", default=answers.tickets_repo or _origin(folder))
+        repo = text("Which repo, as owner/name?", default=answers.tickets_repo or origin(folder))
         settings = replace(answers, tickets="github", tickets_repo=repo.unsafe_ask().strip())
         try:
             if tickets.choose(project, settings, owner.agree):
@@ -197,7 +280,7 @@ def _wants_github(now: bool) -> bool:
     return select("Where should its tickets live?", choices, default=now).unsafe_ask()
 
 
-def _origin(folder: Path) -> str:
+def origin(folder: Path) -> str:
     found = ON_GITHUB.search(_git(folder, "remote", "get-url", "origin"))
     return found[1] if found else ""
 

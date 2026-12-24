@@ -44,14 +44,14 @@ class Window:
         panel.post = self._post
         panel.leave = self._leave
 
-    def show(self) -> Callable[[], None] | None:
-        """Until it's closed, or something else needs the terminal: then that's what it gives."""
+    def show(self) -> None:
+        """Until it's closed."""
         self._refresh()
-        return self.app.run()
+        self.app.run()
 
     def look_again(self) -> None:
         """Draw it if anything on it has changed. For another thread."""
-        if self.app.loop:  # or it has stepped aside
+        if self.app.loop:  # or it isn't open yet, or any more
             self._post(lambda: None)
 
     def _post(self, change: Callable[[], None]) -> None:
@@ -61,14 +61,14 @@ class Window:
 
         loop = self.app.loop
         if loop is not None:
-            with suppress(RuntimeError):  # it stepped aside just now
+            with suppress(RuntimeError):  # it closed just now
                 loop.call_soon_threadsafe(run)
                 return
         change()  # nobody is at the panel, so it's safe from here
 
-    def _leave(self, outside: Callable[[], None] | None) -> None:
+    def _leave(self) -> None:
         if self.app.is_running and not self.app.is_done:
-            self.app.exit(result=outside)
+            self.app.exit()
 
     def _draw_if_changed(self) -> None:
         before = self._drawn
@@ -145,6 +145,6 @@ class Window:
         # A new line in it must not count as enter, nor break the line it's typed on.
         @keys.add(Keys.BracketedPaste, filter=asks, eager=True)
         def paste(event) -> None:
-            event.current_buffer.insert_text(" ".join(event.data.split()))
+            event.current_buffer.insert_text(" ".join(filter(None, map(str.strip, event.data.splitlines()))))
 
         return keys

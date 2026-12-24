@@ -10,7 +10,6 @@ from pathlib import Path
 import typer
 
 from ae import files, owner, pages, panel, settings, terminals, tickets, tools
-from ae.commands import setup
 from ae.errors import AeError
 from ae.overview import look
 
@@ -21,14 +20,11 @@ def menu(ctx: typer.Context) -> None:
     if not owner.can_be_asked():
         typer.echo(ctx.get_help())
         return
-    if not settings.load_settings().is_set_up:
-        setup.setup(None, False)
-        if not settings.load_settings().is_set_up:
-            return
+    first_time = not settings.load_settings().is_set_up
     _load_everything()
     os.chdir(Path.home())  # or Windows couldn't remove the folder `ae` was started in
     with _known_to_be_open():
-        here = pages.new(look(ask_terminals=False))
+        here = pages.new(look(ask_terminals=False), first_time)
         panel.run(here)
     if here.message:
         typer.echo(here.message)

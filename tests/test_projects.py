@@ -129,17 +129,17 @@ def test_an_agent_is_not_asked(gh):
 def test_the_repo_suggested_is_where_the_code_is(repo, git, remote, suggested):
     git("remote", "set-url", "origin", remote, cwd=repo)
 
-    assert projects._origin(repo) == suggested
+    assert projects.origin(repo) == suggested
 
 
 def test_no_repo_is_suggested_without_a_remote(unshared, repo):
-    assert projects._origin(repo) == ""
+    assert projects.origin(repo) == ""
 
 
 # Keeping the work on this laptop
 
 
-def test_staying_on_the_laptop_is_suggested_without_an_origin(unshared, owner_types, capsys):
+def test_staying_on_the_laptop_is_suggested_without_anorigin(unshared, owner_types, capsys):
     owner_types(ENTER * 5, ENTER)  # yes, main, no check command, no .env, dependencies
 
     assert projects.settings_for("shop") == ProjectSettings(local_main="main")
@@ -147,13 +147,13 @@ def test_staying_on_the_laptop_is_suggested_without_an_origin(unshared, owner_ty
     assert "no remote called origin" in capsys.readouterr().out
 
 
-def test_it_can_be_chosen_with_an_origin(owner_types):
+def test_it_can_be_chosen_with_anorigin(owner_types):
     owner_types("y", ENTER * 4, ENTER)
 
     assert projects.settings_for("shop") == ProjectSettings(local_main="main")
 
 
-def test_the_owner_can_say_no_without_an_origin(unshared, owner_types):
+def test_the_owner_can_say_no_without_anorigin(unshared, owner_types):
     owner_types("n", ENTER * 4, ENTER)
 
     assert projects.settings_for("shop") == ProjectSettings()

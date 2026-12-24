@@ -6,42 +6,30 @@ panel that gives a function of a frame, its width and its height, as in `panel.F
 
 from __future__ import annotations
 
-from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from ae import agents, overview, projects, settings, tickets, tools, worktrees
+from ae import agents, checks, overview, projects, settings, setup_pages, tickets, tools
 from ae.agents import Agent
-from ae.commands import setup
 from ae.commands import terminals as opening
 from ae.commands import worktrees as tidying
 from ae.commands.worktrees import Finished
 from ae.errors import AeError
 from ae.overview import Overview, Project
-from ae.panel import Frame, Page, Panel, Row, Text, in_words
-from ae.plain import column, cut, plain, width, wrap
+from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
+from ae.plain import column, cut, plain, width
 from ae.status import NEEDS_YOU, UNKNOWN, WORKING
 
 LAST_ROWS = 4  # below the projects on the first page. Two are for what's still to be built.
 FIRST_WORDS = "Write a few words first, or press esc."
 
-Make = Callable[[Frame, int, int], Page]
 
-
-def new(seen: Overview = Overview()) -> Panel:
-    return Panel(home, small, seen)
+def new(seen: Overview = Overview(), first_time: bool = False) -> Panel:
+    return Panel(home, small, seen, setup_pages.first_run if first_time else None)
 
 
 # Lines
-
-
-def _say(text: str, wide: int, bold: bool = False) -> list[Text]:
-    return [Text(line, bold) for line in wrap(plain(text), wide - 2)]
-
-
-def _back(panel: Panel) -> Row:
-    return Row("back", "Back", panel.pop)
 
 
 def _mark(agent: Agent) -> str:
@@ -95,7 +83,7 @@ def small(panel: Panel) -> Make:
     def make(frame: Frame, wide: int, high: int) -> Page:
         waiting, (columns, lines) = panel.seen.needing, panel.size
         size = f"This window is {columns} by {lines}. Make it at least 80 by 20."
-        out = [*_say(size, wide, bold=True), Text()]
+        out = [*say(size, wide, bold=True), Text()]
         if not waiting:
             return Page("ae", [*out, Text("Nobody needs you.")])
         first = waiting[0]
@@ -114,7 +102,7 @@ def home(panel: Panel) -> Make:
         seen = panel.seen
         more = Row("more", "Something else", lambda: panel.push(something_else(panel)),
                    "Quick task, tidy up, setup, close ae")
-        problem = [*_say(seen.problem, wide)[:3], Text()] if seen.problem else []
+        problem = [*say(seen.problem, wide)[:3], Text()] if seen.problem else []
         if not seen.projects:
             repo = Row("repo", "A repo", lambda: panel.push(repos(panel)),
                        "Pick it, and talk to a lead about it")
@@ -170,7 +158,7 @@ def project_page(panel: Panel, folder: Path) -> Make:
     def make(frame: Frame, wide: int, high: int) -> Page:
         project = _find(panel, folder)
         if project is None:
-            return Page(folder.name, [Text("There's nothing open here any more."), Text(), _back(panel)])
+            return Page(folder.name, [Text("There's nothing open here any more."), Text(), back(panel)])
         out: list = []
         lead, names = project.lead, min(24, int(wide * 0.36))
         room = wide - names - 6
@@ -201,7 +189,7 @@ def project_page(panel: Panel, folder: Path) -> Make:
             out.append(Row("close", "Close one of its agents",
                            lambda: panel.push(close_one(panel, folder)),
                            "Its work stays, and it can be opened again"))
-        return Page(project.name, [*out, _back(panel)], overview.status(project))
+        return Page(project.name, [*out, back(panel)], overview.status(project))
 
     return make
 
@@ -211,12 +199,12 @@ def _where_it_was_left(panel: Panel, frame: Frame, project: Project, wide: int) 
     said = overview.quote(last.said, 3 * (wide - 16)) if last else ""
     if said:
         out += [Text(f"Where you left it, {overview.day(project.used)}", True)]
-        out += [*_say(f"The lead said: {said}", wide), Text()]
+        out += [*say(f"The lead said: {said}", wide), Text()]
     if project.taken_on:
         # Once for each time the page is opened, as tickets on GitHub take a while.
         counted = panel.find(f"tickets/{project.folder}", frame.number, lambda: _tickets(project.name))
         if counted:
-            out += [*_say(counted, wide), Text()]
+            out += [*say(counted, wide), Text()]
     return out
 
 
@@ -282,8 +270,8 @@ def close_one(panel: Panel, folder: Path) -> Make:
             hint = "It's in the middle of something" if agent.doing == WORKING else ""
             go = partial(_close, panel, agent)
             rows.append(Row(agent.name, f"{column(_short(agent), 26)}{words}", go, hint))
-        about = _say("Its work stays where it is, and it can be opened again.", wide)
-        return Page(f"Close which of {name}'s agents?", [*about, Text(), *rows, Text(), _back(panel)])
+        about = say("Its work stays where it is, and it can be opened again.", wide)
+        return Page(f"Close which of {name}'s agents?", [*about, Text(), *rows, Text(), back(panel)])
 
     return make
 
@@ -309,8 +297,8 @@ def open_again(panel: Panel, agent: Agent) -> Make:
                             "Its conversation goes on"))
         rows.append(Row("new", "Start a new conversation", partial(_open_again, panel, agent, True),
                         "Its work is still there"))
-        about = [*_say(f"It starts a new conversation: {goes_on}.", wide), Text()] if goes_on else []
-        return Page(title, [*about, *rows, _back(panel)])
+        about = [*say(f"It starts a new conversation: {goes_on}.", wide), Text()] if goes_on else []
+        return Page(title, [*about, *rows, back(panel)])
 
     return make
 
@@ -359,7 +347,7 @@ def open_lead(panel: Panel, project: Project, pick_up: bool) -> Make:
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         about = "Leave it empty, and it tells you where things stand."
-        lines = [Text("What should it start with?", True), *_say(about, wide), Text()]
+        lines = [Text("What should it start with?", True), *say(about, wide), Text()]
         return Page(f"Open {project.name}'s lead", lines, ask=begin, enter="open its window")
 
     return make
@@ -387,7 +375,7 @@ def repos(panel: Panel) -> Make:
 
         missing = Row("where", "It isn't in this list", elsewhere)
         lines = [Text("Which one?", True), Text(where), Text(), *(rows or [none]), Text(), missing]
-        return Page("Start on a repo I already have", [*lines, _back(panel)], narrows=True)
+        return Page("Start on a repo I already have", [*lines, back(panel)], narrows=True)
 
     return make
 
@@ -397,7 +385,7 @@ def _look_at_repo(panel: Panel, name: str) -> None:
 
     def work(tell) -> str:
         repo = projects.look_at(name)
-        found.extend([repo, projects.suggest(repo, stays=True)])
+        found.extend([repo, projects.answers_for(repo, None)])
         return ""
 
     panel.do(f"Looking at {plain(name)}.", work,
@@ -405,29 +393,39 @@ def _look_at_repo(panel: Panel, name: str) -> None:
 
 
 def first_time(
-    panel: Panel, name: str, repo: projects.Repo, suggested: settings.ProjectSettings
+    panel: Panel, name: str, repo: projects.Repo, suggested: projects.Answers
 ) -> Make:
     """The one question that can do harm if it's wrong."""
 
-    def begin(stays: bool) -> None:
-        def work(tell) -> str:
-            projects.take_on(name, stays)
-            return opening.open_lead(name, lambda line: None, pick_up=False)
-
-        panel.do(f"Opening {plain(name)}'s lead.", work)
-
-    def ask_everything() -> None:
-        def ask() -> None:
-            projects.ask(name)
-            if repo.empty:
-                worktrees.add_first_commit(repo.folder)
-
-        _step_aside(panel, ask, lambda: _after_asking(panel, name))
-
     def make(frame: Frame, wide: int, high: int) -> Page:
+        changed = frame.kept.get("changed")
+
+        def begin(stays: bool) -> None:
+            def work(tell) -> str:
+                projects.take_on(name, stays, changed)
+                return opening.open_lead(name, lambda line: None, pick_up=False)
+
+            panel.do(f"Opening {plain(name)}'s lead.", work)
+
+        def keep(answers: projects.Answers) -> None:
+            frame.kept["changed"] = answers
+            panel.pop()
+            panel.message = "Kept. They're saved once you say whether its work may leave."
+
+        def change() -> None:
+            has_gh: list = []
+
+            def look(tell) -> str:
+                has_gh.append(checks.has_gh())
+                return ""
+
+            now = changed or suggested
+            panel.do(f"Looking at {plain(name)}.", look, lambda _: panel.push(
+                setup_pages.answers(panel, name, repo, now, has_gh[0], keep, new=True)))
+
         out: list = []
         if repo.empty:
-            out += _say("It has no commits, and ae needs one to start from. It adds an empty one. "
+            out += say("It has no commits, and ae needs one to start from. It adds an empty one. "
                         "Your files aren't touched.", wide)
             out.append(Text())
         copy = "It has no copy anywhere else."
@@ -440,34 +438,14 @@ def first_time(
             how = "through pull requests on GitHub" if repo.on_github else "agents may push it"
             out.append(Row("push", f"Yes, {how}", lambda: begin(False),
                            "You still approve every merge. Its lead opens next"))
-        out.append(Row("change", "Change what's below first", ask_everything,
-                       "Asks each of these, then opens its lead"))
-        out += [_back(panel), Text()]
-        for what, answer in _suggested(suggested):
+        out.append(Row("change", "Change what's below first", change,
+                       "Then say whether its work may leave"))
+        out += [back(panel), Text()]
+        for what, answer in setup_pages.in_short(changed or suggested):
             out.append(Text(f"{column(what, 26)}{answer}"))
         return Page(f"{name}, for the first time", out)
 
     return make
-
-
-def _suggested(chosen: settings.ProjectSettings) -> list[tuple[str, str]]:
-    return [
-        ("Its main branch", chosen.local_main or "ae can't tell"),
-        ("Its tickets", "files on this laptop"),
-        ("Command that checks it", chosen.check_command or "none: agents look for the repo's own"),
-        ("New worktrees get", "dependencies" if chosen.install_dependencies else "nothing extra"),
-        ("Merging", "you approve every merge"),
-    ]
-
-
-def _after_asking(panel: Panel, name: str) -> None:
-    """Back from the questions, to open its lead if they were answered."""
-    project = next((one for one in panel.seen.projects if one.name == name and one.taken_on), None)
-    if project:
-        panel.home()
-        panel.push(open_lead(panel, project, pick_up=False))
-    else:
-        panel.message = "Nothing was saved."
 
 
 # Everything else
@@ -484,7 +462,7 @@ def pick(panel: Panel, title: str, then: Callable[[Project], None], every: bool 
                     partial(then, one)) for one in found]
         top = Text(f'With "{frame.typed}"' if frame.typed else "Type to narrow the list.")
         none = Text("None is called that." if frame.typed else "There are none yet.")
-        return Page(title, [top, Text(), *(rows or [none]), Text(), _back(panel)], narrows=True)
+        return Page(title, [top, Text(), *(rows or [none]), Text(), back(panel)], narrows=True)
 
     return make
 
@@ -501,10 +479,10 @@ def quick_task(panel: Panel, project: Project) -> Make:
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         about = "One agent does it in a worktree of its own. No ticket, no review."
-        lines = [Text("What should be done?", True), *_say(about, wide), Text()]
+        lines = [Text("What should be done?", True), *say(about, wide), Text()]
         if not project.taken_on:
-            lines = _say("First open its lead once, and say where its work may go.", wide)
-            return Page(f"Quick task in {project.name}", [*lines, Text(), _back(panel)])
+            lines = say("First open its lead once, and say where its work may go.", wide)
+            return Page(f"Quick task in {project.name}", [*lines, Text(), back(panel)])
         return Page(f"Quick task in {project.name}", lines, ask=begin, enter="open its window")
 
     return make
@@ -513,6 +491,8 @@ def quick_task(panel: Panel, project: Project) -> Make:
 def something_else(panel: Panel) -> Make:
     which = pick(panel, "Quick task: in which project?",
                  lambda one: panel.push(quick_task(panel, one)), every=False)
+    which_project = pick(panel, "Which project?",
+                         lambda one: setup_pages.open_answers(panel, one.name), every=False)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         return Page("Something else", [
@@ -520,48 +500,25 @@ def something_else(panel: Panel) -> Make:
                 "One agent, without a ticket or a review"),
             Row("tidy", "Tidy up", lambda: panel.push(tidy_up(panel)),
                 "Remove worktrees that are finished with"),
-            Row("setup", "Setup", lambda: _step_aside(panel, lambda: setup.setup(None, False)),
+            Row("setup", "Setup", lambda: setup_pages.open_setup(panel, which_project),
                 "AI tool, terminal, defaults"),
             Row("close", "Close ae, and leave everyone running", panel.close,
                 "Agents go on working"),
-            _back(panel),
+            back(panel),
         ])
 
     return make
 
 
 def goodbye(panel: Panel) -> str:
+    if setup_pages.is_first_run(panel):
+        return setup_pages.goodbye(panel)
     there = len(panel.seen.open)
     if not there:
         return "ae is closed. Nothing is running. Type ae to come back."
     running = _count(there, "agent is", "agents are")
     return (f"ae is closed. {running} still running, while the laptop is awake. "
             "Type ae to come back.")
-
-
-def _step_aside(
-    panel: Panel, outside: Callable[[], None], then: Callable[[], None] = lambda: None
-) -> None:
-    """Do something that uses the terminal itself, and come back."""
-
-    def do() -> None:
-        try:
-            outside()
-        except (KeyboardInterrupt, EOFError):
-            print("\nLeft without saving.")
-        except SystemExit:  # it has said why
-            pass
-        except Exception as error:  # the panel comes back all the same
-            print(in_words(error))
-        try:
-            input("\nPress enter to go back to ae. ")
-        except (KeyboardInterrupt, EOFError):
-            pass
-        with suppress(Exception):  # it'll be looked at again in a moment
-            panel.look()
-        then()
-
-    panel.leave(do)
 
 
 # Tidying up
@@ -608,10 +565,10 @@ def tidy_up(panel: Panel) -> Make:
             out += [Text(), Row("go", words, partial(_confirm, panel, chosen, chosen))]
         else:
             out += [Text("There's nothing to tidy up."), Text()]
-        out.append(_back(panel))
+        out.append(back(panel))
         if left:
             out += [Text(), Text("These stay", True)]
-            out += _say("To remove one anyway, run ae finish and its name in its project's folder. "
+            out += say("To remove one anyway, run ae finish and its name in its project's folder. "
                         "It refuses if git has something to lose.", wide)
             out += _that_fit(left, wide, high - len(out))
         return Page("Tidy up", out)
@@ -622,7 +579,7 @@ def tidy_up(panel: Panel) -> Make:
 def _that_fit(left: list[tuple[str, str]], wide: int, room: int) -> list[Text]:
     """Why each stays, as there's nothing to scroll with. Those at work last: that's no surprise."""
     left = sorted(left, key=lambda one: one[1].startswith("its agent"))
-    each = [_say(f"{name}: {why.splitlines()[0].rstrip(':')}", wide) for name, why in left]
+    each = [say(f"{name}: {why.splitlines()[0].rstrip(':')}", wide) for name, why in left]
     if sum(map(len, each)) <= room:
         return sum(each, [])
     out: list[Text] = []
@@ -652,7 +609,7 @@ def confirm_one(panel: Panel, one: Finished, then: Callable[[], None]) -> Make:
     def make(frame: Frame, wide: int, high: int) -> Page:
         out: list = []
         for line in one.question.splitlines():
-            out += _say(line, wide)
+            out += say(line, wide)
         out += [Text(), Text(f"Type {one.answer} to remove it.", True), Text()]
         return Page(f"Remove {one.name}?", out, ask=answer, enter="remove it")
 

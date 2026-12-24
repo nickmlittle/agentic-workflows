@@ -25,12 +25,13 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. `commands/menu.py` is what `ae` alone opens. |
 | `overview.py` | What the panel shows: who needs the owner and why, and how each project is doing. |
 | `panel.py`, `window.py`, `pages.py` | The control panel: its frame, the terminal it's in, and its pages. Each choice calls the function of a command, so both do the same. A page is made afresh each time it's drawn, so making one must be quick: use `find` or `do` for anything slow, and never print. |
+| `setup_pages.py` | The panel's pages for settings: the first run, Setup and one project's answers. |
 | `plain.py` | Text for a screen. Anything an agent wrote goes through it. |
 | `settings.py` | Settings and project settings. Reading never writes. |
 | `tools/`, `terminals/`, `tickets/` | The three kinds of module. Each package's `__init__.py` is its interface. |
 | `checks.py` | What's on the laptop, for setup and `ae doctor`. It says only what it tried. |
-| `setup.py`, `screen.py` | Suggesting and saving settings, and the setup screen. |
-| `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. |
+| `setup.py`, `screen.py` | Suggesting settings and what they need added, and the screen of `ae setup`, which the installers open. |
+| `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. The panel changes them as `Answers`, which keep whether work stays apart from the branch: settings without a `local_main` say it may be pushed. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. Ask `why_not_pick_up` before giving one its last conversation. |
 | `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
