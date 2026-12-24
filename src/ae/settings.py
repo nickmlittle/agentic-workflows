@@ -1,0 +1,240 @@
+"""Settings and project settings, kept on the laptop in the same place on every system.
+
+Reading never writes. An old version's file is read for its projects folder, and is
+backed up only when new settings are saved over it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from ae.errors import AeError
+
+VERSION = 1
+AUTO = "auto"  # leave the choice of model or effort to the AI tool
+
+ALLOWED = {
+    "permissions": ("ask", "auto"),
+    "tickets": ("files", "github"),
+}
+
+
+@dataclass(frozen=True)
+class Choice:
+    """Which model does a kind of work, and how hard it thinks."""
+
+    model: str = AUTO
+    effort: str = AUTO
+
+
+@dataclass(frozen=True)
+class ToolSettings:
+    everyday: Choice = Choice()
+    risky: Choice = Choice(effort="high")
+    reviews: Choice = Choice(effort="high")
+    permissions: str = "ask"
+
+
+@dataclass(frozen=True)
+class Settings:
+    tool: str = ""
+    terminal: str = ""
+    projects_folder: str = "~/Projects"
+    agents_at_once: int = 3
+    tools: dict[str, ToolSettings] = field(default_factory=dict)
+
+    @property
+    def is_set_up(self) -> bool:
+        return bool(self.tool and self.terminal)
+
+    @property
+    def projects_path(self) -> Path:
+        return Path(self.projects_folder).expanduser()
+
+    def for_tool(self, name: str) -> ToolSettings:
+        return self.tools.get(name, ToolSettings())
+
+
+@dataclass(frozen=True)
+class ProjectSettings:
+    tickets: str = "files"
+    tickets_repo: str = ""  # owner/name, when tickets are GitHub Issues
+    check_command: str = ""
+    copy_env_files: bool = False
+    install_dependencies: bool = True
+    lead_may_merge_small_fixes: bool = False
+
+
+def config_dir() -> Path:
+    return _folder("AE_CONFIG_DIR", "~/.config/ae")
+
+
+def data_dir() -> Path:
+    return _folder("AE_DATA_DIR", "~/.local/share/ae")
+
+
+def settings_path() -> Path:
+    return config_dir() / "config.json"
+
+
+def project_path(project: str) -> Path:
+    return config_dir() / "projects" / f"{_project_name(project)}.json"
+
+
+def project_notes_path(project: str) -> Path:
+    return project_path(project).with_name(f"{project}.md")
+
+
+def load_settings() -> Settings:
+    path = settings_path()
+    data = _read(path)
+    if data is None:
+        return Settings()
+    if _is_old(data):
+        folder = data.get("repos_root")
+        if isinstance(folder, str) and folder:
+            return Settings(projects_folder=folder)
+        return Settings()
+    if data["version"] != VERSION:
+        raise AeError(f"{path} was saved by a newer ae.", "Upgrade ae and try again.")
+    return _build(Settings, data, path)
+
+
+def save_settings(settings: Settings) -> None:
+    data = asdict(settings)
+    path = settings_path()
+    _build(Settings, data, path)
+    _back_up_old(path)
+    _write(path, {"version": VERSION, **data})
+
+
+def load_project(project: str) -> ProjectSettings | None:
+    """The project's settings, or None if its questions haven't been answered yet."""
+    path = project_path(project)
+    data = _read(path)
+    return None if data is None else _build(ProjectSettings, data, path)
+
+
+def save_project(project: str, settings: ProjectSettings) -> None:
+    path = project_path(project)
+    data = asdict(settings)
+    _build(ProjectSettings, data, path)
+    _write(path, data)
+
+
+def load_old_settings() -> dict[str, Any]:
+    """What the commands from before the design read. Goes when they do."""
+    path = settings_path()
+    data = _read(path)
+    if data is None or _is_old(data):
+        return data or {}
+    backups = sorted(
+        path.parent.glob("config.old*.json"), key=lambda file: file.stat().st_mtime
+    )
+    old = (_read(backups[-1]) if backups else None) or {}
+    return {**old, "repos_root": load_settings().projects_folder}
+
+
+def _folder(variable: str, default: str) -> Path:
+    return Path(os.environ.get(variable) or default).expanduser()
+
+
+def _project_name(name: str) -> str:
+    if name in ("", ".", "..") or any(character in name for character in "/\\:"):
+        raise AeError(f"{name!r} isn't a project name.", "Use the name of the repo's folder.")
+    return name
+
+
+def _is_old(data: dict[str, Any]) -> bool:
+    return "version" not in data
+
+
+def _read(path: Path) -> dict[str, Any] | None:
+    try:
+        # utf-8-sig, because some Windows editors start a file with a hidden mark.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise AeError(f"Can't read {path}: {error}", "Fix the file, or move it away.") from error
+    if not isinstance(data, dict):
+        raise AeError(f"{path} should hold settings in {{ }}.", "Fix the file, or move it away.")
+    return data
+
+
+def _write(path: Path, data: dict[str, Any]) -> None:
+    """Write beside the file, then swap it in, so a failure never leaves half a file."""
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+        os.replace(temporary, path)
+    except OSError as error:
+        if temporary:
+            Path(temporary).unlink()
+        raise AeError(f"Can't save {path}: {error}") from error
+
+
+def _back_up_old(path: Path) -> None:
+    try:
+        data = _read(path)
+        if data is None or not _is_old(data):
+            return
+        content = path.read_bytes()
+        count = 1
+        while True:
+            name = "config.old.json" if count == 1 else f"config.old.{count}.json"
+            try:
+                with (path.parent / name).open("xb") as backup:
+                    backup.write(content)
+                return
+            except FileExistsError:
+                count += 1
+    except OSError as error:
+        raise AeError(f"Can't back up {path}: {error}", "Nothing was changed.") from error
+
+
+def _build(kind: Any, data: Any, path: Path, prefix: str = "") -> Any:
+    """Make a settings object from a file's contents, naming anything that's wrong."""
+
+    def wrong(name: str, expected: str) -> AeError:
+        where = f"{prefix}{name}".rstrip(".")
+        return AeError(f"{where} should be {expected}.", f"Fix it in {path}.")
+
+    if not isinstance(data, dict):
+        raise wrong("", "settings in { }")
+    default = kind()
+    values = {}
+    for item in fields(kind):
+        name = item.name
+        if name not in data:
+            continue
+        value, usual = data[name], getattr(default, name)
+        if name == "tools":
+            if not isinstance(value, dict):
+                raise wrong(name, "settings in { }")
+            value = {
+                tool: _build(ToolSettings, chosen, path, f"tools.{tool}.")
+                for tool, chosen in value.items()
+            }
+        elif isinstance(usual, Choice):
+            value = _build(Choice, value, path, f"{prefix}{name}.")
+        elif type(value) is not type(usual):
+            expected = {str: "text", int: "a whole number", bool: "true or false"}
+            raise wrong(name, expected[type(usual)])
+        elif name in ALLOWED and value not in ALLOWED[name]:
+            raise wrong(name, " or ".join(ALLOWED[name]))
+        elif name == "agents_at_once" and value < 1:
+            raise wrong(name, "1 or more")
+        elif name == "projects_folder" and not value.strip():
+            raise wrong(name, "a folder")
+        values[name] = value
+    return kind(**values)
