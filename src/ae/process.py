@@ -1,0 +1,63 @@
+"""Running other programs, the same way on every system."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from typing import Sequence
+
+from ae.errors import AeError
+
+
+def run(
+    args: Sequence[str], cwd: Path | None = None, text: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a program to its end and give back its exit code and what it said.
+
+    It reads `text`, or nothing, and is cut off from the terminal, where git and ssh
+    would otherwise stop to ask for a password.
+    """
+    return _execute(list(args), cwd, text)
+
+
+def _execute(
+    args: list[str], cwd: Path | None, text: str | None
+) -> subprocess.CompletedProcess[str]:
+    # Windows finds `code.cmd` and the like only when given the whole path.
+    program = shutil.which(args[0])
+    if program is None:
+        raise AeError(f"{args[0]} isn't installed, or isn't on the PATH.")
+    if sys.platform == "win32":
+        cut_off = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    else:
+        cut_off = {"start_new_session": True}
+    with subprocess.Popen(
+        [program, *args[1:]],
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        **cut_off,
+    ) as program_run:
+        try:
+            output, errors = program_run.communicate((text or "").encode("utf-8"))
+        except KeyboardInterrupt:
+            # Cut off, it didn't get the Ctrl-C. Pass it on, and let it tidy up.
+            if sys.platform != "win32":
+                with contextlib.suppress(OSError):  # it may have just ended
+                    os.killpg(program_run.pid, signal.SIGINT)
+            program_run.communicate()
+            raise
+    return subprocess.CompletedProcess(
+        args, program_run.returncode, _decode(output), _decode(errors)
+    )
+
+
+def _decode(output: bytes) -> str:
+    return output.decode("utf-8", errors="replace").replace("\r\n", "\n")

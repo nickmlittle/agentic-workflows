@@ -1,0 +1,113 @@
+"""Every test gets its own home, settings and data folder, never the owner's."""
+
+import inspect
+import os
+import subprocess
+import sys
+import types
+
+import pytest
+
+# Before `ae` is imported: on GitHub, Typer would colour what the tests read.
+os.environ["TERM"] = "dumb"
+
+from standins import StandInGh, StandInTerminal, StandInTool
+from typer.testing import CliRunner
+
+from ae import process, terminals, tools
+from ae.cli import app
+
+pytest.register_assert_rewrite("contracts")
+
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@users.noreply.github.com",
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "AE_REPO"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in GIT_IDENTITY.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "gitconfig"))
+    return home
+
+
+@pytest.fixture
+def ae():
+    """Run `ae` as someone would, without a terminal attached."""
+
+    # The version that runs on Python 3.9 has to be told to keep errors separate.
+    asks = "mix_stderr" in inspect.signature(CliRunner).parameters
+    runner = CliRunner(mix_stderr=False) if asks else CliRunner()
+
+    def run(*args, **kwargs):
+        return runner.invoke(app, list(args), **kwargs)
+
+    return run
+
+
+@pytest.fixture
+def git():
+    def run(*args, cwd):
+        done = subprocess.run(
+            ["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8"
+        )
+        return done.stdout.strip()
+
+    return run
+
+
+@pytest.fixture
+def repo(home, git):
+    """A real repo called `shop` in the projects folder, with one commit."""
+    path = home / "Projects" / "shop"
+    path.mkdir(parents=True)
+    git("init", "-b", "main", cwd=path)
+    (path / "readme.txt").write_text("hello\n", encoding="utf-8")
+    git("add", ".", cwd=path)
+    git("commit", "-m", "First", cwd=path)
+    return path
+
+
+def _use(monkeypatch, kind, module):
+    built = types.ModuleType(f"{kind.__name__}.{module.name}")
+    built.MODULE = lambda: module
+    monkeypatch.setitem(sys.modules, built.__name__, built)
+    monkeypatch.setattr(kind, "NAMES", (*kind.NAMES, module.name))
+    return module
+
+
+@pytest.fixture
+def standin_tool(monkeypatch):
+    """An AI tool called "standin" that `ae.tools.get` finds."""
+    return _use(monkeypatch, tools, StandInTool())
+
+
+@pytest.fixture
+def standin_terminal(monkeypatch):
+    """A terminal called "standin" that `ae.terminals.get` finds."""
+    return _use(monkeypatch, terminals, StandInTerminal())
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """Answers every `gh` call made through `ae.process.run`; other programs are real."""
+    stand_in, really_run = StandInGh(), process._execute
+
+    def execute(args, cwd, text):
+        if args[0] == "gh":
+            return stand_in.run(args[1:], text)
+        return really_run(args, cwd, text)
+
+    monkeypatch.setattr(process, "_execute", execute)
+    return stand_in
