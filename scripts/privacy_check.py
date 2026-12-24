@@ -4,6 +4,7 @@
 
 Looks through every file git has, and the commits in the range if one is given, for
 email addresses other than no-reply ones and for paths inside someone's home folder.
+A commit counts even if a later one takes the text out again: it can still be read.
 It says where it found something but not what, because its log is public too.
 """
 
@@ -61,6 +62,9 @@ def main(commits):
         for commit in git("rev-list", commits).split():
             details = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit)
             found |= look(f"commit {commit[:10]}", details)
+            changes = git("show", "--format=", "--no-ext-diff", "--text", "-U0", commit)
+            added = [line[1:] for line in changes.splitlines() if line.startswith("+")]
+            found |= look(f"commit {commit[:10]}, added line", "\n".join(added))
     return 1 if found else 0
 
 

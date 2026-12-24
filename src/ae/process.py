@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -15,7 +17,8 @@ def run(
 ) -> subprocess.CompletedProcess[str]:
     """Run a program to its end and give back its exit code and what it said.
 
-    It reads `text`, or nothing: it can never stop to ask a question.
+    It reads `text`, or nothing, and is cut off from the terminal, where git and ssh
+    would otherwise stop to ask for a password.
     """
     return _execute(list(args), cwd, text)
 
@@ -27,8 +30,17 @@ def _execute(
     program = shutil.which(args[0])
     if program is None:
         raise AeError(f"{args[0]} isn't installed, or isn't on the PATH.")
+    if sys.platform == "win32":
+        cut_off = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    else:
+        cut_off = {"start_new_session": True}
     done = subprocess.run(
-        [program, *args[1:]], cwd=cwd, input=(text or "").encode("utf-8"), capture_output=True
+        [program, *args[1:]],
+        cwd=cwd,
+        input=(text or "").encode("utf-8"),
+        capture_output=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        **cut_off,
     )
     return subprocess.CompletedProcess(
         args, done.returncode, _decode(done.stdout), _decode(done.stderr)

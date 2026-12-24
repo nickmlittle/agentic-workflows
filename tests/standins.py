@@ -109,13 +109,15 @@ class LimitedTerminal(terminals.Terminal):
     }
 
     def __init__(self):
-        self._ids = count(1)
+        self.opened = {}
 
     def find(self):
         return Found(Path("limited"))
 
     def open(self, opening):
-        return str(next(self._ids))
+        window = str(len(self.opened) + 1)
+        self.opened[window] = opening
+        return window
 
 
 class MemoryStore(tickets.Store):

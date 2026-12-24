@@ -1,11 +1,16 @@
 """Every test gets its own home, settings and data folder, never the owner's."""
 
 import inspect
+import os
 import subprocess
 import sys
 import types
 
 import pytest
+
+# Before `ae` is imported: on GitHub, Typer would colour what the tests read.
+os.environ["TERM"] = "dumb"
+
 from standins import StandInGh, StandInTerminal, StandInTool
 from typer.testing import CliRunner
 

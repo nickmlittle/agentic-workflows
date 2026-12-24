@@ -37,6 +37,31 @@ def test_a_program_that_asks_a_question_never_reaches_the_owners_keyboard():
     assert "EOFError" in done.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/tty")
+def test_a_program_cannot_go_round_to_the_terminal_itself():
+    """git and ssh ask for passwords there, whatever they were given to read."""
+    asks = [sys.executable, "-c", "open('/dev/tty'); print('reached it')"]
+    inside = f"from ae import process; print(process.run({asks!r}))"
+    in_a_terminal = f"""
+import os, pty, sys
+child, screen = pty.fork()
+if not child:
+    os.execv(sys.executable, [sys.executable, "-c", {inside!r}])
+try:
+    while seen := os.read(screen, 1000):
+        os.write(1, seen)
+except OSError:
+    pass  # how Linux says the terminal has closed
+"""
+
+    done = subprocess.run(
+        [sys.executable, "-c", in_a_terminal], capture_output=True, text=True, timeout=20
+    )
+
+    assert "returncode=1" in done.stdout, done
+    assert "stdout=''" in done.stdout
+
+
 def test_windows_line_endings_are_made_plain():
     code = r"import sys; sys.stdout.buffer.write(b'one\r\ntwo\r\n')"
 

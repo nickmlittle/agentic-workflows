@@ -98,6 +98,33 @@ def test_looks_at_who_wrote_new_commits_and_what_they_said(repo, commit, git, mo
     assert check(repo, f"{after}..HEAD").returncode == 1
 
 
+def test_looks_at_what_was_added_and_taken_out_again(repo, commit, git):
+    start = git("rev-parse", "HEAD", cwd=repo)
+    commit(f"fine\n{PERSON}\n")
+    commit("fine\n")
+    assert check(repo).returncode == 0
+
+    result = check(repo, f"{start}..HEAD")
+
+    assert result.returncode == 1
+    assert PERSON not in result.stdout
+
+
+def test_added_code_is_not_mistaken_for_an_address(repo, commit, git):
+    start = git("rev-parse", "HEAD", cwd=repo)
+    commit("@pytest.fixture\ndef one(): ...\n")
+
+    assert check(repo, f"{start}..HEAD").returncode == 0
+
+
+def test_taking_something_personal_out_is_allowed(repo, commit, git):
+    commit(PERSON)
+    start = git("rev-parse", "HEAD", cwd=repo)
+    commit("fine")
+
+    assert check(repo, f"{start}..HEAD").returncode == 0
+
+
 def test_a_range_that_does_not_exist_is_a_failure(repo):
     assert check(repo, "nowhere..HEAD").returncode not in (0, 1)
 

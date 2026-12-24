@@ -28,6 +28,6 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 
 1. Add a file named as in the package's `NAMES`, such as `tools/claude.py`, with a class for the interface, and end it with `MODULE = YourClass`.
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
-3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it the fixture it asks for.
+3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also needs its own test that it does.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.

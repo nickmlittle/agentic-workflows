@@ -15,7 +15,7 @@ from ae.modules import Found
 from ae.settings import AUTO
 
 AWKWARD = "Fix \"it\", 'please' & don't\n  touch $HOME, 100% or `this` — ok?"
-SKIPS_ALL_CHECKS = ("dangerously", "yolo", "bypass", "skip-permissions", "allow-all")
+SKIPS_ALL_CHECKS = ("danger", "yolo", "bypass", "skip-permissions", "allow-all")
 
 
 class ModuleContract:
@@ -40,42 +40,49 @@ class ToolContract(ModuleContract):
         values = {"name": "shop-login", "folder": tmp_path, "message": AWKWARD, **changes}
         return tools.Start(**values)
 
-    def test_start_passes_the_message_whole_in_the_right_folder(self, module, tmp_path):
-        launch = module.start(self.start(tmp_path))
+    @pytest.fixture(params=["start", "resume"])
+    def begin(self, request, module):
+        """Both ways to begin, as both must respect the owner's choices."""
+        if request.param == "start":
+            return module.start
+        return lambda start: module.resume(start, "abc-123")
+
+    def test_the_message_is_passed_whole_in_the_right_folder(self, begin, tmp_path):
+        launch = begin(self.start(tmp_path))
 
         assert launch.folder == tmp_path
         assert any(AWKWARD in part for part in launch.command)
 
-    def test_auto_leaves_model_and_effort_to_the_tool(self, module, tmp_path):
+    def test_auto_leaves_model_and_effort_to_the_tool(self, module, begin, tmp_path):
         assert module.models[0] == AUTO and module.efforts[0] == AUTO
-        plain = module.start(self.start(tmp_path))
+        plain = begin(self.start(tmp_path))
 
         assert AUTO not in plain.command
 
-    def test_every_model_and_effort_offered_changes_the_command(self, module, tmp_path):
-        plain = module.start(self.start(tmp_path))
+    def test_every_model_and_effort_offered_changes_the_command(self, module, begin, tmp_path):
+        plain = begin(self.start(tmp_path))
         for model in module.models[1:]:
-            command = module.start(self.start(tmp_path, model=model)).command
+            command = begin(self.start(tmp_path, model=model)).command
             assert command != plain.command and any(model in part for part in command)
         for effort in module.efforts[1:]:
-            assert module.start(self.start(tmp_path, effort=effort)) != plain
+            assert begin(self.start(tmp_path, effort=effort)) != plain
 
-    def test_auto_permissions_work_or_are_refused(self, module, tmp_path):
+    def test_auto_permissions_work_or_are_refused(self, module, begin, tmp_path):
         auto = self.start(tmp_path, permissions="auto")
         if module.can(tools.AUTO_PERMISSIONS):
-            assert module.start(auto) != module.start(self.start(tmp_path))
+            assert begin(auto) != begin(self.start(tmp_path))
         else:
             with pytest.raises(CannotDo) as refusal:
-                module.start(auto)
+                begin(auto)
             assert refusal.value.next_step
 
-    def test_no_choice_skips_all_checks(self, module, tmp_path):
+    def test_no_choice_skips_all_checks(self, module, begin, tmp_path):
         choices = ["ask"] + ["auto"] * module.can(tools.AUTO_PERMISSIONS)
         for permissions in choices:
-            start = self.start(tmp_path, permissions=permissions)
-            for launch in (module.start(start), module.resume(start, "abc-123")):
-                command = " ".join(launch.command).lower()
-                assert not [word for word in SKIPS_ALL_CHECKS if word in command]
+            launch = begin(self.start(tmp_path, permissions=permissions))
+            passed = " ".join((*launch.command, *launch.env, *launch.env.values()))
+            passed = passed.lower().replace("_", "-")
+            assert not [word for word in SKIPS_ALL_CHECKS if word in passed]
 
     def test_resume_goes_back_to_a_conversation(self, module, tmp_path):
         start = self.start(tmp_path, message="")
@@ -90,9 +97,13 @@ class ToolContract(ModuleContract):
 
 
 class TerminalContract(ModuleContract):
-    """Needs a `module` fixture: the terminal. If it can send, also `typed`."""
+    """Needs a `module` fixture: the terminal, and `launched`. If it can send, also `typed`."""
 
     abilities = terminals.ABILITIES
+
+    def launched(self, module, window):
+        """The `Launch` that reached the agent, after any quoting. Say how to find out."""
+        raise NotImplementedError
 
     def typed(self, module, window):
         """The messages that reached an agent, in order. Say how to find out."""
@@ -117,6 +128,15 @@ class TerminalContract(ModuleContract):
         first, second = open_agent("shop-one"), open_agent("shop-two")
 
         assert first and second and first != second
+
+    def test_the_command_arrives_whole_with_its_folder_and_environment(
+        self, module, open_agent, tmp_path
+    ):
+        arrived = self.launched(module, open_agent("shop-login"))
+
+        assert tuple(arrived.command) == ("standin", AWKWARD)
+        assert arrived.folder == tmp_path
+        assert arrived.env["AE_AGENT"] == "shop-login"
 
     def test_refuses_what_it_said_it_cannot_do(self, module, open_agent):
         window = open_agent()

@@ -31,6 +31,9 @@ class TestStandInTerminal(TerminalContract):
     def module(self):
         return StandInTerminal()
 
+    def launched(self, module, window):
+        return module.opened[window].launch
+
     def typed(self, module, window):
         return module.typed[window]
 
@@ -39,6 +42,9 @@ class TestLimitedTerminal(TerminalContract):
     @pytest.fixture
     def module(self):
         return LimitedTerminal()
+
+    def launched(self, module, window):
+        return module.opened[window].launch
 
 
 class TestMemoryStore(StoreContract):
