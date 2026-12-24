@@ -20,7 +20,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 
 | Where in `src/ae` | What |
 | --- | --- |
-| `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. |
+| `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. `commands/menu.py` is what `ae` alone opens: each item calls the function of a command, so both do the same. |
 | `settings.py` | Settings and project settings. Reading never writes. |
 | `tools/`, `terminals/`, `tickets/` | The three kinds of module. Each package's `__init__.py` is its interface. |
 | `checks.py` | What's on the laptop, for setup and `ae doctor`. It says only what it tried. |
@@ -35,7 +35,6 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost. A `Base` is what work starts from and is merged into: `origin`, or this laptop when the work stays here. |
 | `owner.py` | Questions only the owner can answer. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
-| `old.py` | The commands from before the design, until the menu replaces them. |
 
 ## Adding a module
 

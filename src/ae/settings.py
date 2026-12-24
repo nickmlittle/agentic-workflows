@@ -132,19 +132,6 @@ def save_project(project: str, settings: ProjectSettings) -> None:
     _write(path, data)
 
 
-def load_old_settings() -> dict[str, Any]:
-    """What the commands from before the design read. Goes when they do."""
-    path = settings_path()
-    data = _read(path)
-    if data is None or _is_old(data):
-        return data or {}
-    backups = sorted(
-        path.parent.glob("config.old*.json"), key=lambda file: file.stat().st_mtime
-    )
-    old = (_read(backups[-1]) if backups else None) or {}
-    return {**old, "repos_root": load_settings().projects_folder}
-
-
 def _folder(variable: str, default: str) -> Path:
     return Path(os.environ.get(variable) or default).expanduser()
 

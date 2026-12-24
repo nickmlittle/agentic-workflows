@@ -9,6 +9,7 @@ import typer
 
 from ae import agents, commands, owner, worktrees
 from ae.errors import AeError
+from ae.status import NEEDS_YOU, STARTING, WORKING
 
 
 def finish(name: str, as_json: bool = commands.JSON) -> None:
@@ -24,6 +25,12 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
             f"{error} A lead works in the main checkout, which ae never removes.",
             f"The owner can close it with `ae close {lead}`.",
         ) from error
+    finish_tree(tree, said.append if as_json else typer.echo)
+    if as_json:
+        typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
+
+
+def finish_tree(tree: worktrees.Worktree, tell: worktrees.Tell) -> None:
     closed: list[str] = []
 
     def close_agents() -> None:
@@ -31,16 +38,18 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
             agents.close(agent)
             closed.append(agent)
 
-    worktrees.finish(
-        tree,
-        said.append if as_json else typer.echo,
-        owner.confirm,
-        close_agent=close_agents,
-    )
+    worktrees.finish(tree, tell, owner.confirm, close_agent=close_agents)
     for agent in closed:  # or the next task of the same name would seem to be this one
         agents.forget(agent)
-    if as_json:
-        typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
+
+
+def busy(tree: worktrees.Worktree) -> str:
+    """Why its agent shouldn't be closed now. One that has only begun has nothing to lose yet."""
+    for name in _agents_in(tree.folder):
+        doing = agents.refresh(agents.get(name)).doing
+        if doing in (STARTING, WORKING, NEEDS_YOU):
+            return f"its agent {'needs you' if doing == NEEDS_YOU else f'is {doing}'}."
+    return ""
 
 
 def _lead_called(name: str) -> str:

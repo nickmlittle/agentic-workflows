@@ -127,33 +127,102 @@ def open_agent(
     """Make a worktree and open an agent there."""
     chosen, tool, terminal = _choices()
     project = _project_here(chosen)
-    full_name = worktrees.folder_for(project, name)
-    if name.casefold() == agents.LEAD or agents.has_name(full_name, role.value):
-        raise AeError(f"{full_name} is what a lead is called.", "Choose another name.")
+    _must_not_be_a_lead(project, name)
     ticket = ticket or ""
     kept = chosen.for_tool(tool.name)
     choice = kept.reviews if role is Role.reviewer else getattr(kept, level.value)
     # Before the worktree, so that a refusal leaves nothing behind.
     message = briefing.first_message(tool, project, role.value, ticket)
     said: list[str] = []
-    tree = worktrees.make(project, name, said.append if as_json else typer.echo)
+    tell = said.append if as_json else typer.echo
+    agent = _make_and_launch(project, name, role.value, message, choice, tell, ticket)
+    if as_json:
+        _answer({"name": agent.name, "status": agent.doing, "folder": agent.folder, "notes": said})
+    else:
+        typer.echo(f"Opened {agent.name} in {terminal.label}.")
+
+
+def task(
+    name: str,
+    project: Optional[str] = typer.Option(None, "--project", help="If you aren't in its folder."),
+) -> None:
+    """Open one agent for a quick task: no lead, no ticket."""
+    chosen, tool, terminal = _choices()
+    project = worktrees.as_on_disk(project) if project else _project_here(chosen)
+    name = dashed(name)
+    if not worktrees.can_be_named(name):
+        raise AeError(f"{name!r} can't be a task's name.", "Use letters, digits and dashes.")
+    _must_not_be_a_lead(project, name)
+    projects.settings_for(project)
+    about = ""
+    if owner.can_be_asked():
+        about = projects.text("What should it do? (or leave empty, and tell it there)").unsafe_ask()
+    message = briefing.quick_task(project, name, about)
+    choice = chosen.for_tool(tool.name).everyday
+    agent = _make_and_launch(project, name, "task", message, choice, typer.echo)
+    _show(agent, terminal)
+
+
+def review(pr: int = typer.Argument(..., min=1, help="The pull request's number.")) -> None:
+    """Open an agent to review a pull request."""
+    chosen, tool, terminal = _choices()
+    project = _project_here(chosen)
+    name = f"pr-{pr}"
+    _must_not_be_a_lead(project, name)
+    if projects.settings_for(project).local_main:
+        raise AeError(
+            f"The work of {project} stays on this laptop, so it has no pull requests.",
+            "To have a branch reviewed, use `ae open <name> --role reviewer`.",
+        )
+    commit, base = worktrees.pull_request(project, pr)
+    message = briefing.pull_request(project, pr, commit, base, name)
+    choice = chosen.for_tool(tool.name).reviews
+    agent = _make_and_launch(project, name, Role.reviewer.value, message, choice, typer.echo)
+    _show(agent, terminal)
+
+
+def dashed(name: str) -> str:
+    """What was typed as a name, such as "tidy the header", as one that a branch can have."""
+    return "-".join(name.split())
+
+
+def _must_not_be_a_lead(project: str, name: str) -> None:
+    full_name = worktrees.folder_for(project, name)
+    if name.casefold() == agents.LEAD or agents.has_name(full_name, ""):
+        raise AeError(f"{full_name} is what a lead is called.", "Choose another name.")
+
+
+def _make_and_launch(
+    project: str,
+    name: str,
+    role: str,
+    message: str,
+    choice: settings.Choice,
+    tell: worktrees.Tell,
+    ticket: str = "",
+) -> agents.Agent:
+    chosen, tool, terminal = _choices()
+    tree = worktrees.make(project, name, tell)
     start = tools.Start(
         name=tree.folder.name,
         folder=tree.folder,
         message=message,
         model=choice.model,
         effort=choice.effort,
-        permissions=kept.permissions,
+        permissions=chosen.for_tool(tool.name).permissions,
     )
     try:
-        agent = agents.launch(tool, start, tree.main, terminal, role.value, ticket)
+        return agents.launch(tool, start, tree.main, terminal, role, ticket)
     except AeError as error:
         next_step = f"{error.next_step} {tree.folder} is there: the same command will use it."
         raise AeError(str(error), next_step.strip()) from error
-    if as_json:
-        _answer({"name": agent.name, "status": agent.doing, "folder": agent.folder, "notes": said})
-    else:
-        typer.echo(f"Opened {agent.name} in {terminal.label}.")
+
+
+def _show(agent: agents.Agent, terminal: terminals.Terminal) -> None:
+    if owner.can_be_asked():
+        with suppress(AeError):  # it's open, which is what matters
+            agents.focus(agent.name)
+    typer.echo(f"Opened {agent.name} in {terminal.label}.")
 
 
 def focus(name: str, as_json: bool = commands.JSON) -> None:

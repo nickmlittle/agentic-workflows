@@ -21,6 +21,7 @@ style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
 confirm = partial(questionary.confirm, style=style)
 select = partial(questionary.select, style=style)
+checkbox = partial(questionary.checkbox, style=style)
 
 ON_GITHUB = re.compile(r"github\.com[:/]([\w-]+/[\w.-]+?)(?:\.git)?/?$", re.ASCII)
 
