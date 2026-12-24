@@ -547,13 +547,29 @@ def test_finish_takes_the_name_that_lists_show(ae, make_task, shop, home, monkey
     assert not one.exists()
 
 
-def test_a_task_named_like_its_project_comes_before_a_shorter_one(ae, make_task, shop, monkeypatch):
+def test_a_name_that_fits_two_worktrees_is_refused(ae, make_task, shop, terminal, monkeypatch):
+    """Finishing closes an agent, so it mustn't be another one than was meant."""
     one, longer = make_task("one"), make_task("shop-one")
     monkeypatch.chdir(shop)
 
-    assert ae("finish", "shop-one").exit_code == 0
+    result = ae("finish", "shop-one")
 
+    assert result.exit_code == 1
+    assert "shop-shop-one" in result.stderr
+    assert one.is_dir() and longer.is_dir() and len(terminal.opened) == 2
+    assert ae("finish", "shop-shop-one").exit_code == 0
     assert one.is_dir() and not longer.exists()
+
+
+def test_nor_is_one_taken_from_another_project(ae, make_task, shop, cafe, terminal):
+    make_task("fix")
+    ae("task", "shop-fix", "--project", "cafe")
+
+    result = ae("finish", "shop-fix")
+
+    assert result.exit_code == 1
+    assert "cafe-shop-fix" in result.stderr
+    assert sorted(_opened(terminal)) == ["cafe-shop-fix", "shop-fix"]
 
 
 # With an origin

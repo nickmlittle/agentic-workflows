@@ -98,19 +98,26 @@ def find(name: str) -> Worktree:
         names = [here]
     else:
         names = sorted(path.name for path in projects.glob("*") if _is_main_checkout(path))
-    trees = [_worktree(project, name) for project in names]
-    found = [tree for tree in trees if _is_ours(tree)]
-    if not found:
-        fitting = [project for project in names if name.startswith(f"{project}-")]
-        shorter = [(project, name[len(project) + 1 :]) for project in fitting]
-        trees = [_worktree(project, short) for project, short in shorter if can_be_named(short)]
-        found = [tree for tree in trees if _is_ours(tree)]
+    found = {}  # each that fits -> what to call it when another fits too
+    for project in names:
+        tree = _worktree(project, name)
+        if _is_ours(tree):
+            found[tree] = tree.folder.name
+        short = name[len(project) + 1 :]
+        if name.startswith(f"{project}-") and can_be_named(short):
+            tree = _worktree(project, short)
+            if _is_ours(tree):
+                found[tree] = short
     if not found:
         raise AeError(f"{here or projects} has no worktree called {name}.")
     if len(found) > 1:
-        both = ", ".join(tree.project for tree in found)
-        raise AeError(f"More than one project has a {name}: {both}.", "Run this in the project's folder.")
-    return found[0]
+        # Never a guess, as finishing closes the agent there.
+        folders = ", ".join(tree.folder.name for tree in found)
+        raise AeError(
+            f"{name} could be more than one worktree: {folders}.",
+            f"In the project's folder, use {' or '.join(found.values())}.",
+        )
+    return next(iter(found))
 
 
 def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None]) -> None:

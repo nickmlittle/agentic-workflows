@@ -77,7 +77,8 @@ def _tidy_up() -> None:
         typer.echo("\nThese stay:")
         for name, why in left:
             typer.echo(f"  {name}: {why.splitlines()[0].rstrip(':')}")
-        typer.echo("`ae finish <name>` says more, or removes one if nothing would be lost.\n")
+        typer.echo("To remove one anyway, run `ae finish <name>` in its project's folder. It closes")
+        typer.echo("the agent there, and refuses if git has something to lose.\n")
     if not ready:
         typer.echo("There's nothing to tidy up.")
         return
