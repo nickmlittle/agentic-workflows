@@ -663,9 +663,13 @@ def test_env_files_that_are_the_same_in_the_main_checkout_can_go(with_env_files,
         ("web/.env.local", "differs from the one in shop"),
         (".env.test", "not in shop"),
         ("only-env/.env", "not in shop"),  # git calls the whole folder ignored
+        (" only-env/.env", "not in shop"),
+        (".ENV.TEST", "not in shop"),
     ],
 )
 def test_an_env_file_that_would_be_lost_is_kept(name, why, with_env_files, finish, everything):
+    for ignored in (" only-env", ".ENV*"):
+        ignore(with_env_files, ignored)
     file = with_env_files.folder / name
     file.parent.mkdir(exist_ok=True)
     file.write_text("KEY=changed\n", encoding="utf-8")
@@ -688,6 +692,16 @@ def test_every_env_file_that_would_be_lost_is_named(with_env_files, finish):
 
     with pytest.raises(AeError, match=r"\.env \(not in shop\), web/\.env\.local \(differs"):
         finish(with_env_files)
+
+
+def test_a_long_list_of_env_files_is_cut_short(with_env_files, finish):
+    for number in range(300):
+        (with_env_files.folder / f".env.{number}").touch()
+
+    with pytest.raises(AeError, match="and 290 more") as refusal:
+        finish(with_env_files)
+
+    assert str(refusal.value).count("not in shop") == 10
 
 
 def test_an_env_file_that_cannot_be_compared_is_kept(with_env_files, finish, monkeypatch):
@@ -723,6 +737,32 @@ def test_a_link_to_the_main_checkouts_env_file_can_go(with_env_files, finish):
 
     assert not with_env_files.folder.exists()
     assert (with_env_files.main / ".env").read_bytes() == b"KEY=hush\nOTHER=2\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_an_env_file_the_main_checkout_only_links_to_is_kept(with_env_files, finish):
+    kept = with_env_files.main / ".env"
+    kept.unlink()
+    kept.symlink_to(with_env_files.folder / ".env")
+
+    with pytest.raises(AeError, match=r"\.env \(only a link to it in shop\)"):
+        finish(with_env_files)
+
+    assert kept.read_bytes() == b"KEY=hush\nOTHER=2\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folders like this")
+def test_an_env_file_in_a_folder_that_cannot_be_opened_is_kept(with_env_files, finish):
+    folder = with_env_files.folder / "only-env"
+    folder.mkdir()
+    (folder / ".env").write_text("KEY=1\n", encoding="utf-8")
+    (with_env_files.main / "only-env" / ".env").write_text("KEY=1\n", encoding="utf-8")
+    folder.chmod(0o444)
+    try:
+        with pytest.raises(AeError, match=r"only-env/\.env \(can't be compared"):
+            finish(with_env_files)
+    finally:
+        folder.chmod(0o755)
 
 
 def test_a_long_list_of_files_is_cut_short(pushed, tip, squash, finish):

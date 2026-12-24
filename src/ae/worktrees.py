@@ -273,25 +273,31 @@ def _no_env_file_only_here(tree: Worktree) -> None:
     ignored = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
     lost = []
     for name in _git(tree.folder, *ignored, "--", ":(glob,icase)**/.env*").split("\0"):
-        # Not a link to nothing, and not one that came with a dependency.
-        if not (tree.folder / name).is_file() or _installed().intersection(name.split("/")):
+        file = tree.folder / name
+        if not name or _installed().intersection(name.split("/")):
             continue
-        why = _why_not_same(tree.folder / name, tree.main / name, tree.main.name)
+        if os.path.islink(file) and not os.path.exists(file):  # a link to nothing
+            continue
+        why = _why_not_same(file, tree.main / name, tree)
         if why:
             lost.append(f"{name} ({why})")
     if lost:
         # On one line, as Tidy up shows only the first.
+        more = [f"and {len(lost) - 10} more"] if len(lost) > 10 else []
         raise AeError(
-            f"{tree.folder} has files that would be lost: {', '.join(lost)}.",
+            f"{tree.folder} has files that would be lost: {', '.join([*lost[:10], *more])}.",
             f"The owner decides: copy what's needed to {tree.main}, or delete it here. "
             "An agent asks them first, and gives only the file's name, not what's in it.",
         )
 
 
-def _why_not_same(file: Path, kept: Path, where: str) -> str:
+def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
+    where = tree.main.name
     try:
         if not kept.is_file():
             return f"not in {where}"
+        if tree.folder.resolve() in kept.resolve().parents:
+            return f"only a link to it in {where}"
         # Windows editors may change line endings and nothing else.
         ours, theirs = (path.read_bytes().replace(b"\r\n", b"\n") for path in (file, kept))
     except OSError:
@@ -728,7 +734,7 @@ def _git(folder: Path, *args: str) -> str:
     done = _ask(folder, *args)
     if done.returncode:
         raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
-    return done.stdout.strip()
+    return done.stdout.strip("\r\n")  # a file's name may begin with a space
 
 
 def _ask(folder: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
