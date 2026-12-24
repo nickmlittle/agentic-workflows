@@ -11,11 +11,13 @@ See `a_terminal.py` for what they need.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import types
+from contextlib import contextmanager
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -53,6 +55,16 @@ def inside():
     hear("harbor-shop-refund-emails", "question", why="wants to run npm test")
     sys.argv = ["ae"]
     app()
+
+
+@contextmanager
+def a_folder():
+    """One that's gone afterwards, if Windows lets it be removed."""
+    folder = tempfile.mkdtemp()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def make_projects(home):
@@ -96,7 +108,7 @@ class Owner:
 def try_keys():
     from a_terminal import Terminal
 
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+    with a_folder() as folder:
         os.environ.update(make_projects(Path(folder)))
         terminal = Terminal([sys.executable, str(Path(__file__).resolve()), "inside"])
         owner = Owner(terminal)
@@ -158,7 +170,7 @@ def try_upgrade(install):
         return done
 
     # Settings of its own, as GitHub's machine has no AI tool to choose in setup.
-    with tempfile.TemporaryDirectory() as folder:
+    with a_folder() as folder:
         chosen = {"version": 1, "tool": "claude", "terminal": "vscode", "projects_folder": folder}
         Path(folder, "config.json").write_text(json.dumps(chosen), encoding="utf-8")
         os.environ["AE_CONFIG_DIR"] = folder
