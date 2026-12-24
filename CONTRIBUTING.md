@@ -21,6 +21,9 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. |
 | `settings.py` | Settings and project settings. Reading never writes. |
 | `tools/`, `terminals/`, `tickets/` | The three kinds of module. Each package's `__init__.py` is its interface. |
+| `checks.py` | What's on the laptop, for setup and `ae doctor`. It says only what it tried. |
+| `setup.py`, `screen.py` | Suggesting and saving settings, and the setup screen. |
+| `projects.py` | The questions asked the first time a project is used. Get a project's settings with `settings_for`. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
@@ -35,6 +38,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 
 1. Add a file named as in the package's `NAMES`, such as `tools/claude.py`, with a class for the interface, and end it with `MODULE = YourClass`.
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
+   If it needs something added to another program's folder, `setup_question` asks for it and is empty once it's there, `adds` names it in a few words, and `set_up` adds it. Setup calls them.
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
 
 A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.

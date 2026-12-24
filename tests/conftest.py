@@ -7,6 +7,9 @@ import sys
 import types
 
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 # Before `ae` is imported: on GitHub, Typer would colour what the tests read.
 os.environ["TERM"] = "dumb"
@@ -14,7 +17,7 @@ os.environ["TERM"] = "dumb"
 from standins import StandInGh, StandInTerminal, StandInTool
 from typer.testing import CliRunner
 
-from ae import process, terminals, tools
+from ae import owner, process, terminals, tools
 from ae.cli import app
 
 pytest.register_assert_rewrite("contracts")
@@ -54,6 +57,23 @@ def ae():
         return runner.invoke(app, list(args), **kwargs)
 
     return run
+
+
+@pytest.fixture
+def owner_types(monkeypatch):
+    """The owner at a terminal, and the keys they press, all at once."""
+    monkeypatch.setattr(owner, "can_be_asked", lambda: True)
+    with create_pipe_input() as keyboard:
+        with create_app_session(input=keyboard, output=DummyOutput()):
+            # Ctrl-C at the end, so a test that expects too few questions stops.
+            yield lambda *keys: keyboard.send_text("".join(keys) + "\x03")
+
+
+@pytest.fixture
+def only_standins(monkeypatch, standin_tool, standin_terminal):
+    """A laptop where the stand-ins are the only AI tool and terminal `ae` supports."""
+    monkeypatch.setattr(tools, "NAMES", ("standin",))
+    monkeypatch.setattr(terminals, "NAMES", ("standin",))
 
 
 @pytest.fixture
@@ -106,10 +126,10 @@ def gh(monkeypatch):
     """Answers every `gh` call made through `ae.process.run`; other programs are real."""
     stand_in, really_run = StandInGh(), process._execute
 
-    def execute(args, cwd, text):
+    def execute(args, cwd, text, timeout=None):
         if args[0] == "gh":
             return stand_in.run(args[1:], text)
-        return really_run(args, cwd, text)
+        return really_run(args, cwd, text, timeout)
 
     monkeypatch.setattr(process, "_execute", execute)
     return stand_in

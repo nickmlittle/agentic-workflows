@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import typer
 
+from ae.commands.setup import doctor
 from ae.settings import load_old_settings
 
 
@@ -171,42 +172,6 @@ def origin_head_branch(repo_root: Path, fallback: str) -> str:
     if ref.startswith("refs/remotes/origin/"):
         return ref.removeprefix("refs/remotes/origin/")
     return fallback
-
-
-def status_line(
-    binary: str,
-    label: str | None = None,
-    optional: bool = False,
-    missing_text: str | None = None,
-) -> None:
-    name = label or binary
-    command = shlex.split(binary)[0] if shlex.split(binary) else binary
-    if shutil.which(command):
-        typer.echo(f"✅ {name}")
-    elif optional:
-        typer.echo(missing_text or f"⚠️ {name} CLI not found")
-    else:
-        typer.echo(missing_text or f"❌ {name} missing")
-
-
-def doctor() -> None:
-    """Check local setup."""
-    settings = get_settings()
-
-    typer.echo("Checking agentic workflow setup...")
-    status_line("git")
-    status_line("gh")
-    status_line("claude")
-    status_line(settings.editor, missing_text=f"❌ {settings.editor} CLI missing")
-    status_line("warp", optional=True, missing_text="⚠️ warp CLI not found")
-    if warp_app_exists():
-        typer.echo("✅ Warp app")
-    else:
-        typer.echo("⚠️ Warp app not found")
-    if settings.config_path.is_file():
-        typer.echo(f"✅ config: {settings.config_path}")
-    else:
-        typer.echo(f"❌ config missing: {settings.config_path}")
 
 
 def ctx() -> None:
