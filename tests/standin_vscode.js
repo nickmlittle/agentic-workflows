@@ -147,6 +147,7 @@ const asked = {
       warnings,
     };
   },
+  tabs: ({ count }) => void (group.tabs = Array(count).fill({})),
   command: ({ name }) => commands.get(name)(),
   active: () => window.activeTerminal?.name ?? null,
 };

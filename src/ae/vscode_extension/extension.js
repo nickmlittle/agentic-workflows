@@ -184,12 +184,14 @@ class Retries {
   }
 }
 
-/** Somewhere that doesn't cover what the owner is looking at. */
+/**
+ * Beside the tab that the owner is in, so it never covers that one. Not in a column by its
+ * number: VS Code then takes that column for the owner's, and the next agent would open on
+ * top of what they're typing in.
+ */
 function where() {
-  const { all, activeTabGroup } = vscode.window.tabGroups;
-  if (!activeTabGroup.tabs.length) return activeTabGroup.viewColumn;
-  const others = all.filter((group) => group !== activeTabGroup);
-  return others.length ? others[others.length - 1].viewColumn : vscode.ViewColumn.Beside;
+  const { activeTabGroup } = vscode.window.tabGroups;
+  return activeTabGroup.tabs.length ? vscode.ViewColumn.Beside : activeTabGroup.viewColumn;
 }
 
 async function open(agents, { name, command, folder, env, before }) {

@@ -227,10 +227,20 @@ def test_a_new_agent_leaves_the_cursor_and_is_never_started_again_by_vs_code(ope
     open_agent()
 
     opened = window.terminal("shop-login")
-    assert opened["location"]["preserveFocus"] is True
+    assert opened["location"] == {"viewColumn": 1, "preserveFocus": True}
     assert opened["isTransient"] is True
     assert opened["shown"] == 0
     assert window.do("active") == "mine"
+
+
+def test_a_new_agent_opens_beside_what_the_owner_is_in(open_agent, window):
+    """By its number, VS Code would take the column for the owner's: see `where`."""
+    window.do("tabs", count=1)
+
+    open_agent()
+
+    beside = -2
+    assert window.terminal("shop-login")["location"]["viewColumn"] == beside
 
 
 def test_without_the_extension_it_says_to_run_setup(code, open_agent, monkeypatch):
