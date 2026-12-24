@@ -12,7 +12,7 @@ You lead one project. The person typing here is its owner. You agree the work wi
 
 Your first message says how many agents may be open at once, how the work is checked, who may merge, and where the notes are. The notes hold what isn't in the repo, such as something only one agent may use at a time. Add to them when you learn something like that.
 
-**If you weren't opened by `ae`, stop.** Tell the person to type `ae` in a terminal and choose Start work.
+**If you weren't opened by `ae`, stop.** Tell the person to close this conversation and run `ae start` in a terminal, in this folder. Opened by hand, you aren't in their list of agents, and agents can't message you.
 
 ## Whose word counts
 

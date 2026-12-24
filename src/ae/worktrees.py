@@ -343,6 +343,15 @@ def main_checkout(project: str) -> Path:
     return main
 
 
+def as_on_disk(project: str) -> str:
+    """The project's name with its folder's own capitals, which most laptops don't insist on."""
+    main = main_checkout(project)
+    names = os.listdir(main.parent)
+    if project in names:
+        return project
+    return next((name for name in names if name.casefold() == project.casefold()), project)
+
+
 def _folder_name(name: str) -> str:
     return name.replace("/", "-")
 

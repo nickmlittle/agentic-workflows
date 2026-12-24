@@ -36,6 +36,8 @@ LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose th
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
+LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
+
 clock = time.time
 
 
@@ -45,7 +47,7 @@ class NoAgent(AeError):
 
 @dataclass
 class Agent:
-    name: str  # as its worktree: the project, a dash, and the task
+    name: str  # as its worktree: the project, a dash, and the task. A lead has no worktree.
     project: str  # the main checkout
     folder: str
     tool: str
@@ -136,6 +138,9 @@ def launch(
     """Open an agent and begin its record. Every agent is opened through here."""
     name = start.name
     before = _load(name)
+    if before and (before.role == LEAD) != (role == LEAD):
+        # Such as the lead of shop-new, and the task new-lead of shop.
+        raise AeError(f"There's already another agent called {name}.", "See it with `ae list`.")
     if before and before.status != STOPPED:
         if _is_open(before):
             raise AeError(f"{name} is already open.", f"Go to it with `ae focus {name}`.")
@@ -177,6 +182,12 @@ def launch(
         now.window = window
         now.needs_you_after = clock() + STARTS_WITHIN
     return now
+
+
+def lead_of(project: str) -> Agent | None:
+    """The project's lead, open or stopped. None if it never had one."""
+    agent = _load(f"{project}-{LEAD}")
+    return refresh(agent) if agent and agent.role == LEAD else None
 
 
 def _refuse_if_being_opened(agent: Agent) -> None:
@@ -406,20 +417,28 @@ def get(name: str) -> Agent:
 
 
 def find(name: str) -> Agent:
-    """By its whole name, or without the project if only one agent fits."""
+    """By its whole name, or without the project if only one agent fits.
+
+    From an agent, the short name only ever means one of its own project's.
+    """
     agents = everyone()
     for agent in agents:
         if agent.name == name:
             return agent
     fitting = [agent for agent in agents if agent.name == f"{agent.project_name}-{name}"]
+    me = next((agent for agent in agents if agent.name == os.environ.get("AE_AGENT")), None)
+    if me:
+        fitting = [agent for agent in fitting if _same_project(agent, me)]
     if len(fitting) > 1:
-        me = next((a for a in agents if a.name == os.environ.get("AE_AGENT")), None)
-        nearby = [agent for agent in fitting if me and agent.project == me.project]
-        if len(nearby) != 1:
-            choices = ", ".join(agent.name for agent in fitting)
-            raise AeError(f"More than one agent is called {name}.", f"Choose from: {choices}.")
-        fitting = nearby
+        choices = ", ".join(agent.name for agent in fitting)
+        raise AeError(f"More than one agent is called {name}.", f"Choose from: {choices}.")
     return fitting[0] if fitting else get(name)
+
+
+def _same_project(one: Agent, other: Agent) -> bool:
+    with suppress(OSError):  # the projects folder may be written in other capitals since
+        return os.path.samefile(one.project, other.project)
+    return one.project == other.project
 
 
 def forget(name: str) -> None:

@@ -1,13 +1,26 @@
 """Opening agents, going to them and closing them."""
 
 import json
+import os
+from contextlib import suppress
 from enum import Enum
-from typing import Optional
+from typing import Optional, Tuple
 
 import typer
 
-from ae import agents, briefing, commands, settings, terminals, tools, worktrees
+from ae import (
+    agents,
+    briefing,
+    commands,
+    owner,
+    projects,
+    settings,
+    terminals,
+    tools,
+    worktrees,
+)
 from ae.errors import AeError
+from ae.status import STOPPED
 
 
 class Role(str, Enum):
@@ -21,6 +34,76 @@ class Level(str, Enum):
     risky = "risky"
 
 
+def start(
+    project: Optional[str] = typer.Argument(None, help="Leave it out for the one you're in."),
+) -> None:
+    """Open the project's lead, or go to it."""
+    owner.must_be_here(
+        "Only the owner can open a lead, at a terminal.",
+        "The owner can run `ae start` in a terminal of their own.",
+    )
+    chosen, tool, terminal = _choices()
+    project = worktrees.as_on_disk(project) if project else _project_here(chosen)
+    lead = agents.lead_of(project)
+    if lead and lead.status != STOPPED and lead.window:
+        agents.focus(lead.name)
+        typer.echo(f"{lead.name} is already open.")
+        return
+    projects.settings_for(project)
+    folder = worktrees.main_checkout(project)
+    kept = chosen.for_tool(tool.name)
+    begin = tools.Start(
+        name=f"{project}-{agents.LEAD}",
+        folder=folder,
+        # Also when it picks up its conversation, as the settings may have changed since.
+        message=briefing.first_message(tool, project, agents.LEAD),
+        model=kept.everyday.model,
+        effort=kept.everyday.effort,
+        permissions=kept.permissions,
+    )
+    resume = bool(lead) and _can_resume(lead, begin, tool) and _wants_to_resume(project)
+    if not lead:
+        typer.echo(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
+    agent = agents.launch(tool, begin, folder, terminal, agents.LEAD, resume=resume)
+    typer.echo(f"Opened {agent.name} in {terminal.label}.")
+    with suppress(AeError):  # it's open, which is what matters
+        agents.focus(agent.name)
+
+
+def _can_resume(lead: agents.Agent, begin: tools.Start, tool: tools.Tool) -> bool:
+    """Only a conversation known to be the lead's: the latest in the folder may be the owner's."""
+    if not lead.session or lead.tool != tool.name:
+        return False
+    with suppress(OSError):
+        return os.path.samefile(lead.folder, begin.folder)
+    return False
+
+
+def _wants_to_resume(project: str) -> bool:
+    choices = [
+        projects.questionary.Choice("Pick up its conversation where it stopped", True),
+        projects.questionary.Choice("Start a new conversation: it reads the tickets", False),
+    ]
+    return projects.select(f"The lead of {project} was open before.", choices).unsafe_ask()
+
+
+def _choices() -> Tuple[settings.Settings, tools.Tool, terminals.Terminal]:
+    chosen = settings.load_settings()
+    if not chosen.is_set_up:
+        raise AeError("ae isn't set up yet.", "Run `ae setup`.")
+    return chosen, tools.get(chosen.tool), terminals.get(chosen.terminal)
+
+
+def _project_here(chosen: settings.Settings) -> str:
+    project = worktrees.project_here(chosen.projects_path)
+    if not project:
+        raise AeError(
+            f"This folder isn't in a project in {chosen.projects_path}.",
+            "Run this in the project's folder.",
+        )
+    return project
+
+
 def open_agent(
     name: str,
     ticket: Optional[str] = typer.Option(None, "--ticket"),
@@ -29,16 +112,10 @@ def open_agent(
     as_json: bool = commands.JSON,
 ) -> None:
     """Make a worktree and open an agent there."""
-    chosen = settings.load_settings()
-    if not chosen.is_set_up:
-        raise AeError("ae isn't set up yet.", "Run `ae setup`.")
-    tool, terminal = tools.get(chosen.tool), terminals.get(chosen.terminal)
-    project = worktrees.project_here(chosen.projects_path)
-    if not project:
-        raise AeError(
-            f"This folder isn't in a project in {chosen.projects_path}.",
-            "Run this in the project's folder.",
-        )
+    chosen, tool, terminal = _choices()
+    project = _project_here(chosen)
+    if name.casefold() == agents.LEAD:
+        raise AeError(f"{name} would be mistaken for the project's lead.", "Choose another name.")
     ticket = ticket or ""
     kept = chosen.for_tool(tool.name)
     choice = kept.reviews if role is Role.reviewer else getattr(kept, level.value)
@@ -74,9 +151,18 @@ def focus(name: str, as_json: bool = commands.JSON) -> None:
 
 def close(name: str, as_json: bool = commands.JSON) -> None:
     """Close an agent."""
-    agent = agents.close(name)
+    agent = agents.find(name)
+    is_lead = agent.role == agents.LEAD
+    if is_lead and os.environ.get("AE_AGENT"):
+        raise AeError(
+            f"Only the owner can close {agent.name}, as only they can open it again.",
+            "Ask the owner to run the same command.",
+        )
+    agent = agents.close(agent.name)
     if as_json:
         _answer({"name": agent.name, "status": agent.doing})
+    elif is_lead:
+        typer.echo(f"Closed {agent.name}. `ae start` opens it again.")
     else:
         typer.echo(f"Closed {agent.name}. Its folder is still there.")
 

@@ -38,7 +38,7 @@ def test_clean_removes_a_worktree_the_old_version_made(ae, home, repo, git):
     assert not worktree.exists()
 
 
-@pytest.mark.parametrize("command", ["start", "task", "review", "work"])
+@pytest.mark.parametrize("command", ["old", "task", "review", "work"])
 def test_the_rest_are_still_there(ae, command):
     result = ae(command, "--help")
 

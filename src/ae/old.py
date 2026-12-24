@@ -455,7 +455,7 @@ def run_clean(settings: Settings, all_worktrees: bool, force: bool) -> None:
 
 
 def start() -> None:
-    """Guide through common ae workflows."""
+    """The older menu: worktrees, reviews and tidying up."""
     settings = get_settings()
     action = select_start_action()
 
