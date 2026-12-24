@@ -67,4 +67,4 @@ def test_old_commands_follow_the_new_projects_folder(ae, home):
 
     result = ae("clean")
 
-    assert str(home / "Elsewhere") in result.output
+    assert str(home / "Elsewhere") in result.stderr
