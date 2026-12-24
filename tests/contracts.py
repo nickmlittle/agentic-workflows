@@ -6,6 +6,7 @@ the fixture it asks for. The rest runs by itself.
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -304,12 +305,112 @@ class StoreContract:
         assert shown.parent == epic
         assert sorted(shown.blocked_by) == sorted((a, b))
 
+    @pytest.fixture
+    def written(self, store):
+        """A ticket with everything filled in."""
+        epic, a, b = (store.new(tickets.Draft(title=title)).id for title in ("Epic", "A", "B"))
+        draft = tickets.Draft(
+            title="Fix the login",
+            text="It breaks.\n\nOften.",
+            type="bug",
+            priority="high",
+            status="ready",
+            touches="login page",
+            parent=epic,
+            blocked_by=(a, b),
+        )
+        ticket = store.new(draft).id
+        store.comment(ticket, AWKWARD)
+        return ticket
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"title": "Fix the login — überall"},
+            {"text": AWKWARD},
+            {"text": ""},
+            {"type": "epic"},
+            {"priority": "low"},
+            {"touches": "settings"},
+            {"touches": ""},
+            {"text": "New.", "touches": "settings", "title": "New", "type": "feature"},
+        ],
+        ids=str,
+    )
+    def test_an_edit_changes_what_it_names_and_nothing_else(self, store, written, change):
+        before = asdict(store.show(written))
+
+        store.edit(written, tickets.Changes(**change))
+
+        assert asdict(store.show(written)) == {**before, **change}
+
+    def test_an_edit_takes_links_away(self, store, written):
+        before = asdict(store.show(written))
+        first, second = before["blocked_by"]
+
+        store.edit(written, tickets.Changes(not_blocked_by=(first,)))
+        assert asdict(store.show(written)) == {**before, "blocked_by": (second,)}
+
+        store.edit(written, tickets.Changes(no_parent=True, not_blocked_by=(second,)))
+        assert asdict(store.show(written)) == {**before, "blocked_by": (), "parent": ""}
+
+        store.edit(written, tickets.Changes(no_parent=True))
+        store.link(written, parent=first, blocked_by=(second,))
+        assert store.show(written).parent == first
+        assert store.show(written).blocked_by == (second,)
+
+    @pytest.mark.parametrize(
+        "wrong",
+        [
+            {"title": " "},
+            {"title": "two\nlines"},
+            {"type": "wish"},
+            {"priority": ""},
+            {"touches": "two\nlines"},
+            {"not_blocked_by": ("999",)},
+        ],
+        ids=str,
+    )
+    def test_an_edit_with_something_wrong_changes_nothing(self, store, written, wrong):
+        before = asdict(store.show(written))
+
+        with pytest.raises(AeError):
+            store.edit(written, tickets.Changes(**{"text": "New.", **wrong}))
+
+        assert asdict(store.show(written)) == before
+
+    def test_an_edit_that_changes_nothing_is_refused(self, store, written):
+        with pytest.raises(AeError):
+            store.edit(written, tickets.Changes())
+
+    def test_changes_made_at_the_same_moment_are_all_kept(self, store, written):
+        edits = [
+            {"title": "New"},
+            {"text": "New."},
+            {"type": "epic"},
+            {"priority": "low"},
+            {"touches": "settings"},
+        ]
+        attempts = [
+            lambda change=change: store.edit(written, tickets.Changes(**change)) for change in edits
+        ]
+        attempts.append(lambda: store.set_status(written, "later"))
+
+        with ThreadPoolExecutor(len(attempts)) as pool:
+            for attempt in [pool.submit(attempt) for attempt in attempts]:
+                attempt.result()
+
+        shown = asdict(store.show(written))
+        for change in (*edits, {"status": "later"}):
+            assert {name: shown[name] for name in change} == change
+
     def test_a_ticket_that_is_not_there_is_reported(self, store):
         known = store.new(tickets.Draft(title="One")).id
         for attempt in (
             lambda: store.show("999"),
             lambda: store.comment("999", "hello"),
             lambda: store.set_status("999", "ready"),
+            lambda: store.edit("999", tickets.Changes(title="New")),
             lambda: store.link("999", parent=known),
             lambda: store.link(known, parent="999"),
             lambda: store.link(known, blocked_by=("999",)),

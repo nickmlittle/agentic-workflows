@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 REPO = "someone/shop-tickets"
@@ -26,6 +27,7 @@ class FakeGitHub:
         self.drops_labels = False
         self.broken = {}  # method or mutation -> what gh says
         self.loses_replies = False  # what's broken still happens, but gh doesn't hear of it
+        self.travel = 0  # seconds an answer to a question takes to arrive, already out of date
         self._lock = threading.Lock()
 
     @property
@@ -51,20 +53,25 @@ class FakeGitHub:
         payload = json.loads(text)
         with self._lock:
             if args[1] == "graphql":
-                return self._graphql(payload["query"], payload["variables"])
-            assert args[1] == "--method"
-            return self._rest(args[2], args[3], payload)
+                reply = self._graphql(payload["query"], payload["variables"])
+            else:
+                assert args[1] == "--method"
+                return self._rest(args[2], args[3], payload)
+        time.sleep(self.travel)
+        return reply
 
     def _reply(self, answer, error=""):
         said = f"gh: {error}\n" if error else ""
         return subprocess.CompletedProcess("gh", bool(error), json.dumps(answer), said)
 
     def _graphql(self, query, variables):
-        mutation = re.search(r"add\w+(?=\()", query)
+        mutation = re.search(r"(add|remove)\w+(?=\()", query)
         kind = mutation.group() if mutation else "query"
         self.calls.append((kind, "", variables))
         if kind in self.broken:
             return subprocess.CompletedProcess("gh", 1, "", self.broken[kind])
+        if kind.startswith("remove"):
+            return self._unlink(kind, query, variables)
         if mutation:
             given = {  # which issue each of the mutation's own names stands for
                 name: self.issues[int(variables[variable][2:])]
@@ -94,6 +101,22 @@ class FakeGitHub:
         repository = {**self.info, "issues": self._some(issues, after)}
         return self._reply({"data": _only_asked({"repository": repository}, query)})
 
+    def _unlink(self, kind, query, variables):
+        given = {
+            name: variables[variable] for name, variable in re.findall(r"(\w+Id): \$(\w+)", query)
+        }
+        if kind == "removeSubIssue":
+            issue = self.issues[int(given["subIssueId"][2:])]
+            assert self._other(issue.parent)["id"] == given["issueId"], "GitHub refuses"
+            issue.parent = None
+        else:
+            issue = self.issues[int(given["issueId"][2:])]
+            gone = given["blockingIssueId"]
+            waiting = [linked for linked in issue.blocked_by if self._other(linked)["id"] != gone]
+            assert waiting != issue.blocked_by, "GitHub refuses"
+            issue.blocked_by = waiting
+        return self._reply({"data": {kind: {"clientMutationId": None}}})
+
     def _missing(self, path, message):
         parent = {"repository": None if len(path) == 1 else {"issue": None}}
         errors = [{"type": "NOT_FOUND", "path": path, "message": message}]
@@ -104,10 +127,13 @@ class FakeGitHub:
         info = {"hasNextPage": end < len(items), "endCursor": str(end)}
         return {"nodes": items[after:end], "pageInfo": info}
 
-    def _issue(self, issue):
-        def other(number):
-            return {"number": number, "repository": {"nameWithOwner": REPO}}
+    def _other(self, linked):
+        """An issue another one is linked to: a number, or all of it if it's in another repo."""
+        if not isinstance(linked, int):
+            return linked
+        return {"id": f"I_{linked}", "number": linked, "repository": {"nameWithOwner": REPO}}
 
+    def _issue(self, issue):
         return {
             "id": f"I_{issue.number}",
             "number": issue.number,
@@ -116,8 +142,8 @@ class FakeGitHub:
             "state": issue.state,
             "repository": {"nameWithOwner": REPO},
             "labels": {"nodes": [{"name": name} for name in issue.labels]},
-            "parent": other(issue.parent) if isinstance(issue.parent, int) else issue.parent,
-            "blockedBy": {"nodes": [other(number) for number in issue.blocked_by]},
+            "parent": self._other(issue.parent),
+            "blockedBy": {"nodes": [self._other(linked) for linked in issue.blocked_by]},
         }
 
     def _rest(self, method, path, payload):
@@ -141,6 +167,8 @@ class FakeGitHub:
             return self._reply({"id": 1})
         if "labels" in payload and not self.drops_labels:
             issue.labels = payload["labels"]
+        issue.title = payload.get("title", issue.title)
+        issue.body = payload.get("body", issue.body)
         issue.state = payload.get("state", issue.state).upper()
         labels = [{"name": name} for name in issue.labels]
         return self._reply(

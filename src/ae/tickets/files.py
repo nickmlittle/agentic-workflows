@@ -68,6 +68,26 @@ class Files(tickets.Store):
         tickets.check_status(status)
         self._change(ticket, lambda content, path: _set(content, "status", status, path))
 
+    def edit(self, ticket: str, changes: tickets.Changes) -> None:
+        changes.check()
+
+        def edit(content: str, path: Path) -> str:
+            now = _parse(ticket, content, path)
+            still = changes.still_blocked_by(now)
+            for name in ("title", "type", "priority", "touches"):
+                value = getattr(changes, name)
+                if value is not None:
+                    content = _set(content, name, value.strip(), path)
+            if changes.no_parent and now.parent:
+                content = _set(content, "parent", "", path)
+            if still != now.blocked_by:
+                content = _set(content, "blocked by", ", ".join(still), path)
+            if changes.text is not None:
+                content = _set_text(content, changes.text, path)
+            return content
+
+        self._change(ticket, edit)
+
     def link(self, ticket: str, parent: str = "", blocked_by: tuple[str, ...] = ()) -> None:
         tickets.check_link(ticket, parent, blocked_by)
         for other in (parent, *blocked_by):
@@ -215,12 +235,22 @@ def _name(line: str) -> str:
 def _set(content: str, name: str, value: str, path: Path) -> str:
     """Change one detail and leave the rest of the file as it is."""
     head, rest = _split(content, path)
-    line = f"{name}: {value}"
+    line = f"{name}: {value}".rstrip()
     if name in map(_name, head):
         head = [line if _name(old) == name else old for old in head]
     else:
         head.append(line)
     return "\n".join([FENCE, *head, FENCE, rest])
+
+
+def _set_text(content: str, text: str, path: Path) -> str:
+    """Change the text and leave the details and the comments as they are."""
+    head, rest = _split(content, path)
+    comment = COMMENT.search(rest)
+    parts = [f"{_escape(text)}\n"] if text.strip("\r\n") else []
+    if comment:
+        parts.append(rest[comment.start() :])
+    return "\n".join([FENCE, *head, FENCE, *(["", "\n".join(parts)] if parts else [""])])
 
 
 def _parse(ticket: str, content: str, path: Path) -> tickets.Ticket:

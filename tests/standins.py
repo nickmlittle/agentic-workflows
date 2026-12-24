@@ -175,6 +175,15 @@ class MemoryStore(tickets.Store):
         tickets.check_status(status)
         self.show(ticket).status = status
 
+    def edit(self, ticket, changes):
+        changes.check()
+        found = self.show(ticket)
+        found.blocked_by = changes.still_blocked_by(found)
+        found.parent = "" if changes.no_parent else found.parent
+        for name in ("title", "text", "type", "priority", "touches"):
+            if getattr(changes, name) is not None:
+                setattr(found, name, getattr(changes, name))
+
     def link(self, ticket, parent="", blocked_by=()):
         found = self.show(ticket)
         for other in (parent, *blocked_by):

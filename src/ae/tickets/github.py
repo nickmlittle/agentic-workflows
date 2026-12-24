@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
-from ae import process, tickets
+from ae import files, process, tickets
 from ae.errors import AeError
-from ae.settings import ProjectSettings
+from ae.settings import ProjectSettings, data_dir
 
 NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
 NOT_SIGNED_IN = 4  # gh's exit code for it
 TOUCHES = "**Touches:** "
+PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
 
 ISSUE = """
     id number title body state repository { nameWithOwner }
     labels(first: 100) { nodes { name } }
-    parent { number repository { nameWithOwner } }
-    blockedBy(first: 100) { nodes { number repository { nameWithOwner } } }
+    parent { id number repository { nameWithOwner } }
+    blockedBy(first: 100) { nodes { id number repository { nameWithOwner } } }
 """
 REPOSITORY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -56,6 +58,12 @@ SET_PARENT = """mutation($issue: ID!, $other: ID!) {
 }"""
 WAIT_FOR = """mutation($issue: ID!, $other: ID!) {
   addBlockedBy(input: { issueId: $issue, blockingIssueId: $other }) { clientMutationId }
+}"""
+NO_PARENT = """mutation($issue: ID!, $other: ID!) {
+  removeSubIssue(input: { issueId: $other, subIssueId: $issue }) { clientMutationId }
+}"""
+STOP_WAITING_FOR = """mutation($issue: ID!, $other: ID!) {
+  removeBlockedBy(input: { issueId: $issue, blockingIssueId: $other }) { clientMutationId }
 }"""
 
 
@@ -111,15 +119,16 @@ class GitHubIssues(tickets.Store):
         if draft.status != "done":
             labels.append(draft.status)
         text, touches = _unix(draft.text), draft.touches.strip()
-        body = "\n\n".join(part for part in (text, touches and TOUCHES + touches) if part)
         made = self._write(
-            "POST", "", {"title": draft.title.strip(), "body": body, "labels": labels}
+            "POST",
+            "",
+            {"title": draft.title.strip(), "body": _join(text, touches), "labels": labels},
         )
         ticket = str(made["number"])
         # Not looked up again: GitHub may take a moment to show what it has just made.
         try:
             self._check_labels(made, labels)
-            self._add_links(made["node_id"], found)
+            self._change_links(made["node_id"], found)
             if draft.status == "done":
                 self._write("PATCH", f"/{ticket}", {"state": "closed"})
         except AeError as error:
@@ -135,15 +144,45 @@ class GitHubIssues(tickets.Store):
 
     def set_status(self, ticket: str, status: str) -> None:
         tickets.check_status(status)
-        issue = self._find(ticket)
-        labels = [name for name in _labels(issue) if name.lower() not in tickets.STATUSES]
-        if status != "done":
-            labels.append(status)
-        change: dict[str, Any] = {"labels": labels}
-        state = "CLOSED" if status == "done" else "OPEN"
-        if issue["state"] != state:
-            change["state"] = state.lower()
-        self._check_labels(self._write("PATCH", f"/{ticket}", change), labels)
+        with self._one_at_a_time():
+            issue = self._find(ticket)
+            labels = _without(_labels(issue), tickets.STATUSES)
+            if status != "done":
+                labels.append(status)
+            change: dict[str, Any] = {"labels": labels}
+            state = "CLOSED" if status == "done" else "OPEN"
+            if issue["state"] != state:
+                change["state"] = state.lower()
+            self._check_labels(self._write("PATCH", f"/{ticket}", change), labels)
+
+    def edit(self, ticket: str, changes: tickets.Changes) -> None:
+        changes.check()
+        with self._one_at_a_time():
+            issue = self._find(ticket)
+            changes.still_blocked_by(_ticket(issue))
+            links = [(NO_PARENT, issue["parent"])] if changes.no_parent and issue["parent"] else []
+            links += [
+                (STOP_WAITING_FOR, other)
+                for other in issue["blockedBy"]["nodes"]
+                if other and _reference(issue, other) in changes.not_blocked_by
+            ]
+            change = _what_changes(issue, changes)
+            written = False
+            try:
+                if change:
+                    made = self._write("PATCH", f"/{ticket}", change)
+                    written = True
+                    self._check_labels(made, change.get("labels", []))
+                for query, other in links:
+                    self._change_links(issue["id"], [(query, other["id"])])
+                    written = True
+            except AeError as error:
+                if not written:
+                    raise
+                raise AeError(
+                    f"Part of the change to ticket {ticket} was made, but not all: {error}",
+                    f"See what's missing with `ae ticket show {ticket}`.",
+                ) from error
 
     def link(self, ticket: str, parent: str = "", blocked_by: tuple[str, ...] = ()) -> None:
         tickets.check_link(ticket, parent, blocked_by)
@@ -153,13 +192,32 @@ class GitHubIssues(tickets.Store):
         for other in dict.fromkeys(blocked_by):
             if other not in now.blocked_by:
                 wanted.append((WAIT_FOR, other))
-        self._add_links(issue["id"], self._look_up(wanted))
+        self._change_links(issue["id"], self._look_up(wanted))
+
+    @contextmanager
+    def _one_at_a_time(self) -> Iterator[None]:
+        """GitHub takes an issue's labels and text only whole.
+
+        So two agents on this laptop that read, change and write them back must take turns.
+        """
+        path = data_dir() / "locks" / f"{self.repo.lower().replace('/', '~')}.lock"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with files.lock(path, PATIENCE) as held:
+                if not held:
+                    raise AeError(
+                        f"Another ae is still changing a ticket in {self.repo}.",
+                        "Nothing was changed. Try again in a moment.",
+                    )
+                yield
+        except OSError as error:
+            raise AeError(f"Can't use {path}: {error}") from error
 
     def _look_up(self, links: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """Swap ticket numbers for GitHub's ids, before anything is written."""
         return [(change, self._find(other)["id"]) for change, other in links]
 
-    def _add_links(self, issue: str, links: list[tuple[str, str]]) -> None:
+    def _change_links(self, issue: str, links: list[tuple[str, str]]) -> None:
         for change, other in links:
             self._call("graphql", query=change, variables={"issue": issue, "other": other})
 
@@ -264,6 +322,56 @@ def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
             _reference(issue, other) for other in issue["blockedBy"]["nodes"] if other
         ),
     )
+
+
+def _what_changes(issue: dict[str, Any], changes: tickets.Changes) -> dict[str, Any]:
+    """The parts of an issue to send. GitHub leaves the others as they are."""
+    change: dict[str, Any] = {}
+    if changes.title is not None:
+        change["title"] = changes.title.strip()
+    if changes.text is not None or changes.touches is not None:
+        change["body"] = _new_body(_unix(issue["body"]), changes.text, changes.touches)
+    labels = _labels(issue)
+    for value, choices in (
+        (changes.type, tickets.TYPES),
+        (changes.priority, tickets.PRIORITIES),
+    ):
+        if value is not None:
+            labels = change["labels"] = [*_without(labels, choices), value]
+    return change
+
+
+def _new_body(body: str, text: str | None, touches: str | None) -> str:
+    if text is not None:
+        # A new text may bring its own line for what it touches. Two could disagree.
+        kept = _split(body)[1]
+        body = _unix(text)
+        if not _split(body)[1]:
+            body = _join(body, kept)
+    if touches is None:
+        return body
+    touches = touches.strip()
+    lines = body.split("\n")
+    written = [number for number, line in enumerate(lines) if line.startswith(TOUCHES)]
+    if not written:
+        return _join(body, touches)
+    if touches:
+        # The one that counts when it's read: see `_split`.
+        lines[written[-1] if written[-1] == len(lines) - 1 else written[0]] = TOUCHES + touches
+        return "\n".join(lines)
+    for number in reversed(written):
+        del lines[number]
+        if 0 < number < len(lines) and not lines[number - 1] and not lines[number]:
+            del lines[number]  # one empty line is enough between what's left
+    return "\n".join(lines).strip("\n")
+
+
+def _join(text: str, touches: str) -> str:
+    return "\n\n".join(part for part in (text, touches and TOUCHES + touches) if part)
+
+
+def _without(labels: list[str], choices: tuple[str, ...]) -> list[str]:
+    return [name for name in labels if name.lower() not in choices]
 
 
 def _labels(issue: dict[str, Any]) -> list[str]:
