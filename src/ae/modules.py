@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from ae.errors import AeError, CannotDo
+from ae.errors import AeError, CannotDo, NotBuilt
 
 
 @dataclass(frozen=True)
@@ -28,13 +28,14 @@ class Module(ABC):
     name: str  # in settings
     label: str  # on screen
     how_to_install: str
+    adds: str = ""  # what `set_up` adds, in a few words, such as "the ae extension"
 
     # What it can't do, and what the owner does by hand instead.
     cannot: Mapping[str, str] = {}
 
     @abstractmethod
     def find(self) -> Found | None:
-        """Look for it on this laptop."""
+        """Look for it on this laptop. Run it only with `timeout=process.QUICK`."""
 
     def setup_question(self) -> str:
         """What to ask the owner before `set_up`. Empty when there is nothing to add."""
@@ -60,4 +61,4 @@ def load(package: str, names: Sequence[str], name: str, kind: str) -> Any:
     except ModuleNotFoundError as error:
         if error.name != wanted:
             raise
-        raise AeError(f"Support for {name} isn't built yet.") from error
+        raise NotBuilt(f"Support for {name} isn't built yet.") from error

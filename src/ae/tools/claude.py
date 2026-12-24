@@ -59,7 +59,7 @@ class Claude(Tool):
         if path is None:
             return None
         try:
-            done = process.run(["claude", "--version"])
+            done = process.run(["claude", "--version"], timeout=process.QUICK)
         except (AeError, OSError):
             return Found(Path(path))
         said = done.stdout.split()

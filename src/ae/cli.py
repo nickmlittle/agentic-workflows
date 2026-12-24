@@ -37,7 +37,7 @@ COMMANDS = {"send": agents.SendCommand, "hook": agents.HookCommand}
 
 for name, function in {
     "setup": setup.setup,
-    "doctor": old.doctor,
+    "doctor": setup.doctor,
     "start": old.start,
     "task": old.task,
     "review": old.review,

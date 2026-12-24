@@ -9,5 +9,9 @@ class AeError(Exception):
         self.next_step = next_step
 
 
+class NotBuilt(AeError):
+    """A choice in the design that this version of `ae` doesn't have yet."""
+
+
 class CannotDo(AeError):
     """A module was asked for something it said it can't do."""
