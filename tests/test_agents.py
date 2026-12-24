@@ -936,6 +936,12 @@ def quick(monkeypatch):
     monkeypatch.setattr(agents, "SETTLES_IN", 0.3)
 
 
+@pytest.fixture
+def room_for_a_late_event(quick, monkeypatch):
+    """For an event that must come before a "done" settles, even on a busy machine."""
+    monkeypatch.setattr(agents, "SETTLES_IN", 0.9)
+
+
 @pytest.mark.parametrize(
     "events, wanted",
     [(["finished"], DONE), (["ended"], STOPPED), (["asked", "question"], NEEDS_YOU)],
@@ -987,7 +993,7 @@ def test_wait_after_a_message_does_not_return_the_previous_done(ae, launch, hear
     assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
 
 
-def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, quick):
+def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, room_for_a_late_event):
     """A message typed as a turn ends starts the next one straight after it."""
     launch()
     hear("asked")
@@ -1000,7 +1006,7 @@ def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, quick):
 
 
 def test_wait_ignores_a_done_from_while_a_message_was_typed(
-    ae, launch, hear, quick, standin_terminal
+    ae, launch, hear, room_for_a_late_event, standin_terminal
 ):
     """The turn that ends then is the one before the message."""
     launch()
@@ -1013,7 +1019,7 @@ def test_wait_ignores_a_done_from_while_a_message_was_typed(
         report = tools.Report(DONE, question=tools.NONE)
         ended.append(threading.Thread(target=agents.hear, args=("shop-login", run, report, tick())))
         ended[0].start()
-        time.sleep(0.5)
+        time.sleep(1.0)  # Longer than a "done" takes to settle.
 
     standin_terminal.while_typing = while_typing
     agents.send("shop-login", "hello")
