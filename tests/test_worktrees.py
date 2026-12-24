@@ -740,10 +740,20 @@ def test_a_link_to_the_main_checkouts_env_file_can_go(with_env_files, finish):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
-def test_an_env_file_the_main_checkout_only_links_to_is_kept(with_env_files, finish):
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "shop-fix-login",
+        pytest.param(
+            "Shop-Fix-Login",
+            marks=pytest.mark.skipif(sys.platform == "linux", reason="It tells capitals apart"),
+        ),
+    ],
+)
+def test_an_env_file_the_main_checkout_only_links_to_is_kept(folder, with_env_files, finish):
     kept = with_env_files.main / ".env"
     kept.unlink()
-    kept.symlink_to(with_env_files.folder / ".env")
+    kept.symlink_to(with_env_files.folder.with_name(folder) / ".env")
 
     with pytest.raises(AeError, match=r"\.env \(only a link to it in shop\)"):
         finish(with_env_files)

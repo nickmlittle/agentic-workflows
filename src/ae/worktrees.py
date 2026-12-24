@@ -296,7 +296,7 @@ def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
     try:
         if not kept.is_file():
             return f"not in {where}"
-        if tree.folder.resolve() in kept.resolve().parents:
+        if any(os.path.samefile(tree.folder, place) for place in kept.resolve().parents):
             return f"only a link to it in {where}"
         # Windows editors may change line endings and nothing else.
         ours, theirs = (path.read_bytes().replace(b"\r\n", b"\n") for path in (file, kept))
