@@ -17,11 +17,9 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
     try:
         tree = worktrees.find(name)
     except AeError as error:
-        leads = [agent.name for agent in agents.everyone() if agent.role == agents.LEAD]
-        meant = [lead for lead in leads if name.casefold() in (lead.casefold(), agents.LEAD)]
-        if not meant:
+        lead = _lead_called(name)
+        if not lead:
             raise
-        lead = meant[0] if len(meant) == 1 else agents.LEAD
         raise AeError(
             f"{error} A lead works in the main checkout, which ae never removes.",
             f"The owner can close it with `ae close {lead}`.",
@@ -43,6 +41,16 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
         agents.forget(agent)
     if as_json:
         typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
+
+
+def _lead_called(name: str) -> str:
+    """The whole name of the lead that's meant. Empty if none is."""
+    if name.casefold() == agents.LEAD:
+        with suppress(AeError):
+            return agents.find(agents.LEAD).name
+        return ""
+    leads = (agent.name for agent in agents.everyone() if agent.role == agents.LEAD)
+    return next((lead for lead in leads if lead.casefold() == name.casefold()), "")
 
 
 def _agents_in(folder: Path) -> list[str]:

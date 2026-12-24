@@ -168,7 +168,8 @@ def launch(
         now = _load(name)
         if now and now.status != STOPPED and (before is None or now.run != before.run):
             raise AeError(f"{name} is already being opened.", "See it with `ae list`.")
-        agent.held = now.held if now else []
+        # Not what was meant for a removed task whose name this lead has, or the other way round.
+        agent.held = now.held if now and (now.role == LEAD) == (role == LEAD) else []
         _save(agent)
     env = {**begin.env, **_kept_elsewhere(), "AE_AGENT": name, "AE_RUN": agent.run}
     try:

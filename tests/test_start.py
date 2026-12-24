@@ -403,6 +403,19 @@ def test_for_the_owner_lead_means_the_project_they_are_in(
     assert "cafe-lead, shop-lead" in outside.stderr
 
 
+def test_a_projects_folder_written_in_other_capitals_is_the_same(
+    ae, started, shop, terminal, monkeypatch
+):
+    other = shop.parent.with_name("PROJECTS")
+    if not other.exists():
+        pytest.skip("Capitals count in this system's folder names")
+    save_settings(Settings("standin", "standin", projects_folder=str(other)))
+    ae("open", "fix-login")
+    monkeypatch.setenv("AE_AGENT", "shop-fix-login")
+
+    assert "shop-lead" in ae("send", "lead", "12 is ready").stdout
+
+
 def test_list_shows_the_lead(ae, started):
     (shown,) = json.loads(ae("list", "--json").stdout)["agents"]
 
@@ -430,6 +443,16 @@ def test_finish_says_that_a_lead_is_closed_instead(ae, started, name):
     result = ae("finish", name)
 
     assert "ae close shop-lead" in result.stderr
+
+
+def test_finish_never_points_to_another_projects_lead(ae, started, cafe, monkeypatch):
+    monkeypatch.chdir(cafe)
+    none_here = ae("finish", "lead").stderr
+    ae("start")
+    here = ae("finish", "lead").stderr
+
+    assert "no worktree called lead" in none_here and "ae close" not in none_here
+    assert "ae close cafe-lead" in here
 
 
 def test_finishing_a_task_leaves_the_lead_open(ae, started, terminal):
@@ -515,10 +538,12 @@ def test_a_task_removed_by_hand_does_not_keep_its_name(
 ):
     ae("open", "new-lead")
     ae("close", "new-lead")
+    ae("send", "new-lead", "meant for the task")
     git("worktree", "remove", str(shop.with_name("shop-new-lead")), cwd=shop)
 
     assert ae("start", "shop-new").exit_code == 0
-    assert agents.get("shop-new-lead").role == "lead"
+    lead = agents.get("shop-new-lead")
+    assert (lead.role, lead.held) == ("lead", [])
 
 
 @pytest.mark.parametrize("first, second", [("lead", "developer"), ("developer", "lead")])
