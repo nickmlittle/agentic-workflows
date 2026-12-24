@@ -276,7 +276,7 @@ def test_a_held_message_is_typed_by_another_program(running, monkeypatch):
     monkeypatch.setenv("AE_AGENT", "shop-login")
     monkeypatch.setenv("AE_RUN", agents.get("shop-login").run)
 
-    hook.main(["SessionStart"], began=10**20)
+    hook.main(["UserPromptSubmit"], began=10**20)
 
     [(args, how)] = started
     assert args[-2:] == ["--deliver", "shop-login"]

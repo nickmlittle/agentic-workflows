@@ -126,10 +126,10 @@ def gh(monkeypatch):
     """Answers every `gh` call made through `ae.process.run`; other programs are real."""
     stand_in, really_run = StandInGh(), process._execute
 
-    def execute(args, cwd, text, timeout=None):
+    def execute(args, cwd, text, *rest):
         if args[0] == "gh":
             return stand_in.run(args[1:], text)
-        return really_run(args, cwd, text, timeout)
+        return really_run(args, cwd, text, *rest)
 
     monkeypatch.setattr(process, "_execute", execute)
     return stand_in

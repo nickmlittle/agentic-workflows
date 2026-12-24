@@ -25,6 +25,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `setup.py`, `screen.py` | Suggesting and saving settings, and the setup screen. |
 | `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
+| `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
 | `briefing.py` | The first message for each role: what the skill can't know, such as the ticket and the owner's settings. |
@@ -44,5 +45,9 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.
 
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
+
+Report something after the start once the message an agent was opened with has gone in. Messages wait until then too: Claude Code clears its input as it takes that one in, and a message typed just before would be lost.
+
+The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.

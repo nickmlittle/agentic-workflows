@@ -56,9 +56,9 @@ def installs(monkeypatch):
     """Stands in for the programs that install dependencies."""
     really_run, calls = process._execute, []
 
-    def execute(args, cwd, text, timeout=None):
+    def execute(args, cwd, text, *rest):
         if args[0] not in ("npm", "pnpm", "yarn", "uv"):
-            return really_run(args, cwd, text, timeout)
+            return really_run(args, cwd, text, *rest)
         calls.append((" ".join(args), cwd))
         (cwd / {"uv": ".venv"}.get(args[0], "node_modules")).mkdir()  # even when it fails
         if calls.interrupted:

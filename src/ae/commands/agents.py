@@ -45,6 +45,8 @@ def list_agents(as_json: bool = commands.JSON) -> None:
     for agent in everyone:
         count = len(agent.held)
         held = f"{count} message{'s' if count > 1 else ''} held" if count else ""
+        if count and agent.why_not_type:
+            held += f": it {agent.why_not_type}"
         line = f"{agent.name:{width}}  {agent.doing:{len(NEEDS_YOU)}}  {agent.tool:8}  {held}"
         typer.echo(line.rstrip())
 
@@ -97,6 +99,7 @@ def _describe(agent: agents.Agent) -> dict[str, object]:
         "ticket": agent.ticket,
         "folder": agent.folder,
         "held": len(agent.held),
+        "held_because": agent.why_not_type if agent.held else "",
     }
 
 

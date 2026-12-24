@@ -25,18 +25,23 @@ def run(
     cwd: Path | None = None,
     text: str | None = None,
     timeout: float | None = None,
+    without: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Run a program to its end and give back its exit code and what it said.
 
     It reads `text`, or nothing, and is cut off from the terminal, where git and ssh
     would otherwise stop to ask for a password. After `timeout` seconds it's stopped,
-    and `NoAnswer` raised.
+    and `NoAnswer` raised. `without` names variables of ours to keep from it.
     """
-    return _execute(list(args), cwd, text, timeout)
+    return _execute(list(args), cwd, text, timeout, without)
 
 
 def _execute(
-    args: list[str], cwd: Path | None, text: str | None, timeout: float | None = None
+    args: list[str],
+    cwd: Path | None,
+    text: str | None,
+    timeout: float | None = None,
+    without: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     # Windows finds `code.cmd` and the like only when given the whole path.
     program = shutil.which(args[0])
@@ -46,13 +51,14 @@ def _execute(
         cut_off = {"creationflags": subprocess.CREATE_NO_WINDOW}
     else:
         cut_off = {"start_new_session": True}
+    env = {name: value for name, value in os.environ.items() if name not in without}
     with subprocess.Popen(
         [program, *args[1:]],
         cwd=cwd,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        env={**env, "GIT_TERMINAL_PROMPT": "0"},
         **cut_off,
     ) as program_run:
         try:

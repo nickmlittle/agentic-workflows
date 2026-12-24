@@ -24,7 +24,7 @@ def deliver_at_once(monkeypatch):
 
 @pytest.fixture
 def launch(standin_tool, standin_terminal, tmp_path):
-    def run(name="shop-login", message="Fix the login", project="shop", **options):
+    def run(name="shop-login", message="", project="shop", **options):
         start = tools.Start(name, tmp_path / name, message)
         options.setdefault("tool", standin_tool)
         options.setdefault("terminal", standin_terminal)
@@ -646,6 +646,93 @@ def test_held_messages_are_typed_in_order_when_it_is_safe(ae, launch, hear, type
     assert len(typed()) == 2
 
 
+def test_nothing_is_typed_until_the_first_message_is_in(ae, launch, hear, typed):
+    """Claude Code clears what it finds typed when it takes that in, so it would be lost."""
+    launch(message="Fix the login")
+    ae("send", "shop-login", "one")
+    hear("started")
+
+    held = ae("send", "shop-login", "two")
+    assert "first message" in held.stdout
+    assert typed() == []
+
+    hear("asked")
+
+    assert [text.split("] ")[1] for text in typed()] == ["one", "two"]
+
+
+def test_a_first_message_that_never_goes_in_needs_the_owner(ae, launch, hear, typed, later):
+    """Such as when its hooks are blocked half-way. Nothing may wait without a word."""
+    launch(message="Fix the login")
+    hear("started")
+    ae("send", "shop-login", "hello")
+    assert doing() == READY
+
+    later(9)
+
+    assert doing() == NEEDS_YOU
+    assert ae("wait", "shop-login").stdout == "shop-login needs you.\n"
+    why = "hasn't taken in its first message yet"
+    assert f"1 message held: it {why}" in ae("list").stdout
+    (listed,) = json.loads(ae("list", "--json").stdout)["agents"]
+    assert (listed["held"], listed["held_because"]) == (1, why)
+    assert why in ae("send", "shop-login", "again").stdout
+    assert typed() == []
+
+    hear("asked")  # the owner sends it, or something else
+
+    assert doing() == WORKING
+    assert len(typed()) == 2
+
+
+def test_a_question_before_the_first_message_does_not_let_others_in(ae, launch, hear, typed):
+    launch(message="Fix the login")
+    hear("started")
+    ae("send", "shop-login", "hello")
+
+    hear("question")
+    hear("step over")
+    assert typed() == []
+
+    hear("asked")
+    assert len(typed()) == 1
+
+
+def test_a_first_message_heard_of_before_the_start_it_followed_is_in(ae, launch, hear, typed):
+    """Their hooks run at almost the same time, and either may be the first to finish or begin."""
+    launch(message="Fix the login")
+    now = tick()
+    hear("started", began=now + 1)
+    hear("asked", began=now)
+
+    ae("send", "shop-login", "hello")
+
+    assert len(typed()) == 1
+
+
+def test_a_slow_start_leaves_the_first_message_time_to_go_in(launch, hear, later):
+    launch(message="Fix the login")
+    later(7)
+    hear("started")
+    later(7)
+    assert doing() == READY
+    later(2)
+    assert doing() == NEEDS_YOU
+
+
+def test_an_agent_opened_again_waits_for_its_new_first_message(launch, hear, ae, typed):
+    launch(message="Fix the login")
+    hear("asked")
+    hear("ended")
+    launch(message="Go on", resume=True)
+    ae("send", "shop-login", "hello")
+
+    hear("started")
+    assert typed() == []
+    hear("asked")
+    assert len(typed()) == 1
+
+
 def test_a_held_message_is_typed_when_the_step_or_question_is_over(ae, launch, hear, typed):
     launch()
     hear("asked")
@@ -828,6 +915,7 @@ def test_list_shows_everyone(ae, launch, hear, tmp_path):
         "ticket": "12",
         "folder": str(tmp_path / "shop-login"),
         "held": 1,
+        "held_because": "needs the owner",
     }
 
 
