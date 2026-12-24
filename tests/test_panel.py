@@ -996,6 +996,28 @@ def test_a_window_of_80_columns_is_wide_enough(at_the_keys, monkeypatch, taken_o
     assert here.size == (80, 24)
 
 
+def test_ctrl_c_while_an_agent_is_opened_leaves_nothing_half_made(
+    ae, shop, terminal, at_the_keys, monkeypatch
+):
+    really_open, screen = terminal.open, Screen()
+
+    def slowly(opening):
+        time.sleep(1)
+        return really_open(opening)
+
+    monkeypatch.setattr(terminal, "open", slowly)
+
+    result = at_the_keys(
+        ae, ENTER, DOWN, ENTER, "Make the header blue", ENTER, "\x03", "\x03", screen=screen
+    )
+
+    assert opened(terminal) == ["shop-header-blue"]
+    assert agents.get("shop-header-blue").doing != STOPPED
+    assert "1 agent is still running" in result.stdout
+    drawn = "".join(screen.wrote)
+    assert "Opening" in drawn and "closes" in drawn
+
+
 def test_a_paste_of_several_lines_is_not_sent_off_half_way(ae, shop, terminal, at_the_keys):
     pasted = "\x1b[200~Make the header\nblue, and\r\nbold\x1b[201~"
     at_the_keys(ae, ENTER, DOWN, ENTER, pasted, ENTER)
