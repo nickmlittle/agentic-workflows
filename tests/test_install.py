@@ -70,19 +70,25 @@ class Laptop:
 
     def install(self, *options):
         if WINDOWS:
-            command = ["powershell", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File"]
-            command += [str(REPO / "install.ps1"), *(FLAGS.get(o, o) for o in options)]
+            return self.powershell(REPO / "install.ps1", *(FLAGS.get(o, o) for o in options))
+        return self.run("/bin/bash", REPO / "install.sh", *options)
+
+    def powershell(self, script, *options):
+        start = ("powershell", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File")
+        return self.run(*start, script, *options)
+
+    def run(self, *command):
+        """Run it with only the system's programs and `self.path` on the PATH."""
+        system = ["/usr/bin", "/bin"]
+        if WINDOWS:
             system = [str(Path(shutil.which(name)).parent) for name in ("powershell", "git")]
-        else:
-            command = ["/bin/bash", str(REPO / "install.sh"), *options]
-            system = ["/usr/bin", "/bin"]
         env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "XDG_", "ZDOT"))}
         # Windows takes either spelling, but not both at once.
         env = {k: v for k, v in env.items() if k.upper() != "PATH"}
         env.update(self.env, SHELL="/bin/zsh")
         env["PATH"] = os.pathsep.join([*map(str, self.path), *system])
         done = subprocess.run(
-            command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+            [str(part) for part in command], cwd=self.root, env=env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, errors="replace", timeout=60,
         )
         done.said = done.stdout + done.stderr
@@ -243,12 +249,8 @@ def test_leaves_an_open_powershell_window_as_it_was(laptop):
         "Write-Host \"code=$LASTEXITCODE\"\n"
         "Get-ChildItem Env:UV_* | ForEach-Object { Write-Host \"left $($_.Name)=$($_.Value)\" }\n"
     )
-    done = subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", str(script)],
-        env={k: v for k, v in os.environ.items() if not k.startswith("UV_")},
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60,
-    )
-    assert "code=0" in done.stdout, done.stdout + done.stderr
+    done = laptop.powershell(script)
+    assert "code=0" in done.stdout, done.said
     left = [line for line in done.stdout.splitlines() if line.startswith("left ")]
     assert left == ["left UV_CACHE_DIR=mine"]
 
