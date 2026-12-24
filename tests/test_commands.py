@@ -7,20 +7,6 @@ import pytest
 
 from ae.errors import AeError
 
-NOT_BUILT = [
-    ["setup"],
-    ["setup", "--defaults"],
-]
-
-
-@pytest.mark.parametrize("args", NOT_BUILT, ids=" ".join)
-def test_a_command_not_built_yet_says_so_and_fails(ae, args):
-    result = ae(*args)
-
-    assert result.exit_code == 1
-    assert "isn't built yet" in result.stderr
-    assert result.stdout == ""
-
 
 def test_help_lists_every_command_in_the_design(ae):
     result = ae("help")
@@ -52,12 +38,13 @@ def test_a_refusal_says_what_to_do_next(ae, monkeypatch):
     }
 
 
-def test_broken_settings_are_explained_without_a_traceback(ae, home):
+@pytest.mark.parametrize("args", [["doctor"], ["setup", "--defaults"]], ids=" ".join)
+def test_broken_settings_are_explained_without_a_traceback(ae, home, args):
     folder = home / ".config" / "ae"
     folder.mkdir(parents=True)
     (folder / "config.json").write_text("{oops", encoding="utf-8")
 
-    result = ae("doctor")
+    result = ae(*args)
 
     assert result.exit_code == 1
     assert "Can't read" in result.stderr
@@ -72,4 +59,4 @@ def test_symbols_can_be_printed_when_output_goes_to_a_file(home):
     )
 
     assert done.returncode == 0, done.stderr
-    assert "✅ git" in done.stdout.decode("utf-8")
+    assert "✓ git" in done.stdout.decode("utf-8")

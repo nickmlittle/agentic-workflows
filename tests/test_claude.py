@@ -230,7 +230,7 @@ def test_finds_claude_code_and_its_version(module, monkeypatch, tmp_path):
 
     said = subprocess.CompletedProcess([], 0, "2.1.358 (Claude Code)\n", "")
     monkeypatch.setattr(claude.shutil, "which", lambda name: str(tmp_path / name))
-    monkeypatch.setattr(claude.process, "run", lambda args: said)
+    monkeypatch.setattr(claude.process, "run", lambda args, **_: said)
     found = module.find()
     assert (found.path, found.version) == (tmp_path / "claude", "2.1.358")
 

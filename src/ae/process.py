@@ -13,23 +13,35 @@ from typing import Sequence
 
 from ae.errors import AeError
 
+QUICK = 10.0  # seconds, for what should answer at once, such as --version
+
+
+class NoAnswer(AeError):
+    """A program was stopped because it took too long."""
+
 
 def run(
     args: Sequence[str],
     cwd: Path | None = None,
     text: str | None = None,
+    timeout: float | None = None,
     without: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Run a program to its end and give back its exit code and what it said.
 
     It reads `text`, or nothing, and is cut off from the terminal, where git and ssh
-    would otherwise stop to ask for a password. `without` names variables to keep from it.
+    would otherwise stop to ask for a password. After `timeout` seconds it's stopped,
+    and `NoAnswer` raised. `without` names variables of ours to keep from it.
     """
-    return _execute(list(args), cwd, text, without)
+    return _execute(list(args), cwd, text, timeout, without)
 
 
 def _execute(
-    args: list[str], cwd: Path | None, text: str | None, without: Sequence[str] = ()
+    args: list[str],
+    cwd: Path | None,
+    text: str | None,
+    timeout: float | None = None,
+    without: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     # Windows finds `code.cmd` and the like only when given the whole path.
     program = shutil.which(args[0])
@@ -50,7 +62,10 @@ def _execute(
         **cut_off,
     ) as program_run:
         try:
-            output, errors = program_run.communicate((text or "").encode("utf-8"))
+            output, errors = program_run.communicate((text or "").encode("utf-8"), timeout)
+        except subprocess.TimeoutExpired as error:
+            _stop(program_run)
+            raise NoAnswer(f"{args[0]} didn't answer within {timeout:g} seconds.") from error
         except KeyboardInterrupt:
             # Cut off, it didn't get the Ctrl-C. Pass it on, and let it tidy up.
             if sys.platform != "win32":
@@ -61,6 +76,21 @@ def _execute(
     return subprocess.CompletedProcess(
         args, program_run.returncode, _decode(output), _decode(errors)
     )
+
+
+def _stop(program_run: subprocess.Popen) -> None:
+    """With whatever it started, which would otherwise hold on to its output."""
+    if sys.platform == "win32":
+        stop = ["taskkill", "/T", "/F", "/PID", str(program_run.pid)]
+        # A company policy may block it. Then at least the program itself is stopped.
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                stop, capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW
+            )
+    else:
+        with contextlib.suppress(OSError):  # it may have just ended
+            os.killpg(program_run.pid, signal.SIGKILL)
+    program_run.kill()
 
 
 def _decode(output: bytes) -> str:

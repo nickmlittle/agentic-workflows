@@ -67,6 +67,26 @@ def test_an_agent_with_a_real_terminal_is_not_asked(types, monkeypatch):
     assert sys.stdin.read() == "fix-login\n"
 
 
+def test_a_long_question_is_shown_whole_before_the_answer(owner_types, capsys):
+    owner_types("y")
+    long = "The shop is public, so " + "anyone can read what is in it, " * 5
+
+    assert owner.agree(f"{long}\nMay it be used?")
+
+    shown = capsys.readouterr().out
+    assert " ".join(shown.split()) == long.strip()
+    assert max(map(len, shown.splitlines())) < 80
+
+
+def test_a_long_last_line_is_shown_whole_too(owner_types, capsys):
+    owner_types("\r")
+    long = "May it add a very long list of things to another program, " * 2
+
+    assert not owner.agree(long)
+
+    assert " ".join(capsys.readouterr().out.split()) == long.strip()
+
+
 IN_A_TERMINAL = """
 import os, pty, sys
 child, screen = pty.fork()

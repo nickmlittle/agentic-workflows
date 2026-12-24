@@ -99,13 +99,14 @@ class VSCode(Terminal):
     name = "vscode"
     label = "VS Code"
     how_to_install = "See https://code.visualstudio.com/download"
+    adds = "the ae extension"
 
     def find(self) -> Found | None:
         program = _program()
         if program is None:
             return None
         try:
-            done = process.run([program, "--version"])
+            done = process.run([program, "--version"], timeout=process.QUICK)
         except (AeError, OSError):
             return Found(Path(program))
         said = done.stdout.split()
@@ -120,7 +121,7 @@ class VSCode(Terminal):
         with tempfile.TemporaryDirectory() as folder:
             pack(Path(folder) / "ae.vsix")
             # From inside the folder: on Windows `code` is a script, and trips over some paths.
-            done = _code("--install-extension", "ae.vsix", "--force", cwd=Path(folder))
+            done = _code("--install-extension", "ae.vsix", "--force", cwd=Path(folder), timeout=60)
         if _installed_version() != _version():
             why = (done.stderr or done.stdout).strip()
             raise AeError(
@@ -241,16 +242,18 @@ def _open_window(project: Path) -> Window:
 def _bring_up(path: Path) -> None:
     """Open a folder or workspace, or go to the window that has it."""
     folder, name = (path, ".") if path.is_dir() else (path.parent, path.name)
-    done = _code("--new-window", name, cwd=folder)
+    done = _code("--new-window", name, cwd=folder, timeout=OPENS_WITHIN)
     if done.returncode:
         raise AeError(f"VS Code didn't open {path}. {done.stderr.strip()}".strip())
 
 
-def _code(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+def _code(
+    *args: str, cwd: Path | None = None, timeout: float = process.QUICK
+) -> subprocess.CompletedProcess[str]:
     program = _program()
     if program is None:
         raise AeError("VS Code isn't installed, or ae can't find it.", VSCode.how_to_install)
-    return process.run([program, *args], cwd=cwd, without=AGENTS_OWN)
+    return process.run([program, *args], cwd=cwd, timeout=timeout, without=AGENTS_OWN)
 
 
 def _program() -> str | None:

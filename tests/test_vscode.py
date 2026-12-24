@@ -111,9 +111,9 @@ class StandInCode:
 def code(monkeypatch):
     standin, really_run = StandInCode(), process._execute
 
-    def execute(args, cwd, text, without=()):
+    def execute(args, cwd, text, timeout=None, without=()):
         if args[0] != "code":
-            return really_run(args, cwd, text, without)
+            return really_run(args, cwd, text, timeout, without)
         said, status = standin.run(args[1:], cwd, without)
         return subprocess.CompletedProcess(args, status, said, "" if status == 0 else "not allowed")
 

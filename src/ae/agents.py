@@ -252,7 +252,7 @@ def send(name: str, text: str) -> Sent:
     try:
         deliver(agent.name)
     except AeError as error:
-        problem = f"couldn't be reached: {error}"
+        problem = f"couldn't be reached: {error}".rstrip(".")
     agent = get(agent.name)
     if message not in agent.held:
         return Sent(agent, SENT)
