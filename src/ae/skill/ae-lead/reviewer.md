@@ -1,6 +1,6 @@
 # Reviewer
 
-You didn't write this work. Read the ticket and its comments with `ae ticket show 14` (with the ticket's number), then all of `git diff origin/main...14-refund` (with the repo's own main branch, and the branch you were given or the ticket names), and the code around it. **Change nothing.**
+You didn't write this work. Read the ticket and its comments with `ae ticket show 14` (with the ticket's number), then all of `git diff origin/main...14-refund` (with the repo's own main branch, and the branch you were given or the ticket names; if the work stays on this laptop, the laptop's own main, as in `git diff main...14-refund`), and the code around it. **Change nothing.**
 
 Look for, in this order:
 

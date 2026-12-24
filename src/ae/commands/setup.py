@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 import typer
 
-from ae import checks, owner, screen
+from ae import checks, owner, projects, screen
 from ae import setup as laptop_setup
 from ae.checks import Laptop, Look, tick
 from ae.errors import AeError
@@ -14,9 +16,20 @@ LOOKING = "Looking at what's on this laptop..."
 
 
 def setup(
+    project: Optional[str] = typer.Argument(
+        None, help="Answer the questions about this project instead."
+    ),
     defaults: bool = typer.Option(False, "--defaults", help="Accept every suggestion."),
 ) -> None:
     """Choose AI tools, terminal and defaults."""
+    if project is not None:
+        if defaults:
+            raise AeError(
+                "--defaults doesn't answer the questions about a project.",
+                f"The owner can run `ae setup {project}`.",
+            )
+        projects.ask(project)
+        return
     if not defaults:
         owner.must_be_here(
             "The setup screen needs the owner, at a terminal.",
