@@ -10,6 +10,13 @@ from typing import TextIO
 from ae.errors import AeError
 
 
+# How questions look. Without colours, as questionary's own are hard to read on white.
+LOOK = [
+    (part, "noinherit bold")
+    for part in ("qmark", "question", "answer", "pointer", "highlighted", "selected")
+]
+
+
 def is_here(*streams: TextIO) -> bool:
     """Whether the owner can be asked something through these."""
     return not os.environ.get("AE_AGENT") and all(stream.isatty() for stream in streams)
@@ -35,7 +42,7 @@ def agree(question: str) -> bool:
         above, last = [*above, last], "Do you agree?"
     for line in above:
         print(textwrap.fill(line, 79))
-    return questionary.confirm(last, default=False).unsafe_ask()
+    return questionary.confirm(last, default=False, style=questionary.Style(LOOK)).unsafe_ask()
 
 
 def confirm(question: str, answer: str) -> None:

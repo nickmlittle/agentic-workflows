@@ -74,7 +74,7 @@ def test_without_gh_it_says_what_changes():
     assert "✗ gh (without it: tickets in files; you open PRs)" in text
 
 
-def test_the_longest_lines_fit_in_80_columns():
+def test_the_longest_lines_fit_in_80_columns_on_windows():
     long = "found · version unknown · not signed in"
     crowded = laptop(
         (tool("a", says=long, label="Claude Code"), tool("b", usable=False, label="Copilot CLI")),
@@ -88,8 +88,8 @@ def test_the_longest_lines_fit_in_80_columns():
     )
     here = screen.Screen(crowded, suggest(Settings(), crowded))
 
-    assert max(map(len, shown(here))) <= 80
-    assert len(here.keys()) <= 80
+    assert max(map(len, shown(here))) <= 79
+    assert len(here.keys()) <= 79
 
 
 def test_all_of_the_design_fits_in_24_lines():

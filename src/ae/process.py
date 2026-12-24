@@ -76,7 +76,11 @@ def _stop(program_run: subprocess.Popen) -> None:
     """With whatever it started, which would otherwise hold on to its output."""
     if sys.platform == "win32":
         stop = ["taskkill", "/T", "/F", "/PID", str(program_run.pid)]
-        subprocess.run(stop, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        # A company policy may block it. Then at least the program itself is stopped.
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                stop, capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW
+            )
     else:
         with contextlib.suppress(OSError):  # it may have just ended
             os.killpg(program_run.pid, signal.SIGKILL)

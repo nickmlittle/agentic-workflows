@@ -26,7 +26,7 @@ from ae.checks import Laptop, Look, named, tick
 from ae.settings import AUTO, Choice, Settings, ToolSettings
 from ae.setup import folder_note, folder_problem, with_tool
 
-WIDTH = 80  # what a line must fit in
+WIDTH = 79  # what a line must fit in: Windows leaves the last of 80 columns empty
 STYLE = Style.from_dict({"title": "bold", "here": "bold", "note": "bold"})  # colours fail on some themes
 
 WORK = {
@@ -194,7 +194,7 @@ class Screen:
             lines.append(self._line(row == self.rows()[self.at], text))
 
         system = self.laptop.system
-        lines.append([("class:title", " ae setup"), ("", system.rjust(WIDTH - 11))])
+        lines.append([("class:title", " ae setup"), ("", system.rjust(WIDTH - 10))])
         lines.append([])
         for title, kind, looks, chosen in (
             (" AI tools", "tool", self.laptop.tools, self.settings.tool),
@@ -207,7 +207,7 @@ class Screen:
                 end = end or ("" if look.usable else "i: why")
                 if look.says == "not installed":
                     end = "i: how to install"
-                put(Row(kind, look.name), f"{mark} {look.label:<17}{look.says:<40} {end}".rstrip())
+                put(Row(kind, look.name), f"{mark} {look.label:<17}{look.says:<39} {end}".rstrip())
             if not looks:
                 lines.append([("", "   none that this version of ae supports yet")])
             lines.append([])

@@ -82,7 +82,7 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 
 `ae setup` saves them in `~/.config/ae/config.json`. The commands above work without any.
 
-The older commands (`start`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there:
+The older commands (`start`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there, except for the projects folder, which setup now decides:
 
 ```json
 {

@@ -49,10 +49,11 @@ def main(command):
 
     def listen():
         try:
-            while True:
-                said.put(read())
+            while text := read():  # a Mac says "" once the command has ended
+                said.put(text)
         except (EOFError, OSError):
-            said.put(None)
+            pass
+        said.put(None)
 
     threading.Thread(target=listen, daemon=True).start()
     screen = pyte.Screen(COLUMNS, LINES)
@@ -62,6 +63,8 @@ def main(command):
         """Draw what arrives until `done`, or the command ends."""
         until = time.monotonic() + seconds
         while not done():
+            if time.monotonic() > until:
+                return False
             try:
                 text = said.get(timeout=max(0.1, until - time.monotonic()))
             except queue.Empty:

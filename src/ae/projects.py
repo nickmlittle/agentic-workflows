@@ -6,6 +6,7 @@ The answers stay on the laptop and are never written to the repo.
 from __future__ import annotations
 
 import re
+from functools import partial
 
 import questionary
 import typer
@@ -13,6 +14,11 @@ import typer
 from ae import checks, owner, process, tickets
 from ae.errors import AeError
 from ae.settings import ProjectSettings, load_project, load_settings, project_path
+
+style = questionary.Style(owner.LOOK)
+text = partial(questionary.text, style=style)
+confirm = partial(questionary.confirm, style=style)
+select = partial(questionary.select, style=style)
 
 ON_GITHUB = re.compile(r"github\.com[:/]([\w-]+/[\w.-]+?)(?:\.git)?/?$", re.ASCII)
 
@@ -30,10 +36,10 @@ def ask(project: str) -> ProjectSettings:
     )
     typer.echo(f"\nA few questions about {project}, asked once. Nothing is written to the repo.\n")
     has_gh = checks.has_gh()
-    check = questionary.text("Command that checks the work, such as its tests (or leave empty):")
-    copy = questionary.confirm("Copy .env files into each new worktree?", default=False)
-    install = questionary.confirm("Install dependencies in each new worktree?", default=True)
-    merge = questionary.confirm("May the lead merge small fixes without asking you?", default=False)
+    check = text("Command that checks the work, such as its tests (or leave empty):")
+    copy = confirm("Copy .env files into each new worktree?", default=False)
+    install = confirm("Install dependencies in each new worktree?", default=True)
+    merge = confirm("May the lead merge small fixes without asking you?", default=False)
     answers = ProjectSettings(
         check_command=check.unsafe_ask().strip(),
         copy_env_files=copy.unsafe_ask(),
@@ -51,7 +57,7 @@ def ask(project: str) -> ProjectSettings:
 
 def _choose_tickets(project: str, answers: ProjectSettings, has_gh: bool) -> ProjectSettings:
     while has_gh and _wants_github():
-        repo = questionary.text("Which repo, as owner/name?", default=_origin(project))
+        repo = text("Which repo, as owner/name?", default=_origin(project))
         settings = ProjectSettings(
             **{**vars(answers), "tickets": "github", "tickets_repo": repo.unsafe_ask().strip()}
         )
@@ -70,7 +76,7 @@ def _wants_github() -> bool:
         questionary.Choice("Files on this laptop", False),
         questionary.Choice("GitHub Issues", True),
     ]
-    return questionary.select("Where should its tickets live?", choices).unsafe_ask()
+    return select("Where should its tickets live?", choices).unsafe_ask()
 
 
 def _origin(project: str) -> str:

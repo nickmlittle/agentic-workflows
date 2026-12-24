@@ -28,6 +28,20 @@ def test_a_program_that_hangs_is_stopped_with_what_it_started():
     assert time.monotonic() - began < 20
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows needs taskkill")
+def test_a_program_that_hangs_is_stopped_even_when_taskkill_is_blocked(monkeypatch):
+    def blocked(*_, **__):
+        raise PermissionError("blocked")
+
+    monkeypatch.setattr(process.subprocess, "run", blocked)
+    began = time.monotonic()
+
+    with pytest.raises(process.NoAnswer):
+        process.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=1)
+
+    assert time.monotonic() - began < 20
+
+
 def test_passes_text_in_and_runs_in_the_folder(tmp_path):
     code = "import os, sys; print(os.getcwd()); print(ascii(sys.stdin.buffer.read().decode()))"
 
