@@ -30,7 +30,7 @@ ON_GITHUB = re.compile(r"github\.com[:/]([\w-]+/[\w.-]+?)(?:\.git)?/?$", re.ASCI
 def pick(question: str, choices: Sequence[tuple[str, Any]]) -> Any:
     """One of a few, each given as how it reads and what it stands for."""
     options = [questionary.Choice(title, value) for title, value in choices]
-    look = {"qmark": "", "pointer": "❯", "instruction": "(ctrl-c to leave)"}
+    look = {"qmark": "", "pointer": owner.POINTER, "instruction": "(ctrl-c to leave)"}
     return select(question, options, **look).unsafe_ask()
 
 

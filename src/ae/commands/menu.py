@@ -86,7 +86,7 @@ def _tidy_up() -> None:
         "Which may go?",
         choices=[projects.questionary.Choice(title, tree) for title, tree in ready],
         qmark="",
-        pointer="❯",
+        pointer=owner.POINTER,
         instruction="(space to tick, enter to remove, ctrl-c to leave)",
     ).unsafe_ask()
     if not chosen:

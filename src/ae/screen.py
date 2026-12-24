@@ -23,6 +23,7 @@ from prompt_toolkit.styles import Style
 
 from ae import tools
 from ae.checks import Laptop, Look, named, tick
+from ae.owner import POINTER
 from ae.settings import AUTO, Choice, Settings, ToolSettings
 from ae.setup import folder_note, folder_problem, with_tool
 
@@ -259,7 +260,7 @@ class Screen:
         return " ↑↓ move   enter change   s save   q quit without saving"
 
     def _line(self, here: bool, text: str) -> Line:
-        return [("class:here" if here else "", f" {'❯' if here else ' '} {text}")]
+        return [("class:here" if here else "", f" {POINTER if here else ' '} {text}")]
 
     def _about(self, look: Look) -> str:
         if not look.usable:

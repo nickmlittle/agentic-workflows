@@ -166,6 +166,11 @@ def test_leaving_the_menu_opens_nothing(ae, shop, terminal, types):
     assert terminal.opened == {}
 
 
+def test_the_pointer_is_in_the_font_of_a_classic_windows_console():
+    """Seen on Windows: a mark that isn't is drawn as a box. Its old alphabet is in the font."""
+    assert owner.POINTER.encode("cp437")
+
+
 @pytest.mark.parametrize("command", ["old", "work", "ctx", "clean"])
 def test_the_old_commands_are_gone(ae, command):
     assert ae(command).exit_code == 2
