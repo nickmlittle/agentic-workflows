@@ -155,6 +155,48 @@ def test_a_turn_that_ends_in_an_error_needs_the_owner(running):
     assert running("UserPromptSubmit") == WORKING
 
 
+def test_the_last_thing_it_said_is_kept(running):
+    running("UserPromptSubmit")
+    running("Stop", background_tasks=[], last_assistant_message="It's reviewed.\nMerge it?")
+    assert agents.get("shop-login").said == "It's reviewed.\nMerge it?"
+
+
+@pytest.mark.parametrize("last", [{}, {"last_assistant_message": None}])
+def test_an_older_version_does_not_say_it(running, last):
+    running("UserPromptSubmit")
+    assert running("Stop", **last) == DONE
+    assert agents.get("shop-login").said == ""
+
+
+@pytest.mark.parametrize(
+    ("tool", "given", "why"),
+    [
+        ("Bash", {"command": "npm test\nnpm run lint"}, "wants to run npm test npm run lint"),
+        ("PowerShell", {"command": "npm test"}, "wants to run npm test"),
+        ("Edit", {"file_path": "/work/shop/package.json"}, "wants to change package.json"),
+        ("Write", {"file_path": "C:\\work\\notes.md"}, "wants to change notes.md"),
+        ("NotebookEdit", {"notebook_path": "/work/a.ipynb"}, "wants to change a.ipynb"),
+        ("AskUserQuestion", {"questions": [{"question": "Which harbour?"}]}, '"Which harbour?"'),
+        ("ExitPlanMode", {"plan": "1. Do it"}, "has a plan for you to approve"),
+        ("WebFetch", {"url": "https://example.com"}, "wants to use WebFetch"),
+        ("mcp__maps__find", {}, "wants to use mcp__maps__find"),
+        ("Bash", None, "wants to use Bash"),
+        ("AskUserQuestion", {"questions": []}, "has a question for you"),
+        (None, None, ""),
+    ],
+)
+def test_a_question_says_what_it_is_about(module, tool, given, why):
+    report = module.report("PermissionRequest", {"tool_name": tool, "tool_input": given})
+
+    assert (report.question, report.why) == (tools.OPEN, why)
+
+
+def test_a_subagents_question_and_an_error_say_why_too(module):
+    asked = {"tool_name": "Bash", "tool_input": {"command": "npm test"}, **HELPER}
+    assert module.report("PermissionRequest", asked).why == "wants to run npm test"
+    assert module.report("StopFailure", {"error": "rate_limit"}).why
+
+
 @pytest.mark.parametrize("reason", ["clear", "resume"])
 def test_moving_to_another_conversation_is_not_stopping(running, reason):
     running("SessionStart", source="startup")

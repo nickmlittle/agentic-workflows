@@ -25,11 +25,12 @@ AGAIN = (
 
 
 def first_message(
-    tool: Tool, project: str, role: str, ticket: str = "", again: bool = False
+    tool: Tool, project: str, role: str, ticket: str = "", again: bool = False, about: str = ""
 ) -> str:
     """One line, for a lead, developer, designer or reviewer.
 
     `again` is for one that has its last conversation, and may have missed what changed.
+    `about` is what the owner wants a lead to start with, in their words.
     Raises `AeError` if the tool doesn't have the skill, so ask before making a worktree.
     """
     instructions = skill.path(tool, role)
@@ -46,6 +47,12 @@ def first_message(
             who,
             f"The project's notes are in {notes}, if there are any yet.",
         ]
+        about = " ".join(about.split())
+        said.append(
+            f"The owner wants you to start with this: {about}"
+            if about
+            else "Start by telling the owner where things stand."
+        )
         return tool.use_skill(" ".join([f"ae opened you as the lead of {project}.", *said]))
 
     said += _notes(project)

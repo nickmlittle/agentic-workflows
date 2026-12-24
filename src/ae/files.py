@@ -76,6 +76,22 @@ def write(path: Path, text: str) -> None:
         raise
 
 
+@contextmanager
+def noted(path: Path, text: str) -> Iterator[None]:
+    """A file that's there for as long as this goes on.
+
+    It stays open too, so Windows lets nobody remove it before then.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with path.open("w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            yield
+    finally:
+        remove(path)
+
+
 def remove(path: Path) -> None:
     if path.exists():
         _insist(path.unlink)

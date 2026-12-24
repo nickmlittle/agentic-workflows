@@ -3,12 +3,13 @@
 import json
 import os
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable, List, Optional, Tuple
 
 import typer
 
-from ae import agents, commands, owner, worktrees
+from ae import agents, commands, owner, settings, worktrees
 from ae.errors import AeError
 from ae.status import NEEDS_YOU, STARTING, UNKNOWN, WORKING
 
@@ -31,8 +32,97 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
         typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
 
 
+@dataclass(frozen=True)
+class Finished:
+    """A worktree that may go. `question` is what the owner must confirm first, by typing `answer`."""
+
+    tree: worktrees.Worktree
+    question: str = ""
+    answer: str = ""
+
+    @property
+    def name(self) -> str:
+        return self.tree.folder.name
+
+
+def look_for_finished(
+    projects: Iterable[str], tell: worktrees.Tell
+) -> Tuple[List[Finished], List[Tuple[str, str]]]:
+    """The worktrees that may go, and the name of each other one with why it stays."""
+    ready, left = [], []
+    for project in projects:
+        try:
+            some_ready, some_left = _look_at(project, tell)
+        except (AeError, OSError) as error:  # it shouldn't stop the others
+            left.append((project, str(error)))
+            continue
+        ready += some_ready
+        left += some_left
+    return ready, left
+
+
+def _look_at(
+    project: str, tell: worktrees.Tell
+) -> Tuple[List[Finished], List[Tuple[str, str]]]:
+    # In a project ae hasn't asked about, its work may have to stay here, so don't fetch.
+    trees = worktrees.made_for(project) if settings.load_project(project) else []
+    if not trees:
+        return [], []
+    tell(f"Looking at {project}...")
+    base = worktrees.base_of(project)
+    ready, left = [], []
+    for tree in trees:
+        asks: List[Tuple[str, str]] = []
+        try:
+            why = may_be_in_use(tree) or worktrees.why_not_finished(
+                tree, base, lambda question, answer: asks.append((question, answer))
+            )
+        except (AeError, OSError) as error:
+            why = str(error)
+        if why:
+            left.append((tree.folder.name, why.replace(f"{tree.folder} ", "")))
+        else:
+            ready.append(Finished(tree, *(asks[0] if asks else ())))
+    return ready, left
+
+
+def tidy(chosen: Iterable[Finished], tell: worktrees.Tell) -> Tuple[int, List[str]]:
+    """Remove those, and give back how many went and what went wrong.
+
+    The owner has confirmed what needed it: anything else that would have to be is refused.
+    """
+    removed, problems = 0, []
+    for one in chosen:
+
+        def check() -> None:
+            """It may have been given work since the list was made."""
+            why = may_be_in_use(one.tree)
+            if why:
+                raise AeError(f"{one.name} stays: {why}.")
+
+        def confirm(question: str, answer: str) -> None:
+            if (question, answer) != (one.question, one.answer):
+                raise AeError(f"{one.name} has changed since you looked, so it stays.")
+
+        def tell_or_keep(line: str) -> None:
+            worked = line.startswith(("Removed ", "Deleted "))
+            (tell if worked else problems.append)(line)
+
+        tell(f"Removing {one.name}...")
+        try:
+            check()
+            finish_tree(one.tree, tell_or_keep, check, confirm)
+            removed += 1
+        except (AeError, OSError) as error:
+            problems.append(f"{error} {getattr(error, 'next_step', '')}".strip())
+    return removed, problems
+
+
 def finish_tree(
-    tree: worktrees.Worktree, tell: worktrees.Tell, check: Callable[[], None] = lambda: None
+    tree: worktrees.Worktree,
+    tell: worktrees.Tell,
+    check: Callable[[], None] = lambda: None,
+    confirm: Optional[worktrees.Confirm] = None,
 ) -> None:
     """`check` can still refuse just before the agent is closed, as getting there can take a while."""
     closed: list[str] = []
@@ -43,7 +133,7 @@ def finish_tree(
             agents.close(agent)
             closed.append(agent)
 
-    worktrees.finish(tree, tell, owner.confirm, close_agent=close_agents)
+    worktrees.finish(tree, tell, confirm or owner.confirm, close_agent=close_agents)
     for agent in closed:  # or the next task of the same name would seem to be this one
         agents.forget(agent)
 

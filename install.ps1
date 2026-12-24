@@ -164,6 +164,17 @@ function Install-Ae {
         }
     }
 
+    # Windows can't replace the files of an open panel, nor remove the note that it keeps open.
+    # One that can be removed is from a panel that's gone.
+    $data = $env:AE_DATA_DIR
+    if (-not $data) { $data = Join-Path $userFolder '.local\share\ae' }
+    foreach ($note in Get-ChildItem -Path (Join-Path $data 'panels') -Filter '*.txt' -ErrorAction SilentlyContinue) {
+        try { Remove-Item -LiteralPath $note.FullName } catch {
+            Stop-Install 'ae is open in another window. Nothing was changed.',
+                'Close ae there (Something else, then Close ae), and run this again. Agents can stay open.'
+        }
+    }
+
     if ($Folder) {
         # Writing a file is the only sure way to know: the folder's own settings can mislead.
         $trial = Join-Path $Folder '.ae-install'

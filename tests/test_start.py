@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from ae import agents, briefing, owner, projects, tools
+from ae import agents, briefing, owner, projects, tools, worktrees
+from ae.commands import terminals
 from ae.errors import AeError
 from ae.settings import (
     Choice,
@@ -586,3 +587,128 @@ def test_a_lead_with_a_question_needs_the_owner(ae, started):
 
     assert "needs you" in ae("list").stdout
     assert agents.get("shop-lead").doing == NEEDS_YOU
+
+
+# From the panel, which asks its questions itself
+
+
+@pytest.fixture
+def nobody_asks(monkeypatch):
+    """At a terminal, but asking there would draw over the panel."""
+    monkeypatch.setattr(owner, "can_be_asked", lambda: True)
+    for name in ("pick", "text", "confirm", "select"):
+        monkeypatch.setattr(projects, name, lambda *_, **__: pytest.fail("It asked"))
+
+
+@pytest.fixture
+def told(capsys):
+    """What was said, none of which may be printed over the panel."""
+    lines = []
+    yield lines
+    assert capsys.readouterr().out == ""
+
+
+def test_a_lead_is_told_what_to_start_with(shop, terminal, nobody_asks, told):
+    said = terminals.open_lead("shop", told.append, "Mend the\ndoor, please", pick_up=True)
+
+    assert said == "Opened shop-lead in Stand-in terminal."
+    message = _opened(terminal).launch.command[-1]
+    assert message.endswith("The owner wants you to start with this: Mend the door, please")
+    assert message == briefing.first_message(
+        tools.get("standin"), "shop", "lead", about="Mend the\ndoor, please"
+    )
+
+
+def test_a_lead_told_nothing_says_where_things_stand(shop, terminal, nobody_asks, told):
+    terminals.open_lead("shop", told.append)
+
+    assert "where things stand" in _opened(terminal).launch.command[-1]
+
+
+@pytest.mark.parametrize("pick_up", [True, False])
+def test_a_lead_goes_on_or_starts_afresh_as_was_chosen(
+    ae, started, terminal, nobody_asks, told, pick_up
+):
+    agents.close("shop-lead")
+
+    terminals.open_lead("shop", told.append, "Mend the door", pick_up=pick_up)
+
+    command = _opened(terminal).launch.command
+    assert ("--resume" in command) == pick_up
+    assert command[-1].endswith("Mend the door")
+
+
+def test_what_was_written_is_not_lost_without_a_word_if_the_lead_is_open(
+    ae, started, terminal, nobody_asks, told
+):
+    said = terminals.open_lead("shop", told.append, "Mend the door")
+
+    assert "already open" in said and "Mend the door" in said
+    assert len(terminal.opened) == 1
+
+
+def test_a_conversation_that_is_gone_can_be_told_from_other_trouble(
+    ae, started, terminal, nobody_asks, told, monkeypatch
+):
+    agents.close("shop-lead")
+    monkeypatch.setattr(agents, "ended_at_once", lambda name: True)
+
+    with pytest.raises(terminals.NoConversation):
+        terminals.open_lead("shop", told.append, pick_up=True)
+
+
+def test_a_quick_task_gets_a_name_of_its_own(ae, shop, terminal, nobody_asks, told, git):
+    git("branch", "refund-screen", cwd=shop)
+
+    said = terminals.quick_task("shop", "Make the refund screen ask twice", told.append)
+
+    assert said == "Opened shop-refund-screen-2 in Stand-in terminal."
+    message = _opened(terminal, "shop-refund-screen-2").launch.command[-1]
+    assert message.endswith("The task: Make the refund screen ask twice")
+    assert agents.get("shop-refund-screen-2").role == "task"
+    assert terminal.opened[terminal.focused].agent == "shop-refund-screen-2"
+
+
+def test_nor_does_it_take_the_name_of_an_agent_whose_worktree_is_gone(
+    ae, shop, terminal, nobody_asks, told, git
+):
+    terminals.quick_task("shop", "Fix login", told.append)
+    agents.close("shop-fix-login")
+    git("worktree", "remove", str(shop.with_name("shop-fix-login")), cwd=shop)
+    git("branch", "-D", "fix-login", cwd=shop)
+
+    terminals.quick_task("shop", "Fix login", told.append)
+
+    assert _opened(terminal, "shop-fix-login-2")
+
+
+@pytest.mark.parametrize(
+    ("about", "name"),
+    [
+        ("Make the header blue", "header-blue"),
+        ("Tidy the CSS, then stop", "tidy-css"),
+        ("Réparer l'écran", "reparer-lecran"),
+        ("x" * 200, "x" * 30),
+        ("修理", "quick-task"),
+        ("the lead", "lead-task"),
+        ("CON", "con-task"),
+        ("--", "quick-task"),
+    ],
+)
+def test_a_name_is_made_from_what_should_be_done(about, name):
+    assert terminals.name_for(about) == name
+    assert worktrees.can_be_named(name)
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_a_stopped_agent_is_opened_again_as_was_chosen(
+    ae, shop, terminal, nobody_asks, told, new
+):
+    terminals.quick_task("shop", "Fix login", told.append)
+    _hear("started", "shop-fix-login", session="talk-1")
+    agents.close("shop-fix-login")
+
+    said = terminals.open_again(agents.get("shop-fix-login"), told.append, new=new)
+
+    assert ("--resume" in _opened(terminal, "shop-fix-login").launch.command) != new
+    assert "Opened shop-fix-login" in said

@@ -182,6 +182,19 @@ if [ -n "$other" ]; then
     stop "Nothing was changed."
 fi
 
+# An open panel would go on with parts of the old ae and parts of the new one. It leaves a note
+# with its process number. A note older than the process is from a panel that's gone.
+for note in "${AE_DATA_DIR:-$HOME/.local/share/ae}/panels"/*.txt; do
+  number=$(basename "$note" .txt)
+  case "$number" in *[!0-9]*) continue ;; esac
+  began=$(LC_ALL=C ps -o lstart= -p "$number" 2>/dev/null) || continue
+  began=$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$(printf '%s' "$began" | xargs)" +%s 2>/dev/null) || continue
+  if [ "$began" -le "$(stat -f %m "$note")" ]; then
+    stop "ae is open in another window. Nothing was changed." \
+      "Close ae there (Something else, then Close ae), and run this again. Agents can stay open."
+  fi
+done
+
 if [ -n "$folder" ]; then
   { mkdir -p "$folder" && [ -w "$folder" ]; } ||
     stop "Can't write to $folder." "Use --folder to choose another one."

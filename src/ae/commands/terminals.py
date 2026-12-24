@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import unicodedata
 from contextlib import suppress
 from enum import Enum
 from pathlib import Path
@@ -28,6 +29,15 @@ from ae.status import STOPPED
 PICKED_UP, NEW = "picked up", "new"  # an agent's conversation
 AFTERWARDS = {PICKED_UP: ", and picked up its conversation", NEW: ", with a new conversation"}
 
+# What a task's name says nothing with. Its first two other words make the name.
+SMALL_WORDS = frozenset(
+    "a an the of for to and or in on with my me i we it its that this is are be can could should "
+    "would so when where which who how what please make let".split()
+)
+LONGEST_NAME = 30
+# What a lead is called, and what Windows won't call a file, which a branch is.
+NOT_NAMES = (agents.LEAD, "con", "prn", "aux", "nul")
+
 NEW_OPTION = typer.Option(
     False, "--new", help="Start a new conversation, even if it could pick up its last one."
 )
@@ -44,6 +54,10 @@ class Level(str, Enum):
     risky = "risky"
 
 
+class NoConversation(AeError):
+    """Its AI tool no longer has the conversation it should have gone on with."""
+
+
 def start(
     project: Optional[str] = typer.Argument(None, help="Leave it out for the one you're in."),
 ) -> None:
@@ -52,8 +66,20 @@ def start(
         "Only the owner can open a lead, at a terminal.",
         "The owner can run `ae start` in a terminal of their own.",
     )
-    chosen, tool, terminal = _choices()
+    chosen, _, _ = _choices()
     project = worktrees.as_on_disk(project) if project else _project_here(chosen)
+    typer.echo(open_lead(project, typer.echo))
+
+
+def open_lead(
+    project: str, tell: worktrees.Tell, about: str = "", pick_up: Optional[bool] = None
+) -> str:
+    """Open a project's lead, or go to it, and say what was done.
+
+    `about` is what the owner wants it to start with. `pick_up` is whether to go on with its last
+    conversation, if there is one. Without an answer, the owner is asked in the terminal.
+    """
+    chosen, tool, terminal = _choices()
     name = f"{project}-{agents.LEAD}"
     task = agents.has_name(name, agents.LEAD)
     if task:
@@ -65,8 +91,8 @@ def start(
     lead = agents.lead_of(project)
     if lead and lead.status != STOPPED and lead.window:
         agents.focus(lead.name)
-        typer.echo(f"{lead.name} is already open.")
-        return
+        lost = f" It hasn't been told what you wrote: {about}" if about else ""
+        return f"{lead.name} is already open.{lost}"
     projects.settings_for(project)
     folder = worktrees.main_checkout(project)
     kept = chosen.for_tool(tool.name)
@@ -74,18 +100,18 @@ def start(
         name=name,
         folder=folder,
         # Also when it picks up its conversation, as the settings may have changed since.
-        message=briefing.first_message(tool, project, agents.LEAD),
+        message=briefing.first_message(tool, project, agents.LEAD, about=about),
         model=kept.everyday.model,
         effort=kept.everyday.effort,
         permissions=kept.permissions,
     )
-    resume = (
-        lead is not None
-        and not agents.why_not_pick_up(lead, tool, folder, agents.LEAD, "")
-        and _wants_to_pick_up(f"The lead of {project}", ": it reads the tickets")
-    )
+    resume = lead is not None and not agents.why_not_pick_up(lead, tool, folder, agents.LEAD, "")
+    if resume and pick_up is None:
+        resume = _wants_to_pick_up(f"The lead of {project}", ": it reads the tickets")
+    elif resume:
+        resume = pick_up
     if not lead:
-        typer.echo(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
+        tell(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
     agent = agents.launch(
         tool,
         begin,
@@ -98,11 +124,11 @@ def start(
     with suppress(AeError):  # it's open, which is what matters
         agents.focus(agent.name)
     if resume and agents.ended_at_once(agent.name):
-        raise AeError(
+        raise NoConversation(
             f"{tool.label} couldn't pick up that conversation. It may have deleted it.",
             "Run `ae start` again and choose a new one.",
         )
-    typer.echo(f"Opened {agent.name} in {terminal.label}.")
+    return f"Opened {agent.name} in {terminal.label}."
 
 
 def _wants_to_pick_up(who: str, instead: str = "") -> bool:
@@ -154,20 +180,22 @@ def open_agent(
         answer = {"name": agent.name, "status": agent.doing, "folder": agent.folder}
         _answer({**answer, "conversation": conversation or NEW, "notes": said})
     else:
-        _say_opened(agent, terminal, conversation)
+        typer.echo(_opened(agent, terminal, conversation))
 
 
-def open_again(agent: agents.Agent) -> None:
-    """Open one that has stopped, for the owner in the menu, and go to it."""
+def open_again(agent: agents.Agent, tell: worktrees.Tell, new: bool = False) -> str:
+    """Open one that has stopped, for the owner in the panel, go to it, and say what was done.
+
+    It goes on with its last conversation if it can, unless `new`.
+    """
     _, _, terminal = _choices()
     project = agent.project_name
+    pull_request = agents.pull_request_of(agent)
+    if pull_request:
+        return _review(project, pull_request, tell)
     name = worktrees.name_in(project, Path(agent.folder))
-    pull_request = re.fullmatch(r"pr-([1-9]\d*)", name)
-    if agent.role == agents.REVIEWER and not agent.ticket and pull_request:
-        _review(project, int(pull_request[1]))
-    else:
-        last = {"ticket": agent.ticket, "role": agent.role, "level": agent.level}
-        _show(*_open(project, name, typer.echo, **last), terminal)
+    last = {"ticket": agent.ticket, "role": agent.role, "level": agent.level}
+    return _go_to(*_open(project, name, tell, new=new, may_ask=False, **last), terminal)
 
 
 def task(
@@ -183,16 +211,40 @@ def task(
         raise AeError(f"{name!r} can't be a task's name.", "Use letters, digits and dashes.")
     _must_not_be_a_lead(project, name)
     projects.settings_for(project)
-    _show(*_open(project, name, typer.echo, role=agents.TASK, ticket="", new=new), terminal)
+    opened = _open(project, name, typer.echo, role=agents.TASK, ticket="", new=new)
+    typer.echo(_go_to(*opened, terminal))
+
+
+def quick_task(project: str, about: str, tell: worktrees.Tell) -> str:
+    """The same for the panel: `about` says what to do, and its name is made from that."""
+    _, _, terminal = _choices()
+    projects.settings_for(project)
+    agents_there = {agent.name.casefold() for agent in agents.everyone()}
+    name = worktrees.free_name(
+        project,
+        name_for(about),
+        lambda name: worktrees.folder_for(project, name).casefold() in agents_there,
+    )
+    task = {"role": agents.TASK, "ticket": "", "new": True, "may_ask": False, "about": about}
+    return _go_to(*_open(project, name, tell, **task), terminal)
+
+
+def name_for(about: str) -> str:
+    """A short name for a task, from what should be done."""
+    plain = unicodedata.normalize("NFKD", about).encode("ascii", "ignore").decode().lower()
+    words = re.findall(r"[a-z0-9]+", plain.replace("'", ""))
+    telling = [word for word in words if word not in SMALL_WORDS][:2]
+    name = "-".join(telling)[:LONGEST_NAME].rstrip("-") or "quick-task"
+    return f"{name}-task" if name in NOT_NAMES else name
 
 
 def review(pr: int = typer.Argument(..., min=1, help="The pull request's number.")) -> None:
     """Open an agent to review a pull request."""
     chosen, _, _ = _choices()
-    _review(_project_here(chosen), pr)
+    typer.echo(_review(_project_here(chosen), pr, typer.echo))
 
 
-def _review(project: str, pr: int) -> None:
+def _review(project: str, pr: int, tell: worktrees.Tell) -> str:
     chosen, tool, terminal = _choices()
     name = f"pr-{pr}"
     _must_not_be_a_lead(project, name)
@@ -205,8 +257,8 @@ def _review(project: str, pr: int) -> None:
     commit, base = worktrees.pull_request(project, pr)
     message = briefing.pull_request(project, pr, commit, base, name)
     choice = chosen.for_tool(tool.name).reviews
-    agent = _make_and_launch(project, name, agents.REVIEWER, message, choice, typer.echo)
-    _show(agent, NEW if before else "", terminal)
+    agent = _make_and_launch(project, name, agents.REVIEWER, message, choice, tell)
+    return _go_to(agent, NEW if before else "", terminal)
 
 
 def dashed(name: str) -> str:
@@ -229,6 +281,7 @@ def _open(
     level: Optional[str] = None,
     new: bool = False,
     may_ask: bool = True,
+    about: str = "",
 ) -> Tuple[agents.Agent, str]:
     """Open a task's agent, and say what became of its conversation. Empty if it never had one.
 
@@ -259,7 +312,6 @@ def _open(
 
     # Before the worktree, so that a refusal leaves nothing behind.
     if role == agents.TASK:
-        about = ""
         if may_ask and not pick_up:
             question = "What should it do? (or leave empty, and tell it there)"
             about = projects.text(question, qmark="").unsafe_ask()
@@ -271,7 +323,7 @@ def _open(
     last_run = before.run if before and pick_up else ""
     agent = _make_and_launch(project, name, role, message, choice, tell, ticket, level, last_run)
     if pick_up and agents.ended_at_once(agent.name):
-        raise AeError(
+        raise NoConversation(
             f"{tool.label} couldn't pick up the conversation of {agent.name}. "
             "It may have deleted it.",
             f"To start a new one, run `ae open {name} --new` in the project's folder.",
@@ -312,16 +364,15 @@ def _make_and_launch(
         raise AeError(str(error), next_step.strip()) from error
 
 
-def _show(agent: agents.Agent, conversation: str, terminal: terminals.Terminal) -> None:
+def _go_to(agent: agents.Agent, conversation: str, terminal: terminals.Terminal) -> str:
     if owner.can_be_asked():
         with suppress(AeError):  # it's open, which is what matters
             agents.focus(agent.name)
-    _say_opened(agent, terminal, conversation)
+    return _opened(agent, terminal, conversation)
 
 
-def _say_opened(agent: agents.Agent, terminal: terminals.Terminal, conversation: str) -> None:
-    how = AFTERWARDS.get(conversation, "")
-    typer.echo(f"Opened {agent.name} in {terminal.label}{how}.")
+def _opened(agent: agents.Agent, terminal: terminals.Terminal, conversation: str) -> str:
+    return f"Opened {agent.name} in {terminal.label}{AFTERWARDS.get(conversation, '')}."
 
 
 def focus(name: str, as_json: bool = commands.JSON) -> None:

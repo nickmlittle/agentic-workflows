@@ -26,7 +26,7 @@ class Command(TyperCommand):
 
 
 class Group(TyperGroup):
-    """The same for `ae` with no command, which is the menu."""
+    """The same for `ae` with no command, which is the control panel."""
 
     def invoke(self, ctx: typer.Context) -> object:
         with _refusals(ctx):

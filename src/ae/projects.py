@@ -6,7 +6,7 @@ The answers stay on the laptop and are never written to the repo.
 from __future__ import annotations
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Sequence
@@ -16,7 +16,7 @@ import typer
 
 from ae import checks, owner, process, tickets, worktrees
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project
+from ae.settings import ProjectSettings, load_project, save_project
 
 style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
@@ -37,6 +37,57 @@ def pick(question: str, choices: Sequence[tuple[str, Any]]) -> Any:
 def settings_for(project: str) -> ProjectSettings:
     """The project's settings, asking the owner for them the first time."""
     return load_project(project) or ask(project)
+
+
+@dataclass(frozen=True)
+class Repo:
+    """What the owner needs to know to say whether a repo's work may leave the laptop."""
+
+    folder: Path
+    shared: bool  # it has an `origin`
+    on_github: bool
+    empty: bool  # it needs a first commit
+
+
+def look_at(project: str) -> Repo:
+    folder = worktrees.main_checkout(project)
+    origin = _git(folder, "remote", "get-url", "origin")
+    return Repo(
+        folder, bool(origin), bool(ON_GITHUB.search(origin)), worktrees.needs_first_commit(folder)
+    )
+
+
+def suggest(repo: Repo, stays: bool) -> ProjectSettings:
+    """What to go by until the owner says otherwise. Without an `origin`, its work can only stay."""
+    if stays or not repo.shared:
+        return ProjectSettings(local_main=_likely_main(repo.folder))
+    return ProjectSettings()
+
+
+def take_on(project: str, stays: bool) -> ProjectSettings:
+    """Save the owner's one answer about a new project, and what goes with it.
+
+    If it was answered before, such as when its lead couldn't be opened then, this one counts.
+    """
+    repo = look_at(project)
+    settings = suggest(repo, stays)
+    if not settings.local_main and (stays or not repo.shared):
+        # Saved like this, it would say that the work may be pushed.
+        raise AeError(
+            f"ae can't tell which is the main branch of {project}, so nothing was saved.",
+            "Choose Change what's below first, and say which.",
+        )
+    before = load_project(project)
+    if before and bool(before.local_main) == bool(settings.local_main):
+        return before
+    if before:
+        settings = replace(before, local_main=settings.local_main, lead_may_merge_small_fixes=False)
+        save_project(project, settings)
+        return settings
+    if repo.empty:
+        worktrees.add_first_commit(repo.folder)
+    tickets.choose(project, settings, owner.agree)  # which are files, so it asks nothing
+    return settings
 
 
 def ask(project: str) -> ProjectSettings:

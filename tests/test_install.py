@@ -287,3 +287,75 @@ class TestShellStartupFile:
         laptop.path = [laptop.home / ".local" / "bin"]
         assert laptop.install("--uv", str(laptop.uv)).returncode == 0
         assert not (laptop.home / ".zshrc").exists()
+
+
+# While the control panel is open
+
+
+@pytest.fixture
+def open_panel():
+    """Runs a program that would be a panel: its note has its number, and it keeps that open."""
+    running = []
+
+    def run(data):
+        (data / "panels").mkdir(parents=True)
+        program = subprocess.Popen(
+            [sys.executable, "-c", "import os, sys; print(os.getpid(), flush=True);"
+             "note = open(os.path.join(sys.argv[1], f'{os.getpid()}.txt'), 'w');"
+             "print('open', flush=True); sys.stdin.read()", str(data / "panels")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        running.append(program)
+        number = program.stdout.readline().strip()
+        program.stdout.readline()
+        return program, data / "panels" / f"{number}.txt"
+
+    yield run
+    for program in running:
+        program.kill()
+        program.communicate()
+
+
+@pytest.fixture
+def data(laptop):
+    return laptop.home / ".local" / "share" / "ae"
+
+
+def test_says_to_close_an_open_panel_and_changes_nothing(laptop, open_panel, data):
+    program, note = open_panel(data)
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 1
+    assert "ae is open in another window" in done.said and "Close ae" in done.said
+    assert "Agents can stay open" in done.said
+    assert laptop.calls("tool", "install") == [] and laptop.memory is None
+    assert program.poll() is None and note.exists()
+
+
+def test_a_note_from_a_panel_that_is_gone_is_no_problem(laptop, open_panel, data):
+    program, _ = open_panel(data)
+    program.kill()
+    program.wait()
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 0, done.said
+
+
+def test_nor_is_another_program_that_has_its_number_now(laptop, data):
+    (data / "panels").mkdir(parents=True)
+    note = data / "panels" / f"{os.getpid()}.txt"
+    note.write_text("An open ae panel.\n")
+    os.utime(note, (1_000_000_000, 1_000_000_000))
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 0, done.said
+
+
+def test_looks_where_ae_was_told_to_keep_its_data(laptop, open_panel):
+    open_panel(laptop.root / "my data")
+    laptop.env["AE_DATA_DIR"] = str(laptop.root / "my data")
+
+    assert laptop.install("--yes", "--uv", str(laptop.uv)).returncode == 1

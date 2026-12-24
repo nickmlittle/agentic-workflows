@@ -232,6 +232,78 @@ def test_the_part_before_a_slash_cannot_differ_only_in_capitals_either(make, git
     assert make("Ana/two").folder.is_dir()
 
 
+def test_a_free_name_is_the_one_wanted_if_nothing_has_it(make, repo):
+    assert worktrees.free_name("shop", "teapot") == "teapot"
+
+
+@pytest.mark.parametrize(
+    "older", ["a worktree", "a removed folder", "a branch", "below a branch", "on GitHub", "main"]
+)
+def test_a_free_name_never_leads_to_older_work(older, make, git, repo, colleague):
+    wanted = "main" if older == "main" else "teapot"
+    if older in ("a worktree", "a removed folder"):
+        folder = make("Teapot").folder
+        git("switch", "--quiet", "-c", "other", cwd=folder)
+        git("branch", "-D", "Teapot", cwd=repo)
+        if older == "a removed folder":
+            shutil.rmtree(folder)
+    elif older == "a branch":
+        git("branch", "Teapot", cwd=repo)
+    elif older == "below a branch":
+        git("branch", "teapot/lid", cwd=repo)
+    elif older == "on GitHub":
+        git("push", "origin", "HEAD:refs/heads/teapot", cwd=colleague)
+
+    assert worktrees.free_name("shop", wanted) == f"{wanted}-2"
+    assert make(f"{wanted}-2").folder.is_dir()
+
+
+def test_a_free_name_keeps_to_what_the_caller_refuses(make):
+    taken = ("teapot", "teapot-2")
+    assert worktrees.free_name("shop", "teapot", taken.__contains__) == "teapot-3"
+
+
+# A repo with no commits
+
+
+@pytest.fixture
+def new_repo(home, git):
+    folder = home / "Projects" / "new"
+    folder.mkdir(parents=True)
+    git("init", "--quiet", "-b", "trunk", cwd=folder)
+    return folder
+
+
+def test_an_empty_first_commit_leaves_the_owners_files_alone(new_repo, git):
+    (new_repo / "added.txt").write_text("mine\n", encoding="utf-8")
+    (new_repo / "other.txt").write_text("mine\n", encoding="utf-8")
+    git("add", "added.txt", cwd=new_repo)
+    assert worktrees.needs_first_commit(new_repo)
+
+    worktrees.add_first_commit(new_repo)
+
+    assert not worktrees.needs_first_commit(new_repo)
+    assert git("ls-tree", "-r", "HEAD", cwd=new_repo) == ""
+    assert git("rev-list", "--count", "trunk", cwd=new_repo) == "1"
+    assert git("status", "--porcelain", cwd=new_repo) == "A  added.txt\n?? other.txt"
+
+
+def test_a_repo_that_has_commits_gets_no_other(repo, git):
+    before = git("rev-parse", "HEAD", cwd=repo)
+    assert not worktrees.needs_first_commit(repo)
+
+    worktrees.add_first_commit(repo)
+
+    assert git("rev-parse", "HEAD", cwd=repo) == before
+
+
+def test_one_with_history_it_has_only_fetched_is_not_given_another_start(new_repo, origin, git):
+    git("remote", "add", "origin", str(origin), cwd=new_repo)
+    git("fetch", "--quiet", "origin", cwd=new_repo)
+
+    assert not worktrees.needs_first_commit(new_repo)
+
+
 def test_a_worktree_whose_folder_was_deleted_by_hand_is_explained(make, repo):
     shutil.rmtree(make().folder)
 

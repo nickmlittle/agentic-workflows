@@ -29,7 +29,7 @@ def show_help(ctx: typer.Context) -> None:
     typer.echo(ctx.parent.get_help())
 
 
-app = _group("One command for running coding agents. Without a command, it opens the menu.")
+app = _group("One command for running coding agents. Without a command, it opens the control panel.")
 app.callback(cls=Group, invoke_without_command=True, no_args_is_help=False)(menu.menu)
 ticket = _group("Tickets, whichever store is in use.")
 
