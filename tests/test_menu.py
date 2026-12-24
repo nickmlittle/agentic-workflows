@@ -400,6 +400,19 @@ def test_what_is_not_finished_is_not_offered(ae, make_task, shop, types):
     assert "nothing to tidy up" in result.stdout
 
 
+def test_one_with_an_env_file_of_its_own_stays(ae, make_task, shop, types):
+    (shop / ".git" / "info" / "exclude").write_text(".env\n", encoding="utf-8")
+    (make_task("one") / ".env").write_text("KEY=hush\n", encoding="utf-8")
+    types(TIDY)
+
+    result = ae()
+
+    assert result.exit_code == 0, result.stderr
+    assert "shop-one: has files that would be lost: .env (not in shop)" in result.stdout
+    assert "nothing to tidy up" in result.stdout
+    assert "hush" not in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("event", ["asked", "question"])
 def test_a_busy_agent_is_left_alone(ae, shop, terminal, types, event):
     """One that has only begun has no commits, so git would see nothing to lose."""

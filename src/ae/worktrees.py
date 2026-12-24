@@ -223,6 +223,7 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
             "Commit them, or delete what isn't needed.",
         )
     _nothing_git_overlooks(tree.folder)
+    _no_env_file_only_here(tree)
     branch = _branch(tree.folder)
     if not branch:
         raise AeError(f"{tree.folder} isn't on a branch.", "Put its work on a branch first.")
@@ -254,7 +255,7 @@ def _nothing_git_overlooks(folder: Path) -> None:
                 f"git was told to overlook changes to {name} in {folder}.",
                 "Run `git update-index --no-skip-worktree --no-assume-unchanged` on it, and look.",
             )
-    installed = {place for kind in INSTALLS for _, place, _ in kind}
+    installed = _installed()
     for place, folders, files in os.walk(folder):
         if Path(place) != folder and ".git" in (*folders, *files):
             raise AeError(
@@ -262,6 +263,51 @@ def _nothing_git_overlooks(folder: Path) -> None:
                 "Move or finish it, or delete it if a build tool put it there.",
             )
         folders[:] = [name for name in folders if name != ".git" and name not in installed]
+
+
+def _no_env_file_only_here(tree: Worktree) -> None:
+    """Refuse for an ignored .env file that isn't the same in the main checkout.
+
+    Never says what's in one. Other ignored files go with the folder.
+    """
+    ignored = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    lost = []
+    for name in _git(tree.folder, *ignored, "--", ":(glob,icase)**/.env*").split("\0"):
+        file = tree.folder / name
+        if not name or _installed().intersection(name.split("/")):
+            continue
+        if os.path.islink(file) and not os.path.exists(file):  # a link to nothing
+            continue
+        why = _why_not_same(file, tree.main / name, tree)
+        if why:
+            lost.append(f"{name} ({why})")
+    if lost:
+        # On one line, as Tidy up shows only the first.
+        more = [f"and {len(lost) - 10} more"] if len(lost) > 10 else []
+        raise AeError(
+            f"{tree.folder} has files that would be lost: {', '.join([*lost[:10], *more])}.",
+            f"The owner decides: copy what's needed to {tree.main}, or delete it here. "
+            "An agent asks them first, and gives only the file's name, not what's in it.",
+        )
+
+
+def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
+    where = tree.main.name
+    try:
+        if not kept.is_file():
+            return f"not in {where}"
+        if any(os.path.samefile(tree.folder, place) for place in kept.resolve().parents):
+            return f"only a link to it in {where}"
+        # Windows editors may change line endings and nothing else.
+        ours, theirs = (path.read_bytes().replace(b"\r\n", b"\n") for path in (file, kept))
+    except OSError:
+        return f"can't be compared with the one in {where}"
+    return "" if ours == theirs else f"differs from the one in {where}"
+
+
+def _installed() -> set[str]:
+    """The folders that dependencies are installed in."""
+    return {place for kind in INSTALLS for _, place, _ in kind}
 
 
 def _must_be_merged(tree: Worktree, branch: str, tip: str, base: Base, confirm: Confirm) -> None:
@@ -688,7 +734,7 @@ def _git(folder: Path, *args: str) -> str:
     done = _ask(folder, *args)
     if done.returncode:
         raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
-    return done.stdout.strip()
+    return done.stdout.strip("\r\n")  # a file's name may begin with a space
 
 
 def _ask(folder: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
