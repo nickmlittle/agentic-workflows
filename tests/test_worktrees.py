@@ -222,6 +222,16 @@ def test_a_name_that_differs_only_in_capitals_is_refused(place, make, git, repo,
         make("Fix")
 
 
+def test_the_part_before_a_slash_cannot_differ_only_in_capitals_either(make, git, repo):
+    """git would store it beside the other, and lose sight of it when it packs its branches."""
+    git("branch", "Ana/one", cwd=repo)
+
+    with pytest.raises(AeError, match="Ana/one"):
+        make("ana/two")
+
+    assert make("Ana/two").folder.is_dir()
+
+
 def test_a_worktree_whose_folder_was_deleted_by_hand_is_explained(make, repo):
     shutil.rmtree(make().folder)
 
@@ -489,6 +499,17 @@ def test_a_worktree_nothing_was_done_in_can_go(make, finish, git, repo):
 
     assert not tree.folder.exists()
     assert branches(git, repo) == ["main"]
+
+
+def test_a_branch_the_agent_renamed_is_finished(pushed, tip, squash, finish, git, repo, origin):
+    git("branch", "-m", "12-fix-login", cwd=pushed.folder)
+    git("push", "origin", "12-fix-login", ":fix-login", cwd=pushed.folder)
+    squash(tip, branch="12-fix-login")
+
+    finish(pushed)
+
+    assert not pushed.folder.exists()
+    assert branches(git, repo) == branches(git, origin) == ["main"]
 
 
 def test_ignored_files_do_not_keep_a_worktree(make, finish, repo):

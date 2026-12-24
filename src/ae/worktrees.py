@@ -151,11 +151,12 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
     branch = _branch(tree.folder)
     if not branch:
         raise AeError(f"{tree.folder} isn't on a branch.", "Put its work on a branch first.")
-    if not _same_folder(branch, tree.name):
-        # Finishing would delete that branch, which others may share.
+    left = [other for other in _branches(tree.folder) if _same_folder(other, tree.name)]
+    if left and branch not in left:
+        # Not renamed but switched. Finishing would delete that branch, which others may share.
         raise AeError(
             f"{tree.folder} is on the branch {branch}, not {tree.name}.",
-            f"Switch it back with `git switch {tree.name}`.",
+            f"Switch it back with `git switch {left[0]}`.",
         )
     return branch, _git(tree.folder, "rev-parse", "HEAD")
 
@@ -181,7 +182,10 @@ def _nothing_git_overlooks(folder: Path) -> None:
     installed = {place for kind in INSTALLS for _, place, _ in kind}
     for place, folders, files in os.walk(folder):
         if Path(place) != folder and ".git" in (*folders, *files):
-            raise AeError(f"There's another repo or worktree in {place}.", "Move or finish that first.")
+            raise AeError(
+                f"There's another repo or worktree in {place}.",
+                "Move or finish it, or delete it if a build tool put it there.",
+            )
         folders[:] = [name for name in folders if name != ".git" and name not in installed]
 
 
@@ -334,6 +338,14 @@ def _same_folder(one: str, other: str) -> bool:
     return _folder_name(one).casefold() == _folder_name(other).casefold()
 
 
+def _only_capitals_differ(one: str, other: str) -> bool:
+    """In the first part that differs: git keeps a branch's parts as folders."""
+    for ours, theirs in zip(one.split("/"), other.split("/")):
+        if ours != theirs:
+            return ours.casefold() == theirs.casefold()
+    return False
+
+
 def _aside(folder: Path) -> Path:
     return folder.with_name(f"{folder.name}.ae-moving")
 
@@ -422,10 +434,10 @@ def _add(tree: Worktree, origin: Origin, tell: Tell) -> None:
             f"git still has a worktree at {folder}, but the folder is gone.",
             f"If it was moved, put it back. If not, run `git worktree prune` in {tree.main}.",
         )
-    ours = _git(tree.main, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").splitlines()
+    ours = _branches(tree.main)
     for branch in (*ours, *origin.branches):
         # Where capitals aren't told apart, git would open that branch under this name.
-        if branch != name and branch.casefold() == name.casefold():
+        if _only_capitals_differ(branch, name):
             raise AeError(f"There's already a branch called {branch}.", "Use that name, or another.")
     if name in ours:
         _git(tree.main, "worktree", "add", "--quiet", folder, name)
@@ -497,6 +509,10 @@ def _on_origin(branch: str) -> str:
 def _branch(folder: Path) -> str:
     """The branch checked out there. Empty when there is none."""
     return _git(folder, "branch", "--show-current")
+
+
+def _branches(folder: Path) -> list[str]:
+    return _git(folder, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").splitlines()
 
 
 def _git(folder: Path, *args: str) -> str:
