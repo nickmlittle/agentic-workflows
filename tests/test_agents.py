@@ -661,6 +661,30 @@ def test_nothing_is_typed_until_the_first_message_is_in(ae, launch, hear, typed)
     assert [text.split("] ")[1] for text in typed()] == ["one", "two"]
 
 
+def test_a_first_message_that_never_goes_in_needs_the_owner(ae, launch, hear, typed, later):
+    """Such as when its hooks are blocked half-way. Nothing may wait without a word."""
+    launch(message="Fix the login")
+    hear("started")
+    ae("send", "shop-login", "hello")
+    assert doing() == READY
+
+    later(9)
+
+    assert doing() == NEEDS_YOU
+    assert ae("wait", "shop-login").stdout == "shop-login needs you.\n"
+    why = "hasn't taken in its first message yet"
+    assert f"1 message held: it {why}" in ae("list").stdout
+    (listed,) = json.loads(ae("list", "--json").stdout)["agents"]
+    assert (listed["held"], listed["held_because"]) == (1, why)
+    assert why in ae("send", "shop-login", "again").stdout
+    assert typed() == []
+
+    hear("asked")  # the owner sends it, or something else
+
+    assert doing() == WORKING
+    assert len(typed()) == 2
+
+
 def test_an_agent_opened_again_waits_for_its_new_first_message(launch, hear, ae, typed):
     launch(message="Fix the login")
     hear("asked")
@@ -856,6 +880,7 @@ def test_list_shows_everyone(ae, launch, hear, tmp_path):
         "ticket": "12",
         "folder": str(tmp_path / "shop-login"),
         "held": 1,
+        "held_because": "needs the owner",
     }
 
 

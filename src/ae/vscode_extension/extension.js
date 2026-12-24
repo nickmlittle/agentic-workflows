@@ -79,7 +79,8 @@ function lookUp(agent) {
     const file = path.join(dataFolder(), 'agents', `${agent.name}.json`);
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (record.run !== agent.run) return { doing: 'unknown', held: 0 };
-    const late = record.doing === 'starting' && Date.now() / 1000 > record.needs_you_after;
+    const starting = record.doing === 'starting' || (record.doing === 'ready' && record.expects_first);
+    const late = starting && Date.now() / 1000 > record.needs_you_after;
     return { doing: late ? 'needs you' : record.doing, held: record.held.length };
   } catch {
     return { doing: 'unknown', held: 0 };

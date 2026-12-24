@@ -747,6 +747,20 @@ def test_going_to_the_next_agent_that_needs_the_owner(open_agent, window):
     assert seen == ["b", "c", "b"]
 
 
+def test_the_sidebar_shows_a_first_message_that_never_goes_in(
+    standin_tool, module, monkeypatch, shop, window
+):
+    monkeypatch.setattr(standin_tool, "start", lambda start: tools.Launch(("standin",), start.folder))
+    monkeypatch.setattr(agents, "STARTS_WITHIN", 0.8)
+    start = tools.Start("shop-login", shop, "Fix the login")
+    agent = agents.launch(standin_tool, start, shop, module)
+    agents.hear(agent.name, agent.run, tools.Report("ready", first=True), tick())
+    assert window.do("sidebar")["items"][0]["description"] == "ready"
+    time.sleep(1)
+
+    assert window.do("sidebar")["items"][0]["description"] == "needs you"
+
+
 # Setting up
 
 

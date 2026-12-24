@@ -90,13 +90,20 @@ class Agent:
             return STOPPED
         if tools.OPEN in self.questions.values():
             return NEEDS_YOU
-        if self.status == STARTING and clock() > self.needs_you_after:
+        slow = self.status == STARTING or self.is_missing_first
+        if slow and clock() > self.needs_you_after:
             return NEEDS_YOU
         return self.status
 
     @property
+    def is_missing_first(self) -> bool:
+        return self.expects_first and self.status == READY
+
+    @property
     def why_not_type(self) -> str:
-        """Why typing now could answer a question meant for the owner. Empty if it's safe."""
+        """Why typing now could get lost, or answer a question for the owner. Empty if it's safe."""
+        if self.is_missing_first:
+            return "hasn't taken in its first message yet"
         why = {
             STARTING: "is still starting",
             NEEDS_YOU: "needs the owner",
@@ -105,8 +112,6 @@ class Agent:
         }.get(self.doing, "")
         if why:
             return why
-        if self.expects_first:
-            return "hasn't taken in its first message yet"
         if set(self.questions.values()) - {tools.NONE}:
             return "is in the middle of a step that may ask the owner something"
         return "" if self.window else "is still opening"
