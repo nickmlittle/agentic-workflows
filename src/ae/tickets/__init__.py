@@ -8,7 +8,7 @@ from typing import Callable
 
 from ae.errors import AeError
 from ae.modules import load
-from ae.settings import ProjectSettings, save_project
+from ae.settings import ProjectSettings, project_path, save_project
 
 NAMES = ("files", "github")
 
@@ -121,6 +121,11 @@ def choose(project: str, settings: ProjectSettings, agree: Callable[[str], bool]
 
 
 def open_store(project: str, settings: ProjectSettings) -> Store:
+    if settings.tickets == "files" and settings.tickets_repo:
+        raise AeError(
+            f"{project}'s settings name {settings.tickets_repo} for tickets, but say files.",
+            f"In {project_path(project)}, set tickets to github or take out tickets_repo.",
+        )
     return load(__name__, NAMES, settings.tickets, "a ticket store")(project, settings)
 
 

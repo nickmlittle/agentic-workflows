@@ -25,6 +25,7 @@ class FakeGitHub:
         self.page = 100  # no more than this many at a time
         self.drops_labels = False
         self.broken = {}  # method or mutation -> what gh says
+        self.loses_replies = False  # what's broken still happens, but gh doesn't hear of it
         self._lock = threading.Lock()
 
     @property
@@ -87,10 +88,11 @@ class FakeGitHub:
             found = self._issue(issue)
             if "comments(" in query:
                 found["comments"] = self._some(issue.comments, after)
-            return self._reply({"data": {"repository": {"issue": found}}})
-        still_open = [self._issue(i) for i in self.issues.values() if i.state == "OPEN"]
-        repository = {**self.info, "issues": self._some(still_open, after)}
-        return self._reply({"data": {"repository": repository}})
+            return self._reply({"data": _only_asked({"repository": {"issue": found}}, query)})
+        states = ("OPEN",) if "states: OPEN" in query else ("OPEN", "CLOSED")
+        issues = [self._issue(i) for i in self.issues.values() if i.state in states]
+        repository = {**self.info, "issues": self._some(issues, after)}
+        return self._reply({"data": _only_asked({"repository": repository}, query)})
 
     def _missing(self, path, message):
         parent = {"repository": None if len(path) == 1 else {"issue": None}}
@@ -120,8 +122,14 @@ class FakeGitHub:
 
     def _rest(self, method, path, payload):
         self.calls.append((method, path, payload))
+        if method in self.broken and not self.loses_replies:
+            return subprocess.CompletedProcess("gh", 1, "", self.broken[method])
+        reply = self._change(method, path, payload)
         if method in self.broken:
             return subprocess.CompletedProcess("gh", 1, "", self.broken[method])
+        return reply
+
+    def _change(self, method, path, payload):
         start = f"repos/{REPO}/issues"
         if (method, path) == ("POST", start):
             issue = self.add(payload["title"], payload["body"])
@@ -138,3 +146,13 @@ class FakeGitHub:
         return self._reply(
             {"number": issue.number, "node_id": f"I_{issue.number}", "labels": labels}
         )
+
+
+def _only_asked(answer, query):
+    """Leave out every field the query doesn't name, as GitHub would."""
+    if isinstance(answer, list):
+        return [_only_asked(item, query) for item in answer]
+    if not isinstance(answer, dict):
+        return answer
+    asked = set(re.findall(r"\w+", query))
+    return {name: _only_asked(value, query) for name, value in answer.items() if name in asked}

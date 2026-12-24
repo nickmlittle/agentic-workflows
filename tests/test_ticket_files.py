@@ -121,7 +121,7 @@ def test_text_that_cannot_be_saved_changes_nothing(store, folder):
         store.comment(ticket, "\ud800")
 
     assert (folder / "1.md").read_bytes() == before
-    assert {file.name for file in folder.iterdir()} == {"1.md", ".lock"}
+    assert {file.name for file in folder.iterdir()} == {"1.md", ".lock", ".last"}
 
 
 def test_separate_programs_writing_at_once_lose_nothing(store):
@@ -144,3 +144,37 @@ def test_separate_programs_writing_at_once_lose_nothing(store):
 def test_the_folder_is_never_outside_the_data_folder():
     with pytest.raises(AeError):
         settings.tickets_dir("../elsewhere")
+
+
+def test_a_number_is_never_used_twice(store, folder):
+    for title in ("One", "Two"):
+        store.new(tickets.Draft(title=title))
+    (folder / "2.md").unlink()
+
+    assert store.new(tickets.Draft(title="Three")).id == "3"
+
+
+def test_other_files_in_the_folder_are_left_out(store, folder):
+    store.new(tickets.Draft(title="One"))
+    (folder / "202612241030.md").write_text("notes", encoding="utf-8")
+
+    assert [ticket.id for ticket in store.open_tickets()] == ["1"]
+
+
+def test_capitals_typed_by_hand_do_not_matter(store, folder):
+    ticket = store.new(tickets.Draft(title="One")).id
+    path = folder / "1.md"
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("idea", "Done").replace("feature", "Bug").replace("medium", "HIGH")
+    path.write_text(text, encoding="utf-8")
+
+    shown = store.show(ticket)
+
+    assert (shown.status, shown.type, shown.priority) == ("done", "bug", "high")
+    assert store.open_tickets() == []
+
+
+def test_a_named_repo_is_never_quietly_ignored():
+    """As when "tickets" is misspelled in the settings file."""
+    with pytest.raises(AeError, match="someone/shop-tickets"):
+        tickets.open_store("shop", ProjectSettings(tickets_repo="someone/shop-tickets"))

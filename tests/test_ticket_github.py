@@ -144,6 +144,28 @@ def test_a_failure_stops_with_the_reason_and_never_uses_files(store, github, hom
     assert not (home / ".local").exists()
 
 
+@pytest.mark.parametrize("said", ["gh: HTTP 502", "error connecting to api.github.com"])
+def test_a_lost_reply_does_not_lead_to_a_second_copy(store, github, said):
+    github.add("One")
+    github.broken["POST"] = said
+    github.loses_replies = True
+
+    for attempt, look in (
+        (lambda: store.new(tickets.Draft(title="Two")), "ae ticket list"),
+        (lambda: store.comment("1", "hello"), "ae ticket show 1"),
+    ):
+        with pytest.raises(AeError, match="may have gone through") as error:
+            attempt()
+        assert look in error.value.next_step and "won't switch" in error.value.next_step
+
+
+def test_a_clear_no_is_not_called_a_maybe(store, github):
+    github.broken["POST"] = "gh: Validation Failed (HTTP 422)"
+
+    with pytest.raises(AeError, match="didn't do that"):
+        store.new(tickets.Draft(title="Two"))
+
+
 def test_an_answer_that_makes_no_sense_is_a_failure(gh):
     gh.when("api", stdout="<html>")
 
@@ -199,7 +221,7 @@ def test_a_public_repo_comes_with_a_warning(github):
 
     tickets.choose("shop", CHOSEN, lambda question: asked.append(question) or False)
 
-    assert "is public" in asked[0] and "private repo" in asked[0]
+    assert "is public" in asked[0] and "comment" in asked[0] and "private repo" in asked[0]
 
 
 def test_files_need_no_question():

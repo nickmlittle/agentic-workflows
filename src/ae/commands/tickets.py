@@ -16,7 +16,9 @@ from ae.settings import ProjectSettings, load_project
 from ae.tickets import PRIORITIES, STATUSES, TYPES, Draft, Store, Ticket, open_store
 
 FROM_INPUT = "`-` reads it from standard input."
-PARENT = typer.Option("", "--parent", metavar="TICKET", help="The ticket this one is part of.")
+PARENT = typer.Option(
+    None, "--parent", metavar="TICKET", help="The ticket this one is part of."
+)
 BLOCKED_BY = typer.Option(
     None, "--blocked-by", metavar="TICKET", help="A ticket this one waits for. Repeat for more."
 )
@@ -79,7 +81,9 @@ def list_tickets(as_json: bool = commands.JSON) -> None:
     """Show the tickets that aren't done."""
     tickets = _store().open_tickets()
     if as_json:
-        _answer({"tickets": [asdict(ticket) for ticket in tickets]})
+        # No comments: a store may leave them out here, and none would look like an answer.
+        rows = [asdict(ticket) for ticket in tickets]
+        _answer({"tickets": [{k: v for k, v in r.items() if k != "comments"} for r in rows]})
         return
     if not tickets:
         typer.echo("No open tickets.")
@@ -123,7 +127,7 @@ def new(
     priority: str = typer.Option(Draft.priority, "--priority", help=", ".join(PRIORITIES)),
     status: str = typer.Option(Draft.status, "--status", help=", ".join(STATUSES)),
     touches: str = typer.Option("", "--touches", help="What the work will change."),
-    parent: str = PARENT,
+    parent: Optional[str] = PARENT,
     blocked_by: Optional[List[str]] = BLOCKED_BY,
     as_json: bool = commands.JSON,
 ) -> None:
@@ -135,7 +139,7 @@ def new(
         priority=priority,
         status=status,
         touches=touches,
-        parent=_id(parent),
+        parent="" if parent is None else _id(parent),
         blocked_by=_ids(blocked_by),
     )
     made: Ticket = _store().new(draft)
@@ -166,25 +170,31 @@ def status(
 
 def link(
     ticket: str,
-    parent: str = PARENT,
+    parent: Optional[str] = PARENT,
     blocked_by: Optional[List[str]] = BLOCKED_BY,
     as_json: bool = commands.JSON,
 ) -> None:
     """Say which ticket this one belongs to or waits for."""
     ticket = _id(ticket)
-    if not parent and not blocked_by:
+    if parent is None and not blocked_by:
         raise AeError("Link it to what?", "Add --parent or --blocked-by, with a ticket.")
-    _store().link(ticket, _id(parent), _ids(blocked_by))
+    _store().link(ticket, "" if parent is None else _id(parent), _ids(blocked_by))
     _done(as_json, f"Linked ticket {ticket}.", {"id": ticket})
 
 
 def _store() -> Store:
     project = project_here()
-    return open_store(project, load_project(project) or ProjectSettings())
+    settings = load_project(project)
+    if settings is None:
+        typer.echo(f"{project} has no settings yet, so its tickets are in files.", err=True)
+    return open_store(project, settings or ProjectSettings())
 
 
 def _id(ticket: str) -> str:
-    return ticket.strip().lstrip("#")
+    number = ticket.strip().lstrip("#")
+    if not number:
+        raise AeError("A ticket's number is missing.", "See them with `ae ticket list`.")
+    return number
 
 
 def _ids(tickets: list[str] | None) -> tuple[str, ...]:

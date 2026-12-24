@@ -16,6 +16,7 @@ from ae.errors import AeError
 from ae.settings import ProjectSettings
 
 NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
+NOT_SIGNED_IN = 4  # gh's exit code for it
 TOUCHES = "**Touches:** "
 
 ISSUE = """
@@ -58,6 +59,14 @@ WAIT_FOR = """mutation($issue: ID!, $other: ID!) {
 }"""
 
 
+class Unanswered(AeError):
+    """GitHub gave no clear no, so it may have done what it was asked."""
+
+    @property
+    def reason(self) -> str:
+        return str(self).partition(": ")[2]
+
+
 class GitHubIssues(tickets.Store):
     def __init__(self, project: str, settings: ProjectSettings) -> None:
         self.repo = settings.tickets_repo
@@ -75,8 +84,8 @@ class GitHubIssues(tickets.Store):
         if self._look_at_repo()["visibility"] != "PUBLIC":
             return question
         return (
-            f"{self.repo} is public, so anyone will be able to read its tickets. "
-            f"A private repo, or files, would keep them private.\n{question}"
+            f"{self.repo} is public, so anyone can read its tickets, and usually "
+            f"add their own and comment, which agents will read too. A private repo, or files, would keep them private.\n{question}"
         )
 
     def open_tickets(self) -> list[tickets.Ticket]:
@@ -190,7 +199,17 @@ class GitHubIssues(tickets.Store):
         return self._call("graphql", query=query, variables=variables)["data"]["repository"]
 
     def _write(self, method: str, path: str, change: dict[str, Any]) -> dict[str, Any]:
-        return self._call("--method", method, f"repos/{self.repo}/issues{path}", **change)
+        """Change an issue. Only a POST makes something new, so only it can make two."""
+        try:
+            return self._call("--method", method, f"repos/{self.repo}/issues{path}", **change)
+        except Unanswered as error:
+            if method != "POST":
+                raise
+            look = f"ae ticket show {path.split('/')[1]}" if path else "ae ticket list"
+            raise AeError(
+                f"It may have gone through, but GitHub's answer got lost: {error.reason}",
+                f"Look with `{look}` before trying again. {NO_SWITCH}",
+            ) from error
 
     def _call(self, *args: str, **payload: Any) -> dict[str, Any]:
         """Everything goes in as JSON, so no text can be taken for an option or a file."""
@@ -208,7 +227,10 @@ class GitHubIssues(tickets.Store):
                 raise self._no_ticket(payload["variables"]["number"])
         if done.returncode or errors or not isinstance(answer, dict):
             reason = done.stderr.strip() or "its answer made no sense."
-            raise AeError(f"GitHub didn't do that: {reason}", NO_SWITCH)
+            refused = done.returncode == NOT_SIGNED_IN or re.search(r"HTTP 4\d\d", reason)
+            raise (AeError if refused else Unanswered)(
+                f"GitHub didn't do that: {reason}", NO_SWITCH
+            )
         return answer
 
     def _check_labels(self, issue: dict[str, Any], wanted: list[str]) -> None:

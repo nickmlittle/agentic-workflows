@@ -25,6 +25,7 @@ T = TypeVar("T")
 
 PATIENCE = 10  # seconds to wait for another program to finish with a file
 FENCE = "---"
+NUMBER = r"[1-9][0-9]{0,8}"
 COMMENT = re.compile(r"^## Comment (\d{4}-\d\d-\d\dT[\d:.]+Z)[ \t]*$", re.MULTILINE)
 
 
@@ -51,7 +52,8 @@ class Files(tickets.Store):
         with _reported(self.folder):
             self.folder.mkdir(parents=True, exist_ok=True)
         with locked(self.folder / ".lock"):
-            ticket = str(max(self._numbers(), default=0) + 1)
+            ticket = str(max([self._last(), *self._numbers()]) + 1)
+            _write(self.folder / ".last", f"{ticket}\n")
             _write(self.folder / f"{ticket}.md", _format(draft))
         return self.show(ticket)
 
@@ -83,16 +85,22 @@ class Files(tickets.Store):
 
         self._change(ticket, edit)
 
+    def _last(self) -> int:
+        """The last number given out, so that one moved away is never used again."""
+        path = self.folder / ".last"
+        with _reported(path):
+            return int(_read(path)) if path.exists() else 0
+
     def _numbers(self) -> list[int]:
         with _reported(self.folder):
             if not self.folder.exists():
                 return []
             names = [file.name for file in self.folder.iterdir()]
-        return sorted(int(n[:-3]) for n in names if re.fullmatch(r"[1-9][0-9]*\.md", n))
+        return sorted(int(n[:-3]) for n in names if re.fullmatch(NUMBER + r"\.md", n))
 
     def _path(self, ticket: str) -> Path:
         path = self.folder / f"{ticket}.md"
-        if not re.fullmatch(r"[1-9][0-9]{0,8}", ticket) or not path.exists():
+        if not re.fullmatch(NUMBER, ticket) or not path.exists():
             raise AeError(f"There's no ticket {ticket}.", "See them with `ae ticket list`.")
         return path
 
@@ -216,9 +224,9 @@ def _parse(ticket: str, content: str, path: Path) -> tickets.Ticket:
         id=ticket,
         title=details.get("title", ""),
         text=_unescape(text),
-        type=details.get("type", ""),
-        priority=details.get("priority", ""),
-        status=details.get("status", ""),
+        type=details.get("type", "").lower(),
+        priority=details.get("priority", "").lower(),
+        status=details.get("status", "").lower(),
         touches=details.get("touches", ""),
         parent=details.get("parent", "").lstrip("#"),
         blocked_by=tuple(re.findall(r"[^\s,#]+", details.get("blocked by", ""))),

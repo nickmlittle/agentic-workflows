@@ -1,8 +1,11 @@
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
-from ae import settings, tickets
+from ae import cli, settings, tickets
 from ae.settings import ProjectSettings
 
 
@@ -112,6 +115,10 @@ def test_long_text_can_be_piped_in(ask):
         ["link", "1"],
         ["link", "1", "--parent", "1"],
         ["link", "1", "--blocked-by", "1"],
+        ["link", "1", "--blocked-by", ""],
+        ["link", "1", "--parent", "#"],
+        ["new", "One", "--blocked-by", ""],
+        ["new", "One", "--parent", ""],
         ["status", "1", "lost"],
         ["show", "9"],
         ["new", "two\nlines"],
@@ -160,3 +167,40 @@ def test_the_projects_own_store_is_used(ae, gh):
     assert result.exit_code == 1
     assert "Bad credentials" in result.stderr
     assert tickets.open_store("shop", ProjectSettings()).open_tickets() == []
+
+
+def test_the_list_does_not_pretend_to_know_the_comments(ask):
+    ask("comment", ask("new", "One")["id"], "hello")
+
+    assert "comments" not in ask("list")["tickets"][0]
+
+
+def test_it_says_when_a_project_has_no_settings(ae):
+    assert "shop has no settings yet" in ae("ticket", "list").stderr
+
+    settings.save_project("shop", ProjectSettings())
+    assert ae("ticket", "list").stderr == ""
+
+
+def test_text_arrives_as_typed_from_a_real_command_line(ask, in_repo):
+    """Typer would otherwise fill in $NAMES, ~ and * on Windows."""
+    typed = "$DEMO %DEMO% ~ *"
+    command = [sys.executable, "-m", "ae.cli", "ticket"]
+    environment = {**os.environ, "DEMO": "filled in"}
+
+    for args in (["new", typed], ["new", "~"], ["comment", "1", typed]):
+        subprocess.run([*command, *args], cwd=in_repo, env=environment, check=True)
+
+    assert ask("show", "1")["title"] == typed
+    assert ask("show", "1")["comments"][0]["text"] == typed
+    assert ask("show", "2")["title"] == "~"
+
+
+def test_the_command_line_is_told_not_to_fill_anything_in(monkeypatch):
+    """The same on every system, as the test above can only fail on Windows."""
+    given = {}
+    monkeypatch.setattr("ae.cli.app", lambda **options: given.update(options))
+
+    cli.main()
+
+    assert given["windows_expand_args"] is False
