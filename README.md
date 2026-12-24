@@ -2,7 +2,7 @@
 
 One command for running coding agents on a Mac or Windows laptop.
 
-`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Setup, tickets and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
+`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Setup, opening agents and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
 
 ## Install
 
@@ -61,7 +61,7 @@ The old `install.sh` made a link at `~/bin/ae` that runs `ae` straight from your
 
 ## Commands
 
-These work today. They need [Claude Code](https://code.claude.com/docs), and `ae review` needs [`gh`](https://cli.github.com).
+These work today. The ones that make worktrees need [Claude Code](https://code.claude.com/docs), and `ae review` needs [`gh`](https://cli.github.com).
 
 | Command | Does |
 | --- | --- |
@@ -72,6 +72,7 @@ These work today. They need [Claude Code](https://code.claude.com/docs), and `ae
 | `ae clean` | Lets you pick Claude worktrees to remove |
 | `ae ctx` | Shows the current repo and worktree |
 | `ae doctor` | Checks what's installed |
+| `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
 | `ae finish <name>` | Removes a finished worktree, only if nothing would be lost |
 
 `ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
