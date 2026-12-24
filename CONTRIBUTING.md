@@ -24,6 +24,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `files.py` | Files that several programs change at once. |
+| `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost. |
+| `owner.py` | Questions only the owner can answer. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
 | `old.py` | The commands from before the design, until the menu replaces them. |
 

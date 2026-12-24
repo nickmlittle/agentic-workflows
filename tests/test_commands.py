@@ -13,7 +13,6 @@ NOT_BUILT = [
     ["open", "fix-login", "--ticket", "12", "--role", "reviewer", "--level", "risky"],
     ["focus", "fix-login"],
     ["close", "fix-login"],
-    ["finish", "fix-login"],
     ["ticket", "list"],
     ["ticket", "show", "12"],
     ["ticket", "new", "Fix the login"],
