@@ -610,7 +610,7 @@ def test_when_a_process_began_is_the_same_in_every_time_zone(monkeypatch):
     began = set()
     for zone in ("UTC0", "XXX-9"):
         monkeypatch.setenv("TZ", zone)
-        began.add(vscode._began(os.getpid()))
+        began.add(process.began(os.getpid()))
 
     assert len(began) == 1 and began != {""}
 
