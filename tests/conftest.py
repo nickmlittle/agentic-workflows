@@ -2,11 +2,17 @@
 
 import inspect
 import subprocess
+import sys
+import types
 
 import pytest
+from standins import StandInGh, StandInTerminal, StandInTool
 from typer.testing import CliRunner
 
+from ae import process, terminals, tools
 from ae.cli import app
+
+pytest.register_assert_rewrite("contracts")
 
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Test",
@@ -66,3 +72,37 @@ def repo(home, git):
     git("add", ".", cwd=path)
     git("commit", "-m", "First", cwd=path)
     return path
+
+
+def _use(monkeypatch, kind, module):
+    built = types.ModuleType(f"{kind.__name__}.{module.name}")
+    built.MODULE = lambda: module
+    monkeypatch.setitem(sys.modules, built.__name__, built)
+    monkeypatch.setattr(kind, "NAMES", (*kind.NAMES, module.name))
+    return module
+
+
+@pytest.fixture
+def standin_tool(monkeypatch):
+    """An AI tool called "standin" that `ae.tools.get` finds."""
+    return _use(monkeypatch, tools, StandInTool())
+
+
+@pytest.fixture
+def standin_terminal(monkeypatch):
+    """A terminal called "standin" that `ae.terminals.get` finds."""
+    return _use(monkeypatch, terminals, StandInTerminal())
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """Answers every `gh` call made through `ae.process.run`; other programs are real."""
+    stand_in, really_run = StandInGh(), process._execute
+
+    def execute(args, cwd, text):
+        if args[0] == "gh":
+            return stand_in.run(args[1:], text)
+        return really_run(args, cwd, text)
+
+    monkeypatch.setattr(process, "_execute", execute)
+    return stand_in

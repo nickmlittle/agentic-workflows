@@ -1,0 +1,60 @@
+"""Terminals: where agents open."""
+
+from __future__ import annotations
+
+from abc import abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+
+from ae.modules import Module, load
+from ae.tools import Launch
+
+NAMES = ("cmux", "vscode", "plain")  # in the order setup suggests them
+
+# What a terminal may say it `cannot` do.
+SEND = "send a message"
+FOCUS = "go to an agent"
+CLOSE = "close an agent"
+SEE = "see whether an agent is open"
+ABILITIES = (SEND, FOCUS, CLOSE, SEE)
+
+
+@dataclass(frozen=True)
+class Opening:
+    agent: str
+    project: Path  # the main checkout; its name groups a project's agents
+    launch: Launch
+
+
+class Terminal(Module):
+    runs_on: tuple[str, ...] = ("darwin", "win32")  # as in sys.platform
+
+    @abstractmethod
+    def open(self, opening: Opening) -> str:
+        """Open an agent without moving the owner's cursor.
+
+        Gives back the terminal's own id for it, which the methods below take.
+        """
+
+    # A terminal leaves out the ones it says it `cannot` do.
+
+    def send(self, window: str, text: str) -> None:
+        """Type `text` as one message, whatever is in it, and enter it.
+
+        Whether it's safe to type now is for the caller to have checked.
+        """
+        raise self.refuse(SEND)
+
+    def focus(self, window: str) -> None:
+        raise self.refuse(FOCUS)
+
+    def close(self, window: str) -> None:
+        """Close it if it's open."""
+        raise self.refuse(CLOSE)
+
+    def is_open(self, window: str) -> bool:
+        raise self.refuse(SEE)
+
+
+def get(name: str) -> Terminal:
+    return load(__name__, NAMES, name, "a terminal")()

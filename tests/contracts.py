@@ -1,0 +1,281 @@
+"""What every AI tool, terminal and ticket store must do.
+
+To test a new module, subclass one of these in a test file as `Test...` and give it
+the fixture it asks for. The rest runs by itself.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from ae import terminals, tickets, tools
+from ae.errors import AeError, CannotDo
+from ae.modules import Found
+from ae.settings import AUTO
+
+AWKWARD = "Fix \"it\", 'please' & don't\n  touch $HOME, 100% or `this` — ok?"
+SKIPS_ALL_CHECKS = ("dangerously", "yolo", "bypass", "skip-permissions", "allow-all")
+
+
+class ModuleContract:
+    abilities = ()
+
+    def test_describes_itself(self, module):
+        assert module.name and module.label and module.how_to_install
+        found = module.find()
+        assert found is None or isinstance(found, Found)
+
+    def test_says_what_to_do_by_hand_for_everything_it_cannot_do(self, module):
+        assert set(module.cannot) <= set(self.abilities)
+        assert all(module.cannot.values())
+
+
+class ToolContract(ModuleContract):
+    """Needs a `module` fixture: the AI tool."""
+
+    abilities = tools.ABILITIES
+
+    def start(self, tmp_path, **changes):
+        values = {"name": "shop-login", "folder": tmp_path, "message": AWKWARD, **changes}
+        return tools.Start(**values)
+
+    def test_start_passes_the_message_whole_in_the_right_folder(self, module, tmp_path):
+        launch = module.start(self.start(tmp_path))
+
+        assert launch.folder == tmp_path
+        assert any(AWKWARD in part for part in launch.command)
+
+    def test_auto_leaves_model_and_effort_to_the_tool(self, module, tmp_path):
+        assert module.models[0] == AUTO and module.efforts[0] == AUTO
+        plain = module.start(self.start(tmp_path))
+
+        assert AUTO not in plain.command
+
+    def test_every_model_and_effort_offered_changes_the_command(self, module, tmp_path):
+        plain = module.start(self.start(tmp_path))
+        for model in module.models[1:]:
+            command = module.start(self.start(tmp_path, model=model)).command
+            assert command != plain.command and any(model in part for part in command)
+        for effort in module.efforts[1:]:
+            assert module.start(self.start(tmp_path, effort=effort)) != plain
+
+    def test_auto_permissions_work_or_are_refused(self, module, tmp_path):
+        auto = self.start(tmp_path, permissions="auto")
+        if module.can(tools.AUTO_PERMISSIONS):
+            assert module.start(auto) != module.start(self.start(tmp_path))
+        else:
+            with pytest.raises(CannotDo) as refusal:
+                module.start(auto)
+            assert refusal.value.next_step
+
+    def test_no_choice_skips_all_checks(self, module, tmp_path):
+        choices = ["ask"] + ["auto"] * module.can(tools.AUTO_PERMISSIONS)
+        for permissions in choices:
+            start = self.start(tmp_path, permissions=permissions)
+            for launch in (module.start(start), module.resume(start, "abc-123")):
+                command = " ".join(launch.command).lower()
+                assert not [word for word in SKIPS_ALL_CHECKS if word in command]
+
+    def test_resume_goes_back_to_a_conversation(self, module, tmp_path):
+        start = self.start(tmp_path, message="")
+        known = module.resume(start, "abc-123")
+
+        assert any("abc-123" in part for part in known.command)
+        assert known.folder == tmp_path
+        assert module.resume(start).command != module.start(start).command
+
+    def test_the_skill_goes_in_the_owners_home_folder(self, module):
+        assert Path.home() in module.skill_folder.parents
+
+
+class TerminalContract(ModuleContract):
+    """Needs a `module` fixture: the terminal. If it can send, also `typed`."""
+
+    abilities = terminals.ABILITIES
+
+    def typed(self, module, window):
+        """The messages that reached an agent, in order. Say how to find out."""
+        raise NotImplementedError
+
+    @pytest.fixture
+    def open_agent(self, module, tmp_path):
+        def run(agent="shop-login"):
+            launch = tools.Launch(("standin", AWKWARD), tmp_path, {"AE_AGENT": agent})
+            return module.open(terminals.Opening(agent, tmp_path / "shop", launch))
+
+        return run
+
+    def need(self, module, ability):
+        if not module.can(ability):
+            pytest.skip(f"{module.label} says it can't {ability}")
+
+    def test_names_real_systems(self, module):
+        assert module.runs_on and set(module.runs_on) <= {"darwin", "win32", "linux"}
+
+    def test_each_agent_opened_gets_its_own_id(self, open_agent):
+        first, second = open_agent("shop-one"), open_agent("shop-two")
+
+        assert first and second and first != second
+
+    def test_refuses_what_it_said_it_cannot_do(self, module, open_agent):
+        window = open_agent()
+        attempts = {
+            terminals.SEND: lambda: module.send(window, "hello"),
+            terminals.FOCUS: lambda: module.focus(window),
+            terminals.CLOSE: lambda: module.close(window),
+            terminals.SEE: lambda: module.is_open(window),
+        }
+        for ability in module.cannot:
+            with pytest.raises(CannotDo) as refusal:
+                attempts[ability]()
+            assert refusal.value.next_step == module.cannot[ability]
+
+    def test_a_message_arrives_whole_and_only_where_it_was_sent(self, module, open_agent):
+        self.need(module, terminals.SEND)
+        window, other = open_agent("shop-one"), open_agent("shop-two")
+
+        module.send(window, AWKWARD)
+        module.send(window, "second")
+
+        assert self.typed(module, window) == [AWKWARD, "second"]
+        assert self.typed(module, other) == []
+
+    def test_sees_what_is_open(self, module, open_agent):
+        self.need(module, terminals.SEE)
+        self.need(module, terminals.CLOSE)
+        window, other = open_agent("shop-one"), open_agent("shop-two")
+
+        module.close(window)
+
+        assert not module.is_open(window)
+        assert module.is_open(other)
+
+    def test_closing_what_is_already_closed_is_fine(self, module, open_agent):
+        self.need(module, terminals.CLOSE)
+        window = open_agent()
+
+        module.close(window)
+        module.close(window)
+
+    def test_an_agent_that_is_gone_is_reported(self, module, open_agent):
+        self.need(module, terminals.CLOSE)
+        window = open_agent()
+        module.close(window)
+
+        for ability, attempt in {
+            terminals.SEND: lambda: module.send(window, "hello"),
+            terminals.FOCUS: lambda: module.focus(window),
+        }.items():
+            if module.can(ability):
+                with pytest.raises(AeError):
+                    attempt()
+
+    def test_goes_to_an_open_agent(self, module, open_agent):
+        self.need(module, terminals.FOCUS)
+
+        module.focus(open_agent())
+
+
+class StoreContract:
+    """Needs a `store` fixture: an empty ticket store."""
+
+    def test_an_empty_store_is_ready(self, store):
+        store.check()
+        assert store.open_tickets() == []
+
+    def test_a_ticket_comes_back_as_written(self, store):
+        epic = store.new(tickets.Draft(title="The shop", type="epic"))
+        first = store.new(tickets.Draft(title="First"))
+        draft = tickets.Draft(
+            title="Fix the login — überall",
+            text=AWKWARD,
+            type="bug",
+            priority="high",
+            status="ready",
+            touches="login page, settings",
+            parent=epic.id,
+            blocked_by=(first.id,),
+        )
+
+        made = store.new(draft)
+
+        assert made.id not in ("", epic.id, first.id)
+        shown = store.show(made.id)
+        assert {name: getattr(shown, name) for name in vars(draft)} == vars(draft)
+        assert shown.id == made.id
+        assert list(shown.comments) == []
+
+    def test_comments_are_kept_in_order(self, store):
+        ticket = store.new(tickets.Draft(title="One")).id
+
+        store.comment(ticket, AWKWARD)
+        store.comment(ticket, "second")
+
+        comments = store.show(ticket).comments
+        assert [comment.text for comment in comments] == [AWKWARD, "second"]
+        assert all(comment.at for comment in comments)
+
+    def test_comments_made_at_the_same_moment_are_all_kept(self, store):
+        ticket = store.new(tickets.Draft(title="Busy")).id
+        texts = [f"comment {number}" for number in range(8)]
+
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(lambda text: store.comment(ticket, text), texts))
+
+        assert sorted(c.text for c in store.show(ticket).comments) == texts
+
+    def test_status_changes_and_done_tickets_leave_the_list(self, store):
+        one = store.new(tickets.Draft(title="One")).id
+        two = store.new(tickets.Draft(title="Two")).id
+
+        for status in tickets.STATUSES:
+            store.set_status(one, status)
+            assert store.show(one).status == status
+
+        assert [ticket.id for ticket in store.open_tickets()] == [two]
+
+    def test_links_are_added_to_those_already_there(self, store):
+        epic, a, b, ticket = (
+            store.new(tickets.Draft(title=title)).id for title in ("Epic", "A", "B", "C")
+        )
+
+        store.link(ticket, blocked_by=(a,))
+        store.link(ticket, parent=epic)
+        store.link(ticket, blocked_by=(b, a))
+
+        shown = store.show(ticket)
+        assert shown.parent == epic
+        assert sorted(shown.blocked_by) == sorted((a, b))
+
+    def test_a_ticket_that_is_not_there_is_reported(self, store):
+        known = store.new(tickets.Draft(title="One")).id
+        for attempt in (
+            lambda: store.show("999"),
+            lambda: store.comment("999", "hello"),
+            lambda: store.set_status("999", "ready"),
+            lambda: store.link("999", parent=known),
+            lambda: store.link(known, parent="999"),
+            lambda: store.link(known, blocked_by=("999",)),
+        ):
+            with pytest.raises(AeError):
+                attempt()
+
+    @pytest.mark.parametrize(
+        "wrong",
+        [{"title": " "}, {"type": "wish"}, {"priority": "urgent"}, {"status": "lost"}],
+        ids=str,
+    )
+    def test_a_ticket_with_something_wrong_is_not_written(self, store, wrong):
+        with pytest.raises(AeError):
+            store.new(tickets.Draft(**{"title": "One", **wrong}))
+
+        assert store.open_tickets() == []
+
+    def test_a_status_nobody_knows_is_refused(self, store):
+        ticket = store.new(tickets.Draft(title="One", status="ready")).id
+
+        with pytest.raises(AeError):
+            store.set_status(ticket, "lost")
+
+        assert store.show(ticket).status == "ready"

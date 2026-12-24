@@ -1,0 +1,186 @@
+"""Stand-ins for the things tests must not really open or call.
+
+Tests get them through the `standin_tool`, `standin_terminal` and `gh` fixtures.
+"""
+
+import subprocess
+from itertools import count
+from pathlib import Path
+
+from ae import terminals, tickets, tools
+from ae.errors import AeError
+from ae.modules import Found
+from ae.settings import AUTO
+
+
+class StandInTool(tools.Tool):
+    name = "standin"
+    label = "Stand-in tool"
+    how_to_install = "It only exists in tests."
+    models = (AUTO, "small", "large")
+    efforts = (AUTO, "high")
+
+    def __init__(self):
+        self.found = Found(Path("standin"), "1.0")
+        self.skill_folder = Path.home() / ".standin" / "skills"
+
+    def find(self):
+        return self.found
+
+    def start(self, start):
+        return self._launch(start, [])
+
+    def resume(self, start, session=""):
+        return self._launch(start, ["--resume", session or "last"])
+
+    def _launch(self, start, extra):
+        command = ["standin", "--name", start.name, *extra]
+        if start.model != AUTO:
+            command += ["--model", start.model]
+        if start.effort != AUTO:
+            command += ["--effort", start.effort]
+        if start.permissions == "auto":
+            if not self.can(tools.AUTO_PERMISSIONS):
+                raise self.refuse(tools.AUTO_PERMISSIONS)
+            command.append("--auto")
+        return tools.Launch((*command, start.message), start.folder)
+
+
+class LimitedTool(StandInTool):
+    """Can do only what every AI tool must."""
+
+    cannot = {
+        tools.AUTO_PERMISSIONS: "Choose 'ask me' in ae setup.",
+        tools.STATUS: "Look at its window.",
+        tools.OWN_REVIEWER: "Use ae open --role reviewer.",
+    }
+
+
+class StandInTerminal(terminals.Terminal):
+    name = "standin"
+    label = "Stand-in terminal"
+    how_to_install = "It only exists in tests."
+
+    def __init__(self):
+        self.opened = {}  # id -> Opening
+        self.typed = {}  # id -> messages
+        self.focused = ""
+        self._ids = count(1)
+
+    def find(self):
+        return Found(Path("standin"), "1.0")
+
+    def open(self, opening):
+        window = str(next(self._ids))
+        self.opened[window] = opening
+        self.typed[window] = []
+        return window
+
+    def send(self, window, text):
+        self._must_be_open(window)
+        self.typed[window].append(text)
+
+    def focus(self, window):
+        self._must_be_open(window)
+        self.focused = window
+
+    def close(self, window):
+        self.opened.pop(window, None)
+
+    def is_open(self, window):
+        return window in self.opened
+
+    def _must_be_open(self, window):
+        if window not in self.opened:
+            raise AeError("That agent isn't open.")
+
+
+class LimitedTerminal(terminals.Terminal):
+    """Can only open things, like a plain terminal."""
+
+    name = "limited"
+    label = "Limited terminal"
+    how_to_install = "It only exists in tests."
+    cannot = {
+        terminals.SEND: "Type it yourself.",
+        terminals.FOCUS: "Find its tab.",
+        terminals.CLOSE: "Close its tab.",
+        terminals.SEE: "Look for its tab.",
+    }
+
+    def __init__(self):
+        self._ids = count(1)
+
+    def find(self):
+        return Found(Path("limited"))
+
+    def open(self, opening):
+        return str(next(self._ids))
+
+
+class MemoryStore(tickets.Store):
+    """Only here to show that the shared ticket tests can be passed."""
+
+    def __init__(self, project, settings):
+        self.tickets = {}
+
+    def check(self):
+        pass
+
+    def open_tickets(self):
+        return [ticket for ticket in self.tickets.values() if ticket.status != "done"]
+
+    def show(self, ticket):
+        if ticket not in self.tickets:
+            raise AeError(f"There's no ticket {ticket}.")
+        return self.tickets[ticket]
+
+    def new(self, draft):
+        draft.check()
+        for other in (draft.parent, *draft.blocked_by):
+            if other:
+                self.show(other)
+        ticket = tickets.Ticket(**vars(draft), id=str(len(self.tickets) + 1))
+        self.tickets[ticket.id] = ticket
+        return ticket
+
+    def comment(self, ticket, text):
+        comment = tickets.Comment(text, "2030-01-01T00:00:00Z")
+        self.show(ticket).comments.append(comment)
+
+    def set_status(self, ticket, status):
+        tickets.check_status(status)
+        self.show(ticket).status = status
+
+    def link(self, ticket, parent="", blocked_by=()):
+        found = self.show(ticket)
+        for other in (parent, *blocked_by):
+            if other:
+                self.show(other)
+        found.parent = parent or found.parent
+        found.blocked_by = tuple(dict.fromkeys((*found.blocked_by, *blocked_by)))
+
+
+class StandInGh:
+    """Answers `gh` as told, and fails the test on any call it wasn't told about.
+
+    gh.when("auth", "status", code=1, stderr="not signed in")
+    gh.when("issue", "create", answer=lambda args, text: "https://...")
+    """
+
+    def __init__(self):
+        self.calls = []  # (arguments, what it was given to read)
+        self._answers = []
+
+    def when(self, *start, stdout="", stderr="", code=0, answer=None):
+        """The latest answer whose words match the start of the call is used."""
+        self._answers.insert(0, (start, stdout, stderr, code, answer))
+
+    def run(self, args, text):
+        args = tuple(args)
+        self.calls.append((args, text))
+        for start, stdout, stderr, code, answer in self._answers:
+            if args[: len(start)] == start:
+                out = answer(args, text) if answer else stdout
+                return subprocess.CompletedProcess(("gh", *args), code, out, stderr)
+        raise AssertionError(f"The test didn't say how to answer: gh {' '.join(args)}")
