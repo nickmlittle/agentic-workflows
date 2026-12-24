@@ -968,6 +968,14 @@ def test_of_a_long_answer_the_start_and_the_end_are_kept(launch, hear):
     assert len(said) < 5000
 
 
+def test_a_very_long_reason_is_cut(launch, hear):
+    """It's in the record, which is written again at each report."""
+    launch()
+    hear("question", why="wants to run " + "x" * 100_000)
+
+    assert len(agents.get("shop-login").why) < 1000
+
+
 def test_an_agent_that_picks_up_its_conversation_still_has_its_last_words(launch, hear):
     launch()
     hear("started", session="talk-1")

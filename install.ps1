@@ -164,14 +164,12 @@ function Install-Ae {
         }
     }
 
-    # Windows can't replace the files of an open panel. It leaves a note with its process number.
-    # A note older than the process is from a panel that's gone.
+    # Windows can't replace the files of an open panel, nor remove the note that it keeps open.
+    # One that can be removed is from a panel that's gone.
     $data = $env:AE_DATA_DIR
     if (-not $data) { $data = Join-Path $userFolder '.local\share\ae' }
     foreach ($note in Get-ChildItem -Path (Join-Path $data 'panels') -Filter '*.txt' -ErrorAction SilentlyContinue) {
-        if ($note.BaseName -notmatch '^\d+$') { continue }
-        $running = Get-Process -Id $note.BaseName -ErrorAction SilentlyContinue
-        if ($running -and $running.StartTime -le $note.LastWriteTime) {
+        try { Remove-Item -LiteralPath $note.FullName } catch {
             Stop-Install 'ae is open in another window. Nothing was changed.',
                 'Close ae there (Something else, then Close ae), and run this again. Agents can stay open.'
         }

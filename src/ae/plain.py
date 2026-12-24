@@ -55,6 +55,7 @@ def column(text: str, room: int) -> str:
 
 
 def wrap(text: str, room: int) -> list[str]:
+    room = max(2, room)  # as wide as one character can be
     lines = [""]
     for word in text.split():
         while width(word) > room:

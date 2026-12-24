@@ -207,6 +207,16 @@ def test_the_project_used_last_comes_first(laptop, git, standin_terminal, standi
     assert [one.name for one in overview.look().projects] == ["old-maps", "shop"]
 
 
+def test_a_project_with_an_agent_open_is_above_the_closed_ones(
+    laptop, standin_terminal, standin_tool, monkeypatch
+):
+    save_project("old-maps", ProjectSettings(local_main="main"))
+    open_one("old-maps-lead", laptop.with_name("old-maps"), standin_terminal, standin_tool)
+    monkeypatch.setattr(overview.worktrees, "last_changed", lambda main: 9e9 * (main == laptop))
+
+    assert [one.name for one in overview.look().projects] == ["old-maps", "shop"]
+
+
 def test_a_window_that_was_closed_is_noticed(laptop, standin_terminal, standin_tool):
     open_one("shop-lead", laptop, standin_terminal, standin_tool)
     standin_terminal.opened.clear()
@@ -234,6 +244,22 @@ def test_settings_that_cannot_be_read_do_not_hide_the_project(laptop, home):
 
     assert [one.name for one in seen.projects] == ["shop"]
     assert "shop.json" in seen.problem
+
+
+def test_a_projects_folder_that_cannot_be_opened_is_said(
+    laptop, standin_terminal, standin_tool, monkeypatch
+):
+    """Such as one that macOS keeps from the terminal."""
+    open_one("shop-lead", laptop, standin_terminal, standin_tool)
+
+    def refuse(folder):
+        raise PermissionError(f"Not allowed: {folder}")
+
+    monkeypatch.setattr(overview.worktrees.os, "listdir", refuse)
+
+    seen = overview.look()
+
+    assert "Not allowed" in seen.problem and seen.projects[0].lead
 
 
 def test_it_can_tell_that_nothing_changed_without_reading_everything(

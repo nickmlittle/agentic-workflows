@@ -50,7 +50,7 @@ class Project:
 
 @dataclass(frozen=True)
 class Overview:
-    projects: tuple[Project, ...] = ()  # in use, the one used last first
+    projects: tuple[Project, ...] = ()  # in use: the open ones, then the one used last
     repos: tuple[Project, ...] = ()  # that ae hasn't worked on, in the same order
     problem: str = ""  # what couldn't be read
 
@@ -78,8 +78,12 @@ def look(ask_terminals: bool = True) -> Overview:
             continue
         of_project.setdefault(_key(agent.project), []).append(agent)
 
-    projects, repos = [], []
-    for main in worktrees.main_checkouts():
+    projects, repos, mains = [], [], []
+    try:
+        mains = worktrees.main_checkouts()
+    except (AeError, OSError) as error:  # such as a folder that macOS keeps from the terminal
+        problems.append(str(error))
+    for main in mains:
         there = of_project.pop(_key(main), [])
         try:
             taken_on = settings.load_project(main.name) is not None
@@ -96,7 +100,7 @@ def look(ask_terminals: bool = True) -> Overview:
         if project.open:
             projects.append(project)
     for found in (projects, repos):
-        found.sort(key=lambda project: project.used, reverse=True)
+        found.sort(key=lambda project: (bool(project.open), project.used), reverse=True)
     return Overview(tuple(projects), tuple(repos), " ".join(problems))
 
 

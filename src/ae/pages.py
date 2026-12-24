@@ -6,6 +6,7 @@ panel that gives a function of a frame, its width and its height, as in `panel.F
 
 from __future__ import annotations
 
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -73,7 +74,7 @@ def _count(number: int, one: str, many: str = "") -> str:
 def _go_to(panel: Panel, agent: Agent) -> None:
     def work(tell) -> str:
         agents.focus(agent.name)
-        return f"You went to {_full(agent)}."
+        return ""  # its window says it
 
     panel.do(f"Going to {_full(agent)}.", work)
 
@@ -209,7 +210,7 @@ def _where_it_was_left(panel: Panel, frame: Frame, project: Project, wide: int) 
     out, last = [], project.last_lead
     said = overview.quote(last.said, 3 * (wide - 16)) if last else ""
     if said:
-        out += [Text(f"Where you left it, {overview.day(last.since)}", True)]
+        out += [Text(f"Where you left it, {overview.day(project.used)}", True)]
         out += [*_say(f"The lead said: {said}", wide), Text()]
     if project.taken_on:
         # Once for each time the page is opened, as tickets on GitHub take a while.
@@ -345,13 +346,16 @@ def open_lead(panel: Panel, project: Project, pick_up: bool) -> Make:
         panel.do(
             f"Opening {plain(project.name)}'s lead.",
             lambda tell: opening.open_lead(project.name, tell, about, pick_up),
-            failed=failed,
+            failed=partial(failed, about),
         )
 
-    def failed(error: Exception) -> None:
+    def failed(about: str, error: Exception) -> None:
         if isinstance(error, opening.NoConversation):
-            panel.pop()  # to where a fresh one can be chosen
-        _explain_opening(panel, error)
+            panel.pop()
+            panel.push(open_lead(panel, project, pick_up=False), typed=about)
+            panel.message = f"{error} Press enter to start a new one."
+        else:
+            panel.explain(error)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         about = "Leave it empty, and it tells you where things stand."
@@ -369,8 +373,8 @@ def repos(panel: Panel) -> Make:
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         found = [one for one in panel.seen.repos if frame.typed in one.name.lower()]
-        where = f'In {folder}, with "{frame.typed}"' if frame.typed else (
-            f"In {folder}. Type to narrow the list.")
+        where = f'With "{frame.typed}", in {folder}' if frame.typed else (
+            f"Type to narrow the list. In {folder}")
         rows = [
             Row(f"r/{one.name}", f"{column(plain(one.name), 32)}changed {overview.day(one.used)}",
                 partial(_look_at_repo, panel, one.name))
@@ -437,7 +441,7 @@ def first_time(
             out.append(Row("push", f"Yes, {how}", lambda: begin(False),
                            "You still approve every merge. Its lead opens next"))
         out.append(Row("change", "Change what's below first", ask_everything,
-                       "Asks each of these, then comes back here"))
+                       "Asks each of these, then opens its lead"))
         out += [_back(panel), Text()]
         for what, answer in _suggested(suggested):
             out.append(Text(f"{column(what, 26)}{answer}"))
@@ -448,6 +452,7 @@ def first_time(
 
 def _suggested(chosen: settings.ProjectSettings) -> list[tuple[str, str]]:
     return [
+        ("Its main branch", chosen.local_main or "ae can't tell"),
         ("Its tickets", "files on this laptop"),
         ("Command that checks it", chosen.check_command or "none: agents look for the repo's own"),
         ("New worktrees get", "dependencies" if chosen.install_dependencies else "nothing extra"),
@@ -552,7 +557,8 @@ def _step_aside(
             input("\nPress enter to go back to ae. ")
         except (KeyboardInterrupt, EOFError):
             pass
-        panel.look()
+        with suppress(Exception):  # it'll be looked at again in a moment
+            panel.look()
         then()
 
     panel.leave(do)
@@ -605,14 +611,26 @@ def tidy_up(panel: Panel) -> Make:
         out.append(_back(panel))
         if left:
             out += [Text(), Text("These stay", True)]
-        for name, why in left:
-            out += _say(f"{name}: {why.splitlines()[0].rstrip(':')}", wide)
-        if left:
-            out += [Text(), *_say("To remove one anyway, run ae finish and its name in its project's "
-                                  "folder. It refuses if git has something to lose.", wide)]
+            out += _say("To remove one anyway, run ae finish and its name in its project's folder. "
+                        "It refuses if git has something to lose.", wide)
+            out += _that_fit(left, wide, high - len(out))
         return Page("Tidy up", out)
 
     return make
+
+
+def _that_fit(left: list[tuple[str, str]], wide: int, room: int) -> list[Text]:
+    """Why each stays, as there's nothing to scroll with. Those at work last: that's no surprise."""
+    left = sorted(left, key=lambda one: one[1].startswith("its agent"))
+    each = [_say(f"{name}: {why.splitlines()[0].rstrip(':')}", wide) for name, why in left]
+    if sum(map(len, each)) <= room:
+        return sum(each, [])
+    out: list[Text] = []
+    for at, lines in enumerate(each):
+        if len(out) + len(lines) >= room:
+            return [*out, Text(f"and {len(each) - at} more")]
+        out += lines
+    return out
 
 
 def _confirm(panel: Panel, chosen: list[Finished], unsure: list[Finished]) -> None:

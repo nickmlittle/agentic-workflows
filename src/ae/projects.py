@@ -16,7 +16,7 @@ import typer
 
 from ae import checks, owner, process, tickets, worktrees
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project
+from ae.settings import ProjectSettings, load_project, save_project
 
 style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
@@ -65,12 +65,25 @@ def suggest(repo: Repo, stays: bool) -> ProjectSettings:
 
 
 def take_on(project: str, stays: bool) -> ProjectSettings:
-    """Save the owner's one answer about a new project, and what goes with it."""
-    before = load_project(project)
-    if before:
-        return before
+    """Save the owner's one answer about a new project, and what goes with it.
+
+    If it was answered before, such as when its lead couldn't be opened then, this one counts.
+    """
     repo = look_at(project)
     settings = suggest(repo, stays)
+    if not settings.local_main and (stays or not repo.shared):
+        # Saved like this, it would say that the work may be pushed.
+        raise AeError(
+            f"ae can't tell which is the main branch of {project}, so nothing was saved.",
+            "Choose Change what's below first, and say which.",
+        )
+    before = load_project(project)
+    if before and bool(before.local_main) == bool(settings.local_main):
+        return before
+    if before:
+        settings = replace(before, local_main=settings.local_main, lead_may_merge_small_fixes=False)
+        save_project(project, settings)
+        return settings
     if repo.empty:
         worktrees.add_first_commit(repo.folder)
     tickets.choose(project, settings, owner.agree)  # which are files, so it asks nothing

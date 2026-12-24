@@ -23,9 +23,11 @@ from ae.plain import cut, plain, safe, width, wrap
 COLUMNS, LINES = 80, 20  # the smallest it works in
 LOOK_EVERY = 1  # seconds, for whether an agent has reported anything
 ASK_EVERY = 10  # seconds, for what no agent reports, such as a window that was closed
-STEADY = 0.6  # seconds before enter counts, after the pointer had to move by itself
+STEADY = 0.4  # seconds before enter counts on something the owner may not have read yet
 LONGEST_TYPED = 4000  # characters. Windows has a limit on what a program can be started with.
 MOST_SAID = 6  # lines, for what went wrong
+
+NEVER = float("-inf")  # as time.monotonic() may have begun just now
 
 BUSY = "Wait until this is done."
 
@@ -104,7 +106,7 @@ class Panel:
         self.busy = ""  # what's being done
         self.said = ""  # and how far that is
         self.closing = False  # once that's done
-        self._moved_at = 0.0
+        self._moved_at = NEVER
         self._found: dict[str, tuple[object, Any]] = {}  # name -> for which version, and what
         # Replaced by `run`.
         self.apart: Callable[..., None] = lambda work, looks=False: work()
@@ -125,6 +127,7 @@ class Panel:
     def push(self, make: Callable[[Frame, int, int], Page], typed: str = "") -> None:
         self.message = ""
         self.stack.append(Frame(make, typed=typed))
+        self._moved_at = time.monotonic()
 
     def pop(self) -> None:
         self.message = ""
@@ -134,6 +137,7 @@ class Panel:
     def home(self, message: str = "") -> None:
         self.stack = [Frame(self._first)]
         self.message = message
+        self._moved_at = time.monotonic()
 
     def page(self) -> Page:
         """The one that's open, with the pointer on one of its rows."""
@@ -143,8 +147,8 @@ class Panel:
         if frame.here in ids:
             frame.at = ids.index(frame.here)
         elif ids:
-            if frame.here:  # what it was on has gone, such as one that no longer needs the owner
-                self._moved_at = time.monotonic()
+            # The choices have only just come, or the one it was on has gone.
+            self._moved_at = time.monotonic()
             frame.at = min(frame.at, len(ids) - 1)
             frame.here = ids[frame.at]
         return page
@@ -154,7 +158,7 @@ class Panel:
     def move(self, step: int) -> None:
         page = self.page()
         self.message = ""
-        self._moved_at = 0
+        self._moved_at = NEVER
         if page.rows:
             self.frame.at = (self.frame.at + step) % len(page.rows)
             self.frame.here = page.rows[self.frame.at].id
@@ -163,14 +167,16 @@ class Panel:
         if self.busy:
             return
         page = self.page()
+        typed = " ".join(self.frame.typed.split())
+        if not typed and time.monotonic() - self._moved_at < STEADY:
+            return
         if page.ask:
-            typed = " ".join(self.frame.typed.split())
             self.message = ""
             if len(typed) > LONGEST_TYPED:
                 self.message = f"That's too long: use at most {LONGEST_TYPED} characters."
             else:
                 page.ask(typed)
-        elif page.rows and time.monotonic() - self._moved_at > STEADY:
+        elif page.rows:
             self.message = ""
             try:
                 page.rows[self.frame.at].go()
@@ -277,13 +283,16 @@ class Panel:
     def draw(self) -> Drawn:
         page, (columns, lines) = self.page(), self.size
         room = columns - 1  # Windows leaves the last column empty
-        foot = [("", 0), *self._foot(page, room), (cut(f" {self._keys(page)}", room), 0)]
+        foot = [*self._foot(page, room), (cut(f" {self._keys(page)}", room), 0)]
         right = plain(page.right)
         title = cut(plain(page.title), room - width(right) - 4)
         gap = room - 2 - width(title) - width(right)
         head = [(f" {title}{' ' * gap}{right}", 1 + len(title)), ("", 0)]
         typing = len(self._typed_lines(room)) if page.ask else 0
-        body = self._body(page, room, lines - len(head) - len(foot) - typing)
+        high = lines - len(head) - len(foot) - typing
+        body = self._body(page, room, high)
+        if len(body) < high:
+            foot.insert(0, ("", 0))
         return Drawn(head + body, foot, page.ask is not None)
 
     def _typed_lines(self, room: int) -> list[str]:
@@ -304,13 +313,14 @@ class Panel:
             out.append((text, len(text) if chosen else 0))
         if page.ask:
             here = len(out) - 1
+        high = max(1, high)
         if len(out) <= high:
             return out
         start = 0 if here < high - 1 else min(here - high + 2, len(out) - high)
         view = out[start : start + high]
-        if start + high < len(out):
+        if start + high < len(out) and high > 1:
             view[-1] = ("   (more below)", 0)
-        if start:
+        if start and high > 1:
             view[0] = ("   (more above)", 0)
         return view
 
@@ -357,7 +367,7 @@ class Looker(threading.Thread):
             self.panel.seen = overview.look(ask_terminals)
 
     def run(self) -> None:
-        mark, asked = overview.mark(), time.monotonic()
+        mark, asked = overview.mark(), NEVER  # the first look, before this, asked nobody
         while not self.stopped.wait(LOOK_EVERY):
             with suppress(Exception):  # such as a folder that's being moved. It tries again.
                 now, due = overview.mark(), time.monotonic() - asked >= ASK_EVERY
@@ -382,6 +392,5 @@ def run(panel: Panel) -> None:
             if outside is None:
                 return
             outside()
-            panel.look()
     finally:
         looker.stopped.set()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from contextlib import suppress
 from typing import Callable
@@ -26,6 +27,8 @@ from prompt_toolkit.styles import Style
 from ae.owner import POINTER
 from ae.panel import Drawn, Frame, Panel
 
+# Columns that prompt_toolkit leaves out of the window's width.
+TAKEN_OFF = 1 if sys.platform == "win32" else 0
 STYLE = Style.from_dict({"bold": "bold"})  # colours fail on some themes
 
 
@@ -76,7 +79,7 @@ class Window:
     def _refresh(self) -> None:
         """Work out what to show, and put the cursor where typing goes."""
         size = self.app.output.get_size()
-        self.panel.size = (size.columns, size.rows)
+        self.panel.size = (size.columns + TAKEN_OFF, size.rows)
         self._drawn = self.panel.draw()
         if self._drawn.asks and self._typing_in is not self.panel.frame:
             self._typing_in = None  # so that putting this in isn't taken for typing

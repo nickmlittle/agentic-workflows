@@ -327,7 +327,28 @@ def test_one_with_no_commits_gets_its_first_as_it_is_taken_on(home, git):
     assert git("rev-list", "--count", "trunk", cwd=folder) == "1"
 
 
-def test_answers_given_meanwhile_are_not_replaced():
+def test_the_other_answers_given_meanwhile_are_kept():
     save_project("shop", ProjectSettings(check_command="make"))
 
-    assert projects.take_on("shop", stays=True) == ProjectSettings(check_command="make")
+    assert projects.take_on("shop", stays=False) == ProjectSettings(check_command="make")
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_the_last_answer_counts_when_the_first_got_no_further(first):
+    """Such as when the lead couldn't be opened, and the owner thinks again."""
+    projects.take_on("shop", stays=first)
+
+    projects.take_on("shop", stays=not first)
+
+    assert load_project("shop") == ProjectSettings(local_main="" if first else "main")
+
+
+def test_work_that_must_stay_is_never_saved_as_work_that_may_be_pushed(repo, git):
+    """Without a main branch it would be, and here nothing says which one is."""
+    git("switch", "--quiet", "--detach", cwd=repo)
+    git("branch", "-m", "main", "trunk", cwd=repo)
+
+    with pytest.raises(AeError, match="main branch"):
+        projects.take_on("shop", stays=True)
+
+    assert load_project("shop") is None

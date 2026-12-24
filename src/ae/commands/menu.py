@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import suppress
 from pathlib import Path
 
@@ -36,7 +37,23 @@ def menu(ctx: typer.Context) -> None:
 
 def _known_to_be_open():
     """For the installers: Windows can't replace `ae` while a panel runs."""
-    return files.noted(settings.data_dir() / "panels" / f"{os.getpid()}.txt", "An open ae panel.\n")
+    folder = settings.data_dir() / "panels"
+    for note in folder.glob("*.txt"):
+        with suppress(OSError, ValueError):
+            if not _may_be_open(note):
+                note.unlink()
+    return files.noted(folder / f"{os.getpid()}.txt", "An open ae panel.\n")
+
+
+def _may_be_open(note: Path) -> bool:
+    """A panel whose window was closed leaves its note behind."""
+    if sys.platform == "win32":
+        return False  # an open one can't be removed. Asking as below would stop it.
+    try:
+        os.kill(int(note.stem), 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def _load_everything() -> None:

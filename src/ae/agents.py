@@ -34,6 +34,7 @@ LOOK_AGAIN_EVERY = 5
 SETTLES_IN = 1  # seconds. A message typed as a turn ends starts the next one at once.
 
 LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose their end.
+LONGEST_WHY = 300  # characters
 MOST_KEPT = 1500  # characters of each end of what an agent said last
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
@@ -322,7 +323,7 @@ def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
 
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     """`began` is when the event's hook started. Events can arrive in another order."""
-    agent.why = report.why or agent.why
+    agent.why = report.why[:LONGEST_WHY] or agent.why
     _take_in_status(agent, report, began)
     if tools.OPEN not in agent.questions.values() and agent.status != NEEDS_YOU:
         agent.why = ""

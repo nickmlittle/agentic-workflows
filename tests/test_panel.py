@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -13,7 +14,19 @@ from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from ae import agents, overview, owner, pages, panel, process, projects, settings, tickets, tools
+from ae import (
+    agents,
+    overview,
+    owner,
+    pages,
+    panel,
+    process,
+    projects,
+    settings,
+    tickets,
+    tools,
+    window,
+)
 from ae.commands import menu, setup
 from ae.commands import terminals as opening
 from ae.errors import AeError
@@ -86,6 +99,12 @@ def agent(project, name, status=WORKING, minutes=0, role="developer", **more):
         f"{project}-{name}", f"/work/{project}", f"/work/{project}-{name}", "standin", "standin",
         role=role, status=status, since=now - minutes * 60, needs_you_after=now + 60, **more,
     )
+
+
+@pytest.fixture(autouse=True)
+def quick_hands(monkeypatch):
+    """Whoever presses the keys here has read the page."""
+    monkeypatch.setattr(panel, "STEADY", 0)
 
 
 def seen(*there, names=NAMES[:3], days=()):
@@ -226,6 +245,18 @@ def test_a_small_window_says_how_large_and_who_needs_the_owner(monkeypatch):
     assert went == ["harbor-shop-14-refund"]
 
 
+@pytest.mark.parametrize("columns", [1, 3, 4, 9, 80])
+@pytest.mark.parametrize("lines", [1, 2, 5, 8, 12])
+def test_no_window_is_too_small_to_draw_in(columns, lines):
+    here = Owner(seen(REFUND, SHOP_LEAD), (columns, lines))
+    here.panel.message = "Something went wrong with a rather long explanation. " * 5
+
+    assert here.lines()
+
+    here.panel.size = (80, 24)
+    assert "Projects" in here.text
+
+
 def test_a_name_is_shown_whole_below_when_it_is_cut():
     here = Owner(seen(agent(LONG, "142-let-players-swap-parts", NEEDS_YOU), names=(LONG,)))
 
@@ -255,7 +286,33 @@ def test_the_pointer_stays_on_what_it_was_on():
     assert here.here.startswith("tide-tables")
 
 
+def test_a_second_enter_does_not_answer_a_page_nobody_has_read(monkeypatch):
+    monkeypatch.setattr(panel, "STEADY", 60)
+    here = Owner(seen(REFUND, SHOP_LEAD, *BUSY))
+    closed = []
+    monkeypatch.setattr(agents, "close", closed.append)
+    here.panel.push(pages.close_one(here.panel, Path("/work/harbor-shop")))
+    here.panel.enter()
+    assert closed == [] and "Close which" in here.text
+
+    project = here.panel.seen.projects[0]
+    opened_with = []
+    monkeypatch.setattr(opening, "open_lead", lambda *args: opened_with.append(args[2]) or "")
+    here.panel.push(pages.open_lead(here.panel, project, pick_up=False))
+    here.panel.enter()
+    assert opened_with == []
+    here.write("Mend the door")  # typing takes long enough
+    assert opened_with == ["Mend the door"]
+
+    here.panel.home()
+    went = []
+    monkeypatch.setattr(agents, "focus", went.append)
+    here.panel.enter()
+    assert went == []
+
+
 def test_enter_does_not_choose_what_has_just_slipped_under_the_pointer(monkeypatch):
+    monkeypatch.setattr(panel, "STEADY", 60)
     went = []
     monkeypatch.setattr(agents, "focus", went.append)
     here = Owner(seen(REFUND, SHOP_LEAD, *BUSY))
@@ -336,7 +393,7 @@ def test_a_lead_that_ended_its_turn_waits_until_the_owner_has_gone_to_it(shop, t
     here.choose("shop lead")
 
     assert terminal.opened[terminal.focused].agent == "shop-lead"
-    assert "Nobody needs you." in here.text and "You went to shop lead." in here.text
+    assert "Nobody needs you." in here.text and "You went" not in here.text
 
 
 def test_an_open_lead_is_gone_to_and_not_opened_twice(shop, terminal):
@@ -377,7 +434,12 @@ def test_a_lead_whose_conversation_is_gone_can_start_afresh(shop, terminal, monk
     here.choose("shop", "Carry on").write("Mend the door")
 
     assert "couldn't pick up that conversation" in " ".join(here.text.split())
-    assert "Start with a fresh lead" in here.text and "ae start" not in here.text
+    assert "ae start" not in here.text
+    assert here.panel.frame.typed == "Mend the door"
+    monkeypatch.setattr(agents, "ended_at_once", lambda name: False)
+    here.panel.enter()
+    assert "--resume" not in next(iter(terminal.opened.values())).launch.command
+    assert message(terminal, "shop-lead").endswith("Mend the door")
 
 
 def test_how_many_tickets_can_start_and_wait(shop):
@@ -532,6 +594,22 @@ def test_a_repo_asks_only_where_its_work_may_go(new_repo, terminal):
     assert here.here == "old-maps                         1 working"
 
 
+def test_it_says_which_branch_would_count_as_the_main_one(new_repo, git):
+    """It's a guess, and work that stays is merged into it."""
+    git("switch", "--quiet", "-c", "fix-login", cwd=new_repo)
+    git("branch", "-D", "main", cwd=new_repo)
+    here = Owner().choose("Start on a repo", "old-maps")
+    assert "Its main branch           fix-login" in here.text
+
+    git("switch", "--quiet", "--detach", cwd=new_repo)
+    git("branch", "-m", "fix-login", "trunk", cwd=new_repo)
+    here.panel.escape()
+    here.choose("old-maps", "No, keep")
+
+    assert "Change what's below first" in here.lines()[-2] + here.lines()[-3]
+    assert load_project("old-maps") is None
+
+
 def test_one_with_a_copy_elsewhere_may_share_its_work(new_repo, terminal, git):
     git("remote", "add", "origin", "https://github.com/someone/old-maps.git", cwd=new_repo)
     here = Owner().choose("Start on a repo", "old-maps")
@@ -604,6 +682,17 @@ def test_setup_opens_from_the_panel_and_goes_back_to_it(shop, monkeypatch):
     assert ran == [(None, False)] and "Something else" in here.text
 
 
+def test_it_comes_back_from_setup_even_if_it_cannot_look(shop, monkeypatch):
+    monkeypatch.setattr(setup, "setup", lambda *args: None)
+    monkeypatch.setattr("builtins.input", lambda *_: "")
+    here = Owner().choose("Something else", "Setup")
+    monkeypatch.setattr(here.panel, "look", lambda: 1 / 0)
+
+    here.left.pop()()
+
+    assert "Something else" in here.text
+
+
 def test_closing_says_that_agents_go_on(shop, terminal):
     here = Owner().choose("shop", "Quick task").write("Fix login")
     here.choose("Something else", "Close ae, and leave everyone running")
@@ -665,6 +754,21 @@ def test_with_nothing_ticked_nothing_goes(make_task):
     here = Owner().choose("Something else", "Tidy up", "shop-one", "Tick one first")
 
     assert one.is_dir() and "Tidy up" in here.text
+
+
+def test_a_long_list_of_what_stays_is_cut_with_those_at_work_last(shop, monkeypatch):
+    left = [("shop-busy", "its agent is working")]
+    left += [(f"shop-{number}", "has uncommitted changes") for number in range(20)]
+    monkeypatch.setattr(pages.tidying, "look_for_finished", lambda *_: ([], left))
+
+    here = Owner(size=(80, 20)).choose("Something else", "Tidy up")
+
+    assert "run ae finish" in here.text and "more below" not in here.text
+    assert "shop-0: has uncommitted" in here.text and "shop-busy" not in here.text
+    shown = here.text.count("has uncommitted changes")
+    assert f"and {21 - shown} more" in here.text
+    here.panel.size = (80, 60)
+    assert "shop-busy: its agent is working" in here.text and "more" not in here.text
 
 
 def test_what_stays_says_why(make_task, shop, terminal):
@@ -882,6 +986,16 @@ def test_ae_opens_the_panel_and_it_stays_open_until_it_is_closed(ae, shop, termi
     assert "ae is closed. 1 agent is still running" in result.stdout
 
 
+@pytest.mark.parametrize(("taken_off", "columns"), [(0, 80), (1, 79)], ids=["Mac", "Windows"])
+def test_a_window_of_80_columns_is_wide_enough(at_the_keys, monkeypatch, taken_off, columns):
+    monkeypatch.setattr(window, "TAKEN_OFF", taken_off)
+    here = pages.new(Overview())
+
+    at_the_keys(lambda: window.Window(here).show(), screen=Screen(columns))
+
+    assert here.size == (80, 24)
+
+
 def test_a_paste_of_several_lines_is_not_sent_off_half_way(ae, shop, terminal, at_the_keys):
     pasted = "\x1b[200~Make the header\nblue, and\r\nbold\x1b[201~"
     at_the_keys(ae, ENTER, DOWN, ENTER, pasted, ENTER)
@@ -899,6 +1013,18 @@ def test_what_an_agent_reports_shows_without_a_key(ae, shop, terminal, at_the_ke
                 lambda: time.sleep(0.5), screen=screen)
 
     assert "npm" in "".join(screen.wrote)
+
+
+def test_a_window_that_closed_while_ae_was_shut_is_noticed_at_once(
+    ae, shop, terminal, at_the_keys, monkeypatch
+):
+    monkeypatch.setattr(panel, "LOOK_EVERY", 0.05)
+    Owner().choose("shop", "Quick task").write("Fix login")
+    terminal.opened.clear()
+
+    result = at_the_keys(ae, lambda: time.sleep(0.5))
+
+    assert "Nothing is running." in result.stdout
 
 
 def test_nothing_is_drawn_while_nothing_changes(ae, shop, terminal, at_the_keys, monkeypatch):
@@ -956,6 +1082,20 @@ def test_an_open_panel_can_be_found_by_the_installers(ae, shop, at_the_keys):
 
     assert found == [f"{os.getpid()}.txt"]
     assert list(folder.iterdir()) == []
+
+
+def test_the_note_of_a_panel_that_was_cut_off_is_removed_by_the_next(ae, shop, at_the_keys):
+    """As when its window is closed. One that's still open keeps its own."""
+    folder = settings.data_dir() / "panels"
+    folder.mkdir(parents=True)
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    (folder / f"{gone.pid}.txt").write_text("x", encoding="utf-8")
+    other = folder / f"{os.getppid()}.txt"
+    with other.open("w"):
+        at_the_keys(ae)
+
+        assert list(folder.iterdir()) == [other]
 
 
 def test_everything_is_loaded_before_an_upgrade_can_replace_it():

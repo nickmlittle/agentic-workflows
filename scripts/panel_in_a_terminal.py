@@ -59,9 +59,9 @@ def make_projects(home):
     env = {
         **os.environ, "HOME": str(home), "USERPROFILE": str(home), "PYTHONUTF8": "1",
         "GIT_CONFIG_GLOBAL": str(home / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+        "AE_CONFIG_DIR": str(home / "config"), "AE_DATA_DIR": str(home / "data"),
+        "AE_AGENT": "", "AE_RUN": "",  # or it would be an agent's
     }
-    for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "AE_AGENT", "AE_RUN"):
-        env.pop(name, None)
     for who in ("AUTHOR", "COMMITTER"):
         env[f"GIT_{who}_NAME"], env[f"GIT_{who}_EMAIL"] = "Test", "test@users.noreply.github.com"
     for name in ("harbor-shop", "tide-tables", "old-maps"):
@@ -84,6 +84,8 @@ class Owner:
 
     def press(self, *keys):
         for key in keys:
+            if key == ENTER:
+                time.sleep(0.5)  # ae ignores it on a page that has only just come
             self.terminal.write(key)
             time.sleep(0.2)  # as a person would. Esc and the next key would else be one key.
 
@@ -107,7 +109,7 @@ def try_keys():
         owner.press(UP, UP)  # round to the last one
         owner.sees(" » Something else")
         owner.press(DOWN, DOWN, ENTER)
-        owner.sees("You went to tide-tables lead.", "1 needs you")
+        owner.sees("1 needs you", "open, nothing under way")
         owner.show("After going to the lead, it's no longer listed")
 
         owner.press(DOWN, ENTER)
