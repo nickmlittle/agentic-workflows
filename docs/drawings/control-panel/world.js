@@ -42,6 +42,8 @@ const PEOPLE = {
 };
 const busy = (p, name, since, more) => agent(p, name, 'working', since, { talk: ['* Reading the ticket and the code...'], suggest: 'How is it going?', next: [{ say: '* Nearly there: two tests left to write.', then: 'working' }], ...more });
 
+const stopped = (p, name) => agent(p, name, 'stopped', 0, { talk: ['* Committed. What\'s next is on the ticket.'], next: [{ say: '* Carrying on.', then: 'working' }] });
+
 const usual = () => [
   project('harbor-shop', { used: 1, ready: 2, decide: 1, remote: true }),
   project('tide-tables', { used: 5, ready: 1 }),
@@ -69,7 +71,7 @@ const LONG = 'community-orchestra-rehearsal-scheduler';
 // What each moment starts with. `at` is where the owner is.
 const MOMENTS = [
   { id: 'morning', name: 'Sitting down in the morning', want: 'You wrapped up last night, and want to carry on without working out where you were.', go: 'Start harbor-shop again. Its lead sums up and asks where to continue.',
-    make: () => ({ projects: usual().map((p) => wrap(p, 'yesterday')), agents: [] }) },
+    make: () => ({ projects: usual().map((p) => wrap(p, 'yesterday')), agents: [stopped('harbor-shop', '14-refund'), stopped('harbor-shop', '15-search'), stopped('harbor-shop', '19-emails'), stopped('tide-tables', '8-low-tide')] }) },
   { id: 'morning2', name: 'Morning, agents left running', want: 'You closed the panel last night without wrapping up.', go: 'Answer whoever is waiting, one after the other.', make: withLeads },
   { id: 'busy', name: 'Busy, and another needs you', want: 'You\'re talking to one agent. In a few seconds another one needs you.', go: 'Wait for the notice, go to that agent or back to ae, and return.', make: calm, at: 'harbor-shop/lead', later: 'tide-tables/8-low-tide' },
   { id: 'idea', name: 'An idea and nothing else', want: 'You\'ve had an idea and want it out of your head.', go: 'Write an idea down. Try it for harbor-shop, then as something new.', make: calm },
@@ -79,7 +81,7 @@ const MOMENTS = [
     make: () => ({ projects: [usual()[0], usual()[2], project('tide-tables', { used: 8 * DAY, ready: 2, decide: 1, said: 'The chart works without a connection. Next you were choosing a colour for low tide.' })], agents: [busy('harbor-shop', 'lead', 3), busy('harbor-shop', '15-search', 22)] }) },
   { id: 'designs', name: 'Handed designs to look at', want: 'A designer has finished three drawings for you.', go: 'Open the drawings, come back, and tell the designer which.',
     make: () => ({ ...calm(), agents: [PEOPLE.drawings(), ...calm().agents] }) },
-  { id: 'finish', name: 'Finishing for the day', want: 'You want to stop, and trust that everything is kept.', go: 'Wrap up. One agent takes longer: wait, or leave it running.', make: withLeads },
+  { id: 'finish', name: 'Finishing for the day', want: 'You want to stop, and trust that everything is kept.', go: 'Wrap up. One agent takes longer: wait, or leave it running. Or make it need you meanwhile.', make: withLeads },
   { id: 'first', name: 'The very first run', want: 'You\'ve just installed ae. Nothing is set up.', go: 'Accept what it found, then start with a repo or an idea.',
     make: () => ({ projects: [], agents: [], first: true }) },
 ];

@@ -59,7 +59,6 @@ main { padding:18px 26px 24px; min-width:0; }
 <script>
 'use strict';
 const store = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* it isn't needed */ } } };
-let lastKey = Date.now();
 
 function begin(m) {
   moment = m;
@@ -105,7 +104,7 @@ function keysFor() {
   if (!ui.win) return 'Click the drawing if the keys do nothing. Its text is what the real one could show, in fixed-width letters.';
   if (ui.win.kind === 'browser') return 'Here, esc goes back to ae.';
   if (ui.win.kind === 'shell') return ui.win.night ? 'Press enter for the next morning.' : 'Press enter to type ae.';
-  const real = look.where === 'cmux' ? 'For real, you\'d click ae at the top of cmux\'s sidebar.' : 'For real, you\'d switch windows, or click ae at the bottom to go to the next one that needs you.';
+  const real = look.where === 'cmux' ? 'For real, you\'d click ae at the top of cmux\'s sidebar.' : 'For real, ae at the bottom goes back to the panel, and the number beside it to the next one that needs you.';
   return `Here, enter answers and esc goes back to ae.${ui.notice ? ' Tab goes to the one in the notice.' : ''} ${real}`;
 }
 function drawWindow(el) {
@@ -114,14 +113,14 @@ function drawWindow(el) {
   if (win.kind === 'browser') { el.innerHTML = '<div class="win"><div class="page"><h3>Shopping list, three ways</h3><div class="three"><div><b>1. By shop aisle</b><ul><li>Vegetables: leeks, carrots</li><li>Dairy: butter</li><li>Dry: rice</li></ul></div><div><b>2. By recipe</b><ul><li>Soup: leeks, butter</li><li>Pilaf: rice, carrots</li></ul></div><div><b>3. One plain list</b><ul><li>leeks</li><li>carrots</li><li>butter</li><li>rice</li></ul></div></div></div></div>'; return; }
   const a = byId(win.id), n = needing().length, code = look.where === 'code';
   const item = (x) => `<button data-go="${esc(x.id)}" class="${x.id === a.id ? 'on' : ''}"><span>${esc(x.name)}</span><i>${isStuck(x) || x.doing === 'said' ? 'needs you' : ''}</i></button>`;
-  const groups = [...new Set(world.agents.map((x) => x.project))].filter((p) => !code || p === a.project);
+  const groups = [...new Set(running().map((x) => x.project))].filter((p) => !code || p === a.project);
   const side = `${code ? '<p>ae: agents</p>' : `<button class="ae" data-back><span>ae</span><i>${n ? `${n} need${n > 1 ? '' : 's'} you` : ''}</i></button>`}${groups.map((p) => `<p>${esc(cut(p, 26))}</p>${inProject(p).map(item).join('')}`).join('')}`;
   const notice = ui.notice && byId(ui.notice);
-  el.innerHTML = `<div class="win ${look.where}"><div class="side">${side}</div><div class="talk"><div>${esc(a.talk.join('\n'))}</div><div class="box">&gt; ${win.typed ? `${esc(win.typed)}<span class="caret"></span>` : `<span class="caret"></span><span class="ghost">${esc(a.suggest || '')}</span>`}</div></div>${code ? `<div class="status"><span>${esc(cut(a.project, 40))}</span><button data-next>ae: ${n ? `${n} need${n > 1 ? '' : 's'} you` : 'nobody needs you'}</button></div>` : ''}${notice ? `<button class="toast" data-go="${esc(notice.id)}"><b>${esc(cut(byName(notice.id), 60))} needs you</b>It ${esc(notice.why)}. Go to it</button>` : ''}</div>`;
+  el.innerHTML = `<div class="win ${look.where}"><div class="side">${side}</div><div class="talk"><div>${esc(a.talk.join('\n'))}</div><div class="box">&gt; ${win.typed ? `${esc(win.typed)}<span class="caret"></span>` : `<span class="caret"></span><span class="ghost">${esc(a.suggest || '')}</span>`}</div></div>${code ? `<div class="status"><span>${esc(cut(a.project, 40))}</span><button data-back>ae</button><button data-next>${n ? `${n} need${n > 1 ? '' : 's'} you` : 'nobody needs you'}</button></div>` : ''}${notice ? `<button class="toast" data-go="${esc(notice.id)}"><b>${esc(cut(byName(notice.id), 60))} needs you</b>It ${esc(notice.why)}. Go to it</button>` : ''}</div>`;
   const talk = el.querySelector('.talk'); talk.scrollTop = talk.scrollHeight;
 }
 function comeBack() {
-  ui.win = null; ui.notice = null; lastKey = Date.now();
+  ui.win = null; ui.notice = null;
   if (!['wrap', 'drawings'].includes(top_().name) || (top_().name === 'drawings' && byId(top_().args.id)?.doing !== 'needs')) home();
   else if (top_().name === 'wrap') top_().cur = null;
 }
@@ -133,8 +132,7 @@ function answer() {
 }
 function choose(row) { if (row) { ui.msg = ''; row.go(); } }
 function press(key) {
-  const idle = Date.now() - lastKey; lastKey = Date.now();
-  if (ui.win) {
+    if (ui.win) {
     const { win } = ui;
     if (win.kind === 'shell') {
       if (key !== 'Enter') return;
@@ -147,7 +145,6 @@ function press(key) {
     }
     return draw();
   }
-  if (idle > 20000 && ui.stack.length === 1) draw();
   const { page, frame } = screen(), rows = rowsOf(page), at = rows.findIndex((r) => r.id === frame.cur);
   if (key === 'ArrowDown' || key === 'ArrowUp') { if (rows.length) frame.cur = rows[(at + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].id; ui.msg = ''; }
   else if (key === 'Escape') { if (page.filter && frame.text) frame.text = ''; else if (page.esc) page.esc(); else pop(); }
@@ -164,18 +161,17 @@ document.addEventListener('keydown', (event) => {
 });
 $('win').addEventListener('click', (event) => {
   const b = event.target.closest('button'); if (!b) return;
-  if ('back' in b.dataset) comeBack(); else if ('next' in b.dataset) goTo(needing().find((a) => a.id !== ui.win.id)); else goTo(byId(b.dataset.go));
+  if ('back' in b.dataset) comeBack(); else if ('next' in b.dataset) goTo(needing().find((a) => a.id !== ui.win.id) || byId(ui.win.id)); else goTo(byId(b.dataset.go));
   draw(); $('term').focus({ preventScroll: true });
 });
 const backToKeys = () => { document.activeElement?.blur(); $('term').focus({ preventScroll: true }); };
 for (const [where, all] of [['moments', MOMENTS], ['states', STATES]]) for (const m of all) { const b = document.createElement('button'); b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => { begin(m); backToKeys(); }; $(where).append(b); }
 $('again').onclick = () => { begin(moment); backToKeys(); };
-$('nudge').onclick = () => { const a = working().find((x) => x.id !== ui.win?.id); if (a) needs(a, 'has a question for you'); draw(); backToKeys(); };
+$('nudge').onclick = () => { const a = working().filter((x) => x.id !== ui.win?.id).sort((x, y) => x.since - y.since)[0]; if (a) needs(a, 'has a question for you'); draw(); backToKeys(); };
 $('size').onchange = (e) => { setSize(e.target.value); look.wasSmall = false; draw(); backToKeys(); };
 $('theme').onchange = (e) => { look.theme = e.target.value; draw(); backToKeys(); };
 $('where').onchange = (e) => { look.where = e.target.value; draw(); backToKeys(); };
-// Someone who hasn't touched it for a while finds the first thing chosen again.
-setInterval(() => { if (!ui.win && ui.stack.length === 1 && Date.now() - lastKey > 20000) ui.stack[0].cur = null; if (!ui.win) draw(); }, 5000);
+setInterval(() => { if (!ui.win) draw(); }, 5000);
 begin([...MOMENTS, ...STATES].find((m) => m.id === store.get('moment')) || MOMENTS[0]);
 </script>
 </html>

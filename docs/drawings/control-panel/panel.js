@@ -27,19 +27,23 @@ const SMALL_WORDS = new Set('a an the of for to and or in on with my me i we it 
 const suggestName = (idea) => dashed(idea.split(/\s+/).filter((w) => !SMALL_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, ''))).slice(0, 2).join(' ')) || 'new-idea';
 
 let world, ui, moment;
+/** A name that no agent of the project has, open or stopped. */
+function freeName(project, name) { let n = 1, free = name; while (byId(`${project}/${free}`)) { n += 1; free = `${name}-${n}`; } return free; }
 const look = { cols: 80, rows: 24, theme: 'dark', where: 'cmux' };
 
 // What the world says
 
 const byId = (id) => world.agents.find((a) => a.id === id);
-const inProject = (name) => world.agents.filter((a) => a.project === name);
+const running = () => world.agents.filter((a) => a.doing !== 'stopped');
+const inProject = (name) => running().filter((a) => a.project === name);
+const stoppedIn = (name) => world.agents.filter((a) => a.doing === 'stopped' && a.project === name);
 const leadOf = (name) => byId(`${name}/lead`);
 const proj = (name) => world.projects.find((p) => p.name === name);
 const isStuck = (a) => a.doing === 'needs' || a.doing === 'unknown';
 const needing = () => world.agents.filter((a) => isStuck(a) || a.doing === 'said')
   .sort((a, b) => (a.doing === 'unknown') - (b.doing === 'unknown') || (a.doing === 'said') - (b.doing === 'said') || a.since - b.since);
 const working = () => world.agents.filter((a) => a.doing === 'working');
-const why = (a) => (a.doing === 'unknown' ? 'ae can\'t tell. Look at its window' : a.why);
+const why = (a) => (a.doing === 'unknown' ? 'ae can\'t tell. Go and look' : a.why);
 const mark = (a) => (a.doing === 'needs' ? '!' : a.doing === 'unknown' ? '?' : ' ');
 const started = () => world.projects.filter((p) => p.started).sort((a, b) => a.used - b.used);
 const wrappedUp = () => started().filter((p) => p.wrapped && p.wrapped !== 'before' && !leadOf(p.name));
@@ -74,11 +78,15 @@ function goTo(a) {
   if (ui.notice === a.id) ui.notice = null;
   ui.win = { kind: 'agent', id: a.id, typed: '' };
 }
+const interview = (idea) => ({ talk: [`> ${idea}`, '', '* First as a product designer. One question at a time.', '', '  Who is it for, and what are they doing when they need it?'],
+  next: [{ say: '* That helps. What would they do today, without it?', suggest: 'They ask around, and forget' }, { say: '* Noted, and kept. Now as a developer:\n  Does it need to work without a connection?', suggest: 'Yes, mostly' }, { say: '* Then I have enough. You\'ll get one page to say yes to,\n  and nothing is built before that.', then: 'working' }] });
 function startLead(name, { prompt = '', fresh = false, talk, next } = {}) {
   const p = proj(name), stands = NOTES[name];
   const was = p.started;
+  const asks = p.idea && !prompt;
+  if (asks) ({ talk, next } = interview(p.idea));
   p.started = true; p.used = 0; p.idea = '';
-  let lines = talk, more = next || [{ say: '* Good. I\'ll write that up and get someone started.', then: 'working' }], suggest = 'Your pick';
+  let lines = talk, more = next || [{ say: '* Good. I\'ll write that up and get someone started.', then: 'working' }], suggest = asks ? 'The people I share a flat with' : 'Your pick';
   if (!lines && prompt) lines = [`> ${prompt}`, '', '* On it. One question first:', '', '  Is this for everyone who uses it, or only for you?'];
   if (!lines && stands && (p.wrapped || p.said)) {
     lines = [`* ${fresh ? 'I\'ve read the tickets.' : 'Welcome back.'} Where ${name} stands:`, ...stands.stands.map((s) => `  - ${s}`), '', `  I'd carry on with ${stands.pick}.`, '  There, somewhere else, or start on something new?'];
@@ -86,7 +94,7 @@ function startLead(name, { prompt = '', fresh = false, talk, next } = {}) {
     more = [{ say: '* Opening its developer again. I\'ll tell you when it needs you.', then: 'working' }];
   }
   if (!lines) { lines = [was ? `* ${name} has nothing under way.` : `* I've read ${name}. I haven't changed anything.`, '', '  What should we do first?']; suggest = 'Tell me what you think needs doing'; }
-  p.wrapped = '';
+  p.wrapped = ''; p.alone = false;
   const lead = agent(name, 'lead', 'idle', 0, { talk: lines, suggest, next: more });
   world.agents = world.agents.filter((a) => a.id !== lead.id).concat(lead);
   home();
@@ -118,9 +126,10 @@ const pages = {
     else if (!lead && p.said) lines.push(T(`Where you left it, ${agoLong(p.used)}`, 'b'), ...say(`The lead said: "${p.said}"`, w), T());
     if (!lead && (p.ready || p.decide)) lines.push(...say(`${plural(p.ready, 'ticket')} can start${p.decide ? `, ${p.decide} waits for a decision from you` : ''}.`, w), T());
     const nameW = Math.min(24, Math.floor(w * 0.36));
-    if (order.length) lines.push(T('Agents', 'b'));
-    for (const a of order) lines.push(R(a.id, `${mark(a)} ${col(a.name, nameW)}${cut(doingWords(a), w - nameW - 6)}`, () => visit(a), a.drawings ? 'See the drawings, or go to the designer' : `Go to ${a.name}`));
-    if (order.length) lines.push(T());
+    if (order.length || stoppedIn(p.name).length) lines.push(T('Agents', 'b'));
+    for (const a of order) lines.push(R(a.id, `${mark(a)} ${col(a.name, nameW)}${cut(doingWords(a), w - nameW - 6)}`, () => visit(a), a.drawings ? 'See the drawings, or go to the designer' : `Go to ${byName(a.id)}`));
+    for (const a of stoppedIn(p.name)) lines.push(R(a.id, `  ${col(a.name, nameW)}${cut('stopped', w - nameW - 6)}`, () => { Object.assign(a, { doing: 'idle', talk: [...a.talk, '', '* Back where I was. Carry on?'], suggest: 'Yes, carry on' }); goTo(a); }, `Open ${a.name} again, where it stopped`));
+    if (order.length || stoppedIn(p.name).length) lines.push(T());
     const old = p.used > 3 * DAY || p.wrapped;
     if (!lead) {
       lines.push(p.wrapped ? R('lead', 'Start again', () => startLead(p.name), 'Its lead sums up, and asks where to continue') : R('lead', p.said ? 'Carry on with its lead' : 'Open its lead', () => push('openLead', { name: p.name }), p.said ? 'Its conversation goes on where it stopped' : 'Opens in its own window'));
@@ -129,12 +138,17 @@ const pages = {
     lines.push(R('idea', 'Write down an idea for it', () => push('idea', { name: p.name }), 'The lead finds it with the tickets'),
       R('quick', 'Quick task', () => push('quick', { name: p.name }), 'One agent, without a ticket or a review'));
     if (all.length) lines.push(R('wrap', 'Wrap up this project', () => push('wrap', { only: p.name }), 'Everyone here saves and stops'));
+    if (all.length) lines.push(R('shut', 'Close one of its agents', () => push('closeOne', { name: p.name }), 'It can be opened again, where it stopped'));
     lines.push(back());
     return { title: p.name, right: status(p), lines };
   },
 
+  closeOne(f, w) {
+    return { title: `Close which of ${f.args.name}'s agents?`, lines: [...say('Its work stays where it is, and it can be opened again.', w), T(), ...inProject(f.args.name).map((a) => R(a.id, `${col(a.name, 26)}${cut(doingWords(a), w - 31)}`, () => { if (a.role === 'lead') world.agents = world.agents.filter((x) => x !== a); else a.doing = 'stopped'; home(`Closed ${byName(a.id)}.`); }, a.doing === 'working' ? 'It\'s in the middle of something' : '')), T(), back()] };
+  },
+
   openLead(f, w) {
-    return { title: `Open ${f.args.name}'s lead`, lines: [T('What should it start with?', 'b'), ...say('Leave it empty, and it tells you where things stand.', w), T()],
+    return { title: `Open ${f.args.name}'s lead`, lines: [T('What should it start with?', 'b'), ...say(proj(f.args.name).idea ? 'Leave it empty, and it asks you about your idea.' : 'Leave it empty, and it tells you where things stand.', w), T()],
       ask: { done: (text) => startLead(f.args.name, { prompt: text, fresh: f.args.fresh }), keys: 'enter open its window   esc back' } };
   },
 
@@ -164,9 +178,8 @@ const pages = {
     const { idea, name } = f.args;
     const make = () => { world.projects.push(project(name, { idea })); };
     return { title: name, lines: [...say(`ae makes ~/Projects/${name}. It stays on this laptop, and nothing is pushed.`, w), T(), ...say('Its lead then asks you about the idea, one question at a time. You can stop and carry on another day.', w), T(),
-      R('now', 'Make it, and talk it through now', () => { make(); startLead(name, { talk: [`> ${idea}`, '', '* First as a product designer. One question at a time.', '', '  Who is it for, and what are they doing when they need it?'],
-        next: [{ say: '* That helps. What would they do today, without it?', suggest: 'They ask around, and forget' }, { say: '* Noted, and kept. Now as a developer:\n  Does it need to work without a connection?', suggest: 'Yes, mostly' }, { say: '* Then I have enough. You\'ll get one page to say yes to,\n  and nothing is built before that.', then: 'working' }] }); }, 'Opens its lead in its own window'),
-      R('later', 'Make it, and talk another day', () => { make(); home(`Made ${name}. It's with your projects when you want it.`); }), back()] };
+      R('now', 'Make it, and talk it through now', () => { make(); startLead(name); }, 'Opens its lead in its own window'),
+      R('later', 'Make it, and talk another day', () => { make(); home(`Made ${name}. The idea is kept, and its lead starts with it.`); }), back()] };
   },
 
   repos(f, w) {
@@ -177,7 +190,7 @@ const pages = {
   },
   repoFirst(f, w) {
     const r = world.repos.find((x) => x.name === f.args.name), n = Math.min(24, Math.floor(w * 0.4));
-    const go = (stays) => { world.projects.push({ ...r, remote: !stays }); startLead(r.name); };
+    const go = (stays) => { world.projects.push({ ...r, remote: !stays, answers: { 'Its work': LEAVES['Its work'][stays ? 0 : 1], ...world.answers } }); startLead(r.name); };
     return { title: `${r.name}, for the first time`, lines: [
       ...(r.empty ? [...say('It has no commits, and ae needs one to start from. It adds an empty one. Your files aren\'t touched.', w), T()] : []),
       T('May its work leave this laptop?', 'b'), ...say(r.remote ? 'It has a copy on GitHub.' : 'It has no copy anywhere else.', w), T(),
@@ -186,10 +199,23 @@ const pages = {
       R('change', 'Change what\'s below first', () => push('repoSetup', { name: r.name })), back(), T(),
       ...Object.entries(world.answers).map(([k, v]) => T(`${col(k, n)}${cut(v, w - n - 2)}`))] };
   },
-  repoSetup(f, w) { const answers = f.args.answers || world.answers; return { title: `${f.args.name}: how its work is done`, lines: [...choices(answers, { 'Its work': proj(f.args.name)?.remote ? LEAVES['Its work'] : LEAVES['Its work'].slice(0, 1), ...ANSWERS }, w), T(), R('done', 'Done', pop)] }; },
+  repoSetup(f, w) {
+    const { name, answers = world.answers } = f.args, draft = f.args.draft ||= { ...answers };
+    const origin = [...world.repos, ...world.projects].some((p) => p.name === name && p.remote) || answers['Its work'] === LEAVES['Its work'][1];
+    const lines = choices(draft, { 'Its work': origin ? LEAVES['Its work'] : LEAVES['Its work'].slice(0, 1), ...ANSWERS }, w), work = lines.find((line) => line.id === 'Its work');
+    if (work && !origin) work.hint = 'The only one, as it has no copy anywhere else';
+    if (work && origin && draft['Its work'] === LEAVES['Its work'][0]) work.go = () => push('mayPush', { name, draft });
+    return { title: `${name}: how its work is done`, esc: leave, lines: [...lines, T(), R('save', 'Save', () => { Object.assign(answers, draft); pop(); ui.msg = 'Saved.'; }), R('leave', 'Leave without saving', leave)] };
+  },
+  mayPush(f, w) {
+    const { name, draft } = f.args;
+    return { title: `${name}: how its work is done`, lines: [T('Let its work go to GitHub?', 'b'), ...say('Agents then push their branches and open pull requests. What has been pushed can\'t be taken back.', w), T(), R('no', 'No, keep it here', pop), R('yes', 'Yes, once I save', () => { [, draft['Its work']] = LEAVES['Its work']; pop(); })] };
+  },
   setup(f, w) {
+    const draft = f.args.draft ||= { ...world.setup };
     const ask = (name) => { const p = proj(name); p.answers ||= { 'Its work': LEAVES['Its work'][p.remote ? 1 : 0], ...world.answers }; ui.stack.pop(); push('repoSetup', { name, answers: p.answers }); };
-    return { title: 'Setup', lines: [...choices(world.setup, SETUP, w), T(), ...(started().length ? [R('project', 'Change one project\'s answers', () => push('pick', { title: 'Which project?', then: ask }), 'Whether its work may leave the laptop, its tickets, its checks')] : []), R('done', 'Done', pop)] }; },
+    return { title: 'Setup', esc: leave, lines: [...choices(draft, SETUP, w), T(), ...(started().length ? [R('project', 'Change one project\'s answers', () => push('pick', { title: 'Which project?', then: ask }), 'Whether its work may leave the laptop, its tickets, its checks')] : []), R('save', 'Save', () => { world.setup = draft; pop(); ui.msg = 'Saved.'; }), R('leave', 'Leave without saving', leave)] };
+  },
 
   pick(f, w) {
     const list = started().filter((p) => p.name.includes(f.text)), n = Math.min(32, Math.floor(w / 2) - 2);
@@ -197,7 +223,7 @@ const pages = {
   },
   quick(f, w) {
     return { title: `Quick task in ${f.args.name}`, lines: [T('What should be done?', 'b'), ...say('One agent does it in a worktree of its own. No ticket, no review.', w), T()],
-      ask: { done: (text) => { if (!text) { ui.msg = 'Write a few words first, or press esc.'; return; } const a = agent(f.args.name, suggestName(text), 'working', 0, { role: 'task', talk: [`> ${text}`, '', '* Looking at the code...'], suggest: 'Go on', next: [{ say: '* Done. Have a look, then tell me to commit it.', then: 'working' }] }); world.agents.push(a); home(); goTo(a); }, keys: 'enter open its window   esc back' } };
+      ask: { done: (text) => { if (!text) { ui.msg = 'Write a few words first, or press esc.'; return; } const a = agent(f.args.name, freeName(f.args.name, suggestName(text)), 'working', 0, { role: 'task', talk: [`> ${text}`, '', '* Looking at the code...'], suggest: 'Go on', next: [{ say: '* Done. Have a look, then tell me to commit it.', then: 'working' }] }); world.agents.push(a); home(); goTo(a); }, keys: 'enter open its window   esc back' } };
   },
   more(f, w) {
     return { title: 'Something else', lines: [
@@ -222,7 +248,7 @@ const pages = {
   // Wrapping up
 
   wrap(f, w) {
-    const only = f.args.only, mine = world.agents.filter((a) => !only || a.project === only), stuck = mine.filter(isStuck), names = [...new Set(mine.map((a) => a.project))];
+    const only = f.args.only, mine = running().filter((a) => !only || a.project === only), stuck = mine.filter(isStuck), names = [...new Set(mine.map((a) => a.project))];
     const waits = needing().filter((a) => mine.includes(a));
     if (!mine.length) return { title: 'Wrap up', lines: [T('Nobody is running. You can shut the laptop.', 'b'), T(), R('close', 'Close ae', () => shell('ae is closed. Nothing is running.')), back()] };
     return { title: only ? `Wrap up ${only}` : 'Wrap up for the day', lines: [
@@ -232,7 +258,10 @@ const pages = {
       ...(waits.length ? [T(), T('Or answer first', 'b'), ...waits.map((a) => { const n = Math.min(32, Math.floor(w * 0.42)); return R(a.id, `${mark(a)} ${col(`${a.project} ${a.name}`, n)}${cut(why(a), w - n - 6)}`, () => visit(a), isStuck(a) ? 'If you don\'t, it waits all night' : 'If you don\'t, it\'s kept for next time'); })] : [])] };
   },
   wrapping(f, w) {
-    const { list } = f.args, over = list.filter((x) => x.state !== 'busy' && x.state !== 'note'), left = list.filter((x) => ['busy', 'note'].includes(x.state));
+    const { list } = f.args;
+    // One that asks something on the way is left open with it, and the others go on.
+    for (const x of list) if (['busy', 'note'].includes(x.state) && isStuck(byId(x.id))) { x.state = 'open'; finishLeads(f); }
+    const over = list.filter((x) => x.state !== 'busy' && x.state !== 'note'), left = list.filter((x) => ['busy', 'note'].includes(x.state));
     const open = list.filter((x) => x.state === 'open'), run = list.filter((x) => x.state === 'left'), slow = left.filter((x) => x.slow && x.state === 'busy' && x.shown);
     const words = { busy: 'finishing what it\'s doing', note: 'notes what\'s next, last', saved: 'saved and closed', open: 'left open, with its question', left: 'left running' };
     const n = Math.min(34, Math.floor(w * 0.45));
@@ -249,6 +278,7 @@ const pages = {
 
   home(f, w, h) { return firstScreen(f, w, h); },
 };
+function leave() { pop(); ui.msg = 'Nothing was changed.'; }
 const byName = (id) => id.replace('/', ' ');
 
 const LEAVES = { 'Its work': ['stays on this laptop', 'goes to GitHub'] };
@@ -261,11 +291,11 @@ function choices(now, all, w) {
 }
 const visit = (a) => (a.drawings && a.doing === 'needs' ? push('drawings', { id: a.id }) : goTo(a));
 function closeOnly() {
-  const n = world.agents.length;
+  const n = running().length;
   shell(n ? `ae is closed. ${plural(n, 'agent is', 'agents are')} still running, while the laptop is awake. Type ae to come back.` : 'ae is closed. Nothing is running. Type ae to come back.');
 }
 const shell = (text, night = false) => { ui.win = { kind: 'shell', text, night }; };
-const summary = () => { const n = needing().length, w = working().length; if (!world.agents.length) return 'nothing running'; return `${n ? `${n === 1 ? '1 needs' : `${n} need`} you` : 'nobody needs you'}${w ? `, ${w} working` : ''}`; };
+const summary = () => { const n = needing().length, w = working().length; if (!running().length) return 'nothing running'; return `${n ? `${n === 1 ? '1 needs' : `${n} need`} you` : 'nobody needs you'}${w ? `, ${w} working` : ''}`; };
 const nothingYet = () => [T('Nothing here yet. What do you have?', 'b'), T(), R('idea', 'An idea', () => push('idea'), 'Write a sentence. A lead talks it through with you'), R('repo', 'A repo', () => push('repos'), 'Pick it, and talk to a lead about it'), R('more', 'Something else', () => push('more'))];
 
 // The first screen: one list. Who needs you, then projects, then everything else, always in that order.
@@ -273,12 +303,12 @@ function firstScreen(f, w, h) {
   const waits = needing(), wrapped = wrappedUp(), lines = [];
   if (!started().length) return { title: 'ae', lines: nothingYet() };
   if (wrapped.length) {
-    lines.push(T('Start again where you left off', 'b'), ...wrapped.slice(0, 4).map((p) => R(`again/${p.name}`, `  ${col(p.name, 24)}${cut(p.note, w - 30)}`, () => startLead(p.name), 'Its lead sums up, and asks where to continue')), T());
+    lines.push(T('Start again where you left off', 'b'), ...wrapped.slice(0, 4).map((p) => R(`again/${p.name}`, `  ${col(p.name, 24)}${cut(p.note, w - 30)}`, () => (p.alone ? push('project', { name: p.name }) : startLead(p.name)), p.alone ? 'It had no lead. See what stopped there' : 'Its lead sums up, and asks where to continue')), T());
   }
   if (waits.length) {
     const most = f.all ? 99 : Math.max(3, h - 15), n = Math.min(44, Math.floor(w * 0.42));
     lines.push(T('Needs you', 'b'));
-    for (const a of waits.slice(0, most)) lines.push(R(a.id, `${mark(a)} ${col(`${cut(a.project, Math.max(12, n - a.name.length - 2))} ${a.name}`, n)}${col(why(a), w - n - 15)}${ago(a.since).padStart(9)}`, () => visit(a), a.drawings ? 'See the drawings, or go to the designer' : `Go to ${a.name}`));
+    for (const a of waits.slice(0, most)) lines.push(R(a.id, `${mark(a)} ${col(`${cut(a.project, Math.max(12, n - a.name.length - 2))} ${a.name}`, n)}${col(why(a), w - n - 15)}${ago(a.since).padStart(9)}`, () => visit(a), a.drawings ? 'See the drawings, or go to the designer' : `Go to ${byName(a.id)}`));
     if (waits.length > most) lines.push(R('all', `  and ${waits.length - most} more`, () => { f.all = true; f.cur = waits[most].id; }));
     lines.push(T());
   } else if (!wrapped.length) lines.push(T('Nobody needs you.', 'b'), T());
@@ -289,7 +319,7 @@ function firstScreen(f, w, h) {
     if (shown.length < list.length) lines.push(R('allp', `  and ${list.length - shown.length} more`, () => push('pick', { title: 'All projects', then: (name) => push('project', { name }) })));
     lines.push(T());
   }
-  lines.push(R('idea', 'I have an idea', () => push('idea'), 'For a project, or something new'), R('repo', 'Start on a repo I already have', () => push('repos')), ...(world.agents.length ? [R('wrap', 'Wrap up for the day', () => push('wrap'), 'Everyone saves and stops, and tomorrow starts from there')] : []), R('more', 'Something else', () => push('more'), 'Quick task, tidy up, setup, close ae'));
+  lines.push(R('idea', 'I have an idea', () => push('idea'), 'For a project, or something new'), R('repo', 'Start on a repo I already have', () => push('repos')), ...(running().length ? [R('wrap', 'Wrap up for the day', () => push('wrap'), 'Everyone saves and stops, and tomorrow starts from there')] : []), R('more', 'Something else', () => push('more'), 'Quick task, tidy up, setup, close ae'));
   return { title: 'ae', right: summary(), lines };
 }
 
@@ -315,8 +345,12 @@ function finishLeads(f) {
 }
 function settleWrap(list) {
   const saved = new Set(list.filter((x) => x.state === 'saved').map((x) => x.id));
-  for (const x of list) if (saved.has(x.id) && x.id.endsWith('/lead')) wrap(proj(x.id.split('/')[0]), 'today');
-  world.agents = world.agents.filter((a) => !saved.has(a.id));
+  for (const name of new Set([...saved].map((id) => id.split('/')[0]))) {
+    if (saved.has(`${name}/lead`)) wrap(proj(name), 'today');
+    else if (!leadOf(name)) Object.assign(proj(name), { wrapped: 'today', alone: true, note: `Carry on with ${[...saved].find((id) => id.startsWith(`${name}/`)).split('/')[1]}` });
+  }
+  world.agents = world.agents.filter((a) => !(saved.has(a.id) && a.role === 'lead'));
+  for (const a of world.agents) if (saved.has(a.id)) Object.assign(a, { doing: 'stopped', why: '' });
 }
 function later(ms, w, act) { setTimeout(() => { if (world === w) { act(); draw(); } }, ms); }
 

@@ -33,7 +33,7 @@ The first proposal was right that nothing is merged or thrown away, and that qui
 
 - **"Wait for it" can't work for an agent with a question.** It would wait all night, and `ae` can't message it safely. So ask before starting: answer it now, or leave it open with its question.
 - **Don't ask about busy agents.** You may have walked away. Wait for them by default, and offer "leave it running" on the screen for whoever is still there.
-- **A commit shouldn't hold it up.** With permissions on "ask me", committing can itself ask you something. Files stay in the worktree either way, so an agent that can't commit says so on its ticket and closes.
+- **A commit shouldn't hold it up.** With permissions on "ask me", committing can itself ask you something. Files stay in the worktree either way, so an agent that asks something on the way is left open with its question, and the rest go on.
 
 "You can walk away" is true at once. "Safe to shut the laptop" is only true at the end, so they're said separately. In the morning, start one lead at a time: three at once would be three questions at once. The lead opens its developers again after you've said where to continue.
 
