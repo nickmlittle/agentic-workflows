@@ -37,7 +37,7 @@ def main(folder: Path) -> None:
 
     from ae import terminals, tools
     from ae.errors import AeError
-    from ae.terminals.vscode import _began
+    from ae.terminals.vscode import _is_running
 
     code = terminals.get("vscode")
     check("VS Code is found", bool(code.find()))
@@ -73,7 +73,7 @@ def main(folder: Path) -> None:
     code.focus(one)
     check("going to it works", code.is_open(one))
     code.close(one)
-    check("closing ends the program", not _began(first["pid"]) and not code.is_open(one))
+    check("closing ends the program", not _is_running(first["pid"]) and not code.is_open(one))
     check("and leaves the other", code.is_open(two))
     try:
         code.send(one, "hello")

@@ -469,12 +469,17 @@ def test_nothing_is_typed_while_the_owner_is_using_that_agent(open_agent, module
 
 
 @pytest.mark.parametrize(
-    "gone",
-    [{"at": "shop-login", "focused": False}, {"at": "shop-login", "active": False}, {"at": "mine"}],
-    ids=["to another program", "to have lunch", "to another tab"],
+    "do, gone",
+    [
+        ("owner", {"at": "shop-login", "focused": False}),
+        ("owner", {"at": "shop-login", "active": False}),
+        ("owner", {"at": "mine"}),
+        ("file", {"agent": "shop-login"}),
+    ],
+    ids=["to another program", "to have lunch", "to another tab", "to a file"],
 )
 def test_a_message_that_waited_for_the_owner_is_typed_when_they_leave(
-    standin_tool, module, monkeypatch, shop, window, gone
+    standin_tool, module, monkeypatch, shop, window, do, gone
 ):
     monkeypatch.setattr(standin_tool, "start", lambda start: tools.Launch(("standin",), start.folder))
     window.do("own", name="mine")
@@ -487,7 +492,7 @@ def test_a_message_that_waited_for_the_owner_is_typed_when_they_leave(
     assert (sent.outcome, len(sent.agent.held)) == (agents.HELD, 1)
     assert "owner is using" in sent.reason
 
-    window.do("owner", **gone)
+    window.do(do, **gone)
     end = time.monotonic() + 10
     while agents.get(agent.name).held and time.monotonic() < end:
         time.sleep(0.1)
@@ -549,6 +554,42 @@ def test_agents_of_a_window_that_was_closed_are_closed(open_agent, module, code,
     assert not module.is_open(agent)
     assert time.monotonic() - begun < 1
     module.close(agent)
+
+
+def test_an_agent_is_not_taken_for_ended_where_ps_cannot_run(open_agent, module, window, monkeypatch):
+    """As in a sandbox on a Mac, which an AI tool may run `ae` in."""
+    execute = process._execute
+
+    def sandboxed(args, *rest):
+        if args[0] == "env":
+            return subprocess.CompletedProcess(args, 126, "", "env: ps: Operation not permitted")
+        return execute(args, *rest)
+
+    before = open_agent()
+    monkeypatch.setattr(process, "_execute", sandboxed)
+    agent = open_agent("shop-other")
+
+    for each in (before, agent):
+        assert module.is_open(each)
+        module.send(each, "hello")
+    window.do("stop")
+    for each in (before, agent):
+        with pytest.raises(AeError, match="isn't answering"):
+            module.is_open(each)
+    window.do("start")
+    module.close(before)
+    module.close(agent)
+    assert window.do("terminals") == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't say it in words")
+def test_when_a_process_began_is_the_same_in_every_time_zone(monkeypatch):
+    began = set()
+    for zone in ("UTC0", "XXX-9"):
+        monkeypatch.setenv("TZ", zone)
+        began.add(vscode._began(os.getpid()))
+
+    assert len(began) == 1 and began != {""}
 
 
 def test_another_program_with_the_same_number_is_not_the_agent(open_agent, module, code, shop):
