@@ -91,7 +91,7 @@ def test_whether_the_work_stays_on_this_laptop(tool, role):
     settings.save_project("shop", ProjectSettings(local_main="trunk"))
 
     said = tell(tool, role)
-    assert "The work stays on this laptop" in said
+    assert "The work stays on this laptop" in said and "Push nothing" in said
     assert "`trunk`" in said
 
 

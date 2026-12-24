@@ -126,13 +126,13 @@ Merge one at a time, the way the repo usually does:
 
 The developer has already brought main into the branch, so main only has to move forward. After the owner's yes, in this folder:
 
-1. `git status --porcelain --untracked-files=normal` must print nothing, except lines that start with `??`: those are the owner's own new files, so keep the list. `git branch --show-current` must print the main branch. If either is wrong, it's the owner's own work: ask them to commit it or switch back, and wait. Don't stash, switch or undo anything.
+1. `git status --porcelain --untracked-files=all` must print nothing, except lines that start with `??`: those are the owner's own new files, so keep the list. `git branch --show-current` must print the main branch. If either is wrong, look at the ticket: files left by a merge that stopped half-way are listed there, as below. Anything else is the owner's own work: ask them to commit it or switch back, and wait. Don't stash, switch or undo anything.
 2. `git rev-parse 14-refund` must be the commit the owner said yes to.
 3. `git merge --ff-only --no-overwrite-ignore 3f2a9c1`, with that commit and exactly these options. It keeps the branch's commits, which `ae finish` needs, and never overwrites the owner's files.
 
 If git refuses, main hasn't moved. Don't try another way. First run the `git status` of step 1 again, and compare:
 
-- **Anything new there** means git stopped half-way, such as at a file that's open in another program. Those changes are the branch's, not the owner's, so never ask the owner to commit them. Tell the owner which files, and what to close. Only after their yes, put back exactly those files, then merge again.
+- **Anything new there** means git stopped half-way, such as at a file that's open in another program. Those changes are the branch's, not the owner's, so never ask the owner to commit them. Put the list on the ticket at once, in case this conversation is closed. Tell the owner which files, and what to close. Only after their yes, put back exactly those files: `git restore` each that was changed or is missing, and delete each new `??` file by its own name, never a folder, as the owner's files may be in it too. Then merge again.
 - **Main has moved on:** have the developer bring it in and check again. If that changed the work itself, such as to settle a conflict, ask the owner again, with the new commit. If it only added what was already on main, their yes still counts: merge the new commit.
 - **It would overwrite a file:** tell the owner which. If the file shouldn't be in the branch, that goes back to the developer.
 

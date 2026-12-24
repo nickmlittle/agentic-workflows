@@ -355,12 +355,15 @@ def test_a_merge_that_stops_half_way_shows_in_the_status_the_lead_compares(
     stuck = shop / "stuck"
     stuck.mkdir()
     main = commit(shop, "stuck/file.txt")
-    (shop / "notes.txt").write_text("mine\n", encoding="utf-8")
+    # A folder that git would name as a whole, hiding what's new in it.
+    (shop / "drafts").mkdir()
+    (shop / "drafts" / "mine.txt").write_text("mine\n", encoding="utf-8")
     tree = make()
-    commit(tree.folder, "a.txt")
+    (tree.folder / "drafts").mkdir()
+    commit(tree.folder, "drafts/a.txt")
     commit(tree.folder, "stuck/file.txt", "changed\n")
 
-    assert git(*status.split(), cwd=shop) == "?? notes.txt"
+    assert git(*status.split(), cwd=shop) == "?? drafts/mine.txt"
     stuck.chmod(0o500)
     try:
         assert merge("fix-login").returncode != 0
@@ -368,7 +371,8 @@ def test_a_merge_that_stops_half_way_shows_in_the_status_the_lead_compares(
         stuck.chmod(0o700)
 
     assert git("rev-parse", "main", cwd=shop) == main
-    assert "a.txt" in git(*status.split(), cwd=shop)
+    left = git(*status.split(), cwd=shop).splitlines()
+    assert left == ["?? drafts/a.txt", "?? drafts/mine.txt"]
 
 
 def test_agents_are_told_never_to_push():
