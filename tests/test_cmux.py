@@ -403,6 +403,21 @@ def test_one_that_cmux_starts_without_saying_so_does_not_stay(open_agent, app):
 
 
 @on_a_mac
+def test_one_whose_start_time_cannot_be_asked_does_not_stay(open_agent, app, monkeypatch):
+    def fail(pid):
+        raise AeError("ps didn't answer")
+
+    monkeypatch.setattr(process, "began", fail)
+
+    with pytest.raises(AeError, match="ps didn't answer"):
+        open_agent()
+
+    (program,) = app.running.values()
+    program.wait(5)
+    assert app.titles() == []
+
+
+@on_a_mac
 def test_one_that_cmux_starts_late_ends_at_once(open_agent, app, tmp_path):
     late = []
     create = app.workspace_create
@@ -598,10 +613,16 @@ def test_without_a_start_time_it_goes_by_cmux(open_agent, module, app, monkeypat
 
 
 @on_a_mac
-def test_an_agent_that_does_not_end_is_reported(open_agent, module, app, monkeypatch):
+@pytest.mark.parametrize("has_start_time", [True, False])
+def test_an_agent_that_does_not_end_is_reported(
+    open_agent, module, app, monkeypatch, has_start_time
+):
+    """Its workspace has gone, but the folder it works in may be about to go too."""
+    if not has_start_time:
+        monkeypatch.setattr(process, "began", lambda pid: "")
     window = open_agent()
     monkeypatch.setattr(cmux, "ENDS_WITHIN", 0.2)
-    app.workspace_close = lambda **_: {}
+    app.workspace_close = lambda **_: app._remove(surface_of(window)) or {}
 
     with pytest.raises(AeError, match="still running"):
         module.close(window)

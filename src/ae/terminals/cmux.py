@@ -100,7 +100,11 @@ class Cmux(Terminal):
             surface = _make_workspace(opening, start / SCRIPT, end)
             while not (start / PID).exists():
                 if time.monotonic() > end:
-                    raise AeError(f"cmux didn't start {opening.launch.command[0]}.", "Try again.")
+                    raise AeError(
+                        f"cmux didn't start {opening.launch.command[0]}.",
+                        "Try again. If it keeps happening, see whether your shell's settings, "
+                        "such as .zshrc, ask something or start another shell.",
+                    )
                 time.sleep(LOOK_EVERY)
             pid = int(files.read(start / PID))
             window = f"{surface}/{pid}/{process.began(pid)}"
@@ -146,7 +150,7 @@ class Cmux(Terminal):
         _close(agent.surface)
         # The folder it works in may be about to go too.
         end = time.monotonic() + ENDS_WITHIN
-        while self.is_open(window):
+        while agent.is_running:
             if time.monotonic() > end:
                 raise AeError(
                     f"The agent is still running, as process {agent.pid}.",
