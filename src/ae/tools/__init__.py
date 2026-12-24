@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from ae import skill
 from ae.errors import AeError
 from ae.modules import Module, load
 from ae.settings import ALLOWED, AUTO
@@ -67,9 +68,20 @@ class Tool(Module):
     models: tuple[str, ...] = (AUTO,)  # to offer in setup, AUTO first
     efforts: tuple[str, ...] = (AUTO,)
     skill_folder: Path
+    adds = f"the {skill.NAME} skill"
 
     # Whether it reports nothing until its first message, rather than when it starts.
     silent_until_message = False
+
+    def setup_question(self) -> str:
+        return skill.question(self)
+
+    def set_up(self) -> None:
+        skill.install(self)
+
+    def use_skill(self, text: str) -> str:
+        """The message that starts the ae-lead skill, which the tool never does by itself."""
+        return f"/{skill.NAME} {text}"
 
     def signed_in(self) -> bool | None:
         """None when it can't be told."""
