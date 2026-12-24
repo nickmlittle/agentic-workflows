@@ -3,8 +3,8 @@
 `ae list`, `ae wait`, `ae send` and the terminals all go by this record, a JSON file in
 the data folder. It has two locks:
 - `changing`, for as long as it takes to read, change and save the record.
-- `typing`, while a message is typed. Hooks wait for it before they report, so that a
-  question can't come up under the typing.
+- `typing`, while a message is typed. Hooks wait for it after they report, so that a
+  question can't come up under the typing. Take it before `changing`, never after.
 """
 
 from __future__ import annotations
@@ -59,6 +59,7 @@ class Agent:
     threads: dict[str, dict[str, int]] = field(default_factory=dict)
     held: list[dict[str, str]] = field(default_factory=list)  # messages: id and text
     before_typing: list[Any] = field(default_factory=list)  # while typing, to undo it
+    typed_at: int = 0  # when the last message was, on the same clock as `at`
 
     @property
     def project_name(self) -> str:
@@ -143,8 +144,8 @@ def launch(
         agent.status = UNKNOWN
     with _record_locked(name):
         now = _load(name)
-        if now and (before is None or now.run != before.run):
-            _refuse_if_being_opened(now)
+        if now and now.status != STOPPED and (before is None or now.run != before.run):
+            raise AeError(f"{name} is already being opened.", "See it with `ae list`.")
         agent.held = now.held if now else []
         _save(agent)
     env = {**begin.env, **_kept_elsewhere(), "AE_AGENT": name, "AE_RUN": agent.run}
@@ -180,15 +181,17 @@ def _put_back(opened: Agent, before: Agent | None) -> None:
 
 def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
     """Take in what an agent's tool reported, and say whether held messages can go now."""
+    with changing(name) as agent:
+        if agent.run != run:
+            return False
+        before = agent.doing
+        _take_in(agent, report, began)
+        if agent.doing != before:
+            agent.since = clock()
+        may_type = bool(agent.held) and not agent.why_not_type
+    # Noted first, so that whoever is typing stops after this message.
     with typing(name, HOOK_PATIENCE, insist=False):
-        with changing(name) as agent:
-            if agent.run != run:
-                return False
-            before = agent.doing
-            _take_in(agent, report, began)
-            if agent.doing != before:
-                agent.since = clock()
-            return bool(agent.held) and not agent.why_not_type
+        return may_type
 
 
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
@@ -274,6 +277,7 @@ def deliver(name: str) -> None:
                 raise
             with changing(name) as agent:
                 agent.before_typing = []
+                agent.typed_at = tick()
                 agent.held = [held for held in agent.held if held["id"] != message["id"]]
 
 
@@ -310,10 +314,12 @@ def wait(names: Sequence[str], timeout: float | None = None) -> list[Agent]:
 
 def _has_finished(agent: Agent) -> bool:
     if agent.doing == DONE:
+        if agent.before_typing:
+            return False
         # Leave time for a held message to be typed, unless that isn't working.
         settles_in = SETTLES_IN + (LOOK_AGAIN_EVERY if agent.held else 0)
         # By the clock that only goes up. It starts afresh with the laptop.
-        return not 0 <= tick() - agent.at < settles_in * 1e9
+        return not 0 <= tick() - max(agent.at, agent.typed_at) < settles_in * 1e9
     return agent.doing in (STOPPED, NEEDS_YOU)
 
 

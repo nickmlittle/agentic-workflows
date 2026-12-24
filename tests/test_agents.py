@@ -138,6 +138,27 @@ def test_an_agent_being_opened_is_not_opened_again(launch, standin_terminal, mon
     assert env["AE_RUN"] == agents.find("shop-login").run
 
 
+@pytest.mark.parametrize("before", [False, True], ids=["new", "resumed"])
+def test_an_agent_opened_a_moment_ago_by_someone_else_is_left_alone(
+    launch, hear, standin_tool, standin_terminal, monkeypatch, before
+):
+    if before:
+        launch()
+        hear("ended")
+    really_start = standin_tool.start
+
+    def start_slowly(start):
+        monkeypatch.setattr(standin_tool, "start", really_start)
+        launch()
+        return really_start(start)
+
+    monkeypatch.setattr(standin_tool, "start", start_slowly)
+    with pytest.raises(AeError, match="already"):
+        launch()
+
+    assert len(standin_terminal.opened) == 1 + before
+
+
 def test_an_opening_that_died_halfway_can_be_tried_again(launch, standin_terminal, later):
     launch()
     with agents.changing("shop-login") as agent:
@@ -587,6 +608,30 @@ def test_a_question_that_appears_while_typing_waits_its_turn(launch, hear, stand
     assert order == ["typed", "step"]
 
 
+def test_a_step_waits_for_one_message_at_most(launch, hear, typed, standin_terminal, monkeypatch):
+    """A hook that waited for a whole queue would give up with typing still to come."""
+    launch()
+    for number in range(5):
+        agents.send("shop-login", str(number))
+    first = threading.Event()
+
+    def while_typing():
+        first.set()
+        time.sleep(0.2)
+
+    standin_terminal.while_typing = while_typing
+    worker = threading.Thread(target=hear, args=["started"])
+    worker.start()
+    first.wait()
+    env = standin_terminal.opened[agents.find("shop-login").window].launch.env
+
+    agents.hear("shop-login", env["AE_RUN"], tools.Report(question=tools.MAY_COME), tick())
+
+    assert len(typed()) == 1
+    worker.join()
+    assert len(typed()) == 1
+
+
 def test_held_messages_are_typed_in_order_when_it_is_safe(ae, launch, hear, typed):
     launch()
     ae("send", "shop-login", "one")
@@ -860,6 +905,32 @@ def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, quick):
     hear("asked")
     hear("finished")
     worker = threading.Timer(0.1, hear, ["asked"])
+    worker.start()
+
+    assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
+    worker.join()
+
+
+def test_wait_ignores_a_done_from_while_a_message_was_typed(
+    ae, launch, hear, quick, standin_terminal
+):
+    """The turn that ends then is the one before the message."""
+    launch()
+    hear("asked")
+    window = agents.find("shop-login").window
+    run = standin_terminal.opened[window].launch.env["AE_RUN"]
+    ended = []
+
+    def while_typing():
+        report = tools.Report(DONE, question=tools.NONE)
+        ended.append(threading.Thread(target=agents.hear, args=("shop-login", run, report, tick())))
+        ended[0].start()
+        time.sleep(0.5)
+
+    standin_terminal.while_typing = while_typing
+    agents.send("shop-login", "hello")
+    ended[0].join()
+    worker = threading.Timer(0.15, hear, ["asked"])
     worker.start()
 
     assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
