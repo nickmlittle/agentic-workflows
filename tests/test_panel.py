@@ -1018,6 +1018,27 @@ def test_ctrl_c_while_an_agent_is_opened_leaves_nothing_half_made(
     assert "Opening" in drawn and "closes" in drawn
 
 
+def test_what_went_wrong_stays_when_a_page_opens_with_what_was_typed_before(at_the_keys):
+    here, said = pages.new(seen(*BUSY)), []
+    project = here.seen.projects[0]
+    here.push(pages.open_lead(here, project, pick_up=False))
+
+    def go_on_with_other_words():
+        here.push(pages.open_lead(here, project, pick_up=False), typed="Mend the door ")
+        here.message = "That conversation is gone."
+
+    at_the_keys(
+        lambda: window.Window(here).show(),
+        "Mend  the door ",
+        lambda: here.post(go_on_with_other_words),
+        lambda: said.append(here.message),
+        "now",
+        lambda: said.append((here.message, here.frame.typed)),
+    )
+
+    assert said == ["That conversation is gone.", ("", "Mend the door now")]
+
+
 def test_a_paste_of_several_lines_is_not_sent_off_half_way(ae, shop, terminal, at_the_keys):
     pasted = "\x1b[200~Make the header\nblue, and\r\nbold\x1b[201~"
     at_the_keys(ae, ENTER, DOWN, ENTER, pasted, ENTER)

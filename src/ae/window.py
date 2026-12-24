@@ -84,9 +84,9 @@ class Window:
         if self._drawn.asks and self._typing_in is not self.panel.frame:
             self._typing_in = None  # so that putting this in isn't taken for typing
             text = self.panel.frame.typed
-            self._typing_in = self.panel.frame
             self.typed.text = text
             self.typed.cursor_position = len(text)
+            self._typing_in = self.panel.frame
         elif not self._drawn.asks:
             self._typing_in = None
         self.app.layout.focus(self._input if self._drawn.asks else self._body)
