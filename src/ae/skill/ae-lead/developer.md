@@ -6,10 +6,18 @@ You have one ticket, in your own worktree. The owner isn't watching this window:
 2. **Plan.** Put it on the ticket in a few lines, with what you'll change: `ae ticket comment 14 "..."`. If that's more than the ticket's touches, ask the lead first.
 3. **Build it, tests first.** Only what the ticket asks. If you notice something else, tell the lead and leave it: the lead writes the tickets.
 4. **Check it** the way your first message says. If it can be seen, look at it running.
-5. **Commit and push** your own branch: `git push -u origin HEAD`.
+5. **Commit and push** your own branch: `git push -u origin HEAD`. If the work stays on this laptop, see below instead.
 6. **Have it reviewed**, as below.
 7. **Open a pull request** with `gh pr create`. If `gh` isn't there or doesn't work, put the branch's name and the pull request's title and text on the ticket: the owner opens it.
 8. **Hand over.** Comment on the ticket with what changed, the checks you ran and their results, what each review found, what you didn't fix and why, and the pull request. Then `ae send lead "14 is ready: ..."`. The lead changes the status, merges and tidies up.
+
+## If the work stays on this laptop
+
+Your first message says so, and what the main branch is called. **Never push, and open no pull request**, even if the repo has an `origin`. So instead of steps 5 and 7:
+
+- **Commit**, then bring the laptop's main into your branch, before the review and again before you hand over: `git merge main`, with the main branch's name. Settle any conflict here, in your worktree, and check the work again if anything came in. Don't rebase or squash.
+- **Hand over** the branch's name and its last commit, from `git rev-parse HEAD`. The owner approves that commit, so add nothing to it afterwards.
+- **If the lead says main has moved on**, do the same again. Say on the ticket whether it changed the work itself, such as to settle a conflict, and give the new commit.
 
 ## Stuck or unsure
 
@@ -19,10 +27,10 @@ Ask with `ae send lead "..."`: one question, with what you'd suggest. Carry on w
 
 The reviewer must be new to the work, so never review it yourself.
 
-- **If your first message says to start your own reviewer:** start a new agent with your tool's own feature for that, not a copy of this conversation. Tell it to read `reviewer.md`, beside this file, and give it the ticket's number and your branch.
+- **If your first message says to start your own reviewer:** start a new agent with your tool's own feature for that, not a copy of this conversation. Tell it to read `reviewer.md`, beside this file, and give it the ticket's number and your branch. If the work stays on this laptop, say so, with the main branch's name.
 - **If it says to open one:** put your branch's name on the ticket, then run `ae open 14-refund-review --ticket 14 --role reviewer` and `ae wait 14-refund-review`. When it's done, its findings are on the ticket. If it needs the owner or has stopped, that isn't a review: tell the lead, and wait again once it's sorted out. If `ae wait` can't tell what it's doing, look for its answer on the ticket, and if it isn't there, tell the lead and end your turn. Never hand over without the reviewer's answer. For another round, `ae close 14-refund-review` and open it again, so that it starts afresh. After the last one, `ae finish 14-refund-review`.
 
-Fix what's real, each bug with a test, and push. If something important was fixed, have one more round, with a new reviewer. **Two rounds at most.** Then stop, and hand over with whatever is left.
+Fix what's real, each bug with a test, and commit and push as in step 5. If something important was fixed, have one more round, with a new reviewer. **Two rounds at most.** Then stop, and hand over with whatever is left.
 
 ## Writing to a ticket
 

@@ -31,11 +31,14 @@ def first_message(tool: Tool, project: str, role: str, ticket: str = "") -> str:
         if checks
         else "The owner has set no command that checks the work, so look for the repo's own."
     ]
+    if chosen.local_main:
+        main = " ".join(chosen.local_main.split())
+        said.append(f"The work stays on this laptop: its main branch is `{main}`. Push nothing.")
     notes = project_notes_path(project)
     if role == "lead":
         most = load_settings().agents_at_once
         who = "The owner approves every merge."
-        if chosen.lead_may_merge_small_fixes:
+        if chosen.lead_may_merge_small_fixes and not chosen.local_main:
             who = "You may merge small fixes yourself, and the owner approves the rest."
         said += [
             f"At most {most} developers and designers may be open at once.",

@@ -66,6 +66,7 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | Command | Does |
 | --- | --- |
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
+| `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop |
 | `ae start` | Asks what you want to do |
 | `ae work "tidy the header"` | Makes a Claude worktree for work without a ticket |
 | `ae task ABC-123` | Makes a Claude worktree for a ticket |
@@ -77,6 +78,18 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | `ae finish <name>` | Removes a finished worktree, only if nothing would be lost |
 
 `ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
+
+## Keeping a project's work on this laptop
+
+If nothing may be pushed anywhere, run this once, with the name of the repo's folder:
+
+```sh
+ae setup shop
+```
+
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. The older `ae review` still fetches. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
+
+Run it again to change an answer. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
 ## Settings
 

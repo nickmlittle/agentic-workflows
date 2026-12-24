@@ -1,4 +1,4 @@
-"""The questions asked the first time a project is used.
+"""The questions asked the first time a project is used, and again with `ae setup <project>`.
 
 The answers stay on the laptop and are never written to the repo.
 """
@@ -6,14 +6,16 @@ The answers stay on the laptop and are never written to the repo.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
 import questionary
 import typer
 
-from ae import checks, owner, process, tickets
+from ae import checks, owner, process, tickets, worktrees
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project, load_settings, project_path
+from ae.settings import ProjectSettings, load_project
 
 style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
@@ -29,59 +31,114 @@ def settings_for(project: str) -> ProjectSettings:
 
 
 def ask(project: str) -> ProjectSettings:
-    """Ask everything and save it. Stopping part-way saves nothing."""
+    """Ask everything and save it. Stopping part-way saves nothing.
+
+    What was answered before is filled in.
+    """
     owner.must_be_here(
-        f"{project} hasn't been set up yet, and only the owner can answer its questions.",
-        "The owner can open it with `ae` in a terminal of their own.",
+        f"Only the owner can answer the questions about {project}.",
+        f"The owner can run `ae setup {project}` in a terminal of their own.",
     )
-    typer.echo(f"\nA few questions about {project}, asked once. Nothing is written to the repo.\n")
+    folder = worktrees.main_checkout(project)
+    before = load_project(project)
+    now = before or ProjectSettings()
+    how = "Press enter to keep an answer" if before else "Asked once"
+    typer.echo(f"\nA few questions about {project}. {how}. Nothing is written to the repo.\n")
     has_gh = checks.has_gh()
-    check = text("Command that checks the work, such as its tests (or leave empty):")
-    copy = confirm("Copy .env files into each new worktree?", default=False)
-    install = confirm("Install dependencies in each new worktree?", default=True)
-    merge = confirm("May the lead merge small fixes without asking you?", default=False)
-    answers = ProjectSettings(
+    local_main = _choose_where_work_stays(folder, now)
+    check = text(
+        "Command that checks the work, such as its tests (or leave empty):",
+        default=now.check_command,
+    )
+    copy = confirm("Copy .env files into each new worktree?", default=now.copy_env_files)
+    install = confirm("Install dependencies in each new worktree?", default=now.install_dependencies)
+    merge = confirm(
+        "May the lead merge small fixes without asking you?",
+        default=now.lead_may_merge_small_fixes,
+    )
+    answers = replace(
+        now,
+        local_main=local_main,
         check_command=check.unsafe_ask().strip(),
         copy_env_files=copy.unsafe_ask(),
         install_dependencies=install.unsafe_ask(),
-        lead_may_merge_small_fixes=has_gh and merge.unsafe_ask(),
+        # On the laptop the owner approves every merge.
+        lead_may_merge_small_fixes=has_gh and not local_main and merge.unsafe_ask(),
     )
-    if not has_gh:
+    if not has_gh and not local_main:
         typer.echo(f"\nWithout gh: {checks.WITHOUT_GH}.")
     # Last, because choosing where tickets live also saves the rest.
-    settings = _choose_tickets(project, answers, has_gh)
+    settings = _choose_tickets(project, folder, answers, has_gh)
     typer.echo(f"Saved. Tickets for {project} are in {settings.tickets_repo or 'files on this laptop'}.")
-    typer.echo(f"To change an answer, edit {project_path(project)}")
+    typer.echo(f"To change an answer, run `ae setup {project}`.")
     return settings
 
 
-def _choose_tickets(project: str, answers: ProjectSettings, has_gh: bool) -> ProjectSettings:
-    while has_gh and _wants_github():
-        repo = text("Which repo, as owner/name?", default=_origin(project))
-        settings = ProjectSettings(
-            **{**vars(answers), "tickets": "github", "tickets_repo": repo.unsafe_ask().strip()}
-        )
+def _choose_where_work_stays(folder: Path, now: ProjectSettings) -> str:
+    """The laptop's own main branch, or nothing when work goes through `origin`."""
+    stays = bool(now.local_main) or not _git(folder, "remote", "get-url", "origin")
+    if not confirm("Keep all work on this laptop, and push nothing?", default=stays).unsafe_ask():
+        return ""
+    branches = _branches(folder)
+
+    def is_there(name: str) -> bool | str:
+        # A new repo has none until its first commit.
+        return name.strip() in branches or not branches or "There's no branch called that here."
+
+    main = text(
+        "Which branch is the main one here?",
+        default=now.local_main or _likely_main(folder),
+        validate=is_there,
+    )
+    return main.unsafe_ask().strip() or _likely_main(folder)
+
+
+def _likely_main(folder: Path) -> str:
+    """A suggestion, from what git remembers of `origin` without contacting it."""
+    remembered = _git(folder, "symbolic-ref", "refs/remotes/origin/HEAD")
+    branches = _branches(folder)
+    for name in (remembered[len("refs/remotes/origin/") :], "main", "master"):
+        if name in branches:
+            return name
+    return _git(folder, "branch", "--show-current")
+
+
+def _branches(folder: Path) -> list[str]:
+    return _git(folder, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").splitlines()
+
+
+def _choose_tickets(
+    project: str, folder: Path, answers: ProjectSettings, has_gh: bool
+) -> ProjectSettings:
+    while has_gh and _wants_github(answers.tickets == "github"):
+        repo = text("Which repo, as owner/name?", default=answers.tickets_repo or _origin(folder))
+        settings = replace(answers, tickets="github", tickets_repo=repo.unsafe_ask().strip())
         try:
             if tickets.choose(project, settings, owner.agree):
                 return settings
         except AeError as error:
             typer.echo(f"\n{error}")
         typer.echo("GitHub Issues weren't chosen. Nothing is saved yet.\n")
+    if has_gh:
+        answers = replace(answers, tickets="files", tickets_repo="")
+    # Without gh, tickets that are on GitHub stay there: this then says why it can't go on.
     tickets.choose(project, answers, owner.agree)
     return answers
 
 
-def _wants_github() -> bool:
+def _wants_github(now: bool) -> bool:
     choices = [
         questionary.Choice("Files on this laptop", False),
         questionary.Choice("GitHub Issues", True),
     ]
-    return select("Where should its tickets live?", choices).unsafe_ask()
+    return select("Where should its tickets live?", choices, default=now).unsafe_ask()
 
 
-def _origin(project: str) -> str:
-    folder = load_settings().projects_path / project
-    if not folder.is_dir():
-        return ""
-    found = ON_GITHUB.search(process.run(["git", "remote", "get-url", "origin"], folder).stdout.strip())
+def _origin(folder: Path) -> str:
+    found = ON_GITHUB.search(_git(folder, "remote", "get-url", "origin"))
     return found[1] if found else ""
+
+
+def _git(folder: Path, *args: str) -> str:
+    """What git says. Empty when it can't, such as for a remote that isn't there."""
+    return process.run(["git", *args], folder).stdout.strip()
