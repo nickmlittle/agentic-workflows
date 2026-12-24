@@ -82,6 +82,8 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 
 Run `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
 
+To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
+
 `ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
 
 ## Settings
