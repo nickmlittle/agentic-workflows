@@ -29,6 +29,70 @@ jobs:
           enable-cache: false
       - run: uv run pytest
 
+  install:
+    name: Install (${{ matrix.os }}, ${{ matrix.where }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        where: [usual places, a folder]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The second run is an upgrade, and has to remember what the first was told.
+      - name: Install twice on a Mac
+        if: runner.os == 'macOS'
+        env:
+          SHELL: /bin/zsh
+          IN_A_FOLDER: ${{ matrix.where == 'a folder' }}
+        run: |
+          if [ "$IN_A_FOLDER" = true ]; then
+            # Have uv download Python too, to see that it goes in the folder.
+            UV_MANAGED_PYTHON=1 ./install.sh --yes --folder "/private/tmp/allowed tools/ae"
+            ./install.sh --yes
+            test ! -e "$HOME/.local/bin/ae"
+            test ! -e "$HOME/.local/bin/uv"
+            test ! -e "$HOME/.local/share/uv"
+            test -n "$(ls "/private/tmp/allowed tools/ae/python")"
+          else
+            ./install.sh --yes
+            ./install.sh --yes
+          fi
+          /bin/zsh -lic 'command -v ae && ae --help'
+      - name: Install twice on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          IN_A_FOLDER: ${{ matrix.where == 'a folder' }}
+        run: |
+          function Install {
+            powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Yes @args
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          if ($env:IN_A_FOLDER -eq 'true') {
+            # Outside the user folder. Have uv download Python too, to see where it goes.
+            $env:UV_MANAGED_PYTHON = '1'
+            Install -Folder 'D:\allowed tools\ae'
+            Remove-Item Env:UV_MANAGED_PYTHON
+            Install
+            foreach ($place in '.local\bin', 'AppData\Roaming\uv', 'AppData\Local\uv') {
+              if (Test-Path "$env:USERPROFILE\$place") { throw "$place is in the user folder" }
+            }
+            if (-not (Get-ChildItem 'D:\allowed tools\ae\python')) { throw 'No Python' }
+          } else {
+            Install
+            Install
+          }
+          # What a new terminal would have.
+          $env:Path = @('Machine', 'User' |
+            ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }) -join ';'
+          (Get-Command ae).Path
+          ae --help
+          exit $LASTEXITCODE
+
   privacy:
     name: Nothing personal
     runs-on: ubuntu-latest

@@ -1,98 +1,96 @@
-# agentic-workflows
+# ae
 
-Small local CLI for agentic engineering workflows.
+One command for running coding agents on a Mac or Windows laptop.
+
+`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Setup, opening agents and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
 
 ## Install
 
-Clone the private repo, then run the bootstrap script:
+You need [git](https://git-scm.com/downloads). `ae` also uses [`uv`](https://docs.astral.sh/uv/) and Python 3.9 or newer. The installer uses the ones you have, and asks before downloading what's missing. It doesn't need administrator rights.
 
 ```sh
-git clone git@github.com:nickmlittle/agentic-workflows.git
+git clone https://github.com/nickmlittle/agentic-workflows.git
 cd agentic-workflows
+```
+
+On a Mac:
+
+```sh
 ./install.sh
 ```
 
-The installer creates a repo-local Python virtualenv, installs the CLI dependency,
-symlinks `repo/bin/ae` to `~/bin/ae`, and creates:
+On Windows, in PowerShell:
 
-- `~/.config/ae/config.json`
-- `~/.local/share/ae/sessions`
-
-After install, open a new terminal and run:
-
-```sh
-ae doctor
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
 ```
 
-Or run it immediately with the full path:
+Then open a new terminal and type `ae`.
 
-```sh
-~/bin/ae doctor
+**To upgrade**, run `git pull`, then the same install command again.
+
+### If programs may only run from one folder
+
+Some work laptops allow that. Give the installer a folder of its own inside the approved one:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1 -Folder D:\Approved\ae
 ```
+
+`ae`, its Python environment, `uv`'s cache and anything downloaded go in there. Your settings stay in your user folder.
+
+### Options
+
+| Mac | Windows | Does |
+| --- | --- | --- |
+| `--folder DIR` | `-Folder DIR` | Puts everything that runs in this folder |
+| `--uv FILE` | `-Uv FILE` | Uses this `uv` |
+| `--python FILE` | `-Python FILE` | Uses this Python |
+| `--yes` | `-Yes` | Answers yes to every question, and doesn't open setup |
+
+The folder, `uv` and Python you give are remembered in `~/.config/ae/install.txt`. Delete that file to start afresh.
+
+### If something goes wrong
+
+- **"Another ae comes first on the PATH."** Your terminal would run a different `ae`. Say yes to put this one first. The other isn't removed.
+- **"This laptop wouldn't run…"** Something blocked that program. The installer stops there. Use a folder your laptop allows, or ask whoever manages it.
+
+### Moving from the old installer
+
+The old `install.sh` made a link at `~/bin/ae` that runs `ae` straight from your clone. It goes on working until you run the new one, which shows it to you and asks first. Your settings are kept.
 
 ## Commands
 
-```sh
-ae clean        # Select Claude worktrees to remove
-ae doctor       # Check local setup
-ae ctx          # Print current repo/worktree context
-ae start        # Guided workflow launcher
-ae work "name"  # Create/open a generic Claude worktree
-ae review <pr>  # Create/open a Claude PR review worktree/session
-ae review       # Pick a configured repo, then enter a PR number
-ae task PED-123 # Create/open a Claude Jira ticket worktree/session
-```
+These work today. The ones that make worktrees need [Claude Code](https://code.claude.com/docs), and `ae review` needs [`gh`](https://cli.github.com).
 
-`ae work "name"` creates a Claude worktree for ad hoc work that does not have a
-Jira ticket or PR. Use `--branch <branch-name>` when you want the git branch to
-have a different name from the worktree.
+| Command | Does |
+| --- | --- |
+| `ae start` | Asks what you want to do |
+| `ae work "tidy the header"` | Makes a Claude worktree for work without a ticket |
+| `ae task ABC-123` | Makes a Claude worktree for a ticket |
+| `ae review 45` | Makes a Claude worktree to review a pull request |
+| `ae clean` | Lets you pick Claude worktrees to remove |
+| `ae ctx` | Shows the current repo and worktree |
+| `ae doctor` | Checks what's installed |
+| `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
+| `ae finish <name>` | Removes a finished worktree, only if nothing would be lost |
 
-`ae review 12345` runs from the current git repo, fetches latest refs, asks
-Claude to create/open `pr-12345` as a worktree, saves PR metadata plus a review
-prompt under `~/.local/share/ae/sessions/<repo>/pr-12345/`, and opens the
-worktree in VS Code when the configured editor CLI is available.
+`ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
 
-`ae task PED-123` confirms the current repo when run inside one, otherwise it
-prompts you to pick from `repos_root`, then asks Claude to create/open a worktree
-for the ticket. It also accepts `--branch <branch-name>`.
+## Settings
 
-After a worktree is ready, `ae` runs configured post-worktree actions. By
-default it opens the worktree in the configured editor and opens a Warp window
-with four Claude panes, all started in the worktree directory.
-
-`ae clean` scans `repos_root` recursively for `.claude/worktrees/<name>`
-directories, lets you select worktrees to remove, then removes them with
-`git worktree remove`. When `questionary` is installed, selection uses an
-arrow-key checkbox UI; otherwise it falls back to a numbered prompt.
-
-`ae start` opens a guided menu for starting work, reviewing a PR, resuming an
-existing Claude worktree, cleaning worktrees, or running doctor.
-
-Example config:
+The commands above work without any settings. To change something, make `~/.config/ae/config.json` yourself for now, until `ae setup` is ready:
 
 ```json
 {
   "repos_root": "~/Projects",
-  "worktree_dir_name": ".claude",
   "editor": "code",
-  "post_worktree_actions": ["editor", "warp_claude_quad"],
-  "warp": {
-    "enabled": true,
-    "claude_panes": 4,
-    "open_new_window": true,
-    "start_command": "claude",
-    "tab_config_dir": "~/.warp/tab_configs"
-  }
+  "post_worktree_actions": ["editor", "warp_claude_quad"]
 }
 ```
 
-## Requirements
+`post_worktree_actions` is what happens once a worktree is ready: open it in your editor, and open Warp with four Claude panes. [`config/config.example.json`](config/config.example.json) has every setting.
 
-- `python3`
-- `git`
-- GitHub SSH access for cloning this private repo
-- `gh` authenticated for `ae review`
-- `claude` for Claude worktree creation
-- `questionary` for checkbox selection in `ae clean`
-- Warp if you want four Claude panes opened after worktree creation
-- `code` if you want review worktrees opened in VS Code
+## Working on ae
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
