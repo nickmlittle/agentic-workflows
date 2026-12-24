@@ -260,6 +260,17 @@ def test_every_program_puts_events_on_the_same_clock():
     assert before <= int(done.stdout) <= tick()
 
 
+def test_events_a_millisecond_apart_can_be_told_apart():
+    times = []
+    for _ in range(5):
+        times.append(tick())
+        end = time.perf_counter() + 0.001
+        while time.perf_counter() < end:
+            pass
+
+    assert len(set(times)) == 5
+
+
 def test_a_session_start_that_comes_after_the_first_message_changes_nothing(launch, hear):
     launch()
     hear("asked")
