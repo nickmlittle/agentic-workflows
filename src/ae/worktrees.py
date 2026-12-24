@@ -458,6 +458,17 @@ def folder_for(project: str, name: str) -> str:
     return f"{project}-{_folder_name(name)}"
 
 
+def folder_of(project: str, name: str) -> Path:
+    """Where a task's worktree is, or would be."""
+    return main_checkout(project).with_name(folder_for(project, name))
+
+
+def name_in(project: str, folder: Path) -> str:
+    """The name that `make` takes for the worktree in a folder: its branch may have a slash."""
+    name, branch = folder.name[len(project) + 1 :], _branch(folder)
+    return branch if _same_folder(branch, name) else name
+
+
 def _folder_name(name: str) -> str:
     return name.replace("/", "-")
 
@@ -505,6 +516,21 @@ def _is_ours(tree: Worktree) -> bool:
 def _must_be_ours(tree: Worktree) -> None:
     if not _is_ours(tree):
         raise AeError(f"{tree.folder} isn't a worktree of {tree.project}.", "Choose another name.")
+
+
+def identity(folder: Path) -> str:
+    """Another one when a worktree is removed and made again. Empty for anything else."""
+    own, shared = _git_folders(folder) or (None, None)
+    if own is None or own == shared:
+        return ""
+    # git writes this file as it makes the worktree, and never again.
+    return str((own / "commondir").stat().st_mtime_ns)
+
+
+def main_of(folder: Path) -> Path | None:
+    """The main checkout of a worktree. None for anything else."""
+    own, shared = _git_folders(folder) or (None, None)
+    return shared.parent if shared and shared != own and shared.name == ".git" else None
 
 
 def _git_folders(folder: Path) -> tuple[Path, Path] | None:

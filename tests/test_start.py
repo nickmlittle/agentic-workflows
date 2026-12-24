@@ -329,6 +329,27 @@ def test_a_conversation_that_has_gone_is_reported(ae, started, terminal, owner_t
     assert agents.get("shop-lead").status == STOPPED
 
 
+def test_a_lead_opened_while_the_owner_was_asked_is_left_alone(
+    ae, started, shop, terminal, monkeypatch
+):
+    ae("close", "lead")
+
+    def ask(*args):
+        start = tools.Start("shop-lead", shop)
+        agents.launch(tools.get("standin"), start, shop, terminal, "lead")
+        _hear("started", session="talk-2")
+        agents.close("shop-lead")
+        return True
+
+    monkeypatch.setattr(projects, "pick", ask)
+
+    result = ae("start")
+
+    assert result.exit_code == 1
+    assert "opened again meanwhile" in result.stderr
+    assert terminal.opened == {}
+
+
 def test_messages_for_a_closed_lead_wait_for_it(ae, started, terminal, owner_types):
     ae("close", "lead")
     sent = ae("send", "lead", "12 is ready")

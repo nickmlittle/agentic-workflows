@@ -535,8 +535,11 @@ def test_an_agent_is_still_known_after_the_extension_restarts(open_agent, module
     agent = open_agent()
 
     window.do("stop")
-    with pytest.raises(AeError, match="isn't answering"):  # rather than "closed"
+    with pytest.raises(AeError, match="isn't answering") as error:  # rather than "closed"
         module.is_open(agent)
+    # The way out if VS Code has crashed. ae never ends it by itself.
+    pid = str(vscode._parts(agent).pid)
+    assert pid in str(error.value) and pid in error.value.next_step
 
     window.do("start")
     assert module.is_open(agent)
@@ -554,6 +557,26 @@ def test_agents_of_a_window_that_was_closed_are_closed(open_agent, module, code,
     assert not module.is_open(agent)
     assert time.monotonic() - begun < 1
     module.close(agent)
+
+
+@pytest.mark.parametrize("problem", ["no answer", "another version"])
+def test_an_agent_that_has_ended_is_closed_whatever_its_window_says(
+    open_agent, module, code, shop, monkeypatch, problem
+):
+    """Or it could never be opened again. Another program may have the window's old number."""
+    agent = open_agent()
+
+    def refuse(*args, **details):
+        raise AeError(problem)
+
+    monkeypatch.setattr(vscode.Window, "ask", refuse)
+    with pytest.raises(AeError, match=problem):
+        module.is_open(agent)
+
+    code.windows.pop(str(shop)).end()
+    monkeypatch.setattr(vscode, "_find", lambda agent: vscode.Window(None, 0, "", 0, 0, (), ""))
+    time.sleep(0.3)
+    assert not module.is_open(agent)
 
 
 def test_an_agent_is_not_taken_for_ended_where_ps_cannot_run(open_agent, module, window, monkeypatch):

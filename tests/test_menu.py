@@ -337,8 +337,9 @@ def test_stopped_agents_are_not_running(ae, shop, terminal, types):
 
     result = ae()
 
-    assert "Nothing is running." in result.stdout
+    assert "Nothing is running. These have stopped" in result.stdout
     assert agents.get("shop-one").status == STOPPED
+    assert terminal.opened == {}
 
 
 # Tidy up

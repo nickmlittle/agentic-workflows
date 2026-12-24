@@ -27,7 +27,7 @@ def menu(ctx: typer.Context) -> None:
     items = (
         ("Start work", "pick a project, open its lead", _start_work),
         ("Quick task", "one agent, no lead", _quick_task),
-        ("What's running", "see it, jump to it, close it", _whats_running),
+        ("What's running", "jump to one, close it, open it again", _whats_running),
         ("Tidy up", "remove finished worktrees", _tidy_up),
         ("Setup", "AI tools, terminal, defaults", lambda: setup.setup(None, False)),
     )
@@ -50,17 +50,27 @@ def _quick_task() -> None:
 
 
 def _whats_running() -> None:
-    everyone = [agents.refresh(agent) for agent in agents.everyone()]
-    running = [agent for agent in everyone if agent.doing != STOPPED]
-    if not running:
+    projects_folder = settings.load_settings().projects_path
+    shown = [
+        agent
+        for agent in map(agents.refresh, agents.everyone())
+        # A lead has no worktree: Start work opens it again.
+        if agent.doing != STOPPED or agents.is_in(agent, projects_folder / agent.name)
+    ]
+    if not shown:
         typer.echo("Nothing is running.")
         return
-    running.sort(key=lambda agent: agent.doing != NEEDS_YOU)
+    shown.sort(key=lambda agent: (agent.doing == STOPPED, agent.doing != NEEDS_YOU))
     # What it's doing comes first, as a long name may be cut off.
-    choices = [(f"{agent.doing:{len(NEEDS_YOU)}}  {agent.name}", agent.name) for agent in running]
-    name = projects.pick("Which one?", choices)
-    do = projects.pick(name, [("Go to it", terminals.focus), ("Close it", terminals.close)])
-    do(name, False)
+    choices = [(f"{agent.doing:{len(NEEDS_YOU)}}  {agent.name}", agent) for agent in shown]
+    if all(agent.doing == STOPPED for agent in shown):
+        typer.echo("Nothing is running. These have stopped, and can be opened again.")
+    agent = projects.pick("Which one?", choices)
+    if agent.doing == STOPPED:
+        terminals.open_again(agent)
+        return
+    do = projects.pick(agent.name, [("Go to it", terminals.focus), ("Close it", terminals.close)])
+    do(agent.name, False)
 
 
 def _tidy_up() -> None:

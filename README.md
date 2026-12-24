@@ -67,7 +67,7 @@ Type `ae`. The first time, it opens setup.
 | --- | --- |
 | **Start work** | Pick a project and open its lead, or go back to it |
 | **Quick task** | Name a task and open one agent for it in a worktree: no lead, ticket or review |
-| **What's running** | Pick an agent, then go to it or close it |
+| **What's running** | Pick an agent, then go to it or close it. One that has stopped can be opened again, if its worktree is still there |
 | **Tidy up** | Pick finished worktrees to remove. It says why the others stay |
 | **Setup** | AI tools, terminal and defaults |
 
@@ -88,13 +88,19 @@ Everything in the menu, and what agents use. `ae review` needs [`gh`](https://cl
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
 | `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
-| `ae open <name>` | Makes a worktree and opens an agent there. `--ticket 12` gives it a ticket |
+| `ae open <name>` | Makes a worktree and opens an agent there. `--ticket 12` gives it a ticket. Opens one that has stopped again |
 | `ae list` | Shows each agent and what it's doing |
 | `ae send <name> "..."` | Messages an agent, once that's safe |
 | `ae focus <name>`, `ae close <name>` | Goes to an agent, or closes it |
 | `ae finish <name>` | Closes a finished agent and removes its worktree, only if nothing would be lost |
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
+
+**An agent that has stopped**, such as when you closed VS Code, goes on where it was: run the same `ae open` or `ae task` again, or pick it in What's running. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
+
+After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
+
+If `ae` can't tell whether an agent is still open, it won't open it again. That can happen when VS Code has crashed and left the agent running: `ae` then says which process to end.
 
 Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
 

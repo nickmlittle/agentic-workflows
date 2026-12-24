@@ -38,6 +38,7 @@ LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose th
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
+REVIEWER, TASK = "reviewer", "task"  # roles too. TASK is a quick task, with no lead.
 
 clock = time.time
 
@@ -55,6 +56,8 @@ class Agent:
     terminal: str
     role: str = ""
     ticket: str = ""
+    level: str = ""  # of the work, which decides the model. Empty if none was asked for.
+    worktree: str = ""  # which one, as another may since have been made in the same folder
     window: str = ""  # the terminal's own id for it
     run: str = ""  # a new one each time it's opened
     session: str = ""  # the AI tool's own id for the conversation
@@ -135,16 +138,21 @@ def launch(
     role: str = "",
     ticket: str = "",
     resume: bool = False,
+    level: str = "",
+    last_run: str = "",
 ) -> Agent:
-    """Open an agent and begin its record. Every agent is opened through here."""
+    """Open an agent and begin its record. Every agent is opened through here.
+
+    `last_run` is the one whose conversation `resume` was decided for.
+    """
     name = start.name
     before = _load(name)
     if has_name(name, role):
         raise AeError(f"There's already another agent called {name}.", "See it with `ae list`.")
-    if before and before.status != STOPPED:
-        if _is_open(before):
-            raise AeError(f"{name} is already open.", f"Go to it with `ae focus {name}`.")
-        _refuse_if_being_opened(before)
+    if before:
+        _must_be_closed(before)
+    if resume and last_run and (before is None or before.run != last_run):
+        raise AeError(f"{name} was opened again meanwhile.", "Try again.")
     session = before.session if before and resume else ""
     begin = tool.resume(start, session) if resume else tool.start(start)
     agent = Agent(
@@ -155,6 +163,8 @@ def launch(
         terminal=terminal.name,
         role=role,
         ticket=ticket,
+        level=level,
+        worktree=worktrees.identity(start.folder),
         run=secrets.token_hex(8),
         session=session,
         reports=tool.reports_status(start.folder),
@@ -202,6 +212,48 @@ def lead_of(project: str) -> Agent | None:
     return refresh(agent) if agent and agent.role == LEAD else None
 
 
+def last(name: str) -> Agent | None:
+    """The task's agent, which has stopped. None if there was none. Refuses if it's still open."""
+    agent = _load(name)
+    if agent is None or agent.role == LEAD:
+        return None
+    agent = refresh(agent)
+    _must_be_closed(agent)
+    return agent
+
+
+def is_in(agent: Agent, folder: Path) -> bool:
+    """Whether it worked in this folder, and the same worktree is still there."""
+    with suppress(OSError):
+        if os.path.samefile(agent.folder, folder):
+            # Older records don't say which worktree it was.
+            return not agent.worktree or agent.worktree == worktrees.identity(folder)
+    return False
+
+
+def why_not_pick_up(before: Agent, tool: tools.Tool, folder: Path, role: str, ticket: str) -> str:
+    """Why an agent can't go on with its last conversation. Empty if it can.
+
+    Only with one known to be its own: the latest in the folder may be the owner's.
+    """
+    if role == REVIEWER:
+        return "a reviewer must be new to the work"
+    if not is_in(before, folder):
+        return "the last one was in a worktree that isn't there any more"
+    if before.role != role:
+        was, now = ("quick task" if one == TASK else one for one in (before.role, role))
+        return f"the last one was with a {was}, and this is a {now}"
+    if before.ticket != ticket:
+        return f"the last one was about {f'ticket {before.ticket}' if before.ticket else 'no ticket'}"
+    if before.tool != tool.name:
+        return "the last one was with another AI tool"
+    if not before.session:
+        return "ae doesn't know which was its last one"
+    if before.window and before.status != STOPPED:
+        return "ae can't tell whether the last one is still open"
+    return ""
+
+
 def ended_at_once(name: str) -> bool:
     """Whether an agent that was just opened stops before it has begun."""
     end = time.monotonic() + ENDS_WITHIN
@@ -210,6 +262,24 @@ def ended_at_once(name: str) -> bool:
         if agent.status != STARTING or time.monotonic() >= end:
             return agent.status == STOPPED
         time.sleep(LOOK_EVERY)
+
+
+def _must_be_closed(agent: Agent) -> None:
+    """Or two agents would work in one folder, and maybe in one conversation."""
+    if agent.status == STOPPED:
+        return
+    terminal = terminals.get(agent.terminal)
+    if agent.window and terminal.can(terminals.SEE):
+        try:
+            is_open = terminal.is_open(agent.window)
+        except AeError as error:
+            problem = f"ae can't tell whether {agent.name} is still open. {error}"
+            raise AeError(problem, error.next_step) from error
+        if is_open:
+            raise AeError(
+                f"{agent.name} is already open.", f"Go to it with `ae focus {agent.name}`."
+            )
+    _refuse_if_being_opened(agent)
 
 
 def _refuse_if_being_opened(agent: Agent) -> None:

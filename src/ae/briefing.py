@@ -17,9 +17,19 @@ from ae.settings import (
 from ae.tools import OWN_REVIEWER, Tool
 
 
-def first_message(tool: Tool, project: str, role: str, ticket: str = "") -> str:
+# For one that has its last conversation.
+AGAIN = (
+    "This is your conversation from before you stopped. Things may have changed since: "
+    "where this message differs from an earlier one from ae, go by this one."
+)
+
+
+def first_message(
+    tool: Tool, project: str, role: str, ticket: str = "", again: bool = False
+) -> str:
     """One line, for a lead, developer, designer or reviewer.
 
+    `again` is for one that has its last conversation, and may have missed what changed.
     Raises `AeError` if the tool doesn't have the skill, so ask before making a worktree.
     """
     instructions = skill.path(tool, role)
@@ -44,15 +54,28 @@ def first_message(tool: Tool, project: str, role: str, ticket: str = "") -> str:
     task = f"the {role} for ticket {ticket} of {project}"
     if not ticket:
         task = f"the {role} for {project}, with no ticket: the lead will tell you what to do"
-    begin = f"ae opened you as {task}. First read {instructions} and follow it."
-    return " ".join([begin, *said])
+    if not again:
+        begin = f"ae opened you as {task}. First read {instructions} and follow it."
+        return " ".join([begin, *said])
+    comments = f"the latest comments with `ae ticket show {ticket}`, " if ticket else ""
+    begin = [
+        f"ae opened you again as {task}. {AGAIN}",
+        f"Before you go on, read {comments}{instructions} again,",
+        "`git status`, `git log` and what's new on the main branch.",
+    ]
+    said += [
+        "Then go on from where you stopped.",
+        "If you had handed over and nothing asks for more, change nothing and end your turn.",
+    ]
+    return " ".join([*begin, *said])
 
 
-def quick_task(project: str, name: str, about: str = "") -> str:
+def quick_task(project: str, name: str, about: str = "", again: bool = False) -> str:
     """One line, for an agent that works with the owner and needs no skill."""
     chosen = load_project(project) or ProjectSettings()
     said = [
-        f"ae opened you for a quick task in {project}, called {name}.",
+        f"ae opened you{' again' if again else ''} for a quick task in {project}, called {name}.",
+        *([AGAIN] if again else []),
         "You're in a worktree of your own, and work with the owner: there's no lead or ticket.",
         *_about(chosen),
         *_notes(project),
@@ -61,6 +84,10 @@ def quick_task(project: str, name: str, about: str = "") -> str:
         if chosen.local_main
         else "Push it or open a pull request only when the owner asks.",
     ]
+    if again:
+        said.append("Look at `git status` and `git log`, and say in a line or two where things stand.")
+        said.append("Then wait for the owner.")
+        return " ".join(said)
     about = " ".join(about.split())
     said.append(f"The task: {about}" if about else "Now wait: the owner will tell you what to do.")
     return " ".join(said)
