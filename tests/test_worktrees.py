@@ -590,6 +590,11 @@ def ignore(tree, name):
         file.write(f"{name}\n")
 
 
+def env_file(tree, git):
+    ignore(tree, ".env*")
+    (tree.folder / ".env").write_text("KEY=hush\n", encoding="utf-8")
+
+
 def locked(tree, git):
     git("worktree", "lock", str(tree.folder), "--reason", "on a USB stick", cwd=tree.main)
 
@@ -608,6 +613,7 @@ def locked(tree, git):
         (hidden_edit("--assume-unchanged"), "login.txt"),
         (nested_repo, "library"),
         (nested_worktree, "sub"),
+        (env_file, ".env"),
         (on_another_branch, "develop"),
     ],
 )
@@ -622,6 +628,101 @@ def test_merged_work_with_something_left_over_is_kept(
         finish(pushed, close_agent=lambda: pytest.fail("It closed the agent"))
 
     assert everything() == before
+
+
+@pytest.fixture
+def with_env_files(make, commit, git, repo):
+    """A worktree with nothing to lose: its .env files are copies."""
+    commit(repo, ".gitignore", ".env*\n!.env.example\nonly-env\nnode_modules\n")
+    commit(repo, ".env.example", "KEY=\n")
+    for folder in ("web", "only-env"):
+        (repo / folder).mkdir()
+    commit(repo, "web/page.txt")
+    git("push", cwd=repo)
+    (repo / ".env").write_bytes(b"KEY=hush\nOTHER=2\n")
+    (repo / "web" / ".env.local").write_bytes(b"KEY=hush\n")
+    save_project("shop", ProjectSettings(copy_env_files=True))
+    tree = make()
+    assert (tree.folder / ".env").is_file() and (tree.folder / "web" / ".env.local").is_file()
+    return tree
+
+
+def test_env_files_that_are_the_same_in_the_main_checkout_can_go(with_env_files, finish):
+    """Windows editors may change line endings and nothing else."""
+    (with_env_files.folder / ".env").write_bytes(b"KEY=hush\r\nOTHER=2\r\n")
+
+    finish(with_env_files)
+
+    assert not with_env_files.folder.exists()
+
+
+@pytest.mark.parametrize(
+    "name, why",
+    [
+        (".env", "differs from the one in shop"),
+        ("web/.env.local", "differs from the one in shop"),
+        (".env.test", "not in shop"),
+        ("only-env/.env", "not in shop"),  # git calls the whole folder ignored
+    ],
+)
+def test_an_env_file_that_would_be_lost_is_kept(name, why, with_env_files, finish, everything):
+    file = with_env_files.folder / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("KEY=changed\n", encoding="utf-8")
+    before = everything()
+
+    with pytest.raises(AeError) as refusal:
+        finish(with_env_files, close_agent=lambda: pytest.fail("It closed the agent"))
+
+    said = f"{refusal.value} {refusal.value.next_step}"
+    assert f": {name} ({why})" in said.splitlines()[0]  # Tidy up shows only that line
+    assert str(with_env_files.main) in refusal.value.next_step
+    assert "owner decides" in refusal.value.next_step
+    assert "hush" not in said and "changed" not in said
+    assert everything() == before
+
+
+def test_every_env_file_that_would_be_lost_is_named(with_env_files, finish):
+    (with_env_files.main / ".env").unlink()
+    (with_env_files.main / "web" / ".env.local").write_text("KEY=newer\n", encoding="utf-8")
+
+    with pytest.raises(AeError, match=r"\.env \(not in shop\), web/\.env\.local \(differs"):
+        finish(with_env_files)
+
+
+def test_an_env_file_that_cannot_be_compared_is_kept(with_env_files, finish, monkeypatch):
+    def refuse(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(type(with_env_files.main), "read_bytes", refuse)
+
+    with pytest.raises(AeError, match=r"\.env \(can't be compared"):
+        finish(with_env_files)
+
+    assert with_env_files.folder.exists()
+
+
+def test_env_files_that_came_with_dependencies_can_go(with_env_files, finish):
+    package = with_env_files.folder / "node_modules" / "thing"
+    package.mkdir(parents=True)
+    (package / ".env").write_text("x", encoding="utf-8")
+
+    finish(with_env_files)
+
+    assert not with_env_files.folder.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_a_link_to_the_main_checkouts_env_file_can_go(with_env_files, finish):
+    file = with_env_files.folder / ".env"
+    file.unlink()
+    file.symlink_to(with_env_files.main / ".env")
+    (with_env_files.folder / ".env.gone").symlink_to("nowhere")
+
+    finish(with_env_files)
+
+    assert not with_env_files.folder.exists()
+    assert (with_env_files.main / ".env").read_bytes() == b"KEY=hush\nOTHER=2\n"
 
 
 def test_a_long_list_of_files_is_cut_short(pushed, tip, squash, finish):
@@ -723,7 +824,7 @@ def test_nothing_goes_when_origin_cannot_be_reached(make, finish, origin):
     assert tree.folder.exists()
 
 
-@pytest.mark.parametrize("leave_behind", [untracked, one_more_commit, detached])
+@pytest.mark.parametrize("leave_behind", [untracked, one_more_commit, detached, env_file])
 def test_what_the_agent_does_as_it_closes_is_kept(
     leave_behind, pushed, tip, squash, finish, git, repo, origin
 ):

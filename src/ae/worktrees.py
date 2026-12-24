@@ -223,6 +223,7 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
             "Commit them, or delete what isn't needed.",
         )
     _nothing_git_overlooks(tree.folder)
+    _no_env_file_only_here(tree)
     branch = _branch(tree.folder)
     if not branch:
         raise AeError(f"{tree.folder} isn't on a branch.", "Put its work on a branch first.")
@@ -254,7 +255,7 @@ def _nothing_git_overlooks(folder: Path) -> None:
                 f"git was told to overlook changes to {name} in {folder}.",
                 "Run `git update-index --no-skip-worktree --no-assume-unchanged` on it, and look.",
             )
-    installed = {place for kind in INSTALLS for _, place, _ in kind}
+    installed = _installed()
     for place, folders, files in os.walk(folder):
         if Path(place) != folder and ".git" in (*folders, *files):
             raise AeError(
@@ -262,6 +263,45 @@ def _nothing_git_overlooks(folder: Path) -> None:
                 "Move or finish it, or delete it if a build tool put it there.",
             )
         folders[:] = [name for name in folders if name != ".git" and name not in installed]
+
+
+def _no_env_file_only_here(tree: Worktree) -> None:
+    """Refuse for an ignored .env file that isn't the same in the main checkout.
+
+    Never says what's in one. Other ignored files go with the folder.
+    """
+    ignored = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    lost = []
+    for name in _git(tree.folder, *ignored, "--", ":(glob,icase)**/.env*").split("\0"):
+        # Not a link to nothing, and not one that came with a dependency.
+        if not (tree.folder / name).is_file() or _installed().intersection(name.split("/")):
+            continue
+        why = _why_not_same(tree.folder / name, tree.main / name, tree.main.name)
+        if why:
+            lost.append(f"{name} ({why})")
+    if lost:
+        # On one line, as Tidy up shows only the first.
+        raise AeError(
+            f"{tree.folder} has files that would be lost: {', '.join(lost)}.",
+            f"The owner decides: copy what's needed to {tree.main}, or delete it here. "
+            "An agent asks them first, and gives only the file's name, not what's in it.",
+        )
+
+
+def _why_not_same(file: Path, kept: Path, where: str) -> str:
+    try:
+        if not kept.is_file():
+            return f"not in {where}"
+        # Windows editors may change line endings and nothing else.
+        ours, theirs = (path.read_bytes().replace(b"\r\n", b"\n") for path in (file, kept))
+    except OSError:
+        return f"can't be compared with the one in {where}"
+    return "" if ours == theirs else f"differs from the one in {where}"
+
+
+def _installed() -> set[str]:
+    """The folders that dependencies are installed in."""
+    return {place for kind in INSTALLS for _, place, _ in kind}
 
 
 def _must_be_merged(tree: Worktree, branch: str, tip: str, base: Base, confirm: Confirm) -> None:
