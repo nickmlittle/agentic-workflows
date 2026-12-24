@@ -1,0 +1,265 @@
+"""Claude Code. What comes with each event was recorded from Claude Code 2.1.358."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from contracts import ToolContract
+
+from ae import agents, terminals, tools
+from ae.settings import data_dir
+from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
+from ae.tools import Start, claude
+
+HELPER = {"agent_id": "a6afbd897ef0fdf54", "agent_type": "general-purpose"}
+HELPER_AT_WORK = {"id": "a6afbd897ef0fdf54", "type": "subagent", "status": "running"}
+SERVER_RUNNING = {"id": "b1", "type": "shell", "status": "running", "command": "serve"}
+
+
+@pytest.fixture(autouse=True)
+def no_policy(tmp_path, monkeypatch):
+    """This laptop's own Claude Code settings stay out of the tests."""
+    monkeypatch.setattr(claude, "POLICY_FOLDER", tmp_path / "policy")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+
+@pytest.fixture
+def module():
+    return tools.get("claude")
+
+
+class TestClaude(ToolContract):
+    events = {
+        READY: ("SessionStart", {"source": "startup", "session_id": "abc"}),
+        WORKING: ("UserPromptSubmit", {"prompt": "Go"}),
+        NEEDS_YOU: ("PermissionRequest", {"tool_name": "Bash"}),
+        DONE: ("Stop", {"background_tasks": [], "session_crons": []}),
+        STOPPED: ("SessionEnd", {"reason": "prompt_input_exit"}),
+    }
+
+    @pytest.fixture
+    def module(self):
+        return tools.get("claude")
+
+
+@pytest.fixture
+def running(module, standin_terminal, tmp_path):
+    """An agent, and a way to run the hooks it was really given, as Claude Code would."""
+    folder = tmp_path / "shop-login"
+    folder.mkdir()
+    # Files in the agent's folder must not be picked up by the hook.
+    (folder / "json.py").write_text("raise SystemExit(2)", encoding="utf-8")
+    agent = agents.launch(
+        module, Start("shop-login", folder, "Go"), tmp_path / "shop", standin_terminal
+    )
+    launched = standin_terminal.opened[agent.window].launch
+    hooks = settings_passed(launched)["hooks"]
+
+    def run(event, **said):
+        said = {"session_id": "abc-123", "hook_event_name": event, **said}
+        for group in hooks[event]:
+            for hook in group["hooks"]:
+                assert hook["type"] == "command"
+                done = subprocess.run(
+                    [hook["command"], *hook["args"]],
+                    input=json.dumps(said).encode(),
+                    capture_output=True,
+                    cwd=folder,
+                    env={**os.environ, **launched.env},
+                    timeout=hook["timeout"],
+                )
+                assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+        return agents.get("shop-login").doing
+
+    return run
+
+
+def settings_passed(launch):
+    file = launch.command[launch.command.index("--settings") + 1]
+    with open(file, encoding="utf-8") as text:
+        return json.load(text)
+
+
+def test_it_really_reports_its_status(running):
+    assert agents.get("shop-login").doing == STARTING
+    assert running("SessionStart", source="startup") == READY
+    assert agents.get("shop-login").session == "abc-123"
+    assert running("UserPromptSubmit", prompt="Go") == WORKING
+    assert running("PreToolUse", tool_name="Bash") == WORKING
+    assert "middle of a step" in agents.get("shop-login").why_not_type
+    assert running("PermissionRequest", tool_name="Bash") == NEEDS_YOU
+    assert running("PostToolBatch") == WORKING
+    assert agents.get("shop-login").why_not_type == ""
+    assert running("Stop", background_tasks=[]) == DONE
+    assert running("UserPromptSubmit", prompt="More") == WORKING
+    assert running("Interrupt", source="user", reason="stop") == READY
+    assert running("SessionEnd", reason="other") == STOPPED
+
+
+def test_a_question_from_a_subagent_needs_the_owner_until_it_is_answered(running):
+    running("UserPromptSubmit")
+    running("PreToolUse", tool_name="Bash", **HELPER)
+    running("PermissionRequest", tool_name="Bash", **HELPER)
+    assert running("Stop", background_tasks=[HELPER_AT_WORK]) == NEEDS_YOU
+    assert running("PostToolBatch", **HELPER) == WORKING
+    assert running("SubagentStop", background_tasks=[HELPER_AT_WORK], **HELPER) == WORKING
+    assert running("Stop", background_tasks=[]) == DONE
+
+
+def test_a_turn_that_ends_while_subagents_work_is_not_done(running):
+    running("UserPromptSubmit")
+    assert running("Stop", background_tasks=[HELPER_AT_WORK]) == WORKING
+    assert running("Stop", background_tasks=[SERVER_RUNNING]) == DONE
+
+
+def test_a_question_known_only_from_a_notification_needs_the_owner(running):
+    """Auto mode has a question of its own, which PermissionRequest doesn't report."""
+    running("UserPromptSubmit")
+    running("PreToolUse", tool_name="Agent")
+    assert running("Notification", notification_type="agent_needs_input") == NEEDS_YOU
+    assert running("PostToolBatch") == WORKING
+
+
+def test_only_questions_are_asked_to_notify(module, tmp_path):
+    [group] = settings_passed(module.start(Start("a", tmp_path)))["hooks"]["Notification"]
+
+    assert "idle_prompt" not in group["matcher"]
+    assert "permission_prompt" in group["matcher"].split("|")
+
+
+def test_a_turn_that_ends_in_an_error_needs_the_owner(running):
+    running("UserPromptSubmit")
+    assert running("StopFailure", error="rate_limit") == NEEDS_YOU
+    assert running("UserPromptSubmit") == WORKING
+
+
+@pytest.mark.parametrize("reason", ["clear", "resume"])
+def test_moving_to_another_conversation_is_not_stopping(running, reason):
+    running("SessionStart", source="startup")
+    assert running("SessionEnd", reason=reason) == READY
+    running("SessionStart", source=reason, session_id="def-456")
+    assert agents.get("shop-login").session == "def-456"
+
+
+def test_shortening_a_long_conversation_does_not_look_like_a_new_one(running):
+    running("UserPromptSubmit")
+    assert running("SessionStart", source="compact") == WORKING
+
+
+@pytest.mark.parametrize("message", ["- did it", "--help", "fix it"])
+def test_the_first_message_cannot_be_taken_for_an_option(module, tmp_path, message):
+    for launch in (
+        module.start(Start("shop-login", tmp_path, message)),
+        module.resume(Start("shop-login", tmp_path, message), "abc-123"),
+    ):
+        assert launch.command[-2:] == ("--", message)
+
+
+def test_ask_is_passed_as_claude_code_would_otherwise_choose_auto(module, tmp_path):
+    def mode(permissions):
+        command = module.start(Start("a", tmp_path, permissions=permissions)).command
+        return command[command.index("--permission-mode") + 1]
+
+    assert (mode("ask"), mode("auto")) == ("default", "auto")
+
+
+def test_the_owners_claude_settings_are_left_alone(module, home, tmp_path):
+    folder = home / ".claude"
+    folder.mkdir()
+    (folder / "settings.json").write_text('{"model": "opus"}', encoding="utf-8")
+
+    module.start(Start("shop-login", tmp_path, "Go"))
+
+    assert [file.name for file in folder.iterdir()] == ["settings.json"]
+    assert (folder / "settings.json").read_text(encoding="utf-8") == '{"model": "opus"}'
+    assert (data_dir() / "claude-hooks.json").exists()
+
+
+def put(path, **values):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(values), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "where, values",
+    [
+        ("home/.claude/settings.json", {"disableAllHooks": True}),
+        ("shop/.claude/settings.json", {"disableAllHooks": True}),
+        ("shop/.claude/settings.local.json", {"disableAllHooks": True}),
+        ("policy/managed-settings.json", {"disableAllHooks": True}),
+        ("policy/managed-settings.json", {"allowManagedHooksOnly": True}),
+        ("policy/managed-settings.d/10-hooks.json", {"allowManagedHooksOnly": True}),
+        ("home/.claude/remote-settings.json", {"allowManagedHooksOnly": True}),
+    ],
+    ids=str,
+)
+def test_hooks_turned_off_mean_an_unknown_status(
+    module, standin_terminal, tmp_path, where, values
+):
+    folder = tmp_path / "shop"
+    assert module.reports_status(folder)
+    put(tmp_path / where, **values)
+    assert not module.reports_status(folder)
+
+    agent = agents.launch(module, Start("shop-login", folder, "Go"), folder, standin_terminal)
+    assert agent.doing == UNKNOWN
+
+
+def test_what_counts_is_the_setting_claude_code_would_follow(module, tmp_path):
+    folder = tmp_path / "shop"
+    put(tmp_path / "home/.claude/settings.json", disableAllHooks=True, allowManagedHooksOnly=True)
+    put(folder / ".claude/settings.json", disableAllHooks=False)
+    assert module.reports_status(folder)
+    put(tmp_path / "policy/managed-settings.json", disableAllHooks=True)
+    assert not module.reports_status(folder)
+
+
+def test_settings_that_cannot_be_read_do_not_stop_it(module, tmp_path):
+    folder = tmp_path / "shop"
+    (folder / ".claude").mkdir(parents=True)
+    for text in ("{oops", "[]"):
+        (folder / ".claude/settings.json").write_text(text, encoding="utf-8")
+        assert module.reports_status(folder)
+
+
+def test_finds_claude_code_and_its_version(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(claude.shutil, "which", lambda name: None)
+    assert module.find() is None
+
+    said = subprocess.CompletedProcess([], 0, "2.1.358 (Claude Code)\n", "")
+    monkeypatch.setattr(claude.shutil, "which", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(claude.process, "run", lambda args: said)
+    found = module.find()
+    assert (found.path, found.version) == (tmp_path / "claude", "2.1.358")
+
+    said.returncode = 1
+    assert module.find().version == ""
+
+
+def test_the_hook_command_names_programs_by_their_whole_path():
+    from ae import hook
+
+    program, *_, file, event = hook.command("Stop")
+    assert os.path.isabs(program) and os.path.isabs(file) and event == "Stop"
+    assert program == sys.executable
+
+
+def test_a_held_message_is_typed_by_another_program(running, monkeypatch):
+    """The hook must not wait for it, or hold on to its output."""
+    from ae import hook
+
+    started = []
+    monkeypatch.setattr(hook.subprocess, "Popen", lambda args, **how: started.append((args, how)))
+    agents.send("shop-login", "hello")
+    monkeypatch.setenv("AE_AGENT", "shop-login")
+    monkeypatch.setenv("AE_RUN", agents.get("shop-login").run)
+
+    hook.main(["SessionStart"], began=10**20)
+
+    [(args, how)] = started
+    assert args[-2:] == ["--deliver", "shop-login"]
+    nothing = subprocess.DEVNULL
+    assert (how["stdin"], how["stdout"], how["stderr"]) == (nothing, nothing, nothing)
+    assert terminals.get("standin").typed[agents.get("shop-login").window] == []
