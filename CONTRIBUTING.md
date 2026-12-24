@@ -21,6 +21,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. |
 | `settings.py` | Settings and project settings. Reading never writes. |
 | `tools/`, `terminals/`, `tickets/` | The three kinds of module. Each package's `__init__.py` is its interface. |
+| `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost. |
+| `owner.py` | Questions only the owner can answer. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
 | `old.py` | The commands from before the design, until the menu replaces them. |
 

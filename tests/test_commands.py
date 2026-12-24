@@ -16,7 +16,6 @@ NOT_BUILT = [
     ["wait", "fix-login", "other", "--timeout", "5"],
     ["focus", "fix-login"],
     ["close", "fix-login"],
-    ["finish", "fix-login"],
     ["hook", "done"],
 ]
 FOR_AGENTS = [args for args in NOT_BUILT if args[0] not in ("setup", "hook")]
