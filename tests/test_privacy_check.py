@@ -117,6 +117,42 @@ def test_added_code_is_not_mistaken_for_an_address(repo, commit, git):
     assert check(repo, f"{start}..HEAD").returncode == 0
 
 
+@pytest.fixture
+def merge(repo, commit, git):
+    """Merge two branches that changed the same line, settling it with `content`."""
+
+    def run(content):
+        git("checkout", "-b", "other", cwd=repo)
+        commit("theirs\n")
+        git("checkout", "main", cwd=repo)
+        commit("ours\n")
+        git("merge", "--no-commit", "-s", "ours", "other", cwd=repo)
+        commit(content, message="Merge")
+        assert len(git("rev-parse", "HEAD^@", cwd=repo).split()) == 2
+
+    return run
+
+
+def test_code_added_in_a_merge_is_not_mistaken_for_an_address(repo, merge, git):
+    start = git("rev-parse", "HEAD", cwd=repo)
+    merge("@pytest.fixture\ndef one(): ...\n")
+
+    result = check(repo, f"{start}..HEAD")
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stdout
+
+
+def test_looks_at_what_was_added_in_a_merge(repo, commit, merge, git):
+    start = git("rev-parse", "HEAD", cwd=repo)
+    merge(f"{PERSON}\n")
+    commit("fine\n")
+
+    result = check(repo, f"{start}..HEAD")
+
+    assert result.returncode == 1
+    assert PERSON not in result.stdout
+
+
 def test_taking_something_personal_out_is_allowed(repo, commit, git):
     commit(PERSON)
     start = git("rev-parse", "HEAD", cwd=repo)

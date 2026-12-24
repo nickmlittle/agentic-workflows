@@ -13,7 +13,7 @@ dependencies = [
 ae = "ae.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-xdist>=3.6"]
 
 [build-system]
 requires = ["hatchling"]
@@ -24,3 +24,5 @@ packages = ["src/ae"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# In parallel, but not on every core: several agents may be testing on one laptop.
+addopts = "-n auto --maxprocesses 8"
