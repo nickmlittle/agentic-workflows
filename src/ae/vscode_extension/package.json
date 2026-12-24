@@ -1,0 +1,30 @@
+{
+  "name": "ae",
+  "displayName": "ae",
+  "publisher": "agentic-workflows",
+  "version": "1.0.0",
+  "description": "Opens coding agents side by side for the ae command, and shows which one needs you.",
+  "engines": { "vscode": "^1.93.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Opens agents in the project's folder." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "configurationDefaults": { "workbench.editor.autoLockGroups": { "terminalEditor": false } },
+    "viewsContainers": { "activitybar": [{ "id": "ae", "title": "ae", "icon": "$(robot)" }] },
+    "views": { "ae": [{ "id": "ae.agents", "name": "Agents" }] },
+    "viewsWelcome": [
+      { "view": "ae.agents", "contents": "No agents are open in this window.\n\nOpen one with ae in a terminal." }
+    ],
+    "commands": [
+      { "command": "ae.next", "title": "Go to the next agent that needs you", "category": "ae", "icon": "$(bell)" },
+      { "command": "ae.focus", "title": "Go to agent", "category": "ae" }
+    ],
+    "menus": {
+      "view/title": [{ "command": "ae.next", "when": "view == ae.agents", "group": "navigation" }],
+      "commandPalette": [{ "command": "ae.focus", "when": "false" }]
+    }
+  }
+}

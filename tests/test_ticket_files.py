@@ -88,6 +88,24 @@ def test_edits_made_by_hand_are_kept(store, folder):
     assert "owner: me\n" in (folder / "7.md").read_text(encoding="utf-8")
 
 
+def test_an_edit_keeps_the_rest_of_a_file_written_by_hand(store, folder):
+    folder.mkdir(parents=True)
+    (folder / "7.md").write_text(
+        "---\nTitle: By hand\nowner: me\ntype: wish\nblocked by: 3, 4\n---\nSome text\n\n"
+        "## Comment 2030-01-01T00:00:00Z\n\nhello  \n\n\n## My own heading\n",
+        encoding="utf-8",
+    )
+
+    store.edit("7", tickets.Changes(text="New.\n## Comment 2030-01-01T00:00:00Z", touches="login"))
+    store.edit("7", tickets.Changes(not_blocked_by=("3",), no_parent=True))
+
+    assert (folder / "7.md").read_text(encoding="utf-8") == (
+        "---\nTitle: By hand\nowner: me\ntype: wish\nblocked by: 4\ntouches: login\n---\n\n"
+        "New.\n\\## Comment 2030-01-01T00:00:00Z\n\n"
+        "## Comment 2030-01-01T00:00:00Z\n\nhello  \n\n\n## My own heading\n"
+    )
+
+
 def test_a_broken_file_is_named_and_left_alone(store, folder):
     store.new(tickets.Draft(title="One"))
     (folder / "1.md").write_text("oops", encoding="utf-8")

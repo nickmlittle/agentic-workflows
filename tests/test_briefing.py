@@ -84,6 +84,26 @@ def test_who_approves_merges(tool):
     assert everything not in said and "small fixes" in said
 
 
+@pytest.mark.parametrize("role", ["lead", "developer", "designer", "reviewer"])
+def test_whether_the_work_stays_on_this_laptop(tool, role):
+    assert "stays on this laptop" not in tell(tool, role)
+
+    settings.save_project("shop", ProjectSettings(local_main="trunk"))
+
+    said = tell(tool, role)
+    assert "The work stays on this laptop" in said and "Push nothing" in said
+    assert "`trunk`" in said
+
+
+def test_the_owner_approves_every_merge_on_the_laptop(tool):
+    settings.save_project(
+        "shop", ProjectSettings(local_main="main", lead_may_merge_small_fixes=True)
+    )
+
+    said = tell(tool, "lead", "")
+    assert "The owner approves every merge" in said and "small fixes" not in said
+
+
 def test_how_many_agents_at_once(tool):
     settings.save_settings(Settings(agents_at_once=5))
 

@@ -18,7 +18,7 @@ from typing import Callable
 
 from ae import process
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project, load_settings
+from ae.settings import ProjectSettings, load_project, load_settings, project_path
 
 Tell = Callable[[str], None]
 Confirm = Callable[[str, str], None]  # as `ae.owner.confirm`
@@ -51,11 +51,13 @@ class Worktree:
 
 
 @dataclass(frozen=True)
-class Origin:
-    """What GitHub, or whatever `origin` is, has right now."""
+class Base:
+    """What work starts from and is merged into: `origin` as it is right now, or this laptop."""
 
-    main: str  # the name of its main branch
-    branches: dict[str, str]  # branch -> its last commit
+    main: str  # the name of the main branch
+    main_ref: str
+    branches: dict[str, str]  # on origin: branch -> its last commit
+    local: bool = False  # work stays on this laptop, so origin is neither asked nor changed
 
 
 def make(project: str, name: str, tell: Tell) -> Worktree:
@@ -67,18 +69,19 @@ def make(project: str, name: str, tell: Tell) -> Worktree:
         branch = _branch(tree.folder)
         if branch and branch != name and _same_folder(branch, name):
             raise AeError(f"{tree.folder} is already used for {branch}.", "Choose another name.")
+    base = _on_this_laptop(tree)
     try:
-        origin = _fetch(tree.main)
+        base = base or _fetch(tree.main)
     except AeError as error:
         if not there:
             raise
         tell(f"Couldn't fetch, so this may be behind. {error}")
     else:
-        if name == origin.main:
+        if name == base.main:
             raise AeError(f"{name} is the main branch.", "Choose a name for the task.")
-        _fast_forward(tree.main, origin.main, tell)
+        _fast_forward(tree.main, base, tell)
         if not there:
-            _add(tree, origin, tell)
+            _add(tree, base, tell)
     _prepare(tree, tell)
     return tree
 
@@ -105,12 +108,12 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
     """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost."""
     _must_be_ours(tree)
     branch, tip = _nothing_left_over(tree)
-    origin = _fetch(tree.main)
-    if branch.casefold() == origin.main.casefold():
+    base = _on_this_laptop(tree) or _fetch(tree.main)
+    if branch.casefold() == base.main.casefold():
         raise AeError(f"{tree.folder} is on {branch}, the main branch.", "Nothing was changed.")
-    _must_be_merged(tree, branch, tip, origin, confirm)
+    _must_be_merged(tree, branch, tip, base, confirm)
 
-    _fast_forward(tree.main, origin.main, tell)
+    _fast_forward(tree.main, base, tell)
     close_agent()
     _wait_until_unused(tree.folder)
     # An agent can still write or commit as it closes, and the owner may have taken a while.
@@ -121,7 +124,7 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
     if not unchanged:
         raise AeError(f"{tree.folder} changed while finishing. Nothing was removed.", "Try again.")
     _remove(tree, tell)
-    _delete_branch(tree.main, branch, tip, origin.branches.get(branch), tell)
+    _delete_branch(tree.main, branch, tip, base.branches.get(branch), tell)
 
 
 def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
@@ -189,14 +192,18 @@ def _nothing_git_overlooks(folder: Path) -> None:
         folders[:] = [name for name in folders if name != ".git" and name not in installed]
 
 
-def _must_be_merged(tree: Worktree, branch: str, tip: str, origin: Origin, confirm: Confirm) -> None:
-    main = _on_origin(origin.main)
-    if not _contains(tree.main, main, tip):
-        merged = _merged_tips(tree.main, branch, origin.main)
+def _must_be_merged(tree: Worktree, branch: str, tip: str, base: Base, confirm: Confirm) -> None:
+    if not _contains(tree.main, base.main_ref, tip):
+        if base.local:
+            raise AeError(
+                f"{branch} isn't merged into {base.main} on this laptop.",
+                "Merge it there first, keeping its commits: not as a squash.",
+            )
+        merged = _merged_tips(tree.main, branch, base.main)
         if isinstance(merged, str):
-            commits = _git(tree.main, "log", "--format=  %h %s", f"{main}..{tip}")
+            commits = _git(tree.main, "log", "--format=  %h %s", f"{base.main_ref}..{tip}")
             confirm(
-                f"{branch} has commits that aren't on {origin.main} as they are:\n{commits}\n"
+                f"{branch} has commits that aren't on {base.main} as they are:\n{commits}\n"
                 f"They may have been squashed into one, but GitHub can't say: {merged}\n"
                 f"If they weren't merged, finishing would lose them.",
                 branch,
@@ -209,11 +216,13 @@ def _must_be_merged(tree: Worktree, branch: str, tip: str, origin: Origin, confi
                     f"If it's only behind, run `git pull origin pull/{number}/head` there. "
                     "If not, merge what was added since.",
                 )
-            raise AeError(f"{branch} isn't merged into {origin.main}.", "Merge its pull request first.")
-    theirs = origin.branches.get(branch)
-    if theirs and not (_contains(tree.main, tip, theirs) or _contains(tree.main, main, theirs)):
+            raise AeError(f"{branch} isn't merged into {base.main}.", "Merge its pull request first.")
+    theirs = base.branches.get(branch)
+    if theirs and not (
+        _contains(tree.main, tip, theirs) or _contains(tree.main, base.main_ref, theirs)
+    ):
         raise AeError(
-            f"{branch} on origin has commits that aren't in {tree.folder} or on {origin.main}.",
+            f"{branch} on origin has commits that aren't in {tree.folder} or on {base.main}.",
             "Someone may still be working on it. Look at those first.",
         )
 
@@ -316,17 +325,22 @@ def _worktree(project: str, name: str) -> Worktree:
             f"{name!r} can't be the name of a branch and a folder.",
             "Use letters, digits and dashes, such as fix-login.",
         )
-    projects = load_settings().projects_path
-    main = projects / project
-    if Path(project).name != project or not _is_main_checkout(main):
-        raise AeError(f"{project!r} isn't a repo in {projects}.", "Use the name of the repo's folder.")
-    folder = projects / f"{project}-{_folder_name(name)}"
+    main = main_checkout(project)
+    folder = main.with_name(f"{project}-{_folder_name(name)}")
     if _aside(folder).exists() and not folder.exists():
         raise AeError(
             f"{_aside(folder)} was left behind when ae was stopped half-way.",
             f"Rename it to {folder.name}, and run this again.",
         )
     return Worktree(project, name, main, folder)
+
+
+def main_checkout(project: str) -> Path:
+    projects = load_settings().projects_path
+    main = projects / project
+    if Path(project).name != project or not _is_main_checkout(main):
+        raise AeError(f"{project!r} isn't a repo in {projects}.", "Use the name of the repo's folder.")
+    return main
 
 
 def _folder_name(name: str) -> str:
@@ -392,11 +406,26 @@ def _git_folders(folder: Path) -> tuple[Path, Path] | None:
     return (own, shared) if os.path.samefile(top, folder) else None
 
 
-def _fetch(main: Path) -> Origin:
+def _on_this_laptop(tree: Worktree) -> Base | None:
+    """The laptop's own main, if this project's work stays here."""
+    main = (load_project(tree.project) or ProjectSettings()).local_main
+    if not main:
+        return None
+    if main not in _branches(tree.main):
+        raise AeError(
+            f"{tree.project}'s settings say its main branch is {main}, and there's no such branch.",
+            f"Run `ae setup {tree.project}`, or correct local_main in {project_path(tree.project)}. "
+            "A new repo needs a first commit.",
+        )
+    return Base(main, f"refs/heads/{main}", {}, local=True)
+
+
+def _fetch(main: Path) -> Base:
     if _ask(main, "remote", "get-url", "origin").returncode:
         raise AeError(
             f"{main.name} has no remote called origin.",
-            "Put it on GitHub, or wherever its code is shared, first.",
+            "Put it on GitHub, or wherever its code is shared. "
+            f"Or choose to keep its work on this laptop, with `ae setup {main.name}`.",
         )
     _git(main, "fetch", "--quiet", "--prune", "origin")
     default, branches = "", {}
@@ -408,24 +437,23 @@ def _fetch(main: Path) -> Origin:
             branches[ref[len("refs/heads/") :]] = value
     if default not in branches:
         raise AeError(f"Can't tell which branch of {main.name} is the main one.")
-    return Origin(default, branches)
+    return Base(default, _on_origin(default), branches)
 
 
-def _fast_forward(main: Path, branch: str, tell: Tell) -> None:
-    if _branch(main) != branch:
+def _fast_forward(main: Path, base: Base, tell: Tell) -> None:
+    branch = base.main
+    if base.local or _branch(main) != branch:
         return
     if _git(main, "status", "--porcelain", "--untracked-files=no"):
         tell(f"Left {branch} as it is in {main}: it has uncommitted changes.")
         return
     # Without the second option git replaces ignored files without a word.
-    merged = _ask(
-        main, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", _on_origin(branch)
-    )
+    merged = _ask(main, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", base.main_ref)
     if merged.returncode:
         tell(f"Couldn't bring {branch} up to date in {main}. {_why(merged)}")
 
 
-def _add(tree: Worktree, origin: Origin, tell: Tell) -> None:
+def _add(tree: Worktree, base: Base, tell: Tell) -> None:
     folder, name = str(tree.folder), tree.name
     listed = _git(tree.main, "worktree", "list", "--porcelain").splitlines()
     known = {str(Path(line[9:]).resolve()).casefold() for line in listed if line[:9] == "worktree "}
@@ -435,19 +463,19 @@ def _add(tree: Worktree, origin: Origin, tell: Tell) -> None:
             f"If it was moved, put it back. If not, run `git worktree prune` in {tree.main}.",
         )
     ours = _branches(tree.main)
-    for branch in (*ours, *origin.branches):
+    for branch in (*ours, *base.branches):
         # Where capitals aren't told apart, git would open that branch under this name.
         if _only_capitals_differ(branch, name):
             raise AeError(f"There's already a branch called {branch}.", "Use that name, or another.")
     if name in ours:
         _git(tree.main, "worktree", "add", "--quiet", folder, name)
         tell(f"Picked up the branch {name}, which was already there.")
-    elif name in origin.branches:
+    elif name in base.branches:
         _git(tree.main, "worktree", "add", "--quiet", "--track", "-b", name, folder, _on_origin(name))
         tell(f"Picked up the branch {name}, which was already on origin.")
     else:
         # Tracking main would send a plain `git push` there.
-        _git(tree.main, "worktree", "add", "--quiet", "--no-track", "-b", name, folder, _on_origin(origin.main))
+        _git(tree.main, "worktree", "add", "--quiet", "--no-track", "-b", name, folder, base.main_ref)
 
 
 def _prepare(tree: Worktree, tell: Tell) -> None:

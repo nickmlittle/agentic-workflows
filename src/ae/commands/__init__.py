@@ -31,6 +31,3 @@ class Command(TyperCommand):
                     typer.echo(error.next_step, err=True)
             raise typer.Exit(1) from error
 
-
-def not_built(name: str) -> None:
-    raise AeError(f"`ae {name}` isn't built yet.")

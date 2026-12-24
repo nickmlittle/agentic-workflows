@@ -7,29 +7,6 @@ import pytest
 
 from ae.errors import AeError
 
-NOT_BUILT = [
-    ["open", "fix-login", "--ticket", "12", "--role", "reviewer", "--level", "risky"],
-    ["focus", "fix-login"],
-    ["close", "fix-login"],
-]
-
-
-@pytest.mark.parametrize("args", NOT_BUILT, ids=" ".join)
-def test_a_command_not_built_yet_says_so_and_fails(ae, args):
-    result = ae(*args)
-
-    assert result.exit_code == 1
-    assert "isn't built yet" in result.stderr
-    assert result.stdout == ""
-
-
-@pytest.mark.parametrize("args", NOT_BUILT, ids=" ".join)
-def test_agents_get_the_reason_as_json(ae, args):
-    result = ae(*args, "--json")
-
-    assert result.exit_code == 1
-    assert "isn't built yet" in json.loads(result.stdout)["error"]
-
 
 def test_help_lists_every_command_in_the_design(ae):
     result = ae("help")
@@ -50,7 +27,7 @@ def test_a_refusal_says_what_to_do_next(ae, monkeypatch):
     def refuse(*_):
         raise AeError("The door is shut.", "Knock first.")
 
-    monkeypatch.setattr("ae.commands.not_built", refuse)
+    monkeypatch.setattr("ae.agents.focus", refuse)
 
     result = ae("focus", "fix-login")
     assert result.stderr == "The door is shut.\nKnock first.\n"

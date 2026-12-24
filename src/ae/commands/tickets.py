@@ -12,7 +12,7 @@ import typer
 from ae import commands
 from ae.errors import AeError
 from ae.settings import ProjectSettings, load_project, load_settings
-from ae.tickets import PRIORITIES, STATUSES, TYPES, Draft, Store, Ticket, open_store
+from ae.tickets import PRIORITIES, STATUSES, TYPES, Changes, Draft, Store, Ticket, open_store
 from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
@@ -134,6 +134,44 @@ def new(
     _done(as_json, f"Wrote ticket {made.id}.", asdict(made))
 
 
+def edit(
+    ticket: str,
+    title: Optional[str] = typer.Option(None, "--title"),
+    text: Optional[str] = typer.Option(None, "--text", help=f"All of the new text. {FROM_INPUT}"),
+    type: Optional[str] = typer.Option(None, "--type", help=", ".join(TYPES)),
+    priority: Optional[str] = typer.Option(None, "--priority", help=", ".join(PRIORITIES)),
+    touches: Optional[str] = typer.Option(None, "--touches", help="What the work will change."),
+    no_parent: bool = typer.Option(False, "--no-parent", help="It's no longer part of another."),
+    not_blocked_by: Optional[List[str]] = typer.Option(
+        None,
+        "--not-blocked-by",
+        metavar="TICKET",
+        help="A ticket this one no longer waits for. Repeat for more.",
+    ),
+    as_json: bool = commands.JSON,
+) -> None:
+    """Change what a ticket says. What you don't name stays as it is."""
+    ticket = _id(ticket)
+    if text == "-":
+        text = _text(text)
+        if not text.strip():
+            raise AeError(
+                "Nothing was piped in, so the ticket wasn't changed.",
+                "To empty its text, use `--text=`.",
+            )
+    changes = Changes(
+        title=title,
+        text=text,
+        type=type,
+        priority=priority,
+        touches=touches,
+        no_parent=no_parent,
+        not_blocked_by=_ids(not_blocked_by),
+    )
+    _store().edit(ticket, changes)
+    _done(as_json, f"Changed ticket {ticket}.", {"id": ticket})
+
+
 def comment(
     ticket: str, text: str = typer.Argument(..., help=FROM_INPUT), as_json: bool = commands.JSON
 ) -> None:
@@ -150,7 +188,7 @@ def status(
     status: str = typer.Argument(..., help=", ".join(STATUSES)),
     as_json: bool = commands.JSON,
 ) -> None:
-    """Change a ticket's status."""
+    """Change a ticket's status. To drop one, comment why, then make it done."""
     ticket = _id(ticket)
     _store().set_status(ticket, status)
     _done(as_json, f"Ticket {ticket} is now: {status}.", {"id": ticket, "status": status})

@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from contracts import StoreContract
 from fake_github import REPO, FakeGitHub
@@ -83,6 +85,134 @@ def test_a_new_status_keeps_the_other_labels(store, github):
     assert github.issues[1].state == "CLOSED"
 
 
+BY_HAND = "**For:** you\r\n\r\n**Touches:** login page\r\n\r\n**Level:** high"
+
+
+def test_an_edit_writes_only_what_changes(store, github):
+    github.add("One", BY_HAND, ["Bug", "HIGH", "owner merges"])
+
+    store.edit("1", tickets.Changes(title="New"))
+    store.edit("1", tickets.Changes(type="feature"))
+
+    assert [payload for _, _, payload in github.writes] == [
+        {"title": "New"},
+        {"labels": ["HIGH", "owner merges", "feature"]},
+    ]
+    assert github.issues[1].body == BY_HAND
+
+
+@pytest.mark.parametrize(
+    "change, body",
+    [
+        ({"touches": "menu"}, "**For:** you\n\n**Touches:** menu\n\n**Level:** high"),
+        ({"touches": ""}, "**For:** you\n\n**Level:** high"),
+        ({"text": "New."}, "New.\n\n**Touches:** login page"),
+        ({"text": "**Touches:** menu\n\nNew."}, "**Touches:** menu\n\nNew."),
+        ({"text": "New.", "touches": "menu"}, "New.\n\n**Touches:** menu"),
+    ],
+    ids=str,
+)
+def test_a_touches_line_written_by_hand_stays_where_it_is(store, github, change, body):
+    github.add("One", BY_HAND)
+
+    store.edit("1", tickets.Changes(**change))
+
+    assert github.issues[1].body == body
+
+
+@pytest.mark.parametrize(
+    "change, body",
+    [
+        ({"touches": "menu"}, "**Touches:** a\n\nText.\n\n**Touches:** menu"),
+        ({"touches": ""}, "Text."),
+        ({"text": "New."}, "New.\n\n**Touches:** b"),
+        ({"text": "**Touches:** c\n\nNew."}, "**Touches:** c\n\nNew."),
+        ({"text": "**Touches:** c\n\nNew.", "touches": "d"}, "**Touches:** d\n\nNew."),
+        ({"text": "**Touches:** c\n\nNew.", "touches": ""}, "New."),
+        ({"text": "New.\n\n**Touches:** c", "touches": "d"}, "New.\n\n**Touches:** d"),
+    ],
+    ids=str,
+)
+def test_an_edit_never_adds_a_second_touches_line(store, github, change, body):
+    github.add("One", "**Touches:** a\n\nText.\n\n**Touches:** b")
+
+    store.edit("1", tickets.Changes(**change))
+
+    assert github.issues[1].body == body
+    if "touches" in change:
+        assert store.show("1").touches == change["touches"]
+
+
+def test_touches_can_be_added_to_an_issue_without_any(store, github):
+    github.add("One", "Text.")
+    github.add("Two")
+
+    for ticket in ("1", "2"):
+        store.edit(ticket, tickets.Changes(touches="menu"))
+
+    assert github.issues[1].body == "Text.\n\n**Touches:** menu"
+    assert github.issues[2].body == "**Touches:** menu"
+
+
+def test_links_to_another_repo_can_be_taken_away(store, github):
+    issue = github.add("One")
+    issue.parent = {"id": "I_x", "number": 5, "repository": {"nameWithOwner": "someone/other"}}
+    issue.blocked_by = [{**issue.parent, "id": "I_y", "number": 6}]
+
+    store.edit("1", tickets.Changes(no_parent=True, not_blocked_by=("someone/other#6",)))
+
+    assert issue.parent is None and issue.blocked_by == []
+
+
+def test_an_edit_that_stops_half_way_says_so(store, github):
+    github.add("Epic")
+    github.add("One").parent = 1
+    github.broken["removeSubIssue"] = "HTTP 502"
+
+    with pytest.raises(AeError, match="Part of") as error:
+        store.edit("2", tickets.Changes(title="New", no_parent=True))
+    assert "HTTP 502" in str(error.value) and "ae ticket show 2" in error.value.next_step
+
+    with pytest.raises(AeError, match="didn't do that"):
+        store.edit("2", tickets.Changes(no_parent=True))
+
+
+def test_an_edit_reports_labels_github_leaves_out(store, github):
+    github.add("One")
+    github.drops_labels = True
+
+    with pytest.raises(AeError, match="bug"):
+        store.edit("1", tickets.Changes(type="bug"))
+
+
+def test_changes_that_cross_on_the_way_are_all_kept(store, github):
+    issue = github.add("One", "Old.\n\n**Touches:** login", ["bug", "high", "idea"])
+    github.travel = 0.05
+
+    with ThreadPoolExecutor(4) as pool:
+        for attempt in [
+            pool.submit(store.edit, "1", tickets.Changes(text="New.")),
+            pool.submit(store.edit, "1", tickets.Changes(touches="menu")),
+            pool.submit(store.edit, "1", tickets.Changes(type="feature")),
+            pool.submit(store.set_status, "1", "ready"),
+        ]:
+            attempt.result()
+
+    assert issue.body == "New.\n\n**Touches:** menu"
+    assert sorted(issue.labels) == ["feature", "high", "ready"]
+
+
+def test_a_change_waits_its_turn_but_not_for_ever(store, github, monkeypatch):
+    github.add("One")
+    monkeypatch.setattr("ae.tickets.github.PATIENCE", 0.05)
+
+    with store._one_at_a_time():
+        with pytest.raises(AeError, match="[Aa]nother") as error:
+            store.edit("1", tickets.Changes(title="New"))
+    assert "again" in error.value.next_step
+    assert github.writes == []
+
+
 def test_nothing_is_written_when_a_linked_ticket_is_not_there(store, github):
     with pytest.raises(AeError, match="no ticket 9"):
         store.new(tickets.Draft(title="One", blocked_by=("9",)))
@@ -136,12 +266,13 @@ def test_a_failure_stops_with_the_reason_and_never_uses_files(store, github, hom
         lambda: store.new(tickets.Draft(title="Two", parent="1")),
         lambda: store.comment("1", "hello"),
         lambda: store.set_status("1", "ready"),
+        lambda: store.edit("1", tickets.Changes(title="New")),
     ):
         with pytest.raises(AeError, match=said.split(" (")[0]) as error:
             attempt()
         assert "won't switch" in error.value.next_step
     assert github.writes == []
-    assert not (home / ".local").exists()
+    assert not (home / ".local" / "share" / "ae" / "tickets").exists()
 
 
 @pytest.mark.parametrize("said", ["gh: HTTP 502", "error connecting to api.github.com"])

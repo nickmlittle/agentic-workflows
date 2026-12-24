@@ -32,9 +32,15 @@ LOOK_EVERY = 0.5
 LOOK_AGAIN_EVERY = 5
 SETTLES_IN = 1  # seconds. A message typed as a turn ends starts the next one at once.
 
+LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose their end.
+
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 clock = time.time
+
+
+class NoAgent(AeError):
+    """No agent of that name was opened here."""
 
 
 @dataclass
@@ -50,6 +56,9 @@ class Agent:
     run: str = ""  # a new one each time it's opened
     session: str = ""  # the AI tool's own id for the conversation
     reports: bool = True  # whether its tool can say what it's doing
+    # Whether the message it was opened with is still on its way in. The tool clears what it
+    # finds typed as that goes in, so a message typed before then would be lost.
+    expects_first: bool = False
     status: str = STARTING  # as last reported. `doing` is what to go by.
     since: float = 0  # seconds since 1970
     needs_you_after: float = 0  # the same, while starting
@@ -81,13 +90,20 @@ class Agent:
             return STOPPED
         if tools.OPEN in self.questions.values():
             return NEEDS_YOU
-        if self.status == STARTING and clock() > self.needs_you_after:
+        slow = self.status == STARTING or self.is_missing_first
+        if slow and clock() > self.needs_you_after:
             return NEEDS_YOU
         return self.status
 
     @property
+    def is_missing_first(self) -> bool:
+        return self.expects_first and self.status == READY
+
+    @property
     def why_not_type(self) -> str:
-        """Why typing now could answer a question meant for the owner. Empty if it's safe."""
+        """Why typing now could get lost, or answer a question for the owner. Empty if it's safe."""
+        if self.is_missing_first:
+            return "hasn't taken in its first message yet"
         why = {
             STARTING: "is still starting",
             NEEDS_YOU: "needs the owner",
@@ -137,6 +153,7 @@ def launch(
         run=secrets.token_hex(8),
         session=session,
         reports=tool.reports_status(start.folder),
+        expects_first=bool(start.message),
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
     )
@@ -204,12 +221,17 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
         for name in agent.threads:
             if name:
                 _note(agent, name, tools.NONE, began)
-    if not report.status or began < agent.at:
+    if not report.status:
+        return
+    if not report.first:
+        agent.expects_first = False  # even if this is heard late
+    if began < agent.at:
         return
     if report.first:
         if agent.status not in (STARTING, UNKNOWN, STOPPED):
             return
         agent.threads.clear()
+        agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
     agent.status, agent.at = report.status, began
 
 
@@ -231,9 +253,20 @@ def _note(agent: Agent, thread: str, question: str, began: int) -> None:
 
 def send(name: str, text: str) -> Sent:
     """Type a message into an agent's terminal, or hold it until that's safe."""
-    agent = refresh(find(name))
+    try:
+        agent = refresh(find(name))
+    except NoAgent as error:
+        raise NoAgent(
+            f"{error} ae can only message agents it opened.",
+            "Put it on your ticket instead, with `ae ticket comment`.",
+        ) from None
     if not text.strip():
         raise AeError("There's nothing in the message.")
+    if len(text) > LONGEST:
+        raise AeError(
+            f"That's {len(text)} characters. A message can have {LONGEST}.",
+            "Put it on a ticket, and send a line that says so.",
+        )
     text = f"[message from {os.environ.get('AE_AGENT') or 'an unnamed sender'}] {text}"
     terminal = terminals.get(agent.terminal)
     if not terminal.can(terminals.SEND):
@@ -245,7 +278,7 @@ def send(name: str, text: str) -> Sent:
     try:
         deliver(agent.name)
     except AeError as error:
-        problem = f"couldn't be reached: {error}"
+        problem = f"couldn't be reached: {error}".rstrip(".")
     agent = get(agent.name)
     if message not in agent.held:
         return Sent(agent, SENT)
@@ -337,6 +370,28 @@ def refresh(agent: Agent) -> Agent:
     return agent
 
 
+def focus(name: str) -> Agent:
+    agent = find(name)
+    if not agent.window:
+        _refuse_if_being_opened(agent)
+        raise AeError(f"{agent.name} isn't open.", "See who is with `ae list`.")
+    terminals.get(agent.terminal).focus(agent.window)
+    return agent
+
+
+def close(name: str) -> Agent:
+    """Close an agent's window. Its record stays, with any message still waiting."""
+    agent = find(name)
+    _refuse_if_being_opened(agent)
+    terminal = terminals.get(agent.terminal)
+    if agent.window and (agent.status != STOPPED or terminal.can(terminals.CLOSE)):
+        terminal.close(agent.window)
+    with changing(agent.name) as now:
+        if now.run == agent.run and now.status != STOPPED:
+            now.status, now.since = STOPPED, clock()
+    return now
+
+
 def everyone() -> list[Agent]:
     folder = _folder()
     names = sorted(path.stem for path in folder.glob("*.json")) if folder.is_dir() else []
@@ -346,7 +401,7 @@ def everyone() -> list[Agent]:
 def get(name: str) -> Agent:
     agent = _load(name)
     if agent is None:
-        raise AeError(f"There's no agent called {name}.", "See who there is with `ae list`.")
+        raise NoAgent(f"There's no agent called {name}.", "See who there is with `ae list`.")
     return agent
 
 
@@ -469,6 +524,8 @@ def _load(name: str) -> Agent | None:
 def _save(agent: Agent) -> None:
     path = record_path(agent.name)
     try:
-        files.write(path, json.dumps(asdict(agent), indent=2, ensure_ascii=False) + "\n")
+        # `doing` is for the VS Code sidebar, which can't work it out.
+        record = {**asdict(agent), "doing": agent.doing}
+        files.write(path, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     except OSError as error:
         raise AeError(f"Can't save {path}: {error}") from error
