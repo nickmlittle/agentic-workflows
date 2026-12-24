@@ -306,13 +306,12 @@ class Address {
     const workspace = vscode.workspace.workspaceFile;
     const opens = workspace?.scheme === 'file' ? workspace.fsPath : folders[0] || '';
     const { port, key } = this;
+    const { pid } = process;
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.${process.pid}.tmp`;
+    const temporary = `${this.file}.${pid}.tmp`;
     fs.rmSync(temporary, { force: true });
-    fs.writeFileSync(temporary, JSON.stringify({ protocol: PROTOCOL, port, key, folders, opens }), {
-      mode: 0o600,
-      flag: 'wx',
-    });
+    const address = { protocol: PROTOCOL, port, key, pid, folders, opens };
+    fs.writeFileSync(temporary, JSON.stringify(address), { mode: 0o600, flag: 'wx' });
     fs.renameSync(temporary, this.file);
   }
 

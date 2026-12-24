@@ -17,9 +17,9 @@ import pytest
 from contracts import AWKWARD, TerminalContract
 
 from ae import agents, process, terminals, tools
+from ae.clock import tick
 from ae.errors import AeError
 from ae.settings import data_dir
-from ae.status import STOPPED
 from ae.terminals import vscode
 
 NODE = shutil.which("node")
@@ -402,7 +402,7 @@ def test_a_message_that_waited_for_the_owner_is_typed_when_they_leave(
     window.do("own", name="mine")
     agent = agents.launch(standin_tool, tools.Start("shop-login", shop), shop, module)
     ready = tools.Report("ready", first=True)
-    agents.hear(agent.name, agent.run, ready, time.monotonic_ns())
+    agents.hear(agent.name, agent.run, ready, tick())
     window.do("owner", at="shop-login")
 
     sent = agents.send("shop-login", "hello")
@@ -447,7 +447,9 @@ def test_agents_of_a_window_that_was_closed_are_closed(open_agent, module, code,
     code.windows.pop(str(shop)).end()
     time.sleep(0.3)
 
+    begun = time.monotonic()
     assert not module.is_open(agent)
+    assert time.monotonic() - begun < 1
     module.close(agent)
 
 
@@ -537,7 +539,7 @@ def test_the_sidebar_shows_what_ae_list_shows(standin_tool, module, monkeypatch,
     for event in (None, "started", "asked", "step", "question", "step over", "finished", "ended"):
         if event:
             report = standin_tool.report(event, {})
-            agents.hear(agent.name, agent.run, report, time.monotonic_ns())
+            agents.hear(agent.name, agent.run, report, tick())
         sidebar = window.do("sidebar")
         (item,) = sidebar["items"]
         assert (item["label"], item["description"]) == ("shop-login", agents.get(agent.name).doing)

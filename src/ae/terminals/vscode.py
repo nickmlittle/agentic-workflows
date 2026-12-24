@@ -61,6 +61,7 @@ class Window:
     file: Path
     port: int
     key: str
+    pid: int  # the extension's process
     protocol: int
     folders: tuple[str, ...]
     opens: str  # what to open to come back to it
@@ -75,6 +76,10 @@ class Window:
             raise AeError("The ae extension in VS Code is from another version.", SET_UP_AGAIN)
         # It stops before we do, so that it never does what we've given up on.
         before = (time.time() + within * 0.85) * 1000
+        # Checked first, as Windows takes two seconds to say that nobody is listening.
+        if not _is_running(self.pid):
+            files.remove(self.file)
+            raise Gone("That VS Code window isn't open.")
         body = json.dumps({"do": do, "before": before, **details})
         # Not urllib, which could send this through a company's proxy.
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=within)
@@ -84,7 +89,6 @@ class Window:
             answer = json.loads(response.read())
             refused = answer.get("refused")
         except ConnectionRefusedError as error:
-            files.remove(self.file)  # it was left behind, and asking again is slow on Windows
             raise Gone("That VS Code window isn't open.") from error
         except (OSError, http.client.HTTPException, ValueError, AttributeError) as error:
             raise AeError("VS Code isn't answering.", NO_ANSWER) from error
@@ -201,6 +205,7 @@ def _read(path: Path) -> Window | None:
             path,
             int(said["port"]),
             str(said["key"]),
+            int(said["pid"]),
             int(said["protocol"]),
             tuple(said["folders"]),
             str(said["opens"]),
