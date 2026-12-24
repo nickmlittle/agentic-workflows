@@ -25,6 +25,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `setup.py`, `screen.py` | Suggesting and saving settings, and the setup screen. |
 | `projects.py` | The questions asked the first time a project is used. Get a project's settings with `settings_for`. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
+| `briefing.py` | What an agent is told when it's opened. |
+| `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `files.py` | Files that several programs change at once. |
 | `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost. |
@@ -40,5 +42,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
 
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
+
+The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.

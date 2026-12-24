@@ -74,13 +74,19 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | `ae ctx` | Shows the current repo and worktree |
 | `ae doctor` | Checks what's installed |
 | `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
-| `ae finish <name>` | Removes a finished worktree, only if nothing would be lost |
+| `ae open <name>` | Makes a worktree and opens an agent there. `--ticket 12` gives it a ticket |
+| `ae list` | Shows each agent and what it's doing |
+| `ae send <name> "..."` | Messages an agent, once that's safe |
+| `ae focus <name>`, `ae close <name>` | Goes to an agent, or closes it |
+| `ae finish <name>` | Closes a finished agent and removes its worktree, only if nothing would be lost |
+
+Run `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
 
 `ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
 
 ## Settings
 
-`ae setup` saves them in `~/.config/ae/config.json`. The commands above work without any.
+`ae setup` saves them in `~/.config/ae/config.json`. `ae open` needs them. The older commands work without any.
 
 The older commands (`start`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there, except for the projects folder, which setup now decides:
 
