@@ -685,6 +685,41 @@ def test_a_first_message_that_never_goes_in_needs_the_owner(ae, launch, hear, ty
     assert len(typed()) == 2
 
 
+def test_a_question_before_the_first_message_does_not_let_others_in(ae, launch, hear, typed):
+    launch(message="Fix the login")
+    hear("started")
+    ae("send", "shop-login", "hello")
+
+    hear("question")
+    hear("step over")
+    assert typed() == []
+
+    hear("asked")
+    assert len(typed()) == 1
+
+
+def test_a_first_message_heard_of_before_the_start_it_followed_is_in(ae, launch, hear, typed):
+    """Their hooks run at almost the same time, and either may be the first to finish or begin."""
+    launch(message="Fix the login")
+    now = tick()
+    hear("started", began=now + 1)
+    hear("asked", began=now)
+
+    ae("send", "shop-login", "hello")
+
+    assert len(typed()) == 1
+
+
+def test_a_slow_start_leaves_the_first_message_time_to_go_in(launch, hear, later):
+    launch(message="Fix the login")
+    later(7)
+    hear("started")
+    later(7)
+    assert doing() == READY
+    later(2)
+    assert doing() == NEEDS_YOU
+
+
 def test_an_agent_opened_again_waits_for_its_new_first_message(launch, hear, ae, typed):
     launch(message="Fix the login")
     hear("asked")

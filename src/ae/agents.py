@@ -221,14 +221,17 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
         for name in agent.threads:
             if name:
                 _note(agent, name, tools.NONE, began)
-    if not report.status or began < agent.at:
+    if not report.status:
+        return
+    if not report.first:
+        agent.expects_first = False  # even if this is heard late
+    if began < agent.at:
         return
     if report.first:
         if agent.status not in (STARTING, UNKNOWN, STOPPED):
             return
         agent.threads.clear()
-    else:
-        agent.expects_first = False
+        agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
     agent.status, agent.at = report.status, began
 
 
