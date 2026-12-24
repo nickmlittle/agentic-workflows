@@ -28,6 +28,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `projects.py` | The questions asked the first time a project is used. Get a project's settings with `settings_for`. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
+| `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
+| `briefing.py` | The first message for each role: what the skill can't know, such as the ticket and the owner's settings. |
 | `files.py` | Files that several programs change at once. |
 | `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost. |
 | `owner.py` | Questions only the owner can answer. |
@@ -40,6 +42,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
    If it needs something added to another program's folder, `setup_question` asks for it and is empty once it's there, `adds` names it in a few words, and `set_up` adds it. Setup calls them.
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
+
+A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.
 
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
 
