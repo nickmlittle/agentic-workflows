@@ -204,3 +204,18 @@ def test_the_command_line_is_told_not_to_fill_anything_in(monkeypatch):
     cli.main()
 
     assert given["windows_expand_args"] is False
+
+
+def test_a_repo_elsewhere_with_the_same_name_does_not_get_these_tickets(
+    ae, ask, git, tmp_path, monkeypatch
+):
+    ask("new", "One")
+    elsewhere = tmp_path / "shop"
+    elsewhere.mkdir()
+    git("init", cwd=elsewhere)
+    monkeypatch.chdir(elsewhere)
+
+    result = ae("ticket", "list")
+
+    assert result.exit_code == 1
+    assert "project's folder" in result.stderr

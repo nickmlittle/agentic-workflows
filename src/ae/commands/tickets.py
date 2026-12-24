@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict
-from pathlib import Path
 from typing import Any, List, Optional
 
 import typer
 
-from ae import commands, process
+from ae import commands
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project
+from ae.settings import ProjectSettings, load_project, load_settings
 from ae.tickets import PRIORITIES, STATUSES, TYPES, Draft, Store, Ticket, open_store
+from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
 PARENT = typer.Option(
@@ -63,18 +63,6 @@ def text_last(args: list[str], with_values: set[str]) -> list[str]:
         else:
             options.append(arg)
     return [*options, "--", *text]
-
-
-def project_here() -> str:
-    """The project this folder belongs to: its main checkout's name, in a worktree too."""
-    done = process.run(["git", "worktree", "list", "--porcelain"])
-    first = done.stdout.split("\n")[0]
-    if done.returncode or not first.startswith("worktree "):
-        raise AeError(
-            f"Can't tell which project this is: {done.stderr.strip()}",
-            "Run this in the project's folder.",
-        )
-    return Path(first[len("worktree ") :]).name
 
 
 def list_tickets(as_json: bool = commands.JSON) -> None:
@@ -183,7 +171,12 @@ def link(
 
 
 def _store() -> Store:
-    project = project_here()
+    projects = load_settings().projects_path
+    project = project_here(projects)
+    if not project:
+        raise AeError(
+            f"This folder isn't in a project in {projects}.", "Run this in the project's folder."
+        )
     settings = load_project(project)
     if settings is None:
         typer.echo(f"{project} has no settings yet, so its tickets are in files.", err=True)
