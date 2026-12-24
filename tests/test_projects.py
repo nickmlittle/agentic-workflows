@@ -129,11 +129,11 @@ def test_an_agent_is_not_asked(gh):
 def test_the_repo_suggested_is_where_the_code_is(repo, git, remote, suggested):
     git("remote", "set-url", "origin", remote, cwd=repo)
 
-    assert projects._origin(repo) == suggested
+    assert projects.origin(repo) == suggested
 
 
 def test_no_repo_is_suggested_without_a_remote(unshared, repo):
-    assert projects._origin(repo) == ""
+    assert projects.origin(repo) == ""
 
 
 # Keeping the work on this laptop

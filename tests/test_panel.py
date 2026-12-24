@@ -27,7 +27,7 @@ from ae import (
     tools,
     window,
 )
-from ae.commands import menu, setup
+from ae.commands import menu
 from ae.commands import terminals as opening
 from ae.errors import AeError
 from ae.overview import Overview, Project
@@ -46,8 +46,8 @@ class Owner:
     def __init__(self, seen=None, size=(80, 24)):
         self.panel = pages.new(seen or overview.look())
         self.panel.size = size
-        self.left = []
-        self.panel.leave = self.left.append
+        self.closed = False
+        self.panel.leave = lambda: setattr(self, "closed", True)
 
         def look():
             self.panel.seen = overview.look()
@@ -380,7 +380,7 @@ def test_a_project_opens_its_lead_with_what_it_should_start_with(shop, terminal,
     assert message(terminal, "shop-lead").endswith("Mend the door")
     assert terminal.opened[terminal.focused].agent == "shop-lead"
     assert "Opened shop-lead in Stand-in terminal." in here.text  # and it's still open
-    assert "Projects" in here.text and here.left == []
+    assert "Projects" in here.text and not here.closed
     assert capsys.readouterr().out == ""
 
 
@@ -565,7 +565,7 @@ def test_an_agent_that_cannot_be_reached_says_so_and_the_panel_stays(shop, termi
 
     here.choose("shop", "fix-login")
 
-    assert "It isn't answering." in here.text and here.left == []
+    assert "It isn't answering." in here.text and not here.closed
 
 
 def test_a_mistake_in_ae_does_not_close_the_panel(shop, terminal, monkeypatch):
@@ -635,31 +635,6 @@ def test_one_with_no_commits_is_told_before_it_gets_one(new_repo, terminal, git)
     assert git("rev-list", "--count", "HEAD", cwd=empty) == "1"
 
 
-def test_the_other_questions_can_be_answered_first(new_repo, terminal, monkeypatch):
-    monkeypatch.setattr("builtins.input", lambda *_: "")
-    monkeypatch.setattr(projects, "ask", lambda name: save_project(name, LOCAL))
-    here = Owner().choose("Start on a repo", "old-maps", "Change what's below")
-    assert terminal.opened == {}
-
-    here.left.pop()()  # as `run` does once the panel has let go of the terminal
-
-    assert "Open old-maps's lead" in here.text
-
-
-def test_leaving_those_questions_saves_nothing_and_comes_back(new_repo, terminal, monkeypatch):
-    monkeypatch.setattr("builtins.input", lambda *_: "")
-
-    def stop(name):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(projects, "ask", stop)
-    here = Owner().choose("Start on a repo", "old-maps", "Change what's below")
-    here.left.pop()()
-
-    assert "Nothing was saved." in here.text and "May its work leave" in here.text
-    assert load_project("old-maps") is None
-
-
 def test_the_list_of_repos_can_be_narrowed(new_repo):
     here = Owner().choose("Start on a repo")
     here.panel.type("zzz")
@@ -671,33 +646,11 @@ def test_the_list_of_repos_can_be_narrowed(new_repo):
 # Everything else
 
 
-def test_setup_opens_from_the_panel_and_goes_back_to_it(shop, monkeypatch):
-    ran = []
-    monkeypatch.setattr(setup, "setup", lambda *args: ran.append(args))
-    monkeypatch.setattr("builtins.input", lambda *_: "")
-    here = Owner().choose("Something else", "Setup")
-
-    here.left.pop()()
-
-    assert ran == [(None, False)] and "Something else" in here.text
-
-
-def test_it_comes_back_from_setup_even_if_it_cannot_look(shop, monkeypatch):
-    monkeypatch.setattr(setup, "setup", lambda *args: None)
-    monkeypatch.setattr("builtins.input", lambda *_: "")
-    here = Owner().choose("Something else", "Setup")
-    monkeypatch.setattr(here.panel, "look", lambda: 1 / 0)
-
-    here.left.pop()()
-
-    assert "Something else" in here.text
-
-
 def test_closing_says_that_agents_go_on(shop, terminal):
     here = Owner().choose("shop", "Quick task").write("Fix login")
     here.choose("Something else", "Close ae, and leave everyone running")
 
-    assert here.left == [None]
+    assert here.closed
     assert "1 agent is still running, while the laptop is awake" in pages.goodbye(here.panel)
     assert opened(terminal) == ["shop-fix-login"]
 
@@ -708,11 +661,11 @@ def test_it_never_closes_in_the_middle_of_something(shop):
     here.panel.do("Opening.", lambda tell: "Opened.")
     here.panel.close()
     here.panel.enter()
-    assert here.left == [] and "ae closes once this is done." in here.text
+    assert not here.closed and "ae closes once this is done." in here.text
 
     work.pop()()
 
-    assert here.left == [None]
+    assert here.closed
 
 
 # Tidying up
@@ -1079,24 +1032,6 @@ def test_nothing_is_drawn_while_nothing_changes(ae, shop, terminal, at_the_keys,
     at_the_keys(ae, lambda: time.sleep(0.3), count, lambda: time.sleep(0.5), count, screen=screen)
 
     assert counts[0] == counts[1] > 0
-
-
-def test_the_first_time_setup_comes_first_and_the_panel_opens_by_itself(
-    ae, repo, standin_tool, standin_terminal, at_the_keys, monkeypatch
-):
-    monkeypatch.setattr(setup, "setup", lambda *_: save_settings(Settings("standin", "standin")))
-
-    result = at_the_keys(ae)
-
-    assert result.exit_code == 0, result.exception
-    assert "ae is closed. Nothing is running." in result.stdout
-
-
-def test_leaving_the_first_setup_opens_no_panel(ae, at_the_keys, monkeypatch):
-    monkeypatch.setattr(setup, "setup", lambda *_: None)
-    monkeypatch.setattr(panel, "run", lambda *_: pytest.fail("It opened"))
-
-    assert at_the_keys(ae).exit_code == 0
 
 
 def test_without_a_terminal_it_shows_the_help(ae, shop, monkeypatch):

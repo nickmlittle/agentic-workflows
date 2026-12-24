@@ -41,6 +41,10 @@ class Module(ABC):
         """What to ask the owner before `set_up`. Empty when there is nothing to add."""
         return ""
 
+    def replaces(self) -> bool:
+        """Whether `set_up` moves something of the owner's aside, which is always asked by itself."""
+        return False
+
     def set_up(self) -> None:
         """Add what `setup_question` asked about, such as hooks or an extension."""
 

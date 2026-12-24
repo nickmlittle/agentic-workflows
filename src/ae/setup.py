@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 from ae import tools
 from ae.checks import Laptop, Look, named
+from ae.errors import AeError
 from ae.settings import AUTO, Choice, Settings, ToolSettings
 
 Tell = Callable[[str], None]
@@ -35,19 +36,52 @@ def add(
 
     Without `agree` there's nobody to ask, so nothing is added. `missing` says what wasn't.
     """
-    agreed = []
-    for look in _chosen(settings, laptop):
-        question = look.module.setup_question() if look.usable else ""
-        if question and agree and agree(question):
-            agreed.append(look)
+    if agree is None:
+        return
     # Only once every question is answered, so that stopping at one adds nothing.
-    for look in agreed:
-        look.module.set_up()
-        tell(f"Added {look.module.adds or 'what it needs'} to {look.label}.")
+    add_agreed([one for one in additions(settings, laptop) if agree(one.question)], tell)
 
 
-def missing(settings: Settings, laptop: Laptop) -> list[str]:
-    """What still stands between these settings and opening an agent."""
+@dataclass(frozen=True)
+class Addition:
+    """Something to add to another program, and what the owner is asked first."""
+
+    look: Look
+    question: str
+    replaces: bool
+
+    @property
+    def words(self) -> str:
+        return f"{self.look.module.adds or 'what it needs'} to {self.look.label}"
+
+
+def additions(settings: Settings, laptop: Laptop) -> list[Addition]:
+    """What the chosen tool and terminal still need."""
+    looks = [look for look in _chosen(settings, laptop) if look.usable]
+    asked = [(look, look.module.setup_question()) for look in looks]
+    return [Addition(look, asks, look.module.replaces()) for look, asks in asked if asks]
+
+
+def add_agreed(agreed: list[Addition], tell: Tell) -> None:
+    """Add what the owner said yes to, and only that."""
+    for one in agreed:
+        now = one.look.module.setup_question()
+        if now and now != one.question:
+            raise AeError(f"What {one.look.label} needs has changed.", "Save again to see it.")
+        if now:
+            one.look.module.set_up()
+            tell(f"Added {one.words}.")
+
+
+def missing(
+    settings: Settings, laptop: Laptop, adding: bool = False, in_panel: bool = False
+) -> list[str]:
+    """What still stands between these settings and opening an agent.
+
+    With `adding`, what `additions` gives is left out.
+    """
+    again = "choose it in Setup" if in_panel else "run `ae setup` again"
+    add = "Save again in Setup" if in_panel else "Run `ae setup`"
     problems = []
     if not laptop.git.runs:
         problems.append(f"ae needs git: {laptop.git.says}.")
@@ -59,14 +93,14 @@ def missing(settings: Settings, laptop: Laptop) -> list[str]:
         if not looks:
             problems.append(f"This version of ae doesn't support any {kind} yet.")
         elif look is None:
-            problems.append(f"No {kind} is chosen. Install one, then run `ae setup` again.")
+            problems.append(f"No {kind} is chosen. Install one, then {again}.")
         elif not look.usable:
             problems.append(f"{look.label}: {look.says}. {look.help}".strip())
         elif look.signed_out:
             problems.append(f"{look.label} isn't signed in. Open it once and sign in.")
-        elif look.module.setup_question():
+        elif not adding and look.module.setup_question():
             what = look.module.adds or "something added"
-            problems.append(f"{look.label} still needs {what}. Run `ae setup` to add it.")
+            problems.append(f"{look.label} still needs {what}. {add} to add it.")
     return problems
 
 

@@ -79,6 +79,9 @@ class Tool(Module):
     def setup_question(self) -> str:
         return skill.question(self)
 
+    def replaces(self) -> bool:
+        return skill.replaces(self)
+
     def set_up(self) -> None:
         skill.install(self)
 

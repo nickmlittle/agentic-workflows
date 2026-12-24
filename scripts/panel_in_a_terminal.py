@@ -3,8 +3,8 @@
     python scripts/panel_in_a_terminal.py
     python scripts/panel_in_a_terminal.py upgrade powershell -File install.ps1 -Yes
 
-The first has made-up projects in a folder of its own, and stand-ins for the AI tool and the
-terminal agents open in. The second opens the installed `ae`, and tries to upgrade it: before
+The first has made-up projects in folders of its own, and stand-ins for the AI tool and the
+terminal agents open in: once with agents at work, and once with nothing set up yet. The second opens the installed `ae`, and tries to upgrade it: before
 the panel is closed, which must change nothing, and after. Both print what the screen showed.
 See `a_terminal.py` for what they need.
 """
@@ -24,8 +24,8 @@ REPO = Path(__file__).resolve().parents[1]
 UP, DOWN, ENTER, ESC, BACKSPACE, CLOSE = "\x1b[A", "\x1b[B", "\r", "\x1b", "\x7f", "\x03"
 
 
-def inside():
-    """The panel, with someone waiting in it."""
+def inside(first_time):
+    """The panel, with someone waiting in it, or on a laptop where nothing is set up."""
     sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
     from standins import StandInTerminal, StandInTool
 
@@ -38,9 +38,12 @@ def inside():
         built = types.ModuleType(f"{kind.__name__}.{module.name}")
         built.MODULE = lambda module=module: module
         sys.modules[built.__name__] = built
-        kind.NAMES = (*kind.NAMES, module.name)
-    tools.get("standin").set_up()
+        kind.NAMES = (module.name,) if first_time else (*kind.NAMES, module.name)
     agents.ENDS_WITHIN = 0
+    sys.argv = ["ae"]
+    if first_time:
+        app()
+    tools.get("standin").set_up()
     save_settings(Settings("standin", "standin"))
     for name in ("harbor-shop", "tide-tables"):
         save_project(name, ProjectSettings(local_main="main", install_dependencies=False))
@@ -53,7 +56,6 @@ def inside():
     hear("tide-tables-lead", "finished", said="Which harbour should open first?")
     opening.quick_task("harbor-shop", "Refund emails", print)
     hear("harbor-shop-refund-emails", "question", why="wants to run npm test")
-    sys.argv = ["ae"]
     app()
 
 
@@ -100,6 +102,23 @@ class Owner:
                 time.sleep(0.5)  # ae ignores it on a page that has only just come
             self.terminal.write(key)
             time.sleep(0.2)  # as a person would. Esc and the next key would else be one key.
+
+    def choose(self, *path):
+        for words in path:
+            for _ in range(20):
+                if f" » {words}" in self.terminal.text:
+                    break
+                self._press_and_look(DOWN)
+            else:
+                raise SystemExit(f"{self.terminal.text}\n\nThere's no {words!r}.")
+            self._press_and_look(ENTER)
+
+    def _press_and_look(self, key):
+        """Until the screen has changed and is still, or the next key would go by an old one."""
+        before = self.terminal.text
+        self.press(key)
+        self.terminal.watch(lambda: self.terminal.text != before, 5)
+        self.terminal.watch(lambda: False, 0.3)
 
     def show(self, title):
         print(f"\n===== {title}\n{self.terminal.text}", flush=True)
@@ -161,6 +180,98 @@ def try_keys():
         raise SystemExit(f"It ended with {code}.")
 
 
+def try_the_first_run():
+    """Then Setup, and one project's answers."""
+    from a_terminal import Terminal
+
+    with a_folder() as folder:
+        home = Path(folder)
+        env = make_projects(home)
+        os.environ.update(env)
+        maps = home / "Projects" / "old-maps"
+        # Nothing contacts it: its work stays here.
+        origin = "https://github.com/someone/old-maps.git"
+        subprocess.run(["git", "remote", "add", "origin", origin], cwd=maps, env=env, check=True)
+
+        def saved(name):
+            return json.loads((home / "config" / name).read_text(encoding="utf-8"))
+
+        terminal = Terminal([sys.executable, str(Path(__file__).resolve()), "inside", "first"])
+        owner = Owner(terminal)
+        owner.sees("ae, for the first time", "does the work", "It adds the ae-lead skill to")
+        owner.sees(" » Use these and start", "Close ae without saving")
+        owner.show("The first run")
+        owner.choose("Change something first")
+        owner.sees("Leave without saving", "Permissions", "ask me")
+        owner.press(ESC)
+        owner.sees("Nothing was changed.", "ae, for the first time")
+        if (home / "config" / "config.json").exists():
+            raise SystemExit("It saved before it was told to.")
+        owner.choose("Use these and start")
+        owner.sees("Set up. You can change it", "What do you have?")
+        owner.show("Set up")
+
+        owner.choose("A repo")
+        owner.sees("Which one?")
+        owner.choose("old-maps")
+        owner.sees("May its work leave this laptop?", "Command that checks it")
+        owner.show("Taking on a repo")
+        owner.choose("Change what's below first")
+        owner.sees("old-maps: how its work is done")
+        owner.choose("Command that checks it")
+        owner.sees("Which command checks the work?")
+        owner.press("npm test", ENTER)
+        owner.sees("Command that checks it    npm test", "Leave without saving")
+        owner.show("Its other answers")
+        owner.choose("Save")
+        owner.sees("Kept.", "May its work leave this laptop?")
+        owner.show("Kept until its work may leave or not")
+        owner.choose("No, keep everything here")
+        owner.sees("Opened old-maps-lead", "Projects")
+
+        owner.choose("Something else", "Setup")
+        owner.sees("Change one project's answers")
+        owner.choose("Permissions", "Everyday work")
+        owner.sees("Everyday work: which model?")
+        owner.show("A list")
+        owner.choose("large")
+        owner.sees("how much effort?")
+        owner.choose("high")
+        owner.sees("large, high effort", "Leave without saving")
+        owner.choose("Agents at once")
+        owner.sees("How many may work at once?")
+        owner.press(BACKSPACE, "5", ENTER)
+        owner.sees("Agents at once            5", "Leave without saving")
+        owner.show("Setup")
+
+        owner.choose("Change one project's answers")
+        owner.sees("Which project?")
+        owner.choose("old-maps")
+        owner.sees("Its work                  stays on this laptop")
+        owner.show("One project's answers")
+        owner.choose("Its work")
+        owner.sees("Let its work go to GitHub?", " » No, keep it here")
+        owner.show("Before its work may leave")
+        owner.choose("No, keep it here")
+        owner.sees("Its work                  stays on this laptop")
+        owner.choose("New worktrees get", "Save")
+        owner.sees("Saved old-maps's answers.", "Agents at once            5")
+        kept = saved("projects/old-maps.json")
+        if kept["local_main"] != "main" or not kept["copy_env_files"]:
+            raise SystemExit(f"Its answers were saved as {kept}.")
+        owner.choose("Save")
+        owner.sees("Something else", "Saved.")
+        now = saved("config.json")
+        if now["agents_at_once"] != 5 or now["tools"]["standin"]["permissions"] != "auto":
+            raise SystemExit(f"The settings were saved as {now}.")
+
+        owner.press(CLOSE)
+        owner.sees("ae is closed. 1 agent is still running")
+        code = terminal.wait()
+    if code:
+        raise SystemExit(f"It ended with {code}.")
+
+
 def try_upgrade(install):
     from a_terminal import Terminal
 
@@ -196,12 +307,16 @@ def _upgrade(owner, run):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["inside"]:
-        inside()
+    if sys.argv[1:2] == ["inside"]:
+        inside(first_time=sys.argv[2:] == ["first"])
     else:
         sys.stdout.reconfigure(encoding="utf-8")
         try:
-            try_upgrade(sys.argv[2:]) if sys.argv[1:2] == ["upgrade"] else try_keys()
+            if sys.argv[1:2] == ["upgrade"]:
+                try_upgrade(sys.argv[2:])
+            else:
+                try_keys()
+                try_the_first_run()
             print("\nAll of it worked.")
             code = 0
         except SystemExit as problem:

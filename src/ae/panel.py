@@ -2,7 +2,7 @@
 
 What each page shows is in `ae.pages`. A page is made afresh from what's known whenever it's
 drawn, so nothing on it can be out of date. Nothing here waits: what takes time is done in
-another thread, and what needs the terminal for itself is done once the panel has let go of it.
+another thread.
 """
 
 from __future__ import annotations
@@ -60,6 +60,8 @@ class Page:
     ask: Callable[[str], None] | None = None
     enter: str = "choose"
     narrows: bool = False  # typing narrows its list
+    exact: bool = False  # `ask` gets the spaces inside what was typed too, as in a path
+    leave: Callable[[], None] | None = None  # what esc does, if it's more than going back
 
     @property
     def rows(self) -> list[Row]:
@@ -78,6 +80,7 @@ class Frame:
     number: int = field(default_factory=count().__next__)  # another for each time one is opened
 
 
+Make = Callable[[Frame, int, int], Page]
 Shown = tuple  # a line, and how much of its start is bold
 
 
@@ -93,14 +96,15 @@ class Panel:
 
     def __init__(
         self,
-        first: Callable[["Panel"], Callable[[Frame, int, int], Page]],
-        small: Callable[["Panel"], Callable[[Frame, int, int], Page]],
+        first: Callable[["Panel"], Make],
+        small: Callable[["Panel"], Make],
         seen: Overview = Overview(),
+        before: Callable[["Panel"], Make] | None = None,  # a page that comes before the first
     ) -> None:
         self.seen = seen
         self._first = first(self)
         self._small = Frame(small(self))
-        self.stack = [Frame(self._first)]
+        self.stack = [Frame(before(self) if before else self._first)]
         self.size = (COLUMNS, LINES)
         self.message = ""
         self.busy = ""  # what's being done
@@ -111,7 +115,7 @@ class Panel:
         # Replaced by `run`.
         self.apart: Callable[..., None] = lambda work, looks=False: work()
         self.post: Callable[[Callable[[], None]], None] = lambda change: change()
-        self.leave: Callable[[Callable[[], None] | None], None] = lambda outside: None
+        self.leave: Callable[[], None] = lambda: None
         self.look: Callable[[], None] = lambda: None
 
     # Pages
@@ -124,15 +128,16 @@ class Panel:
     def frame(self) -> Frame:
         return self._small if self.is_small else self.stack[-1]
 
-    def push(self, make: Callable[[Frame, int, int], Page], typed: str = "") -> None:
+    def push(self, make: Make, typed: str = "", here: str = "") -> None:
         self.message = ""
-        self.stack.append(Frame(make, typed=typed))
+        self.stack.append(Frame(make, here=here, typed=typed))
         self._moved_at = time.monotonic()
 
     def pop(self) -> None:
         self.message = ""
         if len(self.stack) > 1:
             self.stack.pop()
+            self._moved_at = time.monotonic()
 
     def home(self, message: str = "") -> None:
         self.stack = [Frame(self._first)]
@@ -175,21 +180,26 @@ class Panel:
             if len(typed) > LONGEST_TYPED:
                 self.message = f"That's too long: use at most {LONGEST_TYPED} characters."
             else:
-                page.ask(typed)
+                exact = self.frame.typed.strip()
+                self._try(lambda: page.ask(exact if page.exact else typed))
         elif page.rows:
             self.message = ""
-            try:
-                page.rows[self.frame.at].go()
-            except (AeError, OSError) as error:
-                self.explain(error)
+            self._try(page.rows[self.frame.at].go)
+
+    def _try(self, act: Callable[[], None]) -> None:
+        try:
+            act()
+        except (AeError, OSError) as error:
+            self.explain(error)
 
     def escape(self) -> None:
-        if self.busy:
+        if self.busy or self.is_small:  # what it would leave can't be seen
             return
-        if self.page().narrows and self.frame.typed:
+        page = self.page()
+        if page.narrows and self.frame.typed:
             self.frame.typed = ""
         else:
-            self.pop()
+            (page.leave or self.pop)()
 
     def type(self, text: str) -> None:
         """On a page with a list that typing narrows."""
@@ -210,7 +220,7 @@ class Panel:
         """Close the panel, but never in the middle of something."""
         self.closing = True
         if not self.busy:
-            self.leave(None)
+            self.leave()
 
     # Work that takes time
 
@@ -249,8 +259,8 @@ class Panel:
     def _end(self, result: Callable[[], None]) -> None:
         self.busy = self.said = ""
         result()
-        if self.closing:
-            self.leave(None)
+        if self.closing and not self.busy:  # it may have gone on to the next thing
+            self.leave()
 
     def explain(self, error: Exception) -> None:
         self.message = in_words(error)
@@ -352,6 +362,14 @@ def in_words(error: Exception) -> str:
     return f"Something went wrong: {error or type(error).__name__}"
 
 
+def say(text: str, wide: int, bold: bool = False) -> list[Text]:
+    return [Text(line, bold) for line in wrap(plain(text), wide - 2)]
+
+
+def back(panel: Panel) -> Row:
+    return Row("back", "Back", panel.pop)
+
+
 class Looker(threading.Thread):
     """Keeps what the panel shows up to date, for as long as it's open."""
 
@@ -379,7 +397,7 @@ class Looker(threading.Thread):
 
 
 def run(panel: Panel) -> None:
-    """Show it until the owner closes it. Some choices need the terminal: it steps aside for those."""
+    """Show it until the owner closes it."""
     from ae.window import Window
 
     window = Window(panel)
@@ -387,10 +405,6 @@ def run(panel: Panel) -> None:
     panel.look = looker.look
     looker.start()
     try:
-        while True:
-            outside = window.show()
-            if outside is None:
-                return
-            outside()
+        window.show()
     finally:
         looker.stopped.set()

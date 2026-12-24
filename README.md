@@ -61,7 +61,7 @@ The old `install.sh` made a link at `~/bin/ae` that runs `ae` straight from your
 
 ## The panel
 
-Type `ae`. The first time, it opens setup. Then it opens a panel that stays open, and keeps itself up to date:
+Type `ae`. If nothing is set up yet, it shows what it found, how it will start and what it would add to other programs. Choose "Use these and start", or change something first. Then it opens a panel that stays open, and keeps itself up to date:
 
 ```
  ae                                                      3 need you, 3 working
@@ -84,9 +84,9 @@ Type `ae`. The first time, it opens setup. Then it opens a panel that stays open
 
 **A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there.
 
-**Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest.
+**Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest. You can change those first.
 
-**Something else** has Quick task, Tidy up, Setup and Close. Closing the panel, or its window, leaves every agent running.
+**Something else** has Quick task, Tidy up, Setup and Close. In Setup you can also change one project's answers. Nothing changes until you choose Save, and it asks before adding anything to another program. Closing the panel, or its window, leaves every agent running.
 
 The panel needs a window of at least 80 by 20.
 
@@ -141,7 +141,7 @@ ae setup shop
 
 Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, and `ae finish` and Tidy up remove a worktree only when its work is on that branch. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
 
-Run it again to change an answer. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
+Run it again to change an answer, or use Setup in the panel. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
 ## Settings
 
