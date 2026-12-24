@@ -71,7 +71,7 @@ def test_a_ticket_is_changed_while_it_is_planned(ae, ask):
     assert (shown["title"], shown["text"], shown["touches"]) == ("- Two", "New.\nLonger.", "menu")
     assert (shown["type"], shown["priority"], shown["status"]) == ("bug", "low", "idea")
     assert (shown["parent"], shown["blocked_by"]) == ("", [])
-    assert f"ticket {ticket}" in ae("ticket", "edit", ticket, "--text", "").stdout
+    assert f"ticket {ticket}" in ae("ticket", "edit", ticket, "--text=").stdout
     assert ask("show", ticket)["text"] == ""
 
 

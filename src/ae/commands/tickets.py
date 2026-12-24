@@ -157,7 +157,7 @@ def edit(
         if not text.strip():
             raise AeError(
                 "Nothing was piped in, so the ticket wasn't changed.",
-                'To empty its text, use --text "".',
+                "To empty its text, use `--text=`.",
             )
     changes = Changes(
         title=title,

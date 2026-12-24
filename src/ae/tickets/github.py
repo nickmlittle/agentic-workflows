@@ -342,24 +342,24 @@ def _what_changes(issue: dict[str, Any], changes: tickets.Changes) -> dict[str, 
 
 
 def _new_body(body: str, text: str | None, touches: str | None) -> str:
+    if text is not None:
+        # A new text may bring its own line for what it touches. Two could disagree.
+        kept = _split(body)[1]
+        body = _unix(text)
+        if not _split(body)[1]:
+            body = _join(body, kept)
+    if touches is None:
+        return body
+    touches = touches.strip()
     lines = body.split("\n")
     written = [number for number, line in enumerate(lines) if line.startswith(TOUCHES)]
-    at_the_end = written[-1:] == [len(lines) - 1]
-    if text is not None:
-        text = _unix(text)
-        if touches is None:
-            touches = _split(body)[1]
-            # Someone wrote that line inside the text, so a new text may bring its own.
-            if not at_the_end and _split(text)[1]:
-                return text
-        return _join(text, touches.strip())
-    touches = (touches or "").strip()
     if not written:
         return _join(body, touches)
-    number = written[-1] if at_the_end else written[0]
     if touches:
-        lines[number] = TOUCHES + touches
-    else:
+        # The one that counts when it's read: see `_split`.
+        lines[written[-1] if written[-1] == len(lines) - 1 else written[0]] = TOUCHES + touches
+        return "\n".join(lines)
+    for number in reversed(written):
         del lines[number]
         if 0 < number < len(lines) and not lines[number - 1] and not lines[number]:
             del lines[number]  # one empty line is enough between what's left

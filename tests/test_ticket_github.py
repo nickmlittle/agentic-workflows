@@ -120,6 +120,29 @@ def test_a_touches_line_written_by_hand_stays_where_it_is(store, github, change,
     assert github.issues[1].body == body
 
 
+@pytest.mark.parametrize(
+    "change, body",
+    [
+        ({"touches": "menu"}, "**Touches:** a\n\nText.\n\n**Touches:** menu"),
+        ({"touches": ""}, "Text."),
+        ({"text": "New."}, "New.\n\n**Touches:** b"),
+        ({"text": "**Touches:** c\n\nNew."}, "**Touches:** c\n\nNew."),
+        ({"text": "**Touches:** c\n\nNew.", "touches": "d"}, "**Touches:** d\n\nNew."),
+        ({"text": "**Touches:** c\n\nNew.", "touches": ""}, "New."),
+        ({"text": "New.\n\n**Touches:** c", "touches": "d"}, "New.\n\n**Touches:** d"),
+    ],
+    ids=str,
+)
+def test_an_edit_never_adds_a_second_touches_line(store, github, change, body):
+    github.add("One", "**Touches:** a\n\nText.\n\n**Touches:** b")
+
+    store.edit("1", tickets.Changes(**change))
+
+    assert github.issues[1].body == body
+    if "touches" in change:
+        assert store.show("1").touches == change["touches"]
+
+
 def test_touches_can_be_added_to_an_issue_without_any(store, github):
     github.add("One", "Text.")
     github.add("Two")
