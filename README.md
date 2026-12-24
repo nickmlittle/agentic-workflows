@@ -87,7 +87,7 @@ If nothing may be pushed anywhere, run this once, with the name of the repo's fo
 ae setup shop
 ```
 
-Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. The older `ae review` still fetches. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. Don't use the older `ae start`, `ae work`, `ae task` and `ae review` for such a project: they don't know about this, and may fetch and start from the remote. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
 
 Run it again to change an answer. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 

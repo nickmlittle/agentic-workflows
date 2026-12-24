@@ -1,6 +1,7 @@
 """A project whose work stays on the laptop: nothing is fetched, asked for or pushed."""
 
 import re
+import sys
 
 import pytest
 
@@ -178,6 +179,28 @@ def test_work_that_is_not_on_the_laptops_main_is_kept(state, worked, finish, sho
     assert gh.calls == []
 
 
+def test_a_worktree_on_main_is_kept(shop, finish, git):
+    """One made by hand. Its commit is on main, but finishing would delete main."""
+    git("switch", "-c", "elsewhere", cwd=shop)
+    git("worktree", "add", "../shop-main", "main", cwd=shop)
+
+    with pytest.raises(AeError, match="the main branch"):
+        finish(worktrees.Worktree("shop", "main", shop, shop.parent / "shop-main"))
+
+    assert (shop.parent / "shop-main").exists()
+    assert "main" in branches(git, shop)
+
+
+def test_a_tag_called_main_is_not_the_main_branch(worked, make, finish, shop, git):
+    git("tag", "main", "fix-login", cwd=shop)
+    main = git("rev-parse", "refs/heads/main", cwd=shop)
+
+    with pytest.raises(AeError, match="isn't merged"):
+        finish(worked)
+
+    assert git("rev-parse", "HEAD", cwd=make("other").folder) == main
+
+
 def test_uncommitted_work_is_kept(worked, finish, shop, git):
     git("merge", "--no-ff", "--no-edit", "fix-login", cwd=shop)
     (worked.folder / "notes.txt").write_text("x", encoding="utf-8")
@@ -320,3 +343,35 @@ def test_when_main_has_moved_the_branch_catches_up_first(worked, merge, commit, 
 
     git("merge", "--no-edit", "-X", "ours", "main", cwd=worked.folder)
     assert merge("fix-login").returncode == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folders like this")
+def test_a_merge_that_stops_half_way_shows_in_the_status_the_lead_compares(
+    make, merge, commit, shop, git
+):
+    """git leaves what it had written, although main hasn't moved."""
+    text = (skill.SOURCE / "SKILL.md").read_text(encoding="utf-8")
+    (status,) = re.findall(r"`git (status [^`]*)` must print nothing", text)
+    stuck = shop / "stuck"
+    stuck.mkdir()
+    main = commit(shop, "stuck/file.txt")
+    (shop / "notes.txt").write_text("mine\n", encoding="utf-8")
+    tree = make()
+    commit(tree.folder, "a.txt")
+    commit(tree.folder, "stuck/file.txt", "changed\n")
+
+    assert git(*status.split(), cwd=shop) == "?? notes.txt"
+    stuck.chmod(0o500)
+    try:
+        assert merge("fix-login").returncode != 0
+    finally:
+        stuck.chmod(0o700)
+
+    assert git("rev-parse", "main", cwd=shop) == main
+    assert "a.txt" in git(*status.split(), cwd=shop)
+
+
+def test_agents_are_told_never_to_push():
+    for name in ("SKILL.md", "developer.md", "designer.md"):
+        text = (skill.SOURCE / name).read_text(encoding="utf-8")
+        assert re.search(r"never (`git )?push", text, re.I), name

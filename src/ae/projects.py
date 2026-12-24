@@ -76,7 +76,10 @@ def ask(project: str) -> ProjectSettings:
 
 def _choose_where_work_stays(folder: Path, now: ProjectSettings) -> str:
     """The laptop's own main branch, or nothing when work goes through `origin`."""
-    stays = bool(now.local_main) or not _git(folder, "remote", "get-url", "origin")
+    shared = _git(folder, "remote", "get-url", "origin")
+    if not shared:
+        typer.echo("It has no remote called origin, so for now its work can only stay on this laptop.")
+    stays = bool(now.local_main) or not shared
     if not confirm("Keep all work on this laptop, and push nothing?", default=stays).unsafe_ask():
         return ""
     branches = _branches(folder)
@@ -87,7 +90,7 @@ def _choose_where_work_stays(folder: Path, now: ProjectSettings) -> str:
 
     main = text(
         "Which branch is the main one here?",
-        default=now.local_main or _likely_main(folder),
+        default=now.local_main if now.local_main in branches else _likely_main(folder),
         validate=is_there,
     )
     return main.unsafe_ask().strip() or _likely_main(folder)

@@ -139,11 +139,12 @@ def test_no_repo_is_suggested_without_a_remote(unshared, repo):
 # Keeping the work on this laptop
 
 
-def test_staying_on_the_laptop_is_suggested_without_an_origin(unshared, owner_types):
+def test_staying_on_the_laptop_is_suggested_without_an_origin(unshared, owner_types, capsys):
     owner_types(ENTER * 5, ENTER)  # yes, main, no check command, no .env, dependencies
 
     assert projects.settings_for("shop") == ProjectSettings(local_main="main")
     assert load_project("shop").local_main == "main"
+    assert "no remote called origin" in capsys.readouterr().out
 
 
 def test_it_can_be_chosen_with_an_origin(owner_types):
@@ -233,6 +234,16 @@ def test_asking_again_fills_in_the_answers(ae, owner_types, repo, git, before, k
 
     assert result.exit_code == 0, result.stderr
     assert load_project("shop") == before
+
+
+def test_a_main_branch_that_was_renamed_is_not_suggested(ae, owner_types, repo, git):
+    git("branch", "-m", "trunk", cwd=repo)
+    save_project("shop", ProjectSettings(local_main="main"))
+    owner_types(ENTER * 6)
+
+    ae("setup", "shop")
+
+    assert load_project("shop").local_main == "trunk"
 
 
 def test_an_answer_can_be_changed(ae, owner_types):
