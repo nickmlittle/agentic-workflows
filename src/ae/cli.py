@@ -12,8 +12,7 @@ except ModuleNotFoundError:
     sys.stderr.write(f"ae needs Typer. Run {repo}/install.sh to finish setup.\n")
     raise SystemExit(1)
 
-from ae import old
-from ae.commands import Command, agents, setup, terminals, tickets, worktrees
+from ae.commands import Command, Group, agents, menu, setup, terminals, tickets, worktrees
 
 
 def _group(help_text: str) -> typer.Typer:
@@ -30,7 +29,8 @@ def show_help(ctx: typer.Context) -> None:
     typer.echo(ctx.parent.get_help())
 
 
-app = _group("One command for running coding agents.")
+app = _group("One command for running coding agents. Without a command, it opens the menu.")
+app.callback(cls=Group, invoke_without_command=True, no_args_is_help=False)(menu.menu)
 ticket = _group("Tickets, whichever store is in use.")
 
 COMMANDS = {"send": agents.SendCommand, "hook": agents.HookCommand}
@@ -39,8 +39,8 @@ for name, function in {
     "setup": setup.setup,
     "doctor": setup.doctor,
     "start": terminals.start,
-    "task": old.task,
-    "review": old.review,
+    "task": terminals.task,
+    "review": terminals.review,
     "list": agents.list_agents,
     "open": terminals.open_agent,
     "send": agents.send,
@@ -49,11 +49,6 @@ for name, function in {
     "close": terminals.close,
     "finish": worktrees.finish,
     "hook": agents.hook,
-    # Not in the design: these go when the menu replaces them.
-    "old": old.start,
-    "work": old.work,
-    "clean": old.clean,
-    "ctx": old.ctx,
     "help": show_help,
 }.items():
     app.command(name, cls=COMMANDS.get(name, Command))(function)

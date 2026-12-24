@@ -15,6 +15,8 @@ LOOK = [
     (part, "noinherit bold")
     for part in ("qmark", "question", "answer", "pointer", "highlighted", "selected")
 ]
+# Beside what's chosen. A classic PowerShell window's font has it, and shows a box for others.
+POINTER = "»"
 
 
 def is_here(*streams: TextIO) -> bool:

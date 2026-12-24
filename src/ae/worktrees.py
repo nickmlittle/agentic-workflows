@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -87,21 +88,36 @@ def make(project: str, name: str, tell: Tell) -> Worktree:
 
 
 def find(name: str) -> Worktree:
-    """The worktree called that in the project you're in, or else in any project."""
+    """The worktree called that in the project you're in, or else in any project.
+
+    Also by its folder's name, which starts with the project and is what lists show.
+    """
     projects = load_settings().projects_path
     here = project_here(projects)
     if here:
         names = [here]
     else:
         names = sorted(path.name for path in projects.glob("*") if _is_main_checkout(path))
-    trees = [_worktree(project, name) for project in names]
-    found = [tree for tree in trees if _is_ours(tree)]
+    found = {}  # each that fits -> what to call it when another fits too
+    for project in names:
+        tree = _worktree(project, name)
+        if _is_ours(tree):
+            found[tree] = tree.folder.name
+        short = name[len(project) + 1 :]
+        if name.startswith(f"{project}-") and can_be_named(short):
+            tree = _worktree(project, short)
+            if _is_ours(tree):
+                found[tree] = short
     if not found:
         raise AeError(f"{here or projects} has no worktree called {name}.")
     if len(found) > 1:
-        both = ", ".join(tree.project for tree in found)
-        raise AeError(f"More than one project has a {name}: {both}.", "Run this in the project's folder.")
-    return found[0]
+        # Never a guess, as finishing closes the agent there.
+        folders = ", ".join(tree.folder.name for tree in found)
+        raise AeError(
+            f"{name} could be more than one worktree: {folders}.",
+            f"In the project's folder, use {' or '.join(found.values())}.",
+        )
+    return next(iter(found))
 
 
 def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None]) -> None:
@@ -109,8 +125,6 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
     _must_be_ours(tree)
     branch, tip = _nothing_left_over(tree)
     base = _on_this_laptop(tree) or _fetch(tree.main)
-    if branch.casefold() == base.main.casefold():
-        raise AeError(f"{tree.folder} is on {branch}, the main branch.", "Nothing was changed.")
     _must_be_merged(tree, branch, tip, base, confirm)
 
     _fast_forward(tree.main, base, tell)
@@ -125,6 +139,64 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
         raise AeError(f"{tree.folder} changed while finishing. Nothing was removed.", "Try again.")
     _remove(tree, tell)
     _delete_branch(tree.main, branch, tip, base.branches.get(branch), tell)
+
+
+def why_not_finished(tree: Worktree, base: Base, confirm: Confirm) -> str:
+    """Why `finish` would refuse. Empty if it wouldn't. `confirm` hears what it would ask."""
+    try:
+        _must_be_ours(tree)
+        branch, tip = _nothing_left_over(tree)
+        _must_be_merged(tree, branch, tip, base, confirm)
+    except AeError as error:
+        return str(error)
+    return ""
+
+
+def base_of(project: str) -> Base:
+    main = main_checkout(project)
+    return _on_this_laptop(Worktree(project, "", main, main)) or _fetch(main)
+
+
+def made_for(project: str) -> list[Worktree]:
+    """The project's worktrees that are where `make` puts them, and no others."""
+    main = main_checkout(project)
+    start, found = f"{project}-", []
+    for line in _git(main, "worktree", "list", "--porcelain").splitlines():
+        folder = Path(line[len("worktree ") :])
+        if not line.startswith("worktree ") or not folder.is_dir():
+            continue
+        if not os.path.samefile(folder.parent, main.parent) or not folder.name.startswith(start):
+            continue
+        tree = Worktree(project, folder.name[len(start) :], main, main.with_name(folder.name))
+        if _is_ours(tree):
+            found.append(tree)
+    return found
+
+
+def pull_request(project: str, number: int) -> tuple[str, str]:
+    """A pull request's last commit, brought to this laptop, and the branch it's to be merged into."""
+    main = main_checkout(project)
+    try:
+        done = process.run(
+            ["gh", "pr", "view", str(number), "--json", "headRefOid,baseRefName"], cwd=main
+        )
+    except AeError as error:
+        raise AeError(str(error), "ae finds pull requests with gh: https://cli.github.com") from error
+    if done.returncode:
+        raise AeError(f"gh can't find pull request {number} of {project}. {_why(done)}")
+    try:
+        pull = json.loads(done.stdout)
+        commit, base = pull["headRefOid"], pull["baseRefName"]
+    except (ValueError, TypeError, KeyError) as error:
+        raise AeError("gh gave an answer ae doesn't understand.") from error
+    into = f"+refs/heads/{base}:{_on_origin(base)}"
+    _git(main, "fetch", "--quiet", "origin", f"refs/pull/{number}/head", into)
+    if _ask(main, "cat-file", "-e", f"{commit}^{{commit}}").returncode:
+        raise AeError(
+            f"origin doesn't have the last commit of pull request {number}.",
+            "If it has just changed, try again.",
+        )
+    return commit, base
 
 
 def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
@@ -193,6 +265,8 @@ def _nothing_git_overlooks(folder: Path) -> None:
 
 
 def _must_be_merged(tree: Worktree, branch: str, tip: str, base: Base, confirm: Confirm) -> None:
+    if branch.casefold() == base.main.casefold():
+        raise AeError(f"{tree.folder} is on {branch}, the main branch.", "Nothing was changed.")
     if not _contains(tree.main, base.main_ref, tip):
         if base.local:
             raise AeError(
@@ -319,8 +393,14 @@ def _delete_branch(main: Path, branch: str, tip: str, theirs: str | None, tell: 
             tell(f"Couldn't delete {branch} on origin. {_why(pushed)}")
 
 
+def can_be_named(name: str) -> bool:
+    if not NAME.fullmatch(name):
+        return False
+    return not _ask(None, "check-ref-format", f"refs/heads/{name}").returncode
+
+
 def _worktree(project: str, name: str) -> Worktree:
-    if not NAME.fullmatch(name) or _ask(None, "check-ref-format", f"refs/heads/{name}").returncode:
+    if not can_be_named(name):
         raise AeError(
             f"{name!r} can't be the name of a branch and a folder.",
             "Use letters, digits and dashes, such as fix-login.",
@@ -333,6 +413,27 @@ def _worktree(project: str, name: str) -> Worktree:
             f"Rename it to {folder.name}, and run this again.",
         )
     return Worktree(project, name, main, folder)
+
+
+def main_checkouts() -> list[Path]:
+    """Every repo in the projects folder, without asking git, as there may be many."""
+    folder, found = load_settings().projects_path, []
+    names = sorted(os.listdir(folder)) if folder.is_dir() else []
+    for name in names:
+        with suppress(OSError):  # one that this laptop won't open
+            # In a worktree, .git is a file.
+            if (folder / name / ".git" / "HEAD").is_file():
+                found.append(folder / name)
+    return found
+
+
+def last_changed(main: Path) -> float:
+    """When something was last committed or switched to there, roughly."""
+    times = [0.0]
+    for name in ("HEAD", "logs/HEAD"):
+        with suppress(OSError):
+            times.append((main / ".git" / name).stat().st_mtime)
+    return max(times)
 
 
 def main_checkout(project: str) -> Path:
