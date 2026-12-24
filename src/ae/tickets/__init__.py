@@ -43,13 +43,7 @@ class Draft:
     blocked_by: tuple[str, ...] = ()
 
     def check(self) -> None:
-        if not self.title.strip():
-            raise AeError("A ticket needs a title.")
-        for what, value in (("title", self.title), ("touches", self.touches)):
-            if len(value.splitlines()) > 1:
-                raise AeError(f"A ticket's {what} must fit on one line.", "Put the rest in its text.")
-        _check("type", self.type, TYPES)
-        _check("priority", self.priority, PRIORITIES)
+        _check_details(self.title, self.type, self.priority, self.touches)
         check_status(self.status)
 
 
@@ -59,6 +53,34 @@ class Ticket(Draft):
 
     id: str = ""
     comments: list[Comment] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Changes:
+    """What to change in a ticket. What's None stays as it is."""
+
+    title: str | None = None
+    text: str | None = None
+    type: str | None = None
+    priority: str | None = None
+    touches: str | None = None
+    no_parent: bool = False
+    not_blocked_by: tuple[str, ...] = ()
+
+    def check(self) -> None:
+        if self == Changes():
+            raise AeError("Change what?", "See what can change with `ae ticket edit --help`.")
+        _check_details(self.title, self.type, self.priority, self.touches)
+
+    def still_blocked_by(self, now: Ticket) -> tuple[str, ...]:
+        """What the ticket goes on waiting for."""
+        for other in self.not_blocked_by:
+            if other not in now.blocked_by:
+                raise AeError(
+                    f"Ticket {now.id} doesn't wait for {other}, so nothing was changed.",
+                    f"See what it waits for with `ae ticket show {now.id}`.",
+                )
+        return tuple(other for other in now.blocked_by if other not in self.not_blocked_by)
 
 
 class Store(ABC):
@@ -90,6 +112,10 @@ class Store(ABC):
 
     @abstractmethod
     def set_status(self, ticket: str, status: str) -> None: ...
+
+    @abstractmethod
+    def edit(self, ticket: str, changes: Changes) -> None:
+        """Change only what `changes` names, and keep changes others make at the same time."""
 
     @abstractmethod
     def link(self, ticket: str, parent: str = "", blocked_by: tuple[str, ...] = ()) -> None:
@@ -127,6 +153,20 @@ def open_store(project: str, settings: ProjectSettings) -> Store:
             f"In {project_path(project)}, set tickets to github or take out tickets_repo.",
         )
     return load(__name__, NAMES, settings.tickets, "a ticket store")(project, settings)
+
+
+def _check_details(
+    title: str | None, type: str | None, priority: str | None, touches: str | None
+) -> None:
+    if title is not None and not title.strip():
+        raise AeError("A ticket needs a title.")
+    for what, value in (("title", title), ("touches", touches)):
+        if value and len(value.splitlines()) > 1:
+            raise AeError(f"A ticket's {what} must fit on one line.", "Put the rest in its text.")
+    if type is not None:
+        _check("type", type, TYPES)
+    if priority is not None:
+        _check("priority", priority, PRIORITIES)
 
 
 def _check(what: str, value: str, allowed: tuple[str, ...]) -> None:

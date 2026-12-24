@@ -61,6 +61,7 @@ for name, function in {
     "list": tickets.list_tickets,
     "show": tickets.show,
     "new": tickets.new,
+    "edit": tickets.edit,
     "comment": tickets.comment,
     "status": tickets.status,
     "link": tickets.link,

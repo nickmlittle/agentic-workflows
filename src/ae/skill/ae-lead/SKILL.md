@@ -37,9 +37,15 @@ The tickets are the memory, so this conversation can be closed at any time. When
 | --- | --- |
 | `ae ticket list`, `ae ticket show 14` | Reading |
 | `ae ticket new "Ask twice before a big refund" --type feature --priority high --status ready --touches "refund screen" --text -` | Writing one. The text comes from standard input, as below |
-| `ae ticket comment 14 "Decided by the owner: over 500."` | Decisions, progress, and any change to what the ticket says. The latest comment counts |
+| `ae ticket edit 14 --priority low --touches "refund screen, emails"` | Changing one that's still being planned: `--title`, `--text`, `--type`, `--priority`, `--touches`. What you don't name stays as it is |
+| `ae ticket comment 14 "Decided by the owner: over 500."` | Decisions and progress, and any change once someone is working on it. The latest comment counts |
 | `ae ticket status 14 "in progress"` | idea, needs decision, ready, in progress, in review, later, done |
 | `ae ticket link 14 --parent 10 --blocked-by 12` | An epic's parts, and real dependencies |
+| `ae ticket edit 14 --no-parent --not-blocked-by 12` | Taking those away again |
+
+**Edit or comment?** Until an agent has the ticket, edit it, so that it reads as one clear plan. `--text` replaces the whole text, so read it first and keep what still holds. If an older comment now says something else, add one that says the text counts. Once it's `in progress` or `in review`, don't edit: its agent has already read it. Comment, and tell the agent with `ae send`.
+
+**Dropping a ticket**, such as one you split into others: tickets are never deleted. Comment why, with the numbers of any that replace it, then `ae ticket status 14 done`. First see what waits for it, as that will look free to start: link those to what they wait for now. If an agent has it, see "A ticket that ends without merging" at the end.
 
 In quotes, a shell may change `$`, backticks and quotation marks. So anything longer than a plain sentence goes through standard input, which `-` reads:
 

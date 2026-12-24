@@ -54,6 +54,38 @@ def test_a_ticket_from_idea_to_done(ae, ask):
     assert [ticket["id"] for ticket in ask("list")["tickets"]] == [epic]
 
 
+def test_a_ticket_is_changed_while_it_is_planned(ae, ask):
+    epic, other = ask("new", "Epic")["id"], ask("new", "Other")["id"]
+    ticket = ask(
+        "new", "One", "--text", "Old.", "--parent", epic, "--blocked-by", other, "--blocked-by", epic
+    )["id"]  # fmt: skip
+
+    said = ask(
+        "edit", f"#{ticket}", "--title", "- Two", "--text", "-", "--type", "bug",
+        "--priority", "low", "--touches", "menu", "--no-parent",
+        "--not-blocked-by", f"#{other}", "--not-blocked-by", epic, input=b"New.\r\nLonger.\n",
+    )  # fmt: skip
+
+    shown = ask("show", ticket)
+    assert said == {"id": ticket}
+    assert (shown["title"], shown["text"], shown["touches"]) == ("- Two", "New.\nLonger.", "menu")
+    assert (shown["type"], shown["priority"], shown["status"]) == ("bug", "low", "idea")
+    assert (shown["parent"], shown["blocked_by"]) == ("", [])
+    assert f"ticket {ticket}" in ae("ticket", "edit", ticket, "--text", "").stdout
+    assert ask("show", ticket)["text"] == ""
+
+
+@pytest.mark.parametrize("piped", [b"", b"\n", b" \r\n"])
+def test_a_command_that_failed_does_not_empty_a_ticket(ae, ask, piped):
+    ticket = ask("new", "One", "--text", "Old.")["id"]
+
+    result = ae("ticket", "edit", ticket, "--text", "-", input=piped)
+
+    assert result.exit_code == 1
+    assert "piped" in result.stderr
+    assert ask("show", ticket)["text"] == "Old."
+
+
 def test_nothing_open(ae, ask):
     assert ask("list") == {"tickets": []}
     assert "No open tickets" in ae("ticket", "list").stdout
@@ -112,6 +144,11 @@ def test_long_text_can_be_piped_in(ask):
     [
         ["comment", "1", "  "],
         ["comment", "1", "-"],
+        ["edit", "1"],
+        ["edit", "1", "--title", ""],
+        ["edit", "1", "--not-blocked-by", "2"],
+        ["edit", "1", "--not-blocked-by", ""],
+        ["edit", "9", "--title", "Two"],
         ["link", "1"],
         ["link", "1", "--parent", "1"],
         ["link", "1", "--blocked-by", "1"],
