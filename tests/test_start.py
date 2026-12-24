@@ -47,6 +47,12 @@ def cafe(shop, git):
     return shop.with_name("cafe")
 
 
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    """The stand-in says nothing by itself, so there's nothing to wait for."""
+    monkeypatch.setattr(agents, "ENDS_WITHIN", 0)
+
+
 @pytest.fixture
 def owner_here(owner_types):
     """At a terminal, and pressing nothing unless a test says so."""
@@ -70,12 +76,6 @@ def _hear(event, name="shop-lead", **said):
 def _opened(terminal, name="shop-lead"):
     (opening,) = [opening for opening in terminal.opened.values() if opening.agent == name]
     return opening
-
-
-def _as_agent(monkeypatch, name):
-    """From here on, this is that agent and not the owner."""
-    monkeypatch.undo()
-    monkeypatch.setenv("AE_AGENT", name)
 
 
 # Opening it
@@ -288,6 +288,21 @@ def test_a_conversation_that_cannot_be_picked_up_is_not_offered(
 
     assert result.exit_code == 0, result.stderr
     assert "--resume" not in _opened(terminal).launch.command
+
+
+def test_a_conversation_that_has_gone_is_reported(ae, started, terminal, owner_types, monkeypatch):
+    """The tool may have deleted it since. It then ends as soon as it starts."""
+    monkeypatch.setattr(agents, "ENDS_WITHIN", 60)
+    ae("close", "lead")
+    monkeypatch.setattr(terminal, "focus", lambda window: terminal.opened.pop(window))
+    owner_types(ENTER)
+
+    result = ae("start")
+
+    assert result.exit_code == 1
+    assert "Opened" not in result.stdout
+    assert "ae start" in result.stderr and "new" in result.stderr
+    assert agents.get("shop-lead").status == STOPPED
 
 
 def test_messages_for_a_closed_lead_wait_for_it(ae, started, terminal, owner_types):

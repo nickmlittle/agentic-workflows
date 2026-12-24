@@ -25,6 +25,7 @@ from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 
 STARTS_WITHIN = 8  # seconds. After that it's probably asking something, such as trust.
+ENDS_WITHIN = 5  # seconds, for one that was opened and can't begin
 OPENS_WITHIN = 30  # seconds. After that, whoever was opening it has given up.
 PATIENCE = 10  # seconds to wait for someone else to finish with an agent
 HOOK_PATIENCE = terminals.TYPES_WITHIN + 1  # for typing to end, as an agent is waiting
@@ -188,6 +189,16 @@ def lead_of(project: str) -> Agent | None:
     """The project's lead, open or stopped. None if it never had one."""
     agent = _load(f"{project}-{LEAD}")
     return refresh(agent) if agent and agent.role == LEAD else None
+
+
+def ended_at_once(name: str) -> bool:
+    """Whether an agent that was just opened stops before it has begun."""
+    end = time.monotonic() + ENDS_WITHIN
+    while True:
+        agent = refresh(get(name))
+        if agent.status != STARTING or time.monotonic() >= end:
+            return agent.status == STOPPED
+        time.sleep(LOOK_EVERY)
 
 
 def _refuse_if_being_opened(agent: Agent) -> None:

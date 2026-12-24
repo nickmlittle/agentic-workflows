@@ -65,9 +65,14 @@ def start(
     if not lead:
         typer.echo(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
     agent = agents.launch(tool, begin, folder, terminal, agents.LEAD, resume=resume)
-    typer.echo(f"Opened {agent.name} in {terminal.label}.")
     with suppress(AeError):  # it's open, which is what matters
         agents.focus(agent.name)
+    if resume and agents.ended_at_once(agent.name):
+        raise AeError(
+            f"{tool.label} couldn't pick up that conversation. It may have deleted it.",
+            "Run `ae start` again and choose a new one.",
+        )
+    typer.echo(f"Opened {agent.name} in {terminal.label}.")
 
 
 def _can_resume(lead: agents.Agent, begin: tools.Start, tool: tools.Tool) -> bool:
