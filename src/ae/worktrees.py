@@ -88,7 +88,10 @@ def make(project: str, name: str, tell: Tell) -> Worktree:
 
 
 def find(name: str) -> Worktree:
-    """The worktree called that in the project you're in, or else in any project."""
+    """The worktree called that in the project you're in, or else in any project.
+
+    Also by its folder's name, which starts with the project and is what lists show.
+    """
     projects = load_settings().projects_path
     here = project_here(projects)
     if here:
@@ -97,6 +100,11 @@ def find(name: str) -> Worktree:
         names = sorted(path.name for path in projects.glob("*") if _is_main_checkout(path))
     trees = [_worktree(project, name) for project in names]
     found = [tree for tree in trees if _is_ours(tree)]
+    if not found:
+        fitting = [project for project in names if name.startswith(f"{project}-")]
+        shorter = [(project, name[len(project) + 1 :]) for project in fitting]
+        trees = [_worktree(project, short) for project, short in shorter if can_be_named(short)]
+        found = [tree for tree in trees if _is_ours(tree)]
     if not found:
         raise AeError(f"{here or projects} has no worktree called {name}.")
     if len(found) > 1:
@@ -126,12 +134,12 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
     _delete_branch(tree.main, branch, tip, base.branches.get(branch), tell)
 
 
-def why_not_finished(tree: Worktree, base: Base) -> str:
-    """Why `finish` would refuse. Empty if it wouldn't, or would first ask the owner to confirm."""
+def why_not_finished(tree: Worktree, base: Base, confirm: Confirm) -> str:
+    """Why `finish` would refuse. Empty if it wouldn't. `confirm` hears what it would ask."""
     try:
         _must_be_ours(tree)
         branch, tip = _nothing_left_over(tree)
-        _must_be_merged(tree, branch, tip, base, confirm=lambda question, answer: None)
+        _must_be_merged(tree, branch, tip, base, confirm)
     except AeError as error:
         return str(error)
     return ""

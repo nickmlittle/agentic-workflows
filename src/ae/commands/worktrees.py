@@ -4,12 +4,13 @@ import json
 import os
 from contextlib import suppress
 from pathlib import Path
+from typing import Callable
 
 import typer
 
 from ae import agents, commands, owner, worktrees
 from ae.errors import AeError
-from ae.status import NEEDS_YOU, STARTING, WORKING
+from ae.status import NEEDS_YOU, STARTING, UNKNOWN, WORKING
 
 
 def finish(name: str, as_json: bool = commands.JSON) -> None:
@@ -30,10 +31,14 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
         typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
 
 
-def finish_tree(tree: worktrees.Worktree, tell: worktrees.Tell) -> None:
+def finish_tree(
+    tree: worktrees.Worktree, tell: worktrees.Tell, check: Callable[[], None] = lambda: None
+) -> None:
+    """`check` can still refuse just before the agent is closed, as getting there can take a while."""
     closed: list[str] = []
 
     def close_agents() -> None:
+        check()
         for agent in _agents_in(tree.folder):
             agents.close(agent)
             closed.append(agent)
@@ -43,13 +48,22 @@ def finish_tree(tree: worktrees.Worktree, tell: worktrees.Tell) -> None:
         agents.forget(agent)
 
 
-def busy(tree: worktrees.Worktree) -> str:
-    """Why its agent shouldn't be closed now. One that has only begun has nothing to lose yet."""
-    for name in _agents_in(tree.folder):
-        doing = agents.refresh(agents.get(name)).doing
-        if doing in (STARTING, WORKING, NEEDS_YOU):
-            return f"its agent {'needs you' if doing == NEEDS_YOU else f'is {doing}'}."
-    return ""
+def may_be_in_use(tree: worktrees.Worktree) -> str:
+    """Why this shouldn't be offered to the owner. Empty if its agent is known to be idle.
+
+    git can't tell: a task that has only begun has no commits, so nothing to lose.
+    """
+    names = _agents_in(tree.folder)
+    if not names:
+        return "ae has no agent there, so it can't tell whether it's in use"
+    why = {
+        STARTING: "its agent is starting",
+        WORKING: "its agent is working",
+        NEEDS_YOU: "its agent needs you",
+        UNKNOWN: "ae can't tell what its agent is doing",
+    }
+    doing = [agents.refresh(agents.get(name)).doing for name in names]
+    return next((why[one] for one in doing if one in why), "")
 
 
 def _lead_called(name: str) -> str:

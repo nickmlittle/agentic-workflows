@@ -73,7 +73,7 @@ Type `ae`. The first time, it opens setup.
 
 Projects are the repos in your projects folder, the one used last first. The first time you use one, `ae` asks a few questions about it.
 
-**Tidy up** only looks at worktrees where `ae` puts them, beside the project, in projects you've answered those questions for. It never offers one with work that isn't merged, or whose agent is busy.
+**Tidy up** only looks at worktrees where `ae` puts them, beside the project, in projects you've answered those questions for. It doesn't offer one that has work that isn't merged, or that may be in use: its agent is busy, or `ae` can't tell. If GitHub can't say whether something was merged, it's marked, and `ae` asks you to confirm before removing it.
 
 ## Commands
 

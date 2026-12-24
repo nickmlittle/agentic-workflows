@@ -94,10 +94,10 @@ def _can_resume(lead: agents.Agent, begin: tools.Start, tool: tools.Tool) -> boo
 
 def _wants_to_resume(project: str) -> bool:
     choices = [
-        projects.questionary.Choice("Pick up its conversation where it stopped", True),
-        projects.questionary.Choice("Start a new conversation: it reads the tickets", False),
+        ("Pick up its conversation where it stopped", True),
+        ("Start a new conversation: it reads the tickets", False),
     ]
-    return projects.select(f"The lead of {project} was open before.", choices).unsafe_ask()
+    return projects.pick(f"The lead of {project} was open before.", choices)
 
 
 def _choices() -> Tuple[settings.Settings, tools.Tool, terminals.Terminal]:
@@ -156,7 +156,8 @@ def task(
     projects.settings_for(project)
     about = ""
     if owner.can_be_asked():
-        about = projects.text("What should it do? (or leave empty, and tell it there)").unsafe_ask()
+        question = "What should it do? (or leave empty, and tell it there)"
+        about = projects.text(question, qmark="").unsafe_ask()
     message = briefing.quick_task(project, name, about)
     choice = chosen.for_tool(tool.name).everyday
     agent = _make_and_launch(project, name, "task", message, choice, typer.echo)

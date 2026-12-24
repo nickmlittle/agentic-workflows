@@ -125,7 +125,7 @@ def test_an_agent_gets_the_help_even_with_a_terminal(ae, shop, monkeypatch):
     monkeypatch.setattr(owner.sys, "stdin", Tty())
     monkeypatch.setattr(owner.sys, "stdout", Tty())
     monkeypatch.setenv("AE_AGENT", "shop-fix-login")
-    monkeypatch.setattr(menu, "_pick", lambda *_: pytest.fail("It asked"))
+    monkeypatch.setattr(menu.projects, "pick", lambda *_: pytest.fail("It asked"))
 
     assert "Usage:" in ae().stdout
 
@@ -488,6 +488,74 @@ def test_nothing_in_the_menu_contacts_a_remote_for_a_project_that_stays_here(
     assert not asked & {"gh", "fetch", "pull", "push", "ls-remote", "remote"}
 
 
+def test_an_agent_whose_status_is_unknown_is_left_alone(
+    ae, shop, terminal, standin_tool, types
+):
+    """Such as when a policy turns reports off. It may be in the middle of something."""
+    standin_tool.reports_allowed = False
+    ae("task", "one", "--project", "shop")
+    types(TIDY)
+
+    result = ae()
+
+    assert "shop-one: ae can't tell what its agent is doing" in result.stdout
+    assert "nothing to tidy up" in result.stdout
+    assert _opened(terminal) == ["shop-one"]
+
+
+def test_a_worktree_without_an_agent_of_aes_is_not_offered(ae, shop, git, types):
+    """Made by hand or by another program, and perhaps in use."""
+    folder = shop.with_name("shop-mine")
+    git("worktree", "add", str(folder), "-b", "mine", cwd=shop)
+    types(TIDY)
+
+    result = ae()
+
+    assert "shop-mine: ae has no agent there" in result.stdout
+    assert "nothing to tidy up" in result.stdout
+    assert folder.is_dir()
+
+
+@pytest.mark.parametrize("broken", ["settings", "main branch"])
+def test_a_project_with_a_problem_does_not_stop_the_others(
+    ae, cafe, make_task, home, git, types, broken
+):
+    make_task("one")
+    path = home / ".config" / "ae" / "projects" / "cafe.json"
+    if broken == "settings":
+        path.write_text("{oops", encoding="utf-8")
+    else:
+        ae("task", "two", "--project", "cafe")
+        save_project("cafe", ProjectSettings(local_main="gone"))
+    types(TIDY, SPACE, ENTER)
+
+    result = ae()
+
+    assert result.exit_code == 0, result.stderr
+    assert "  cafe: " in result.stdout
+    assert not cafe.with_name("shop-one").exists()
+
+
+@pytest.mark.parametrize("where", ["shop", ""])
+def test_finish_takes_the_name_that_lists_show(ae, make_task, shop, home, monkeypatch, where):
+    one = make_task("one")
+    monkeypatch.chdir(shop if where else home)
+
+    result = ae("finish", "shop-one")
+
+    assert result.exit_code == 0, result.stderr
+    assert not one.exists()
+
+
+def test_a_task_named_like_its_project_comes_before_a_shorter_one(ae, make_task, shop, monkeypatch):
+    one, longer = make_task("one"), make_task("shop-one")
+    monkeypatch.chdir(shop)
+
+    assert ae("finish", "shop-one").exit_code == 0
+
+    assert one.is_dir() and not longer.exists()
+
+
 # With an origin
 
 
@@ -520,13 +588,39 @@ def test_a_squash_github_cannot_confirm_is_offered_and_asked_about(
     gh.when("pr", "list", code=1, stderr="not signed in")
     asked = []
     monkeypatch.setattr(owner, "confirm", lambda question, answer: asked.append(answer))
+    shown, really_ask = [], menu.projects.checkbox
+
+    def ask(*args, choices, **options):
+        shown.extend(choice.title for choice in choices)
+        return really_ask(*args, choices=choices, **options)
+
+    monkeypatch.setattr(menu.projects, "checkbox", ask)
     types(TIDY, SPACE, ENTER)
 
     result = ae()
 
     assert result.exit_code == 0, result.stderr
     assert asked == ["one"]
+    assert shown == ["shop-one   GitHub can't say whether it's merged"]
     assert not shop.with_name("shop-one").exists()
+
+
+def test_an_agent_that_gets_work_while_the_owner_confirms_is_left_alone(
+    ae, shared, shop, git, gh, terminal, types, monkeypatch
+):
+    ae("task", "one")
+    git("commit", "--allow-empty", "-m", "Mine", cwd=shop.with_name("shop-one"))
+    _hear("shop-one", "finished")
+    gh.when("pr", "list", code=1, stderr="not signed in")
+    monkeypatch.setattr(owner, "confirm", lambda *_: _hear("shop-one", "asked"))
+    types(TIDY, SPACE, ENTER)
+
+    result = ae()
+
+    assert result.exit_code == 1
+    assert "shop-one stays: its agent is working" in result.stderr
+    assert shop.with_name("shop-one").is_dir()
+    assert _opened(terminal) == ["shop-one"]
 
 
 def test_a_project_whose_origin_cannot_be_reached_is_explained(ae, shared, shop, git, types):
@@ -538,7 +632,7 @@ def test_a_project_whose_origin_cannot_be_reached_is_explained(ae, shared, shop,
     result = ae()
 
     assert result.exit_code == 0, result.stderr
-    assert "shop-one: git fetch failed" in result.stdout
+    assert "  shop: git fetch failed" in result.stdout
     assert shop.with_name("shop-one").is_dir()
 
 
@@ -553,6 +647,8 @@ def test_review_opens_an_agent_that_has_the_pull_requests_commits(ae, shared, sh
     folder = shop.with_name("shop-pr-45")
     assert (opening.agent, opening.launch.folder) == ("shop-pr-45", folder)
     message = opening.launch.command[-1]
+    # On its own, --comments leaves out the description.
+    assert "`gh pr view 45`, and again with `--comments`" in message
     assert f"`git diff origin/main...{shared}`" in message
     git("switch", "--detach", shared, cwd=folder)
     assert opening.launch.command[3:7] == ("--model", "large", "--effort", "high")

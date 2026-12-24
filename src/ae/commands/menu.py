@@ -12,8 +12,6 @@ from ae.commands import worktrees as tidying
 from ae.errors import AeError
 from ae.status import NEEDS_YOU, STOPPED
 
-LEAVE = "(ctrl-c to leave)"
-
 
 def menu(ctx: typer.Context) -> None:
     if ctx.invoked_subcommand:
@@ -33,7 +31,7 @@ def menu(ctx: typer.Context) -> None:
         ("Tidy up", "remove finished worktrees", _tidy_up),
         ("Setup", "AI tools, terminal, defaults", lambda: setup.setup(None, False)),
     )
-    _pick("ae", [(f"{name:<18}{about}", do) for name, about, do in items])()
+    projects.pick("ae", [(f"{name:<18}{about}", do) for name, about, do in items])()
 
 
 def _start_work() -> None:
@@ -43,7 +41,8 @@ def _start_work() -> None:
 def _quick_task() -> None:
     project = _pick_project()
     name = projects.text(
-        "What's it called?",
+        "Name the task:",
+        qmark="",
         validate=lambda typed: worktrees.can_be_named(terminals.dashed(typed))
         or "Use letters, digits and dashes, such as fix-login.",
     )
@@ -57,50 +56,34 @@ def _whats_running() -> None:
         typer.echo("Nothing is running.")
         return
     running.sort(key=lambda agent: agent.doing != NEEDS_YOU)
-    width = max(len(agent.name) for agent in running)
-    name = _pick(
-        "Which one?", [(f"{agent.name:{width}}  {agent.doing}", agent.name) for agent in running]
-    )
-    do = _pick(name, [("Go to it", terminals.focus), ("Close it", terminals.close)])
+    # What it's doing comes first, as a long name may be cut off.
+    choices = [(f"{agent.doing:{len(NEEDS_YOU)}}  {agent.name}", agent.name) for agent in running]
+    name = projects.pick("Which one?", choices)
+    do = projects.pick(name, [("Go to it", terminals.focus), ("Close it", terminals.close)])
     do(name, False)
 
 
 def _tidy_up() -> None:
     ready, left = [], []
     for project in _projects():
-        # In any other project a worktree isn't ae's, and its work may have to stay here.
-        if settings.load_project(project) is None:
-            continue
-        trees = worktrees.made_for(project)
-        if not trees:
-            continue
-        typer.echo(f"Looking at {project}...")
         try:
-            base = worktrees.base_of(project)
-        except AeError as error:
-            left += [(tree, str(error)) for tree in trees]
+            some_ready, some_left = _look_at(project)
+        except (AeError, OSError) as error:  # it shouldn't stop the others
+            left.append((project, str(error)))
             continue
-        for tree in trees:
-            try:
-                why = tidying.busy(tree) or worktrees.why_not_finished(tree, base)
-            except (AeError, OSError) as error:
-                why = str(error)
-            if why:
-                left.append((tree, why))
-            else:
-                ready.append(tree)
+        ready += some_ready
+        left += some_left
     if left:
         typer.echo("\nThese stay:")
-        for tree, why in left:
-            reason = why.splitlines()[0].rstrip(":").replace(f"{tree.folder} ", "")
-            typer.echo(f"  {tree.folder.name}: {reason}")
-        typer.echo("`ae finish <name>`, in the project's folder, says more.\n")
+        for name, why in left:
+            typer.echo(f"  {name}: {why.splitlines()[0].rstrip(':')}")
+        typer.echo("`ae finish <name>` says more, or removes one if nothing would be lost.\n")
     if not ready:
         typer.echo("There's nothing to tidy up.")
         return
     chosen = projects.checkbox(
         "Which may go?",
-        choices=[projects.questionary.Choice(tree.folder.name, tree) for tree in ready],
+        choices=[projects.questionary.Choice(title, tree) for title, tree in ready],
         qmark="",
         pointer="❯",
         instruction="(space to tick, enter to remove, ctrl-c to leave)",
@@ -109,12 +92,16 @@ def _tidy_up() -> None:
         typer.echo("None was ticked, so nothing was removed.")
     failed = False
     for tree in chosen:
-        try:
-            # It may have been given work since the list was made.
-            why = tidying.busy(tree)
+
+        def check() -> None:
+            """It may have been given work since the list was made."""
+            why = tidying.may_be_in_use(tree)
             if why:
-                raise AeError(f"{tree.folder.name} stays: {why}")
-            tidying.finish_tree(tree, typer.echo)
+                raise AeError(f"{tree.folder.name} stays: {why}.")
+
+        try:
+            check()
+            tidying.finish_tree(tree, typer.echo, check)
         except AeError as error:
             failed = True
             commands.complain(error)
@@ -122,9 +109,29 @@ def _tidy_up() -> None:
         raise typer.Exit(1)
 
 
-def _pick(question: str, choices: list) -> object:
-    options = [projects.questionary.Choice(title, value) for title, value in choices]
-    return projects.select(question, options, qmark="", pointer="❯", instruction=LEAVE).unsafe_ask()
+def _look_at(project: str) -> tuple[list, list]:
+    """A project's worktrees: how each that may go reads, and why each other one stays."""
+    # In a project ae hasn't asked about, its work may have to stay here, so don't fetch.
+    trees = worktrees.made_for(project) if settings.load_project(project) else []
+    if not trees:
+        return [], []
+    typer.echo(f"Looking at {project}...")
+    base = worktrees.base_of(project)
+    ready, left = [], []
+    for tree in trees:
+        name, asks = tree.folder.name, []
+        try:
+            why = tidying.may_be_in_use(tree) or worktrees.why_not_finished(
+                tree, base, lambda question, answer: asks.append(answer)
+            )
+        except (AeError, OSError) as error:
+            why = str(error)
+        if why:
+            left.append((name, why.replace(f"{tree.folder} ", "")))
+        else:
+            unsure = "   GitHub can't say whether it's merged" if asks else ""
+            ready.append((name + unsure, tree))
+    return ready, left
 
 
 def _pick_project() -> str:
@@ -135,7 +142,7 @@ def _pick_project() -> str:
             f"There's no repo in {folder}.",
             "Put one there, or choose another projects folder in Setup.",
         )
-    return _pick("Which project?", [(name, name) for name in names])
+    return projects.pick("Which project?", [(name, name) for name in names])
 
 
 def _projects() -> list[str]:
