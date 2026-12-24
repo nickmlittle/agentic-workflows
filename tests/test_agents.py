@@ -122,6 +122,55 @@ def test_a_failed_start_leaves_things_as_they_were(launch, hear, standin_termina
     assert [(agent.name, agent.session) for agent in agents.everyone()] == [("shop-old", "abc-123")]
 
 
+def test_an_agent_being_opened_is_not_opened_again(launch, standin_terminal, monkeypatch):
+    really_open = standin_terminal.open
+
+    def open_slowly(opening):
+        with pytest.raises(AeError, match="already being opened"):
+            launch()
+        return really_open(opening)
+
+    monkeypatch.setattr(standin_terminal, "open", open_slowly)
+    agent = launch()
+
+    assert list(standin_terminal.opened) == [agent.window]
+    env = standin_terminal.opened[agent.window].launch.env
+    assert env["AE_RUN"] == agents.find("shop-login").run
+
+
+def test_an_opening_that_died_halfway_can_be_tried_again(launch, standin_terminal, later):
+    launch()
+    with agents.changing("shop-login") as agent:
+        agent.window = ""
+    later(60)
+
+    assert launch().window
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["new", "resumed"])
+def test_a_message_held_while_opening_survives_a_failed_start(
+    launch, hear, standin_terminal, monkeypatch, typed, before
+):
+    if before:
+        launch()
+        hear("ended")
+    really_open = standin_terminal.open
+
+    def fail(opening):
+        assert agents.send("shop-login", "hello").outcome == agents.HELD
+        raise AeError("No room.")
+
+    monkeypatch.setattr(standin_terminal, "open", fail)
+    with pytest.raises(AeError, match="No room"):
+        launch()
+    assert doing() == STOPPED
+
+    monkeypatch.setattr(standin_terminal, "open", really_open)
+    launch()
+    hear("started")
+    assert len(typed()) == 1
+
+
 @pytest.mark.parametrize("name", ["", "..", "a/b", "a\\b", "-x", "a]b", "a\nb", "a:b"])
 def test_a_name_that_cannot_be_a_file_or_a_label_is_refused(launch, name):
     with pytest.raises(AeError, match="name"):
@@ -308,13 +357,41 @@ def test_the_hook_command_records_what_it_is_told(ae, launch, standin_terminal, 
     assert (doing(), agents.find("shop-login").session) == (READY, "é-1")
 
 
-def test_a_hook_does_not_wait_long_for_someone_holding_the_record(launch, hear, monkeypatch):
+def test_a_hook_does_not_wait_long_for_someone_typing(launch, hear, monkeypatch):
     monkeypatch.setattr(agents, "HOOK_PATIENCE", 0.1)
     launch()
-    with agents.locked("shop-login"):
+    with agents.typing("shop-login"):
         hear("question")
 
     assert doing() == NEEDS_YOU
+
+
+def test_a_hook_waits_for_as_long_as_a_terminal_may_type():
+    assert agents.HOOK_PATIENCE > terminals.TYPES_WITHIN
+
+
+def test_a_hook_never_saves_while_someone_else_changes_the_record(launch, hear, monkeypatch):
+    """Saving over them could bring back a message that was typed, or lose a new one."""
+    monkeypatch.setattr(agents, "PATIENCE", 0.1)
+    launch()
+    with agents.changing("shop-login") as agent:
+        with pytest.raises(AeError):
+            hear("question")
+        agent.ticket = "12"
+
+    assert (doing(), agents.find("shop-login").ticket) == (STARTING, "12")
+
+
+def test_a_hook_whose_files_have_gone_still_succeeds_quietly(tmp_path):
+    """Python would end with 2, which tells Claude Code to refuse the agent's step."""
+    command = hook.command("started")
+    file = str(tmp_path / "gone.py")
+    gone = [file if arg.endswith("hook.py") else arg for arg in command]
+    assert file in gone
+
+    done = subprocess.run(gone, input=b"{}", capture_output=True)
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
 
 
 def test_events_at_the_same_moment_are_all_kept(launch, standin_terminal, monkeypatch):
@@ -333,6 +410,18 @@ def test_events_at_the_same_moment_are_all_kept(launch, standin_terminal, monkey
         worker.join()
 
     assert sorted(agents.find("shop-login").threads) == parts
+
+
+def test_a_question_is_kept_whatever_order_its_neighbours_are_heard_in(launch, hear):
+    launch()
+    hear("asked")
+    question, step, over = tick(), tick() + 1, tick() + 2
+    hear("step", began=step)
+    hear("question", began=question)
+    assert doing() == NEEDS_YOU
+    hear("step over", began=over)
+    hear("question", began=question)
+    assert doing() == WORKING
 
 
 # Messages
@@ -541,6 +630,70 @@ def test_a_message_the_terminal_could_not_type_is_kept(ae, launch, hear, typed, 
     assert len(typed()) == 1
 
 
+def held_after_a_failure(ae, launch, hear, standin_terminal):
+    """A finished agent with a message its terminal couldn't type, though it could now."""
+    launch()
+    hear("asked")
+    hear("finished")
+
+    def fail():
+        raise AeError("The terminal is busy.")
+
+    standin_terminal.while_typing = fail
+    ae("send", "shop-login", "hello")
+    standin_terminal.while_typing = lambda: None
+
+
+@pytest.mark.parametrize("command", [["list"], ["wait", "shop-login", "--timeout", "1"]], ids=str)
+def test_looking_at_an_agent_types_what_was_left_behind(
+    ae, launch, hear, typed, standin_terminal, command
+):
+    held_after_a_failure(ae, launch, hear, standin_terminal)
+    assert typed() == []
+
+    ae(*command)
+
+    assert len(typed()) == 1
+    assert doing() == WORKING
+
+
+def test_a_delivery_that_died_halfway_is_done_again(ae, launch, hear, typed, standin_terminal):
+    launch()
+    hear("asked")
+    hear("finished")
+
+    def die():
+        raise KeyboardInterrupt
+
+    standin_terminal.while_typing = die
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agents, "_undo", lambda agent: None)  # killed, it couldn't tidy up
+        with pytest.raises(KeyboardInterrupt):
+            agents.send("shop-login", "hello")
+    assert doing() == WORKING
+    standin_terminal.while_typing = lambda: None
+
+    ae("list")
+
+    assert len(typed()) == 1
+    assert agents.find("shop-login").held == []
+
+
+def test_two_senders_at_once_are_both_typed_once(launch, hear, typed):
+    launch()
+    hear("started")
+    senders = [
+        threading.Thread(target=agents.send, args=("shop-login", str(number)))
+        for number in range(6)
+    ]
+    for sender in senders:
+        sender.start()
+    for sender in senders:
+        sender.join()
+
+    assert sorted(text[-1] for text in typed()) == list("012345")
+
+
 def test_a_terminal_that_cannot_type_puts_the_message_on_the_ticket(
     ae, launch, tmp_path, monkeypatch
 ):
@@ -700,6 +853,15 @@ def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, quick):
 
     assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
     worker.join()
+
+
+def test_wait_is_not_held_up_when_the_laptops_time_is_set_back(ae, launch, hear, quick, later):
+    launch()
+    hear("asked")
+    hear("finished")
+    later(-3600)
+
+    assert ae("wait", "shop-login", "--timeout", "5").stdout == "shop-login is done.\n"
 
 
 def test_wait_refuses_when_the_status_can_never_be_told(ae, launch, standin_tool):

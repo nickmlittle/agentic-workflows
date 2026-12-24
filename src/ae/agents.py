@@ -1,7 +1,10 @@
 """One record per agent: what it's doing, and the messages waiting for it.
 
-`ae list`, `ae wait`, `ae send` and the terminals all go by this record. It is a JSON
-file in the data folder, which only its lock's holder changes.
+`ae list`, `ae wait`, `ae send` and the terminals all go by this record, a JSON file in
+the data folder. It has two locks:
+- `changing`, for as long as it takes to read, change and save the record.
+- `typing`, while a message is typed. Hooks wait for it before they report, so that a
+  question can't come up under the typing.
 """
 
 from __future__ import annotations
@@ -11,10 +14,10 @@ import os
 import re
 import secrets
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, ContextManager, Iterator, Sequence
 
 from ae import files, settings, terminals, tickets, tools
 from ae.clock import tick
@@ -22,10 +25,11 @@ from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 
 STARTS_WITHIN = 8  # seconds. After that it's probably asking something, such as trust.
-PATIENCE = 10  # seconds to wait for someone else to finish with a record
-HOOK_PATIENCE = 2  # the same for a hook, which an agent is waiting for
+OPENS_WITHIN = 30  # seconds. After that, whoever was opening it has given up.
+PATIENCE = 10  # seconds to wait for someone else to finish with an agent
+HOOK_PATIENCE = terminals.TYPES_WITHIN + 1  # for typing to end, as an agent is waiting
 LOOK_EVERY = 0.5
-LOOK_AT_WINDOWS_EVERY = 5
+LOOK_AGAIN_EVERY = 5
 SETTLES_IN = 1  # seconds. A message typed as a turn ends starts the next one at once.
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
@@ -50,19 +54,31 @@ class Agent:
     since: float = 0  # seconds since 1970
     needs_you_after: float = 0  # the same, while starting
     at: int = 0  # when `status` was reported, on the clock that orders events
-    # Its own and its subagents' questions: {id: {"question": ..., "at": ...}}
-    threads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # For itself ("") and each subagent, when it last had a question open, had one that
+    # may come, and had none. Kept apart, so it doesn't matter which is heard first.
+    threads: dict[str, dict[str, int]] = field(default_factory=dict)
     held: list[dict[str, str]] = field(default_factory=list)  # messages: id and text
+    before_typing: list[Any] = field(default_factory=list)  # while typing, to undo it
 
     @property
     def project_name(self) -> str:
         return Path(self.project).name
 
     @property
+    def questions(self) -> dict[str, str]:
+        """OPEN, MAY_COME or NONE for each thread."""
+        found = {}
+        for name, last in self.threads.items():
+            over = last.get(tools.NONE, 0)
+            since = [kind for kind in (tools.OPEN, tools.MAY_COME) if last.get(kind, -1) >= over]
+            found[name] = since[0] if since else tools.NONE
+        return found
+
+    @property
     def doing(self) -> str:
         if self.status == STOPPED:
             return STOPPED
-        if any(thread["question"] == tools.OPEN for thread in self.threads.values()):
+        if tools.OPEN in self.questions.values():
             return NEEDS_YOU
         if self.status == STARTING and clock() > self.needs_you_after:
             return NEEDS_YOU
@@ -79,7 +95,7 @@ class Agent:
         }.get(self.doing, "")
         if why:
             return why
-        if any(thread["question"] != tools.NONE for thread in self.threads.values()):
+        if set(self.questions.values()) - {tools.NONE}:
             return "is in the middle of a step that may ask the owner something"
         return "" if self.window else "is still opening"
 
@@ -101,59 +117,78 @@ def launch(
     resume: bool = False,
 ) -> Agent:
     """Open an agent and begin its record. Every agent is opened through here."""
-    name = _check_name(start.name)
-    with locked(name):
-        before = _load(name)
-        if before and before.status != STOPPED and _is_open(before):
+    name = start.name
+    before = _load(name)
+    if before and before.status != STOPPED:
+        if _is_open(before):
             raise AeError(f"{name} is already open.", f"Go to it with `ae focus {name}`.")
-        session = before.session if before and resume else ""
-        begin = tool.resume(start, session) if resume else tool.start(start)
-        agent = Agent(
-            name=name,
-            project=str(project),
-            folder=str(start.folder),
-            tool=tool.name,
-            terminal=terminal.name,
-            role=role,
-            ticket=ticket,
-            run=secrets.token_hex(8),
-            session=session,
-            reports=tool.reports_status(start.folder),
-            since=clock(),
-            needs_you_after=clock() + STARTS_WITHIN,
-            held=before.held if before else [],
-        )
-        if not agent.reports or (tool.silent_until_message and not start.message):
-            agent.status = UNKNOWN
+        _refuse_if_being_opened(before)
+    session = before.session if before and resume else ""
+    begin = tool.resume(start, session) if resume else tool.start(start)
+    agent = Agent(
+        name=name,
+        project=str(project),
+        folder=str(start.folder),
+        tool=tool.name,
+        terminal=terminal.name,
+        role=role,
+        ticket=ticket,
+        run=secrets.token_hex(8),
+        session=session,
+        reports=tool.reports_status(start.folder),
+        since=clock(),
+        needs_you_after=clock() + STARTS_WITHIN,
+    )
+    if not agent.reports or (tool.silent_until_message and not start.message):
+        agent.status = UNKNOWN
+    with _record_locked(name):
+        now = _load(name)
+        if now and (before is None or now.run != before.run):
+            _refuse_if_being_opened(now)
+        agent.held = now.held if now else []
         _save(agent)
     env = {**begin.env, **_kept_elsewhere(), "AE_AGENT": name, "AE_RUN": agent.run}
     try:
         window = terminal.open(terminals.Opening(name, project, replace(begin, env=env)))
     except BaseException:
-        with locked(name):
-            _save(before) if before else files.remove(record_path(name))
+        _put_back(agent, before)
         raise
-    with locked(name):
-        agent = get(name)
-        agent.window = window
-        agent.needs_you_after = clock() + STARTS_WITHIN
-        _save(agent)
-    return agent
+    with changing(name) as now:
+        if now.run != agent.run:
+            raise AeError(f"{name} was opened twice.", "Close the window that has no messages.")
+        now.window = window
+        now.needs_you_after = clock() + STARTS_WITHIN
+    return now
+
+
+def _refuse_if_being_opened(agent: Agent) -> None:
+    if not agent.window and agent.status != STOPPED and clock() - agent.since < OPENS_WITHIN:
+        raise AeError(f"{agent.name} is already being opened.", "See it with `ae list`.")
+
+
+def _put_back(opened: Agent, before: Agent | None) -> None:
+    """After a failed start, as it was, with any message sent meanwhile."""
+    with _record_locked(opened.name):
+        now = _load(opened.name)
+        if now is None or now.run != opened.run:
+            return
+        if before is None and not now.held:
+            files.remove(record_path(opened.name))
+            return
+        _save(replace(before or replace(now, status=STOPPED), held=now.held))
 
 
 def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
     """Take in what an agent's tool reported, and say whether held messages can go now."""
-    # Without the lock after a while: a question must be noted, and the agent is waiting.
-    with locked(name, HOOK_PATIENCE, insist=False):
-        agent = _load(name)
-        if agent is None or agent.run != run:
-            return False
-        before = agent.doing
-        _take_in(agent, report, began)
-        if agent.doing != before:
-            agent.since = clock()
-        _save(agent)
-        return bool(agent.held) and not agent.why_not_type
+    with typing(name, HOOK_PATIENCE, insist=False):
+        with changing(name) as agent:
+            if agent.run != run:
+                return False
+            before = agent.doing
+            _take_in(agent, report, began)
+            if agent.doing != before:
+                agent.since = clock()
+            return bool(agent.held) and not agent.why_not_type
 
 
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
@@ -161,11 +196,11 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     if report.session:
         agent.session = report.session
     if report.question:
-        _note_question(agent.threads, report, began)
+        _note_question(agent, report, began)
     if report.alone:
-        for name in [name for name in agent.threads if name]:
-            if agent.threads[name]["at"] <= began:
-                del agent.threads[name]
+        for name in agent.threads:
+            if name:
+                _note(agent, name, tools.NONE, began)
     if not report.status or began < agent.at:
         return
     if report.first:
@@ -175,21 +210,20 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     agent.status, agent.at = report.status, began
 
 
-def _note_question(threads: dict[str, dict[str, Any]], report: tools.Report, began: int) -> None:
-    names = [report.thread]
-    if report.thread is None:
-        if any(thread["question"] == tools.OPEN for thread in threads.values()):
-            return
-        busy = [name for name in threads if threads[name]["question"] != tools.NONE]
-        names = busy or [""]
-    for name in names:
-        thread = threads.setdefault(name, {"question": tools.NONE, "at": 0})
-        if began < thread["at"]:
-            continue
-        thread["at"] = began
-        # Steps can run side by side, so another one starting answers nothing.
-        if not (report.question == tools.MAY_COME and thread["question"] == tools.OPEN):
-            thread["question"] = report.question
+def _note_question(agent: Agent, report: tools.Report, began: int) -> None:
+    if report.thread is not None:
+        _note(agent, report.thread, report.question, began)
+        return
+    questions = agent.questions
+    if tools.OPEN not in questions.values():
+        busy = [name for name in questions if questions[name] != tools.NONE]
+        for name in busy or [""]:
+            _note(agent, name, report.question, began)
+
+
+def _note(agent: Agent, thread: str, question: str, began: int) -> None:
+    last = agent.threads.setdefault(thread, {})
+    last[question] = max(began, last.get(question, 0))
 
 
 def send(name: str, text: str) -> Sent:
@@ -202,10 +236,8 @@ def send(name: str, text: str) -> Sent:
     if not terminal.can(terminals.SEND):
         return _put_on_ticket(agent, text, terminal)
     message = {"id": secrets.token_hex(8), "text": _without_keys(text)}
-    with locked(agent.name):
-        agent = get(agent.name)
+    with changing(agent.name) as agent:
         agent.held.append(message)
-        _save(agent)
     problem = ""
     try:
         deliver(agent.name)
@@ -220,32 +252,38 @@ def send(name: str, text: str) -> Sent:
 def deliver(name: str) -> None:
     """Type held messages, oldest first, for as long as it's safe.
 
-    The lock is held while typing. Hooks wait for it, so no question can come up under
-    the typing. It's let go between messages, to hear whether one has.
+    `typing` is let go between messages, to hear whether a question has come up.
     """
     while True:
-        with locked(name):
-            agent = get(name)
-            if not agent.held or agent.why_not_type:
-                return
-            message = agent.held[0]
-            before = agent.status, agent.since, agent.at
-            # First, or `wait` would return the previous `done`.
-            agent.status, agent.since, agent.at = WORKING, clock(), tick()
-            marked = agent.at
-            _save(agent)
+        with typing(name):
+            with changing(name) as agent:
+                # Whoever was typing died. The message may have arrived, but typing it
+                # twice is better than never.
+                _undo(agent)
+                if not agent.held or agent.why_not_type:
+                    return
+                message = agent.held[0]
+                # First, or `wait` would return the previous `done`.
+                agent.before_typing = [agent.status, agent.since, agent.at, tick()]
+                agent.status, agent.since, agent.at = WORKING, clock(), agent.before_typing[3]
             try:
                 terminals.get(agent.terminal).send(agent.window, message["text"])
             except BaseException:
-                agent = get(name)
-                if agent.at == marked:
-                    agent.status, agent.since, agent.at = before
-                    _save(agent)
+                with changing(name) as agent:
+                    _undo(agent)
                 raise
-            # Read again: a hook that gave up waiting may have changed it.
-            agent = get(name)
-            agent.held = [held for held in agent.held if held["id"] != message["id"]]
-            _save(agent)
+            with changing(name) as agent:
+                agent.before_typing = []
+                agent.held = [held for held in agent.held if held["id"] != message["id"]]
+
+
+def _undo(agent: Agent) -> None:
+    """Back to how it was before typing, unless its tool has reported since."""
+    if agent.before_typing:
+        *before, marked = agent.before_typing
+        if agent.at == marked:
+            agent.status, agent.since, agent.at = before
+        agent.before_typing = []
 
 
 def wait(names: Sequence[str], timeout: float | None = None) -> list[Agent]:
@@ -266,28 +304,31 @@ def wait(names: Sequence[str], timeout: float | None = None) -> list[Agent]:
             raise AeError(f"Nothing to report after {seconds}: {states}.", "Wait again.")
         time.sleep(LOOK_EVERY)
         waiting = [get(agent.name) for agent in waiting]
-        if now - looked >= LOOK_AT_WINDOWS_EVERY:
+        if now - looked >= LOOK_AGAIN_EVERY:
             waiting, looked = [refresh(agent) for agent in waiting], now
 
 
 def _has_finished(agent: Agent) -> bool:
     if agent.doing == DONE:
-        # A held message is about to start another turn, unless it can't be typed.
-        settles_in = SETTLES_IN * 5 if agent.held else SETTLES_IN
-        return clock() - agent.since >= settles_in
+        # Leave time for a held message to be typed, unless that isn't working.
+        settles_in = SETTLES_IN + (LOOK_AGAIN_EVERY if agent.held else 0)
+        # By the clock that only goes up. It starts afresh with the laptop.
+        return not 0 <= tick() - agent.at < settles_in * 1e9
     return agent.doing in (STOPPED, NEEDS_YOU)
 
 
 def refresh(agent: Agent) -> Agent:
-    """Notice when an agent's window was closed without its tool saying so."""
-    if agent.status == STOPPED or _is_open(agent) is not False:
-        return agent
-    with locked(agent.name):
-        now = get(agent.name)
-        if now.run == agent.run and now.status != STOPPED:
-            now.status, now.since = STOPPED, clock()
-            _save(now)
+    """Catch up on what no hook reports: a closed window, or a message left behind."""
+    if agent.status != STOPPED and _is_open(agent) is False:
+        with changing(agent.name) as now:
+            if now.run == agent.run and now.status != STOPPED:
+                now.status, now.since = STOPPED, clock()
         return now
+    if agent.held:
+        with suppress(AeError):
+            deliver(agent.name)
+        return get(agent.name)
+    return agent
 
 
 def everyone() -> list[Agent]:
@@ -322,7 +363,7 @@ def find(name: str) -> Agent:
 
 def forget(name: str) -> None:
     """Drop the record of an agent that has been tidied up."""
-    with locked(name):
+    with _record_locked(name):
         files.remove(record_path(name))
 
 
@@ -331,8 +372,30 @@ def record_path(name: str) -> Path:
 
 
 @contextmanager
-def locked(name: str, patience: float | None = None, insist: bool = True) -> Iterator[None]:
-    path = record_path(name).with_suffix(".lock")
+def changing(name: str) -> Iterator[Agent]:
+    """The record, saved at the end. Be quick: hooks wait for it."""
+    with _record_locked(name):
+        agent = get(name)
+        yield agent
+        _save(agent)
+
+
+@contextmanager
+def typing(name: str, patience: float | None = None, insist: bool = True) -> Iterator[None]:
+    """Nobody else types to the agent, and what its hooks report waits."""
+    with _locked(name, ".typing", patience, insist):
+        yield
+
+
+def _record_locked(name: str) -> ContextManager[None]:
+    return _locked(name, ".lock")
+
+
+@contextmanager
+def _locked(
+    name: str, kind: str, patience: float | None = None, insist: bool = True
+) -> Iterator[None]:
+    path = record_path(name).with_suffix(kind)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with files.lock(path, PATIENCE if patience is None else patience) as held:
         if insist and not held:

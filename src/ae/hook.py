@@ -29,10 +29,17 @@ from ae import agents, tools
 
 DELIVER = "--deliver"
 
+# Python itself fails when this file has gone, such as after an upgrade, and some tools
+# would then refuse every step of every open agent.
+QUIETLY = """import runpy, sys
+del sys.argv[0]
+try: runpy.run_path(sys.argv[0], run_name="__main__")
+except BaseException: pass"""
+
 
 def command(event: str) -> list[str]:
     """The program and arguments that report an event."""
-    return [sys.executable, "-I", str(Path(__file__).resolve()), event]
+    return [sys.executable, "-I", "-c", QUIETLY, str(Path(__file__).resolve()), event]
 
 
 def main(args: list[str], began: int = BEGAN) -> None:

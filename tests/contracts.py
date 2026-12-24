@@ -4,6 +4,7 @@ To test a new module, subclass one of these in a test file as `Test...` and give
 the fixture it asks for. The rest runs by itself.
 """
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -173,7 +174,9 @@ class TerminalContract(ModuleContract):
         self.need(module, terminals.SEND)
         window, other = open_agent("shop-one"), open_agent("shop-two")
 
+        begun = time.monotonic()
         module.send(window, AWKWARD)
+        assert time.monotonic() - begun < terminals.TYPES_WITHIN
         module.send(window, "second")
 
         assert self.typed(module, window) == [AWKWARD, "second"]
