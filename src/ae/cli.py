@@ -65,7 +65,7 @@ for name, function in {
     "status": tickets.status,
     "link": tickets.link,
 }.items():
-    ticket.command(name, cls=Command)(function)
+    ticket.command(name, cls=tickets.TextCommand)(function)
 
 app.add_typer(ticket, name="ticket")
 
@@ -73,7 +73,8 @@ app.add_typer(ticket, name="ticket")
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
-    app(prog_name="ae")
+    # Otherwise Typer fills in $NAMES, ~ and * on Windows, even inside a message.
+    app(prog_name="ae", windows_expand_args=False)
 
 
 if __name__ == "__main__":

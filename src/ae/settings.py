@@ -90,6 +90,10 @@ def project_notes_path(project: str) -> Path:
     return project_path(project).with_name(f"{project}.md")
 
 
+def tickets_dir(project: str) -> Path:
+    return data_dir() / "tickets" / _project_name(project)
+
+
 def load_settings() -> Settings:
     path = settings_path()
     data = _read(path)

@@ -13,12 +13,6 @@ NOT_BUILT = [
     ["open", "fix-login", "--ticket", "12", "--role", "reviewer", "--level", "risky"],
     ["focus", "fix-login"],
     ["close", "fix-login"],
-    ["ticket", "list"],
-    ["ticket", "show", "12"],
-    ["ticket", "new", "Fix the login"],
-    ["ticket", "comment", "12", "Started"],
-    ["ticket", "status", "12", "ready"],
-    ["ticket", "link", "12"],
 ]
 FOR_AGENTS = [args for args in NOT_BUILT if args[0] != "setup"]
 
