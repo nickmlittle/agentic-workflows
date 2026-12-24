@@ -21,7 +21,9 @@ if TYPE_CHECKING:
 
 NAME = "ae-lead"
 SOURCE = Path(__file__).with_name(NAME)
-MARK = ".ae.json"  # in the copy: each file as ae left it, to tell when the owner changes one
+# In the copy: what ae put in each file, to tell when the owner changes one. More than one
+# thing when an upgrade stopped half-way.
+MARK = ".ae.json"
 
 
 def question(tool: Tool) -> str:
@@ -43,7 +45,7 @@ def install(tool: Tool) -> None:
             shutil.move(str(folder), str(kept))
         folder.mkdir(parents=True, exist_ok=True)
         if not _is_ours(folder):
-            files.write(folder / MARK, "{}\n")  # first, so that stopping half-way shows
+            _mark(folder, {})  # first, so that stopping half-way shows
         _bring_up_to_date(folder)
     except OSError as error:
         raise AeError(f"Can't add the {NAME} skill to {folder}: {error}") from error
@@ -66,23 +68,30 @@ def path(tool: Tool, role: str) -> Path:
 
 def _bring_up_to_date(folder: Path) -> None:
     left, there, new = _as_left(folder), _digests(folder), _digests(SOURCE)
-    if any(digest not in (left.get(name), new.get(name)) for name, digest in there.items()):
+    if any(digest not in (*left.get(name, []), new.get(name)) for name, digest in there.items()):
         return
-    if there == left == new:
+    done = {name: [digest] for name, digest in new.items()}
+    if there == new and left == done:
         return
+    names = {**left, **new}
+    _mark(folder, {name: [*left.get(name, []), *done.get(name, [])] for name in names})
     for name in new:
         if there.get(name) != new[name]:
             files.write(folder / name, files.read(SOURCE / name))
     for name in there.keys() - new.keys():
         files.remove(folder / name)
-    files.write(folder / MARK, json.dumps(new, indent=2) + "\n")  # last, for the same reason
+    _mark(folder, done)
 
 
 def _is_ours(folder: Path) -> bool:
     return (folder / MARK).is_file()
 
 
-def _as_left(folder: Path) -> dict[str, str]:
+def _mark(folder: Path, left: dict[str, list[str]]) -> None:
+    files.write(folder / MARK, json.dumps(left, indent=2) + "\n")
+
+
+def _as_left(folder: Path) -> dict[str, list[str]]:
     try:
         left = json.loads(files.read(folder / MARK))
     except ValueError:
@@ -91,8 +100,10 @@ def _as_left(folder: Path) -> dict[str, str]:
 
 
 def _digests(folder: Path) -> dict[str, str]:
-    """Each file's contents, in short. Without hidden files, such as macOS's .DS_Store.
+    """Each file's contents, in short.
 
+    Hidden files, such as macOS's .DS_Store, and what `files.write` leaves when it's stopped
+    don't count.
     Line endings don't count: git on Windows changes them in ae's own files.
     """
     return {
@@ -100,7 +111,7 @@ def _digests(folder: Path) -> dict[str, str]:
             path.read_bytes().replace(b"\r\n", b"\n")
         ).hexdigest()
         for path in folder.rglob("*")
-        if path.is_file() and not path.name.startswith(".")
+        if path.is_file() and not path.name.startswith(".") and path.suffix != ".tmp"
     }
 
 

@@ -20,7 +20,7 @@ Ask with `ae send lead "..."`: one question, with what you'd suggest. Carry on w
 The reviewer must be new to the work, so never review it yourself.
 
 - **If your first message says to start your own reviewer:** start a new agent with your tool's own feature for that, not a copy of this conversation. Tell it to read `reviewer.md`, beside this file, and give it the ticket's number and your branch.
-- **If it says to open one:** put your branch's name on the ticket, then run `ae open 14-refund-review --ticket 14 --role reviewer` and `ae wait 14-refund-review`. When it's done, its findings are on the ticket. If it needs the owner or has stopped, that isn't a review: tell the lead, and wait again once it's sorted out. Never hand over without the reviewer's answer. For another round, `ae close 14-refund-review` and open it again, so that it starts afresh. After the last one, `ae finish 14-refund-review`.
+- **If it says to open one:** put your branch's name on the ticket, then run `ae open 14-refund-review --ticket 14 --role reviewer` and `ae wait 14-refund-review`. When it's done, its findings are on the ticket. If it needs the owner or has stopped, that isn't a review: tell the lead, and wait again once it's sorted out. If `ae wait` can't tell what it's doing, look for its answer on the ticket, and if it isn't there, tell the lead and end your turn. Never hand over without the reviewer's answer. For another round, `ae close 14-refund-review` and open it again, so that it starts afresh. After the last one, `ae finish 14-refund-review`.
 
 Fix what's real, each bug with a test, and push. If something important was fixed, have one more round, with a new reviewer. **Two rounds at most.** Then stop, and hand over with whatever is left.
 
@@ -42,6 +42,8 @@ $OutputEncoding = [Text.UTF8Encoding]::new()
 Checked with `npm test`.
 '@ | ae ticket comment 14 -
 ```
+
+`ae send` can't read standard input: put anything longer than a plain sentence on the ticket, and send a line that says so.
 
 ## Always
 

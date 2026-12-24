@@ -54,6 +54,8 @@ Decided by the owner: over 500.
 '@ | ae ticket comment 14 -
 ```
 
+`ae send` can't read standard input: put anything longer than a plain sentence on the ticket, and send a line that says so.
+
 **No real names, amounts, account numbers or IDs in a ticket**, wherever tickets are kept. Leave them out or invent others.
 
 A ticket says what it's for or what goes wrong, what to do, what's decided, and what to watch for. `--touches` names the screens and areas it changes. Only you write tickets and change their status.
@@ -123,6 +125,6 @@ Merge one at a time, the way the repo usually does:
 3. `ae ticket status 14 done`, then tell agents whose work it affects to bring main in.
 4. See what can start now.
 
-**A ticket that ends without merging:** say why on the ticket, `ae close` its agent, and set the ticket to `done`. `ae finish` refuses if the branch has commits of its own, so tell the owner which folder and branch are left. Removing them is theirs to do.
+**A ticket that ends without merging:** look first at what waited for it, as that will look free to start. Say on the ticket why it was dropped, `ae close` its agent, and set it to `done`. `ae finish` refuses if the branch has commits of its own, so tell the owner which folder and branch are left. Removing them is theirs to do.
 
-If `ae finish` refuses, it says why. Uncommitted files after a merge are either not needed, and their agent deletes them, or they're work, which needs a pull request of its own first. Never delete work or a worktree another way. If it says only the owner can confirm, the work was probably squashed: ask the owner to run the same command in a terminal of their own, in this folder.
+If `ae finish` refuses, it says why. Uncommitted files after a merge are either not needed, and their agent deletes them, or they're work, which needs a pull request of its own first. Never delete work or a worktree another way. If it says only the owner can confirm, look at the ticket. **If the ticket or the owner says the work was merged**, it was squashed: ask the owner to run the same command in a terminal of their own, in this folder. If it was dropped, or you can't tell, say so to the owner and don't ask them to confirm: that would delete the work.

@@ -24,9 +24,10 @@ def first_message(tool: Tool, project: str, role: str, ticket: str = "") -> str:
     """
     instructions = skill.path(tool, role)
     chosen = load_project(project) or ProjectSettings()
-    checks = " ".join(chosen.check_command.split())
+    lines = [" ".join(line.split()) for line in chosen.check_command.splitlines()]
+    checks = ", then ".join(f"`{line}`" for line in lines if line)
     said = [
-        f"The command that checks the work is `{checks}`."
+        f"The work is checked with {checks}."
         if checks
         else "The owner has set no command that checks the work, so look for the repo's own."
     ]

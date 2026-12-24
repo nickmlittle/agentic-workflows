@@ -57,6 +57,12 @@ def test_how_the_work_is_checked(tool):
     assert "`npm test`" in tell(tool, "lead", "")
 
 
+def test_checks_on_several_lines_stay_separate_commands(tool):
+    settings.save_project("shop", ProjectSettings(check_command="npm test\n\n npm run lint\n"))
+
+    assert "`npm test`, then `npm run lint`" in tell(tool, "developer")
+
+
 def test_the_projects_notes(tool):
     path = settings.project_notes_path("shop")
     assert str(path) in tell(tool, "lead", "")  # which may write them

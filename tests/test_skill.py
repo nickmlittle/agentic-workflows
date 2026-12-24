@@ -102,7 +102,7 @@ def test_an_upgrade_arrives_when_git_checked_ae_out_with_windows_line_endings(
     assert skill.path(tool, "developer").read_bytes() == b"Newer.\n"
 
 
-@pytest.mark.parametrize("stops_after", range(3))
+@pytest.mark.parametrize("stops_after", range(4))
 def test_one_that_stopped_half_way_is_completed(tool, folder, newer, monkeypatch, stops_after):
     tool.set_up()
     newer()
@@ -123,7 +123,7 @@ def test_one_that_stopped_half_way_is_completed(tool, folder, newer, monkeypatch
     assert (folder / "tester.md").exists()
 
 
-@pytest.mark.parametrize("stops_after", range(6))
+@pytest.mark.parametrize("stops_after", range(7))
 def test_a_first_time_that_stopped_half_way_is_completed(tool, folder, monkeypatch, stops_after):
     really_write, left = skill.files.write, [stops_after]
 
@@ -142,6 +142,41 @@ def test_a_first_time_that_stopped_half_way_is_completed(tool, folder, monkeypat
         tool.set_up()
     skill.path(tool, "lead")
     assert {name: (folder / name).read_text(encoding="utf-8") for name in SHIPPED} == SHIPPED
+
+
+def test_one_that_stopped_half_way_is_completed_by_an_even_newer_ae(
+    tool, folder, monkeypatch, tmp_path
+):
+    tool.set_up()
+    source = tmp_path / "newer"
+    skill.shutil.copytree(skill.SOURCE, source)
+    monkeypatch.setattr(skill, "SOURCE", source)
+    really_write = skill.files.write
+    for name in FILES:
+        (source / name).write_text("Second.", encoding="utf-8")
+
+    def write(path, text):
+        if any((folder / name).read_text(encoding="utf-8") == "Second." for name in FILES):
+            raise OSError("No space left")
+        really_write(path, text)
+
+    monkeypatch.setattr(skill.files, "write", write)
+    with pytest.raises(AeError):
+        skill.path(tool, "lead")
+    monkeypatch.setattr(skill.files, "write", really_write)
+    for name in FILES:
+        (source / name).write_text("Third.", encoding="utf-8")
+    skill.path(tool, "lead")
+
+    assert {(folder / name).read_text(encoding="utf-8") for name in FILES} == {"Third."}
+
+
+def test_what_a_stopped_ae_left_behind_is_not_a_change(tool, folder, newer):
+    tool.set_up()
+    (folder / "tmpab12.tmp").write_text("Half a fi", encoding="utf-8")
+    newer()
+
+    assert skill.path(tool, "developer").read_text(encoding="utf-8") == "Newer."
 
 
 def test_what_the_owner_changed_is_left_alone(tool, folder, newer):
