@@ -178,3 +178,15 @@ def test_a_named_repo_is_never_quietly_ignored():
     """As when "tickets" is misspelled in the settings file."""
     with pytest.raises(AeError, match="someone/shop-tickets"):
         tickets.open_store("shop", ProjectSettings(tickets_repo="someone/shop-tickets"))
+
+
+def test_a_damaged_number_file_says_how_to_clear_it(store, folder):
+    store.new(tickets.Draft(title="One"))
+    (folder / ".last").write_text("", encoding="utf-8")
+
+    with pytest.raises(AeError, match=".last") as error:
+        store.new(tickets.Draft(title="Two"))
+    assert "Delete" in error.value.next_step
+
+    (folder / ".last").unlink()
+    assert store.new(tickets.Draft(title="Two")).id == "2"

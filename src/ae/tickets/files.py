@@ -88,8 +88,15 @@ class Files(tickets.Store):
     def _last(self) -> int:
         """The last number given out, so that one moved away is never used again."""
         path = self.folder / ".last"
-        with _reported(path):
-            return int(_read(path)) if path.exists() else 0
+        if not path.exists():
+            return 0
+        try:
+            return int(_read(path))
+        except ValueError as error:
+            raise AeError(
+                f"{path} should hold the last ticket's number.",
+                "Delete it, and ae will go on from the highest ticket there.",
+            ) from error
 
     def _numbers(self) -> list[int]:
         with _reported(self.folder):
