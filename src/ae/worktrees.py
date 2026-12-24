@@ -86,7 +86,7 @@ def make(project: str, name: str, tell: Tell) -> Worktree:
 def find(name: str) -> Worktree:
     """The worktree called that in the project you're in, or else in any project."""
     projects = load_settings().projects_path
-    here = _project_here(projects)
+    here = project_here(projects)
     if here:
         names = [here]
     else:
@@ -355,7 +355,7 @@ def _is_main_checkout(folder: Path) -> bool:
     return found is not None and os.path.samefile(*found)
 
 
-def _project_here(projects: Path) -> str:
+def project_here(projects: Path) -> str:
     """The project the current folder is in, the same from a worktree as from the main checkout."""
     asked = _ask(None, "rev-parse", "--git-common-dir")
     if asked.returncode:
