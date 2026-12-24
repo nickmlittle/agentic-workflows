@@ -326,7 +326,7 @@ def _worktree(project: str, name: str) -> Worktree:
             "Use letters, digits and dashes, such as fix-login.",
         )
     main = main_checkout(project)
-    folder = main.with_name(f"{project}-{_folder_name(name)}")
+    folder = main.with_name(folder_for(project, name))
     if _aside(folder).exists() and not folder.exists():
         raise AeError(
             f"{_aside(folder)} was left behind when ae was stopped half-way.",
@@ -341,6 +341,20 @@ def main_checkout(project: str) -> Path:
     if Path(project).name != project or not _is_main_checkout(main):
         raise AeError(f"{project!r} isn't a repo in {projects}.", "Use the name of the repo's folder.")
     return main
+
+
+def as_on_disk(project: str) -> str:
+    """The project's name with its folder's own capitals, which most laptops don't insist on."""
+    main = main_checkout(project)
+    names = os.listdir(main.parent)
+    if project in names:
+        return project
+    return next((name for name in names if name.casefold() == project.casefold()), project)
+
+
+def folder_for(project: str, name: str) -> str:
+    """What a task's folder is called, and its agent."""
+    return f"{project}-{_folder_name(name)}"
 
 
 def _folder_name(name: str) -> str:

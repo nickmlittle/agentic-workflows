@@ -2,7 +2,7 @@
 
 One command for running coding agents on a Mac or Windows laptop.
 
-`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Opening agents and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
+`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **The menu isn't built yet**, so each thing has its own command. `ae --help` lists them.
 
 ## Install
 
@@ -67,11 +67,12 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | --- | --- |
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
 | `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop |
-| `ae start` | Asks what you want to do |
+| `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
 | `ae work "tidy the header"` | Makes a Claude worktree for work without a ticket |
 | `ae task ABC-123` | Makes a Claude worktree for a ticket |
 | `ae review 45` | Makes a Claude worktree to review a pull request |
 | `ae clean` | Lets you pick Claude worktrees to remove |
+| `ae old` | The older menu, with a way to resume a worktree it made |
 | `ae ctx` | Shows the current repo and worktree |
 | `ae doctor` | Checks what's installed |
 | `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
@@ -81,7 +82,9 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | `ae focus <name>`, `ae close <name>` | Goes to an agent, or closes it |
 | `ae finish <name>` | Closes a finished agent and removes its worktree, only if nothing would be lost |
 
-Run `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
+**The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
+
+Run `ae start` and `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
 
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
 
@@ -95,15 +98,15 @@ If nothing may be pushed anywhere, run this once, with the name of the repo's fo
 ae setup shop
 ```
 
-Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. Don't use the older `ae start`, `ae work`, `ae task` and `ae review` for such a project: they don't know about this, and may fetch and start from the remote. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. Don't use `ae old`, `ae work`, `ae task` and `ae review` for such a project: they don't know about this, and may fetch and start from the remote. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
 
 Run it again to change an answer. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
 ## Settings
 
-`ae setup` saves them in `~/.config/ae/config.json`. `ae open` needs them. The older commands work without any.
+`ae setup` saves them in `~/.config/ae/config.json`. `ae start` and `ae open` need them. The older commands work without any.
 
-The older commands (`start`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there, except for the projects folder, which setup now decides:
+The older commands (`old`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there, except for the projects folder, which setup now decides:
 
 ```json
 {

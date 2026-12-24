@@ -21,7 +21,7 @@ Your first message says so, and what the main branch is called. **Never push, an
 
 ## Stuck or unsure
 
-Ask with `ae send lead "..."`: one question, with what you'd suggest. Carry on with what doesn't depend on the answer. Ask rather than guess about money, what the owner decided, or a ticket that looks wrong, and say so if the work is riskier than the ticket suggests. If `ae send` refuses, or `ae list` shows the lead as `unknown`, the message may never arrive: put it on the ticket, and say so at the end of your turn, for the owner to pass on.
+Ask with `ae send lead "..."`: one question, with what you'd suggest. Carry on with what doesn't depend on the answer. Ask rather than guess about money, what the owner decided, or a ticket that looks wrong, and say so if the work is riskier than the ticket suggests. If `ae send` refuses, or `ae list` shows the lead as `unknown` or `stopped`, the message may not arrive: put it on the ticket too, and say so at the end of your turn, for the owner to pass on or to open the lead with `ae start`.
 
 ## Review
 

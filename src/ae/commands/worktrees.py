@@ -8,12 +8,22 @@ from pathlib import Path
 import typer
 
 from ae import agents, commands, owner, worktrees
+from ae.errors import AeError
 
 
 def finish(name: str, as_json: bool = commands.JSON) -> None:
     """Tidy up after a task has merged."""
     said: list[str] = []
-    tree = worktrees.find(name)
+    try:
+        tree = worktrees.find(name)
+    except AeError as error:
+        lead = _lead_called(name)
+        if not lead:
+            raise
+        raise AeError(
+            f"{error} A lead works in the main checkout, which ae never removes.",
+            f"The owner can close it with `ae close {lead}`.",
+        ) from error
     closed: list[str] = []
 
     def close_agents() -> None:
@@ -31,6 +41,16 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
         agents.forget(agent)
     if as_json:
         typer.echo(json.dumps({"finished": name, "notes": said}, ensure_ascii=False))
+
+
+def _lead_called(name: str) -> str:
+    """The whole name of the lead that's meant. Empty if none is."""
+    if name.casefold() == agents.LEAD:
+        with suppress(AeError):
+            return agents.find(agents.LEAD).name
+        return ""
+    leads = (agent.name for agent in agents.everyone() if agent.role == agents.LEAD)
+    return next((lead for lead in leads if lead.casefold() == name.casefold()), "")
 
 
 def _agents_in(folder: Path) -> list[str]:

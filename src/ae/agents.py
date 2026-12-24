@@ -19,12 +19,13 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, ContextManager, Iterator, Sequence
 
-from ae import files, settings, terminals, tickets, tools
+from ae import files, settings, terminals, tickets, tools, worktrees
 from ae.clock import tick
 from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 
 STARTS_WITHIN = 8  # seconds. After that it's probably asking something, such as trust.
+ENDS_WITHIN = 5  # seconds, for one that was opened and can't begin
 OPENS_WITHIN = 30  # seconds. After that, whoever was opening it has given up.
 PATIENCE = 10  # seconds to wait for someone else to finish with an agent
 HOOK_PATIENCE = terminals.TYPES_WITHIN + 1  # for typing to end, as an agent is waiting
@@ -36,6 +37,8 @@ LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose th
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
+LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
+
 clock = time.time
 
 
@@ -45,7 +48,7 @@ class NoAgent(AeError):
 
 @dataclass
 class Agent:
-    name: str  # as its worktree: the project, a dash, and the task
+    name: str  # as its worktree: the project, a dash, and the task. A lead has no worktree.
     project: str  # the main checkout
     folder: str
     tool: str
@@ -136,6 +139,8 @@ def launch(
     """Open an agent and begin its record. Every agent is opened through here."""
     name = start.name
     before = _load(name)
+    if has_name(name, role):
+        raise AeError(f"There's already another agent called {name}.", "See it with `ae list`.")
     if before and before.status != STOPPED:
         if _is_open(before):
             raise AeError(f"{name} is already open.", f"Go to it with `ae focus {name}`.")
@@ -163,7 +168,8 @@ def launch(
         now = _load(name)
         if now and now.status != STOPPED and (before is None or now.run != before.run):
             raise AeError(f"{name} is already being opened.", "See it with `ae list`.")
-        agent.held = now.held if now else []
+        # Not what was meant for a removed task whose name this lead has, or the other way round.
+        agent.held = now.held if now and (now.role == LEAD) == (role == LEAD) else []
         _save(agent)
     env = {**begin.env, **_kept_elsewhere(), "AE_AGENT": name, "AE_RUN": agent.run}
     try:
@@ -177,6 +183,33 @@ def launch(
         now.window = window
         now.needs_you_after = clock() + STARTS_WITHIN
     return now
+
+
+def has_name(name: str, role: str) -> Agent | None:
+    """A lead that has the name wanted for a task, or a task that has a lead's.
+
+    Such as the lead of shop-new, and the task new-lead of shop.
+    """
+    agent = _load(name)
+    if agent and (agent.role == LEAD) != (role == LEAD) and Path(agent.folder).exists():
+        return agent
+    return None
+
+
+def lead_of(project: str) -> Agent | None:
+    """The project's lead, open or stopped. None if it never had one."""
+    agent = _load(f"{project}-{LEAD}")
+    return refresh(agent) if agent and agent.role == LEAD else None
+
+
+def ended_at_once(name: str) -> bool:
+    """Whether an agent that was just opened stops before it has begun."""
+    end = time.monotonic() + ENDS_WITHIN
+    while True:
+        agent = refresh(get(name))
+        if agent.status != STARTING or time.monotonic() >= end:
+            return agent.status == STOPPED
+        time.sleep(LOOK_EVERY)
 
 
 def _refuse_if_being_opened(agent: Agent) -> None:
@@ -406,20 +439,33 @@ def get(name: str) -> Agent:
 
 
 def find(name: str) -> Agent:
-    """By its whole name, or without the project if only one agent fits."""
+    """By its whole name, or without the project if only one agent fits.
+
+    From an agent, or in a project's folder, the short name only means one of that project's.
+    """
     agents = everyone()
     for agent in agents:
         if agent.name == name:
             return agent
     fitting = [agent for agent in agents if agent.name == f"{agent.project_name}-{name}"]
+    asking = os.environ.get("AE_AGENT")
+    if fitting and asking:
+        mine = [agent.project for agent in agents if agent.name == asking]
+        fitting = [agent for agent in fitting if mine and _same(agent.project, mine[0])]
+    elif fitting:
+        projects = settings.load_settings().projects_path
+        here = worktrees.project_here(projects)
+        fitting = [agent for agent in fitting if not here or _same(agent.project, projects / here)]
     if len(fitting) > 1:
-        me = next((a for a in agents if a.name == os.environ.get("AE_AGENT")), None)
-        nearby = [agent for agent in fitting if me and agent.project == me.project]
-        if len(nearby) != 1:
-            choices = ", ".join(agent.name for agent in fitting)
-            raise AeError(f"More than one agent is called {name}.", f"Choose from: {choices}.")
-        fitting = nearby
+        choices = ", ".join(agent.name for agent in fitting)
+        raise AeError(f"More than one agent is called {name}.", f"Choose from: {choices}.")
     return fitting[0] if fitting else get(name)
+
+
+def _same(one: str | Path, other: str | Path) -> bool:
+    with suppress(OSError):  # not by comparing names, as capitals may differ
+        return os.path.samefile(one, other)
+    return str(one) == str(other)
 
 
 def forget(name: str) -> None:

@@ -38,7 +38,7 @@ COMMANDS = {"send": agents.SendCommand, "hook": agents.HookCommand}
 for name, function in {
     "setup": setup.setup,
     "doctor": setup.doctor,
-    "start": old.start,
+    "start": terminals.start,
     "task": old.task,
     "review": old.review,
     "list": agents.list_agents,
@@ -50,6 +50,7 @@ for name, function in {
     "finish": worktrees.finish,
     "hook": agents.hook,
     # Not in the design: these go when the menu replaces them.
+    "old": old.start,
     "work": old.work,
     "clean": old.clean,
     "ctx": old.ctx,
