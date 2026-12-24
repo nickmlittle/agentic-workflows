@@ -1,0 +1,434 @@
+"""Worktrees: a folder of its own for each task.
+
+git and GitHub are asked afresh each time, and nothing about a worktree is kept
+anywhere else. Whatever happens along the way goes to `tell`, a line at a time.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from ae import process
+from ae.errors import AeError
+from ae.settings import ProjectSettings, load_project, load_settings
+
+Tell = Callable[[str], None]
+Confirm = Callable[[str, str], None]  # as `ae.owner.confirm`
+
+# How often to try a folder that's in use, and the seconds between.
+TRIES = 10
+PAUSE = 0.5
+
+# Letters, digits and a little more: what a branch and a folder can be called everywhere.
+NAME = re.compile(r"\w[\w.-]*(/\w[\w.-]*)*")
+
+# For each kind of project, the lock file, where things are installed, and the command.
+# The first lock file found counts, and no command may change it.
+INSTALLS = (
+    (
+        ("package-lock.json", "node_modules", ("npm", "ci")),
+        ("pnpm-lock.yaml", "node_modules", ("pnpm", "install", "--frozen-lockfile")),
+        ("yarn.lock", "node_modules", ("yarn", "install", "--frozen-lockfile")),
+    ),
+    (("uv.lock", ".venv", ("uv", "sync", "--frozen")),),
+)
+
+
+@dataclass(frozen=True)
+class Worktree:
+    project: str
+    name: str
+    main: Path  # the main checkout
+    folder: Path
+
+
+@dataclass(frozen=True)
+class Origin:
+    """What GitHub, or whatever `origin` is, has right now."""
+
+    main: str  # the name of its main branch
+    branches: dict[str, str]  # branch -> its last commit
+
+
+def make(project: str, name: str, tell: Tell) -> Worktree:
+    """The worktree for a task: the one that's there, or a new one."""
+    tree = _worktree(project, name)
+    there = tree.folder.exists()
+    if there:
+        _must_be_ours(tree)
+        branch = _branch(tree.folder)
+        if branch and branch != name and _folder_name(branch) == _folder_name(name):
+            raise AeError(f"{tree.folder} is already used for {branch}.", "Choose another name.")
+    try:
+        origin = _fetch(tree.main)
+    except AeError as error:
+        if not there:
+            raise
+        tell(f"Couldn't fetch, so this may be behind. {error}")
+    else:
+        if name == origin.main:
+            raise AeError(f"{name} is the main branch.", "Choose a name for the task.")
+        _fast_forward(tree.main, origin.main, tell)
+        if not there:
+            _add(tree, origin, tell)
+    _prepare(tree, tell)
+    return tree
+
+
+def find(name: str) -> Worktree:
+    """The worktree called that in the project you're in, or else in any project."""
+    projects = load_settings().projects_path
+    here = _project_here(projects)
+    if here:
+        names = [here]
+    else:
+        names = sorted(path.name for path in projects.glob("*") if _is_main_checkout(path))
+    trees = [_worktree(project, name) for project in names]
+    found = [tree for tree in trees if _is_ours(tree)]
+    if not found:
+        raise AeError(f"{here or projects} has no worktree called {name}.")
+    if len(found) > 1:
+        both = ", ".join(tree.project for tree in found)
+        raise AeError(f"More than one project has a {name}: {both}.", "Run this in the project's folder.")
+    return found[0]
+
+
+def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None]) -> None:
+    """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost."""
+    _must_be_ours(tree)
+    branch, tip = _nothing_left_over(tree)
+    origin = _fetch(tree.main)
+    if branch == origin.main:
+        raise AeError(f"{tree.folder} is on {branch}, the main branch.", "Nothing was changed.")
+    _must_be_merged(tree, branch, tip, origin, confirm)
+
+    _fast_forward(tree.main, origin.main, tell)
+    close_agent()
+    # An agent can still write or commit as it closes, and the owner may have taken a while.
+    try:
+        unchanged = _nothing_left_over(tree) == (branch, tip)
+    except AeError as error:
+        raise AeError(f"{error} Nothing was removed.", error.next_step) from error
+    if not unchanged:
+        raise AeError(f"{tree.folder} changed while finishing. Nothing was removed.", "Try again.")
+    _remove(tree, tell)
+    _delete_branch(tree.main, branch, origin.branches.get(branch), tell)
+
+
+def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
+    """The branch and its last commit, once nothing outside it could be lost."""
+    folder = tree.folder.resolve()
+    here = Path.cwd().resolve()
+    if folder == here or folder in here.parents:
+        raise AeError(f"Can't remove {tree.folder} from in it.", f"Run this in {tree.main}.")
+    own, _ = _git_folders(tree.folder) or (None, None)
+    if own is None:
+        raise AeError(f"{tree.folder} isn't a worktree any more.")
+    lock = own / "locked"
+    if lock.exists():
+        reason = lock.read_text(encoding="utf-8", errors="replace").strip()
+        raise AeError(f"{tree.folder} is locked. {reason}".strip(), "Unlock it with `git worktree unlock`.")
+    # Said outright, because the owner's git settings may hide untracked files.
+    changes = _git(
+        tree.folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"
+    )
+    if changes:
+        files = changes.splitlines()
+        more = [f"and {len(files) - 10} more"] if len(files) > 10 else []
+        raise AeError(
+            "\n".join([f"{tree.folder} has uncommitted or untracked files:", *files[:10], *more]),
+            "Commit them, or delete what isn't needed.",
+        )
+    if any(line.startswith("160000 ") for line in _git(tree.folder, "ls-files", "--stage").splitlines()):
+        raise AeError(
+            f"{tree.folder} has submodules, and git removes those only by force.",
+            "Remove it by hand.",
+        )
+    branch = _branch(tree.folder)
+    if not branch:
+        raise AeError(f"{tree.folder} isn't on a branch.", "Put its work on a branch first.")
+    return branch, _git(tree.folder, "rev-parse", "HEAD")
+
+
+def _must_be_merged(tree: Worktree, branch: str, tip: str, origin: Origin, confirm: Confirm) -> None:
+    main = _on_origin(origin.main)
+    if not _contains(tree.main, main, tip):
+        merged = _merged_tips(tree.main, branch, origin.main)
+        if isinstance(merged, str):
+            commits = _git(tree.main, "log", "--format=  %h %s", f"{main}..{tip}")
+            confirm(
+                f"{branch} has commits that aren't on {origin.main} as they are:\n{commits}\n"
+                f"They may have been squashed into one, but GitHub can't say: {merged}\n"
+                f"If they weren't merged, finishing would lose them.",
+                branch,
+            )
+        elif tip not in merged:
+            if merged:
+                number = max(merged.values())
+                raise AeError(
+                    f"#{number} was merged from {branch}, but with a different last commit.",
+                    "Bring the folder up to date with `git pull`, or merge what was added since.",
+                )
+            raise AeError(f"{branch} isn't merged into {origin.main}.", "Merge its pull request first.")
+    theirs = origin.branches.get(branch)
+    if theirs and not (_contains(tree.main, tip, theirs) or _contains(tree.main, main, theirs)):
+        raise AeError(
+            f"{branch} on origin has commits that aren't in {tree.folder} or on {origin.main}.",
+            "Someone may still be working on it. Look at those first.",
+        )
+
+
+def _contains(main: Path, tip: str, commit: str) -> bool:
+    """False too for a commit this laptop hasn't got."""
+    return not _ask(main, "merge-base", "--is-ancestor", commit, tip).returncode
+
+
+def _merged_tips(main: Path, branch: str, into: str) -> dict[str, int] | str:
+    """The last commit of each pull request merged from a branch, and its number.
+
+    Or, when GitHub can't be asked, why not.
+    """
+    asked = ("--head", branch, "--base", into, "--state", "merged", "--limit", "100")
+    try:
+        done = process.run(["gh", "pr", "list", *asked, "--json", "number,headRefOid"], cwd=main)
+        if done.returncode:
+            return _why(done)
+        return {pull["headRefOid"]: pull["number"] for pull in json.loads(done.stdout)}
+    except AeError as error:
+        return str(error)
+    except (ValueError, TypeError, KeyError):
+        return "gh gave an answer ae doesn't understand."
+
+
+def _remove(tree: Worktree, tell: Tell) -> None:
+    own, _ = _git_folders(tree.folder) or (None, None)
+    _wait_until_unused(tree.folder)
+    removed = _ask(tree.main, "worktree", "remove", str(tree.folder))
+    if own is not None and own.exists():
+        raise AeError(f"git wouldn't remove {tree.folder}. {_why(removed)}")
+    if tree.folder.exists():
+        tell(f"Couldn't delete all of {tree.folder}. Its work is merged: delete what's left by hand.")
+    else:
+        tell(f"Removed {tree.folder}.")
+
+
+def _wait_until_unused(folder: Path) -> None:
+    """Windows won't delete what's in use, and git would stop half-way and forget the worktree.
+
+    Moving the folder fails for the same reasons, but moves all of it or nothing.
+    """
+    aside = folder.with_name(f"{folder.name}.ae-moving")
+    try:
+        _move(folder, aside)
+    except OSError as error:
+        raise AeError(
+            f"Something is still using {folder}, so it and its branch are still there. {error}",
+            "Close what's open in it, and run this again.",
+        ) from error
+    try:
+        _move(aside, folder)
+    except OSError as error:
+        raise AeError(
+            f"Nothing was removed, but {folder} is now called {aside.name}. {error}",
+            "Rename it back, and run this again.",
+        ) from error
+
+
+def _move(source: Path, target: Path) -> None:
+    for _ in range(TRIES - 1):
+        try:
+            return os.rename(source, target)
+        except OSError:
+            time.sleep(PAUSE)
+    os.rename(source, target)
+
+
+def _delete_branch(main: Path, branch: str, theirs: str | None, tell: Tell) -> None:
+    deleted = _ask(main, "branch", "--quiet", "-D", branch)
+    if deleted.returncode:
+        tell(f"Couldn't delete the branch {branch}. {_why(deleted)}")
+    else:
+        tell(f"Deleted the branch {branch}.")
+    if theirs:
+        # Only if it's still at the commit that was checked.
+        lease = f"--force-with-lease=refs/heads/{branch}:{theirs}"
+        pushed = _ask(main, "push", "--quiet", lease, "origin", f":refs/heads/{branch}")
+        if pushed.returncode:
+            tell(f"Couldn't delete {branch} on origin. {_why(pushed)}")
+
+
+def _worktree(project: str, name: str) -> Worktree:
+    if not NAME.fullmatch(name) or _ask(None, "check-ref-format", f"refs/heads/{name}").returncode:
+        raise AeError(
+            f"{name!r} can't be the name of a branch and a folder.",
+            "Use letters, digits and dashes, such as fix-login.",
+        )
+    projects = load_settings().projects_path
+    main = projects / project
+    if Path(project).name != project or not _is_main_checkout(main):
+        raise AeError(f"{project!r} isn't a repo in {projects}.", "Use the name of the repo's folder.")
+    return Worktree(project, name, main, projects / f"{project}-{_folder_name(name)}")
+
+
+def _folder_name(name: str) -> str:
+    return name.replace("/", "-")
+
+
+def _is_main_checkout(folder: Path) -> bool:
+    found = _git_folders(folder)
+    return found is not None and found[0] == found[1]
+
+
+def _project_here(projects: Path) -> str:
+    """The project the current folder is in, the same from a worktree as from the main checkout."""
+    asked = _ask(None, "rev-parse", "--git-common-dir")
+    if asked.returncode:
+        return ""
+    main = Path(asked.stdout.strip()).resolve().parent
+    return main.name if main.parent == projects.resolve() and _is_main_checkout(main) else ""
+
+
+def _is_ours(tree: Worktree) -> bool:
+    found, main = _git_folders(tree.folder), _git_folders(tree.main)
+    return bool(found and main and found[0] != found[1] and found[1] == main[1])
+
+
+def _must_be_ours(tree: Worktree) -> None:
+    if not _is_ours(tree):
+        raise AeError(f"{tree.folder} isn't a worktree of {tree.project}.", "Choose another name.")
+
+
+def _git_folders(folder: Path) -> tuple[Path, Path] | None:
+    """Where git keeps this checkout's things, and its repo's. The same for a main checkout.
+
+    None unless `folder` is itself the top of a checkout.
+    """
+    if not folder.is_dir():
+        return None
+    asked = _ask(folder, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir")
+    if asked.returncode:
+        return None
+    top, own, shared = ((folder / line).resolve() for line in asked.stdout.splitlines())
+    return (own, shared) if top == folder.resolve() else None
+
+
+def _fetch(main: Path) -> Origin:
+    if _ask(main, "remote", "get-url", "origin").returncode:
+        raise AeError(
+            f"{main.name} has no remote called origin.",
+            "Put it on GitHub, or wherever its code is shared, first.",
+        )
+    _git(main, "fetch", "--quiet", "--prune", "origin")
+    default, branches = "", {}
+    for line in _git(main, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*").splitlines():
+        value, _, ref = line.partition("\t")
+        if value.startswith("ref: refs/heads/") and ref == "HEAD":
+            default = value[len("ref: refs/heads/") :]
+        elif ref.startswith("refs/heads/"):
+            branches[ref[len("refs/heads/") :]] = value
+    if default not in branches:
+        raise AeError(f"Can't tell which branch of {main.name} is the main one.")
+    return Origin(default, branches)
+
+
+def _fast_forward(main: Path, branch: str, tell: Tell) -> None:
+    if _branch(main) != branch:
+        return
+    if _git(main, "status", "--porcelain", "--untracked-files=no"):
+        tell(f"Left {branch} as it is in {main}: it has uncommitted changes.")
+        return
+    # Without the second option git replaces ignored files without a word.
+    merged = _ask(
+        main, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", _on_origin(branch)
+    )
+    if merged.returncode:
+        tell(f"Couldn't bring {branch} up to date in {main}. {_why(merged)}")
+
+
+def _add(tree: Worktree, origin: Origin, tell: Tell) -> None:
+    folder, name = str(tree.folder), tree.name
+    if not _ask(tree.main, "show-ref", "--verify", f"refs/heads/{name}").returncode:
+        _git(tree.main, "worktree", "add", "--quiet", folder, name)
+        tell(f"Picked up the branch {name}, which was already there.")
+    elif name in origin.branches:
+        _git(tree.main, "worktree", "add", "--quiet", "--track", "-b", name, folder, _on_origin(name))
+        tell(f"Picked up the branch {name}, which was already on origin.")
+    else:
+        # Tracking main would send a plain `git push` there.
+        _git(tree.main, "worktree", "add", "--quiet", "--no-track", "-b", name, folder, _on_origin(origin.main))
+
+
+def _prepare(tree: Worktree, tell: Tell) -> None:
+    settings = load_project(tree.project) or ProjectSettings()
+    if settings.copy_env_files:
+        _copy_env_files(tree, tell)
+    if settings.install_dependencies:
+        _install(tree.folder, tell)
+
+
+def _copy_env_files(tree: Worktree, tell: Tell) -> None:
+    # --directory names an ignored folder without going into it.
+    ignored = _git(
+        tree.main, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"
+    )
+    for name in ignored.split("\0"):
+        source, copy = tree.main / name, tree.folder / name
+        if not source.name.startswith(".env") or not source.is_file():
+            continue
+        if copy.exists() or not copy.parent.is_dir():
+            continue
+        # The branch may not ignore what the main checkout does.
+        if _ask(tree.folder, "check-ignore", "--quiet", "--", name).returncode:
+            tell(f"Didn't copy {name}: git doesn't ignore it on this branch.")
+            continue
+        shutil.copy2(source, copy)
+        tell(f"Copied {name}.")
+
+
+def _install(folder: Path, tell: Tell) -> None:
+    for kind in INSTALLS:
+        found = next((choice for choice in kind if (folder / choice[0]).is_file()), None)
+        if not found or (folder / found[1]).exists():
+            continue
+        command = found[2]
+        tell(f"Installing dependencies with {' '.join(command)}.")
+        try:
+            done = process.run(command, cwd=folder)
+        except AeError as error:
+            tell(f"Couldn't install dependencies. {error}")
+            continue
+        if done.returncode:
+            tell(f"{' '.join(command)} failed. {_why(done)}")
+
+
+def _on_origin(branch: str) -> str:
+    return f"refs/remotes/origin/{branch}"
+
+
+def _branch(folder: Path) -> str:
+    """The branch checked out there. Empty when there is none."""
+    return _git(folder, "branch", "--show-current")
+
+
+def _git(folder: Path, *args: str) -> str:
+    done = _ask(folder, *args)
+    if done.returncode:
+        raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
+    return done.stdout.strip()
+
+
+def _ask(folder: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
+    return process.run(["git", *args], cwd=folder)
+
+
+def _why(done: subprocess.CompletedProcess[str]) -> str:
+    """The end of what a program said, which is where the reason is."""
+    return "\n".join((done.stderr.strip() or done.stdout.strip()).splitlines()[-5:])

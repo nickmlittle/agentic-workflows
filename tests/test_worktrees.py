@@ -1,0 +1,876 @@
+"""Real git throughout: a repo called `shop`, and `origin`, which stands in for GitHub."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from ae import process, worktrees
+from ae.errors import AeError
+from ae.settings import ProjectSettings, save_project
+
+
+@pytest.fixture
+def said():
+    return []
+
+
+@pytest.fixture
+def origin(home, repo, git):
+    path = home / "origin.git"
+    git("init", "--bare", "-b", "main", str(path), cwd=home)
+    git("remote", "add", "origin", str(path), cwd=repo)
+    git("push", "-u", "origin", "main", cwd=repo)
+    return path
+
+
+@pytest.fixture
+def colleague(home, origin, git):
+    """Another clone, for what happens on GitHub while the laptop isn't looking."""
+    path = home / "colleague"
+    git("clone", str(origin), str(path), cwd=home)
+    return path
+
+
+@pytest.fixture
+def commit(git):
+    def run(folder, name, text="x\n"):
+        (folder / name).write_text(text, encoding="utf-8")
+        git("add", "-f", name, cwd=folder)
+        git("commit", "-m", f"Change {name}", cwd=folder)
+        return git("rev-parse", "HEAD", cwd=folder)
+
+    return run
+
+
+@pytest.fixture
+def make(origin, said):
+    return lambda name="fix-login": worktrees.make("shop", name, said.append)
+
+
+@pytest.fixture
+def installs(monkeypatch):
+    """Stands in for the programs that install dependencies."""
+    really_run, calls = process._execute, []
+
+    def execute(args, cwd, text):
+        if args[0] not in ("npm", "pnpm", "yarn", "uv"):
+            return really_run(args, cwd, text)
+        calls.append((" ".join(args), cwd))
+        return subprocess.CompletedProcess(args, calls.code, "", "no network")
+
+    class Calls(list):
+        code = 0
+
+    calls = Calls()
+    monkeypatch.setattr(process, "_execute", execute)
+    return calls
+
+
+# Making one
+
+
+def test_a_new_worktree_starts_from_what_is_on_github_now(make, colleague, commit, git, repo):
+    latest = commit(colleague, "new.txt")
+    git("push", cwd=colleague)
+
+    tree = make()
+
+    assert tree.folder == repo.parent / "shop-fix-login"
+    assert git("branch", "--show-current", cwd=tree.folder) == "fix-login"
+    assert git("rev-parse", "HEAD", cwd=tree.folder) == latest
+    # Tracking main would send a plain `git push` there.
+    assert git("config", "--default", "", "branch.fix-login.merge", cwd=repo) == ""
+    # Main, clean and checked out, came along.
+    assert git("rev-parse", "main", cwd=repo) == latest
+
+
+def test_the_main_branch_can_have_any_name(repo, origin, make, git):
+    git("branch", "-m", "main", "trunk", cwd=repo)
+    git("push", "origin", "trunk", cwd=repo)
+    git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=origin)
+    git("push", "origin", "--delete", "main", cwd=repo)
+
+    tree = make()
+
+    assert (tree.folder / "readme.txt").exists()
+    with pytest.raises(AeError, match="trunk"):
+        make("trunk")
+
+
+@pytest.mark.parametrize("state", ["changed", "on another branch", "diverged"])
+def test_main_is_left_alone_when_it_is_in_use(state, make, colleague, commit, git, repo):
+    commit(colleague, "readme.txt", "theirs\n")
+    git("push", cwd=colleague)
+    if state == "changed":
+        (repo / "readme.txt").write_text("mine\n", encoding="utf-8")
+    elif state == "diverged":
+        commit(repo, "mine.txt")
+    else:
+        git("switch", "-c", "mine", cwd=repo)
+    before = git("rev-parse", "HEAD", "main", cwd=repo), git("status", "--short", cwd=repo)
+
+    tree = make()
+
+    assert (git("rev-parse", "HEAD", "main", cwd=repo), git("status", "--short", cwd=repo)) == before
+    assert (tree.folder / "readme.txt").read_text(encoding="utf-8") == "theirs\n"
+
+
+def test_an_ignored_file_in_main_is_not_overwritten(make, colleague, commit, git, repo, said):
+    """git would do it without a word."""
+    (repo / ".git" / "info" / "exclude").write_text("local.txt\n", encoding="utf-8")
+    (repo / "local.txt").write_text("mine\n", encoding="utf-8")
+    commit(colleague, "local.txt", "theirs\n")
+    git("push", cwd=colleague)
+
+    make()
+
+    assert (repo / "local.txt").read_text(encoding="utf-8") == "mine\n"
+    assert any("main" in line for line in said)
+
+
+def test_the_same_name_goes_back_to_the_same_worktree(make):
+    first = make()
+    (first.folder / "half-done.txt").write_text("x", encoding="utf-8")
+
+    assert make() == first
+    assert (first.folder / "half-done.txt").exists()
+
+
+def test_going_back_to_a_worktree_works_offline(make, origin, said):
+    first = make()
+    origin.rename(origin.with_name("unplugged"))
+
+    assert make() == first
+    assert any("fetch" in line for line in said)
+    with pytest.raises(AeError):
+        make("something-new")
+
+
+def test_a_branch_left_from_before_is_picked_up(make, commit, git, repo, said):
+    git("branch", "fix-login", cwd=repo)
+    git("switch", "fix-login", cwd=repo)
+    tip = commit(repo, "started.txt")
+    git("switch", "main", cwd=repo)
+
+    tree = make()
+
+    assert git("rev-parse", "HEAD", cwd=tree.folder) == tip
+    assert any("already" in line for line in said)
+
+
+def test_a_branch_only_on_github_is_picked_up(make, colleague, commit, git):
+    git("switch", "-c", "fix-login", cwd=colleague)
+    tip = commit(colleague, "started.txt")
+    git("push", "-u", "origin", "fix-login", cwd=colleague)
+
+    tree = make()
+
+    assert git("rev-parse", "HEAD", cwd=tree.folder) == tip
+    assert git("rev-parse", "--abbrev-ref", "@{u}", cwd=tree.folder) == "origin/fix-login"
+
+
+def test_a_slash_in_the_name_stays_out_of_the_folder(make, git, repo):
+    tree = make("ana/fix")
+
+    assert tree.folder == repo.parent / "shop-ana-fix"
+    assert git("branch", "--show-current", cwd=tree.folder) == "ana/fix"
+    with pytest.raises(AeError, match="ana/fix"):
+        make("ana-fix")  # the same folder, but someone else's work
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "..", "../x", "-f", "a b", "a..b", "@{-1}", "a.lock", "a:b", 'a"b', "a|b", "/a", "a/", "a\\b"],
+)
+def test_a_name_that_would_not_work_everywhere_is_refused(make, name, repo):
+    with pytest.raises(AeError, match="name"):
+        make(name)
+    assert [path.name for path in repo.parent.iterdir()] == ["shop"]
+
+
+def test_main_does_not_get_a_worktree(make, git, repo):
+    git("switch", "-c", "elsewhere", cwd=repo)
+
+    with pytest.raises(AeError, match="main"):
+        make("main")
+    assert not (repo.parent / "shop-main").exists()
+
+
+def test_a_folder_that_is_something_else_is_left_alone(make, repo, git):
+    plain = repo.parent / "shop-notes"
+    plain.mkdir()
+    other = repo.parent / "shop-api"
+    other.mkdir()
+    git("init", cwd=other)
+
+    for name in ("notes", "api"):
+        with pytest.raises(AeError, match=f"shop-{name}"):
+            make(name)
+
+
+def test_a_plain_folder_inside_a_bigger_repo_is_not_a_worktree(make, repo, git):
+    """git would answer for the repo around it."""
+    git("init", cwd=repo.parent)
+    (repo.parent / "shop-notes").mkdir()
+
+    with pytest.raises(AeError, match="shop-notes"):
+        make("notes")
+
+
+@pytest.mark.parametrize("project", ["nothing", "shop-fix-login", "../shop"])
+def test_a_project_is_a_main_checkout_in_the_projects_folder(make, said, project):
+    make()
+
+    with pytest.raises(AeError):
+        worktrees.make(project, "x", said.append)
+
+
+def test_a_repo_that_is_only_on_this_laptop_is_refused(repo, said):
+    with pytest.raises(AeError, match="origin"):
+        worktrees.make("shop", "fix-login", said.append)
+
+
+# What a new worktree is given
+
+
+def test_env_files_are_copied_only_when_the_owner_said_so(make, commit, git, repo):
+    commit(repo, ".gitignore", ".env*\n!.env.example\nnode_modules\n")
+    commit(repo, ".env.example", "KEY=\n")
+    (repo / "web").mkdir()
+    commit(repo, "web/page.txt")
+    git("push", cwd=repo)
+    (repo / ".env").write_text("KEY=1\n", encoding="utf-8")
+    (repo / "web" / ".env.local").write_text("KEY=2\n", encoding="utf-8")
+    (repo / "node_modules" / "thing").mkdir(parents=True)
+    (repo / "node_modules" / "thing" / ".env").write_text("x", encoding="utf-8")
+
+    assert not (make("without").folder / ".env").exists()
+
+    save_project("shop", ProjectSettings(copy_env_files=True))
+    folder = make("with").folder
+
+    assert (folder / ".env").read_text(encoding="utf-8") == "KEY=1\n"
+    assert (folder / "web" / ".env.local").read_text(encoding="utf-8") == "KEY=2\n"
+    assert not (folder / "node_modules").exists()
+    assert git("status", "--porcelain", cwd=folder) == ""
+
+    (folder / ".env").write_text("KEY=changed\n", encoding="utf-8")
+    make("with")
+    assert (folder / ".env").read_text(encoding="utf-8") == "KEY=changed\n"
+
+
+def test_an_env_file_the_worktree_would_not_ignore_is_not_copied(make, git, repo):
+    """The next `git add .` there would publish it."""
+    save_project("shop", ProjectSettings(copy_env_files=True))
+    (repo / ".gitignore").write_text(".env\n", encoding="utf-8")  # not on main yet
+    (repo / ".env").write_text("KEY=1\n", encoding="utf-8")
+
+    assert not (make().folder / ".env").exists()
+
+
+@pytest.mark.parametrize(
+    "lock, command",
+    [
+        ("package-lock.json", "npm ci"),
+        ("pnpm-lock.yaml", "pnpm install --frozen-lockfile"),
+        ("yarn.lock", "yarn install --frozen-lockfile"),
+        ("uv.lock", "uv sync --frozen"),
+    ],
+)
+def test_dependencies_are_installed_from_the_lock_file(lock, command, make, commit, git, repo, installs):
+    commit(repo, lock)
+    git("push", cwd=repo)
+
+    tree = make()
+
+    assert installs == [(command, tree.folder)]
+
+
+def test_dependencies_already_there_are_not_installed_again(make, commit, git, repo, installs):
+    commit(repo, "package-lock.json")
+    git("push", cwd=repo)
+    tree = make()
+    (tree.folder / "node_modules").mkdir()
+
+    make()
+
+    assert len(installs) == 1
+
+
+def test_dependencies_are_left_when_the_owner_said_no(make, commit, git, repo, installs):
+    commit(repo, "package-lock.json")
+    git("push", cwd=repo)
+    save_project("shop", ProjectSettings(install_dependencies=False))
+
+    make()
+
+    assert installs == []
+
+
+def test_a_failed_install_is_reported_and_the_worktree_kept(make, commit, git, repo, installs, said):
+    commit(repo, "package-lock.json")
+    git("push", cwd=repo)
+    installs.code = 1
+
+    assert make().folder.is_dir()
+    assert any("npm ci" in line and "no network" in line for line in said)
+
+
+# Finishing one
+
+
+@pytest.fixture
+def pulls(gh):
+    """Pull requests on the stand-in GitHub, which filters them as the real one does."""
+    pulls = []
+
+    def answer(args, _):
+        asked = dict(zip(args, args[1:]))
+        return json.dumps(
+            [
+                {"number": pull["number"], "headRefOid": pull["tip"]}
+                for pull in pulls
+                if (pull["branch"], pull["base"], pull["state"])
+                == (asked["--head"], asked.get("--base", pull["base"]), asked["--state"])
+            ]
+        )
+
+    gh.when("pr", "list", answer=answer)
+    return pulls
+
+
+@pytest.fixture
+def squash(colleague, commit, git, pulls):
+    """Merge a branch as GitHub's squash button does: one new commit, not the branch's own."""
+
+    def run(tip, branch="fix-login", base="main"):
+        git("fetch", cwd=colleague)
+        if base != "main":
+            git("push", "origin", f"origin/main:refs/heads/{base}", cwd=colleague)
+            git("fetch", cwd=colleague)
+        git("switch", "--detach", f"origin/{base}", cwd=colleague)
+        git("merge", "--squash", tip, cwd=colleague)
+        git("commit", "-m", "Squashed", cwd=colleague)
+        git("push", "origin", f"HEAD:{base}", cwd=colleague)
+        pulls.append({"number": 7, "branch": branch, "base": base, "state": "merged", "tip": tip})
+        return git("rev-parse", "HEAD", cwd=colleague)
+
+    return run
+
+
+@pytest.fixture
+def pushed(make, commit, git):
+    """A worktree with a commit of its own, pushed."""
+    tree = make()
+    commit(tree.folder, "login.txt")
+    git("push", "-u", "origin", "fix-login", cwd=tree.folder)
+    return tree
+
+
+@pytest.fixture
+def tip(pushed, git):
+    return git("rev-parse", "HEAD", cwd=pushed.folder)
+
+
+def never_asked(question, answer):
+    raise AssertionError(f"The owner was asked: {question}")
+
+
+@pytest.fixture
+def finish(said):
+    def run(tree, confirm=never_asked, close_agent=lambda: None):
+        worktrees.finish(tree, said.append, confirm, close_agent)
+
+    return run
+
+
+@pytest.fixture
+def everything(repo, origin, git):
+    """All that finishing could change, to compare before and after."""
+
+    def look():
+        folders = sorted(repo.parent.iterdir())
+        return (
+            [git("for-each-ref", "refs/heads", cwd=place) for place in (repo, origin)],
+            git("worktree", "list", "--porcelain", cwd=repo),
+            [
+                (path, path.read_bytes())
+                for folder in folders
+                for path in sorted(folder.rglob("*"))
+                if path.is_file() and ".git" not in path.relative_to(folder).parts
+            ],
+        )
+
+    return look
+
+
+def branches(git, place):
+    return git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=place).split()
+
+
+def test_finishing_a_squash_merge_tidies_everything(pushed, tip, squash, finish, git, repo, origin):
+    merged = squash(tip)
+    closed = []
+
+    finish(pushed, close_agent=lambda: closed.append(pushed.folder.exists()))
+
+    assert closed == [True]  # before the folder went, or Windows would refuse
+    assert not pushed.folder.exists()
+    assert "fix-login" not in git("worktree", "list", cwd=repo)
+    assert branches(git, repo) == branches(git, origin) == ["main"]
+    assert git("rev-parse", "HEAD", cwd=repo) == merged
+
+
+def test_finishing_an_ordinary_merge_does_not_need_github(pushed, tip, finish, git, repo, origin, gh):
+    git("push", "origin", f"{tip}:main", cwd=repo)
+
+    finish(pushed)
+
+    assert gh.calls == []
+    assert not pushed.folder.exists()
+    assert branches(git, repo) == branches(git, origin) == ["main"]
+
+
+def test_a_worktree_nothing_was_done_in_can_go(make, finish, git, repo):
+    tree = make()
+
+    finish(tree)
+
+    assert not tree.folder.exists()
+    assert branches(git, repo) == ["main"]
+
+
+def test_ignored_files_do_not_keep_a_worktree(make, finish, repo):
+    (repo / ".git" / "info" / "exclude").write_text("built\n", encoding="utf-8")
+    tree = make()
+    (tree.folder / "built").mkdir()
+    (tree.folder / "built" / "app.txt").write_text("x", encoding="utf-8")
+
+    finish(tree)
+
+    assert not tree.folder.exists()
+
+
+def test_a_branch_github_already_deleted_is_fine(pushed, tip, squash, finish, git, repo, origin):
+    squash(tip)
+    git("update-ref", "-d", "refs/heads/fix-login", cwd=origin)
+
+    finish(pushed)
+
+    assert branches(git, repo) == ["main"]
+
+
+def edited(tree, git):
+    (tree.folder / "login.txt").write_text("more\n", encoding="utf-8")
+
+
+def staged(tree, git):
+    edited(tree, git)
+    git("add", ".", cwd=tree.folder)
+
+
+def untracked(tree, git):
+    (tree.folder / "notes.txt").write_text("x", encoding="utf-8")
+
+
+def untracked_and_hidden(tree, git):
+    """With this setting `git status` and `git worktree remove` both say all is clean."""
+    git("config", "status.showUntrackedFiles", "no", cwd=tree.main)
+    untracked(tree, git)
+
+
+def detached(tree, git):
+    git("switch", "--detach", cwd=tree.folder)
+
+
+def one_more_commit(tree, git):
+    git("commit", "--allow-empty", "-m", "One more", cwd=tree.folder)
+
+
+def locked(tree, git):
+    git("worktree", "lock", str(tree.folder), "--reason", "on a USB stick", cwd=tree.main)
+
+
+@pytest.mark.parametrize(
+    "spoil, reason",
+    [
+        (edited, "uncommitted"),
+        (staged, "uncommitted"),
+        (untracked, "notes.txt"),
+        (untracked_and_hidden, "notes.txt"),
+        (detached, "branch"),
+        (one_more_commit, "#7"),
+        (locked, "USB stick"),
+    ],
+)
+def test_merged_work_with_something_left_over_is_kept(
+    spoil, reason, pushed, tip, squash, finish, git, everything
+):
+    squash(tip)
+    spoil(pushed, git)
+    before = everything()
+
+    with pytest.raises(AeError, match=reason):
+        finish(pushed, close_agent=lambda: pytest.fail("It closed the agent"))
+
+    assert everything() == before
+
+
+def test_a_long_list_of_files_is_cut_short(pushed, tip, squash, finish):
+    squash(tip)
+    for number in range(500):
+        (pushed.folder / f"{number}.txt").touch()
+
+    with pytest.raises(AeError, match="490 more") as refusal:
+        finish(pushed)
+
+    assert len(str(refusal.value).splitlines()) < 15
+
+
+def test_unmerged_work_is_kept(pushed, finish, pulls, tip, everything):
+    pulls.append({"number": 7, "branch": "fix-login", "base": "main", "state": "open", "tip": tip})
+    before = everything()
+
+    with pytest.raises(AeError, match="merged"):
+        finish(pushed)
+
+    assert everything() == before
+
+
+def test_work_merged_somewhere_other_than_main_is_kept(pushed, tip, squash, finish, everything):
+    """That branch may never reach main itself."""
+    squash(tip, base="next")
+    before = everything()
+
+    with pytest.raises(AeError, match="merged"):
+        finish(pushed)
+
+    assert everything() == before
+
+
+def test_commits_only_on_github_are_kept(pushed, tip, squash, finish, colleague, commit, git, everything):
+    squash(tip)
+    git("switch", "fix-login", cwd=colleague)
+    commit(colleague, "theirs.txt")
+    git("push", cwd=colleague)
+    before = everything()
+
+    with pytest.raises(AeError, match="origin"):
+        finish(pushed)
+
+    assert everything() == before
+
+
+def test_a_worktree_on_main_is_kept(repo, make, finish, git, everything):
+    tree = make()
+    git("switch", "-c", "elsewhere", cwd=repo)
+    git("switch", "main", cwd=tree.folder)
+    before = everything()
+
+    with pytest.raises(AeError, match="main"):
+        finish(tree)
+
+    assert everything() == before
+
+
+def test_a_worktree_with_submodules_is_kept(make, finish, git, commit, home, everything):
+    """git removes those only by force."""
+    library = home / "library"
+    library.mkdir()
+    git("init", cwd=library)
+    commit(library, "code.txt")
+    tree = make()
+    git("-c", "protocol.file.allow=always", "submodule", "add", str(library), "lib", cwd=tree.folder)
+    git("commit", "-m", "Use the library", cwd=tree.folder)
+    git("push", "origin", "HEAD:main", cwd=tree.folder)
+    before = everything()
+
+    with pytest.raises(AeError, match="submodules"):
+        finish(tree, close_agent=lambda: pytest.fail("It closed the agent"))
+
+    assert everything() == before
+
+
+def test_the_folder_ae_is_running_in_is_kept(pushed, tip, squash, finish, monkeypatch, everything):
+    squash(tip)
+    inside = pushed.folder / "deeper"
+    inside.mkdir()
+    monkeypatch.chdir(inside)
+    before = everything()
+
+    with pytest.raises(AeError, match="in it"):
+        finish(pushed)
+
+    assert everything() == before
+
+
+def test_nothing_goes_when_origin_cannot_be_reached(make, finish, origin):
+    tree = make()
+    origin.rename(origin.with_name("unplugged"))
+
+    with pytest.raises(AeError, match="fetch"):
+        finish(tree)
+
+    assert tree.folder.exists()
+
+
+@pytest.mark.parametrize("leave_behind", [untracked, one_more_commit, detached])
+def test_what_the_agent_does_as_it_closes_is_kept(
+    leave_behind, pushed, tip, squash, finish, git, repo, origin
+):
+    squash(tip)
+
+    with pytest.raises(AeError, match="[Nn]othing was removed"):
+        finish(pushed, close_agent=lambda: leave_behind(pushed, git))
+
+    assert pushed.folder.exists()
+    assert "fix-login" in branches(git, repo) and "fix-login" in branches(git, origin)
+
+
+def test_a_commit_pushed_at_the_last_moment_stays_on_github(
+    pushed, tip, squash, finish, colleague, commit, git, origin, said
+):
+    squash(tip)
+    git("fetch", cwd=colleague)
+    git("switch", "fix-login", cwd=colleague)
+    late = commit(colleague, "late.txt")
+
+    finish(pushed, close_agent=lambda: git("push", cwd=colleague))
+
+    assert git("rev-parse", "fix-login", cwd=origin) == late
+    assert any("origin" in line for line in said)
+
+
+def test_a_branch_github_will_not_delete_is_reported(pushed, tip, squash, finish, git, repo, origin, said):
+    squash(tip)
+    git("config", "receive.denyDeletes", "true", cwd=origin)
+
+    finish(pushed)
+
+    assert not pushed.folder.exists()
+    assert branches(git, repo) == ["main"]
+    assert any("origin" in line for line in said)
+
+
+def test_main_with_changes_does_not_stop_the_tidying(pushed, tip, squash, finish, repo, said):
+    squash(tip)
+    (repo / "readme.txt").write_text("mine\n", encoding="utf-8")
+
+    finish(pushed)
+
+    assert not pushed.folder.exists()
+    assert (repo / "readme.txt").read_text(encoding="utf-8") == "mine\n"
+    assert any("uncommitted" in line for line in said)
+
+
+# When GitHub can't be asked
+
+
+@pytest.fixture(params=["not signed in", "not installed", "nonsense"])
+def no_github(request, gh):
+    def missing(*_):
+        raise AeError("gh isn't installed, or isn't on the PATH.")
+
+    if request.param == "not installed":
+        gh.when("pr", "list", answer=missing)
+    elif request.param == "nonsense":
+        gh.when("pr", "list", stdout="<html>")
+    else:
+        gh.when("pr", "list", code=4, stderr="To get started, run: gh auth login")
+
+
+def test_the_owner_can_confirm_a_squash_merge_github_cannot(pushed, tip, squash, no_github, finish, git, repo):
+    squash(tip)
+    asked = []
+
+    finish(pushed, confirm=lambda question, answer: asked.append((question, answer)))
+
+    (question, answer), = asked
+    assert "Change login.txt" in question  # the commits that would go
+    assert answer == "fix-login"
+    assert not pushed.folder.exists()
+    assert branches(git, repo) == ["main"]
+
+
+def test_without_the_owners_answer_nothing_goes(pushed, tip, squash, no_github, finish, everything):
+    squash(tip)
+    before = everything()
+
+    def refuse(question, answer):
+        raise AeError("Not confirmed.")
+
+    with pytest.raises(AeError, match="Not confirmed"):
+        finish(pushed, confirm=refuse, close_agent=lambda: pytest.fail("It closed the agent"))
+
+    assert everything() == before
+
+
+def test_the_owner_is_not_asked_about_uncommitted_work(pushed, no_github, finish, git):
+    untracked(pushed, git)
+
+    with pytest.raises(AeError, match="notes.txt"):
+        finish(pushed)
+
+
+# When the folder is in use
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(worktrees, "PAUSE", 0.01)
+
+
+@pytest.mark.parametrize("busy", ["at first", "when put back"])
+def test_a_folder_in_use_is_tried_again(busy, pushed, tip, squash, finish, monkeypatch, quick):
+    """A virus scanner can hold on to a folder for a moment, at any moment."""
+    squash(tip)
+    really_rename, refusals = os.rename, [PermissionError("in use")] * 3
+
+    def rename(source, target):
+        if refusals and (source == pushed.folder) == (busy == "at first"):
+            raise refusals.pop()
+        really_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    finish(pushed)
+
+    assert not refusals
+    assert not pushed.folder.exists()
+
+
+def test_a_folder_that_stays_in_use_is_left_whole(
+    pushed, tip, squash, finish, monkeypatch, quick, git, repo, origin
+):
+    squash(tip)
+
+    def rename(source, target):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    with pytest.raises(AeError, match="using"):
+        finish(pushed)
+
+    assert (pushed.folder / "login.txt").exists()
+    assert git("status", "--porcelain", cwd=pushed.folder) == ""
+    assert "fix-login" in branches(git, repo) and "fix-login" in branches(git, origin)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows keeps a folder in use")
+def test_windows_really_refuses_while_a_program_is_in_the_folder(
+    pushed, tip, squash, finish, quick, git
+):
+    squash(tip)
+    waits = [sys.executable, "-c", "print('in', flush=True); input()"]
+    with subprocess.Popen(
+        waits, cwd=pushed.folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as program:
+        program.stdout.readline()
+        with pytest.raises(AeError, match="using"):
+            finish(pushed)
+        assert (pushed.folder / "login.txt").exists()
+        assert git("status", "--porcelain", cwd=pushed.folder) == ""
+
+        # Closing the agent is what lets it go.
+        finish(pushed, close_agent=lambda: program.communicate(b"\n"))
+    assert not pushed.folder.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folders like this")
+def test_a_folder_only_partly_removed_is_reported(pushed, tip, squash, finish, git, repo, said):
+    """git forgets a worktree even when it couldn't delete all of its folder."""
+    squash(tip)
+    (repo / ".git" / "info" / "exclude").write_text("stuck\n", encoding="utf-8")
+    stuck = pushed.folder / "stuck"
+    stuck.mkdir()
+    (stuck / "file.txt").write_text("x", encoding="utf-8")
+    stuck.chmod(0o500)
+    try:
+        finish(pushed)
+    finally:
+        stuck.chmod(0o700)
+
+    assert any(str(pushed.folder) in line and "by hand" in line for line in said)
+    assert branches(git, repo) == ["main"]
+
+
+# Finding one by name
+
+
+def test_a_name_means_the_project_you_are_in(make, repo, git, monkeypatch, home):
+    tree, other = make(), make("other")
+    for place in (repo, tree.folder, other.folder):
+        monkeypatch.chdir(place)
+        assert worktrees.find("fix-login") == tree
+
+    monkeypatch.chdir(repo)
+    with pytest.raises(AeError, match="shop"):
+        worktrees.find("nothing")
+
+
+def test_a_name_is_looked_for_everywhere_from_outside(make, said, home, git, origin, monkeypatch):
+    tree = make()
+    monkeypatch.chdir(home)
+    assert worktrees.find("fix-login") == tree
+    with pytest.raises(AeError, match="nothing"):
+        worktrees.find("nothing")
+
+    git("clone", str(origin), str(home / "Projects" / "api"), cwd=home)
+    worktrees.make("api", "fix-login", said.append)
+    with pytest.raises(AeError, match="api.*shop"):
+        worktrees.find("fix-login")
+
+
+def test_worktrees_made_by_the_old_version_are_not_found(repo, origin, git, monkeypatch):
+    git("worktree", "add", ".claude/worktrees/old", cwd=repo)
+    monkeypatch.chdir(repo)
+
+    with pytest.raises(AeError):
+        worktrees.find("old")
+
+
+# The command
+
+
+def test_ae_finish_says_what_it_did(ae, pushed, tip, squash, repo, monkeypatch):
+    squash(tip)
+    monkeypatch.chdir(repo)
+
+    result = ae("finish", "fix-login")
+
+    assert result.exit_code == 0, result.stderr
+    assert str(pushed.folder) in result.stdout
+    assert not pushed.folder.exists()
+
+
+def test_ae_finish_answers_agents_in_json(ae, pushed, tip, squash, repo, monkeypatch, git):
+    squash(tip)
+    monkeypatch.chdir(repo)
+    untracked(pushed, git)
+
+    refused = ae("finish", "fix-login", "--json")
+    assert refused.exit_code == 1
+    assert "notes.txt" in json.loads(refused.stdout)["error"]
+
+    (pushed.folder / "notes.txt").unlink()
+    done = ae("finish", "fix-login", "--json")
+    assert done.exit_code == 0, done.stderr
+    assert json.loads(done.stdout)["finished"] == "fix-login"
+
+
+def test_ae_finish_without_a_terminal_leaves_a_squash_merge_to_the_owner(
+    ae, pushed, tip, squash, no_github, repo, monkeypatch, everything
+):
+    squash(tip)
+    monkeypatch.chdir(repo)
+    before = everything()
+
+    result = ae("finish", "fix-login", "--json", input="fix-login\n")
+
+    assert result.exit_code == 1
+    assert "owner" in json.loads(result.stdout)["next_step"]
+    assert everything() == before
