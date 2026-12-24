@@ -149,6 +149,39 @@ def test_after_a_failure_the_first_run_shows_what_is_there_now(first, standin_to
     assert "Replace" in here.text
 
 
+def test_after_a_failure_enter_waits_until_the_new_page_is_read(
+    first, asks, standin_terminal, monkeypatch
+):
+    here = first()
+    assert "It adds the thing" in here.text
+    standin_terminal.setup_question = lambda: "" if asks else "Add another thing?"
+    here.panel.move(1)  # so that this page counts as read
+    here.panel.move(-1)
+    here.choose("Use these and start")
+    assert "has changed" in here.panel.message
+    monkeypatch.setattr(panel, "STEADY", 60)
+
+    here.text
+    here.panel.enter()
+
+    assert asks == [] and not settings_path().exists()
+
+
+def test_setup_from_the_first_run_can_be_opened_again_after_a_change_elsewhere(first, standin_tool):
+    standin_tool.found = None
+    here = first().choose("Change something first")
+    save_settings(Settings(agents_at_once=7))
+    here.choose("Save")
+    assert "changed elsewhere" in here.text
+    here.panel.escape()
+
+    here.choose("Change something first")
+    assert value(here, "Agents at once") == "7"
+    here.choose("Save")
+
+    assert "Saved." in here.text and load_settings().agents_at_once == 7
+
+
 def test_a_tool_that_has_gone_is_not_said_to_be_found(first, standin_tool):
     save_settings(Settings(tool="standin"))
     standin_tool.found = None

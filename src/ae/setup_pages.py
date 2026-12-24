@@ -414,6 +414,7 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
         def look_again() -> None:  # what it says may be why it failed
             kept.pop("now")
             kept["looked"] = False
+            panel.stack[0].here = ""  # so that enter waits until what comes has been read
 
         _ask_each(panel, asks, shown, lambda agreed: _save(
             panel, kept["before"], now, laptop, agreed, started, look_again))
@@ -443,7 +444,7 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
     if now.is_set_up:
         out.append(Row("ok", "Use these and start", start, "Saves them, and takes you to the panel"))
     change = Row("change", "Change something first",
-                 lambda: panel.push(setup(panel, laptop, kept["before"], saved_in_setup)))
+                 lambda: panel.push(setup(panel, laptop, now_saved(), saved_in_setup)))
     return [*out, change, close]
 
 
