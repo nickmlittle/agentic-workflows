@@ -21,6 +21,9 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. |
 | `settings.py` | Settings and project settings. Reading never writes. |
 | `tools/`, `terminals/`, `tickets/` | The three kinds of module. Each package's `__init__.py` is its interface. |
+| `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
+| `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
+| `files.py` | Files that several programs change at once. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
 | `old.py` | The commands from before the design, until the menu replaces them. |
 
@@ -28,6 +31,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 
 1. Add a file named as in the package's `NAMES`, such as `tools/claude.py`, with a class for the interface, and end it with `MODULE = YourClass`.
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
-3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also needs its own test that it does.
+3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
+
+A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.

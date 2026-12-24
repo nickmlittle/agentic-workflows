@@ -1,0 +1,712 @@
+"""What each agent is doing, and when a message may be typed."""
+
+import json
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+from standins import LimitedTerminal, LimitedTool, MemoryStore
+
+from ae import agents, hook, terminals, tickets, tools
+from ae.clock import tick
+from ae.errors import AeError
+from ae.settings import ProjectSettings
+from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
+
+
+@pytest.fixture(autouse=True)
+def deliver_at_once(monkeypatch):
+    """Held messages are typed by another process, which wouldn't have the stand-ins."""
+    monkeypatch.setattr(hook, "deliver_later", agents.deliver)
+
+
+@pytest.fixture
+def launch(standin_tool, standin_terminal, tmp_path):
+    def run(name="shop-login", message="Fix the login", project="shop", **options):
+        start = tools.Start(name, tmp_path / name, message)
+        options.setdefault("tool", standin_tool)
+        options.setdefault("terminal", standin_terminal)
+        return agents.launch(start=start, project=tmp_path / project, **options)
+
+    return run
+
+
+@pytest.fixture
+def hear(standin_terminal, monkeypatch):
+    """The agent's AI tool reports an event, as its hook would."""
+
+    def run(event, name="shop-login", began=None, run=None, **said):
+        window = agents.find(name).window
+        env = standin_terminal.opened[window].launch.env
+        monkeypatch.setenv("AE_AGENT", env["AE_AGENT"])
+        monkeypatch.setenv("AE_RUN", run or env["AE_RUN"])
+        hook.record(event, said, tick() if began is None else began)
+        monkeypatch.delenv("AE_AGENT")
+        monkeypatch.delenv("AE_RUN")
+
+    return run
+
+
+@pytest.fixture
+def typed(standin_terminal):
+    return lambda name="shop-login": standin_terminal.typed[agents.find(name).window]
+
+
+@pytest.fixture
+def later(monkeypatch):
+    """Let time pass without waiting for it."""
+    really = time.time
+    passed = []
+    monkeypatch.setattr(agents, "clock", lambda: really() + sum(passed))
+    return passed.append
+
+
+def doing(name="shop-login"):
+    return agents.find(name).doing
+
+
+# Opening an agent
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["start", "resume"])
+def test_every_agent_is_told_who_it_is(launch, standin_terminal, resume):
+    agent = launch(resume=resume)
+
+    env = standin_terminal.opened[agent.window].launch.env
+    assert env["AE_AGENT"] == "shop-login"
+
+
+def test_settings_kept_somewhere_else_are_passed_on(launch, standin_terminal, tmp_path, monkeypatch):
+    monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "data"))
+
+    env = standin_terminal.opened[launch().window].launch.env
+
+    assert env["AE_DATA_DIR"] == str(tmp_path / "data")
+
+
+def test_resuming_goes_back_to_the_conversation_it_had(launch, hear, standin_terminal):
+    launch()
+    hear("started", session="abc-123")
+    hear("ended")
+
+    agent = launch(resume=True)
+
+    assert "abc-123" in standin_terminal.opened[agent.window].launch.command
+
+
+def test_an_agent_that_is_open_is_not_opened_twice(launch, hear, standin_terminal):
+    launch()
+    with pytest.raises(AeError, match="already open"):
+        launch()
+
+    hear("ended")
+    launch()
+    assert len(standin_terminal.opened) == 2
+
+
+def test_a_failed_start_leaves_things_as_they_were(launch, hear, standin_terminal, monkeypatch):
+    def fail(opening):
+        raise AeError("No room.")
+
+    launch("shop-old")
+    hear("started", "shop-old", session="abc-123")
+    hear("ended", "shop-old")
+    monkeypatch.setattr(standin_terminal, "open", fail)
+
+    for name in ("shop-new", "shop-old"):
+        with pytest.raises(AeError, match="No room"):
+            launch(name)
+
+    assert [(agent.name, agent.session) for agent in agents.everyone()] == [("shop-old", "abc-123")]
+
+
+@pytest.mark.parametrize("name", ["", "..", "a/b", "a\\b", "-x", "a]b", "a\nb", "a:b"])
+def test_a_name_that_cannot_be_a_file_or_a_label_is_refused(launch, name):
+    with pytest.raises(AeError, match="name"):
+        launch(name)
+
+
+# Status
+
+
+def test_status_follows_what_the_tool_reports(launch, hear):
+    launch()
+    assert doing() == STARTING
+    for event, wanted in [
+        ("started", READY),
+        ("asked", WORKING),
+        ("step", WORKING),
+        ("question", NEEDS_YOU),
+        ("step over", WORKING),
+        ("finished", DONE),
+        ("asked", WORKING),
+        ("interrupted", READY),
+        ("ended", STOPPED),
+    ]:
+        hear(event)
+        assert doing() == wanted, event
+
+
+def test_a_start_over_eight_seconds_needs_the_owner(launch, hear, later):
+    launch()
+    later(7)
+    assert doing() == STARTING
+    later(2)
+    assert doing() == NEEDS_YOU
+    hear("started")
+    assert doing() == READY
+
+
+@pytest.mark.parametrize("message, wanted", [("Go", NEEDS_YOU), ("", UNKNOWN)])
+def test_a_tool_that_is_silent_until_its_first_message(
+    launch, hear, later, standin_tool, message, wanted
+):
+    standin_tool.silent_until_message = True
+    launch(message=message)
+    assert doing() == (STARTING if message else UNKNOWN)
+    later(9)
+    assert doing() == wanted
+    hear("asked")
+    assert doing() == WORKING
+
+
+@pytest.mark.parametrize("silent", [False, True])
+@pytest.mark.parametrize("message", ["Go", ""])
+def test_with_reports_turned_off_the_status_is_always_unknown(
+    launch, later, standin_tool, silent, message
+):
+    standin_tool.reports_allowed = False
+    standin_tool.silent_until_message = silent
+    launch(message=message)
+    assert doing() == UNKNOWN
+    later(9)
+    assert doing() == UNKNOWN
+
+
+def test_a_tool_that_never_reports_is_unknown(launch):
+    launch(tool=LimitedTool())
+
+    assert doing() == UNKNOWN
+
+
+def test_a_late_event_does_not_replace_a_newer_one(launch, hear):
+    launch()
+    hear("started")
+    early = tick()
+    hear("asked")
+    hear("finished")
+
+    hear("asked", began=early)
+
+    assert doing() == DONE
+
+
+def test_every_program_puts_events_on_the_same_clock():
+    before = tick()
+    code = "from ae.clock import tick; print(tick())"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, check=True)
+
+    assert before <= int(done.stdout) <= tick()
+
+
+def test_a_session_start_that_comes_after_the_first_message_changes_nothing(launch, hear):
+    launch()
+    hear("asked")
+    hear("started", session="abc-123")
+
+    assert doing() == WORKING
+    assert agents.find("shop-login").session == "abc-123"
+
+
+def test_events_from_an_earlier_run_are_ignored(launch, hear):
+    launch()
+    hear("started")
+    hear("ended", run="an earlier one")
+
+    assert doing() == READY
+
+
+def test_one_answer_does_not_hide_another_question(launch, hear):
+    launch()
+    hear("asked")
+    hear("question", thread="a")
+    hear("question", thread="b")
+    hear("step over", thread="a")
+    assert doing() == NEEDS_YOU
+    hear("step over", thread="b")
+    assert doing() == WORKING
+
+
+def test_a_question_stays_open_while_another_step_begins_beside_it(launch, hear):
+    launch()
+    hear("asked")
+    hear("question")
+    hear("step")
+
+    assert doing() == NEEDS_YOU
+
+
+def test_an_event_from_one_part_is_not_late_because_another_part_moved_on(launch, hear):
+    launch()
+    hear("asked")
+    early = tick()
+    hear("finished", alone=False)
+
+    hear("question", thread="a", began=early)
+
+    assert doing() == NEEDS_YOU
+
+
+def test_parts_that_vanished_are_forgotten_when_a_turn_ends_alone(launch, hear):
+    launch()
+    hear("question", thread="a")
+    hear("finished", alone=False)
+    assert doing() == NEEDS_YOU
+    hear("finished")
+    assert doing() == DONE
+
+
+def test_an_agent_whose_window_has_gone_has_stopped(ae, launch, hear, standin_terminal):
+    agent = launch()
+    hear("asked")
+    standin_terminal.close(agent.window)
+
+    assert json.loads(ae("list", "--json").stdout)["agents"][0]["status"] == STOPPED
+
+
+# Hooks
+
+
+def test_a_hook_never_fails_or_speaks(ae, launch, monkeypatch):
+    def quiet(*args, **kwargs):
+        result = ae("hook", *args, **kwargs)
+        assert (result.exit_code, result.output) == (0, "")
+
+    quiet("started")
+    launch()
+    monkeypatch.setenv("AE_AGENT", "shop-login")
+    quiet("started", input="not json")
+    quiet("started", input="[]")
+    quiet("--odd", "things", input="{}")
+    quiet()
+    monkeypatch.setenv("AE_AGENT", "../../nobody")
+    quiet("started", input="{}")
+    monkeypatch.setenv("AE_AGENT", "shop-login")
+    agents.record_path("shop-login").write_text("{oops", encoding="utf-8")
+    quiet("started", input="{}")
+
+
+def test_the_hook_command_records_what_it_is_told(ae, launch, standin_terminal, monkeypatch):
+    env = standin_terminal.opened[launch().window].launch.env
+    for name in ("AE_AGENT", "AE_RUN"):
+        monkeypatch.setenv(name, env[name])
+
+    ae("hook", "started", input='{"session": "é-1"}')
+
+    assert (doing(), agents.find("shop-login").session) == (READY, "é-1")
+
+
+def test_a_hook_does_not_wait_long_for_someone_holding_the_record(launch, hear, monkeypatch):
+    monkeypatch.setattr(agents, "HOOK_PATIENCE", 0.1)
+    launch()
+    with agents.locked("shop-login"):
+        hear("question")
+
+    assert doing() == NEEDS_YOU
+
+
+def test_events_at_the_same_moment_are_all_kept(launch, standin_terminal, monkeypatch):
+    env = standin_terminal.opened[launch().window].launch.env
+    for name in ("AE_AGENT", "AE_RUN"):
+        monkeypatch.setenv(name, env[name])
+    began = tick()
+    parts = [str(number) for number in range(8)]
+    workers = [
+        threading.Thread(target=hook.record, args=("question", {"thread": part}, began))
+        for part in parts
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert sorted(agents.find("shop-login").threads) == parts
+
+
+# Messages
+
+
+def test_a_message_says_who_sent_it_and_is_typed_whole(ae, launch, hear, typed, monkeypatch):
+    launch()
+    hear("started")
+    monkeypatch.setenv("AE_AGENT", "shop-lead")
+
+    result = ae("send", "shop-login", "Look at\n  line 3 — ok?")
+
+    assert result.exit_code == 0
+    assert result.stdout == "Sent to shop-login.\n"
+    assert typed() == ["[message from shop-lead] Look at\n  line 3 — ok?"]
+
+
+def test_a_message_from_outside_an_agent_does_not_claim_to_be_anyone(ae, launch, hear, typed):
+    launch()
+    hear("started")
+    ae("send", "shop-login", "hello")
+
+    assert typed() == ["[message from an unnamed sender] hello"]
+
+
+def test_keys_hidden_in_a_message_are_not_pressed(ae, launch, hear, typed):
+    """Escape stops an agent, and shift-tab changes what it may do without asking."""
+    launch()
+    hear("started")
+    ae("send", "shop-login", "a\x1b[Zb\rc\x03\x9bZ\td\x7f\r\ne")
+
+    assert typed()[0].endswith("] a[Zb\ncZ d\ne")
+
+
+@pytest.mark.parametrize(
+    "text", ["- did it", "-did it", "--did it", "-h is odd", "--json is odd", "-"]
+)
+@pytest.mark.parametrize("options", [[], ["--json"]], ids=["", "json"])
+def test_a_message_may_start_with_a_dash(ae, launch, hear, typed, text, options):
+    launch()
+    hear("started")
+
+    for args in (["shop-login", text, *options], [*options, "shop-login", text]):
+        result = ae("send", *args)
+        assert result.exit_code == 0, result.output
+
+    assert typed() == [f"[message from an unnamed sender] {text}"] * 2
+
+
+def test_send_still_has_help_and_wants_a_message(ae, launch):
+    launch()
+    assert "Message an agent" in ae("send", "--help").stdout
+    assert ae("send", "shop-login").exit_code == 2
+    assert ae("send", "shop-login", "  ").exit_code == 1
+
+
+@pytest.mark.parametrize("before", [["started"], ["asked"], ["asked", "finished"]], ids=str)
+def test_sending_marks_the_agent_working_at_once(ae, launch, hear, standin_terminal, before):
+    launch()
+    for event in before:
+        hear(event)
+    seen = []
+    standin_terminal.while_typing = lambda: seen.append(doing())
+
+    ae("send", "shop-login", "hello")
+
+    assert seen == [WORKING]
+    assert doing() == WORKING
+
+
+def test_the_end_of_an_earlier_turn_does_not_undo_that(ae, launch, hear):
+    launch()
+    hear("asked")
+    early = tick()
+    ae("send", "shop-login", "hello")
+    hear("finished", began=early)
+
+    assert doing() == WORKING
+
+
+UNSAFE = {
+    "starting": [],
+    "asking": ["asked", "question"],
+    "about to ask": ["asked", "step"],
+    "stopped": ["asked", "ended"],
+}
+
+
+@pytest.mark.parametrize("events", UNSAFE.values(), ids=UNSAFE)
+def test_nothing_is_typed_when_it_could_answer_a_question(ae, launch, hear, typed, events):
+    launch()
+    for event in events:
+        hear(event)
+    before = doing()
+
+    result = ae("send", "shop-login", "hello", "--json")
+
+    assert result.exit_code == 0
+    answer = json.loads(result.stdout)
+    assert (answer["outcome"], answer["status"]) == ("held", before)
+    assert answer["reason"]
+    assert typed() == []
+    assert doing() == before
+
+
+def test_nothing_is_typed_after_a_slow_start_or_when_the_status_is_unknown(
+    ae, launch, later, typed, standin_tool
+):
+    launch("shop-slow")
+    later(9)
+    standin_tool.reports_allowed = False
+    launch("shop-dark")
+
+    for name in ("shop-slow", "shop-dark"):
+        result = ae("send", name, "hello")
+        assert result.stdout.startswith(f"Held for {name}")
+        assert typed(name) == []
+
+
+def test_a_question_from_a_helper_holds_messages_after_the_turn_has_ended(ae, launch, hear, typed):
+    launch()
+    hear("asked")
+    hear("step", thread="a")
+    hear("finished", alone=False)
+
+    ae("send", "shop-login", "hello")
+
+    assert typed() == []
+
+
+def test_a_question_that_appears_while_typing_waits_its_turn(launch, hear, standin_terminal):
+    """The hook before a step waits for the typing, so the question can't come up under it."""
+    launch()
+    hear("asked")
+    order = []
+
+    def step():
+        hear("step")
+        order.append("step")
+
+    worker = threading.Thread(target=step)
+
+    def while_typing():
+        worker.start()
+        time.sleep(0.3)
+        order.append("typed")
+
+    standin_terminal.while_typing = while_typing
+    agents.send("shop-login", "hello")
+    worker.join()
+
+    assert order == ["typed", "step"]
+
+
+def test_held_messages_are_typed_in_order_when_it_is_safe(ae, launch, hear, typed):
+    launch()
+    ae("send", "shop-login", "one")
+    ae("send", "shop-login", "two")
+    assert typed() == []
+
+    hear("started")
+
+    assert [text.split("] ")[1] for text in typed()] == ["one", "two"]
+    assert doing() == WORKING
+    hear("finished")
+    assert len(typed()) == 2
+
+
+def test_a_held_message_is_typed_when_the_step_or_question_is_over(ae, launch, hear, typed):
+    launch()
+    hear("asked")
+    hear("question")
+    ae("send", "shop-login", "hello")
+    hear("step over")
+
+    assert len(typed()) == 1
+
+
+def test_held_messages_wait_for_an_agent_that_is_resumed(ae, launch, hear, typed):
+    launch()
+    hear("ended")
+    ae("send", "shop-login", "hello")
+    launch(resume=True)
+    assert typed() == []
+
+    hear("started")
+
+    assert len(typed()) == 1
+
+
+def test_a_message_the_terminal_could_not_type_is_kept(ae, launch, hear, typed, standin_terminal):
+    launch()
+    hear("asked")
+    hear("finished")
+
+    def fail():
+        raise AeError("The terminal is busy.")
+
+    standin_terminal.while_typing = fail
+    result = ae("send", "shop-login", "hello")
+    assert "Held" in result.stdout and "The terminal is busy." in result.stdout
+    assert doing() == DONE
+
+    standin_terminal.while_typing = lambda: None
+    hear("asked")
+    assert len(typed()) == 1
+
+
+def test_a_terminal_that_cannot_type_puts_the_message_on_the_ticket(
+    ae, launch, tmp_path, monkeypatch
+):
+    terminal = LimitedTerminal()
+    monkeypatch.setattr(terminals, "get", lambda name: terminal)
+    store = MemoryStore("shop", ProjectSettings())
+    ticket = store.new(tickets.Draft(title="Login")).id
+    asked = []
+    monkeypatch.setattr(tickets, "open_store", lambda *args: asked.append(args) or store)
+    launch(terminal=terminal, ticket=ticket)
+
+    result = ae("send", "shop-login", "hello", "--json")
+
+    assert json.loads(result.stdout)["outcome"] == "on the ticket"
+    assert store.show(ticket).comments[0].text == "[message from an unnamed sender] hello"
+    assert asked == [("shop", ProjectSettings())]
+
+
+def test_without_a_ticket_the_sender_is_told_what_to_do_by_hand(ae, launch, monkeypatch):
+    terminal = LimitedTerminal()
+    monkeypatch.setattr(terminals, "get", lambda name: terminal)
+    launch(terminal=terminal)
+
+    result = ae("send", "shop-login", "hello")
+
+    assert result.exit_code == 1
+    assert "Type it yourself." in result.stderr
+
+
+# Finding and listing
+
+
+def test_a_short_name_finds_the_agent(launch, monkeypatch):
+    launch("shop-login")
+    launch("shop-lead")
+    assert agents.find("login").name == "shop-login"
+
+    launch("cafe-login", project="cafe")
+    with pytest.raises(AeError) as refusal:
+        agents.find("login")
+    assert "cafe-login" in refusal.value.next_step and "shop-login" in refusal.value.next_step
+
+    monkeypatch.setenv("AE_AGENT", "shop-lead")
+    assert agents.find("login").name == "shop-login"
+
+
+def test_an_agent_nobody_knows_is_reported(ae):
+    result = ae("send", "nobody", "hello", "--json")
+
+    assert result.exit_code == 1
+    assert "nobody" in json.loads(result.stdout)["error"]
+
+
+def test_list_shows_everyone(ae, launch, hear, tmp_path):
+    assert "No agents" in ae("list").stdout
+    assert json.loads(ae("list", "--json").stdout) == {"agents": []}
+
+    launch("shop-login", ticket="12", role="developer")
+    launch("cafe-menu", project="cafe")
+    hear("question")
+    ae("send", "shop-login", "hello")
+
+    lines = ae("list").stdout.splitlines()
+    assert lines[0].split()[:2] == ["cafe-menu", STARTING]
+    assert "shop-login" in lines[1] and NEEDS_YOU in lines[1] and "1 message held" in lines[1]
+    shown = json.loads(ae("list", "--json").stdout)["agents"][1]
+    since = shown.pop("since")
+    assert since.endswith("Z") and since.startswith("20")
+    assert shown == {
+        "name": "shop-login",
+        "project": "shop",
+        "status": NEEDS_YOU,
+        "tool": "standin",
+        "terminal": "standin",
+        "role": "developer",
+        "ticket": "12",
+        "folder": str(tmp_path / "shop-login"),
+        "held": 1,
+    }
+
+
+def test_a_forgotten_agent_is_gone(ae, launch):
+    launch()
+    agents.forget("shop-login")
+    agents.forget("shop-login")
+
+    assert json.loads(ae("list", "--json").stdout) == {"agents": []}
+
+
+# Waiting
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(agents, "LOOK_EVERY", 0.01)
+    monkeypatch.setattr(agents, "SETTLES_IN", 0.3)
+
+
+@pytest.mark.parametrize(
+    "events, wanted",
+    [(["finished"], DONE), (["ended"], STOPPED), (["asked", "question"], NEEDS_YOU)],
+    ids=[DONE, STOPPED, NEEDS_YOU],
+)
+def test_wait_returns_when_one_is_done_stopped_or_needs_the_owner(
+    ae, launch, hear, quick, events, wanted
+):
+    launch("shop-busy")
+    hear("asked", "shop-busy")
+    launch()
+    for event in events:
+        hear(event)
+
+    result = ae("wait", "shop-busy", "login", "--timeout", "5", "--json")
+
+    assert result.exit_code == 0
+    [agent] = json.loads(result.stdout)["agents"]
+    assert (agent["name"], agent["status"]) == ("shop-login", wanted)
+
+
+def test_wait_sees_a_change_while_it_waits(ae, launch, hear, quick):
+    launch()
+    hear("asked")
+    worker = threading.Timer(0.2, hear, ["question"])
+    worker.start()
+
+    assert ae("wait", "login", "--timeout", "5").stdout == "shop-login needs you.\n"
+    worker.join()
+
+
+@pytest.mark.parametrize("event", ["started", "asked"])
+def test_wait_gives_up_after_the_timeout(ae, launch, hear, quick, event):
+    launch()
+    hear(event)
+
+    result = ae("wait", "shop-login", "--timeout", "1")
+
+    assert result.exit_code == 1
+    assert "shop-login" in result.stderr and "1 second" in result.stderr
+
+
+def test_wait_after_a_message_does_not_return_the_previous_done(ae, launch, hear, quick):
+    launch()
+    hear("asked")
+    hear("finished")
+    ae("send", "shop-login", "one more thing")
+
+    assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
+
+
+def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, quick):
+    """A message typed as a turn ends starts the next one straight after it."""
+    launch()
+    hear("asked")
+    hear("finished")
+    worker = threading.Timer(0.1, hear, ["asked"])
+    worker.start()
+
+    assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1
+    worker.join()
+
+
+def test_wait_refuses_when_the_status_can_never_be_told(ae, launch, standin_tool):
+    standin_tool.reports_allowed = False
+    launch()
+
+    result = ae("wait", "shop-login")
+
+    assert result.exit_code == 1
+    assert "can't tell" in result.stderr

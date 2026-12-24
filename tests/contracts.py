@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ae import terminals, tickets, tools
+from ae import status, terminals, tickets, tools
 from ae.errors import AeError, CannotDo
 from ae.modules import Found
 from ae.settings import AUTO
@@ -32,9 +32,10 @@ class ModuleContract:
 
 
 class ToolContract(ModuleContract):
-    """Needs a `module` fixture: the AI tool."""
+    """Needs a `module` fixture: the AI tool. If it reports status, also `events`."""
 
     abilities = tools.ABILITIES
+    events = {}  # status -> (event, what comes with it), as the tool really sends them
 
     def start(self, tmp_path, **changes):
         values = {"name": "shop-login", "folder": tmp_path, "message": AWKWARD, **changes}
@@ -91,6 +92,23 @@ class ToolContract(ModuleContract):
         assert any("abc-123" in part for part in known.command)
         assert known.folder == tmp_path
         assert module.resume(start).command != module.start(start).command
+
+    def test_its_events_mean_what_they_should(self, module, tmp_path):
+        if not module.can(tools.STATUS):
+            assert not module.reports_status(tmp_path)
+            pytest.skip(f"{module.label} says it can't {tools.STATUS}")
+        assert set(self.events) == {
+            status.READY,
+            status.WORKING,
+            status.NEEDS_YOU,
+            status.DONE,
+            status.STOPPED,
+        }
+        for wanted, (event, said) in self.events.items():
+            report = module.report(event, said)
+            asks = report.question == tools.OPEN
+            assert (status.NEEDS_YOU if asks else report.status) == wanted
+        assert module.report("NoSuchEvent", {}) is None
 
     def test_the_skill_goes_in_the_owners_home_folder(self, module):
         assert Path.home() in module.skill_folder.parents

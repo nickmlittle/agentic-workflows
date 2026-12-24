@@ -7,7 +7,7 @@ import subprocess
 from itertools import count
 from pathlib import Path
 
-from ae import terminals, tickets, tools
+from ae import status, terminals, tickets, tools
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import AUTO
@@ -23,9 +23,28 @@ class StandInTool(tools.Tool):
     def __init__(self):
         self.found = Found(Path("standin"), "1.0")
         self.skill_folder = Path.home() / ".standin" / "skills"
+        self.reports_allowed = True
 
     def find(self):
         return self.found
+
+    def reports_status(self, folder):
+        return self.can(tools.STATUS) and self.reports_allowed
+
+    def report(self, event, said):
+        thread = said.get("thread", "")
+        return {
+            "started": tools.Report(status.READY, session=said.get("session", ""), first=True),
+            "asked": tools.Report(status.WORKING),
+            "step": tools.Report(thread=thread, question=tools.MAY_COME),
+            "question": tools.Report(thread=thread, question=tools.OPEN),
+            "step over": tools.Report(thread=thread, question=tools.NONE),
+            "interrupted": tools.Report(status.READY, question=tools.NONE),
+            "finished": tools.Report(
+                status.DONE, question=tools.NONE, alone=said.get("alone", True)
+            ),
+            "ended": tools.Report(status.STOPPED),
+        }.get(event)
 
     def start(self, start):
         return self._launch(start, [])
@@ -65,6 +84,7 @@ class StandInTerminal(terminals.Terminal):
         self.opened = {}  # id -> Opening
         self.typed = {}  # id -> messages
         self.focused = ""
+        self.while_typing = lambda: None
         self._ids = count(1)
 
     def find(self):
@@ -78,6 +98,7 @@ class StandInTerminal(terminals.Terminal):
 
     def send(self, window, text):
         self._must_be_open(window)
+        self.while_typing()
         self.typed[window].append(text)
 
     def focus(self, window):

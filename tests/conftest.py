@@ -34,7 +34,7 @@ def home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "AE_REPO"):
+    for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "AE_REPO", "AE_AGENT", "AE_RUN"):
         monkeypatch.delenv(name, raising=False)
     for name, value in GIT_IDENTITY.items():
         monkeypatch.setenv(name, value)

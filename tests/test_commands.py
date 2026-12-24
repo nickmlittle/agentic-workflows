@@ -10,14 +10,10 @@ from ae.errors import AeError
 NOT_BUILT = [
     ["setup"],
     ["setup", "--defaults"],
-    ["list"],
     ["open", "fix-login", "--ticket", "12", "--role", "reviewer", "--level", "risky"],
-    ["send", "fix-login", "hello"],
-    ["wait", "fix-login", "other", "--timeout", "5"],
     ["focus", "fix-login"],
     ["close", "fix-login"],
     ["finish", "fix-login"],
-    ["hook", "done"],
     ["ticket", "list"],
     ["ticket", "show", "12"],
     ["ticket", "new", "Fix the login"],
@@ -25,7 +21,7 @@ NOT_BUILT = [
     ["ticket", "status", "12", "ready"],
     ["ticket", "link", "12"],
 ]
-FOR_AGENTS = [args for args in NOT_BUILT if args[0] not in ("setup", "hook")]
+FOR_AGENTS = [args for args in NOT_BUILT if args[0] != "setup"]
 
 
 @pytest.mark.parametrize("args", NOT_BUILT, ids=" ".join)
@@ -66,9 +62,9 @@ def test_a_refusal_says_what_to_do_next(ae, monkeypatch):
 
     monkeypatch.setattr("ae.commands.not_built", refuse)
 
-    result = ae("list")
+    result = ae("focus", "fix-login")
     assert result.stderr == "The door is shut.\nKnock first.\n"
-    result = ae("list", "--json")
+    result = ae("focus", "fix-login", "--json")
     assert json.loads(result.stdout) == {
         "error": "The door is shut.",
         "next_step": "Knock first.",

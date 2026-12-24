@@ -10,11 +10,19 @@ from standins import (
     StandInTool,
 )
 
-from ae import process, terminals, tools
+from ae import process, status, terminals, tools
 from ae.settings import ProjectSettings
 
 
 class TestStandInTool(ToolContract):
+    events = {
+        status.READY: ("started", {}),
+        status.WORKING: ("asked", {}),
+        status.NEEDS_YOU: ("question", {}),
+        status.DONE: ("finished", {}),
+        status.STOPPED: ("ended", {}),
+    }
+
     @pytest.fixture
     def module(self):
         return StandInTool()
