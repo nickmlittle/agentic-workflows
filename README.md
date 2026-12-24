@@ -96,15 +96,19 @@ Everything in the menu, and what agents use. `ae review` needs [`gh`](https://cl
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
 
-**An agent that has stopped**, such as when you closed VS Code, goes on where it was: run the same `ae open` or `ae task` again, or pick it in What's running. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
+**An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it in What's running. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
 
 After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
 
 If `ae` can't tell whether an agent is still open, it won't open it again. That can happen when VS Code has crashed and left the agent running: `ae` then says which process to end.
 
-Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
+Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`.
+
+**With VS Code**, agents open in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
 
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
+
+**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. Run `ae` in a terminal in cmux, as cmux doesn't listen to other programs unless you change its settings. A message waits while something is half-typed in that agent's workspace.
 
 ### Worktrees from before the menu
 

@@ -300,7 +300,10 @@ def _problem(said: str) -> AeError:
             "Run this in a terminal in cmux.",
         )
     if "Socket not found" in said or "Failed to connect" in said:
-        return AeError("cmux isn't running.", "Open cmux, and run this in a terminal there.")
+        return AeError(
+            "cmux isn't running, or doesn't let programs connect.",
+            "Open cmux, and run this in a terminal there.",
+        )
     if "someone is typing" in said:
         return AeError("The owner has half-typed something there.")
     if "waiting on a question" in said:

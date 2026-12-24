@@ -544,8 +544,8 @@ def test_an_agent_that_does_not_end_is_reported(open_agent, module, app, monkeyp
 @pytest.mark.parametrize(
     ("cmux_says", "ae_says", "next_step"),
     [
-        ("Socket not found at /x/cmux.sock", "isn't running", "Open cmux"),
-        ("Failed to connect to /x/cmux.sock", "isn't running", "Open cmux"),
+        ("Socket not found at /x/cmux.sock", "isn't running, or", "Open cmux"),
+        ("Failed to connect to /x/cmux.sock", "isn't running, or", "Open cmux"),
         (
             "ERROR: Access denied - only processes started inside cmux can connect",
             "only listens to programs started in it",
