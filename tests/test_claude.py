@@ -177,6 +177,19 @@ def test_the_first_message_cannot_be_taken_for_an_option(module, tmp_path, messa
         assert launch.command[-2:] == ("--", message)
 
 
+def test_a_conversation_goes_on_with_todays_model_and_not_its_last(module, home, tmp_path):
+    """Seen in the real one: it keeps the model it had, unless told or the owner's settings name one."""
+    def model():
+        command = module.resume(Start("a", tmp_path), "abc-123").command
+        return command[command.index("--model") + 1] if "--model" in command else ""
+
+    assert model() == "default"
+    assert "--model" not in module.start(Start("a", tmp_path)).command
+
+    put(home / ".claude" / "settings.json", model="opus")
+    assert model() == ""
+
+
 def test_ask_is_passed_as_claude_code_would_otherwise_choose_auto(module, tmp_path):
     def mode(permissions):
         command = module.start(Start("a", tmp_path, permissions=permissions)).command

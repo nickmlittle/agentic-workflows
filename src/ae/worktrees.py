@@ -518,6 +518,15 @@ def _must_be_ours(tree: Worktree) -> None:
         raise AeError(f"{tree.folder} isn't a worktree of {tree.project}.", "Choose another name.")
 
 
+def identity(folder: Path) -> str:
+    """Another one when a worktree is removed and made again. Empty for anything else."""
+    own, shared = _git_folders(folder) or (None, None)
+    if own is None or own == shared:
+        return ""
+    # git writes this file as it makes the worktree, and never again.
+    return str((own / "commondir").stat().st_mtime_ns)
+
+
 def _git_folders(folder: Path) -> tuple[Path, Path] | None:
     """Where git keeps this checkout's things, and its repo's. The same for a main checkout.
 

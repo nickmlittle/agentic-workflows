@@ -98,6 +98,8 @@ Everything in the menu, and what agents use. `ae review` needs [`gh`](https://cl
 
 **An agent that has stopped**, such as when you closed VS Code, goes on where it was: run the same `ae open` or `ae task` again, or pick it in What's running. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
 
+After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
+
 If `ae` can't tell whether an agent is still open, it won't open it again. That can happen when VS Code has crashed and left the agent running: `ae` then says which process to end.
 
 Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`. Agents open in VS Code, in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.

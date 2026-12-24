@@ -201,15 +201,17 @@ class VSCode(Terminal):
         agent = _parts(window)
         try:
             return _find(agent).ask("has", within=2, tab=agent.tab)["open"]
-        except Gone:
+        except AeError as error:
+            if not agent.is_running:
+                return False
             # The extension may only be restarting, with the agent still there.
-            if agent.is_running:
+            if isinstance(error, Gone):
                 raise AeError(
                     f"VS Code isn't answering, but the agent still runs, as process {agent.pid}.",
                     "If its tab is still in VS Code, try again in a moment. If VS Code has crashed, "
                     f"the owner can end process {agent.pid} in {TASKS}, and then try again.",
                 ) from None
-            return False
+            raise
 
 
 def _parts(window: str) -> Agent:

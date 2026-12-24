@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ae import agents, briefing, terminals, tools
+from ae import agents, briefing, projects, terminals, tools
 from ae.errors import AeError
 from ae.settings import (
     Choice,
@@ -260,6 +260,98 @@ def test_a_worktree_made_again_is_a_new_start(ae, terminal, stopped, shop, git):
     assert "isn't there any more" in result.stdout
     agent = agents.get("shop-login")
     assert (_picked_up(terminal), agent.role, agent.ticket) == ("", "developer", "")
+
+
+@pytest.mark.parametrize("how", ["ae could not open it", "by hand"])
+def test_a_worktree_made_again_is_still_a_new_start_the_next_time(
+    ae, terminal, stopped, shop, git, monkeypatch, how
+):
+    """The folder is there again, but it's another worktree."""
+    stopped("open", "login", "--ticket", "12", "--role", "designer")
+    folder = str(shop.with_name("shop-login"))
+    git("worktree", "remove", folder, cwd=shop)
+    git("branch", "-D", "login", cwd=shop)
+
+    def fail(opening):
+        raise AeError("No room.")
+
+    if how == "by hand":
+        git("worktree", "add", "--no-track", "-b", "login", folder, cwd=shop)
+    else:
+        with monkeypatch.context() as broken:
+            broken.setattr(terminal, "open", fail)
+            assert ae("open", "login").exit_code == 1
+
+    result = ae("open", "login")
+
+    assert "isn't there any more" in result.stdout
+    agent = agents.get("shop-login")
+    assert (_picked_up(terminal), agent.role, agent.ticket) == ("", "developer", "")
+
+
+def test_an_agent_from_before_worktrees_were_told_apart_is_picked_up(ae, terminal, stopped):
+    name = stopped("open", "login")
+    with agents.changing(name) as agent:
+        assert agent.worktree
+        agent.worktree = ""
+
+    ae("open", "login")
+
+    assert _picked_up(terminal) == "talk-1"
+
+
+def test_other_work_in_the_same_worktree_inherits_nothing(ae, terminal, stopped):
+    risky = ("--role", "designer", "--level", "risky")
+    stopped("open", "login", "--ticket", "12", *risky)
+    ae("open", "login", "--ticket", "13")
+    agent = agents.get("shop-login")
+    assert (agent.role, agent.level) == ("developer", "everyday")
+
+    stopped("open", "search", "--ticket", "12", *risky)
+    ae("task", "search")
+    assert agents.get("shop-search").level == "everyday"
+
+
+def test_a_branch_opened_by_name_alone_is_never_for_a_reviewer(ae, stopped):
+    """It would change nothing, and whoever opened it would wait."""
+    stopped("open", "login", "--ticket", "12", "--role", "reviewer")
+
+    result = ae("open", "login", "--ticket", "12")
+
+    assert "with a reviewer" in result.stdout
+    assert agents.get("shop-login").role == "developer"
+
+
+def test_a_reviewer_opened_from_the_menu_is_one_again(ae, terminal, stopped, owner_presses):
+    stopped("open", "login", "--ticket", "12", "--role", "reviewer")
+    owner_presses(RUNNING, ENTER)
+
+    result = ae()
+
+    assert "a reviewer must be new to the work" in result.stdout
+    assert (agents.get("shop-login").role, _picked_up(terminal)) == ("reviewer", "")
+
+
+def test_what_was_opened_while_the_owner_was_asked_is_not_picked_up(
+    ae, terminal, stopped, owner_presses, monkeypatch
+):
+    """Its conversation is another one."""
+    stopped("open", "login", "--ticket", "12")
+    owner_presses()
+
+    def ask(*args):
+        assert ae("open", "login", "--ticket", "13", "--json").exit_code == 0
+        _hear("shop-login", "started", session="talk-2")
+        agents.close("shop-login")
+        return True
+
+    monkeypatch.setattr(projects, "pick", ask)
+
+    result = ae("open", "login")
+
+    assert result.exit_code == 1
+    assert "opened again meanwhile" in result.stderr
+    assert terminal.opened == {}
 
 
 def test_in_json_it_says_which_and_why(ae, stopped, owner_presses):

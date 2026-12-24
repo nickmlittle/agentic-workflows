@@ -86,7 +86,15 @@ def start(
     )
     if not lead:
         typer.echo(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
-    agent = agents.launch(tool, begin, folder, terminal, agents.LEAD, resume=resume)
+    agent = agents.launch(
+        tool,
+        begin,
+        folder,
+        terminal,
+        agents.LEAD,
+        resume=resume,
+        last_run=lead.run if lead else "",
+    )
     with suppress(AeError):  # it's open, which is what matters
         agents.focus(agent.name)
     if resume and agents.ended_at_once(agent.name):
@@ -126,7 +134,7 @@ def open_agent(
     name: str,
     ticket: Optional[str] = typer.Option(None, "--ticket"),
     role: Optional[Role] = typer.Option(
-        None, "--role", help="Unless said, as last time, or else a developer."
+        None, "--role", help="Unless said, as last time if it wasn't a reviewer, or else a developer."
     ),
     level: Optional[Level] = typer.Option(
         None, "--level", help="Unless said, as last time, or else everyday."
@@ -158,7 +166,8 @@ def open_again(agent: agents.Agent) -> None:
     if agent.role == agents.REVIEWER and not agent.ticket and pull_request:
         _review(project, int(pull_request[1]))
     else:
-        _show(*_open(project, name, typer.echo), terminal)
+        last = {"ticket": agent.ticket, "role": agent.role, "level": agent.level}
+        _show(*_open(project, name, typer.echo, **last), terminal)
 
 
 def task(
@@ -224,16 +233,18 @@ def _open(
     """Open a task's agent, and say what became of its conversation. Empty if it never had one.
 
     An agent that has stopped picks up its last one if it can, unless the owner is here and
-    chooses otherwise. What isn't said about it is as it was then.
+    chooses otherwise. What isn't said about it is as it was then, if this is the same work.
     """
     chosen, tool, _ = _choices()
     folder = worktrees.folder_of(project, name)
     before = agents.last(folder.name)
     if before and agents.is_in(before, folder):
-        if role is None and not (ticket and before.role == agents.TASK):
-            role = before.role
         ticket = before.ticket if ticket is None else ticket
-        level = level or before.level
+        # Not a reviewer: whoever opens a branch by its name alone means the one who works on it.
+        if role is None and ticket == before.ticket and before.role != agents.REVIEWER:
+            role = before.role
+        if (role, ticket) == (before.role, before.ticket):
+            level = level or before.level
     role, ticket, level = role or Role.developer.value, ticket or "", level or Level.everyday.value
 
     may_ask = may_ask and owner.can_be_asked()
@@ -257,14 +268,17 @@ def _open(
         message = briefing.first_message(tool, project, role, ticket, pick_up)
     kept = chosen.for_tool(tool.name)
     choice = kept.reviews if role == agents.REVIEWER else getattr(kept, level)
-    agent = _make_and_launch(project, name, role, message, choice, tell, ticket, level, pick_up)
+    last_run = before.run if before and pick_up else ""
+    agent = _make_and_launch(project, name, role, message, choice, tell, ticket, level, last_run)
     if pick_up and agents.ended_at_once(agent.name):
         raise AeError(
             f"{tool.label} couldn't pick up the conversation of {agent.name}. "
             "It may have deleted it.",
             f"To start a new one, run `ae open {name} --new` in the project's folder.",
         )
-    return agent, (PICKED_UP if pick_up else NEW) if before else ""
+    if not before:
+        return agent, ""
+    return agents.get(agent.name), PICKED_UP if pick_up else NEW
 
 
 def _make_and_launch(
@@ -276,8 +290,9 @@ def _make_and_launch(
     tell: worktrees.Tell,
     ticket: str = "",
     level: str = "",
-    pick_up: bool = False,
+    last_run: str = "",
 ) -> agents.Agent:
+    """`last_run` is the one whose conversation it picks up."""
     chosen, tool, terminal = _choices()
     tree = worktrees.make(project, name, tell)
     start = tools.Start(
@@ -289,7 +304,9 @@ def _make_and_launch(
         permissions=chosen.for_tool(tool.name).permissions,
     )
     try:
-        return agents.launch(tool, start, tree.main, terminal, role, ticket, pick_up, level)
+        return agents.launch(
+            tool, start, tree.main, terminal, role, ticket, bool(last_run), level, last_run
+        )
     except AeError as error:
         next_step = f"{error.next_step} {tree.folder} is there: the same command will use it."
         raise AeError(str(error), next_step.strip()) from error

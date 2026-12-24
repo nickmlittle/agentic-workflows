@@ -101,7 +101,7 @@ Agents message you when they're finished or stuck. To hear about the rest, run `
 `ae wait` returns when one of them is:
 - **done:** its turn ended. Read its last ticket comment. Finished, stuck, or stopped early? Answer it, or send it on with `ae send 14-refund "..."`.
 - **needs you:** it's asking the owner something in its own window. You can't answer it. Tell the owner, with `ae focus 14-refund` to get there.
-- **stopped:** its window closed. Find out why, then run the same `ae open` again. It picks up its conversation, rereads the ticket and goes on. If it can't, `ae` says why. If the conversation itself is the trouble, `ae open 14-refund --new` starts a new one: its work is still there.
+- **stopped:** its window closed. Find out why, then run the same `ae open` again. It picks up its conversation, rereads the ticket and goes on. If it can't, `ae` says why. After a long time closed, its AI tool may first ask the owner whether to go on with the whole conversation: it then shows as `needs you`. If the conversation itself is the trouble, `ae open 14-refund --new` starts a new one: its work is still there.
 
 Then wait again, for those still working, and for one that needed the owner once they've answered it.
 

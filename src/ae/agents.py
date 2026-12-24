@@ -57,6 +57,7 @@ class Agent:
     role: str = ""
     ticket: str = ""
     level: str = ""  # of the work, which decides the model. Empty if none was asked for.
+    worktree: str = ""  # which one, as another may since have been made in the same folder
     window: str = ""  # the terminal's own id for it
     run: str = ""  # a new one each time it's opened
     session: str = ""  # the AI tool's own id for the conversation
@@ -138,14 +139,20 @@ def launch(
     ticket: str = "",
     resume: bool = False,
     level: str = "",
+    last_run: str = "",
 ) -> Agent:
-    """Open an agent and begin its record. Every agent is opened through here."""
+    """Open an agent and begin its record. Every agent is opened through here.
+
+    `last_run` is the one whose conversation `resume` was decided for.
+    """
     name = start.name
     before = _load(name)
     if has_name(name, role):
         raise AeError(f"There's already another agent called {name}.", "See it with `ae list`.")
     if before:
         _must_be_closed(before)
+    if resume and last_run and (before is None or before.run != last_run):
+        raise AeError(f"{name} was opened again meanwhile.", "Try again.")
     session = before.session if before and resume else ""
     begin = tool.resume(start, session) if resume else tool.start(start)
     agent = Agent(
@@ -157,6 +164,7 @@ def launch(
         role=role,
         ticket=ticket,
         level=level,
+        worktree=worktrees.identity(start.folder),
         run=secrets.token_hex(8),
         session=session,
         reports=tool.reports_status(start.folder),
@@ -215,9 +223,11 @@ def last(name: str) -> Agent | None:
 
 
 def is_in(agent: Agent, folder: Path) -> bool:
-    """Whether it worked in this folder, and the folder is still there."""
+    """Whether it worked in this folder, and the same worktree is still there."""
     with suppress(OSError):
-        return os.path.samefile(agent.folder, folder)
+        if os.path.samefile(agent.folder, folder):
+            # Older records don't say which worktree it was.
+            return not agent.worktree or agent.worktree == worktrees.identity(folder)
     return False
 
 
@@ -229,7 +239,7 @@ def why_not_pick_up(before: Agent, tool: tools.Tool, folder: Path, role: str, ti
     if role == REVIEWER:
         return "a reviewer must be new to the work"
     if not is_in(before, folder):
-        return "the last one was in a folder that isn't there any more"
+        return "the last one was in a worktree that isn't there any more"
     if before.role != role:
         return f"the last one was with a {'quick task' if before.role == TASK else before.role}"
     if before.ticket != ticket:

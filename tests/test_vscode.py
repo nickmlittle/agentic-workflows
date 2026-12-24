@@ -559,6 +559,26 @@ def test_agents_of_a_window_that_was_closed_are_closed(open_agent, module, code,
     module.close(agent)
 
 
+@pytest.mark.parametrize("problem", ["no answer", "another version"])
+def test_an_agent_that_has_ended_is_closed_whatever_its_window_says(
+    open_agent, module, code, shop, monkeypatch, problem
+):
+    """Or it could never be opened again. Another program may have the window's old number."""
+    agent = open_agent()
+
+    def refuse(*args, **details):
+        raise AeError(problem)
+
+    monkeypatch.setattr(vscode.Window, "ask", refuse)
+    with pytest.raises(AeError, match=problem):
+        module.is_open(agent)
+
+    code.windows.pop(str(shop)).end()
+    monkeypatch.setattr(vscode, "_find", lambda agent: vscode.Window(None, 0, "", 0, 0, (), ""))
+    time.sleep(0.3)
+    assert not module.is_open(agent)
+
+
 def test_an_agent_is_not_taken_for_ended_where_ps_cannot_run(open_agent, module, window, monkeypatch):
     """As in a sandbox on a Mac, which an AI tool may run `ae` in."""
     execute = process._execute

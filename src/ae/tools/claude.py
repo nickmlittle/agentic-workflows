@@ -70,7 +70,12 @@ class Claude(Tool):
         return self._launch(start, [])
 
     def resume(self, start: Start, session: str = "") -> Launch:
-        return self._launch(start, ["--resume", session] if session else ["--continue"])
+        conversation = ["--resume", session] if session else ["--continue"]
+        usual, rules = _settings_for(start.folder)
+        if start.model == AUTO and not any(found.get("model") for found in (*usual, *rules)):
+            # Or it would keep the model it had. A model in the owner's settings already counts.
+            conversation += ["--model", "default"]
+        return self._launch(start, conversation)
 
     def _launch(self, start: Start, conversation: list[str]) -> Launch:
         # "ask" is passed too, as Claude Code may otherwise start in auto mode.
@@ -110,21 +115,11 @@ class Claude(Tool):
 
     def reports_status(self, folder: Path) -> bool:
         """Hooks can be turned off by the owner, the project or a company policy."""
-        policy = [
-            _own_folder() / "remote-settings.json",
-            POLICY_FOLDER / "managed-settings.json",
-            *sorted(POLICY_FOLDER.glob("managed-settings.d/*.json")),
-        ]
-        usual = [
-            _own_folder() / "settings.json",
-            folder / ".claude" / "settings.json",
-            folder / ".claude" / "settings.local.json",
-        ]
-        rules = [_read(path) for path in policy]
+        usual, rules = _settings_for(folder)
         if any(rule.get("allowManagedHooksOnly") is True for rule in rules):
             return False
         # The last one that says anything counts.
-        said = [found.get("disableAllHooks") for found in (*map(_read, usual), *rules)]
+        said = [found.get("disableAllHooks") for found in (*usual, *rules)]
         return next((value for value in reversed(said) if value is not None), False) is not True
 
     def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
@@ -170,6 +165,21 @@ class Claude(Tool):
 
 def _own_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+
+
+def _settings_for(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The owner's and the project's settings, and the company's. The last that says something counts."""
+    policy = [
+        _own_folder() / "remote-settings.json",
+        POLICY_FOLDER / "managed-settings.json",
+        *sorted(POLICY_FOLDER.glob("managed-settings.d/*.json")),
+    ]
+    usual = [
+        _own_folder() / "settings.json",
+        folder / ".claude" / "settings.json",
+        folder / ".claude" / "settings.local.json",
+    ]
+    return [_read(path) for path in usual], [_read(path) for path in policy]
 
 
 def _may_read(folder: Path) -> str:
