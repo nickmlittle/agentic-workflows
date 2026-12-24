@@ -80,7 +80,7 @@ class Window:
         # It stops before we do, so that it never does what we've given up on.
         before = (time.time() + within * 0.85) * 1000
         # Checked first, as Windows takes two seconds to say that nobody is listening.
-        if not _is_running(self.pid):
+        if not process.is_running(self.pid):
             files.remove(self.file)
             raise Gone("That VS Code window isn't open.")
         body = json.dumps({"do": do, "before": before, **details})
@@ -111,11 +111,11 @@ class Agent:
 
     @property
     def is_running(self) -> bool:
-        if not _is_running(self.pid):
+        if not process.is_running(self.pid):
             return False
         # The system gives a number that's free again to another program. If it can't be
         # told, it's the agent: taking it for ended could lose its work.
-        began = _began(self.pid)
+        began = process.began(self.pid)
         return not (began and self.began) or began == self.began
 
 
@@ -166,7 +166,7 @@ class VSCode(Terminal):
             # VS Code may have been started from somewhere with a shorter PATH.
             env={"PATH": os.environ.get("PATH", ""), **opening.launch.env},
         )
-        return f"{window.name}/{answer['tab']}/{answer['pid']}/{_began(answer['pid'])}"
+        return f"{window.name}/{answer['tab']}/{answer['pid']}/{process.began(answer['pid'])}"
 
     def send(self, window: str, text: str) -> None:
         agent = _parts(window)
@@ -389,50 +389,6 @@ def _installed_version() -> str:
         if line.strip().startswith(wanted):
             return line.strip()[len(wanted) :]
     return ""
-
-
-if sys.platform == "win32":
-    import ctypes
-
-    def _is_running(pid: int) -> bool:
-        return bool(_began(pid))
-
-    def _began(pid: int) -> str:
-        """Empty if it isn't running."""
-        kernel = ctypes.WinDLL("kernel32")
-        kernel.OpenProcess.restype = ctypes.c_void_p
-        kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
-        kernel.GetProcessTimes.argtypes = (ctypes.c_void_p, *[ctypes.c_void_p] * 4)
-        kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
-        handle = kernel.OpenProcess(0x101000, False, pid)  # to wait for it, and to ask when
-        if not handle:
-            return ""
-        try:
-            if kernel.WaitForSingleObject(handle, 0) != 0x102:  # it has ended
-                return ""
-            times = [ctypes.c_uint64() for _ in range(4)]
-            if not kernel.GetProcessTimes(handle, *map(ctypes.byref, times)):
-                return ""
-            return str(times[0].value)
-        finally:
-            kernel.CloseHandle(handle)
-
-else:
-
-    def _is_running(pid: int) -> bool:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass  # it's there, but not ours
-        return True
-
-    def _began(pid: int) -> str:
-        """Empty if it isn't running, or in a sandbox, where macOS doesn't let `ps` run."""
-        # The same wherever the laptop is, and in whatever language.
-        ask = ["env", "TZ=UTC0", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)]
-        return "-".join(process.run(ask, timeout=process.QUICK).stdout.split())
 
 
 MODULE = VSCode

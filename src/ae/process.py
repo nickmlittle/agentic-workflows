@@ -95,3 +95,47 @@ def _stop(program_run: subprocess.Popen) -> None:
 
 def _decode(output: bytes) -> str:
     return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+if sys.platform == "win32":
+    import ctypes
+
+    def is_running(pid: int) -> bool:
+        return bool(began(pid))
+
+    def began(pid: int) -> str:
+        """Empty if it isn't running."""
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        kernel.GetProcessTimes.argtypes = (ctypes.c_void_p, *[ctypes.c_void_p] * 4)
+        kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel.OpenProcess(0x101000, False, pid)  # to wait for it, and to ask when
+        if not handle:
+            return ""
+        try:
+            if kernel.WaitForSingleObject(handle, 0) != 0x102:  # it has ended
+                return ""
+            times = [ctypes.c_uint64() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *map(ctypes.byref, times)):
+                return ""
+            return str(times[0].value)
+        finally:
+            kernel.CloseHandle(handle)
+
+else:
+
+    def is_running(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass  # it's there, but not ours
+        return True
+
+    def began(pid: int) -> str:
+        """Empty if it isn't running, or in a sandbox, where macOS doesn't let `ps` run."""
+        # The same wherever the laptop is, and in whatever language.
+        ask = ["env", "TZ=UTC0", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)]
+        return "-".join(run(ask, timeout=QUICK).stdout.split())
