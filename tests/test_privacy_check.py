@@ -110,6 +110,14 @@ def test_looks_at_what_was_added_and_taken_out_again(repo, commit, git):
     assert PERSON not in result.stdout
 
 
+def test_looks_at_the_whole_of_an_added_line(repo, commit, git):
+    start = git("rev-parse", "HEAD", cwd=repo)
+    commit("s" + PERSON[3:])
+    commit("fine")
+
+    assert check(repo, f"{start}..HEAD").returncode == 1
+
+
 def test_added_code_is_not_mistaken_for_an_address(repo, commit, git):
     start = git("rev-parse", "HEAD", cwd=repo)
     commit("@pytest.fixture\ndef one(): ...\n")
