@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>The ae control panel</title>
+<style>
+:root { --desk:#d5dde0; --ink:#152126; --soft:#48585f; --line:#aebbc0; --here:#fff; --act:#0a5a66; --mono:Menlo,Consolas,"DejaVu Sans Mono",monospace; }
+@media (prefers-color-scheme:dark) { :root { --desk:#263238; --ink:#e8eef0; --soft:#aebcc2; --line:#47565d; --here:#35444b; --act:#8fd3dd; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--desk); color:var(--ink); font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif; display:grid; grid-template-columns:236px minmax(0,1fr); min-height:100vh; }
+button, select { font:inherit; color:inherit; }
+button:focus-visible, select:focus-visible, a:focus-visible, #term:focus-visible { outline:3px solid var(--act); outline-offset:2px; }
+nav { padding:18px 10px 18px 14px; border-right:1px solid var(--line); }
+nav h2 { font-size:14px; margin:16px 0 4px 10px; } nav h2:first-child { margin-top:0; }
+nav button { display:block; width:100%; text-align:left; border:0; background:none; padding:5px 10px; border-radius:6px; cursor:pointer; line-height:1.3; }
+nav button:hover { background:color-mix(in srgb,var(--here) 50%,transparent); }
+nav button[aria-current=true] { background:var(--here); font-weight:600; }
+nav a { display:block; margin:18px 10px 0; color:var(--act); }
+main { padding:18px 26px 24px; min-width:0; }
+#brief { margin:0 0 12px; min-height:46px; max-width:760px; } #brief p { margin:0; } #brief .want { color:var(--soft); }
+#stage { position:relative; width:max-content; max-width:100%; }
+#frame { border-radius:9px; overflow:hidden; border:1px solid #0008; box-shadow:0 8px 24px #0003; }
+#bar { background:#c3c9cc; color:#222; font-size:13px; padding:4px 12px; text-align:center; }
+#term { font-family:var(--mono); white-space:pre; padding:6px 0 6px 4px; overflow:hidden; outline-offset:-3px !important; }
+#term div { height:1.32em; line-height:1.32em; } #term b { font-weight:700; }
+.dark { background:#16191b; color:#c9cfd1; } .dark b { color:#fff; } .light { background:#fff; color:#333; } .light b { color:#000; }
+.shell { background:#012456; color:#eeedf0; --mono:Consolas,"Lucida Console",Menlo,monospace; } .shell b { color:#fff; }
+.caret { display:inline-block; width:.6em; height:1.1em; vertical-align:text-bottom; background:currentColor; }
+.win { display:grid; font-size:13px; background:#1d2023; color:#d5dadc; overflow:hidden; position:relative; }
+.win.cmux, .win.code { grid-template-columns:210px minmax(0,1fr); } .win.code { grid-template-rows:1fr 26px; }
+.side { background:#292d31; padding:8px; overflow:hidden; } .side p { margin:10px 6px 2px; color:#a7b0b4; }
+.side button { display:flex; justify-content:space-between; gap:6px; width:100%; border:0; background:none; text-align:left; padding:4px 6px; border-radius:5px; cursor:pointer; }
+.side button span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .side button.on { background:#444b51; } .side button.ae { background:#0a5a66; color:#fff; font-weight:600; margin-bottom:6px; }
+.side i { font-style:normal; font-weight:700; }
+.talk { font-family:var(--mono); white-space:pre-wrap; padding:12px 14px; overflow:auto; line-height:1.45; display:flex; flex-direction:column; justify-content:flex-end; min-height:0; }
+.box { border:1px solid #6b757a; border-radius:6px; padding:7px 9px; margin-top:12px; } .ghost { color:#929ca1; }
+.status { grid-column:1/-1; background:#0a5a66; color:#fff; padding:2px 8px; display:flex; gap:14px; } .status button { border:0; background:none; cursor:pointer; padding:0 6px; font-weight:600; }
+.toast { position:absolute; right:12px; top:12px; width:300px; background:#f5f7f7; color:#1a1f21; border:0; border-radius:9px; padding:10px 13px; text-align:left; cursor:pointer; box-shadow:0 6px 20px #0008; } .toast b { display:block; }
+.page { background:#fff; color:#222; padding:18px; overflow:auto; } .page h3 { margin:0 0 12px; font-size:18px; } .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; } .three div { border:1px solid #aaa; border-radius:8px; padding:12px; min-height:180px; } .three ul { padding-left:18px; margin:6px 0; }
+#keys { color:var(--soft); margin:9px 0 0; min-height:44px; max-width:760px; }
+#under { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:8px; align-items:center; } #under label { display:flex; gap:6px; align-items:center; } #under select, #under button { background:var(--here); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+@media (max-width:900px) { body { display:block; } nav { border:0; border-bottom:1px solid var(--line); } #stage { overflow-x:auto; } }
+</style>
+<nav aria-label="Moments"><h2>Moments</h2><div id="moments"></div><h2>States</h2><div id="states"></div><a href="intent-review.md">The intent review</a></nav>
+<main>
+  <div id="brief" aria-live="polite"><p class="want"></p><p class="go"></p></div>
+  <div id="stage"><div id="frame"><div id="bar"></div><div id="term" tabindex="0" role="application" aria-label="The drawing. Use the arrow keys and enter."></div><div id="win" hidden></div></div></div>
+  <p id="keys"></p>
+  <div id="under">
+    <button id="again">Start this moment again</button>
+    <button id="nudge">Make someone need you</button>
+    <label>Size <select id="size"><option value="80x24">80 by 24</option><option value="100x30">100 by 30</option><option value="120x40">120 by 40</option><option value="56x12">56 by 12</option></select></label>
+    <label>Look <select id="theme"><option value="dark">dark</option><option value="light">light</option><option value="shell">classic PowerShell</option></select></label>
+    <label>Agents open in <select id="where"><option value="cmux">cmux</option><option value="code">VS Code</option></select></label>
+  </div>
+</main>
+<script src="world.js"></script>
+<script src="panel.js"></script>
+<script>
+'use strict';
+const store = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* it isn't needed */ } } };
+
+function begin(m) {
+  moment = m;
+  world = { repos: REPOS(), tidy: [{ name: 'harbor-shop-12-teapot', on: true }, { name: 'recipe-box-18-import', on: true }], answers: firstOf(ANSWERS), setup: firstOf(SETUP), ...m.make() };
+  ui = { stack: [], msg: '', win: null, notice: null };
+  home();
+  if (world.first) ui.stack = [{ name: 'first', args: {}, cur: null, text: '' }];
+  setSize(m.size || (look.wasSmall ? '80x24' : `${look.cols}x${look.rows}`));
+  look.wasSmall = Boolean(m.size);
+  if (m.at) goTo(byId(m.at));
+  if (m.later) later(6000, world, () => needs(byId(m.later), 'wants to change package.json'));
+  store.set('moment', m.id);
+  draw();
+  $('term').focus({ preventScroll: true });
+}
+function needs(a, reason) {
+  if (!a) return;
+  Object.assign(a, { doing: 'needs', why: reason, since: Date.now() });
+  if (ui.win?.kind === 'agent' && ui.win.id !== a.id) ui.notice = a.id;
+}
+function setSize(size) { [look.cols, look.rows] = size.split('x').map(Number); $('size').value = size; }
+
+function esc(text) { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\u0001/g, '<span class="caret"></span>'); }
+function draw() {
+  const px = look.cols > 100 ? 12.5 : look.cols > 80 ? 13.5 : 15, term = $('term'), win = $('win');
+  const drawn = screen();
+  term.className = look.theme; term.style.fontSize = `${px}px`;
+  term.innerHTML = drawn.lines.map((line) => `<div>${line.map(([text, style]) => (style === 'b' ? `<b>${esc(text)}</b>` : esc(text || ''))).join('') || ' '}</div>`).join('');
+  term.style.width = `calc(${look.cols}ch + 8px)`; term.style.height = `calc(${(look.rows * 1.32).toFixed(2)}em + 12px)`;
+  $('bar').textContent = ui.win ? barFor(ui.win) : `ae${needing().length ? ` (${needing().length} need${needing().length > 1 ? '' : 's'} you)` : ''}`;
+  term.hidden = false;
+  const box = { w: term.offsetWidth, h: term.offsetHeight };
+  const small = look.cols < 80;
+  term.hidden = Boolean(ui.win); win.hidden = !ui.win;
+  if (ui.win) { drawWindow(win); win.firstElementChild.style.width = `${small ? 720 : box.w}px`; win.firstElementChild.style.height = `${small ? 400 : box.h}px`; }
+  document.title = `${needing().length ? `(${needing().length}) ` : ''}The ae control panel`;
+  for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.id === moment.id);
+  $('brief').children[0].textContent = moment.want; $('brief').children[1].textContent = moment.go;
+  $('keys').textContent = keysFor();
+}
+const barFor = (win) => ({ agent: `${look.where === 'cmux' ? 'cmux' : 'Visual Studio Code'}: the agent's own window, not ae`, browser: 'Your browser: localhost:4710', shell: 'Your terminal' })[win.kind];
+function keysFor() {
+  if (!ui.win) return 'Click the drawing if the keys do nothing. Its text is what the real one could show, in fixed-width letters.';
+  if (ui.win.kind === 'browser') return 'Here, esc goes back to ae.';
+  if (ui.win.kind === 'shell') return ui.win.night ? 'Press enter for the next morning.' : 'Press enter to type ae.';
+  const real = look.where === 'cmux' ? 'For real, you\'d click ae at the top of cmux\'s sidebar.' : 'For real, ae at the bottom goes back to the panel, and the number beside it to the next one that needs you.';
+  return `Here, enter answers and esc goes back to ae.${ui.notice ? ' Tab goes to the one in the notice.' : ''} ${real}`;
+}
+function drawWindow(el) {
+  const { win } = ui;
+  if (win.kind === 'shell') { el.innerHTML = `<div class="win"><div class="talk ${look.theme}" style="justify-content:flex-start">${esc(win.text)}\n\n$ ae<span class="caret"></span></div></div>`; return; }
+  if (win.kind === 'browser') { el.innerHTML = '<div class="win"><div class="page"><h3>Shopping list, three ways</h3><div class="three"><div><b>1. By shop aisle</b><ul><li>Vegetables: leeks, carrots</li><li>Dairy: butter</li><li>Dry: rice</li></ul></div><div><b>2. By recipe</b><ul><li>Soup: leeks, butter</li><li>Pilaf: rice, carrots</li></ul></div><div><b>3. One plain list</b><ul><li>leeks</li><li>carrots</li><li>butter</li><li>rice</li></ul></div></div></div></div>'; return; }
+  const a = byId(win.id), n = needing().length, code = look.where === 'code';
+  const item = (x) => `<button data-go="${esc(x.id)}" class="${x.id === a.id ? 'on' : ''}"><span>${esc(x.name)}</span><i>${isStuck(x) || x.doing === 'said' ? 'needs you' : ''}</i></button>`;
+  const groups = [...new Set(running().map((x) => x.project))].filter((p) => !code || p === a.project);
+  const side = `${code ? '<p>ae: agents</p>' : `<button class="ae" data-back><span>ae</span><i>${n ? `${n} need${n > 1 ? '' : 's'} you` : ''}</i></button>`}${groups.map((p) => `<p>${esc(cut(p, 26))}</p>${inProject(p).map(item).join('')}`).join('')}`;
+  const notice = ui.notice && byId(ui.notice);
+  el.innerHTML = `<div class="win ${look.where}"><div class="side">${side}</div><div class="talk"><div>${esc(a.talk.join('\n'))}</div><div class="box">&gt; ${win.typed ? `${esc(win.typed)}<span class="caret"></span>` : `<span class="caret"></span><span class="ghost">${esc(a.suggest || '')}</span>`}</div></div>${code ? `<div class="status"><span>${esc(cut(a.project, 40))}</span><button data-back>ae</button><button data-next>${n ? `${n} need${n > 1 ? '' : 's'} you` : 'nobody needs you'}</button></div>` : ''}${notice ? `<button class="toast" data-go="${esc(notice.id)}"><b>${esc(cut(byName(notice.id), 60))} needs you</b>It ${esc(notice.why)}. Go to it</button>` : ''}</div>`;
+  const talk = el.querySelector('.talk'); talk.scrollTop = talk.scrollHeight;
+}
+function comeBack() {
+  ui.win = null; ui.notice = null;
+  if (!['wrap', 'drawings'].includes(top_().name) || (top_().name === 'drawings' && byId(top_().args.id)?.doing !== 'needs')) home();
+  else if (top_().name === 'wrap') top_().cur = null;
+}
+function answer() {
+  const { win } = ui, a = byId(win.id), next = a.next.shift();
+  a.talk = [...a.talk, '', `> ${win.typed || a.suggest || 'Go on'}`]; win.typed = '';
+  Object.assign(a, { doing: 'working', why: '', since: Date.now(), drawings: 0, suggest: '' });
+  if (next) later(700, world, () => { a.talk = [...a.talk, '', ...next.say.split('\n')]; a.suggest = next.suggest || ''; if (!next.then) { a.doing = 'idle'; if (ui.win?.id !== a.id) { a.doing = 'said'; a.why = 'has another question'; } } });
+}
+function choose(row) { if (row) { ui.msg = ''; row.go(); } }
+function press(key) {
+    if (ui.win) {
+    const { win } = ui;
+    if (win.kind === 'shell') {
+      if (key !== 'Enter') return;
+      ui.win = null; home();
+      if (win.night) for (const p of world.projects) if (p.wrapped === 'today') p.wrapped = 'yesterday';
+      if (moment.id === 'first' && world.first) ui.stack = [{ name: 'first', args: {}, cur: null, text: '' }];
+    } else if (key === 'Escape') comeBack();
+    else if (win.kind === 'agent') {
+      if (key === 'Tab' && ui.notice) goTo(byId(ui.notice)); else if (key === 'Enter') answer(); else if (key === 'Backspace') win.typed = win.typed.slice(0, -1); else if (key.length === 1) win.typed += key;
+    }
+    return draw();
+  }
+  const { page, frame } = screen(), rows = rowsOf(page), at = rows.findIndex((r) => r.id === frame.cur);
+  if (key === 'ArrowDown' || key === 'ArrowUp') { if (rows.length) frame.cur = rows[(at + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].id; ui.msg = ''; }
+  else if (key === 'Escape') { if (page.filter && frame.text) frame.text = ''; else if (page.esc) page.esc(); else pop(); }
+  else if (key === 'Enter') { if (page.ask) { ui.msg = ''; page.ask.done(frame.text.trim()); } else choose(rows[at]); }
+  else if (page.ask || page.filter) { if (key === 'Backspace') frame.text = frame.text.slice(0, -1); else if (key.length === 1 && frame.text.length < 300) frame.text += page.filter ? key.toLowerCase() : key; ui.msg = ''; if (page.filter) frame.cur = null; }
+  draw();
+}
+document.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.target.closest('select, nav, #under')) return;
+  const { key } = event;
+  if (key === 'Tab' && !(ui.win && ui.notice)) return;
+  if (key.length > 1 && !['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Backspace', 'Tab'].includes(key)) return;
+  event.preventDefault(); press(key);
+});
+$('win').addEventListener('click', (event) => {
+  const b = event.target.closest('button'); if (!b) return;
+  if ('back' in b.dataset) comeBack(); else if ('next' in b.dataset) goTo(needing().find((a) => a.id !== ui.win.id) || byId(ui.win.id)); else goTo(byId(b.dataset.go));
+  draw(); $('term').focus({ preventScroll: true });
+});
+const backToKeys = () => { document.activeElement?.blur(); $('term').focus({ preventScroll: true }); };
+for (const [where, all] of [['moments', MOMENTS], ['states', STATES]]) for (const m of all) { const b = document.createElement('button'); b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => { begin(m); backToKeys(); }; $(where).append(b); }
+$('again').onclick = () => { begin(moment); backToKeys(); };
+$('nudge').onclick = () => { const a = working().filter((x) => x.id !== ui.win?.id).sort((x, y) => x.since - y.since)[0]; if (a) needs(a, 'has a question for you'); draw(); backToKeys(); };
+$('size').onchange = (e) => { setSize(e.target.value); look.wasSmall = false; draw(); backToKeys(); };
+$('theme').onchange = (e) => { look.theme = e.target.value; draw(); backToKeys(); };
+$('where').onchange = (e) => { look.where = e.target.value; draw(); backToKeys(); };
+setInterval(() => { if (!ui.win) draw(); }, 5000);
+begin([...MOMENTS, ...STATES].find((m) => m.id === store.get('moment')) || MOMENTS[0]);
+</script>
+</html>
