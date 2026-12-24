@@ -12,6 +12,8 @@ uv run --isolated --python 3.9 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
+Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
+
 This repo is public. Use invented examples, and commit with a GitHub no-reply address.
 
 ## Where things go

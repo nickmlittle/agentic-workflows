@@ -8,16 +8,38 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. Runs on main are never cancelled:
+# each has a group of its own, as GitHub also drops a run that waits when another joins it.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  tests:
-    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+  # The oldest supported Python and a recent one. Both on one Mac, as each Mac is a long wait.
+  mac-tests:
+    name: Tests (macos-latest, Python 3.9 and 3.13)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Python 3.9
+        run: uv run --isolated --python 3.9 pytest
+      - name: Python 3.13
+        if: ${{ !cancelled() }} # Even if 3.9 failed. The job fails if either does.
+        run: uv run --isolated --python 3.13 pytest
+
+  windows-tests:
+    name: Tests (windows-latest, Python ${{ matrix.python }})
+    runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-        # The oldest supported and a recent one.
         python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

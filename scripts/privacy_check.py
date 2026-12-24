@@ -59,11 +59,14 @@ def main(commits):
             continue
         found |= look(name, git("-C", top, "show", f":{name}"))
     if commits:
-        for commit in git("rev-list", commits).split():
+        for line in git("rev-list", "--parents", commits).splitlines():
+            commit, *parents = line.split()
             details = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit)
             found |= look(f"commit {commit[:10]}", details)
             changes = git("show", "--format=", "--no-ext-diff", "--text", "-U0", commit)
-            added = [line[1:] for line in changes.splitlines() if line.startswith("+")]
+            # A merge has a mark for each parent before the line.
+            marks = max(1, len(parents))
+            added = [line[marks:] for line in changes.splitlines() if line.startswith("+")]
             found |= look(f"commit {commit[:10]}, added line", "\n".join(added))
     return 1 if found else 0
 
