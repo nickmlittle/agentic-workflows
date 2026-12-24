@@ -1,0 +1,178 @@
+"""Claude Code."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+from ae import files, hook, process
+from ae.errors import AeError
+from ae.modules import Found
+from ae.settings import AUTO, data_dir
+from ae.status import DONE, NEEDS_YOU, READY, STOPPED, WORKING
+from ae.tools import MAY_COME, NONE, OPEN, Launch, Report, Start, Tool
+
+# Where a company puts settings that nobody on the laptop can change.
+POLICY_FOLDER = Path(
+    {
+        "darwin": "/Library/Application Support/ClaudeCode",
+        "win32": r"C:\Program Files\ClaudeCode",
+    }.get(sys.platform, "/etc/claude-code")
+)
+
+# Each event `report` knows, and which kinds of it to hear about.
+EVENTS = {
+    "SessionStart": "",
+    "UserPromptSubmit": "",
+    "PreToolUse": "",
+    "PermissionRequest": "",
+    "Elicitation": "",
+    "Notification": "permission_prompt|agent_needs_input|elicitation_dialog|elicitation_url_dialog",
+    "PostToolBatch": "",
+    "SubagentStop": "",
+    "Stop": "",
+    "StopFailure": "",
+    "Interrupt": "",
+    "SessionEnd": "",
+}
+STILL_AT_WORK = ("subagent", "workflow")  # their end starts another turn
+MAY_ASK = (*STILL_AT_WORK, "teammate")
+
+
+class Claude(Tool):
+    name = "claude"
+    label = "Claude Code"
+    how_to_install = "See https://code.claude.com/docs/en/setup"
+    models = (AUTO, "opus", "sonnet", "haiku", "fable")
+    efforts = (AUTO, "low", "medium", "high", "xhigh", "max")
+
+    @property
+    def skill_folder(self) -> Path:
+        return _own_folder() / "skills"
+
+    def find(self) -> Found | None:
+        path = shutil.which("claude")
+        if path is None:
+            return None
+        try:
+            done = process.run(["claude", "--version"])
+        except (AeError, OSError):
+            return Found(Path(path))
+        said = done.stdout.split()
+        return Found(Path(path), said[0] if said and done.returncode == 0 else "")
+
+    def start(self, start: Start) -> Launch:
+        return self._launch(start, [])
+
+    def resume(self, start: Start, session: str = "") -> Launch:
+        return self._launch(start, ["--resume", session] if session else ["--continue"])
+
+    def _launch(self, start: Start, conversation: list[str]) -> Launch:
+        # "ask" is passed too, as Claude Code may otherwise start in auto mode.
+        mode = {"ask": "default", "auto": "auto"}[start.permissions]
+        command = ["claude", *conversation, "--name", start.name, "--permission-mode", mode]
+        command += ["--settings", str(_hooks_file())]
+        if start.model != AUTO:
+            command += ["--model", start.model]
+        if start.effort != AUTO:
+            command += ["--effort", start.effort]
+        if start.message:
+            command += ["--", start.message]
+        return Launch(tuple(command), start.folder)
+
+    def reports_status(self, folder: Path) -> bool:
+        """Hooks can be turned off by the owner, the project or a company policy."""
+        policy = [
+            _own_folder() / "remote-settings.json",
+            POLICY_FOLDER / "managed-settings.json",
+            *sorted(POLICY_FOLDER.glob("managed-settings.d/*.json")),
+        ]
+        usual = [
+            _own_folder() / "settings.json",
+            folder / ".claude" / "settings.json",
+            folder / ".claude" / "settings.local.json",
+        ]
+        rules = [_read(path) for path in policy]
+        if any(rule.get("allowManagedHooksOnly") is True for rule in rules):
+            return False
+        # The last one that says anything counts.
+        said = [found.get("disableAllHooks") for found in (*map(_read, usual), *rules)]
+        return next((value for value in reversed(said) if value is not None), False) is not True
+
+    def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
+        helper = str(said.get("agent_id") or "")  # only in a subagent
+        if event in ("PermissionRequest", "Elicitation"):
+            return Report(thread=helper, question=OPEN)
+        if event == "Notification":
+            return Report(thread=helper or None, question=OPEN)
+        if helper:
+            question = {"PreToolUse": MAY_COME, "PostToolBatch": NONE, "SubagentStop": NONE}
+            return Report(thread=helper, question=question[event]) if event in question else None
+
+        session = str(said.get("session_id") or "")
+        if event == "SessionStart":
+            if said.get("source") == "compact":  # in the middle of a turn
+                return Report(session=session)
+            return Report(READY, session=session, first=True)
+        if event == "UserPromptSubmit":
+            # Can come while a step is under way, so it says nothing about questions.
+            return Report(WORKING, session=session)
+        if event == "PreToolUse":
+            return Report(WORKING, question=MAY_COME)
+        if event == "PostToolBatch":
+            return Report(WORKING, question=NONE)
+        if event == "Stop":
+            # Older versions don't say what is still running.
+            tasks = said.get("background_tasks")
+            kinds = {task.get("type") for task in tasks or []}
+            return Report(
+                WORKING if kinds.intersection(STILL_AT_WORK) else DONE,
+                session=session,
+                question=NONE,
+                alone=tasks is not None and not kinds.intersection(MAY_ASK),
+            )
+        if event == "StopFailure":
+            return Report(NEEDS_YOU, question=NONE)
+        if event == "Interrupt":
+            return Report(READY, question=NONE)
+        if event == "SessionEnd" and said.get("reason") not in ("clear", "resume"):
+            return Report(STOPPED)
+        return None
+
+
+def _own_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+
+
+def _hooks_file() -> Path:
+    """Passed with --settings, which adds to the owner's own settings and changes none."""
+    hooks = {}
+    for event, kinds in EVENTS.items():
+        program, *args = hook.command(event)
+        run = {"type": "command", "command": program, "args": args, "timeout": 10}
+        hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
+    path = data_dir() / "claude-hooks.json"
+    text = json.dumps({"hooks": hooks}, indent=2, ensure_ascii=False) + "\n"
+    try:
+        # Agents that are open read it too, so it's only touched when it differs.
+        if not path.exists() or files.read(path) != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            files.write(path, text)
+    except OSError as error:
+        raise AeError(f"Can't save {path}: {error}") from error
+    return path
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+MODULE = Claude

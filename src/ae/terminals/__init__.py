@@ -18,6 +18,8 @@ CLOSE = "close an agent"
 SEE = "see whether an agent is open"
 ABILITIES = (SEND, FOCUS, CLOSE, SEE)
 
+TYPES_WITHIN = 3  # seconds
+
 
 @dataclass(frozen=True)
 class Opening:
@@ -41,7 +43,9 @@ class Terminal(Module):
     def send(self, window: str, text: str) -> None:
         """Type `text` as one message, whatever is in it, and enter it.
 
-        Whether it's safe to type now is for the caller to have checked.
+        Whether it's safe to type now is for the caller to have checked. That holds for
+        TYPES_WITHIN seconds, as the agent is kept waiting meanwhile. So give up by then,
+        and make sure that nothing is typed later.
         """
         raise self.refuse(SEND)
 

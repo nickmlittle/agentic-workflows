@@ -33,6 +33,8 @@ def show_help(ctx: typer.Context) -> None:
 app = _group("One command for running coding agents.")
 ticket = _group("Tickets, whichever store is in use.")
 
+COMMANDS = {"send": agents.SendCommand, "hook": agents.HookCommand}
+
 for name, function in {
     "setup": setup.setup,
     "doctor": old.doctor,
@@ -53,7 +55,7 @@ for name, function in {
     "ctx": old.ctx,
     "help": show_help,
 }.items():
-    app.command(name, cls=Command)(function)
+    app.command(name, cls=COMMANDS.get(name, Command))(function)
 
 for name, function in {
     "list": tickets.list_tickets,

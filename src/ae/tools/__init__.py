@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 from ae.errors import AeError
 from ae.modules import Module, load
@@ -45,18 +45,50 @@ class Launch:
     env: Mapping[str, str] = field(default_factory=dict)  # added to the usual ones
 
 
+# Whether part of an agent may be asking the owner something. Typing then could answer it.
+MAY_COME = "may come"  # a step that could ask has begun
+OPEN = "open"
+NONE = "none"
+
+
+@dataclass(frozen=True)
+class Report:
+    """What one of the tool's events says about the agent. Leave out what it doesn't say."""
+
+    status: str = ""  # from ae.status, for the agent as a whole
+    session: str = ""  # the tool's own id for the conversation
+    first: bool = False  # the start of a session, which may arrive after newer events
+    question: str = ""  # MAY_COME, OPEN or NONE, for the part of the agent below
+    thread: str | None = ""  # a subagent's id, "" for the agent itself, None if not known
+    alone: bool = False  # no subagent or anything like it is still at work
+
+
 class Tool(Module):
     models: tuple[str, ...] = (AUTO,)  # to offer in setup, AUTO first
     efforts: tuple[str, ...] = (AUTO,)
     skill_folder: Path
 
+    # Whether it reports nothing until its first message, rather than when it starts.
+    silent_until_message = False
+
     def signed_in(self) -> bool | None:
         """None when it can't be told."""
         return None
 
+    def reports_status(self, folder: Path) -> bool:
+        """False too when something on this laptop, such as a policy, turns reports off."""
+        return self.can(STATUS)
+
+    def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
+        """What an event means, given what the tool sent with it. None if nothing."""
+        return None
+
     @abstractmethod
     def start(self, start: Start) -> Launch:
-        """The command for a new conversation, with status reporting switched on."""
+        """The command for a new conversation, with status reporting switched on.
+
+        Have the tool run `ae.hook.command(event)` for each event `report` knows.
+        """
 
     @abstractmethod
     def resume(self, start: Start, session: str = "") -> Launch:
