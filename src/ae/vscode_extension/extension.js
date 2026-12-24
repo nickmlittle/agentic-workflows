@@ -187,7 +187,8 @@ class Retries {
 /**
  * Beside the tab that the owner is in, so it never covers that one. Not in a column by its
  * number: VS Code then takes that column for the owner's, and the next agent would open on
- * top of what they're typing in.
+ * top of what they're typing in. VS Code won't reuse a locked column for this, and locks those
+ * with terminals, so package.json turns that off: or each agent would get a column of its own.
  */
 function where() {
   const { activeTabGroup } = vscode.window.tabGroups;

@@ -12,6 +12,7 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "configurationDefaults": { "workbench.editor.autoLockGroups": { "terminalEditor": false } },
     "viewsContainers": { "activitybar": [{ "id": "ae", "title": "ae", "icon": "$(robot)" }] },
     "views": { "ae": [{ "id": "ae.agents", "name": "Agents" }] },
     "viewsWelcome": [

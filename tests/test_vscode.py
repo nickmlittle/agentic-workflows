@@ -243,6 +243,14 @@ def test_a_new_agent_opens_beside_what_the_owner_is_in(open_agent, window):
     assert window.terminal("shop-login")["location"]["viewColumn"] == beside
 
 
+def test_agents_share_a_column():
+    """VS Code gives each a new one if it locks theirs, which it does unless it's told not to."""
+    manifest = json.loads((vscode.EXTENSION / "package.json").read_text(encoding="utf-8"))
+    defaults = manifest["contributes"]["configurationDefaults"]
+
+    assert defaults["workbench.editor.autoLockGroups"] == {"terminalEditor": False}
+
+
 def test_without_the_extension_it_says_to_run_setup(code, open_agent, monkeypatch):
     code.opens_windows = False
     monkeypatch.setattr(vscode, "OPENS_WITHIN", 0.3)
