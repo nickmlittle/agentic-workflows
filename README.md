@@ -78,7 +78,7 @@ These work today. They need [Claude Code](https://code.claude.com/docs), and `ae
 
 ## Settings
 
-Settings are in `~/.config/ae/config.json`. For the commands above:
+The commands above work without any settings. To change something, make `~/.config/ae/config.json` yourself for now, until `ae setup` is ready:
 
 ```json
 {

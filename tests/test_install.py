@@ -140,6 +140,17 @@ def test_a_relative_folder_is_remembered_in_full(laptop):
     assert laptop.memory["folder"] == str(laptop.root / "allowed")
 
 
+@pytest.mark.parametrize("folder", ["../{}/allowed", "./allowed/", "allowed/x/.."])
+def test_knows_its_own_ae_however_the_folder_was_written(laptop, folder):
+    folder = folder.format(laptop.root.name)
+    first = laptop.install("--folder", folder, "--uv", str(laptop.uv))
+    assert first.returncode == 0, first.said
+    laptop.path = [laptop.root / "allowed" / "bin"]
+    again = laptop.install()
+    assert again.returncode == 0, again.said
+    assert "Another ae" not in again.said
+
+
 def test_uses_the_python_it_is_given(laptop):
     python = program(laptop.root / "python here", "python")
     done = laptop.install("--uv", str(laptop.uv), "--python", str(python))
@@ -221,6 +232,25 @@ def test_stops_at_a_folder_it_cannot_use(laptop):
 def test_asks_uv_to_change_the_path_on_windows(laptop):
     laptop.install("--uv", str(laptop.uv))
     assert laptop.calls("tool", "update-shell")
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a Mac's script has its own environment")
+def test_leaves_an_open_powershell_window_as_it_was(laptop):
+    script = laptop.root / "window.ps1"
+    script.write_text(
+        "$env:UV_CACHE_DIR = 'mine'\n"
+        f"& '{REPO / 'install.ps1'}' -Folder '{laptop.root / 'allowed'}' -Uv '{laptop.uv}'\n"
+        "Write-Host \"code=$LASTEXITCODE\"\n"
+        "Get-ChildItem Env:UV_* | ForEach-Object { Write-Host \"left $($_.Name)=$($_.Value)\" }\n"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", str(script)],
+        env={k: v for k, v in os.environ.items() if not k.startswith("UV_")},
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60,
+    )
+    assert "code=0" in done.stdout, done.stdout + done.stderr
+    left = [line for line in done.stdout.splitlines() if line.startswith("left ")]
+    assert left == ["left UV_CACHE_DIR=mine"]
 
 
 @pytest.mark.skipif(WINDOWS, reason="uv changes the PATH on Windows")
