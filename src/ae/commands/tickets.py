@@ -1,33 +1,212 @@
 """Tickets, whichever store is in use."""
 
-from ae import commands
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, List, Optional
+
+import typer
+
+from ae import commands, process
+from ae.errors import AeError
+from ae.settings import ProjectSettings, load_project
+from ae.tickets import PRIORITIES, STATUSES, TYPES, Draft, Store, Ticket, open_store
+
+FROM_INPUT = "`-` reads it from standard input."
+PARENT = typer.Option("", "--parent", metavar="TICKET", help="The ticket this one is part of.")
+BLOCKED_BY = typer.Option(
+    None, "--blocked-by", metavar="TICKET", help="A ticket this one waits for. Repeat for more."
+)
+
+
+class TextCommand(commands.Command):
+    """Lets text start with a dash: `ae ticket comment 12 "- did it"`."""
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        return super().parse_args(ctx, text_last(args, self._options_with_values(ctx)))
+
+    def _options_with_values(self, ctx: typer.Context) -> set[str]:
+        return {
+            name
+            for param in self.get_params(ctx)
+            if param.param_type_name == "option" and not param.is_flag
+            for name in param.opts
+        }
+
+
+def text_last(args: list[str], with_values: set[str]) -> list[str]:
+    """Put what isn't an option after a `--`, where a dash means nothing.
+
+    Something that starts with a dash is text when it has a space or a new line in it,
+    unless it's like --name=value. Anything else is left for the usual error.
+    """
+    options: list[str] = []
+    text: list[str] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            text += rest
+        elif arg in with_values:
+            value = next(rest, None)
+            if value is None:
+                return [*options, arg]  # so that the error is about the missing value
+            options += [arg, value]
+        elif not arg.startswith("-") or arg == "-":
+            text.append(arg)
+        elif re.search(r"\s", arg) and not re.match(r"--[\w-]+=", arg):
+            text.append(arg)
+        else:
+            options.append(arg)
+    return [*options, "--", *text]
+
+
+def project_here() -> str:
+    """The project this folder belongs to: its main checkout's name, in a worktree too."""
+    done = process.run(["git", "worktree", "list", "--porcelain"])
+    first = done.stdout.split("\n")[0]
+    if done.returncode or not first.startswith("worktree "):
+        raise AeError(
+            f"Can't tell which project this is: {done.stderr.strip()}",
+            "Run this in the project's folder.",
+        )
+    return Path(first[len("worktree ") :]).name
 
 
 def list_tickets(as_json: bool = commands.JSON) -> None:
-    """Show the tickets."""
-    commands.not_built("ticket list")
+    """Show the tickets that aren't done."""
+    tickets = _store().open_tickets()
+    if as_json:
+        _answer({"tickets": [asdict(ticket) for ticket in tickets]})
+        return
+    if not tickets:
+        typer.echo("No open tickets.")
+        return
+    still_open = {ticket.id for ticket in tickets}
+    rows = [(t.id, t.status, t.priority, t.type) for t in tickets]
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    for ticket, row in zip(tickets, rows):
+        cells = [cell.ljust(width) for cell, width in zip(row, widths)]
+        # One in another repo may be open too: it can't be told from here.
+        waits = [t for t in ticket.blocked_by if t in still_open or not t.isdigit()]
+        end = f"  (waits for {', '.join(waits)})" if waits else ""
+        typer.echo("  ".join([*cells, ticket.title]) + end)
 
 
 def show(ticket: str, as_json: bool = commands.JSON) -> None:
     """Show one ticket and its comments."""
-    commands.not_built("ticket show")
+    found = _store().show(_id(ticket))
+    if as_json:
+        _answer(asdict(found))
+        return
+    typer.echo(f"{found.id}  {found.title}")
+    typer.echo(", ".join(filter(None, (found.type, found.priority, found.status))))
+    for label, value in (
+        ("Touches", found.touches),
+        ("Part of", found.parent),
+        ("Waits for", ", ".join(found.blocked_by)),
+    ):
+        if value:
+            typer.echo(f"{label}: {value}")
+    if found.text:
+        typer.echo(f"\n{found.text}")
+    for comment in found.comments:
+        typer.echo(f"\n--- {comment.at}\n{comment.text}")
 
 
-def new(title: str, as_json: bool = commands.JSON) -> None:
+def new(
+    title: str,
+    text: str = typer.Option("", "--text", help=FROM_INPUT),
+    type: str = typer.Option(Draft.type, "--type", help=", ".join(TYPES)),
+    priority: str = typer.Option(Draft.priority, "--priority", help=", ".join(PRIORITIES)),
+    status: str = typer.Option(Draft.status, "--status", help=", ".join(STATUSES)),
+    touches: str = typer.Option("", "--touches", help="What the work will change."),
+    parent: str = PARENT,
+    blocked_by: Optional[List[str]] = BLOCKED_BY,
+    as_json: bool = commands.JSON,
+) -> None:
     """Write a ticket."""
-    commands.not_built("ticket new")
+    draft = Draft(
+        title=title,
+        text=_text(text),
+        type=type,
+        priority=priority,
+        status=status,
+        touches=touches,
+        parent=_id(parent),
+        blocked_by=_ids(blocked_by),
+    )
+    made: Ticket = _store().new(draft)
+    _done(as_json, f"Wrote ticket {made.id}.", asdict(made))
 
 
-def comment(ticket: str, text: str, as_json: bool = commands.JSON) -> None:
+def comment(
+    ticket: str, text: str = typer.Argument(..., help=FROM_INPUT), as_json: bool = commands.JSON
+) -> None:
     """Add a comment to a ticket."""
-    commands.not_built("ticket comment")
+    ticket, text = _id(ticket), _text(text)
+    if not text.strip():
+        raise AeError("A comment needs some text.")
+    _store().comment(ticket, text)
+    _done(as_json, f"Commented on ticket {ticket}.", {"id": ticket})
 
 
-def status(ticket: str, status: str, as_json: bool = commands.JSON) -> None:
+def status(
+    ticket: str,
+    status: str = typer.Argument(..., help=", ".join(STATUSES)),
+    as_json: bool = commands.JSON,
+) -> None:
     """Change a ticket's status."""
-    commands.not_built("ticket status")
+    ticket = _id(ticket)
+    _store().set_status(ticket, status)
+    _done(as_json, f"Ticket {ticket} is now: {status}.", {"id": ticket, "status": status})
 
 
-def link(ticket: str, as_json: bool = commands.JSON) -> None:
+def link(
+    ticket: str,
+    parent: str = PARENT,
+    blocked_by: Optional[List[str]] = BLOCKED_BY,
+    as_json: bool = commands.JSON,
+) -> None:
     """Say which ticket this one belongs to or waits for."""
-    commands.not_built("ticket link")
+    ticket = _id(ticket)
+    if not parent and not blocked_by:
+        raise AeError("Link it to what?", "Add --parent or --blocked-by, with a ticket.")
+    _store().link(ticket, _id(parent), _ids(blocked_by))
+    _done(as_json, f"Linked ticket {ticket}.", {"id": ticket})
+
+
+def _store() -> Store:
+    project = project_here()
+    return open_store(project, load_project(project) or ProjectSettings())
+
+
+def _id(ticket: str) -> str:
+    return ticket.strip().lstrip("#")
+
+
+def _ids(tickets: list[str] | None) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(_id(ticket) for ticket in tickets or ()))
+
+
+def _text(text: str) -> str:
+    if text != "-":
+        return text
+    try:
+        piped = typer.get_binary_stream("stdin").read().decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise AeError("What was piped in isn't UTF-8 text.") from error
+    return piped.replace("\r\n", "\n").strip("\n")
+
+
+def _done(as_json: bool, words: str, answer: dict[str, Any]) -> None:
+    if as_json:
+        _answer(answer)
+    else:
+        typer.echo(words)
+
+
+def _answer(answer: dict[str, Any]) -> None:
+    typer.echo(json.dumps(answer, ensure_ascii=False))

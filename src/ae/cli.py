@@ -63,7 +63,7 @@ for name, function in {
     "status": tickets.status,
     "link": tickets.link,
 }.items():
-    ticket.command(name, cls=Command)(function)
+    ticket.command(name, cls=tickets.TextCommand)(function)
 
 app.add_typer(ticket, name="ticket")
 
