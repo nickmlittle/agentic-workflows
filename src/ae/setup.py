@@ -73,11 +73,15 @@ def add_agreed(agreed: list[Addition], tell: Tell) -> None:
             tell(f"Added {one.words}.")
 
 
-def missing(settings: Settings, laptop: Laptop, adding: bool = False) -> list[str]:
+def missing(
+    settings: Settings, laptop: Laptop, adding: bool = False, in_panel: bool = False
+) -> list[str]:
     """What still stands between these settings and opening an agent.
 
     With `adding`, what `additions` gives is left out.
     """
+    again = "choose it in Setup" if in_panel else "run `ae setup` again"
+    add = "Save again in Setup" if in_panel else "Run `ae setup`"
     problems = []
     if not laptop.git.runs:
         problems.append(f"ae needs git: {laptop.git.says}.")
@@ -89,14 +93,14 @@ def missing(settings: Settings, laptop: Laptop, adding: bool = False) -> list[st
         if not looks:
             problems.append(f"This version of ae doesn't support any {kind} yet.")
         elif look is None:
-            problems.append(f"No {kind} is chosen. Install one, then run `ae setup` again.")
+            problems.append(f"No {kind} is chosen. Install one, then {again}.")
         elif not look.usable:
             problems.append(f"{look.label}: {look.says}. {look.help}".strip())
         elif look.signed_out:
             problems.append(f"{look.label} isn't signed in. Open it once and sign in.")
         elif not adding and look.module.setup_question():
             what = look.module.adds or "something added"
-            problems.append(f"{look.label} still needs {what}. Run `ae setup` to add it.")
+            problems.append(f"{look.label} still needs {what}. {add} to add it.")
     return problems
 
 

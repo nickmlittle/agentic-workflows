@@ -105,20 +105,19 @@ def question_about_tickets(project: str, answers: Answers) -> str:
 def change(project: str, before: ProjectSettings | None, answers: Answers) -> None:
     """Save the answers, unless they're no longer the ones the owner was shown."""
     settings = answers.as_settings(project)
+    question = question_about_tickets(project, answers)
+    if question and question != answers.agreed:
+        raise AeError(
+            f"What there is to agree to about {settings.tickets_repo} has changed.",
+            "Nothing was saved. Save the answers again to see it.",
+        )
+    # Last, as GitHub may take a while: an answer saved meanwhile may be that work stays here.
     if load_project(project) != before:
         raise AeError(
             f"The answers about {project} were changed elsewhere meanwhile, so nothing was saved.",
             "Leave this page and open it again to see them.",
         )
-    _save(project, settings, answers)
-
-
-def _save(project: str, settings: ProjectSettings, answers: Answers) -> None:
-    if not tickets.choose(project, settings, lambda question: question == answers.agreed):
-        raise AeError(
-            f"What there is to agree to about {settings.tickets_repo} has changed.",
-            "Nothing was saved. Save the answers again to see it.",
-        )
+    save_project(project, settings)
 
 
 def look_at(project: str) -> Repo:
@@ -140,18 +139,21 @@ def suggest(repo: Repo, stays: bool) -> ProjectSettings:
     return ProjectSettings()
 
 
-def take_on(project: str, stays: bool, answers: Answers | None = None) -> ProjectSettings:
+def take_on(
+    project: str, stays: bool, answers: Answers | None = None, shown: ProjectSettings | None = None
+) -> ProjectSettings:
     """Save the owner's one answer about a new project, and what goes with it.
 
     If it was answered before, such as when its lead couldn't be opened then, this one counts.
-    `answers` are the others, if the owner changed any.
+    `answers` are the others, if the owner changed any, and `shown` what was saved until then.
     """
     repo = look_at(project)
     if answers:
-        settings = replace(answers, stays=stays or not repo.shared).as_settings(project)
+        answers = replace(answers, stays=stays or not repo.shared)
+        settings = answers.as_settings(project)
         if repo.empty:
             worktrees.add_first_commit(repo.folder)
-        _save(project, settings, answers)
+        change(project, shown, answers)
         return settings
     settings = suggest(repo, stays)
     if not settings.local_main and (stays or not repo.shared):

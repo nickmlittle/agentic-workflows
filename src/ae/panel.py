@@ -193,7 +193,7 @@ class Panel:
             self.explain(error)
 
     def escape(self) -> None:
-        if self.busy:
+        if self.busy or self.is_small:  # what it would leave can't be seen
             return
         page = self.page()
         if page.narrows and self.frame.typed:

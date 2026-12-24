@@ -402,7 +402,9 @@ def first_time(
 
         def begin(stays: bool) -> None:
             def work(tell) -> str:
-                projects.take_on(name, stays, changed)
+                # Kept, as its lead may fail to open, and the owner then choose again.
+                frame.kept["saved"] = projects.take_on(
+                    name, stays, changed, frame.kept.get("saved"))
                 return opening.open_lead(name, lambda line: None, pick_up=False)
 
             panel.do(f"Opening {plain(name)}'s lead.", work)
@@ -432,12 +434,16 @@ def first_time(
         if repo.shared:
             copy = "It has a copy on GitHub." if repo.on_github else "It has a copy somewhere else."
         out += [Text("May its work leave this laptop?", True), Text(copy), Text()]
+        lead_may = bool(changed and changed.others.lead_may_merge_small_fixes)
+        merges = "Then you still approve every merge" if lead_may else "Its lead opens next"
         out.append(Row("stay", "No, keep everything here", lambda: begin(True),
-                       "Nothing is ever pushed. Its lead opens next"))
+                       f"Nothing is ever pushed. {merges}"))
         if repo.shared:
             how = "through pull requests on GitHub" if repo.on_github else "agents may push it"
+            merges = ("The lead may merge small fixes, and you approve the rest" if lead_may
+                      else "You still approve every merge")
             out.append(Row("push", f"Yes, {how}", lambda: begin(False),
-                           "You still approve every merge. Its lead opens next"))
+                           f"{merges}. Its lead opens next"))
         out.append(Row("change", "Change what's below first", change,
                        "Then say whether its work may leave"))
         out += [back(panel), Text()]

@@ -23,6 +23,7 @@ from ae.setup import Addition
 LOOKING = "Looking at what's on this laptop."
 NOTHING_CHANGED = "Nothing was changed."
 NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
+PROJECT_SAVED = "project saved"  # kept by Setup's page, once a project's answers were saved there
 # Whether new worktrees get dependencies, and .env files.
 WORKTREES = {
     (True, False): "dependencies",
@@ -44,19 +45,23 @@ def _next(values: Sequence[Any], now: Any) -> Any:
     return values[(values.index(now) + 1) % len(values)] if now in values else values[0]
 
 
-def _leave(panel: Panel) -> None:
+def _leave(panel: Panel, words: str = NOTHING_CHANGED) -> None:
     panel.pop()
-    panel.message = NOTHING_CHANGED
+    panel.message = words
 
 
 def _open_list(
     panel: Panel, title: str, options: Sequence[tuple[str, str]], now: str,
-    done: Callable[[str], None],
+    done: Callable[[str], None], stays: bool = False,
 ) -> None:
-    """A page to choose one of several from, with the pointer on what's chosen now."""
+    """A page to choose one of several from, with the pointer on what's chosen now.
+
+    With `stays` it's still there below the page that `done` opens, to go back to.
+    """
 
     def choose(value: str) -> None:
-        panel.pop()
+        if not stays:
+            panel.pop()
         done(value)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
@@ -93,7 +98,8 @@ def _open_question(
         answer(agreed)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
-        lines = [text for line in question.splitlines() for text in say(line, wide)]
+        lines = [text for line in question.splitlines()
+                 for text in say(line, wide, bold=line.endswith("?"))]
         return Page(title, [
             *lines, Text(),
             Row("no", no[0], lambda: choose(False), no[1]),
@@ -101,6 +107,8 @@ def _open_question(
         ])
 
     panel.push(make)
+    if panel.closing:  # it was closed while this was being found out
+        panel.message = "ae closed before you could answer a question, so nothing was saved."
 
 
 # This laptop's settings
@@ -118,24 +126,33 @@ def _ask_each(
     def answer(yes: bool) -> None:
         _ask_each(panel, rest, [*agreed, one] if yes else agreed, then)
 
-    title = f"{one.look.label} needs something added"
-    no = ("No, save without it", "ae can't open agents until it's there")
-    _open_question(panel, title, one.question, ("Yes, add it", "Then it saves"), no, answer)
+    title, yes = f"{one.look.label} needs something added", "Yes, add it"
+    if one.replaces:
+        title, yes = f"{one.look.label} already has something there", "Yes, replace it"
+    no = ("No, save without it", "ae may not be able to open agents until it's there")
+    _open_question(panel, title, one.question, (yes, "Then it saves"), no, answer)
 
 
 def _save(
-    panel: Panel, now: Settings, laptop: Laptop, agreed: list[Addition],
-    saved: Callable[[str], None],
+    panel: Panel, before: Settings, now: Settings, laptop: Laptop, agreed: list[Addition],
+    saved: Callable[[str], None], again: Callable[[], None] = lambda: None,
 ) -> None:
-    """Add what the owner agreed to, then save. If that can't be added, nothing is saved."""
+    """Add what the owner agreed to, then save. If that can't be added, nothing is saved.
+
+    `before` is what was saved when the page opened, and `again` is called if this fails.
+    """
 
     def work(tell) -> str:
+        if settings.load_settings() != before:
+            raise AeError("The settings were changed elsewhere meanwhile.",
+                          "Leave this page and open it again to see them.")
         laptop_setup.add_agreed(agreed, tell)
         save_settings(now)
-        problems = laptop_setup.missing(now, laptop)
+        problems = laptop_setup.missing(now, laptop, in_panel=True)
         return " ".join(["Still to do:", *problems]) if problems else ""
 
     def failed(error: Exception) -> None:
+        again()
         panel.message = f"Not saved yet. {in_words(error)}"
 
     panel.do("Saving.", work, saved, failed)
@@ -145,8 +162,7 @@ def open_setup(panel: Panel, which_project: Make) -> None:
     found: list = []
 
     def look(tell) -> str:
-        laptop = checks.look()
-        found.extend([laptop, laptop_setup.suggest(settings.load_settings(), laptop)])
+        found.extend([checks.look(), settings.load_settings()])
         return ""
 
     def saved(problems: str) -> None:
@@ -157,13 +173,19 @@ def open_setup(panel: Panel, which_project: Make) -> None:
 
 
 def setup(
-    panel: Panel, laptop: Laptop, begin: Settings, saved: Callable[[str], None],
+    panel: Panel, laptop: Laptop, before: Settings, saved: Callable[[str], None],
     which_project: Make | None = None,
 ) -> Make:
-    """`saved` is given what's still to do, in words."""
+    """`before` is what's saved now. `saved` is given what's still to do, in words."""
+    begin = laptop_setup.suggest(before, laptop)
+    note = laptop_setup.folder_note(begin.projects_folder)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         now: Settings = frame.kept.setdefault("now", begin)
+
+        def put_folder(folder: str) -> None:
+            put(replace(now, projects_folder=folder))
+            frame.kept["note"] = laptop_setup.folder_note(folder)
 
         def put(changed: Settings) -> None:
             frame.kept["now"] = changed
@@ -176,7 +198,7 @@ def setup(
                 return ""
 
             def add_and_save(agreed: list[Addition]) -> None:
-                _save(panel, now, laptop, agreed, saved)
+                _save(panel, before, now, laptop, agreed, saved)
 
             panel.do("Looking at what this needs.", look,
                      lambda _: _ask_each(panel, found, [], add_and_save))
@@ -192,7 +214,9 @@ def setup(
             rows += _tool_rows(panel, tool, now, wide, put)
         rows += [
             _row("folder", "Projects folder", now.projects_folder, wide,
-                 partial(_type_folder, panel, now, put), "Where your repos are. enter changes it"),
+                 partial(_type_folder, panel, now, put_folder),
+                 " ".join(filter(None, ("Where your repos are.", frame.kept.get("note", note),
+                                        "enter changes it")))),
             _row("at once", "Agents at once", str(now.agents_at_once), wide,
                  partial(_type_number, panel, now, put),
                  "How many tickets may be worked on at the same time. enter changes it"),
@@ -202,7 +226,8 @@ def setup(
             others.append(Row("project", "Change one project's answers",
                               lambda: panel.push(which_project),
                               "Whether its work may leave the laptop, its tickets, its checks"))
-        leave = partial(_leave, panel)
+        words = "This laptop's settings weren't changed."
+        leave = partial(_leave, panel, words if frame.kept.get(PROJECT_SAVED) else NOTHING_CHANGED)
         return Page("Setup", [
             *rows, Text(), *others, Row("save", "Save", save),
             Row("leave", "Leave without saving", leave),
@@ -225,15 +250,22 @@ def _module_row(
             put(named(looks, _next(usable, now)))
             return
         why = [f"{one.label}: {one.says}. {one.help}".strip() for one in looks if not one.usable]
-        panel.message = " ".join(["The only one for now." if usable else "None was found.", *why])
+        notes = chosen.notes if chosen else ()
+        panel.message = " ".join(["The only one for now." if usable else "None was found.", *notes, *why])
 
     if chosen is None:
         return _row(id, label, now or "none found", wide, change, "enter says more")
     value = chosen.label if chosen.usable else f"{chosen.label}, {chosen.says}"
-    by_hand = ["Some steps are by hand: see ae doctor."] if chosen.usable and chosen.module.cannot else []
-    does = "enter changes it" if set(usable) - {now} else "The only one for now"
-    says = f"{chosen.says[:1].upper()}{chosen.says[1:]}."
-    return _row(id, label, value, wide, change, " ".join([says, f"{does}.", *chosen.notes, *by_hand]))
+    # There's one line for it, so what matters most to know takes it.
+    if chosen.usable and chosen.notes:
+        hint = " ".join(chosen.notes)
+    elif chosen.usable and chosen.module.cannot:
+        hint = "Some steps are by hand: see ae doctor"
+    else:
+        does = "enter changes it" if set(usable) - {now} else "The only one for now"
+        does = does if usable else "enter says more"
+        hint = f"{chosen.says[:1].upper()}{chosen.says[1:]}. {does}"
+    return _row(id, label, value, wide, change, hint)
 
 
 def _tool_rows(
@@ -275,20 +307,24 @@ def _choose_model(
         return [(one, f"auto: {tool.label} chooses" if one == AUTO else one) for one in values]
 
     def effort(model: str) -> None:
+        def done(effort: str) -> None:
+            panel.pop()  # the models
+            put(Choice(model, effort))
+
         _open_list(panel, f"{label}: how much effort?", options(tool.module.efforts, now.effort),
-                   now.effort, lambda effort: put(Choice(model, effort)))
+                   now.effort, done)
 
     _open_list(panel, f"{label}: which model?", options(tool.module.models, now.model),
-               now.model, effort)
+               now.model, effort, stays=True)
 
 
-def _type_folder(panel: Panel, now: Settings, put: Callable[[Settings], None]) -> None:
+def _type_folder(panel: Panel, now: Settings, put: Callable[[str], None]) -> None:
     def take(typed: str) -> None:
         folder = typed.strip("\"'")  # as Windows copies a path
         problem = laptop_setup.folder_problem(folder)
         if problem:
             raise AeError(problem)
-        put(replace(now, projects_folder=folder))
+        put(folder)
 
     _open_line(panel, "Projects folder", "Where are your repos?",
                "The whole path, or one that starts with ~.", now.projects_folder, take)
@@ -312,15 +348,15 @@ def first_run(panel: Panel) -> Make:
 
     def look() -> dict[str, Any]:
         try:
-            laptop = checks.look()
-            return _to_start_with(laptop, laptop_setup.suggest(settings.load_settings(), laptop))
+            return _to_start_with(checks.look(), settings.load_settings())
         except Exception as error:  # printed, it would be over the panel
             return {"problem": in_words(error)}
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         kept = frame.kept
-        if "first run" not in kept:
-            kept["first run"] = True
+        kept["first run"] = True
+        if not kept.get("looked"):
+            kept["looked"] = True
 
             def work() -> None:
                 found = look()
@@ -339,9 +375,11 @@ def first_run(panel: Panel) -> Make:
     return make
 
 
-def _to_start_with(laptop: Laptop, now: Settings) -> dict[str, Any]:
+def _to_start_with(laptop: Laptop, before: Settings) -> dict[str, Any]:
+    now = laptop_setup.suggest(before, laptop)
     return {
         "laptop": laptop,
+        "before": before,
         "now": now,
         "adds": laptop_setup.additions(now, laptop),
         "missing": laptop_setup.missing(now, laptop, adding=True),
@@ -363,7 +401,7 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
         # There's still nothing to open agents with, so the panel would be of no use yet.
         panel.pop()
         kept.update(_to_start_with(laptop, now_saved()), saved=True)
-        panel.message = f"Saved. {problems}".strip()
+        panel.message = "Saved."  # the page says what's still to do
 
     def now_saved() -> Settings:
         return settings.load_settings()
@@ -372,11 +410,17 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
         # The page says what's added. Moving something of the owner's aside is asked by itself.
         shown = [one for one in kept["adds"] if not one.replaces]
         asks = [one for one in kept["adds"] if one.replaces]
-        _ask_each(panel, asks, shown, lambda agreed: _save(panel, now, laptop, agreed, started))
+
+        def look_again() -> None:  # what it says may be why it failed
+            kept.pop("now")
+            kept["looked"] = False
+
+        _ask_each(panel, asks, shown, lambda agreed: _save(
+            panel, kept["before"], now, laptop, agreed, started, look_again))
 
     tool, terminal = named(laptop.tools, now.tool), named(laptop.terminals, now.terminal)
-    found = [(tool.label, "does the work")] if tool else []
-    found += [(terminal.label, "each agent opens in it")] if terminal else []
+    found = [(tool.label, "does the work")] if tool and tool.usable else []
+    found += [(terminal.label, "each agent opens in it")] if terminal and terminal.usable else []
     if laptop.git.runs:
         found.append(("git and gh", "keep and share the work") if laptop.gh.runs
                      else ("git", "keeps the work"))
@@ -399,7 +443,7 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
     if now.is_set_up:
         out.append(Row("ok", "Use these and start", start, "Saves them, and takes you to the panel"))
     change = Row("change", "Change something first",
-                 lambda: panel.push(setup(panel, laptop, now, saved_in_setup)))
+                 lambda: panel.push(setup(panel, laptop, kept["before"], saved_in_setup)))
     return [*out, change, close]
 
 
@@ -488,6 +532,7 @@ def open_answers(panel: Panel, name: str) -> None:
 
             def saved(_: str) -> None:
                 panel.pop()
+                panel.stack[-1].kept[PROJECT_SAVED] = True
                 panel.message = f"Saved {plain(name)}'s answers."
 
             panel.do("Saving.", work, saved, failed)
@@ -525,7 +570,7 @@ def answers(
 
         def let_it_go() -> None:
             _open_question(
-                panel, title, _may_push(repo.on_github), ("Yes, once I save", ""),
+                panel, title, _may_push(repo.on_github, has_gh), ("Yes, once I save", ""),
                 ("No, keep it here", ""), lambda yes: put(stays=False) if yes else None,
             )
 
@@ -547,7 +592,10 @@ def answers(
                 panel.message = "That needs gh, which isn't on this laptop or doesn't run."
 
         def take_repo(typed: str) -> None:
-            tickets.open_store(name, replace(others, tickets="github", tickets_repo=typed))
+            try:
+                tickets.open_store(name, replace(others, tickets="github", tickets_repo=typed))
+            except AeError as error:
+                raise AeError("Give it as owner/name, such as someone/shop.") from error
             change(tickets="github", tickets_repo=typed)
 
         def check() -> None:
@@ -627,8 +675,9 @@ def answers(
     return make
 
 
-def _may_push(on_github: bool) -> str:
+def _may_push(on_github: bool, has_gh: bool) -> str:
     where = "go to GitHub" if on_github else "be pushed"
-    does = ("Agents then push their branches and open pull requests." if on_github
+    opens = "open pull requests" if has_gh else "you open the pull requests"
+    does = (f"Agents then push their branches and {opens}." if on_github
             else "Agents may then push it to where the repo came from.")
     return f"Let its work {where}?\n{does} What has been pushed can't be taken back."

@@ -1,6 +1,7 @@
 """The panel's first run, Setup, and one project's answers."""
 
 import json
+from dataclasses import replace
 
 import pytest
 from standins import StandInTerminal, StandInTool
@@ -114,7 +115,7 @@ def test_replacing_something_of_the_owners_is_asked_by_itself(first, standin_too
 
     here.choose("Use these and start")
 
-    assert "Replace" in here.text and here.here.startswith("No")
+    assert "Replace" in here.text and "Yes, replace it" in here.text and here.here.startswith("No")
     assert not settings_path().exists()
     here.panel.enter()
     assert load_settings().is_set_up and "still needs the ae-lead skill" in here.text
@@ -132,6 +133,31 @@ def test_what_cannot_be_added_is_said_and_nothing_is_saved(first, asks, standin_
     assert "Change something first" in here.text and not settings_path().exists()
 
 
+def test_after_a_failure_the_first_run_shows_what_is_there_now(first, standin_tool):
+    folder = standin_tool.skill_folder / "ae-lead"
+    mark = (folder / ".ae.json").read_bytes()
+    for path in folder.iterdir():
+        path.unlink()
+    here = first()
+    assert "It adds the ae-lead skill" in here.text
+    (folder / "SKILL.md").write_text("mine", encoding="utf-8")
+
+    here.choose("Use these and start")
+    assert mark and "has changed" in here.text and "It adds" not in here.text
+    here.choose("Use these and start")
+
+    assert "Replace" in here.text
+
+
+def test_a_tool_that_has_gone_is_not_said_to_be_found(first, standin_tool):
+    save_settings(Settings(tool="standin"))
+    standin_tool.found = None
+
+    text = first().text
+
+    assert "does the work" not in text and "Stand-in tool: not installed." in text
+
+
 def test_with_no_ai_tool_it_says_how_to_get_one(first, standin_tool):
     standin_tool.found = None
     here = first()
@@ -143,7 +169,7 @@ def test_with_no_ai_tool_it_says_how_to_get_one(first, standin_tool):
     here.choose("Change something first", "Agents at once").write("5").choose("Save")
 
     assert load_settings().agents_at_once == 5 and not load_settings().is_set_up
-    assert "for the first time" in here.text and "Saved. Still to do:" in here.text
+    assert "for the first time" in here.text and "Saved." in here.text and "ae setup" not in here.text
     here.choose("Close ae")
     assert "Nothing was saved" not in pages.goodbye(here.panel)
 
@@ -276,6 +302,8 @@ def test_a_list_opens_on_the_answer_there_is_and_esc_keeps_it(shop):
     assert here.here == "odd"
     here.to("high")
     here.panel.escape()
+    assert "which model?" in here.text and here.here == "by-hand"
+    here.panel.escape()
     assert value(here, "Risky work") == "by-hand, odd effort"
 
     here.choose("Save")
@@ -303,6 +331,42 @@ def test_the_spaces_in_a_path_are_kept(in_setup, home):
     here.choose("Save")
 
     assert load_settings().projects_folder == str(folder)
+
+
+def test_a_folder_that_is_not_there_is_allowed_and_said(in_setup):
+    here = in_setup().choose("Projects folder").write("~/Projcts")
+
+    assert "Where your repos are. It isn't there yet." in here.text
+
+
+def test_settings_saved_elsewhere_meanwhile_are_not_overwritten(in_setup):
+    here = in_setup().choose("Permissions")
+    other = Settings("standin", "standin", agents_at_once=7)
+    save_settings(other)
+
+    here.choose("Save")
+
+    assert load_settings() == other and "changed elsewhere" in here.text
+
+
+def test_esc_in_a_window_that_is_too_small_loses_nothing(in_setup):
+    here = in_setup().choose("Permissions")
+    here.panel.size = (56, 12)
+    here.panel.escape()
+    here.panel.size = (80, 24)
+
+    assert value(here, "Permissions") == "auto"
+
+
+def test_closing_before_a_question_comes_says_that_nothing_was_saved(asks, in_setup):
+    here, work = in_setup(), []
+    here.panel.apart = lambda run, looks=False: work.append(run)
+    here.choose("Save")
+    here.panel.close()
+
+    work.pop()()
+
+    assert here.closed and asks == [] and "nothing was saved" in here.panel.message
 
 
 def test_enter_goes_round_the_tools_that_can_be_used(shop, monkeypatch):
@@ -351,7 +415,7 @@ def test_saving_asks_before_adding_anything(asks, in_setup):
     here.panel.escape()
     assert "Leave without saving" in here.text and asks == []
     here.choose("Save", "No, save")
-    assert asks == [] and "still needs the thing" in here.text
+    assert asks == [] and "Save again in Setup to add it." in here.panel.message
 
     here.choose("Setup", "Permissions", "Save", "Yes, add it")
     assert asks == ["thing"] and load_settings().for_tool("standin").permissions == "auto"
@@ -530,6 +594,30 @@ def test_answers_changed_elsewhere_meanwhile_are_not_overwritten(on_github, of_s
     assert load_project("shop") == LOCAL and "changed elsewhere" in here.text
 
 
+def test_an_answer_saved_while_github_is_asked_is_not_overwritten(on_github, of_shop, gh):
+    """The one that must never be lost: that its work stays here."""
+    before = ProjectSettings("github", "a/b")
+    here = of_shop(before).choose("New worktrees", "Save")
+    stays = replace(before, local_main="main")
+
+    def meanwhile(args, text):
+        save_project("shop", stays)
+        return github_repo()
+
+    gh.when("api", "graphql", answer=meanwhile)
+    here.choose("Yes, they may")
+
+    assert load_project("shop") == stays and "changed elsewhere" in here.text
+
+
+def test_after_a_project_was_saved_leaving_setup_does_not_say_nothing_was(on_github, of_shop):
+    here = of_shop().choose("Its work", "Yes, once I save", "Save")
+    here.panel.escape()
+
+    assert "Nothing was changed" not in here.text
+    assert "This laptop's settings weren't changed." in here.text
+
+
 # Where its tickets live
 
 
@@ -537,7 +625,7 @@ def test_tickets_on_github_are_tried_and_agreed_to(on_github, of_shop, gh):
     here = of_shop(ProjectSettings()).choose("Its tickets")
     assert here.panel.frame.typed == "someone/shop"
     here.write("not a repo")
-    assert "isn't a GitHub repo" in here.text
+    assert "Give it as owner/name" in here.text
     here.write("someone/tickets")
     assert value(here, "Its tickets") == "GitHub Issues in someone/tickets"
 
@@ -607,6 +695,27 @@ def test_keeping_a_new_repo_here_keeps_its_branch_and_never_lets_the_lead_merge(
     here.choose("Its main branch", "release", "Save", "No, keep")
 
     assert load_project("old-maps") == ProjectSettings(local_main="release")
+
+
+def test_a_new_repo_answered_elsewhere_meanwhile_is_not_overwritten(new_repo, terminal):
+    here = Owner().choose("Start on a repo", "old-maps", "Change what's below", "New worktrees", "Save")
+    save_project("old-maps", replace(LOCAL, check_command="make test"))
+
+    here.choose("No, keep")
+
+    assert load_project("old-maps") == replace(LOCAL, check_command="make test")
+    assert "changed elsewhere" in here.text and terminal.opened == {}
+
+
+def test_what_the_owner_reads_before_choosing_is_true_of_merging(new_repo, git):
+    git("remote", "add", "origin", "https://github.com/someone/old-maps.git", cwd=new_repo)
+    here = Owner().choose("Start on a repo", "old-maps").to("Yes, through")
+    assert "You still approve every merge." in here.text
+
+    here.choose("Change what's below", "Merging", "Save").to("Yes, through")
+
+    assert "The lead may merge small fixes, and you approve the rest." in here.text
+    assert "you still approve every merge" in here.to("No, keep").text
 
 
 def test_leaving_the_suggestions_changes_none(new_repo):
