@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -34,16 +36,26 @@ def _execute(
         cut_off = {"creationflags": subprocess.CREATE_NO_WINDOW}
     else:
         cut_off = {"start_new_session": True}
-    done = subprocess.run(
+    with subprocess.Popen(
         [program, *args[1:]],
         cwd=cwd,
-        input=(text or "").encode("utf-8"),
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         **cut_off,
-    )
+    ) as program_run:
+        try:
+            output, errors = program_run.communicate((text or "").encode("utf-8"))
+        except KeyboardInterrupt:
+            # Cut off, it didn't get the Ctrl-C. Pass it on, and let it tidy up.
+            if sys.platform != "win32":
+                with contextlib.suppress(OSError):  # it may have just ended
+                    os.killpg(program_run.pid, signal.SIGINT)
+            program_run.communicate()
+            raise
     return subprocess.CompletedProcess(
-        args, done.returncode, _decode(done.stdout), _decode(done.stderr)
+        args, program_run.returncode, _decode(output), _decode(errors)
     )
 
 

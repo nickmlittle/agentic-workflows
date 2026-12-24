@@ -37,16 +37,16 @@ def test_a_program_that_asks_a_question_never_reaches_the_owners_keyboard():
     assert "EOFError" in done.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/tty")
-def test_a_program_cannot_go_round_to_the_terminal_itself():
-    """git and ssh ask for passwords there, whatever they were given to read."""
-    asks = [sys.executable, "-c", "open('/dev/tty'); print('reached it')"]
-    inside = f"from ae import process; print(process.run({asks!r}))"
-    in_a_terminal = f"""
-import os, pty, sys
+TERMINAL = """
+import os, pathlib, pty, signal, sys, time
 child, screen = pty.fork()
 if not child:
-    os.execv(sys.executable, [sys.executable, "-c", {inside!r}])
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # a background job ignores it
+    os.execv(sys.executable, [sys.executable, "-c", sys.argv[1]])
+if sys.argv[2:]:
+    while not pathlib.Path(sys.argv[2]).exists():
+        time.sleep(0.02)
+    os.write(screen, b"\\x03")
 try:
     while seen := os.read(screen, 1000):
         os.write(1, seen)
@@ -54,12 +54,49 @@ except OSError:
     pass  # how Linux says the terminal has closed
 """
 
-    done = subprocess.run(
-        [sys.executable, "-c", in_a_terminal], capture_output=True, text=True, timeout=20
+needs_a_terminal = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows has no terminal a test can stand in for"
+)
+
+
+def in_a_terminal(code, folder, ctrl_c_after=()):
+    """Run code in a terminal, pressing Ctrl-C once the named file is there."""
+    command = [sys.executable, "-c", TERMINAL, code, *ctrl_c_after]
+    done = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=20)
+    return done.stdout
+
+
+@needs_a_terminal
+def test_a_program_cannot_go_round_to_the_terminal_itself(tmp_path):
+    """git and ssh ask for passwords there, whatever they were given to read."""
+    asks = [sys.executable, "-c", "open('/dev/tty'); print('reached it')"]
+
+    said = in_a_terminal(f"from ae import process; print(process.run({asks!r}))", tmp_path)
+
+    assert "returncode=1" in said and "stdout=''" in said, said
+
+
+@needs_a_terminal
+def test_ctrl_c_stops_everything_and_lets_it_tidy_up(tmp_path):
+    """Otherwise git leaves its lock behind, and an installer's children carry on."""
+    works = """
+import pathlib, time
+try:
+    pathlib.Path("started").touch()
+    time.sleep(15)
+except KeyboardInterrupt:
+    time.sleep(0.6)
+    pathlib.Path("tidied").touch()
+"""
+    starts_it = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {works!r}]).wait()"
+    command = [sys.executable, "-c", starts_it]
+
+    said = in_a_terminal(
+        f"from ae import process; process.run({command!r})", tmp_path, ctrl_c_after=["started"]
     )
 
-    assert "returncode=1" in done.stdout, done
-    assert "stdout=''" in done.stdout
+    assert (tmp_path / "tidied").exists(), said
+    assert "KeyboardInterrupt" in said
 
 
 def test_windows_line_endings_are_made_plain():
