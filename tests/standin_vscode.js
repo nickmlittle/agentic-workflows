@@ -3,6 +3,7 @@
 'use strict';
 const { spawn } = require('child_process');
 const Module = require('module');
+const net = require('net');
 const readline = require('readline');
 
 const [extension, sessionId, folder] = process.argv.slice(2);
@@ -18,6 +19,22 @@ const commands = new Map();
 const warnings = [];
 let sidebar;
 let badge;
+let lingers = 0; // seconds that a program takes to end after its tab has gone
+let started = false;
+let server;
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+  server = this;
+  return listen.apply(this, args);
+};
+
+// A window that stands still while the extension carries on: what it's asked waits.
+let stall = 0;
+let stalledUntil = 0;
+const inWindow = (run) => {
+  const wait = stalledUntil - Date.now();
+  return wait > 0 ? new Promise((done) => setTimeout(() => done(run()), wait)) : run();
+};
 
 function createTerminal(options) {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { stdio: 'ignore' });
@@ -26,23 +43,39 @@ function createTerminal(options) {
     creationOptions: options,
     processId: options.shellPath.includes('unstartable') ? Promise.resolve(undefined) : Promise.resolve(child.pid),
     typed: '',
+    times: [],
     shown: 0,
     // As VS Code does: a new line becomes Enter.
     sendText(text, enter = true) {
-      this.typed += text.replace(/\r?\n/g, '\r') + (enter ? '\r' : '');
+      if (stall) stalledUntil = Date.now() + stall * 1000;
+      stall = 0;
+      inWindow(() => {
+        this.typed += text.replace(/\r?\n/g, '\r') + (enter ? '\r' : '');
+        this.times.push(Date.now());
+      });
     },
     show(preserveFocus) {
       this.shown += 1;
-      if (!preserveFocus) window.activeTerminal = terminal;
+      window.activeTerminal = terminal;
+      if (!preserveFocus) window.cursor = terminal.name;
     },
-    dispose: () => child.kill('SIGKILL'),
+    dispose: () => {
+      if (!lingers) return void child.kill('SIGKILL');
+      setTimeout(() => child.kill('SIGKILL'), lingers * 1000);
+      gone();
+    },
   };
-  child.on('exit', () => {
+  const gone = () => {
+    if (!terminals.includes(terminal)) return;
     terminals.splice(terminals.indexOf(terminal), 1);
     if (window.activeTerminal === terminal) window.activeTerminal = undefined;
     fire('closed', terminal);
-  });
+  };
+  child.on('exit', gone);
+  process.on('exit', () => child.kill('SIGKILL'));
   terminals.push(terminal);
+  // Opening in the owner's column makes it the active one, though the cursor stays.
+  if (options.location.viewColumn > 0) window.activeTerminal = terminal;
   fire('opened', terminal);
   return terminal;
 }
@@ -51,9 +84,14 @@ const group = { viewColumn: 1, isActive: true, tabs: [] };
 const window = {
   state: { focused: false, active: false },
   activeTerminal: undefined,
-  tabGroups: { all: [group], activeTabGroup: group },
+  tabGroups: {
+    all: [group],
+    activeTabGroup: group,
+    onDidChangeTabGroups: on('groups'),
+    onDidChangeTabs: on('tabs'),
+  },
   get terminals() {
-    return [...terminals];
+    return started ? [...terminals] : [];
   },
   createTerminal,
   createTreeView: (_, { treeDataProvider }) => {
@@ -77,6 +115,7 @@ const vscode = {
     event = () => {};
     fire() {}
   },
+  TabInputTerminal: class {},
   ThemeColor: class {
     constructor(id) {
       this.id = id;
@@ -94,7 +133,7 @@ const vscode = {
   },
   ViewColumn: { Beside: -2, One: 1 },
   commands: {
-    getCommands: async () => [],
+    getCommands: async () => inWindow(() => []),
     registerCommand: (name, run) => {
       commands.set(name, run);
       return { dispose: () => commands.delete(name) };
@@ -104,7 +143,7 @@ const vscode = {
   window,
   workspace: {
     workspaceFolders: [{ uri: { fsPath: folder } }],
-    onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
+    onDidChangeWorkspaceFolders: on('folders'),
   },
 };
 const load = Module._load;
@@ -114,19 +153,30 @@ let context;
 async function start() {
   context = { subscriptions: [] };
   await require(extension).activate(context);
+  // An extension that restarts may hear of the window's terminals only now.
+  started = true;
+  terminals.forEach((terminal) => fire('opened', terminal));
 }
 function stop() {
+  started = false;
   for (const part of context.subscriptions) part.dispose();
 }
 
 const find = (name) => terminals.find((terminal) => terminal.name === name);
 const asked = {
   terminals: () =>
-    terminals.map(({ name, typed, shown, creationOptions }) => ({ name, typed, shown, ...creationOptions })),
+    terminals.map(({ name, typed, times, shown, creationOptions }) => ({
+      name,
+      typed,
+      times,
+      shown,
+      ...creationOptions,
+    })),
   // The owner's own terminal, or the owner in front of one.
   own: ({ name }) => void createTerminal({ name, shellPath: 'zsh', location: 1 }),
   owner: ({ at, focused = true, active = true }) => {
     window.activeTerminal = find(at);
+    window.cursor = at;
     window.state = { focused, active };
     fire('state', window.state);
   },
@@ -134,6 +184,20 @@ const asked = {
   freeze: ({ seconds }) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
   slow: ({ seconds }) => {
     vscode.commands.getCommands = () => new Promise((done) => setTimeout(done, seconds * 1000, []));
+  },
+  stall: ({ seconds }) => void (stall = seconds),
+  linger: ({ seconds }) => void (lingers = seconds),
+  listening: () => server.address().address,
+  folders: ({ folders }) => {
+    vscode.workspace.workspaceFolders = folders.map((fsPath) => ({ uri: { fsPath } }));
+    fire('folders');
+  },
+  // The owner clicks into a file. VS Code still says the last terminal is the active one.
+  file: ({ agent }) => {
+    group.activeTab = { label: 'notes.txt', input: {} };
+    group.tabs = [group.activeTab];
+    if (agent) group.tabs.push({ label: agent, input: new vscode.TabInputTerminal() });
+    fire('tabs');
   },
   crash: ({ name }) => find(name).dispose(),
   stop,
@@ -150,9 +214,9 @@ const asked = {
   tabs: ({ count }) => void (group.tabs = Array(count).fill({})),
   command: ({ name }) => commands.get(name)(),
   active: () => window.activeTerminal?.name ?? null,
+  cursor: () => window.cursor ?? null,
 };
 
-process.on('exit', () => terminals.forEach((terminal) => terminal.dispose()));
 readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   const { do: what, ...details } = JSON.parse(line);
   const said = await asked[what](details);

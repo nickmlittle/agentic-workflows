@@ -1,7 +1,7 @@
 """VS Code, through ae's own extension in `ae/vscode_extension`.
 
 The extension listens in each VS Code window and says how to reach it in a file in the
-data folder. An agent's id is that window, its tab there and its process.
+data folder. An agent's id is that window, its tab there, and its process and when that began.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import tempfile
 import time
 import zipfile
 import zlib
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -31,7 +32,8 @@ from ae.terminals import TYPES_WITHIN, Opening, Terminal
 PROTOCOL = 1  # as in extension.js
 EXTENSION = Path(__file__).resolve().parent.parent / "vscode_extension"
 ANSWERS_WITHIN = 5  # seconds
-OPENS_WITHIN = 25  # for a new window. Less than the core allows for the whole of it.
+OPENS_WITHIN = 28  # for all of opening an agent. Less than the core allows.
+WINDOW_WITHIN = 20  # for a new window, as part of that
 ENDS_WITHIN = 6  # for an AI tool to end after its tab has closed
 LOOK_EVERY = 0.2
 AGENTS_OWN = ("AE_AGENT", "AE_RUN", "AE_TAB")  # not for the owner's own terminals
@@ -77,7 +79,7 @@ class Window:
         # It stops before we do, so that it never does what we've given up on.
         before = (time.time() + within * 0.85) * 1000
         # Checked first, as Windows takes two seconds to say that nobody is listening.
-        if not _is_running(self.pid):
+        if not _began(self.pid):
             files.remove(self.file)
             raise Gone("That VS Code window isn't open.")
         body = json.dumps({"do": do, "before": before, **details})
@@ -97,6 +99,19 @@ class Window:
         if response.status != 200:
             raise AeError(str(refused or "VS Code refused, and didn't say why."))
         return answer
+
+
+@dataclass(frozen=True)
+class Agent:
+    window: str
+    tab: str
+    pid: int
+    began: str
+
+    @property
+    def is_running(self) -> bool:
+        # The system gives a number that's free again to another program.
+        return bool(self.began) and _began(self.pid) == self.began
 
 
 class VSCode(Terminal):
@@ -134,64 +149,70 @@ class VSCode(Terminal):
             )
 
     def open(self, opening: Opening) -> str:
+        end = time.monotonic() + OPENS_WITHIN
         command = _direct(opening.launch.command)
         window = _window_with(opening.project) or _open_window(opening.project)
         answer = window.ask(
             "open",
-            within=ANSWERS_WITHIN * 2,
+            within=min(ANSWERS_WITHIN * 2, max(end - time.monotonic(), 0.1)),
             name=opening.agent,
             command=command,
             folder=str(opening.launch.folder),
             # VS Code may have been started from somewhere with a shorter PATH.
             env={"PATH": os.environ.get("PATH", ""), **opening.launch.env},
         )
-        return f"{window.name}/{answer['tab']}/{answer['pid']}"
+        return f"{window.name}/{answer['tab']}/{answer['pid']}/{_began(answer['pid'])}"
 
     def send(self, window: str, text: str) -> None:
-        there, tab, _ = _find(window)
+        agent = _parts(window)
         # For when the owner is using that agent: the extension runs it once they stop.
         retry = hook.command(hook.DELIVER)
-        there.ask("send", within=TYPES_WITHIN * 0.95, tab=tab, text=text, retry=retry)
+        _find(agent).ask(
+            "send", within=TYPES_WITHIN * 0.95, tab=agent.tab, text=text, retry=retry
+        )
 
     def focus(self, window: str) -> None:
-        there, tab, _ = _find(window)
-        there.ask("focus", tab=tab)
+        agent = _parts(window)
+        there = _find(agent)
+        there.ask("focus", tab=agent.tab)
         if there.opens:
             _bring_up(Path(there.opens))
 
     def close(self, window: str) -> None:
-        if not self.is_open(window):
-            return
-        there, tab, pid = _find(window)
-        there.ask("close", tab=tab)
+        agent = _parts(window)
+        with suppress(Gone):
+            _find(agent).ask("close", tab=agent.tab)
         # Its tab goes first. The folder it works in may be about to go too.
         end = time.monotonic() + ENDS_WITHIN
-        while _is_running(pid) and time.monotonic() < end:
+        while agent.is_running:
+            if time.monotonic() > end:
+                raise AeError(
+                    f"The agent is still running, as process {agent.pid}.",
+                    "Close its tab in VS Code if it's still there, and try again.",
+                )
             time.sleep(0.05)
 
     def is_open(self, window: str) -> bool:
-        pid = _parts(window)[2]
+        agent = _parts(window)
         try:
-            there, tab, _ = _find(window)
-            return there.ask("has", within=2, tab=tab)["open"]
+            return _find(agent).ask("has", within=2, tab=agent.tab)["open"]
         except Gone:
             # The extension may only be restarting, with the agent still there.
-            if _is_running(pid):
+            if agent.is_running:
                 raise AeError("VS Code isn't answering.", NO_ANSWER) from None
             return False
 
 
-def _parts(window: str) -> tuple[str, str, int]:
-    name, tab, pid = window.split("/")
-    return name, tab, int(pid)
+def _parts(window: str) -> Agent:
+    name, tab, pid, began = window.split("/")
+    return Agent(name, tab, int(pid), began)
 
 
-def _find(window: str) -> tuple[Window, str, int]:
-    name, tab, pid = _parts(window)
-    there = _read(_folder() / f"{name}.json")
+def _find(agent: Agent) -> Window:
+    there = _read(_folder() / f"{agent.window}.json")
     if there is None:
         raise Gone("That VS Code window isn't open.")
-    return there, tab, pid
+    return there
 
 
 def _folder() -> Path:
@@ -232,8 +253,8 @@ def _same(folder: str | Path) -> str:
 
 
 def _open_window(project: Path) -> Window:
+    end = time.monotonic() + WINDOW_WITHIN
     _bring_up(project)
-    end = time.monotonic() + OPENS_WITHIN
     while time.monotonic() < end:
         window = _window_with(project)
         if window:
@@ -247,7 +268,7 @@ def _open_window(project: Path) -> Window:
 def _bring_up(path: Path) -> None:
     """Open a folder or workspace, or go to the window that has it."""
     folder, name = (path, ".") if path.is_dir() else (path.parent, path.name)
-    done = _code("--new-window", name, cwd=folder, timeout=OPENS_WITHIN)
+    done = _code("--new-window", name, cwd=folder, timeout=WINDOW_WITHIN)
     if done.returncode:
         raise AeError(f"VS Code didn't open {path}. {done.stderr.strip()}".strip())
 
@@ -362,27 +383,33 @@ def _installed_version() -> str:
 if sys.platform == "win32":
     import ctypes
 
-    def _is_running(pid: int) -> bool:
+    def _began(pid: int) -> str:
+        """When a process began. Empty if it isn't running."""
         kernel = ctypes.WinDLL("kernel32")
         kernel.OpenProcess.restype = ctypes.c_void_p
         kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        kernel.GetProcessTimes.argtypes = (ctypes.c_void_p, *[ctypes.c_void_p] * 4)
         kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
-        handle = kernel.OpenProcess(0x100000, False, pid)  # only to wait for it
+        handle = kernel.OpenProcess(0x101000, False, pid)  # to wait for it, and to ask when
         if not handle:
-            return False
+            return ""
         try:
-            return kernel.WaitForSingleObject(handle, 0) == 0x102  # it hasn't ended
+            if kernel.WaitForSingleObject(handle, 0) != 0x102:  # it has ended
+                return ""
+            times = [ctypes.c_uint64() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *map(ctypes.byref, times)):
+                return ""
+            return str(times[0].value)
         finally:
             kernel.CloseHandle(handle)
 
 else:
 
-    def _is_running(pid: int) -> bool:
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return False
-        return True
+    def _began(pid: int) -> str:
+        """When a process began. Empty if it isn't running."""
+        # The same wherever the laptop is, and in whatever language.
+        ask = ["env", "TZ=UTC0", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)]
+        return "-".join(process.run(ask, timeout=process.QUICK).stdout.split())
 
 
 MODULE = VSCode

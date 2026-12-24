@@ -257,3 +257,25 @@ def test_a_new_message_that_is_too_long_is_refused_and_not_kept(shop, terminal, 
     assert result.exit_code == 1
     assert "ticket" in result.stderr
     assert agents.get("shop-fix-login").held == []
+
+
+def test_finish_closes_the_agent_whatever_capitals_its_name_is_typed_in(ae, terminal, finished):
+    if not finished.with_name("Shop-Fix-Login").exists():
+        pytest.skip("Capitals count in this system's folder names")
+
+    result = ae("finish", "Fix-Login")
+
+    assert result.exit_code == 0, result.stderr
+    assert terminal.opened == {}
+    assert agents.everyone() == []
+
+
+def test_finish_closes_every_agent_in_the_folder(ae, terminal, finished, home):
+    ae("open", "other")
+    with agents.changing("shop-other") as agent:
+        agent.folder = str(finished)
+
+    result = ae("finish", "fix-login")
+
+    assert result.exit_code == 0, result.stderr
+    assert terminal.opened == {}

@@ -139,7 +139,21 @@ class Sidebar {
 }
 
 const isInFront = (agent) =>
-  vscode.window.state.focused && vscode.window.activeTerminal === agent.terminal;
+  vscode.window.state.focused &&
+  vscode.window.activeTerminal === agent.terminal &&
+  !hasLeftForAFile(agent);
+
+/**
+ * The last terminal used stays the active one while the owner is in a file. When the agent's
+ * tab isn't among the files, they've moved it to the panel, and there's no telling.
+ */
+function hasLeftForAFile(agent) {
+  const { all, activeTabGroup } = vscode.window.tabGroups;
+  const isTerminal = (tab) => tab.input instanceof vscode.TabInputTerminal;
+  const isAgent = (tab) => isTerminal(tab) && tab.label === agent.terminal.name;
+  const { activeTab } = activeTabGroup;
+  return Boolean(activeTab) && !isTerminal(activeTab) && all.some(({ tabs }) => tabs.some(isAgent));
+}
 
 // VS Code doesn't say what is half-typed in a terminal. The nearest it can say is that the
 // owner has used this window in the last minute or so, with this agent in front.
@@ -161,6 +175,8 @@ class Retries {
     this.listeners = [
       vscode.window.onDidChangeWindowState(() => this.go()),
       vscode.window.onDidChangeActiveTerminal(() => this.go()),
+      vscode.window.tabGroups.onDidChangeTabs(() => this.go()),
+      vscode.window.tabGroups.onDidChangeTabGroups(() => this.go()),
     ];
   }
 
@@ -197,6 +213,7 @@ function where() {
 
 async function open(agents, { name, command, folder, env, before }) {
   const tab = crypto.randomBytes(8).toString('hex');
+  const { activeTerminal } = vscode.window;
   const terminal = vscode.window.createTerminal({
     name,
     // No shell in between: nothing needs quoting, and when the tool ends so does its tab,
@@ -218,6 +235,9 @@ async function open(agents, { name, command, folder, env, before }) {
     agents.remove(terminal);
     throw new Refusal(`VS Code couldn't start ${path.basename(command[0])}.`);
   }
+  // In an empty window VS Code now takes this agent for the one in use, though the cursor is
+  // still where it was. This puts that right, and doesn't move the cursor either.
+  if (activeTerminal && vscode.window.activeTerminal === terminal) activeTerminal.show(true);
   return { tab: agent.tab, pid };
 }
 
@@ -233,6 +253,8 @@ async function send(agents, retries, { tab, text, before, retry }) {
   // As a paste, so that a new line in it isn't taken as Enter.
   agent.terminal.sendText(`\x1b[200~${text.replace(/\x1b/g, '')}\x1b[201~`, false);
   await sleep(takes);
+  // Enter that arrives late could approve a question that has come up since.
+  await windowAnswers();
   if (Date.now() > before) throw new Refusal('VS Code was too slow. The message was not entered.');
   agent.terminal.sendText('\r', false);
   await windowAnswers();
@@ -293,27 +315,35 @@ function listen(answer, key) {
   });
 }
 
+const folders = () => (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri.fsPath);
+
+/** What to open to come back to this window. */
+function opens() {
+  const { workspaceFile } = vscode.workspace;
+  return workspaceFile?.scheme === 'file' ? workspaceFile.fsPath : folders()[0] || '';
+}
+
 /** The file that tells `ae` how to reach this window. */
 class Address {
   constructor(port, key) {
     this.port = port;
     this.key = key;
     // The same after this extension restarts, as agents are known by it.
-    const window = crypto.createHash('sha256').update(vscode.env.sessionId).digest('hex');
+    const { sessionId } = vscode.env;
+    // Every window has this one when VS Code was started without telemetry.
+    const id = sessionId === 'someValue.sessionId' ? `${sessionId} ${opens()}` : sessionId;
+    const window = crypto.createHash('sha256').update(id).digest('hex');
     this.folder = path.join(dataFolder(), 'vscode');
     this.file = path.join(this.folder, `${window.slice(0, 16)}.json`);
   }
 
   write() {
-    const folders = (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri.fsPath);
-    const workspace = vscode.workspace.workspaceFile;
-    const opens = workspace?.scheme === 'file' ? workspace.fsPath : folders[0] || '';
     const { port, key } = this;
     const { pid } = process;
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     const temporary = `${this.file}.${pid}.tmp`;
     fs.rmSync(temporary, { force: true });
-    const address = { protocol: PROTOCOL, port, key, pid, folders, opens };
+    const address = { protocol: PROTOCOL, port, key, pid, folders: folders(), opens: opens() };
     fs.writeFileSync(temporary, JSON.stringify(address), { mode: 0o600, flag: 'wx' });
     fs.renameSync(temporary, this.file);
   }

@@ -230,7 +230,37 @@ def test_a_new_agent_leaves_the_cursor_and_is_never_started_again_by_vs_code(ope
     assert opened["location"] == {"viewColumn": 1, "preserveFocus": True}
     assert opened["isTransient"] is True
     assert opened["shown"] == 0
-    assert window.do("active") == "mine"
+    assert window.do("cursor") == "mine"
+
+
+def test_the_first_agent_does_not_seem_to_be_in_use(open_agent, module, window):
+    """As when the lead is in the panel, with no file open."""
+    window.do("own", name="lead")
+    window.do("owner", at="lead")
+
+    module.send(open_agent(), "hello")
+
+    assert window.messages("shop-login") == ["hello"]
+    assert (window.do("active"), window.do("cursor")) == ("lead", "lead")
+
+
+def test_opening_gives_up_before_the_core_does(open_agent, window, monkeypatch):
+    """Or the same agent could be opened again meanwhile, and one of the two forgotten."""
+    assert vscode.OPENS_WITHIN < agents.OPENS_WITHIN
+    monkeypatch.setattr(vscode, "OPENS_WITHIN", 1)
+    look = vscode._window_with
+    monkeypatch.setattr(vscode, "_window_with", lambda project: (time.sleep(0.6), look(project))[1])
+    begun = time.monotonic()
+    slow = vscode.Window.ask
+
+    def ask(self, do, within=5, **details):
+        if do == "open":
+            assert time.monotonic() - begun + within <= 1.1
+        return slow(self, do, within, **details)
+
+    monkeypatch.setattr(vscode.Window, "ask", ask)
+
+    assert open_agent()
 
 
 def test_a_new_agent_opens_beside_what_the_owner_is_in(open_agent, window):
@@ -253,7 +283,7 @@ def test_agents_share_a_column():
 
 def test_without_the_extension_it_says_to_run_setup(code, open_agent, monkeypatch):
     code.opens_windows = False
-    monkeypatch.setattr(vscode, "OPENS_WITHIN", 0.3)
+    monkeypatch.setattr(vscode, "WINDOW_WITHIN", 0.3)
 
     with pytest.raises(AeError) as error:
         open_agent()
@@ -261,10 +291,28 @@ def test_without_the_extension_it_says_to_run_setup(code, open_agent, monkeypatc
     assert "ae setup" in error.value.next_step
 
 
+def test_two_windows_with_the_same_session_are_told_apart(code, open_agent, module, tmp_path, shop):
+    """VS Code gives every window this one when its telemetry is switched off."""
+    code.windows[str(shop)] = StandInWindow(shop, "someValue.sessionId")
+    agent = open_agent()
+    code.windows["other"] = StandInWindow(tmp_path, "someValue.sessionId")
+
+    assert module.is_open(agent)
+
+
+def test_a_window_is_found_by_a_folder_added_to_it(open_agent, tmp_path, window, code):
+    window.do("folders", folders=[str(tmp_path / "blog"), str(tmp_path)])
+
+    open_agent(project=tmp_path)
+
+    assert window.terminal("shop-login")
+    assert len(code.windows) == 1
+
+
 def test_a_folder_not_yet_trusted_is_explained(code, open_agent, module, monkeypatch):
     module.set_up()
     code.opens_windows = False
-    monkeypatch.setattr(vscode, "OPENS_WITHIN", 0.3)
+    monkeypatch.setattr(vscode, "WINDOW_WITHIN", 0.3)
 
     with pytest.raises(AeError) as error:
         open_agent()
@@ -386,6 +434,27 @@ def test_a_stuck_terminal_gives_up_in_time_and_types_nothing_later(open_agent, m
     assert window.terminal("shop-login")["typed"] == ""
 
 
+def test_enter_is_not_typed_once_ae_has_given_up(open_agent, module, window):
+    """A question could be on screen by then, and Enter would approve it."""
+    agent = open_agent()
+    window.do("stall", seconds=3.5)  # from the moment the message is handed over
+
+    begun = time.monotonic()
+    with pytest.raises(AeError):
+        module.send(agent, "hello")
+    assert time.monotonic() - begun < terminals.TYPES_WITHIN
+
+    time.sleep(1.8)
+    assert window.terminal("shop-login")["typed"] == "\x1b[200~hello\x1b[201~"
+
+
+def test_enter_waits_until_the_message_has_been_taken_in(open_agent, module, window):
+    module.send(open_agent(), "hello")
+
+    pasted, entered = window.terminal("shop-login")["times"]
+    assert entered - pasted >= 290
+
+
 def test_the_longest_message_is_typed_in_time(open_agent, module, window):
     agent = open_agent()
 
@@ -434,6 +503,26 @@ def test_a_message_that_waited_for_the_owner_is_typed_when_they_leave(
     assert window.messages("shop-login") == ["[message from an unnamed sender] hello"]
 
 
+def test_an_agent_is_not_in_use_while_the_owner_is_in_a_file(open_agent, module, window):
+    agent = open_agent()
+    window.do("owner", at="shop-login")
+    window.do("file", agent="shop-login")
+
+    module.send(agent, "hello")
+
+    assert window.messages("shop-login") == ["hello"]
+
+
+def test_an_agent_moved_to_the_panel_is_in_use_whatever_file_is_open(open_agent, module, window):
+    """VS Code then doesn't say which of the two the owner is typing in."""
+    agent = open_agent()
+    window.do("owner", at="shop-login")
+    window.do("file")
+
+    with pytest.raises(AeError, match="owner is using"):
+        module.send(agent, "hello")
+
+
 # Seeing, going to and closing
 
 
@@ -471,14 +560,38 @@ def test_agents_of_a_window_that_was_closed_are_closed(open_agent, module, code,
     module.close(agent)
 
 
+def test_another_program_with_the_same_number_is_not_the_agent(open_agent, module, code, shop):
+    """As after the laptop restarts."""
+    window, tab, _, began = open_agent().split("/")
+    agent = f"{window}/{tab}/{os.getpid()}/{began}"
+    code.windows.pop(str(shop)).end()
+
+    assert not module.is_open(agent)
+    module.close(agent)
+
+
+def test_closing_an_agent_that_does_not_end_says_so(open_agent, module, window, monkeypatch):
+    agent = open_agent()
+    window.do("linger", seconds=2)
+    monkeypatch.setattr(vscode, "ENDS_WITHIN", 0.3)
+
+    for _ in range(2):  # again, once its tab has gone
+        with pytest.raises(AeError, match="still running"):
+            module.close(agent)
+
+    monkeypatch.setattr(vscode, "ENDS_WITHIN", 6)
+    module.close(agent)
+
+
 def test_closing_waits_for_the_agent_to_end_and_leaves_the_rest(open_agent, module, window):
     window.do("own", name="mine")
     agent = open_agent()
     open_agent("shop-other")
+    window.do("linger", seconds=0.8)
 
     module.close(agent)
 
-    assert not vscode._is_running(int(agent.split("/")[2]))
+    assert not vscode._parts(agent).is_running
     assert [item["name"] for item in window.do("terminals")] == ["mine", "shop-other"]
 
 
@@ -487,7 +600,7 @@ def test_going_to_an_agent_brings_its_window_up(open_agent, module, code, shop, 
 
     module.focus(agent)
 
-    assert window.do("active") == "shop-login"
+    assert window.do("cursor") == "shop-login"
     assert (code.calls[-1][0], Path(code.calls[-1][1])) == (["--new-window", "."], shop)
 
 
@@ -522,11 +635,7 @@ def test_only_the_owner_can_read_the_key(window):
 
 
 def test_it_listens_on_the_laptop_only(window):
-    _, address = _address()
-    source = (vscode.EXTENSION / "extension.js").read_text(encoding="utf-8")
-
-    assert "listen(0, '127.0.0.1'" in source
-    assert address["port"] > 1023
+    assert window.do("listening") == "127.0.0.1"
 
 
 def test_the_key_goes_when_the_window_does(window, code, shop):
@@ -577,6 +686,33 @@ def test_the_sidebar_shows_a_slow_start_as_needing_the_owner(
     time.sleep(0.7)
 
     assert window.do("sidebar")["items"][0]["description"] == "needs you"
+
+
+def test_the_sidebar_does_not_take_an_older_run_for_this_one(open_agent, window):
+    agents.record_path("shop-login").parent.mkdir(parents=True, exist_ok=True)
+    record = {"run": "before", "doing": "needs you", "held": []}
+    agents.record_path("shop-login").write_text(json.dumps(record), encoding="utf-8")
+
+    open_agent(AE_RUN="now")
+
+    assert window.do("sidebar")["items"][0]["description"] == "unknown"
+
+
+def test_going_to_the_next_agent_that_needs_the_owner(open_agent, window):
+    agents.record_path("a").parent.mkdir(parents=True, exist_ok=True)
+    for name, doing in (("a", "working"), ("b", "needs you"), ("c", "needs you")):
+        record = {"run": name, "doing": doing, "held": []}
+        agents.record_path(name).write_text(json.dumps(record), encoding="utf-8")
+        open_agent(name, AE_RUN=name)
+    window.do("sidebar")
+    window.do("owner", at="a")
+
+    seen = []
+    for _ in range(3):
+        window.do("command", name="ae.next")
+        seen.append(window.do("active"))
+
+    assert seen == ["b", "c", "b"]
 
 
 # Setting up
