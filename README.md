@@ -91,6 +91,12 @@ The commands above work without any settings. To change something, make `~/.conf
 
 `post_worktree_actions` is what happens once a worktree is ready: open it in your editor, and open Warp with four Claude panes. [`config/config.example.json`](config/config.example.json) has every setting.
 
+## What agents are told
+
+`ae setup` asks before adding a skill called `ae-lead` to your AI tool's skill folder. It tells the lead, developers, designers and reviewers how to work. Only `ae` starts it, and your other skills aren't touched.
+
+It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from then on. To go back to ae's version, delete the `ae-lead` folder and run `ae setup`.
+
 ## Working on ae
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

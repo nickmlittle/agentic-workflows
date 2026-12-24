@@ -114,6 +114,20 @@ class ToolContract(ModuleContract):
     def test_the_skill_goes_in_the_owners_home_folder(self, module):
         assert Path.home() in module.skill_folder.parents
 
+    def test_the_skill_is_added_only_after_asking(self, module):
+        question = module.setup_question()
+        assert str(module.skill_folder) in question
+        assert not module.skill_folder.exists()
+
+        module.set_up()
+
+        assert (module.skill_folder / "ae-lead" / "SKILL.md").is_file()
+        assert module.setup_question() == ""
+
+    def test_a_lead_is_started_with_the_skill(self, module):
+        said = module.use_skill(AWKWARD)
+        assert "ae-lead" in said and AWKWARD in said
+
 
 class TerminalContract(ModuleContract):
     """Needs a `module` fixture: the terminal, and `launched`. If it can send, also `typed`."""

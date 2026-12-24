@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -9,10 +10,10 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from ae import files, hook, process
+from ae import files, hook, process, skill
 from ae.errors import AeError
 from ae.modules import Found
-from ae.settings import AUTO, data_dir
+from ae.settings import AUTO, config_dir, data_dir
 from ae.status import DONE, NEEDS_YOU, READY, STOPPED, WORKING
 from ae.tools import MAY_COME, NONE, OPEN, Launch, Report, Start, Tool
 
@@ -75,7 +76,7 @@ class Claude(Tool):
         # "ask" is passed too, as Claude Code may otherwise start in auto mode.
         mode = {"ask": "default", "auto": "auto"}[start.permissions]
         command = ["claude", *conversation, "--name", start.name, "--permission-mode", mode]
-        command += ["--settings", str(_hooks_file())]
+        command += ["--settings", str(self._settings_file())]
         if start.model != AUTO:
             command += ["--model", start.model]
         if start.effort != AUTO:
@@ -83,6 +84,29 @@ class Claude(Tool):
         if start.message:
             command += ["--", start.message]
         return Launch(tuple(command), start.folder)
+
+    def _settings_file(self) -> Path:
+        """Passed with --settings, which adds to the owner's own settings and changes none.
+
+        Agents may read their instructions and the project's notes without asking the owner.
+        """
+        hooks = {}
+        for event, kinds in EVENTS.items():
+            program, *args = hook.command(event)
+            run = {"type": "command", "command": program, "args": args, "timeout": 10}
+            hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
+        path = data_dir() / "claude-hooks.json"
+        folders = (self.skill_folder / skill.NAME, config_dir() / "projects")
+        allow = {"allow": [_may_read(folder) for folder in folders]}
+        text = json.dumps({"hooks": hooks, "permissions": allow}, indent=2, ensure_ascii=False) + "\n"
+        try:
+            # Agents that are open read it too, so it's only touched when it differs.
+            if not path.exists() or files.read(path) != text:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                files.write(path, text)
+        except OSError as error:
+            raise AeError(f"Can't save {path}: {error}") from error
+        return path
 
     def reports_status(self, folder: Path) -> bool:
         """Hooks can be turned off by the owner, the project or a company policy."""
@@ -148,23 +172,14 @@ def _own_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
 
 
-def _hooks_file() -> Path:
-    """Passed with --settings, which adds to the owner's own settings and changes none."""
-    hooks = {}
-    for event, kinds in EVENTS.items():
-        program, *args = hook.command(event)
-        run = {"type": "command", "command": program, "args": args, "timeout": 10}
-        hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
-    path = data_dir() / "claude-hooks.json"
-    text = json.dumps({"hooks": hooks}, indent=2, ensure_ascii=False) + "\n"
-    try:
-        # Agents that are open read it too, so it's only touched when it differs.
-        if not path.exists() or files.read(path) != text:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            files.write(path, text)
-    except OSError as error:
-        raise AeError(f"Can't save {path}: {error}") from error
-    return path
+def _may_read(folder: Path) -> str:
+    """Claude Code's rule for reading everything in a folder without asking."""
+    with contextlib.suppress(ValueError):
+        return f"Read(~/{folder.relative_to(Path.home()).as_posix()}/**)"
+    place = folder.as_posix()
+    if folder.drive:  # C:/tools is written //c/tools
+        place = f"/{folder.drive[0].lower()}{place[len(folder.drive):]}"
+    return f"Read(/{place}/**)"
 
 
 def _read(path: Path) -> dict[str, Any]:
