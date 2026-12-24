@@ -227,7 +227,8 @@ def test_a_new_agent_leaves_the_cursor_and_is_never_started_again_by_vs_code(ope
     open_agent()
 
     opened = window.terminal("shop-login")
-    assert opened["location"] == {"viewColumn": 1, "preserveFocus": True}
+    beside = -2
+    assert opened["location"] == {"viewColumn": beside, "preserveFocus": True}
     assert opened["isTransient"] is True
     assert opened["shown"] == 0
     assert window.do("cursor") == "mine"
@@ -261,16 +262,6 @@ def test_opening_gives_up_before_the_core_does(open_agent, window, monkeypatch):
     monkeypatch.setattr(vscode.Window, "ask", ask)
 
     assert open_agent()
-
-
-def test_a_new_agent_opens_beside_what_the_owner_is_in(open_agent, window):
-    """By its number, VS Code would take the column for the owner's: see `where`."""
-    window.do("tabs", count=1)
-
-    open_agent()
-
-    beside = -2
-    assert window.terminal("shop-login")["location"]["viewColumn"] == beside
 
 
 def test_agents_share_a_column():

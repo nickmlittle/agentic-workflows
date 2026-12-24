@@ -200,20 +200,8 @@ class Retries {
   }
 }
 
-/**
- * Beside the tab that the owner is in, so it never covers that one. Not in a column by its
- * number: VS Code then takes that column for the owner's, and the next agent would open on
- * top of what they're typing in. VS Code won't reuse a locked column for this, and locks those
- * with terminals, so package.json turns that off: or each agent would get a column of its own.
- */
-function where() {
-  const { activeTabGroup } = vscode.window.tabGroups;
-  return activeTabGroup.tabs.length ? vscode.ViewColumn.Beside : activeTabGroup.viewColumn;
-}
-
 async function open(agents, { name, command, folder, env, before }) {
   const tab = crypto.randomBytes(8).toString('hex');
-  const { activeTerminal } = vscode.window;
   const terminal = vscode.window.createTerminal({
     name,
     // No shell in between: nothing needs quoting, and when the tool ends so does its tab,
@@ -225,7 +213,11 @@ async function open(agents, { name, command, folder, env, before }) {
     iconPath: new vscode.ThemeIcon('robot'),
     // Or VS Code would start the tool again, first message and all, the next time it opens.
     isTransient: true,
-    location: { viewColumn: where(), preserveFocus: true },
+    // Beside the owner's column, even an empty one. In a column by its number, VS Code would
+    // take the agent for what the owner is using, and the next one would open on top of it.
+    // VS Code makes a new column rather than open beside in a locked one, and locks those with
+    // terminals, so package.json turns that off.
+    location: { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
   });
   const agent = agents.add(terminal);
   const late = sleep(before - Date.now()).then(() => 'late');
@@ -235,9 +227,6 @@ async function open(agents, { name, command, folder, env, before }) {
     agents.remove(terminal);
     throw new Refusal(`VS Code couldn't start ${path.basename(command[0])}.`);
   }
-  // In an empty window VS Code now takes this agent for the one in use, though the cursor is
-  // still where it was. This puts that right, and doesn't move the cursor either.
-  if (activeTerminal && vscode.window.activeTerminal === terminal) activeTerminal.show(true);
   return { tab: agent.tab, pid };
 }
 

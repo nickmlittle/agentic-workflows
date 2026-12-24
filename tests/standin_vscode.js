@@ -56,8 +56,10 @@ function createTerminal(options) {
     },
     show(preserveFocus) {
       this.shown += 1;
+      // With the cursor left where it is, VS Code doesn't say that the active one has changed.
+      if (preserveFocus) return;
       window.activeTerminal = terminal;
-      if (!preserveFocus) window.cursor = terminal.name;
+      window.cursor = terminal.name;
     },
     dispose: () => {
       if (!lingers) return void child.kill('SIGKILL');
@@ -211,7 +213,6 @@ const asked = {
       warnings,
     };
   },
-  tabs: ({ count }) => void (group.tabs = Array(count).fill({})),
   command: ({ name }) => commands.get(name)(),
   active: () => window.activeTerminal?.name ?? null,
   cursor: () => window.cursor ?? null,
