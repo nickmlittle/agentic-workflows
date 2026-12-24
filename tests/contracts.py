@@ -242,7 +242,8 @@ class StoreContract:
 
         store.link(ticket, blocked_by=(a,))
         store.link(ticket, parent=epic)
-        store.link(ticket, blocked_by=(b, a))
+        store.link(ticket, blocked_by=(b,))
+        store.link(ticket, blocked_by=(b,))
 
         shown = store.show(ticket)
         assert shown.parent == epic

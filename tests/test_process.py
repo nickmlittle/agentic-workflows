@@ -1,3 +1,4 @@
+import subprocess
 import sys
 
 import pytest
@@ -24,11 +25,22 @@ def test_passes_text_in_and_runs_in_the_folder(tmp_path):
     assert read == r"'a\n\xe9'"
 
 
-def test_a_program_that_asks_a_question_gets_no_answer_and_does_not_wait():
-    done = process.run([sys.executable, "-c", "input('Sure? ')"])
+def test_a_program_that_asks_a_question_never_reaches_the_owners_keyboard():
+    """Run from a program that has something waiting to be read, as a terminal would."""
+    asks = [sys.executable, "-c", "print(input('Sure? '))"]
+    code = f"from ae import process; done = process.run({asks!r}); print(done.stderr)"
 
-    assert done.returncode != 0
-    assert "EOFError" in done.stderr
+    done = subprocess.run(
+        [sys.executable, "-c", code], input="yes\n", capture_output=True, encoding="utf-8"
+    )
+
+    assert "EOFError" in done.stdout
+
+
+def test_windows_line_endings_are_made_plain():
+    code = r"import sys; sys.stdout.buffer.write(b'one\r\ntwo\r\n')"
+
+    assert process.run([sys.executable, "-c", code]).stdout == "one\ntwo\n"
 
 
 def test_a_missing_program_is_named():
