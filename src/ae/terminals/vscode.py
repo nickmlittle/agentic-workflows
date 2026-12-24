@@ -50,6 +50,7 @@ USUAL_PLACES = {
     ),
 }.get(sys.platform, ())
 
+TASKS = "Task Manager" if sys.platform == "win32" else "Activity Monitor"
 NO_ANSWER = "Look at VS Code. If it asks whether you trust the folder, answer it and try again."
 SET_UP_AGAIN = "Run `ae setup`, then `Developer: Reload Window` in VS Code when its agents are done."
 
@@ -203,7 +204,11 @@ class VSCode(Terminal):
         except Gone:
             # The extension may only be restarting, with the agent still there.
             if agent.is_running:
-                raise AeError("VS Code isn't answering.", NO_ANSWER) from None
+                raise AeError(
+                    f"VS Code isn't answering, but the agent still runs, as process {agent.pid}.",
+                    "If its tab is still in VS Code, try again in a moment. If VS Code has crashed, "
+                    f"the owner can end process {agent.pid} in {TASKS}, and then try again.",
+                ) from None
             return False
 
 

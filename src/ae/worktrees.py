@@ -458,6 +458,17 @@ def folder_for(project: str, name: str) -> str:
     return f"{project}-{_folder_name(name)}"
 
 
+def folder_of(project: str, name: str) -> Path:
+    """Where a task's worktree is, or would be."""
+    return main_checkout(project).with_name(folder_for(project, name))
+
+
+def name_in(project: str, folder: Path) -> str:
+    """The name that `make` takes for the worktree in a folder: its branch may have a slash."""
+    name, branch = folder.name[len(project) + 1 :], _branch(folder)
+    return branch if _same_folder(branch, name) else name
+
+
 def _folder_name(name: str) -> str:
     return name.replace("/", "-")
 

@@ -535,8 +535,11 @@ def test_an_agent_is_still_known_after_the_extension_restarts(open_agent, module
     agent = open_agent()
 
     window.do("stop")
-    with pytest.raises(AeError, match="isn't answering"):  # rather than "closed"
+    with pytest.raises(AeError, match="isn't answering") as error:  # rather than "closed"
         module.is_open(agent)
+    # The way out if VS Code has crashed. ae never ends it by itself.
+    pid = str(vscode._parts(agent).pid)
+    assert pid in str(error.value) and pid in error.value.next_step
 
     window.do("start")
     assert module.is_open(agent)

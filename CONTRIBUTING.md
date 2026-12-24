@@ -26,7 +26,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `checks.py` | What's on the laptop, for setup and `ae doctor`. It says only what it tried. |
 | `setup.py`, `screen.py` | Suggesting and saving settings, and the setup screen. |
 | `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. |
-| `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. |
+| `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. Ask `why_not_pick_up` before giving one its last conversation. |
 | `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
