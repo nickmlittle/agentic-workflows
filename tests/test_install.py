@@ -1,0 +1,257 @@
+"""The install scripts, with a stand-in for uv. GitHub also runs them for real."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+WINDOWS = sys.platform == "win32"
+REPO = Path(__file__).resolve().parents[1]
+FLAGS = {"--folder": "-Folder", "--uv": "-Uv", "--python": "-Python", "--yes": "-Yes"}
+
+UV = """
+import json, os, sys
+from pathlib import Path
+
+here = Path(__file__).parent
+args = sys.argv[1:]
+names = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR",
+         "UV_PYTHON_DOWNLOADS")
+with (here / "calls.txt").open("a") as calls:
+    calls.write(json.dumps([args, {n: os.environ.get(n) for n in names}]) + "\\n")
+if (here / "refuses").exists():
+    sys.exit(126)
+if args[:2] == ["python", "find"] and (here / "no-python").exists():
+    sys.exit(2)
+installed = here / "installed"
+if args[:2] == ["tool", "list"] and installed.exists():
+    print("agentic-workflows v0.1.0")
+if args[:2] == ["tool", "install"]:
+    installed.touch()
+    folder = Path(os.environ["UV_TOOL_BIN_DIR"])
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        (folder / "ae.cmd").write_text("@exit /b 0\\n")
+    else:
+        (folder / "ae").write_text("#!/bin/sh\\nexit 0\\n")
+        (folder / "ae").chmod(0o755)
+"""
+
+
+def program(folder, name, python="", code=0):
+    """A program that runs a Python file, or only exits."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if WINDOWS:
+        path = folder / f"{name}.cmd"
+        does = f'@"{sys.executable}" "{python}" %*' if python else f"@exit /b {code}"
+        path.write_text(f"{does}\n")
+    else:
+        path = folder / name
+        does = f'exec "{sys.executable}" "{python}" "$@"' if python else f"exit {code}"
+        path.write_text(f"#!/bin/sh\n{does}\n")
+        path.chmod(0o755)
+    return path
+
+
+class Laptop:
+    def __init__(self, home, root):
+        self.home, self.root = home, root
+        self.path = []
+        self.env = {}
+        script = root / "uv parts" / "uv.py"
+        script.parent.mkdir()
+        script.write_text(UV)
+        self.parts = script.parent
+        self.uv = program(root / "uv here", "uv", script)
+
+    def install(self, *options):
+        if WINDOWS:
+            command = ["powershell", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File"]
+            command += [str(REPO / "install.ps1"), *(FLAGS.get(o, o) for o in options)]
+            system = [str(Path(shutil.which(name)).parent) for name in ("powershell", "git")]
+        else:
+            command = ["/bin/bash", str(REPO / "install.sh"), *options]
+            system = ["/usr/bin", "/bin"]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "XDG_", "ZDOT"))}
+        # Windows takes either spelling, but not both at once.
+        env = {k: v for k, v in env.items() if k.upper() != "PATH"}
+        env.update(self.env, SHELL="/bin/zsh")
+        env["PATH"] = os.pathsep.join([*map(str, self.path), *system])
+        done = subprocess.run(
+            command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=60,
+        )
+        done.said = done.stdout + done.stderr
+        return done
+
+    def calls(self, *start):
+        file = self.parts / "calls.txt"
+        lines = file.read_text().splitlines() if file.exists() else []
+        found = [json.loads(line) for line in lines]
+        return [call for call in found if call[0][: len(start)] == list(start)]
+
+    @property
+    def memory(self):
+        file = self.home / ".config" / "ae" / "install.txt"
+        if not file.exists():
+            return None
+        lines = file.read_text(encoding="utf-8-sig").splitlines()
+        return dict(line.split("=", 1) for line in lines if not line.startswith("#"))
+
+
+@pytest.fixture
+def laptop(home, tmp_path):
+    return Laptop(home, tmp_path)
+
+
+def test_installs_in_the_usual_places(laptop):
+    laptop.path = [laptop.uv.parent]
+    done = laptop.install()
+    assert done.returncode == 0, done.said
+    ((args, env),) = laptop.calls("tool", "install")
+    assert args[-1] == str(REPO)
+    assert env["UV_TOOL_BIN_DIR"] == str(laptop.home / ".local" / "bin")
+    assert env["UV_TOOL_DIR"] is None and env["UV_CACHE_DIR"] is None
+    assert env["UV_PYTHON_DOWNLOADS"] == "never"
+
+
+def test_a_folder_holds_everything_and_is_remembered(laptop):
+    folder = laptop.root / "allowed tools" / "ae"
+    first = laptop.install("--folder", str(folder), "--uv", str(laptop.uv))
+    again = laptop.install()
+    assert first.returncode == again.returncode == 0, first.said + again.said
+    installs = laptop.calls("tool", "install")
+    assert len(installs) == 2
+    for _, env in installs:
+        assert env["UV_TOOL_DIR"] == str(folder / "tools")
+        assert env["UV_TOOL_BIN_DIR"] == str(folder / "bin")
+        assert env["UV_CACHE_DIR"] == str(folder / "cache")
+        assert env["UV_PYTHON_INSTALL_DIR"] == str(folder / "python")
+    assert laptop.memory == {"folder": str(folder), "uv": str(laptop.uv), "python": ""}
+    assert not (laptop.home / ".local").exists()
+
+
+def test_a_relative_folder_is_remembered_in_full(laptop):
+    assert laptop.install("--folder", "allowed", "--uv", str(laptop.uv)).returncode == 0
+    assert laptop.memory["folder"] == str(laptop.root / "allowed")
+
+
+def test_uses_the_python_it_is_given(laptop):
+    python = program(laptop.root / "python here", "python")
+    done = laptop.install("--uv", str(laptop.uv), "--python", str(python))
+    assert done.returncode == 0, done.said
+    ((args, env),) = laptop.calls("tool", "install")
+    assert args[args.index("--python") + 1] == str(python)
+    assert env["UV_PYTHON_DOWNLOADS"] == "never"
+    assert laptop.memory["python"] == str(python)
+
+
+@pytest.mark.parametrize("code, reason", [(3, "older than Python 3.9"), (126, "wouldn't run")])
+def test_stops_at_a_python_that_will_not_do(laptop, code, reason):
+    python = program(laptop.root, "python", code=code)
+    done = laptop.install("--uv", str(laptop.uv), "--python", str(python), "--yes")
+    assert done.returncode == 1 and reason in done.said
+    assert not laptop.calls("tool", "install") and laptop.memory is None
+
+
+def test_stops_when_uv_is_refused_and_offers_no_other(laptop):
+    (laptop.parts / "refuses").touch()
+    laptop.path = [laptop.uv.parent]
+    done = laptop.install("--yes")
+    assert done.returncode == 1 and "wouldn't run" in done.said
+    assert "Download" not in done.said and laptop.memory is None
+
+
+def test_does_not_download_uv_without_asking(laptop):
+    done = laptop.install()
+    assert done.returncode == 1 and "Download it from astral.sh" in done.said
+    assert not (laptop.home / ".local").exists()
+
+
+def test_does_not_download_python_without_asking(laptop):
+    (laptop.parts / "no-python").touch()
+    done = laptop.install("--uv", str(laptop.uv))
+    assert done.returncode == 1 and "Let uv download it?" in done.said
+    assert not laptop.calls("tool", "install")
+
+
+@pytest.mark.parametrize("already", [None, "never"])
+def test_downloads_python_once_agreed_unless_the_laptop_says_never(laptop, already):
+    (laptop.parts / "no-python").touch()
+    if already:
+        laptop.env["UV_PYTHON_DOWNLOADS"] = already
+    assert laptop.install("--uv", str(laptop.uv), "--yes").returncode == 0
+    ((_, env),) = laptop.calls("tool", "install")
+    assert env["UV_PYTHON_DOWNLOADS"] == already
+
+
+def test_shows_another_ae_and_asks_before_changing_anything(laptop):
+    other = program(laptop.root / "old", "ae")
+    before = other.read_text()
+    laptop.path = [other.parent]
+    options = ("--folder", str(laptop.root / "new"), "--uv", str(laptop.uv))
+    done = laptop.install(*options)
+    assert done.returncode == 1 and str(other) in done.said
+    assert not (laptop.root / "new").exists() and not laptop.calls("tool", "install")
+    done = laptop.install(*options, "--yes")
+    assert done.returncode == 0, done.said
+    assert other.read_text() == before
+
+
+def test_leaves_another_ae_that_is_where_this_one_goes(laptop):
+    other = program(laptop.home / ".local" / "bin", "ae")
+    laptop.path = [other.parent]
+    before = other.read_text()
+    done = laptop.install("--uv", str(laptop.uv), "--yes")
+    assert done.returncode == 1 and "another ae" in done.said
+    assert other.read_text() == before and not laptop.calls("tool", "install")
+
+
+def test_stops_at_a_folder_it_cannot_use(laptop):
+    (laptop.root / "file").write_text("")
+    done = laptop.install("--folder", str(laptop.root / "file"), "--uv", str(laptop.uv))
+    assert done.returncode == 1 and "Can't write to" in done.said
+
+
+@pytest.mark.skipif(not WINDOWS, reason="uv changes the PATH on Windows")
+def test_asks_uv_to_change_the_path_on_windows(laptop):
+    laptop.install("--uv", str(laptop.uv))
+    assert laptop.calls("tool", "update-shell")
+
+
+@pytest.mark.skipif(WINDOWS, reason="uv changes the PATH on Windows")
+class TestShellStartupFile:
+    def test_new_terminals_find_ae_and_the_line_is_added_once(self, laptop):
+        folder = laptop.root / "it's $HOME"
+        for _ in range(2):
+            assert laptop.install("--folder", str(folder), "--uv", str(laptop.uv)).returncode == 0
+        startup = laptop.home / ".zshrc"
+        assert startup.read_text().count("export PATH") == 1
+        found = subprocess.run(
+            ["/bin/sh", "-c", f'. "{startup}"; command -v ae'], capture_output=True, text=True
+        )
+        assert found.stdout.strip() == str(folder / "bin" / "ae")
+
+    def test_goes_after_a_line_that_puts_another_ae_first(self, laptop):
+        other = program(laptop.home / "bin", "ae")
+        startup = laptop.home / ".zshrc"
+        laptop.path = [other.parent]
+        line = 'export PATH="$HOME/bin:$PATH"\n'
+        startup.write_text(line)
+        for _ in range(2):
+            laptop.install("--uv", str(laptop.uv), "--yes")
+            startup.write_text(startup.read_text() + line)
+        laptop.install("--uv", str(laptop.uv), "--yes")
+        found = subprocess.run(
+            ["/bin/sh", "-c", f'. "{startup}"; command -v ae'], capture_output=True, text=True
+        )
+        assert found.stdout.strip() == str(laptop.home / ".local" / "bin" / "ae")
+
+    def test_adds_nothing_when_ae_is_already_found(self, laptop):
+        laptop.path = [laptop.home / ".local" / "bin"]
+        assert laptop.install("--uv", str(laptop.uv)).returncode == 0
+        assert not (laptop.home / ".zshrc").exists()
