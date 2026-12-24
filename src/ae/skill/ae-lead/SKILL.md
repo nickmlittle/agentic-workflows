@@ -56,7 +56,7 @@ Decided by the owner: over 500.
 
 `ae send` can't read standard input: put anything longer than a plain sentence on the ticket, and send a line that says so.
 
-**No real names, amounts, account numbers or IDs in a ticket**, wherever tickets are kept. Leave them out or invent others.
+**No real names, amounts, account numbers or IDs in a ticket**, wherever tickets are kept. Leave them out or invent others. That's about real people, businesses and accounts: a rule, such as asking twice over 500, is written exactly as decided.
 
 A ticket says what it's for or what goes wrong, what to do, what's decided, and what to watch for. `--touches` names the screens and areas it changes. Only you write tickets and change their status.
 
