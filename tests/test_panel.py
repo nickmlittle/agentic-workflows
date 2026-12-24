@@ -441,6 +441,30 @@ def test_a_stopped_agent_can_be_opened_again_either_way(shop, terminal):
         assert ("--resume" in command) == resumed
 
 
+def test_the_pointer_is_on_the_first_choice_of_a_page_that_had_to_look_first(make_task):
+    make_task("one")
+    agents.close("shop-one")
+    here, later = Owner(), []
+    here.panel.apart = lambda work, looks=False: later.append(work) if looks else work()
+
+    def look():
+        assert "Looking" in here.text and here.rows() == []
+        while later:
+            later.pop()()
+
+    here.choose("Something else", "Tidy up")
+    look()
+    assert here.here == "[x] shop-one"
+
+    here.panel.home()
+    here.choose("shop")
+    assert here.text
+    later.pop()()
+    here.choose("one")
+    look()
+    assert here.here == "Start a new conversation"
+
+
 def test_one_whose_worktree_is_gone_is_not_listed(shop, terminal, git):
     here = Owner().choose("shop", "Quick task").write("Fix login")
     agents.close("shop-fix-login")

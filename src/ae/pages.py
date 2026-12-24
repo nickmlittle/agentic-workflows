@@ -297,17 +297,19 @@ def _close(panel: Panel, agent: Agent) -> None:
 
 def open_again(panel: Panel, agent: Agent) -> Make:
     def make(frame: Frame, wide: int, high: int) -> Page:
-        goes_on = panel.find(f"goes on/{agent.name}", frame.number, lambda: _why_not_go_on(agent))
+        name = f"goes on/{agent.name}/{frame.number}"
+        goes_on = panel.find(name, 0, lambda: _why_not_go_on(agent))
+        title = f"Open {_full(agent)} again"
+        if goes_on is None:  # without choices, or the pointer would be on one before the rest
+            return Page(title, [Text("Looking for its conversation...")])
         rows = []
-        if goes_on == "":
+        if not goes_on:
             rows.append(Row("on", "Carry on where it stopped", partial(_open_again, panel, agent),
                             "Its conversation goes on"))
-        if goes_on is not None:
-            rows.append(Row("new", "Start a new conversation", partial(_open_again, panel, agent, True),
-                            "Its work is still there"))
-        about = _say(f"It starts a new conversation: {goes_on}.", wide) if goes_on else []
-        return Page(f"Open {_full(agent)} again", [*about, *([Text()] if about else []),
-                                                   *rows, _back(panel)])
+        rows.append(Row("new", "Start a new conversation", partial(_open_again, panel, agent, True),
+                        "Its work is still there"))
+        about = [*_say(f"It starts a new conversation: {goes_on}.", wide), Text()] if goes_on else []
+        return Page(title, [*about, *rows, _back(panel)])
 
     return make
 
@@ -571,7 +573,6 @@ def tidy_up(panel: Panel) -> Make:
         def change() -> None:
             # Not those GitHub can't be sure of.
             frame.kept.update(found=found, ticked={one.name for one in found[0] if not one.question})
-            frame.here = ""  # it was on Back, the only one there
 
         panel.post(change)
 
@@ -581,8 +582,7 @@ def tidy_up(panel: Panel) -> Make:
                 frame.kept["looking"] = True
                 panel.apart(lambda: keep(frame, look()), looks=True)
         if "found" not in frame.kept:
-            looking = Text("Looking for worktrees that are finished with...")
-            return Page("Tidy up", [looking, Text(), _back(panel)])
+            return Page("Tidy up", [Text("Looking for worktrees that are finished with...")])
         found = frame.kept["found"]
         ready, left = found
         ticked = frame.kept["ticked"]

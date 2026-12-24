@@ -9,6 +9,7 @@ the panel is closed, which must change nothing, and after. Both print what the s
 See `a_terminal.py` for what they need.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -154,8 +155,17 @@ def try_upgrade(install):
         print(f"\n===== The installer, which ended with {done.returncode}\n{done.stdout}{done.stderr}")
         return done
 
-    terminal = Terminal(["ae"])
-    owner = Owner(terminal)
+    # Settings of its own, as GitHub's machine has no AI tool to choose in setup.
+    with tempfile.TemporaryDirectory() as folder:
+        chosen = {"tool": "claude", "terminal": "vscode", "projects_folder": folder}
+        Path(folder, "config.json").write_text(json.dumps(chosen), encoding="utf-8")
+        os.environ["AE_CONFIG_DIR"] = folder
+        terminal = Terminal(["ae"])
+        del os.environ["AE_CONFIG_DIR"]
+        _upgrade(Owner(terminal), run)
+
+
+def _upgrade(owner, run):
     owner.sees("What do you have?", "Something else")
     owner.show("The installed ae")
     if run().returncode != 1:
@@ -164,7 +174,7 @@ def try_upgrade(install):
     owner.sees("Tidy up")  # it goes on
     owner.press(CLOSE)
     owner.sees("ae is closed.")
-    terminal.wait()
+    owner.terminal.wait()
     if run().returncode:
         raise SystemExit("The upgrade failed, though ae was closed.")
     if subprocess.run(["ae", "--help"], stdout=subprocess.DEVNULL).returncode:
