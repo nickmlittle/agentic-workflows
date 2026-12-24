@@ -282,3 +282,52 @@ def test_ae_setup_refuses_what_is_not_a_project(ae, owner_types):
 
     assert result.exit_code == 1
     assert "isn't a repo" in result.stderr
+
+
+# Taking on a repo from the panel, with one question
+
+
+def test_one_with_an_origin_may_share_its_work_or_not():
+    found = projects.look_at("shop")
+
+    assert (found.shared, found.on_github, found.empty) == (True, False, False)
+    assert projects.suggest(found, stays=True) == ProjectSettings(local_main="main")
+    assert projects.suggest(found, stays=False) == ProjectSettings()
+
+
+def test_one_on_github_says_so(repo, git):
+    git("remote", "set-url", "origin", "git@github.com:someone/shop.git", cwd=repo)
+
+    assert projects.look_at("shop").on_github
+
+
+def test_without_an_origin_its_work_stays_whatever_is_asked(unshared):
+    found = projects.look_at("shop")
+
+    assert not found.shared
+    assert projects.suggest(found, stays=False) == ProjectSettings(local_main="main")
+
+
+def test_taking_one_on_saves_the_answer_and_contacts_nobody(gh):
+    settings = projects.take_on("shop", stays=True)
+
+    assert load_project("shop") == settings == ProjectSettings(local_main="main")
+    assert gh.calls == []
+
+
+def test_one_with_no_commits_gets_its_first_as_it_is_taken_on(home, git):
+    folder = home / "Projects" / "new"
+    folder.mkdir()
+    git("init", "--quiet", "-b", "trunk", cwd=folder)
+    assert projects.look_at("new").empty
+
+    projects.take_on("new", stays=True)
+
+    assert load_project("new").local_main == "trunk"
+    assert git("rev-list", "--count", "trunk", cwd=folder) == "1"
+
+
+def test_answers_given_meanwhile_are_not_replaced():
+    save_project("shop", ProjectSettings(check_command="make"))
+
+    assert projects.take_on("shop", stays=True) == ProjectSettings(check_command="make")

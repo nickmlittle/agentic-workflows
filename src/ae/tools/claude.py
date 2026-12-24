@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Mapping
 
 from ae import files, hook, process, skill, worktrees
@@ -123,7 +123,7 @@ class Claude(Tool):
     def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
         helper = str(said.get("agent_id") or "")  # only in a subagent
         if event in ("PermissionRequest", "Elicitation"):
-            return Report(thread=helper, question=OPEN)
+            return Report(thread=helper, question=OPEN, why=_what_it_wants(said))
         if event == "Notification":
             return Report(thread=helper or None, question=OPEN)
         if helper:
@@ -150,15 +150,34 @@ class Claude(Tool):
                 WORKING if kinds.intersection(STILL_AT_WORK) else DONE,
                 session=session,
                 question=NONE,
+                said=str(said.get("last_assistant_message") or ""),  # nor do they give this
                 alone=tasks is not None and not kinds.intersection(MAY_ASK),
             )
         if event == "StopFailure":
-            return Report(NEEDS_YOU, question=NONE)
+            return Report(NEEDS_YOU, question=NONE, why="stopped: Claude Code had an error")
         if event == "Interrupt":
             return Report(READY, question=NONE)
         if event == "SessionEnd" and said.get("reason") not in ("clear", "resume"):
             return Report(STOPPED)
         return None
+
+
+def _what_it_wants(said: Mapping[str, Any]) -> str:
+    """What a permission question is about. Empty if it can't be told."""
+    tool, given = str(said.get("tool_name") or ""), said.get("tool_input")
+    given = given if isinstance(given, dict) else {}
+    if tool == "AskUserQuestion":
+        with contextlib.suppress(KeyError, IndexError, TypeError):
+            return f'"{given["questions"][0]["question"]}"'
+        return "has a question for you"
+    if tool == "ExitPlanMode":
+        return "has a plan for you to approve"
+    if tool in ("Bash", "PowerShell") and given.get("command"):
+        return f"wants to run {' '.join(str(given['command']).split())}"
+    file = given.get("file_path") or given.get("notebook_path")
+    if tool in ("Edit", "Write", "NotebookEdit") and file:
+        return f"wants to change {PureWindowsPath(str(file)).name}"  # which takes / too
+    return f"wants to use {tool}" if tool else ""
 
 
 def _own_folder() -> Path:

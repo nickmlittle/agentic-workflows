@@ -927,6 +927,135 @@ def test_a_forgotten_agent_is_gone(ae, launch):
     assert json.loads(ae("list", "--json").stdout) == {"agents": []}
 
 
+# What the panel shows of an agent
+
+
+def test_the_last_thing_said_is_kept_until_the_agent_is_tidied_up(launch, hear):
+    launch()
+    hear("finished", said="It's reviewed.\nMerge it?")
+    agents.close("shop-login")
+    assert agents.get("shop-login").said == "It's reviewed.\nMerge it?"
+
+    agents.forget("shop-login")
+    assert not agents.record_path("shop-login").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows goes by the folder's own rules")
+def test_only_the_owners_account_can_read_what_was_said(launch, hear):
+    launch()
+    hear("finished", said="Merge it?")
+    path = agents.record_path("shop-login")
+
+    assert path.stat().st_mode & 0o077 == 0
+    assert path.parent.stat().st_mode & 0o077 == 0
+
+
+def test_a_turn_that_says_nothing_does_not_leave_the_words_of_an_older_one(launch, hear):
+    launch()
+    hear("finished", said="Merge it?")
+    hear("asked")
+    assert agents.get("shop-login").said == "Merge it?"
+    hear("finished")
+    assert agents.get("shop-login").said == ""
+
+
+def test_of_a_long_answer_the_start_and_the_end_are_kept(launch, hear):
+    launch()
+    hear("finished", said="Start. " + "x" * 100_000 + " Merge it?")
+
+    said = agents.get("shop-login").said
+    assert said.startswith("Start. ") and said.endswith(" Merge it?")
+    assert len(said) < 5000
+
+
+def test_an_agent_that_picks_up_its_conversation_still_has_its_last_words(launch, hear):
+    launch()
+    hear("started", session="talk-1")
+    hear("finished", said="Merge it?")
+    agents.close("shop-login")
+
+    assert launch(resume=True).said == "Merge it?"
+    agents.close("shop-login")
+    assert launch().said == ""
+
+
+def test_the_reason_for_a_question_goes_with_the_question(launch, hear):
+    launch()
+    hear("question", why="wants to run npm test")
+    assert agents.get("shop-login").why == "wants to run npm test"
+    hear("question")  # said once more, by an event that doesn't know why
+    assert agents.get("shop-login").why == "wants to run npm test"
+    hear("step over")
+    assert agents.get("shop-login").why == ""
+
+
+def test_the_reason_stays_while_another_part_goes_on(launch, hear):
+    launch()
+    hear("question", thread="helper", why="wants to run npm test")
+    hear("step")
+    assert agents.get("shop-login").why == "wants to run npm test"
+
+
+def test_the_reason_for_an_answered_question_is_not_kept_if_it_is_heard_late(launch, hear):
+    launch()
+    asked = tick()
+    hear("step over")
+    hear("question", began=asked, why="wants to run npm test")
+
+    assert (doing(), agents.get("shop-login").why) == (STARTING, "")
+
+
+def test_the_reason_for_an_error_goes_when_it_works_again(launch, hear):
+    launch()
+    hear("failed")
+    assert agents.get("shop-login").why == "had an error"
+    hear("asked")
+    assert agents.get("shop-login").why == ""
+
+
+def test_it_is_known_whether_the_owner_has_gone_to_it_since_its_turn_ended(launch, hear):
+    launch()
+    hear("finished")
+    assert not agents.get("shop-login").visited
+    agents.focus("shop-login")
+    assert agents.get("shop-login").visited
+    hear("asked")
+    hear("finished")
+    assert not agents.get("shop-login").visited
+
+
+def test_a_turn_that_ends_right_after_another_counts_as_new(launch, hear):
+    """Such as when something it left running in the background ends."""
+    launch()
+    hear("finished")
+    agents.focus("shop-login")
+    hear("finished", said="It's built. Shall I send it?")
+
+    assert not agents.get("shop-login").visited
+
+
+def test_an_agent_that_brings_up_another_is_not_the_owner(launch, hear, monkeypatch):
+    launch()
+    hear("finished")
+    monkeypatch.setenv("AE_AGENT", "shop-lead")
+    agents.focus("shop-login")
+
+    assert not agents.get("shop-login").visited
+
+
+def test_a_record_from_before_an_upgrade_goes_on_working(launch, hear):
+    launch()
+    path = agents.record_path("shop-login")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    for name in ("why", "said", "visited"):
+        del record[name]
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+    assert (agents.get("shop-login").said, agents.get("shop-login").visited) == ("", False)
+    hear("finished", said="Merge it?")
+    assert (doing(), agents.get("shop-login").said) == (DONE, "Merge it?")
+
+
 # Waiting
 
 

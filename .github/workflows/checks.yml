@@ -50,6 +50,8 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: false
       - run: uv run pytest
+      - name: Press keys in the control panel
+        run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
 
   install:
     name: Install (${{ matrix.os }}, ${{ matrix.where }})
@@ -124,6 +126,14 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           if (-not (Test-Path "$env:USERPROFILE\.config\ae\config.json")) { throw 'Nothing was saved' }
           if (-not (Test-Path "$env:USERPROFILE\.config\ae\install.txt")) { throw 'It forgot where ae is' }
+      - name: Upgrade on Windows while the control panel is open
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:Path = @('Machine', 'User' |
+            ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }) -join ';'
+          python scripts\panel_in_a_terminal.py upgrade powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Yes
+          exit $LASTEXITCODE
 
   vscode:
     name: The real VS Code (windows-latest)

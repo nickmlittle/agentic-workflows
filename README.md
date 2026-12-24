@@ -59,25 +59,42 @@ The folder, `uv` and Python you give are remembered in `~/.config/ae/install.txt
 
 The old `install.sh` made a link at `~/bin/ae` that runs `ae` straight from your clone. It goes on working until you run the new one, which shows it to you and asks first. Your settings are kept.
 
-## The menu
+## The panel
 
-Type `ae`. The first time, it opens setup.
+Type `ae`. The first time, it opens setup. Then it opens a panel that stays open, and keeps itself up to date:
 
-| | |
-| --- | --- |
-| **Start work** | Pick a project and open its lead, or go back to it |
-| **Quick task** | Name a task and open one agent for it in a worktree: no lead, ticket or review |
-| **What's running** | Pick an agent, then go to it or close it. One that has stopped can be opened again, if its worktree is still there |
-| **Tidy up** | Pick finished worktrees to remove. It says why the others stay |
-| **Setup** | AI tools, terminal and defaults |
+```
+ ae                                                      3 need you, 3 working
 
-Projects are the repos in your projects folder, the one used last first. The first time you use one, `ae` asks a few questions about it.
+ Needs you
+ » ! harbor-shop 14-refund            wants to run npm test              4 min
+     tide-tables lead                 "Which harbour should open..."    26 min
+     harbor-shop lead                 "Merge it?"                       12 min
 
-**Tidy up** only looks at worktrees where `ae` puts them, beside the project, in projects you've answered those questions for. It doesn't offer one that has work that isn't merged, or that may be in use: its agent is busy, or `ae` can't tell. Nor one with a `.env` file that git ignores and that isn't the same in the project's main folder: copy over what you need, or delete it. Other files git ignores are deleted with the worktree. If GitHub can't say whether something was merged, it's marked, and `ae` asks you to confirm before removing it.
+ Projects
+     harbor-shop                      2 need you, 1 working
+     tide-tables                      1 needs you, 1 working
+     recipe-box                       1 working
+
+   Start on a repo I already have
+   Something else
+```
+
+**Needs you** has the agents that can't go on without you (`!`), those `ae` can't read (`?`), and those that ended their turn and wait for your answer. A lead, a quick task or a review you asked for waits until you've gone to it from the panel. Agents that work for a lead are listed only if they have a question, or if their lead isn't open. Press enter to go to one.
+
+**A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there.
+
+**Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest.
+
+**Something else** has Quick task, Tidy up, Setup and Close. Closing the panel, or its window, leaves every agent running.
+
+The panel needs a window of at least 80 by 20.
+
+**Tidy up** only looks at worktrees where `ae` puts them, beside the project, in projects you've answered those questions for. It doesn't offer one that has work that isn't merged, or that may be in use: its agent is busy, or `ae` can't tell. Nor one with a `.env` file that git ignores and that isn't the same in the project's main folder: copy over what you need, or delete it. Other files git ignores are deleted with the worktree. Those that may go are ticked, and you choose. If GitHub can't say whether something was merged, it isn't ticked, and `ae` asks you to confirm before removing it.
 
 ## Commands
 
-Everything in the menu, and what agents use. `ae review` needs [`gh`](https://cli.github.com).
+Everything in the panel, and what agents use. `ae review` needs [`gh`](https://cli.github.com).
 
 | Command | Does |
 | --- | --- |
@@ -96,7 +113,7 @@ Everything in the menu, and what agents use. `ae review` needs [`gh`](https://cl
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
 
-**An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it in What's running. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
+**An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it on its project's page. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
 
 After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
 
@@ -110,7 +127,7 @@ To keep agents together in a column, the extension stops VS Code locking columns
 
 **With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. Run `ae` in a terminal in cmux, as cmux doesn't listen to other programs unless you change its settings. A message waits while something is half-typed or a question is open there.
 
-### Worktrees from before the menu
+### Worktrees from the old version
 
 `ae work`, `ae clean`, `ae ctx` and `ae old` are gone, and so is opening Warp. The worktrees they made, in `.claude/worktrees` in each repo, are still there and `ae` leaves them alone. List them with `git worktree list`, and remove one with `git worktree remove <folder>`.
 

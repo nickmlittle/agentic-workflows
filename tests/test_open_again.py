@@ -18,7 +18,6 @@ from ae.settings import (
 from ae.status import STARTING, STOPPED
 
 DOWN, ENTER = "\x1b[B", "\r"
-RUNNING = DOWN * 2 + ENTER
 KINDS = {
     "everyday": Choice("small"),
     "risky": Choice("large", "high"),
@@ -322,16 +321,6 @@ def test_a_branch_opened_by_name_alone_is_never_for_a_reviewer(ae, stopped):
     assert agents.get("shop-login").role == "developer"
 
 
-def test_a_reviewer_opened_from_the_menu_is_one_again(ae, terminal, stopped, owner_presses):
-    stopped("open", "login", "--ticket", "12", "--role", "reviewer")
-    owner_presses(RUNNING, ENTER)
-
-    result = ae()
-
-    assert "a reviewer must be new to the work" in result.stdout
-    assert (agents.get("shop-login").role, _picked_up(terminal)) == ("reviewer", "")
-
-
 def test_what_was_opened_while_the_owner_was_asked_is_not_picked_up(
     ae, terminal, stopped, owner_presses, monkeypatch
 ):
@@ -497,92 +486,6 @@ def test_one_that_died_while_opening_keeps_its_conversation(ae, terminal, stoppe
     assert ae("open", "login").exit_code == 0
 
     assert _picked_up(terminal) == "talk-1"
-
-
-# From the menu
-
-
-def test_whats_running_opens_a_stopped_agent_again(ae, terminal, stopped, owner_presses):
-    stopped("open", "login", "--ticket", "12", "--role", "designer")
-    owner_presses(RUNNING, ENTER, ENTER)
-
-    result = ae()
-
-    assert result.exit_code == 0, result.stderr
-    assert "picked up its conversation" in result.stdout
-    assert _picked_up(terminal) == "talk-1"
-    assert agents.get("shop-login").role == "designer"
-    assert terminal.opened[terminal.focused].agent == "shop-login"
-
-
-def test_running_agents_come_before_stopped_ones(ae, terminal, stopped, owner_presses):
-    stopped("open", "a-login")
-    ae("open", "b-search")
-    owner_presses(RUNNING, ENTER, ENTER)
-
-    ae()
-
-    assert terminal.opened[terminal.focused].agent == "shop-b-search"
-
-
-def test_a_worktree_whose_branch_has_a_slash_is_opened_again(
-    ae, terminal, stopped, owner_presses, git, shop
-):
-    ae("open", "fix/login")
-    _hear("shop-fix-login", "started", session="talk-1")
-    agents.close("shop-fix-login")
-    owner_presses(RUNNING, ENTER, ENTER)
-
-    result = ae()
-
-    assert result.exit_code == 0, result.stderr
-    assert _picked_up(terminal) == "talk-1"
-
-
-def test_the_review_of_a_pull_request_is_opened_as_one(
-    ae, terminal, home, shop, git, gh, owner_presses
-):
-    origin = home / "origin.git"
-    git("clone", "--quiet", "--bare", str(shop), str(origin), cwd=home)
-    git("remote", "add", "origin", str(origin), cwd=shop)
-    commit = git("rev-parse", "HEAD", cwd=shop)
-    git("update-ref", "refs/pull/45/head", commit, cwd=origin)
-    gh.when("pr", "view", stdout=json.dumps({"headRefOid": commit, "baseRefName": "main"}))
-    save_project("shop", ProjectSettings(install_dependencies=False))
-    assert ae("review", "45").exit_code == 0
-    _hear("shop-pr-45", "started", session="talk-1")
-    agents.close("shop-pr-45")
-    owner_presses(RUNNING, ENTER)
-
-    result = ae()
-
-    assert result.exit_code == 0, result.stderr
-    assert "with a new conversation" in result.stdout
-    assert _picked_up(terminal) == ""
-    assert "review pull request 45 of shop" in _command(terminal)[-1]
-
-
-@pytest.mark.parametrize("gone", ["its worktree", "its project", "a lead"])
-def test_what_cannot_be_opened_again_is_not_listed(
-    ae, terminal, stopped, owner_presses, shop, git, home, gone
-):
-    if gone == "a lead":
-        agents.launch(tools.get("standin"), tools.Start("shop-lead", shop), shop, terminal, "lead")
-        agents.close("shop-lead")
-    else:
-        stopped("open", "login")
-    if gone == "its worktree":
-        git("worktree", "remove", str(shop.with_name("shop-login")), cwd=shop)
-    if gone == "its project":
-        (home / "Elsewhere").mkdir()
-        chosen = Settings("standin", "standin", projects_folder=str(home / "Elsewhere"))
-        save_settings(chosen)
-    owner_presses(RUNNING)
-
-    result = ae()
-
-    assert result.exit_code == 0, result.stderr
-    assert result.stdout == "Nothing is running.\n"
 
 
 # What it's told

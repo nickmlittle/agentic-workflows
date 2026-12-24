@@ -34,6 +34,7 @@ LOOK_AGAIN_EVERY = 5
 SETTLES_IN = 1  # seconds. A message typed as a turn ends starts the next one at once.
 
 LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose their end.
+MOST_KEPT = 1500  # characters of each end of what an agent said last
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
@@ -75,6 +76,10 @@ class Agent:
     held: list[dict[str, str]] = field(default_factory=list)  # messages: id and text
     before_typing: list[Any] = field(default_factory=list)  # while typing, to undo it
     typed_at: int = 0  # when the last message was, on the same clock as `at`
+    # For the panel. Records from before it don't have these.
+    why: str = ""  # what it needs the owner for, if its tool says
+    said: str = ""  # the last thing it said, if its tool gives it. Only for the owner to see.
+    visited: bool = False  # whether the owner has gone to it since it last reported a status
 
     @property
     def project_name(self) -> str:
@@ -167,6 +172,7 @@ def launch(
         worktree=worktrees.identity(start.folder),
         run=secrets.token_hex(8),
         session=session,
+        said=before.said if before and resume else "",
         reports=tool.reports_status(start.folder),
         expects_first=bool(start.message),
         since=clock(),
@@ -316,6 +322,13 @@ def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
 
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     """`began` is when the event's hook started. Events can arrive in another order."""
+    agent.why = report.why or agent.why
+    _take_in_status(agent, report, began)
+    if tools.OPEN not in agent.questions.values() and agent.status != NEEDS_YOU:
+        agent.why = ""
+
+
+def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
     if report.session:
         agent.session = report.session
     if report.question:
@@ -336,6 +349,15 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
         agent.threads.clear()
         agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
     agent.status, agent.at = report.status, began
+    agent.visited = False
+    if report.said or report.status == DONE:
+        agent.said = _both_ends(report.said)
+
+
+def _both_ends(said: str) -> str:
+    if len(said) <= 2 * MOST_KEPT:
+        return said
+    return f"{said[:MOST_KEPT]} ... {said[-MOST_KEPT:]}"
 
 
 def _note_question(agent: Agent, report: tools.Report, began: int) -> None:
@@ -479,6 +501,11 @@ def focus(name: str) -> Agent:
         _refuse_if_being_opened(agent)
         raise AeError(f"{agent.name} isn't open.", "See who is with `ae list`.")
     terminals.get(agent.terminal).focus(agent.window)
+    if os.environ.get("AE_AGENT"):  # an agent brought it up, and the owner may be elsewhere
+        return agent
+    with suppress(AeError), changing(agent.name) as now:
+        # Its turn may have ended just now, but then the owner is there to see it.
+        now.visited = now.run == agent.run
     return agent
 
 
@@ -496,9 +523,19 @@ def close(name: str) -> Agent:
 
 
 def everyone() -> list[Agent]:
-    folder = _folder()
-    names = sorted(path.stem for path in folder.glob("*.json")) if folder.is_dir() else []
-    return [agent for agent in map(_load, names) if agent]
+    return [agent for agent in map(_load, names()) if agent]
+
+
+def names() -> list[str]:
+    return sorted(path.stem for path in folder().glob("*.json")) if folder().is_dir() else []
+
+
+def pull_request_of(agent: Agent) -> int | None:
+    """The one the owner had it opened to review, with `ae review`."""
+    found = re.fullmatch(r"pr-([1-9]\d*)", agent.name[len(agent.project_name) + 1 :])
+    if agent.role != REVIEWER or agent.ticket or not found:
+        return None
+    return int(found[1])
 
 
 def get(name: str) -> Agent:
@@ -545,7 +582,7 @@ def forget(name: str) -> None:
 
 
 def record_path(name: str) -> Path:
-    return _folder() / f"{_check_name(name)}.json"
+    return folder() / f"{_check_name(name)}.json"
 
 
 @contextmanager
@@ -621,7 +658,8 @@ def _check_name(name: str) -> str:
     return name
 
 
-def _folder() -> Path:
+def folder() -> Path:
+    """Where the records are."""
     return settings.data_dir() / "agents"
 
 

@@ -14,6 +14,7 @@ import subprocess
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 from typing import Callable
 
@@ -443,6 +444,45 @@ def can_be_named(name: str) -> bool:
     if not NAME.fullmatch(name):
         return False
     return not _ask(None, "check-ref-format", f"refs/heads/{name}").returncode
+
+
+def free_name(
+    project: str, wanted: str, is_taken: Callable[[str], bool] = lambda name: False
+) -> str:
+    """The name wanted, or with a number after it, so that nothing older is picked up under it."""
+    main = main_checkout(project)
+    listed = _git(main, "worktree", "list", "--porcelain").splitlines()
+    folders = {Path(line[9:]).name.casefold() for line in listed if line[:9] == "worktree "}
+    branches = [*_branches(main), *base_of(project).branches]
+
+    def is_free(name: str) -> bool:
+        folder = main.with_name(folder_for(project, name))
+        if folder.name.casefold() in folders or folder.exists() or _aside(folder).exists():
+            return False
+        # git keeps branches as files, so one can't be called what others have before a slash.
+        below = f"{name}/".casefold()
+        if any(_same_folder(one, name) or one.casefold().startswith(below) for one in branches):
+            return False
+        return not is_taken(name)
+
+    names = (wanted if number == 1 else f"{wanted}-{number}" for number in count(1))
+    return next(filter(is_free, names))
+
+
+def needs_first_commit(main: Path) -> bool:
+    """Whether it's a new repo: no commits, and no history of another copy's either."""
+    has_head = not _ask(main, "rev-parse", "--verify", "--quiet", "HEAD").returncode
+    return not has_head and not _git(main, "for-each-ref", "--count=1")
+
+
+def add_first_commit(main: Path) -> None:
+    """An empty one, for work to start from. The owner's files stay as they are, also staged ones."""
+    if not needs_first_commit(main):
+        return
+    # Not `git commit`, which would take in what's staged and run the repo's hooks.
+    nothing = _git(main, "hash-object", "-w", "-t", "tree", "--stdin")
+    commit = _git(main, "commit-tree", nothing, "-m", "Start")
+    _git(main, "update-ref", "HEAD", commit, "")  # only if it still has none
 
 
 def _worktree(project: str, name: str) -> Worktree:

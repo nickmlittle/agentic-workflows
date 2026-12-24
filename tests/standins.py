@@ -37,12 +37,16 @@ class StandInTool(tools.Tool):
             "started": tools.Report(status.READY, session=said.get("session", ""), first=True),
             "asked": tools.Report(status.WORKING),
             "step": tools.Report(thread=thread, question=tools.MAY_COME),
-            "question": tools.Report(thread=thread, question=tools.OPEN),
+            "question": tools.Report(thread=thread, question=tools.OPEN, why=said.get("why", "")),
             "step over": tools.Report(thread=thread, question=tools.NONE),
             "interrupted": tools.Report(status.READY, question=tools.NONE),
             "finished": tools.Report(
-                status.DONE, question=tools.NONE, alone=said.get("alone", True)
+                status.DONE,
+                question=tools.NONE,
+                alone=said.get("alone", True),
+                said=said.get("said", ""),
             ),
+            "failed": tools.Report(status.NEEDS_YOU, question=tools.NONE, why="had an error"),
             "ended": tools.Report(status.STOPPED),
         }.get(event)
 

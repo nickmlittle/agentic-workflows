@@ -287,3 +287,64 @@ class TestShellStartupFile:
         laptop.path = [laptop.home / ".local" / "bin"]
         assert laptop.install("--uv", str(laptop.uv)).returncode == 0
         assert not (laptop.home / ".zshrc").exists()
+
+
+# While the control panel is open
+
+
+@pytest.fixture
+def panel(laptop):
+    """A program that would be a panel. Its note is written the way `ae` does."""
+    notes = laptop.home / ".local" / "share" / "ae" / "panels"
+    notes.mkdir(parents=True)
+    program = subprocess.Popen(
+        [sys.executable, "-c", "import sys; print('open', flush=True); sys.stdin.read()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    program.stdout.readline()
+    note = notes / f"{program.pid}.txt"
+    note.write_text("An open ae panel.\n")
+    yield program, note
+    program.kill()
+    program.communicate()
+
+
+def test_says_to_close_an_open_panel_and_changes_nothing(laptop, panel):
+    program, _ = panel
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 1
+    assert "ae is open in another window" in done.said and "Close ae" in done.said
+    assert "Agents can stay open" in done.said
+    assert laptop.calls("tool", "install") == [] and laptop.memory is None
+    assert program.poll() is None  # it's never stopped from here
+
+
+def test_a_note_from_a_panel_that_is_gone_is_no_problem(laptop, panel):
+    program, _ = panel
+    program.kill()
+    program.wait()
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 0, done.said
+
+
+def test_nor_is_a_program_that_was_given_its_number_later(laptop, panel):
+    _, note = panel
+    os.utime(note, (1_000_000_000, 1_000_000_000))
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 0, done.said
+
+
+def test_looks_where_ae_was_told_to_keep_its_data(laptop, panel):
+    _, note = panel
+    moved = laptop.root / "my data" / "panels" / note.name
+    moved.parent.mkdir(parents=True)
+    note.rename(moved)
+    laptop.env["AE_DATA_DIR"] = str(laptop.root / "my data")
+
+    assert laptop.install("--yes", "--uv", str(laptop.uv)).returncode == 1

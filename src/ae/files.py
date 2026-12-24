@@ -76,6 +76,17 @@ def write(path: Path, text: str) -> None:
         raise
 
 
+@contextmanager
+def noted(path: Path, text: str) -> Iterator[None]:
+    """A file that's there for as long as this goes on."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write(path, text)
+    try:
+        yield
+    finally:
+        remove(path)
+
+
 def remove(path: Path) -> None:
     if path.exists():
         _insist(path.unlink)
