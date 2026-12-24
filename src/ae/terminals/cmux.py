@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import time
 import uuid
@@ -30,10 +31,11 @@ ANSWERS_WITHIN = 5  # seconds
 OPENS_WITHIN = 25  # for all of opening an agent. Less than the core allows.
 ENDS_WITHIN = 6  # for an AI tool to end after its workspace has closed
 LOOK_EVERY = 0.05
+SCRIPT, PID = "start.sh", "pid"  # in a folder for each opening
 
-# cmux drops about half of the requests over 4096 bytes, before it has read them whole.
+# cmux drops about half of the requests over this size, before it has read them whole.
 # A smaller one is always read, so if that gets no answer it may have been done.
-ALWAYS_READ = 3000  # bytes
+ALWAYS_READ = 4096  # bytes
 
 # Its folder of stand-ins for AI tools, which tell cmux what they're doing. Each terminal has
 # its own, so the one of whoever runs `ae` is no use to the agent.
@@ -92,25 +94,21 @@ class Cmux(Terminal):
         end = time.monotonic() + OPENS_WITHIN
         if shutil.which(opening.launch.command[0]) is None:
             raise AeError(f"{opening.launch.command[0]} isn't installed, or isn't on the PATH.")
-        script = _write_script(opening.launch)
-        began = script.with_suffix(".pid")
+        start = _write_start(opening.launch)
         surface = ""
         try:
-            surface = _make_workspace(opening, script, end)
-            while not began.exists():
+            surface = _make_workspace(opening, start / SCRIPT, end)
+            while not (start / PID).exists():
                 if time.monotonic() > end:
                     raise AeError(f"cmux didn't start {opening.launch.command[0]}.", "Try again.")
                 time.sleep(LOOK_EVERY)
-            pid = int(files.read(began))
+            pid = int(files.read(start / PID))
+            window = f"{surface}/{pid}/{process.began(pid)}"
         except BaseException:
-            files.remove(script)  # first, so that it can't start any more
-            if surface:
-                with suppress(AeError):
-                    _close(surface)
+            _call_off(start, surface)
             raise
-        finally:
-            files.remove(began)
-        return f"{surface}/{pid}/{process.began(pid)}"
+        shutil.rmtree(start, ignore_errors=True)
+        return window
 
     def send(self, window: str, text: str) -> None:
         end = time.monotonic() + TYPES_WITHIN * 0.95
@@ -125,11 +123,14 @@ class Cmux(Terminal):
             if left <= 0:
                 raise AeError("cmux was too slow. Nothing was typed.")
             try:
-                _run([*paste, "--submit", "-"], text, left)
-                return
+                done = _run([*paste, "--submit", "-"], text, left)
             except Dropped:
-                if len(json.dumps(text)) < ALWAYS_READ:
+                if len(json.dumps(text, ensure_ascii=False).encode()) <= ALWAYS_READ:
                     raise
+                continue
+            if "not sent" in done.stderr:  # it calls this a warning
+                raise AeError("cmux typed the message, but didn't enter it.")
+            return
 
     def focus(self, window: str) -> None:
         agent = _parts(window)
@@ -140,12 +141,12 @@ class Cmux(Terminal):
 
     def close(self, window: str) -> None:
         agent = _parts(window)
-        if not agent.is_running:
+        if not self.is_open(window):
             return  # and so has its workspace. If cmux has brought that back, it's the owner's.
         _close(agent.surface)
         # The folder it works in may be about to go too.
         end = time.monotonic() + ENDS_WITHIN
-        while agent.is_running:
+        while self.is_open(window):
             if time.monotonic() > end:
                 raise AeError(
                     f"The agent is still running, as process {agent.pid}.",
@@ -154,8 +155,17 @@ class Cmux(Terminal):
             time.sleep(LOOK_EVERY)
 
     def is_open(self, window: str) -> bool:
-        # Its workspace closes as soon as it ends, so cmux needn't be asked.
-        return _parts(window).is_running
+        agent = _parts(window)
+        if not agent.is_running:
+            return False  # its workspace closes as soon as it ends
+        if agent.began:
+            return True
+        # Another program may have its number by now, so go by cmux.
+        try:
+            _find(agent)
+        except Gone:
+            return False
+        return True
 
 
 def _parts(window: str) -> Agent:
@@ -163,16 +173,14 @@ def _parts(window: str) -> Agent:
     return Agent(surface, int(pid), began)
 
 
-def _write_script(launch: Launch) -> Path:
-    """What starts the agent. Too long to give to cmux, with the first message in it."""
-    folder = data_dir() / "cmux"
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    script = folder / f"{uuid.uuid4().hex}.sh"
-    began = shlex.quote(str(script.with_suffix(".pid")))
+def _write_start(launch: Launch) -> Path:
+    """A folder with what starts the agent, which is too long to give to cmux."""
+    start = data_dir() / "cmux" / uuid.uuid4().hex
+    start.mkdir(parents=True, mode=0o700)
+    pid = shlex.quote(str(start / PID))
     path = os.environ.get("PATH", "").split(os.pathsep)
     path = os.pathsep.join(entry for entry in path if STAND_INS not in f"{entry}/")
     env = {**launch.env}
-    # cmux doesn't read all of the owner's settings for their shell, so its PATH is shorter.
     ours = shlex.quote(env.pop("PATH", path))
     stand_ins = "${CMUX_AGENT_COMMAND_SHIM_ROOT:+$CMUX_AGENT_COMMAND_SHIM_ROOT:}"
     lines = [
@@ -180,13 +188,31 @@ def _write_script(launch: Launch) -> Path:
         f"cd -- {shlex.quote(str(launch.folder))} || exit",
         f'export PATH="{stand_ins}"{ours}"${{PATH:+:$PATH}}"',
         *(f"export {name}={shlex.quote(value)}" for name, value in env.items()),
-        f"echo $$ > {began}.new && mv {began}.new {began} || exit",
+        # Not once it has been called off, as the folder has gone then.
+        f"echo $$ > {pid}.new && mv {pid}.new {pid} || exit",
         # In place of the shell. When the tool ends so does its workspace, so that a message
         # can never be run as a command.
         f"exec {shlex.join(launch.command)}",
     ]
-    files.write(script, "\n".join(lines) + "\n")  # for the owner's account only
-    return script
+    files.write(start / SCRIPT, "\n".join(lines) + "\n")  # for the owner's account only
+    return start
+
+
+def _call_off(start: Path, surface: str) -> None:
+    """Leave nothing running, even if cmux started it and never said so."""
+    gone = start.with_suffix(".gone")
+    start.rename(gone)  # what hasn't said its process by now can't go on
+    with suppress(OSError, ValueError):
+        os.kill(int(files.read(gone / PID)), signal.SIGHUP)  # as when a terminal closes
+    shutil.rmtree(gone, ignore_errors=True)
+    if surface:
+        with suppress(AeError):
+            _close(surface)
+
+
+def _start_command(script: Path) -> str:
+    """Through the owner's own shell, with their settings for it, as in any terminal in cmux."""
+    return f'"${{SHELL:-/bin/sh}}" -ilc {shlex.quote(f"exec /bin/sh {shlex.quote(str(script))}")}'
 
 
 def _make_workspace(opening: Opening, script: Path, end: float) -> str:
@@ -204,7 +230,7 @@ def _make_workspace(opening: Opening, script: Path, end: float) -> str:
                 focus=False,
                 group_id=group,
                 group_placement="top" if is_lead else "end",
-                initial_command=f"/bin/sh {shlex.quote(str(script))}",
+                initial_command=_start_command(script),
             )
             return str(made["surface_id"])
         except Gone:

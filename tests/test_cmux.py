@@ -2,7 +2,6 @@
 
 import json
 import os
-import shlex
 import signal
 import stat
 import subprocess
@@ -50,6 +49,8 @@ class StandInCmux:
         self.focused = []
         self.drops = 0  # how many of the next long requests to drop
         self.starts = True
+        self.hangs_up_after = ""  # a method it does, without saying so
+        self.warns = ""
         self.refuses = {}  # method, or "paste" -> what it says
         self.before = {}  # the same -> what to do first
 
@@ -65,7 +66,8 @@ class StandInCmux:
             return "cmux 0.65.2 (113) [abc]\n", 0
         method = args[1] if args[0] == "rpc" else args[0]
         self.before.get(method, lambda: None)()
-        if len(json.dumps(text).encode()) > 4000 and self.drops:
+        size = len(json.dumps(text, ensure_ascii=False).encode()) if text else 0
+        if size > 4096 and self.drops:
             self.drops -= 1
             return "Error: Socket closed before reply", 1
         try:
@@ -85,6 +87,8 @@ class StandInCmux:
         if surface not in self.workspace(workspace)[1]["surfaces"]:
             raise Refused("not_found: Terminal surface not found")
         self.typed[surface].append(text)
+        if self.hangs_up_after == "paste":
+            raise Refused("Socket closed before reply")
         return "OK"
 
     # What it's asked
@@ -138,12 +142,16 @@ class StandInCmux:
             env = {
                 "HOME": os.environ["HOME"],
                 "PATH": "/usr/bin:/bin",  # shorter than the owner's
+                "SHELL": "/bin/zsh",
                 "CMUX_AGENT_COMMAND_SHIM_ROOT": f"/x/cmux-cli-shims/{surface}",
                 "SAYS_TO": str(self.folder / surface),
             }
-            program = subprocess.Popen(shlex.split(initial_command), cwd=cwd, env=env)
+            program = subprocess.Popen(["/bin/sh", "-c", initial_command], cwd="/", env=env)
             self.running[surface] = program
             threading.Thread(target=self._when_it_ends, args=(surface,), daemon=True).start()
+        if self.hangs_up_after == "workspace.create":
+            self.said(surface)
+            raise Refused("Socket closed before reply")
         return {"workspace_id": workspace, "surface_id": surface, "window_id": window_id}
 
     def _when_it_ends(self, surface):
@@ -222,7 +230,7 @@ def app(tmp_path, monkeypatch):
         if args[0] != "cmux":
             return really_run(args, cwd, text, timeout, without)
         said, status = standin.run(args[1:], text)
-        output = (said, "") if status == 0 else ("", said)
+        output = (said, standin.warns) if status == 0 else ("", said)
         return subprocess.CompletedProcess(args, status, *output)
 
     monkeypatch.setattr(process, "_execute", execute)
@@ -360,12 +368,12 @@ def test_nothing_is_left_of_what_started_it(open_agent, app):
     seen = []
     folder = data_dir() / "cmux"
     app.before["workspace.create"] = lambda: seen.extend(
-        stat.S_IMODE(path.stat().st_mode) for path in folder.iterdir()
+        stat.S_IMODE(path.stat().st_mode) for path in folder.rglob("*")
     )
 
     open_agent()
 
-    assert seen == [0o600]
+    assert sorted(seen) == [0o600, 0o700]
     assert list(folder.iterdir()) == []
 
 
@@ -379,6 +387,43 @@ def test_one_that_does_not_start_is_closed_and_cannot_start_later(open_agent, ap
 
     assert app.titles() == []
     assert list((data_dir() / "cmux").iterdir()) == []
+
+
+@on_a_mac
+def test_one_that_cmux_starts_without_saying_so_does_not_stay(open_agent, app):
+    """Or trying again would put a second agent in the same worktree."""
+    app.hangs_up_after = "workspace.create"
+
+    with pytest.raises(AeError, match="didn't answer"):
+        open_agent()
+
+    (program,) = app.running.values()
+    program.wait(5)
+    assert list((data_dir() / "cmux").iterdir()) == []
+
+
+@on_a_mac
+def test_one_that_cmux_starts_late_ends_at_once(open_agent, app, tmp_path):
+    late = []
+    create = app.workspace_create
+    app.workspace_create = lambda **asked: late.append(asked) or {}
+
+    with pytest.raises(KeyError):
+        open_agent()
+    create(**late[0])
+
+    (program,) = app.running.values()
+    assert program.wait(5) != 0
+    assert list(app.folder.iterdir()) == []
+
+
+@on_a_mac
+def test_the_owners_settings_for_their_shell_reach_the_agent(open_agent, app, home):
+    (home / ".zshrc").write_text("export TOOL_SETTINGS=/x/mine\ncd /\n", encoding="utf-8")
+
+    window = open_agent()
+
+    assert app.said(surface_of(window))["env"]["TOOL_SETTINGS"] == "/x/mine"
 
 
 def test_opening_gives_up_before_the_core_does():
@@ -409,16 +454,25 @@ def test_a_long_message_that_cmux_drops_is_sent_again_and_arrives_once(open_agen
 
 
 @on_a_mac
-def test_a_short_message_without_an_answer_is_not_sent_twice(open_agent, module, app):
-    """cmux may have typed it."""
+@pytest.mark.parametrize("text", ["hello", "x" * 3900, "é" * 1900], ids=len)
+def test_a_message_cmux_always_reads_is_not_sent_twice(open_agent, module, app, text):
+    """If it gets no answer, cmux may have typed it."""
     window = open_agent()
-    app.refuses["paste"] = "Socket closed before reply"
-    app.calls.clear()
+    app.hangs_up_after = "paste"
 
     with pytest.raises(AeError, match="didn't answer"):
-        module.send(window, "hello")
+        module.send(window, text)
 
-    assert len([args for args, _ in app.calls if args[0] == "paste"]) == 1
+    assert app.typed[surface_of(window)] == [text]
+
+
+@on_a_mac
+def test_a_message_that_is_not_entered_does_not_count_as_sent(open_agent, module, app):
+    window = open_agent()
+    app.warns = "warning: text was pasted but the submit key was not sent (surface_busy)"
+
+    with pytest.raises(AeError, match="didn't enter it"):
+        module.send(window, "hello")
 
 
 @on_a_mac
@@ -449,7 +503,7 @@ def test_a_cmux_that_drops_everything_is_given_up_on_in_time(open_agent, module,
 
     begun = time.monotonic()
     with pytest.raises(AeError):
-        module.send(window, "x" * agents.LONGEST)
+        module.send(window, "é" * agents.LONGEST)
 
     assert time.monotonic() - begun < terminals.TYPES_WITHIN
     assert app.typed[surface_of(window)] == []
@@ -461,8 +515,10 @@ def test_a_stuck_cmux_is_given_up_on_in_time_and_never_given_the_message(
 ):
     window = open_agent()
     stuck = tmp_path / "stuck"
-    stuck.write_text('#!/bin/sh\necho "$@" >> "$0.calls"\nexec sleep 30\n', encoding="utf-8")
+    script = '#!/bin/sh\necho "$@" >> "$0.calls"\n[ -z "$1" ] || exec sleep 30\n'
+    stuck.write_text(script, encoding="utf-8")
     stuck.chmod(0o755)
+    subprocess.run([str(stuck)], timeout=20)  # macOS can be slow to start a new program
     monkeypatch.setattr(cmux, "_program", lambda: str(stuck))
 
     begun = time.monotonic()
@@ -525,6 +581,20 @@ def test_what_cmux_brings_back_after_a_restart_is_not_the_agent(open_agent, modu
 
     assert app.typed[surface] == []
     assert "back" in app.windows["window-1"]
+
+
+@on_a_mac
+def test_without_a_start_time_it_goes_by_cmux(open_agent, module, app, monkeypatch):
+    """As in a sandbox where `ps` can't run. The number may since be another program's."""
+    monkeypatch.setattr(process, "began", lambda pid: "")
+    window = open_agent()
+    assert module.is_open(window)
+
+    app.end(surface_of(window))
+    other = f"{surface_of(window)}/{os.getpid()}/"
+
+    assert not module.is_open(other)
+    module.close(other)
 
 
 @on_a_mac

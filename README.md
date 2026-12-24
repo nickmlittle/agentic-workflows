@@ -108,7 +108,7 @@ Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, af
 
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
 
-**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. Run `ae` in a terminal in cmux, as cmux doesn't listen to other programs unless you change its settings. A message waits while something is half-typed in that agent's workspace.
+**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. Run `ae` in a terminal in cmux, as cmux doesn't listen to other programs unless you change its settings. A message waits while something is half-typed or a question is open there.
 
 ### Worktrees from before the menu
 
