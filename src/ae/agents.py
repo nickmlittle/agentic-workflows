@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, ContextManager, Iterator, Sequence
 
-from ae import files, settings, terminals, tickets, tools
+from ae import files, settings, terminals, tickets, tools, worktrees
 from ae.clock import tick
 from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
@@ -139,8 +139,7 @@ def launch(
     """Open an agent and begin its record. Every agent is opened through here."""
     name = start.name
     before = _load(name)
-    if before and (before.role == LEAD) != (role == LEAD):
-        # Such as the lead of shop-new, and the task new-lead of shop.
+    if has_name(name, role):
         raise AeError(f"There's already another agent called {name}.", "See it with `ae list`.")
     if before and before.status != STOPPED:
         if _is_open(before):
@@ -183,6 +182,17 @@ def launch(
         now.window = window
         now.needs_you_after = clock() + STARTS_WITHIN
     return now
+
+
+def has_name(name: str, role: str) -> Agent | None:
+    """A lead that has the name wanted for a task, or a task that has a lead's.
+
+    Such as the lead of shop-new, and the task new-lead of shop.
+    """
+    agent = _load(name)
+    if agent and (agent.role == LEAD) != (role == LEAD) and Path(agent.folder).exists():
+        return agent
+    return None
 
 
 def lead_of(project: str) -> Agent | None:
@@ -430,26 +440,31 @@ def get(name: str) -> Agent:
 def find(name: str) -> Agent:
     """By its whole name, or without the project if only one agent fits.
 
-    From an agent, the short name only ever means one of its own project's.
+    From an agent, or in a project's folder, the short name only means one of that project's.
     """
     agents = everyone()
     for agent in agents:
         if agent.name == name:
             return agent
     fitting = [agent for agent in agents if agent.name == f"{agent.project_name}-{name}"]
-    me = next((agent for agent in agents if agent.name == os.environ.get("AE_AGENT")), None)
-    if me:
-        fitting = [agent for agent in fitting if _same_project(agent, me)]
+    asking = os.environ.get("AE_AGENT")
+    if fitting and asking:
+        mine = [agent.project for agent in agents if agent.name == asking]
+        fitting = [agent for agent in fitting if mine and _same(agent.project, mine[0])]
+    elif fitting:
+        projects = settings.load_settings().projects_path
+        here = worktrees.project_here(projects)
+        fitting = [agent for agent in fitting if not here or _same(agent.project, projects / here)]
     if len(fitting) > 1:
         choices = ", ".join(agent.name for agent in fitting)
         raise AeError(f"More than one agent is called {name}.", f"Choose from: {choices}.")
     return fitting[0] if fitting else get(name)
 
 
-def _same_project(one: Agent, other: Agent) -> bool:
-    with suppress(OSError):  # the projects folder may be written in other capitals since
-        return os.path.samefile(one.project, other.project)
-    return one.project == other.project
+def _same(one: str | Path, other: str | Path) -> bool:
+    with suppress(OSError):  # not by comparing names, as capitals may differ
+        return os.path.samefile(one, other)
+    return str(one) == str(other)
 
 
 def forget(name: str) -> None:

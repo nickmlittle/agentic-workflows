@@ -15,7 +15,7 @@ from ae.settings import (
     save_project,
     save_settings,
 )
-from ae.status import NEEDS_YOU, STOPPED
+from ae.status import NEEDS_YOU, STARTING, STOPPED
 
 DOWN, ENTER = "\x1b[B", "\r"
 
@@ -23,8 +23,8 @@ DOWN, ENTER = "\x1b[B", "\r"
 @pytest.fixture
 def terminal(standin_tool, standin_terminal):
     kinds = {
-        "everyday": Choice("small"),
-        "risky": Choice("large", "high"),
+        "everyday": Choice("small", "high"),
+        "risky": Choice("large"),
         "permissions": "auto",
     }
     save_settings(Settings("standin", "standin", tools={"standin": ToolSettings(**kinds)}))
@@ -99,7 +99,9 @@ def test_the_lead_uses_the_everyday_model_and_the_owners_permissions(
 ):
     ae("start")
 
-    assert _opened(terminal).launch.command[2:-1] == ("shop-lead", "--model", "small", "--auto")
+    assert _opened(terminal).launch.command[2:-1] == (
+        *("shop-lead", "--model", "small", "--effort", "high", "--auto"),
+    )
 
 
 def test_start_takes_a_project_from_anywhere(ae, shop, cafe, terminal, owner_here, home, monkeypatch):
@@ -186,6 +188,7 @@ def test_only_the_first_time_it_warns_of_one_opened_by_hand(ae, shop, terminal, 
     first = ae("start").stdout
     again = ae("start").stdout
     ae("close", "lead")
+    owner_here()  # which a question would take for Ctrl-C
     later = ae("start").stdout
 
     (line,) = [line for line in first.splitlines() if "by hand" in line]
@@ -216,6 +219,18 @@ class _Tty:
 
 
 # Going back to it
+
+
+def test_one_that_died_while_opening_is_opened_again(ae, started, terminal, owner_types):
+    terminal.opened.clear()
+    with agents.changing("shop-lead") as agent:
+        agent.window, agent.session, agent.status, agent.since = "", "", STARTING, 0
+    owner_types()  # which a question would take for Ctrl-C
+
+    result = ae("start")
+
+    assert result.exit_code == 0, result.stderr
+    assert _opened(terminal)
 
 
 def test_an_open_lead_is_gone_to_and_not_opened_twice(ae, started, terminal):
@@ -284,7 +299,9 @@ def test_a_conversation_that_cannot_be_picked_up_is_not_offered(
     with agents.changing("shop-lead") as agent:
         setattr(agent, changed, {"session": "", "tool": "claude", "folder": "/elsewhere"}[changed])
 
-    result = ae("start")  # a question would stop it here
+    owner_types()  # which a question would take for Ctrl-C
+
+    result = ae("start")
 
     assert result.exit_code == 0, result.stderr
     assert "--resume" not in _opened(terminal).launch.command
@@ -293,8 +310,15 @@ def test_a_conversation_that_cannot_be_picked_up_is_not_offered(
 def test_a_conversation_that_has_gone_is_reported(ae, started, terminal, owner_types, monkeypatch):
     """The tool may have deleted it since. It then ends as soon as it starts."""
     monkeypatch.setattr(agents, "ENDS_WITHIN", 60)
+    monkeypatch.setattr(agents, "LOOK_EVERY", 0)
     ae("close", "lead")
-    monkeypatch.setattr(terminal, "focus", lambda window: terminal.opened.pop(window))
+    looks = []
+
+    def is_open(window):
+        looks.append(window)
+        return len(looks) < 5  # it ends a moment after it opened
+
+    monkeypatch.setattr(terminal, "is_open", is_open)
     owner_types(ENTER)
 
     result = ae("start")
@@ -353,6 +377,32 @@ def test_another_projects_lead_is_never_taken_for_ones_own(ae, started, cafe, te
     assert agents.get("shop-lead").held == []
 
 
+def test_an_agent_nobody_knows_reaches_no_lead(ae, started, monkeypatch):
+    """There's no telling whose lead it means."""
+    monkeypatch.setenv("AE_AGENT", "cafe-gone")
+
+    assert ae("send", "lead", "12 is ready").exit_code == 1
+    assert agents.get("shop-lead").held == []
+
+
+def test_for_the_owner_lead_means_the_project_they_are_in(
+    ae, started, cafe, terminal, home, monkeypatch
+):
+    monkeypatch.chdir(cafe)
+    none_here = ae("close", "lead")
+    ae("start")
+    here = ae("close", "lead")
+
+    assert none_here.exit_code == 1 and "no agent called lead" in none_here.stderr
+    assert "Closed cafe-lead" in here.stdout
+    assert [opening.agent for opening in terminal.opened.values()] == ["shop-lead"]
+
+    monkeypatch.chdir(home)
+    outside = ae("close", "lead")
+    assert outside.exit_code == 1
+    assert "cafe-lead, shop-lead" in outside.stderr
+
+
 def test_list_shows_the_lead(ae, started):
     (shown,) = json.loads(ae("list", "--json").stdout)["agents"]
 
@@ -379,7 +429,7 @@ def test_finish_never_touches_the_main_checkout(ae, started, shop, terminal, git
 def test_finish_says_that_a_lead_is_closed_instead(ae, started, name):
     result = ae("finish", name)
 
-    assert "ae close lead" in result.stderr
+    assert "ae close shop-lead" in result.stderr
 
 
 def test_finishing_a_task_leaves_the_lead_open(ae, started, terminal):
@@ -426,30 +476,63 @@ def test_no_task_can_take_the_leads_name(ae, started, shop, terminal, name):
     assert len(terminal.opened) == 1
 
 
-def test_a_lead_does_not_take_the_name_of_a_task_from_before(ae, shop, terminal, owner_here):
-    """`ae open lead` used to be allowed."""
-    ae("open", "fix-login")
-    record = agents.record_path("shop-fix-login")
-    text = record.read_text(encoding="utf-8").replace("shop-fix-login", "shop-lead")
-    agents.record_path("shop-lead").write_text(text, encoding="utf-8")
+@pytest.fixture
+def shop_new(shop, git):
+    """Its lead has the name that the task `new-lead` of `shop` would have."""
+    git("clone", "--quiet", str(shop), str(shop.with_name("shop-new")), cwd=shop)
+    save_project("shop-new", ProjectSettings(local_main="main", install_dependencies=False))
+    return shop.with_name("shop-new")
 
-    result = ae("start")
+
+def test_a_task_does_not_take_the_name_of_another_projects_lead(ae, started, shop_new, terminal):
+    ae("start", "shop-new")
+    before = agents.get("shop-new-lead")
+
+    result = ae("open", "new-lead")
 
     assert result.exit_code == 1
-    assert "shop-lead" in result.stderr
-    assert agents.get("shop-lead").role == "developer"
+    assert "another name" in result.stderr
+    assert not shop_new.with_name("shop-new-lead").exists()
+    assert agents.get("shop-new-lead") == before
 
 
-def test_nor_does_a_task_of_another_project_take_the_leads(ae, started, terminal, git, home):
-    """The lead of `shop-new` and the task `new-lead` of `shop` would have one name."""
-    ae("close", "lead")
-    before = agents.get("shop-lead")
-    start = tools.Start("shop-lead", home)
+def test_nor_a_lead_the_name_of_a_task(ae, shop, shop_new, terminal, owner_here):
+    ae("open", "new-lead")
+    before = agents.get("shop-new-lead")
+
+    refused = ae("start", "shop-new")
+
+    assert refused.exit_code == 1
+    assert "ae finish new-lead" in refused.stderr and "shop" in refused.stderr
+    assert agents.get("shop-new-lead") == before
+
+    assert ae("finish", "new-lead").exit_code == 0
+    assert ae("start", "shop-new").exit_code == 0
+
+
+def test_a_task_removed_by_hand_does_not_keep_its_name(
+    ae, shop, shop_new, terminal, owner_here, git
+):
+    ae("open", "new-lead")
+    ae("close", "new-lead")
+    git("worktree", "remove", str(shop.with_name("shop-new-lead")), cwd=shop)
+
+    assert ae("start", "shop-new").exit_code == 0
+    assert agents.get("shop-new-lead").role == "lead"
+
+
+@pytest.mark.parametrize("first, second", [("lead", "developer"), ("developer", "lead")])
+def test_the_names_are_kept_apart_even_at_the_same_moment(
+    terminal, home, first, second
+):
+    tool, start = tools.get("standin"), tools.Start("shop-lead", home)
+    agents.launch(tool, start, home, terminal, first)
+    agents.close("shop-lead")
 
     with pytest.raises(AeError, match="shop-lead"):
-        agents.launch(tools.get("standin"), start, home, terminal, "developer")
+        agents.launch(tool, start, home, terminal, second)
 
-    assert agents.get("shop-lead") == before
+    assert agents.get("shop-lead").role == first
 
 
 def test_a_lead_with_a_question_needs_the_owner(ae, started):

@@ -44,6 +44,14 @@ def start(
     )
     chosen, tool, terminal = _choices()
     project = worktrees.as_on_disk(project) if project else _project_here(chosen)
+    name = f"{project}-{agents.LEAD}"
+    task = agents.has_name(name, agents.LEAD)
+    if task:
+        short = name[len(task.project_name) + 1 :]
+        raise AeError(
+            f"A task of {task.project_name} is called {name}, as this lead would be.",
+            f"First finish it, with `ae finish {short}` in the folder of {task.project_name}.",
+        )
     lead = agents.lead_of(project)
     if lead and lead.status != STOPPED and lead.window:
         agents.focus(lead.name)
@@ -53,7 +61,7 @@ def start(
     folder = worktrees.main_checkout(project)
     kept = chosen.for_tool(tool.name)
     begin = tools.Start(
-        name=f"{project}-{agents.LEAD}",
+        name=name,
         folder=folder,
         # Also when it picks up its conversation, as the settings may have changed since.
         message=briefing.first_message(tool, project, agents.LEAD),
@@ -119,8 +127,9 @@ def open_agent(
     """Make a worktree and open an agent there."""
     chosen, tool, terminal = _choices()
     project = _project_here(chosen)
-    if name.casefold() == agents.LEAD:
-        raise AeError(f"{name} would be mistaken for the project's lead.", "Choose another name.")
+    full_name = worktrees.folder_for(project, name)
+    if name.casefold() == agents.LEAD or agents.has_name(full_name, role.value):
+        raise AeError(f"{full_name} is what a lead is called.", "Choose another name.")
     ticket = ticket or ""
     kept = chosen.for_tool(tool.name)
     choice = kept.reviews if role is Role.reviewer else getattr(kept, level.value)
