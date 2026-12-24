@@ -32,6 +32,8 @@ LOOK_EVERY = 0.5
 LOOK_AGAIN_EVERY = 5
 SETTLES_IN = 1  # seconds. A message typed as a turn ends starts the next one at once.
 
+LONGEST = 4000  # characters. Typing more takes too long, and pastes can lose their end.
+
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 clock = time.time
@@ -234,6 +236,11 @@ def send(name: str, text: str) -> Sent:
     agent = refresh(find(name))
     if not text.strip():
         raise AeError("There's nothing in the message.")
+    if len(text) > LONGEST:
+        raise AeError(
+            f"That's {len(text)} characters. A message can have {LONGEST}.",
+            "Put it on a ticket, and send a line that says so.",
+        )
     text = f"[message from {os.environ.get('AE_AGENT') or 'an unnamed sender'}] {text}"
     terminal = terminals.get(agent.terminal)
     if not terminal.can(terminals.SEND):
@@ -335,6 +342,28 @@ def refresh(agent: Agent) -> Agent:
             deliver(agent.name)
         return get(agent.name)
     return agent
+
+
+def focus(name: str) -> Agent:
+    agent = find(name)
+    if not agent.window:
+        _refuse_if_being_opened(agent)
+        raise AeError(f"{agent.name} isn't open.", "See who is with `ae list`.")
+    terminals.get(agent.terminal).focus(agent.window)
+    return agent
+
+
+def close(name: str) -> Agent:
+    """Close an agent's window. Its record stays, with any message still waiting."""
+    agent = find(name)
+    _refuse_if_being_opened(agent)
+    terminal = terminals.get(agent.terminal)
+    if agent.window and (agent.status != STOPPED or terminal.can(terminals.CLOSE)):
+        terminal.close(agent.window)
+    with changing(agent.name) as now:
+        if now.run == agent.run and now.status != STOPPED:
+            now.status, now.since = STOPPED, clock()
+    return now
 
 
 def everyone() -> list[Agent]:
@@ -469,6 +498,8 @@ def _load(name: str) -> Agent | None:
 def _save(agent: Agent) -> None:
     path = record_path(agent.name)
     try:
-        files.write(path, json.dumps(asdict(agent), indent=2, ensure_ascii=False) + "\n")
+        # `doing` is for the VS Code sidebar, which can't work it out.
+        record = {**asdict(agent), "doing": agent.doing}
+        files.write(path, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     except OSError as error:
         raise AeError(f"Can't save {path}: {error}") from error
