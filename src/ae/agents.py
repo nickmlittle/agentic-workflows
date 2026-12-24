@@ -241,7 +241,8 @@ def why_not_pick_up(before: Agent, tool: tools.Tool, folder: Path, role: str, ti
     if not is_in(before, folder):
         return "the last one was in a worktree that isn't there any more"
     if before.role != role:
-        return f"the last one was with a {'quick task' if before.role == TASK else before.role}"
+        was, now = ("quick task" if one == TASK else one for one in (before.role, role))
+        return f"the last one was with a {was}, and this is a {now}"
     if before.ticket != ticket:
         return f"the last one was about {f'ticket {before.ticket}' if before.ticket else 'no ticket'}"
     if before.tool != tool.name:

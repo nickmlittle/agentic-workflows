@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from ae import files, hook, process, skill
+from ae import files, hook, process, skill, worktrees
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import AUTO, config_dir, data_dir
@@ -71,10 +71,8 @@ class Claude(Tool):
 
     def resume(self, start: Start, session: str = "") -> Launch:
         conversation = ["--resume", session] if session else ["--continue"]
-        usual, rules = _settings_for(start.folder)
-        if start.model == AUTO and not any(found.get("model") for found in (*usual, *rules)):
-            # Or it would keep the model it had. A model in the owner's settings already counts.
-            conversation += ["--model", "default"]
+        if start.model == AUTO:
+            conversation += _model_of_a_new_one(start.folder)
         return self._launch(start, conversation)
 
     def _launch(self, start: Start, conversation: list[str]) -> Launch:
@@ -167,6 +165,21 @@ def _own_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
 
 
+def _model_of_a_new_one(folder: Path) -> list[str]:
+    """What gives a conversation that's picked up the model a new one would have.
+
+    By itself it keeps the one it had, even if the owner's settings name another. Only
+    ANTHROPIC_MODEL counts over that, and an option here would count over ANTHROPIC_MODEL.
+    """
+    usual, rules = _settings_for(folder)
+    found = [*usual, *rules]
+    variables = [one["env"] for one in found if isinstance(one.get("env"), dict)]
+    if any(env.get("ANTHROPIC_MODEL") for env in (os.environ, *variables)):
+        return []
+    named = [one["model"] for one in found if one.get("model") and isinstance(one["model"], str)]
+    return ["--model", named[-1] if named else "default"]
+
+
 def _settings_for(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The owner's and the project's settings, and the company's. The last that says something counts."""
     policy = [
@@ -174,9 +187,12 @@ def _settings_for(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, An
         POLICY_FOLDER / "managed-settings.json",
         *sorted(POLICY_FOLDER.glob("managed-settings.d/*.json")),
     ]
+    main = None if sys.platform == "win32" else worktrees.main_of(folder)
     usual = [
         _own_folder() / "settings.json",
         folder / ".claude" / "settings.json",
+        # In a worktree it reads the main checkout's too, except on Windows.
+        *([main / ".claude" / "settings.local.json"] if main else []),
         folder / ".claude" / "settings.local.json",
     ]
     return [_read(path) for path in usual], [_read(path) for path in policy]

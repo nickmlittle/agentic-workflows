@@ -527,6 +527,12 @@ def identity(folder: Path) -> str:
     return str((own / "commondir").stat().st_mtime_ns)
 
 
+def main_of(folder: Path) -> Path | None:
+    """The main checkout of a worktree. None for anything else."""
+    own, shared = _git_folders(folder) or (None, None)
+    return shared.parent if shared and shared != own and shared.name == ".git" else None
+
+
 def _git_folders(folder: Path) -> tuple[Path, Path] | None:
     """Where git keeps this checkout's things, and its repo's. The same for a main checkout.
 

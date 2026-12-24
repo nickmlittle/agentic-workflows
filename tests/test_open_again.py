@@ -318,7 +318,7 @@ def test_a_branch_opened_by_name_alone_is_never_for_a_reviewer(ae, stopped):
 
     result = ae("open", "login", "--ticket", "12")
 
-    assert "with a reviewer" in result.stdout
+    assert "with a reviewer, and this is a developer" in result.stdout
     assert agents.get("shop-login").role == "developer"
 
 
@@ -352,6 +352,14 @@ def test_what_was_opened_while_the_owner_was_asked_is_not_picked_up(
     assert result.exit_code == 1
     assert "opened again meanwhile" in result.stderr
     assert terminal.opened == {}
+
+
+def test_in_json_its_status_is_the_latest(ae, stopped, monkeypatch):
+    """Seeing whether the conversation is still there can take seconds."""
+    stopped("open", "login")
+    monkeypatch.setattr(agents, "ended_at_once", lambda name: bool(_hear(name, "started")))
+
+    assert json.loads(ae("open", "login", "--json").stdout)["status"] == "ready"
 
 
 def test_in_json_it_says_which_and_why(ae, stopped, owner_presses):

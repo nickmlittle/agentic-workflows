@@ -177,17 +177,54 @@ def test_the_first_message_cannot_be_taken_for_an_option(module, tmp_path, messa
         assert launch.command[-2:] == ("--", message)
 
 
-def test_a_conversation_goes_on_with_todays_model_and_not_its_last(module, home, tmp_path):
-    """Seen in the real one: it keeps the model it had, unless told or the owner's settings name one."""
-    def model():
-        command = module.resume(Start("a", tmp_path), "abc-123").command
-        return command[command.index("--model") + 1] if "--model" in command else ""
+def _model_when_resumed(module, folder, **options):
+    command = module.resume(Start("a", folder, **options), "abc-123").command
+    assert command.count("--model") <= 1
+    return command[command.index("--model") + 1] if "--model" in command else ""
 
-    assert model() == "default"
+
+def test_a_conversation_goes_on_with_todays_model_and_not_its_last(
+    module, home, tmp_path, monkeypatch
+):
+    """Seen in the real one: without the option it keeps the model it had."""
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+    assert _model_when_resumed(module, tmp_path) == "default"
+    assert _model_when_resumed(module, tmp_path, model="sonnet") == "sonnet"
     assert "--model" not in module.start(Start("a", tmp_path)).command
 
     put(home / ".claude" / "settings.json", model="opus")
-    assert model() == ""
+    assert _model_when_resumed(module, tmp_path) == "opus"
+    put(tmp_path / ".claude" / "settings.json", model="haiku")
+    assert _model_when_resumed(module, tmp_path) == "haiku"
+    put(claude.POLICY_FOLDER / "managed-settings.json", model="sonnet")
+    assert _model_when_resumed(module, tmp_path) == "sonnet"
+
+
+@pytest.mark.parametrize("where", ["the laptop", "the settings"])
+def test_a_model_named_by_a_variable_is_left_to_it(module, home, tmp_path, monkeypatch, where):
+    """It counts over the last model by itself, and the option would count over it."""
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    if where == "the laptop":
+        monkeypatch.setenv("ANTHROPIC_MODEL", "sonnet")
+        put(home / ".claude" / "settings.json", model="opus")
+    else:
+        put(home / ".claude" / "settings.json", model="opus", env={"ANTHROPIC_MODEL": "sonnet"})
+
+    assert _model_when_resumed(module, tmp_path) == ""
+
+
+def test_in_a_worktree_the_main_checkouts_own_settings_count(module, repo, git, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    folder = repo.with_name("shop-login")
+    git("worktree", "add", "-b", "login", str(folder), cwd=repo)
+    put(repo / ".claude" / "settings.local.json", model="sonnet")
+
+    on_windows = sys.platform == "win32"  # where Claude Code doesn't
+    assert _model_when_resumed(module, folder) == ("default" if on_windows else "sonnet")
+
+    put(folder / ".claude" / "settings.local.json", model="opus")
+    assert _model_when_resumed(module, folder) == "opus"
 
 
 def test_ask_is_passed_as_claude_code_would_otherwise_choose_auto(module, tmp_path):
