@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -9,7 +10,7 @@ import pytest
 
 from ae import process, worktrees
 from ae.errors import AeError
-from ae.settings import ProjectSettings, save_project
+from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
 
 @pytest.fixture
@@ -59,10 +60,14 @@ def installs(monkeypatch):
         if args[0] not in ("npm", "pnpm", "yarn", "uv"):
             return really_run(args, cwd, text)
         calls.append((" ".join(args), cwd))
+        (cwd / {"uv": ".venv"}.get(args[0], "node_modules")).mkdir()  # even when it fails
+        if calls.interrupted:
+            raise KeyboardInterrupt
         return subprocess.CompletedProcess(args, calls.code, "", "no network")
 
     class Calls(list):
         code = 0
+        interrupted = False
 
     calls = Calls()
     monkeypatch.setattr(process, "_execute", execute)
@@ -199,6 +204,33 @@ def test_main_does_not_get_a_worktree(make, git, repo):
     assert not (repo.parent / "shop-main").exists()
 
 
+@pytest.mark.parametrize("place", ["here", "origin"])
+def test_a_name_that_differs_only_in_capitals_is_refused(place, make, git, repo, colleague):
+    """Most Macs and Windows would open the other branch, which may be in use."""
+    if place == "here":
+        git("branch", "Login", cwd=repo)
+    else:
+        git("push", "origin", "main:Login", cwd=colleague)
+
+    for name, taken in (("login", "Login"), ("Main", "main")):
+        with pytest.raises(AeError, match=taken):
+            make(name)
+        assert not (repo.parent / f"shop-{name}").exists()
+
+    make("fix")
+    with pytest.raises(AeError, match="fix"):
+        make("Fix")
+
+
+def test_a_worktree_whose_folder_was_deleted_by_hand_is_explained(make, repo):
+    shutil.rmtree(make().folder)
+
+    with pytest.raises(AeError) as refusal:
+        make()
+
+    assert "git worktree prune" in refusal.value.next_step
+
+
 def test_a_folder_that_is_something_else_is_left_alone(make, repo, git):
     plain = repo.parent / "shop-notes"
     plain.mkdir()
@@ -292,8 +324,7 @@ def test_dependencies_are_installed_from_the_lock_file(lock, command, make, comm
 def test_dependencies_already_there_are_not_installed_again(make, commit, git, repo, installs):
     commit(repo, "package-lock.json")
     git("push", cwd=repo)
-    tree = make()
-    (tree.folder / "node_modules").mkdir()
+    make()
 
     make()
 
@@ -317,6 +348,23 @@ def test_a_failed_install_is_reported_and_the_worktree_kept(make, commit, git, r
 
     assert make().folder.is_dir()
     assert any("npm ci" in line and "no network" in line for line in said)
+
+    installs.code = 0
+    make()
+    assert len(installs) == 2
+
+
+def test_an_interrupted_install_is_done_again(make, commit, git, repo, installs):
+    commit(repo, "package-lock.json")
+    git("push", cwd=repo)
+    installs.interrupted = True
+    with pytest.raises(KeyboardInterrupt):
+        make()
+
+    installs.interrupted = False
+    make()
+
+    assert len(installs) == 2
 
 
 # Finishing one
@@ -490,6 +538,37 @@ def one_more_commit(tree, git):
     git("commit", "--allow-empty", "-m", "One more", cwd=tree.folder)
 
 
+def hidden_edit(flag):
+    def run(tree, git):
+        edited(tree, git)
+        git("update-index", flag, "login.txt", cwd=tree.folder)
+
+    return run
+
+
+def nested_repo(tree, git):
+    ignore(tree, "scratch")
+    (tree.folder / "scratch" / "library").mkdir(parents=True)
+    git("init", cwd=tree.folder / "scratch" / "library")
+
+
+def nested_worktree(tree, git):
+    """Where Claude Code and the old version of ae put theirs."""
+    ignore(tree, ".claude")
+    git("worktree", "add", ".claude/worktrees/sub", cwd=tree.folder)
+    (tree.folder / ".claude" / "worktrees" / "sub" / "notes.txt").write_text("x", encoding="utf-8")
+
+
+def on_another_branch(tree, git):
+    """Perhaps one that others share."""
+    git("switch", "--no-track", "-c", "develop", "origin/main", cwd=tree.folder)
+
+
+def ignore(tree, name):
+    with (tree.main / ".git" / "info" / "exclude").open("a", encoding="utf-8") as file:
+        file.write(f"{name}\n")
+
+
 def locked(tree, git):
     git("worktree", "lock", str(tree.folder), "--reason", "on a USB stick", cwd=tree.main)
 
@@ -504,6 +583,11 @@ def locked(tree, git):
         (detached, "branch"),
         (one_more_commit, "#7"),
         (locked, "USB stick"),
+        (hidden_edit("--skip-worktree"), "login.txt"),
+        (hidden_edit("--assume-unchanged"), "login.txt"),
+        (nested_repo, "library"),
+        (nested_worktree, "sub"),
+        (on_another_branch, "develop"),
     ],
 )
 def test_merged_work_with_something_left_over_is_kept(
@@ -564,10 +648,11 @@ def test_commits_only_on_github_are_kept(pushed, tip, squash, finish, colleague,
     assert everything() == before
 
 
-def test_a_worktree_on_main_is_kept(repo, make, finish, git, everything):
-    tree = make()
+def test_a_worktree_on_main_is_kept(repo, origin, finish, git, everything):
+    """One made by hand: ae doesn't make them."""
     git("switch", "-c", "elsewhere", cwd=repo)
-    git("switch", "main", cwd=tree.folder)
+    git("worktree", "add", "../shop-main", "main", cwd=repo)
+    tree = worktrees.Worktree("shop", "main", repo, repo.parent / "shop-main")
     before = everything()
 
     with pytest.raises(AeError, match="main"):
@@ -628,6 +713,38 @@ def test_what_the_agent_does_as_it_closes_is_kept(
 
     assert pushed.folder.exists()
     assert "fix-login" in branches(git, repo) and "fix-login" in branches(git, origin)
+
+
+@pytest.mark.parametrize("moment", ["waiting for the folder", "after ae's last look"])
+def test_a_commit_made_at_the_last_moment_keeps_its_branch(
+    moment, pushed, tip, squash, finish, git, repo, monkeypatch
+):
+    squash(tip)
+    late, really_rename, really_run = [], os.rename, process.run
+
+    def commit_now():
+        if not late:
+            one_more_commit(pushed, git)
+            late.append(git("rev-parse", "HEAD", cwd=pushed.folder))
+
+    def rename(source, target):
+        if moment == "waiting for the folder":
+            commit_now()
+        really_rename(source, target)
+
+    def run(args, *rest, **options):
+        if moment == "after ae's last look" and "remove" in args:
+            commit_now()
+        return really_run(args, *rest, **options)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(process, "run", run)
+    try:
+        finish(pushed)
+    except AeError:
+        pass
+
+    assert git("rev-parse", "fix-login", cwd=repo) == late[0]
 
 
 def test_a_commit_pushed_at_the_last_moment_stays_on_github(
@@ -742,6 +859,34 @@ def test_a_folder_in_use_is_tried_again(busy, pushed, tip, squash, finish, monke
     assert not pushed.folder.exists()
 
 
+def test_ctrl_c_puts_the_folder_back(pushed, tip, squash, finish, monkeypatch, quick):
+    squash(tip)
+    really_rename, troubles = os.rename, [KeyboardInterrupt(), PermissionError("in use")]
+
+    def rename(source, target):
+        if source != pushed.folder and troubles:
+            raise troubles.pop()
+        really_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    with pytest.raises(KeyboardInterrupt):
+        finish(pushed)
+
+    assert (pushed.folder / "login.txt").exists()
+
+
+def test_a_folder_left_aside_is_explained(pushed, make):
+    """After a power cut, say. Pruning, as git suggests, would make git forget it."""
+    aside = pushed.folder.with_name("shop-fix-login.ae-moving")
+    pushed.folder.rename(aside)
+
+    for look in (make, lambda: worktrees.find("fix-login")):
+        with pytest.raises(AeError, match="ae-moving") as refusal:
+            look()
+        assert "ename" in refusal.value.next_step
+
+
 def test_a_folder_that_stays_in_use_is_left_whole(
     pushed, tip, squash, finish, monkeypatch, quick, git, repo, origin
 ):
@@ -810,6 +955,17 @@ def test_a_name_means_the_project_you_are_in(make, repo, git, monkeypatch, home)
     monkeypatch.chdir(repo)
     with pytest.raises(AeError, match="shop"):
         worktrees.find("nothing")
+
+
+@pytest.mark.skipif(sys.platform == "linux", reason="It tells capitals apart")
+def test_the_projects_folder_can_be_set_with_other_capitals(make, repo, finish, monkeypatch):
+    save_settings(Settings(projects_folder="~/projects"))
+    tree = make()
+    monkeypatch.chdir(repo)
+
+    finish(worktrees.find("fix-login"))
+
+    assert not tree.folder.exists()
 
 
 def test_a_name_is_looked_for_everywhere_from_outside(make, said, home, git, origin, monkeypatch):
