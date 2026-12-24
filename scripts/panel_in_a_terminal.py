@@ -157,7 +157,7 @@ def try_upgrade(install):
 
     # Settings of its own, as GitHub's machine has no AI tool to choose in setup.
     with tempfile.TemporaryDirectory() as folder:
-        chosen = {"tool": "claude", "terminal": "vscode", "projects_folder": folder}
+        chosen = {"version": 1, "tool": "claude", "terminal": "vscode", "projects_folder": folder}
         Path(folder, "config.json").write_text(json.dumps(chosen), encoding="utf-8")
         os.environ["AE_CONFIG_DIR"] = folder
         terminal = Terminal(["ae"])
