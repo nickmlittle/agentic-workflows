@@ -1,0 +1,294 @@
+"""Tickets as GitHub Issues, through `gh`.
+
+Type, priority and status are plain labels, and a closed issue is done. What a ticket
+touches is the last line of its text. The rest is GitHub's own: sub-issues for the
+parent, and "blocked by".
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from ae import process, tickets
+from ae.errors import AeError
+from ae.settings import ProjectSettings
+
+NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
+NOT_SIGNED_IN = 4  # gh's exit code for it
+TOUCHES = "**Touches:** "
+
+ISSUE = """
+    id number title body state repository { nameWithOwner }
+    labels(first: 100) { nodes { name } }
+    parent { number repository { nameWithOwner } }
+    blockedBy(first: 100) { nodes { number repository { nameWithOwner } } }
+"""
+REPOSITORY = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    visibility hasIssuesEnabled viewerPermission isArchived
+    issues(first: 1) { nodes { number } pageInfo { hasNextPage endCursor } }
+  }
+}"""
+OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, states: OPEN,
+           orderBy: { field: CREATED_AT, direction: ASC }) {
+      nodes { %s } pageInfo { hasNextPage endCursor }
+    }
+  }
+}""" % ISSUE
+ONE_ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) { %s } }
+}""" % ISSUE
+COMMENTS = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {
+    comments(first: 100, after: $after) {
+      nodes { body createdAt } pageInfo { hasNextPage endCursor }
+    }
+  } }
+}"""
+SET_PARENT = """mutation($issue: ID!, $other: ID!) {
+  addSubIssue(input: { issueId: $other, subIssueId: $issue, replaceParent: true }) {
+    clientMutationId
+  }
+}"""
+WAIT_FOR = """mutation($issue: ID!, $other: ID!) {
+  addBlockedBy(input: { issueId: $issue, blockingIssueId: $other }) { clientMutationId }
+}"""
+
+
+class Unanswered(AeError):
+    """GitHub gave no clear no, so it may have done what it was asked."""
+
+    @property
+    def reason(self) -> str:
+        return str(self).partition(": ")[2]
+
+
+class GitHubIssues(tickets.Store):
+    def __init__(self, project: str, settings: ProjectSettings) -> None:
+        self.repo = settings.tickets_repo
+        if not re.fullmatch(r"[\w-]+/(?!\.\.?$)[\w.-]+", self.repo, re.ASCII):
+            raise AeError(
+                f"{self.repo!r} isn't a GitHub repo for tickets.",
+                f"Set tickets_repo to owner/name in {project}'s settings.",
+            )
+
+    def check(self) -> None:
+        self._look_at_repo()
+
+    def setup_question(self) -> str:
+        question = f"May AI tools read and write issues in {self.repo}?"
+        if self._look_at_repo()["visibility"] != "PUBLIC":
+            return question
+        return (
+            f"{self.repo} is public, so anyone can read its tickets, and usually "
+            f"add their own and comment, which agents will read too. A private repo, or files, would keep them private.\n{question}"
+        )
+
+    def open_tickets(self) -> list[tickets.Ticket]:
+        issues = self._every(OPEN_ISSUES, lambda repository: repository["issues"])
+        return [_ticket(issue) for issue in issues]
+
+    def show(self, ticket: str) -> tickets.Ticket:
+        found = _ticket(self._find(ticket))
+        comments = self._every(
+            COMMENTS, lambda repository: repository["issue"]["comments"], number=int(ticket)
+        )
+        found.comments = [
+            tickets.Comment(_unix(comment["body"]), comment["createdAt"]) for comment in comments
+        ]
+        return found
+
+    def new(self, draft: tickets.Draft) -> tickets.Ticket:
+        draft.check()
+        links = [(SET_PARENT, draft.parent)] if draft.parent else []
+        links += [(WAIT_FOR, other) for other in dict.fromkeys(draft.blocked_by)]
+        found = self._look_up(links)
+        labels = [draft.type, draft.priority]
+        if draft.status != "done":
+            labels.append(draft.status)
+        text, touches = _unix(draft.text), draft.touches.strip()
+        body = "\n\n".join(part for part in (text, touches and TOUCHES + touches) if part)
+        made = self._write(
+            "POST", "", {"title": draft.title.strip(), "body": body, "labels": labels}
+        )
+        ticket = str(made["number"])
+        # Not looked up again: GitHub may take a moment to show what it has just made.
+        try:
+            self._check_labels(made, labels)
+            self._add_links(made["node_id"], found)
+            if draft.status == "done":
+                self._write("PATCH", f"/{ticket}", {"state": "closed"})
+        except AeError as error:
+            raise AeError(
+                f"Ticket {ticket} was made, but something after that failed: {error}",
+                f"Don't make it again. See what's missing with `ae ticket show {ticket}`.",
+            ) from error
+        return tickets.Ticket(**{**vars(draft), "text": text, "touches": touches}, id=ticket)
+
+    def comment(self, ticket: str, text: str) -> None:
+        self._find(ticket)  # GitHub would also accept a pull request's number
+        self._write("POST", f"/{ticket}/comments", {"body": _unix(text)})
+
+    def set_status(self, ticket: str, status: str) -> None:
+        tickets.check_status(status)
+        issue = self._find(ticket)
+        labels = [name for name in _labels(issue) if name.lower() not in tickets.STATUSES]
+        if status != "done":
+            labels.append(status)
+        change: dict[str, Any] = {"labels": labels}
+        state = "CLOSED" if status == "done" else "OPEN"
+        if issue["state"] != state:
+            change["state"] = state.lower()
+        self._check_labels(self._write("PATCH", f"/{ticket}", change), labels)
+
+    def link(self, ticket: str, parent: str = "", blocked_by: tuple[str, ...] = ()) -> None:
+        tickets.check_link(ticket, parent, blocked_by)
+        issue = self._find(ticket)
+        now = _ticket(issue)
+        wanted = [(SET_PARENT, parent)] if parent and parent != now.parent else []
+        for other in dict.fromkeys(blocked_by):
+            if other not in now.blocked_by:
+                wanted.append((WAIT_FOR, other))
+        self._add_links(issue["id"], self._look_up(wanted))
+
+    def _look_up(self, links: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Swap ticket numbers for GitHub's ids, before anything is written."""
+        return [(change, self._find(other)["id"]) for change, other in links]
+
+    def _add_links(self, issue: str, links: list[tuple[str, str]]) -> None:
+        for change, other in links:
+            self._call("graphql", query=change, variables={"issue": issue, "other": other})
+
+    def _look_at_repo(self) -> dict[str, Any]:
+        repository = self._ask(REPOSITORY)
+        if not repository["hasIssuesEnabled"]:
+            raise AeError(f"Issues are switched off in {self.repo}.")
+        if repository["isArchived"]:
+            raise AeError(f"{self.repo} is archived, so its issues can't change.")
+        if repository["viewerPermission"] in (None, "READ"):
+            raise AeError(f"You can read {self.repo} but not change its issues.")
+        return repository
+
+    def _find(self, ticket: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", ticket):
+            raise self._no_ticket(ticket)
+        return self._ask(ONE_ISSUE, number=int(ticket))["issue"]
+
+    def _no_ticket(self, ticket: object) -> AeError:
+        return AeError(
+            f"There's no ticket {ticket} in {self.repo}.", "See them with `ae ticket list`."
+        )
+
+    def _every(self, query: str, part: Any, **variables: Any) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        after = None
+        while True:
+            page = part(self._ask(query, after=after, **variables))
+            items += page["nodes"]
+            if not page["pageInfo"]["hasNextPage"]:
+                return items
+            after = page["pageInfo"]["endCursor"]
+
+    def _ask(self, query: str, **variables: Any) -> dict[str, Any]:
+        owner, name = self.repo.split("/")
+        variables = {"owner": owner, "name": name, **variables}
+        return self._call("graphql", query=query, variables=variables)["data"]["repository"]
+
+    def _write(self, method: str, path: str, change: dict[str, Any]) -> dict[str, Any]:
+        """Change an issue. Only a POST makes something new, so only it can make two."""
+        try:
+            return self._call("--method", method, f"repos/{self.repo}/issues{path}", **change)
+        except Unanswered as error:
+            if method != "POST":
+                raise
+            look = f"ae ticket show {path.split('/')[1]}" if path else "ae ticket list"
+            raise AeError(
+                f"It may have gone through, but GitHub's answer got lost: {error.reason}",
+                f"Look with `{look}` before trying again. {NO_SWITCH}",
+            ) from error
+
+    def _call(self, *args: str, **payload: Any) -> dict[str, Any]:
+        """Everything goes in as JSON, so no text can be taken for an option or a file."""
+        try:
+            done = process.run(["gh", "api", *args, "--input", "-"], text=json.dumps(payload))
+        except AeError as error:
+            raise AeError(str(error), NO_SWITCH) from error
+        try:
+            answer = json.loads(done.stdout)
+        except ValueError:
+            answer = None
+        errors = answer.get("errors") if isinstance(answer, dict) else None
+        if errors and errors[0].get("path") == ["repository", "issue"]:
+            if errors[0].get("type") == "NOT_FOUND":
+                raise self._no_ticket(payload["variables"]["number"])
+        if done.returncode or errors or not isinstance(answer, dict):
+            reason = done.stderr.strip() or "its answer made no sense."
+            refused = done.returncode == NOT_SIGNED_IN or re.search(r"HTTP 4\d\d", reason)
+            raise (AeError if refused else Unanswered)(
+                f"GitHub didn't do that: {reason}", NO_SWITCH
+            )
+        return answer
+
+    def _check_labels(self, issue: dict[str, Any], wanted: list[str]) -> None:
+        """GitHub leaves labels out without a word when someone may not set them."""
+        kept = {label["name"].lower() for label in issue["labels"]}
+        missing = [name for name in wanted if name.lower() not in kept]
+        if missing:
+            raise AeError(
+                f"GitHub left out these labels: {', '.join(missing)}.",
+                f"Ask for write access to {self.repo}.",
+            )
+
+
+def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
+    names = [name.lower() for name in _labels(issue)]
+
+    def labelled(choices: tuple[str, ...]) -> str:
+        return next((choice for choice in choices if choice in names), "")
+
+    text, touches = _split(_unix(issue["body"]))
+    return tickets.Ticket(
+        id=str(issue["number"]),
+        title=issue["title"],
+        text=text,
+        type=labelled(tickets.TYPES),
+        priority=labelled(tickets.PRIORITIES),
+        status="done" if issue["state"] == "CLOSED" else labelled(tickets.STATUSES),
+        touches=touches,
+        parent=_reference(issue, issue["parent"]) if issue["parent"] else "",
+        blocked_by=tuple(
+            _reference(issue, other) for other in issue["blockedBy"]["nodes"] if other
+        ),
+    )
+
+
+def _labels(issue: dict[str, Any]) -> list[str]:
+    return [label["name"] for label in issue["labels"]["nodes"]]
+
+
+def _reference(issue: dict[str, Any], other: dict[str, Any]) -> str:
+    """A number, with the repo in front when it's a different one."""
+    repo = other["repository"]["nameWithOwner"]
+    same = repo == issue["repository"]["nameWithOwner"]
+    return str(other["number"]) if same else f"{repo}#{other['number']}"
+
+
+def _split(body: str) -> tuple[str, str]:
+    """The text, and what the ticket touches."""
+    lines = body.split("\n")
+    if lines[-1].startswith(TOUCHES):
+        return "\n".join(lines[:-1]).strip("\n"), lines[-1][len(TOUCHES) :].strip()
+    # People may write that line anywhere. Then it stays in the text too.
+    found = next((line for line in lines if line.startswith(TOUCHES)), TOUCHES)
+    return body, found[len(TOUCHES) :].strip()
+
+
+def _unix(text: str | None) -> str:
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+
+
+MODULE = GitHubIssues
