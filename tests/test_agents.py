@@ -24,7 +24,7 @@ def deliver_at_once(monkeypatch):
 
 @pytest.fixture
 def launch(standin_tool, standin_terminal, tmp_path):
-    def run(name="shop-login", message="Fix the login", project="shop", **options):
+    def run(name="shop-login", message="", project="shop", **options):
         start = tools.Start(name, tmp_path / name, message)
         options.setdefault("tool", standin_tool)
         options.setdefault("terminal", standin_terminal)
@@ -644,6 +644,34 @@ def test_held_messages_are_typed_in_order_when_it_is_safe(ae, launch, hear, type
     assert doing() == WORKING
     hear("finished")
     assert len(typed()) == 2
+
+
+def test_nothing_is_typed_until_the_first_message_is_in(ae, launch, hear, typed):
+    """Claude Code clears what it finds typed when it takes that in, so it would be lost."""
+    launch(message="Fix the login")
+    ae("send", "shop-login", "one")
+    hear("started")
+
+    held = ae("send", "shop-login", "two")
+    assert "first message" in held.stdout
+    assert typed() == []
+
+    hear("asked")
+
+    assert [text.split("] ")[1] for text in typed()] == ["one", "two"]
+
+
+def test_an_agent_opened_again_waits_for_its_new_first_message(launch, hear, ae, typed):
+    launch(message="Fix the login")
+    hear("asked")
+    hear("ended")
+    launch(message="Go on", resume=True)
+    ae("send", "shop-login", "hello")
+
+    hear("started")
+    assert typed() == []
+    hear("asked")
+    assert len(typed()) == 1
 
 
 def test_a_held_message_is_typed_when_the_step_or_question_is_over(ae, launch, hear, typed):

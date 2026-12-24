@@ -20,10 +20,11 @@ HEARS = r"""
 const fs = require('fs');
 const [file, ...args] = process.argv.slice(2);
 const note = (what) => fs.appendFileSync(file, JSON.stringify(what) + '\n');
-note({ args, folder: process.cwd(), agent: process.env.AE_AGENT, pid: process.pid });
+process.stdin.on('data', (typed) => note({ typed: typed.toString() }));
 process.stdin.setRawMode(true);
 process.stdout.write('\x1b[?2004h');  // as AI tools do: say when something is pasted
-process.stdin.on('data', (typed) => note({ typed: typed.toString() }));
+// Only now, as Windows drops the marks around a paste until a program is in raw mode.
+note({ args, folder: process.cwd(), agent: process.env.AE_AGENT, pid: process.pid });
 """
 AWKWARD = "Fix \"it\", 'please' & don't\n  touch $HOME, 100% or `this` — ok? \\\"end\\"
 
@@ -56,7 +57,7 @@ def main(folder: Path) -> None:
     print(f"      a window and an agent in {time.monotonic() - begun:.1f}s")
     two, other = open_agent("shop-two")
     until("both start", lambda: heard.exists() and other.exists())
-    first = notes(heard)[0]
+    first = next(note for note in notes(heard) if "pid" in note)
     check("the command arrives whole", first["args"] == [AWKWARD], first["args"])
     check("in its folder", os.path.samefile(first["folder"], folder / "shop-login"))
     check("knowing who it is", first["agent"] == "shop-one")

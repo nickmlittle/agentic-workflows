@@ -46,6 +46,8 @@ A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the messa
 
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
 
+Report something after the start once the message an agent was opened with has gone in. Messages wait until then too: Claude Code clears its input as it takes that one in, and a message typed just before would be lost.
+
 The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.

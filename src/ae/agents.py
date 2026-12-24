@@ -56,6 +56,9 @@ class Agent:
     run: str = ""  # a new one each time it's opened
     session: str = ""  # the AI tool's own id for the conversation
     reports: bool = True  # whether its tool can say what it's doing
+    # Whether the message it was opened with is still on its way in. The tool clears what it
+    # finds typed as that goes in, so a message typed before then would be lost.
+    expects_first: bool = False
     status: str = STARTING  # as last reported. `doing` is what to go by.
     since: float = 0  # seconds since 1970
     needs_you_after: float = 0  # the same, while starting
@@ -102,6 +105,8 @@ class Agent:
         }.get(self.doing, "")
         if why:
             return why
+        if self.expects_first:
+            return "hasn't taken in its first message yet"
         if set(self.questions.values()) - {tools.NONE}:
             return "is in the middle of a step that may ask the owner something"
         return "" if self.window else "is still opening"
@@ -143,6 +148,7 @@ def launch(
         run=secrets.token_hex(8),
         session=session,
         reports=tool.reports_status(start.folder),
+        expects_first=bool(start.message),
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
     )
@@ -216,6 +222,8 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
         if agent.status not in (STARTING, UNKNOWN, STOPPED):
             return
         agent.threads.clear()
+    else:
+        agent.expects_first = False
     agent.status, agent.at = report.status, began
 
 
