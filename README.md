@@ -66,6 +66,7 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 | Command | Does |
 | --- | --- |
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
+| `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop |
 | `ae start` | Asks what you want to do |
 | `ae work "tidy the header"` | Makes a Claude worktree for work without a ticket |
 | `ae task ABC-123` | Makes a Claude worktree for a ticket |
@@ -85,6 +86,18 @@ Run `ae open` in the project's folder, after `ae setup`. Agents open in VS Code,
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
 
 `ae work` and `ae task` take `--branch <name>` when the branch should have a different name from the worktree.
+
+## Keeping a project's work on this laptop
+
+If nothing may be pushed anywhere, run this once, with the name of the repo's folder:
+
+```sh
+ae setup shop
+```
+
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` starts from the laptop's own main branch, and `ae finish` removes a worktree only when its work is on that branch. Neither contacts a remote, even if the project has one, and agents are told never to push. Don't use the older `ae start`, `ae work`, `ae task` and `ae review` for such a project: they don't know about this, and may fetch and start from the remote. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
+
+Run it again to change an answer. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
 ## Settings
 

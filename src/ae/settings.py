@@ -68,6 +68,7 @@ class ProjectSettings:
     copy_env_files: bool = False
     install_dependencies: bool = True
     lead_may_merge_small_fixes: bool = False
+    local_main: str = ""  # this laptop's own main branch, when work stays here and is never pushed
 
 
 def config_dir() -> Path:
