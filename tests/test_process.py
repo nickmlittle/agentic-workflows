@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -13,6 +14,18 @@ def test_gives_back_what_the_program_said_in_any_language():
     done = process.run([sys.executable, "-c", code])
 
     assert (done.returncode, done.stdout) == (3, "é—✓")
+
+
+def test_a_program_that_hangs_is_stopped_with_what_it_started():
+    """The one it started holds the output open, as a program behind a `.cmd` does."""
+    waits = [sys.executable, "-c", "import time; time.sleep(60)"]
+    code = f"import subprocess; subprocess.run({waits!r})"
+    began = time.monotonic()
+
+    with pytest.raises(process.NoAnswer, match="didn't answer within 1 seconds"):
+        process.run([sys.executable, "-c", code], timeout=1)
+
+    assert time.monotonic() - began < 20
 
 
 def test_passes_text_in_and_runs_in_the_folder(tmp_path):

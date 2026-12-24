@@ -2,7 +2,7 @@
 
 One command for running coding agents on a Mac or Windows laptop.
 
-`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Setup, opening agents and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
+`ae` is being rebuilt. The [design](docs/superpowers/specs/2026-12-24-ae-design.md) says where it's going: a lead agent that writes tickets, gives each to a developer agent in its own git worktree, has the work reviewed and tidies up. **Opening agents and the lead aren't finished.** `ae --help` lists every command, and one that isn't ready says so.
 
 ## Install
 
@@ -65,6 +65,7 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 
 | Command | Does |
 | --- | --- |
+| `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
 | `ae start` | Asks what you want to do |
 | `ae work "tidy the header"` | Makes a Claude worktree for work without a ticket |
 | `ae task ABC-123` | Makes a Claude worktree for a ticket |
@@ -79,7 +80,9 @@ These work today. The ones that make worktrees need [Claude Code](https://code.c
 
 ## Settings
 
-The commands above work without any settings. To change something, make `~/.config/ae/config.json` yourself for now, until `ae setup` is ready:
+`ae setup` saves them in `~/.config/ae/config.json`. The commands above work without any.
+
+The older commands (`start`, `work`, `task`, `review` and `clean`) have a few of their own, which you can only change by hand, in that file before the first `ae setup`. Setup keeps the old file as `config.old.json` beside it, and those commands read it there:
 
 ```json
 {
