@@ -476,10 +476,75 @@ def needs_first_commit(main: Path) -> bool:
     return not has_head and not _git(main, "for-each-ref", "--count=1")
 
 
+class NoName(AeError):
+    """git has no name or email to sign with. The panel asks the owner for what's `missing`."""
+
+    def __init__(self, folder: Path, missing: tuple[str, ...], problem: str = "") -> None:
+        what = " and ".join(missing)
+        commands = " and ".join(f'`git config --global user.{one} "your {one}"`' for one in missing)
+        super().__init__(
+            problem or f"git doesn't know your {what} yet, and signs everything it saves with "
+            f"your name and email.",
+            f"In a terminal, run {commands}.",
+        )
+        self.folder = folder
+        self.missing = missing
+
+
+def _not_known(folder: Path) -> tuple[str, ...]:
+    """Which of name and email git lacks there, for an author or a committer.
+
+    Asked in the repo, as the owner may have another name for some folders. Never a guess of
+    git's own, which would put the laptop's name on every commit.
+    """
+
+    # git commits with $EMAIL, but not when it's told not to guess, here or by the owner.
+    already = ["email"] if os.environ.get("EMAIL", "").strip() else []
+    if already and _ask(folder, "config", "--bool", "user.useConfigOnly").stdout.strip() == "true":
+        already = []
+
+    def can_sign(*given: str) -> bool:
+        told = [part for one in (*already, *given) for part in ("-c", f"user.{one}=x")]
+        for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+            asked = _ask(folder, "-c", "user.useConfigOnly=true", *told, "var", who)
+            # git does with an empty email, such as when only the author has one.
+            if asked.returncode or "<>" in asked.stdout:
+                return False
+        return True
+
+    # If both wouldn't help, something else is wrong, and git says what as it commits.
+    if can_sign() or not can_sign("name", "email"):
+        return ()
+    lacks = {"name": not can_sign("email"), "email": not can_sign("name")}
+    return tuple(one for one, lacking in lacks.items() if lacking)
+
+
+def sign_as(folder: Path, who: dict[str, str]) -> None:
+    """Save the owner's name and email in git's own settings, but only what it still lacks there."""
+    for one in _not_known(folder):
+        # Not known in this repo, there may still be one for all the others.
+        if one not in who or _ask(folder, "config", "--global", f"user.{one}").stdout.strip():
+            continue
+        saved = _ask(folder, "config", "--global", f"user.{one}", who[one])
+        if saved.returncode:
+            # Without git's own words: they come again if the commands fail too.
+            left = _not_known(folder)
+            problem = f"Your {' and '.join(left)} couldn't be saved in git's settings."
+            raise NoName(folder, left, problem)
+    _must_know_who(folder)
+
+
+def _must_know_who(folder: Path) -> None:
+    missing = _not_known(folder)
+    if missing:
+        raise NoName(folder, missing)
+
+
 def add_first_commit(main: Path) -> None:
     """An empty one, for work to start from. The owner's files stay as they are, also staged ones."""
     if not needs_first_commit(main):
         return
+    _must_know_who(main)
     # Not `git commit`, which would take in what's staged and run the repo's hooks.
     nothing = _git(main, "hash-object", "-w", "-t", "tree", "--stdin")
     commit = _git(main, "commit-tree", nothing, "-m", "Start")
@@ -498,15 +563,6 @@ def start_repo(folder: Path) -> None:
     if not needs_first_commit(folder):
         return
     _git(folder, "symbolic-ref", "HEAD", "refs/heads/main")  # `init -b` needs a newer git
-    # Asked in the repo, as the owner may have another name for some folders. Never a guess of
-    # git's own, which would put the laptop's name on every commit.
-    for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
-        if _ask(folder, "-c", "user.useConfigOnly=true", "var", who).returncode:
-            raise AeError(
-                "git doesn't know your name and email yet, and puts them on everything it saves.",
-                'In a terminal, run `git config --global user.name "your name"` and '
-                '`git config --global user.email "your email"`.',
-            )
     add_first_commit(folder)
 
 
