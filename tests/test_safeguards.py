@@ -49,7 +49,7 @@ def decide(rules, command, shell="Bash"):
     for outcome in (REFUSE, ASK):
         for rule in rules.get(outcome, []):
             tool, _, pattern = rule[:-1].partition("(")
-            # Seen in the real one: it also looks at a command without its quotes.
+            # Seen in the real one, in Bash: it also looks at a command without its quotes.
             plain = [re.sub("['\"]", "", part).strip() for part in parts]
             if tool == shell and any(_matches(pattern, part) for part in (*parts, *plain)):
                 return outcome
@@ -74,7 +74,6 @@ MERGING = [
     "gh pr merge 31 --squash",
     "gh pr checks 31 && gh pr merge 31 --squash",
     "gh api -X PUT repos/o/r/pulls/31/merge",
-    "gh pr -R o/r merge 31",
     "gh api repos/o/r/merges -f base=main -f head=14-refund",
     "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { x } }'",
@@ -91,6 +90,7 @@ MERGING = [
         ("ae task tidy", ASK),
         ("ae review 31", ASK),
         *((command, ASK) for command in MERGING),
+        ("gh pr -R o/r merge 31", ASK),
         ("git merge --ff-only --no-overwrite-ignore 3f2a9c1", ASK),
         ("git -C /work/shop merge --ff-only 3f2a9c1", ASK),
         ("git pull . 14-refund", ASK),
@@ -165,6 +165,8 @@ def test_the_owner_is_asked_before_a_lead_opens_an_agent_or_merges(
         ("git merge --continue", NOTHING),
         ("git stash push -m 'before trunk'", NOTHING),
         ("gh pr create --title 'Merge pull requests'", NOTHING),
+        ("gh pr -R o/r create --title 'Fix merge conflict' --body x", NOTHING),
+        ("gh pr -R o/r comment 31 --body 'Ready to merge now'", NOTHING),
         ("gh pr view 31", NOTHING),
         ("gh api repos/o/r/pulls/31/comments -f path=src/merge.py -f body=Done", NOTHING),
     ],
@@ -185,6 +187,8 @@ def test_who_works_for_a_lead_cannot_merge_or_push_to_main(
         ("git push", REFUSE),
         ("git push -u origin 14-refund", REFUSE),
         ("git -C . push", REFUSE),
+        ("git -C . push --dry-run --all", REFUSE),
+        ("git -C . push --mirror", REFUSE),
         ("git -c push.default=current push origin 14-refund", REFUSE),
         ("git commit -m x && git push", REFUSE),
         ("git merge main", NOTHING),

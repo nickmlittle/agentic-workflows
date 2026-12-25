@@ -55,7 +55,6 @@ MAY_ASK = (*STILL_AT_WORK, "teammate")
 OPENING = ("ae open *", "ae task *", "ae review *")
 MERGING = (
     "gh pr merge *",
-    "gh pr -* merge *",  # an option before the command, such as -R
     "gh api *pulls/*/merge",
     "gh api *pulls/*/merge *",
     "gh api */merges",
@@ -63,17 +62,17 @@ MERGING = (
     "gh api *mergePullRequest*",
     "gh api *PullRequestAutoMerge*",
 )
-# git too takes options before the command, as in `git -C folder push`. `-*` can also stand for
+# Options can come before the command too, as in `git -C folder push`. `-*` can also stand for
 # another command and what it's given, as in `git -C folder commit -m "Mend push"`. Asking once
 # too often does no harm, but refusing does. So a refusal looks for the name of the remote too.
-ANY_MERGE = ("git merge *", "git -* merge *", "git pull * *", "git -* pull * *")
+ANY_MERGE = ("gh pr -* merge *", "git merge *", "git -* merge *", "git pull * *", "git -* pull * *")
 ANY_PUSH = ("git push *", "git -* push", "git -* push *")
 PUSH = ("git push ", "git -* push *origin")
 # Main as the last word or before more, by its name or as the target of another branch.
 TO_MAIN = [
     f"{start}{{0}}{end}" for start in ("* ", "*:", "*+", "*heads/") for end in ("", " *")
 ]
-TO_ALL = ("*--all*", "*--mirror*")
+TO_ALL = [f"{git} push *{option}*" for git in ("git", "git -*") for option in ("--all", "--mirror")]
 
 
 class Claude(Tool):
@@ -284,12 +283,12 @@ def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
         ask = _commands(*OPENING, *MERGING, *ANY_MERGE, *ANY_PUSH)
         return {"ask": ask, "deny": [f"Edit({_inside(folder)})"]}
     if limits.stays:
-        return {"deny": _commands(*MERGING, "git push *", "git -* push", "git -* push *origin*")}
+        push = ("git push *", "git -* push", "git -* push *origin*", *TO_ALL)
+        return {"deny": _commands(*MERGING, *push)}
     # The usual names too, as an agent has no business there and the real one may not be known.
     names = dict.fromkeys(name for name in (limits.main, "main", "master") if name)
     to_main = [f"{push}{end.format(name)}" for push in PUSH for name in names for end in TO_MAIN]
-    to_all = [f"{git} push {end}" for git in ("git", "git -*") for end in TO_ALL]
-    return {"deny": _commands(*MERGING, *to_main, *to_all)}
+    return {"deny": _commands(*MERGING, *to_main, *TO_ALL)}
 
 
 def _commands(*patterns: str) -> list[str]:
