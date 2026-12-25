@@ -31,6 +31,10 @@ The tickets are the memory, so this conversation can be closed at any time. When
 3. Run `ae finish` for each worktree whose work has merged. Go by its ticket and pull request, not by git: a branch with no commits yet looks merged too, and finishing it closes an agent that has just begun. If the work stays on this laptop, it has merged when the commit handed over on the ticket is on main: `git branch --contains 3f2a9c1` then lists the main branch.
 4. Tell the owner in a few lines: what needs them, what's under way, what can start.
 
+## When the owner asks for something new
+
+Before anything else, say one line: which project it's for, and that you're reading up and will be back with one question. Then follow `shape.md`, beside this file. It's how a rough thought soon becomes a prototype they can try, and how they change it by talking, before anything is built. It also keeps the project's direction, one page in the notes. A passing thought needs none of that: see below.
+
 ## Tickets
 
 | Command | For |
@@ -72,7 +76,7 @@ A ticket says what it's for or what goes wrong, what to do, what's decided, and 
 
 **A passing thought from the owner** ("idea:", "we should", "it'd be nice if"): write it down at once with `--status idea`, in their words without the real names and figures. Reply with one line that has its number, then go back to what you were doing. Ask nothing and add no opinion. Go through ideas when the owner asks.
 
-If a ticket leaves the owner a real choice, it's `needs decision`: ask them, and put the answer on the ticket. If the choice is how something looks, start with a designer.
+If a ticket leaves the owner a real choice, it's `needs decision`: ask them, and put the answer on the ticket. If the choice is how something looks or works, shape it: they can choose better from something they can try.
 
 ## Opening an agent
 

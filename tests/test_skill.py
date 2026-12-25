@@ -11,7 +11,8 @@ from ae.cli import app
 from ae.errors import AeError
 from ae.settings import data_dir
 
-FILES = {"SKILL.md", "developer.md", "designer.md", "reviewer.md"}
+ROLES = {"developer.md", "designer.md", "reviewer.md"}  # what `ae` tells an agent to read
+FILES = {"SKILL.md", "shape.md", *ROLES}
 SHIPPED = {path.name: path.read_text(encoding="utf-8") for path in skill.SOURCE.iterdir()}
 
 
@@ -123,7 +124,7 @@ def test_one_that_stopped_half_way_is_completed(tool, folder, newer, monkeypatch
     assert (folder / "tester.md").exists()
 
 
-@pytest.mark.parametrize("stops_after", range(7))
+@pytest.mark.parametrize("stops_after", range(len(FILES) + 3))  # and three times its mark
 def test_a_first_time_that_stopped_half_way_is_completed(tool, folder, monkeypatch, stops_after):
     really_write, left = skill.files.write, [stops_after]
 
@@ -274,3 +275,7 @@ def test_every_ae_command_it_gives_exists(name):
 @pytest.mark.parametrize("name", sorted(FILES))
 def test_the_files_it_points_to_are_there(name):
     assert set(re.findall(r"`([\w-]+\.md)`", SHIPPED[name])) <= FILES
+
+
+def test_the_lead_is_told_about_every_file_that_is_not_a_roles():
+    assert FILES - ROLES - {"SKILL.md"} <= set(re.findall(r"`([\w-]+\.md)`", SHIPPED["SKILL.md"]))
