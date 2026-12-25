@@ -166,7 +166,8 @@ def test_with_no_projects_it_asks_what_you_have():
     here = Owner(Overview())
 
     assert "What do you have?" in here.text
-    assert here.rows() == ["Start something new", "A repo", "Something else"]
+    assert here.rows() == ["Start something new", "Start on a repo I already have",
+                           "Something else"]
 
 
 def test_no_choice_is_there_that_is_not_built_yet():
@@ -774,7 +775,7 @@ def test_after_closing_ae_it_says_where_to_go_on(nothing_yet, terminal, monkeypa
     here = start("bird-log")
     assert "choose Start on a repo I already have." in " ".join(here.text.split())
     here.panel.escape()
-    here.choose("A repo", "bird-log", "No, keep")
+    here.choose("Start on a repo I already have", "bird-log", "No, keep")
     assert opened(terminal) == ["bird-log-lead"]
 
     here = start("bird-log")
@@ -816,6 +817,42 @@ def test_another_name_after_a_failure_says_that_the_first_stays(nothing_yet, ter
     assert Owner().choose("Start something new").panel.frame.typed == ""
     here.choose("Start something new")  # what's done isn't there to go on with
     assert here.panel.frame.typed == ""
+
+
+@pytest.fixture
+def failed_once(nothing_yet, terminal, monkeypatch):
+    """Back on the first page after the lead of bird-log didn't open."""
+    here = start("bird-log")
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room."))
+        )
+        here.write("Birds")
+    here.panel.escape()
+    here.panel.escape()
+    return here
+
+
+def test_a_folder_of_that_name_in_another_projects_folder_is_not_taken_for_aes(
+    failed_once, terminal, home
+):
+    theirs = home / "Work" / "bird-log"
+    theirs.mkdir(parents=True)
+    save_settings(Settings("standin", "standin", projects_folder="~/Work"))
+
+    failed_once.choose("Start something new").write("bird-log")
+
+    assert "There's already something called bird-log in ~/Work" in failed_once.text
+    assert os.listdir(theirs) == [] and opened(terminal) == []
+
+
+def test_one_whose_lead_was_opened_meanwhile_is_not_started_again(failed_once, terminal):
+    failed_once.choose("bird-log", "Open its lead").write("")
+    assert opened(terminal) == ["bird-log-lead"]
+
+    failed_once.choose("Start something new").write("bird-log")
+
+    assert "pick it under Projects" in " ".join(failed_once.text.split())
 
 
 def test_a_projects_folder_that_cannot_be_made_is_said(nothing_yet, terminal):

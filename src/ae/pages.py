@@ -108,7 +108,7 @@ def home(panel: Panel) -> Make:
                   "Give it a name and say what the idea is. ae makes the project")
         problem = [*say(seen.problem, wide)[:3], Text()] if seen.problem else []
         if not seen.projects:
-            repo = Row("repo", "A repo", lambda: panel.push(repos(panel)),
+            repo = Row("repo", "Start on a repo I already have", lambda: panel.push(repos(panel)),
                        "Pick it, and talk to a lead about it")
             nothing = Text("Nothing here yet. What do you have?", True)
             return Page("ae", [*problem, nothing, Text(), new, repo, more])
@@ -378,7 +378,8 @@ def something_new(panel: Panel, begun: dict) -> Make:
             begun["name"] = typed
             name = projects.name_for(typed)
             has_lead = agents.record_path(f"{name}-{agents.LEAD}").exists()
-            if has_lead or name not in begun.get("made", ()):
+            folder = settings.load_settings().projects_path / name
+            if has_lead or folder not in begun.get("made", ()):
                 projects.must_be_new(name)
             panel.push(the_idea(panel, name, begun), typed=begun.get("idea", ""))
 
@@ -396,9 +397,10 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
 
         def work(tell) -> str:
             made = begun.setdefault("made", set())
-            if name not in made:
+            folder = settings.load_settings().projects_path / name
+            if folder not in made:
                 projects.make_folder(name)
-                made.add(name)
+                made.add(folder)
             projects.begin(name)
             about = f"Something new, to shape with them now: {idea}" if idea else ""
             return opening.open_lead(name, lambda line: None, about, pick_up=False)
@@ -414,12 +416,13 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
             begun["idea"] = frame.typed
             panel.pop()
 
-        folder = Path(settings.load_settings().projects_folder) / name
+        chosen = settings.load_settings()
+        folder, whole = Path(chosen.projects_folder) / name, chosen.projects_path / name
         where = f"ae makes the folder {folder}. For another name, press esc."
         made = begun.get("made", set())
-        if name in made:
+        if whole in made:
             where = f"ae has made the folder {folder}. Press enter to go on from there."
-        others = " and ".join(sorted(made - {name}))
+        others = " and ".join(sorted(one.name for one in made - {whole}))
         left = f"What ae made before stays where it is: {others}." if others else ""
         stays = f"Its work stays on this laptop. `ae setup {name}` can change that later."
         lines = [
@@ -429,7 +432,7 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
             Text(),
         ]
         return Page(f"Start {name}", lines, ask=begin, leave=leave,
-                    enter="open its lead" if name in made else "make it and open its lead")
+                    enter="open its lead" if whole in made else "make it and open its lead")
 
     return make
 
