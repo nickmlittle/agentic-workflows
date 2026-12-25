@@ -91,6 +91,14 @@ def test_status_reports_turned_off_by_a_policy_are_said(standin_tool):
     assert "turned off" in the_tool().notes[0]
 
 
+def test_rules_ignored_by_a_policy_are_said(standin_tool):
+    standin_tool.setup_question = lambda: ""
+    standin_tool.limits_allowed = False
+
+    (note,) = the_tool().notes
+    assert "company policy" in note and "merge" in note
+
+
 def test_a_module_not_built_yet_is_left_out(monkeypatch):
     monkeypatch.setattr("ae.tools.NAMES", ("someday", "standin"))
 

@@ -22,7 +22,7 @@ Can't tell? Write it down, and end your line with "say so and I'll shape it now"
 
 ## Prototype
 
-Go on to it as soon as they've answered. It needs no yes and no plan to approve, as nothing is built yet.
+Go on to it as soon as they've answered. There's no plan to approve, as nothing is built yet. But your AI tool may ask them before you open the designer. So first say that this one question is coming, and that a yes there only starts the prototype.
 
 - **A designer makes it,** in a worktree, and you stay free to talk, also about the next thing. Put on a ticket what they want, in their words without real names and figures, what you found, what they answered and what you assumed. Open the designer as `SKILL.md` says, with `--role designer`.
 - **One prototype.** Two or three only when there's a real choice between ways it could work, as choosing is work too.

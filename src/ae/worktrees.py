@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
 from typing import Callable
@@ -50,6 +50,7 @@ class Worktree:
     name: str
     main: Path  # the main checkout
     folder: Path
+    main_branch: str = field(default="", compare=False)  # its name, if `make` could tell
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ def make(project: str, name: str, tell: Tell) -> Worktree:
         if not there:
             _add(tree, base, tell)
     _prepare(tree, tell)
-    return tree
+    return replace(tree, main_branch=base.main) if base else tree
 
 
 def find(name: str) -> Worktree:

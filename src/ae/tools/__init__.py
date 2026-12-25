@@ -18,7 +18,21 @@ NAMES = ("claude", "copilot", "codex")
 AUTO_PERMISSIONS = "run with auto permissions"
 STATUS = "report its status"
 OWN_REVIEWER = "start its own reviewer"
-ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER)
+LIMITS = "hold an agent to limits"
+ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS)
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What the tool itself asks the owner about or refuses, whatever the agent was told.
+
+    They catch slips, and aren't a sandbox. A lead asks before it opens an agent or merges, and
+    can't edit files in its folder. Those who work for it can't merge or push to main.
+    """
+
+    main: str = ""  # the main branch. Empty if it isn't known.
+    stays: bool = False  # the work stays on this laptop, so they can't push at all
+    lead: bool = False
 
 
 @dataclass(frozen=True)
@@ -31,6 +45,7 @@ class Start:
     model: str = AUTO
     effort: str = AUTO
     permissions: str = "ask"
+    limits: Limits | None = None  # none for a quick task, which works with the owner
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:
@@ -96,6 +111,10 @@ class Tool(Module):
     def reports_status(self, folder: Path) -> bool:
         """False too when something on this laptop, such as a policy, turns reports off."""
         return self.can(STATUS)
+
+    def keeps_limits(self, folder: Path) -> bool:
+        """False too when something on this laptop, such as a policy, makes it ignore them."""
+        return self.can(LIMITS)
 
     def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
         """What an event means, given what the tool sent with it. None if nothing."""
