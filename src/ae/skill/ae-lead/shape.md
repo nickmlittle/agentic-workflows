@@ -44,13 +44,38 @@ Then go by whether it could be read in two ways that would look different:
 
 Each version is a new file and the earlier ones stay as they were, so the owner can say "the first one, but with this". The page they open switches between them.
 
-## Before anything is built
+## Sign-off
 
-**Nothing is built until the owner says yes to one version.** "Nice" isn't that yes. Ask, naming the version and anything still loose: "Shall I have v3 built? Still open: what happens to a half refund." Then:
+**Nothing is built until the owner says yes to one version.** "Nice" isn't that yes. What they say yes to is what gets built and what the result is compared with, so ask in one message, in this order:
 
-1. Put the yes and the version on the ticket, and tell the designer, who hands over the prototype. The designer never builds the real thing, as a prototype takes shortcuts that shouldn't end up in the product.
-2. Write a ticket or a few for developers. Name the version and its page's path, which is on the main branch once the prototype is merged. Until then, name the branch and commit that have it too, as developers start from main.
-3. The prototype's branch is merged like any other, which keeps every version. **But never merge one that changed the running app.** `ae close` its designer and set its ticket to `done`, or it would keep the building from starting. Keep its worktree and branch until the real thing is merged, then tell the owner which they are: removing them is theirs to do.
+> **Still loose:** what happens to a half refund. My pick: show both amounts.
+> **It does:** refund an order, whole or in part, and undo it for a minute.
+> **It doesn't:** email the customer, or change old refunds.
+> **It's right when:**
+> 1. A refund of 20 on an order of 50 shows "20 of 50 refunded".
+> 2. Undo within a minute puts the order back as it was.
+> 3. With no connection, nothing is refunded and it says so.
+>
+> **The version:** v3. Shall I have exactly this built?
+
+- **Loose ends come first,** as people sign off too early when they're tired of changing things. Look for them: what the prototype leaves out, fakes or never showed. If settling one would change what they'd see, make that version first and ask then.
+- **Three to five examples,** in plain words, each something that anyone could see is so or not. Include one that goes wrong.
+- One yes covers it all, your picks too: where one differs from the version, the pick counts. If they change something with their yes, put it in and ask again, with only what's different.
+
+Then:
+
+1. **Put it on the prototype's ticket,** word for word, with the yes and the exact version: its page's path, and what `git rev-parse 14-refund:drawings/14-refund/v3.html` prints, with the branch and the page. That's the file's own number: it changes if the file does, and not when the branch is merged. For a prototype in the running app it's the commit, and for a worked example the ticket comment that has it.
+2. **Tell the designer,** who hands over the prototype. The designer never builds the real thing, as a prototype takes shortcuts that shouldn't end up in the product.
+3. **Write a ticket or a few for developers,** each with the whole sign-off, word for word, as that's what they build. The version's page is on the main branch once the prototype is merged. Until then, name the branch and commit that have it too, as developers start from main. If there's more than one ticket, say which examples each has to make true, and have the last one, blocked by the others, check them all.
+4. The prototype's branch is merged like any other, which keeps every version. **But never merge one that changed the running app.** `ae close` its designer and set its ticket to `done`, or it would keep the building from starting. Keep its worktree and branch until the real thing is merged, then tell the owner which they are: removing them is theirs to do.
+
+**After the yes, the sign-off doesn't change.** If the owner wants something else, or building shows that it can't be as agreed, that's a new version and a new yes, however small: otherwise nobody can tell a wish from a mistake. Ask with only what's different, put it on the same tickets, saying which version it replaces, and tell whoever is building it.
+
+## Is it right?
+
+The developer hands over a page that shows the finished thing beside the signed-off one. Ask the owner to merge with that: its full path, then what's different or missing, what nobody has checked, and how to open the running app. Say those yourself, even if they look small, as whether they matter is the owner's call. Send it back first if an example has no mark and no reason, or if the page is for another version than the one they said yes to.
+
+They want it as signed off? Back to the developer. They like the difference, or want something new? That's a change to the sign-off, as above.
 
 ## Direction
 

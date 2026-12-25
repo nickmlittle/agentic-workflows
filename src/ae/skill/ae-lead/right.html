@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  title: "",       // what was built, in a few words
+  version: "",     // the version that was signed off: "v3"
+  page: "",        // the way to that version from this file: "../14-refund/v3.html"
+  finished: "",    // the commit that was reviewed and is in the pictures
+
+  // The "it's right when..." examples, word for word and in the same order.
+  // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
+  // how: "a test", or what was tried by hand. note: what's different.
+  examples: [
+    { says: "", mark: "", how: "", note: "" },
+  ],
+
+  // Anything else that isn't as signed off, one line each.
+  others: [],
+
+  // The same state in a window of the same size. Pictures go beside this file.
+  pictures: [
+    // { state: "empty", size: "390 by 844", signedOff: "empty-signed-off.png", finished: "empty-finished.png" },
+  ],
+  noPictures: "",  // if any is missing, why
+
+  unchecked: [],   // what nobody has checked, one line each
+  open: [],        // how to open the running app, one step or address each
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  if (!work) {
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+    return;
+  }
+
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const list = (items) => (items || []).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = (work.examples || []).filter(Boolean);
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ") || "No examples to compare";
+  const more = others.length ? `, and ${others.length} other difference${others.length > 1 ? "s" : ""}` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = (work.pictures || []).filter(Boolean);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">Signed off: ${safe(work.page) ? `<a href="${safe(work.page)}">${version}</a>` : version}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${counted}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}
+
+    <h2>What nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

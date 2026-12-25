@@ -12,7 +12,8 @@ from ae.errors import AeError
 from ae.settings import data_dir
 
 ROLES = {"developer.md", "designer.md", "reviewer.md"}  # what `ae` tells an agent to read
-FILES = {"SKILL.md", "shape.md", *ROLES}
+FILES = {"SKILL.md", "shape.md", "right.html", *ROLES}
+TEXTS = {name for name in FILES if name.endswith(".md")}
 SHIPPED = {path.name: path.read_text(encoding="utf-8") for path in skill.SOURCE.iterdir()}
 
 
@@ -257,7 +258,7 @@ def test_it_names_no_ai_tool_or_terminal(name):
     assert named == []
 
 
-@pytest.mark.parametrize("name", sorted(FILES))
+@pytest.mark.parametrize("name", sorted(TEXTS))
 def test_every_ae_command_it_gives_exists(name):
     commands = typer.main.get_command(app).commands
     given = re.findall(r"(?:^|`|\| )ae ([a-z][^`\n]*)", SHIPPED[name], re.M)
@@ -277,5 +278,9 @@ def test_the_files_it_points_to_are_there(name):
     assert set(re.findall(r"`([\w-]+\.md)`", SHIPPED[name])) <= FILES
 
 
+def test_the_developer_is_told_where_the_page_to_fill_in_is():
+    assert "`right.html`, beside this file" in SHIPPED["developer.md"]
+
+
 def test_the_lead_is_told_about_every_file_that_is_not_a_roles():
-    assert FILES - ROLES - {"SKILL.md"} <= set(re.findall(r"`([\w-]+\.md)`", SHIPPED["SKILL.md"]))
+    assert TEXTS - ROLES - {"SKILL.md"} <= set(re.findall(r"`([\w-]+\.md)`", SHIPPED["SKILL.md"]))

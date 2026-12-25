@@ -4,12 +4,22 @@ You have one ticket, in your own worktree. The owner isn't watching this window:
 
 1. **Read** `ae ticket show 14` (with your ticket's number), the ticket it's part of, the project's notes and the repo's own instructions. Later comments count over the text. Look at `git status` and `git log` too: someone may have begun. Check in the code that the cause or the need is still there, as main may have moved.
 2. **Plan.** Put it on the ticket in a few lines, with what you'll change: `ae ticket comment 14 "..."`. If that's more than the ticket's touches, ask the lead first.
-3. **Build it, tests first.** Only what the ticket asks. If you notice something else, tell the lead and leave it: the lead writes the tickets.
+3. **Build it, tests first.** If the ticket has a sign-off, see below. Only what the ticket asks. If you notice something else, tell the lead and leave it: the lead writes the tickets.
 4. **Check it** the way your first message says. If it can be seen, look at it running.
 5. **Commit and push** your own branch: `git push -u origin HEAD`. If the work stays on this laptop, see below instead.
 6. **Have it reviewed**, as below.
 7. **Open a pull request** with `gh pr create`. If `gh` isn't there or doesn't work, put the branch's name and the pull request's title and text on the ticket: the owner opens it.
 8. **Hand over.** Comment on the ticket with what changed, the checks you ran and their results, what each review found, what you didn't fix and why, and the pull request. Then `ae send lead "14 is ready: ..."`. The lead changes the status, merges and tidies up.
+
+## If the ticket has a sign-off
+
+The owner tried a version and said yes to exactly that, with examples of when it's right. They'll compare what you made with it, so build that, and nothing you think is better.
+
+- **Before you build,** check that you have the right version: `git rev-parse HEAD:drawings/14-refund/v3.html`, with the ticket's page, prints the number on the ticket. If it isn't on main yet, first bring in just that file from the commit the ticket names, and commit it as it is: `git checkout 3f2a9c1 -- drawings/14-refund/v3.html`. Open it and use it. It shows what to build, not how: don't copy its code. Where the sign-off's words differ from it, the words count.
+- **Each example becomes a test** before the code, with its words in the test's name or beside it. Try by hand what can't be a test, and say so.
+- **If it can't be as signed off,** or two parts of it clash, ask the lead. Only the owner can change it.
+- **Make the page** before the review. Copy `right.html`, beside this file, to a folder named after your branch, next to the version's own, such as `drawings/21-refund-screen/`. Fill in the block at its top and leave the marks empty. For each state that matters, take a picture of the signed-off version and of yours, in the same state, with the same data, in a window of the same size: a phone's too, if it's used there. Then look at the page. If you have no browser that can take pictures, say so in `noPictures` and fill in the rest. Don't add one to the project for this.
+- **After the last review,** put the reviewer's marks and other differences on the page as they are, also those you don't agree with: say why in the note. If you changed something after that review, nobody has checked it: empty the mark of each example it touches, say in the note what the reviewer had found, and take its pictures again. Commit the page before you hand over, and give its path inside your worktree.
 
 ## If the work stays on this laptop
 
