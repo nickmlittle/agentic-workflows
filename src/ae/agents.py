@@ -86,6 +86,8 @@ class Agent:
     # For a lead: how its handover's file was when something last came in, in this conversation
     # or an earlier one. Not when that was, as files can go by another clock. None if not known.
     handover_then: str | None = None
+    in_turn: bool = False
+    to_take_in: bool = False  # something came in during a turn, and waits for the step to end
 
     @property
     def project_name(self) -> str:
@@ -340,6 +342,8 @@ def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
         agent.waits_for_owner = False
     if report.prompted or report.heard:
         _note_handover(agent)
+    if report.in_turn is not None and began >= agent.at:
+        _note_turn(agent, report)
     _take_in_status(agent, report, began)
     if tools.OPEN not in agent.questions.values() and agent.status != NEEDS_YOU:
         agent.why = ""
@@ -369,6 +373,17 @@ def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
     agent.visited = False
     if report.said or report.status == DONE:
         agent.said = _both_ends(report.said)
+
+
+def _note_turn(agent: Agent, report: tools.Report) -> None:
+    """What comes in during a step is only taken in when that ends: what it wrote doesn't have it."""
+    if report.prompted:
+        agent.to_take_in = agent.in_turn
+    elif report.question == tools.NONE:  # the step ended, or the turn
+        if agent.to_take_in:
+            _note_handover(agent)
+        agent.to_take_in = False
+    agent.in_turn = bool(report.in_turn)
 
 
 def _note_handover(agent: Agent) -> None:

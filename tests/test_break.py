@@ -265,6 +265,61 @@ def test_an_old_one_stays_old_for_the_lead_after_that(ae, handed_over, terminal,
     assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
 
+def test_what_is_typed_while_it_writes_the_handover_is_not_in_it(ae, lead, terminal):
+    """The real one says so at once, and takes it in when the step ends."""
+    hear("typed")
+    hear("step")
+    hear("typed")  # "Make it 500 instead"
+    write_handover()
+    hear("step over")
+    hear("finished")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+@pytest.mark.parametrize("ends", [["step", "step over"], ["finished"], ["helper at work"]])
+def test_a_break_that_was_typed_during_a_turn_is_enough(ae, lead, ends):
+    hear("typed")
+    hear("typed")  # "break"
+    for end in ends:
+        hear(end)
+    hear("step")
+    write_handover()
+    hear("step over")
+    hear("finished")
+
+    assert ae("break").exit_code == 0
+
+
+@pytest.mark.parametrize("before", ["finished", "helper at work", "interrupted", "failed"])
+def test_a_break_after_a_turn_is_enough(ae, lead, before):
+    hear("typed")
+    hear(before)
+    hear("typed")  # "break"
+    hear("step")
+    write_handover()
+    hear("step over")
+    hear("finished")
+
+    assert ae("break").exit_code == 0
+
+
+def test_an_answer_to_a_question_counts(ae, handed_over, terminal):
+    hear("answered")
+    hear("finished")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+def test_the_first_answer_to_a_fresh_lead_counts(ae, handed_over, terminal):
+    assert ae("break").exit_code == 0
+    first_turn("talk-2")
+    hear("typed")
+    hear("finished")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
 def test_what_a_removed_task_of_that_name_left_does_not_count(home, terminal):
     write_handover()
     tool, start = tools.get("standin"), tools.Start(LEAD, home / "gone")

@@ -81,6 +81,7 @@ class Report:
     prompted: bool = False  # something came in, whoever it's from: it begins a turn or adds to one
     # Someone has said something to it or answered it, rather than its own work reporting back.
     heard: bool = False
+    in_turn: bool | None = None  # whether the agent itself is in a turn now. None if it doesn't say
     # For the owner to read, as the tool gave it: it's made safe to show where it's shown.
     why: str = ""  # with a question or an error: what it wants, such as "wants to run npm test"
     said: str = ""  # at the end of a turn: the last thing it said, if the tool gives it

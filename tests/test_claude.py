@@ -243,6 +243,20 @@ def test_the_owners_words_are_told_from_its_own_work_reporting_back(module, even
     assert report.prompted == (event == "UserPromptSubmit")
 
 
+def test_it_says_whether_a_turn_is_going_on():
+    def in_turn(event, **said):
+        report = tools.get("claude").report(event, said)
+        return report and report.in_turn
+
+    for event in ("UserPromptSubmit", "PreToolUse", "PostToolBatch"):
+        assert in_turn(event) is True
+    for event in ("Stop", "StopFailure", "Interrupt"):
+        assert in_turn(event) is False
+    assert in_turn("Stop", background_tasks=[{"type": "subagent"}]) is False
+    for event in ("PreToolUse", "PostToolBatch", "SubagentStop", "PermissionRequest"):
+        assert in_turn(event, agent_id="a1") is None
+
+
 def test_shortening_a_long_conversation_does_not_look_like_a_new_one(running):
     running("UserPromptSubmit")
     assert running("SessionStart", source="compact") == WORKING

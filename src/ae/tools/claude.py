@@ -179,13 +179,14 @@ class Claude(Tool):
                 return Report(session=session)
             return Report(READY, session=session, first=True)
         if event == "UserPromptSubmit":
-            # Can come while a step is under way, so it says nothing about questions.
+            # Comes when Enter is pressed, also while a step is under way, so it says nothing
+            # about questions. Claude Code takes it in when that step ends, or the turn.
             typed = not str(said.get("prompt") or "").lstrip().startswith(NOT_TYPED)
-            return Report(WORKING, session=session, prompted=True, heard=typed)
+            return Report(WORKING, session=session, prompted=True, heard=typed, in_turn=True)
         if event == "PreToolUse":
-            return Report(WORKING, question=MAY_COME)
+            return Report(WORKING, question=MAY_COME, in_turn=True)
         if event == "PostToolBatch":
-            return Report(WORKING, question=NONE, heard=_has_answered(said))
+            return Report(WORKING, question=NONE, heard=_has_answered(said), in_turn=True)
         if event == "Stop":
             # Older versions don't say what is still running.
             tasks = said.get("background_tasks")
@@ -196,11 +197,13 @@ class Claude(Tool):
                 question=NONE,
                 said=str(said.get("last_assistant_message") or ""),  # nor do they give this
                 alone=tasks is not None and not kinds.intersection(MAY_ASK),
+                in_turn=False,
             )
         if event == "StopFailure":
-            return Report(NEEDS_YOU, question=NONE, why="stopped: Claude Code had an error")
+            why = "stopped: Claude Code had an error"
+            return Report(NEEDS_YOU, question=NONE, why=why, in_turn=False)
         if event == "Interrupt":
-            return Report(READY, question=NONE)
+            return Report(READY, question=NONE, in_turn=False)
         if event == "SessionEnd" and said.get("reason") not in ("clear", "resume"):
             return Report(STOPPED)
         return None

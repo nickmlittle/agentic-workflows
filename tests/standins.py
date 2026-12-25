@@ -37,22 +37,29 @@ class StandInTool(tools.Tool):
 
     def report(self, event, said):
         thread = said.get("thread", "")
+        in_turn = None if thread else True
         return {
             "started": tools.Report(status.READY, session=said.get("session", ""), first=True),
-            "asked": tools.Report(status.WORKING, prompted=True),
-            "typed": tools.Report(status.WORKING, prompted=True, heard=True),
-            "helper at work": tools.Report(status.WORKING, question=tools.NONE),
-            "step": tools.Report(thread=thread, question=tools.MAY_COME),
+            "asked": tools.Report(status.WORKING, prompted=True, in_turn=True),
+            "typed": tools.Report(status.WORKING, prompted=True, heard=True, in_turn=True),
+            "answered": tools.Report(
+                status.WORKING, question=tools.NONE, heard=True, in_turn=True
+            ),
+            "helper at work": tools.Report(status.WORKING, question=tools.NONE, in_turn=False),
+            "step": tools.Report(thread=thread, question=tools.MAY_COME, in_turn=in_turn),
             "question": tools.Report(thread=thread, question=tools.OPEN, why=said.get("why", "")),
-            "step over": tools.Report(thread=thread, question=tools.NONE),
-            "interrupted": tools.Report(status.READY, question=tools.NONE),
+            "step over": tools.Report(thread=thread, question=tools.NONE, in_turn=in_turn),
+            "interrupted": tools.Report(status.READY, question=tools.NONE, in_turn=False),
             "finished": tools.Report(
                 status.DONE,
                 question=tools.NONE,
                 alone=said.get("alone", True),
                 said=said.get("said", ""),
+                in_turn=False,
             ),
-            "failed": tools.Report(status.NEEDS_YOU, question=tools.NONE, why="had an error"),
+            "failed": tools.Report(
+                status.NEEDS_YOU, question=tools.NONE, why="had an error", in_turn=False
+            ),
             "ended": tools.Report(status.STOPPED),
         }.get(event)
 
