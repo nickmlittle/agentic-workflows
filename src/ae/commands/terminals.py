@@ -111,6 +111,11 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
             raise AeError(
                 f"{lead.name} is in the middle of something.", f"Wait until it's done, {again}"
             )
+        if lead.status == NEEDS_YOU:  # with nothing to answer, and it may keep happening
+            raise AeError(
+                f"{lead.name} stopped with an error.",
+                f"Run `ae close {lead.name}`, {again}",
+            )
         if lead.doing == NEEDS_YOU:
             raise AeError(
                 f"{lead.name} is asking you something.",

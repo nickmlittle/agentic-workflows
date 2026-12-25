@@ -240,6 +240,14 @@ def test_the_owners_words_are_told_from_its_own_work_reporting_back(module, even
     assert module.report(event, said).heard is heard
 
 
+def test_a_turn_that_a_hook_of_the_owners_sent_on_is_still_the_same_one(module):
+    """Seen in the real one: it then says twice that the turn has ended."""
+    first = module.report("Stop", {"background_tasks": [], "stop_hook_active": False})
+    second = module.report("Stop", {"background_tasks": [], "stop_hook_active": True})
+
+    assert (first.same_turn, second.same_turn) == (False, True)
+
+
 def test_shortening_a_long_conversation_does_not_look_like_a_new_one(running):
     running("UserPromptSubmit")
     assert running("SessionStart", source="compact") == WORKING

@@ -170,6 +170,7 @@ def launch(
     if resume and last_run and (before is None or before.run != last_run):
         raise AeError(f"{name} was opened again meanwhile.", "Try again.")
     session = before.session if before and resume else ""
+    ended = before.turn_ended if before and before.turn_ended else clock()  # none before now
     begin = tool.resume(start, session) if resume else tool.start(start)
     agent = Agent(
         name=name,
@@ -189,8 +190,8 @@ def launch(
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
         waits_for_owner=waits_for_owner,
-        turn_ended=before.turn_ended if before else 0,
-        turn_ended_before=before.turn_ended_before if before else 0,
+        turn_ended=ended,
+        turn_ended_before=(before.turn_ended_before if before else 0) or ended,
     )
     if not agent.reports or (tool.silent_until_message and not start.message):
         agent.status = UNKNOWN
@@ -365,17 +366,20 @@ def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
         agent.threads.clear()
         agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
     if report.status == DONE or (agent.status == WORKING and report.status != WORKING):
-        _note_turn_ended(agent)
+        _note_turn_ended(agent, report.same_turn)
     agent.status, agent.at = report.status, began
     agent.visited = False
     if report.said or report.status == DONE:
         agent.said = _both_ends(report.said)
 
 
-def _note_turn_ended(agent: Agent) -> None:
+def _note_turn_ended(agent: Agent, again: bool = False) -> None:
     """Not one in which it only took over: until the owner answers, its handover still holds."""
-    if not agent.waits_for_owner:
-        agent.turn_ended_before, agent.turn_ended = agent.turn_ended, clock()
+    if agent.waits_for_owner:
+        return
+    if not again:
+        agent.turn_ended_before = agent.turn_ended
+    agent.turn_ended = clock()
 
 
 def _both_ends(said: str) -> str:
@@ -552,11 +556,11 @@ def close_unless(name: str, refuse: Callable[[Agent], None]) -> Agent:
         refuse(agent)
         before, agent.waits_for_owner = agent.waits_for_owner, True
     try:
-        return close(name)
-    except BaseException:
+        close(name)
+    finally:
         with changing(name) as agent:
             agent.waits_for_owner = before
-        raise
+    return agent
 
 
 def _note_stopped(agent: Agent) -> None:

@@ -26,7 +26,7 @@ Your first message says so, and what the main branch is called. Then **nothing i
 
 The tickets are the memory, so this conversation can be closed at any time. That only works if a decision goes on its ticket when it's made, not at the end of the day.
 
-**If your first message names a handover**, see "Taking over" below first. Otherwise, whenever you start, and whenever the owner asks how things are:
+**If your first message says the lead before you left a handover**, see "Taking over" below first. Otherwise, whenever you start, and whenever the owner asks how things are:
 
 1. Run `ae ticket list`, `ae list` and `git worktree list`, and `gh pr list --state all` if `gh` works.
 2. Put right each ticket that disagrees with what's really happening.
@@ -50,7 +50,7 @@ Until they do, bring the handover up to date in every turn, also when it's only 
 
 ### Taking over
 
-Your first message names a handover if the lead before you left one, and says when.
+This is for when your first message says that the lead before you left a handover.
 
 1. Read it, then the tickets it names, `ae ticket list` and `ae list`. Change nothing yet.
 2. Play it back in three or four lines: what you were on, which way they're leaning, who is working on what. End with the open question, as it stands. Don't ask them to explain what's in it.
@@ -163,7 +163,7 @@ Two rounds at most, as reviewers always find something. If you and the developer
 
 **These always need the owner's yes:** new features, money, data, security and sign-in, live systems, and anything you're unsure of. If your first message says the owner approves every merge, so does everything else. Otherwise you may merge small fixes yourself, once the checks and the review pass.
 
-Ask with what changed, how it was checked, a picture if it's something to look at, and one question that names the pull request, or the branch and its last commit if the work stays on this laptop. A yes to one isn't a yes to the next.
+Ask with what changed, how it was checked, a picture if it's something to look at, its "Is it right?" page if it was signed off (see `shape.md`), and one question that names the pull request, or the branch and its last commit if the work stays on this laptop. A yes to one isn't a yes to the next.
 
 Merge one at a time, the way the repo usually does:
 

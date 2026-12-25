@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 
 import pytest
 
@@ -152,13 +153,47 @@ def test_not_with_one_from_before_its_last_turn(ae, handed_over, terminal, began
     assert "older than its last turn" in said and 'Say "break" to it' in said
 
 
-@pytest.mark.parametrize("how", ["interrupted", "failed"])
-def test_a_turn_that_was_cut_off_counts_too(ae, handed_over, terminal, how):
+def test_a_turn_that_was_cut_off_counts_too(ae, handed_over, terminal):
     hear("typed")
-    hear(how)
-    if how == "failed":  # which needs the owner first
-        hear("typed")
-        hear("interrupted")
+    hear("interrupted")
+
+    assert "older than its last turn" in refused(ae, terminal)
+
+
+def test_a_turn_that_was_sent_on_is_not_another_one(ae, handed_over):
+    """Or it would be refused every time."""
+    hear("step")
+    hear("finished", same_turn=True)
+
+    assert ae("break").exit_code == 0
+
+
+def test_after_an_error_there_is_a_way_on(ae, lead, terminal):
+    """Such as a limit that has been reached, where it can't answer any more."""
+    hear("typed")
+    write_handover()
+    hear("failed")
+
+    said = refused(ae, terminal)
+
+    assert "error" in said and "asking" not in said
+    assert said.index("ae close shop-lead") < said.index("ae break shop")
+    ae("close", "lead")
+    assert ae("break").exit_code == 0
+
+
+def test_one_from_before_ae_knew_of_a_lead_is_older(ae, repo, terminal, owner_types, monkeypatch):
+    """Such as when only the settings were copied to a new laptop."""
+    save_project("shop", ProjectSettings(local_main="main", install_dependencies=False))
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(agents, "ENDS_WITHIN", 0)
+    write_handover()
+    os.utime(handover_path("shop"), (10**9, 10**9))
+    ae("start")
+    assert "go by the tickets" in told(terminal)[-1]
+    first_turn()
+    hear("typed")
+    hear("finished")
 
     assert "older than its last turn" in refused(ae, terminal)
 
@@ -248,6 +283,7 @@ def test_if_the_fresh_one_cannot_be_opened_the_same_command_carries_on(
     assert result.exit_code == 1
     assert "No room." in result.stderr and "ae break shop" in result.stderr
     assert agents.get(LEAD).status == STOPPED
+    assert not agents.get(LEAD).waits_for_owner  # if the owner goes on with it instead
 
     result = ae("break")
 

@@ -196,6 +196,7 @@ class Claude(Tool):
                 question=NONE,
                 said=str(said.get("last_assistant_message") or ""),  # nor do they give this
                 alone=tasks is not None and not kinds.intersection(MAY_ASK),
+                same_turn=said.get("stop_hook_active") is True,  # by a hook of the owner's
             )
         if event == "StopFailure":
             return Report(NEEDS_YOU, question=NONE, why="stopped: Claude Code had an error")
