@@ -33,6 +33,7 @@ def inside(first_time):
     from ae.cli import app
     from ae.commands import terminals as opening
     from ae.settings import ProjectSettings, Settings, save_project, save_settings
+    from ae.tickets import github
 
     for kind, module in ((tools, StandInTool()), (terminals, StandInTerminal())):
         built = types.ModuleType(f"{kind.__name__}.{module.name}")
@@ -40,6 +41,7 @@ def inside(first_time):
         sys.modules[built.__name__] = built
         kind.NAMES = (module.name,) if first_time else (*kind.NAMES, module.name)
     agents.ENDS_WITHIN = 0
+    github.already_there = lambda repo: github.Found(f"{repo}-tickets", 41, False)  # GitHub isn't asked
     sys.argv = ["ae"]
     if first_time:
         app()
@@ -241,7 +243,7 @@ def try_the_first_run():
         owner.choose("Start on a repo I already have")
         owner.sees("Which one?")
         owner.choose("old-maps")
-        owner.sees("May its work leave this laptop?", "Command that checks it")
+        owner.sees("May its work leave this laptop?", "Command that checks it", "old-maps-tickets (41 open)")
         owner.show("Taking on a repo")
         owner.choose("Change what's below first")
         owner.sees("old-maps: how its work is done")

@@ -360,3 +360,17 @@ def test_files_need_no_question():
 
     assert tickets.choose("shop", files, lambda question: pytest.fail("asked")) is True
     assert load_project("shop") == files
+
+
+def test_looking_at_the_repo_does_not_wait_for_ever(monkeypatch):
+    waited = []
+
+    def run(args, text=None, timeout=None):
+        waited.append(timeout)
+        raise process.NoAnswer("gh didn't answer.")
+
+    monkeypatch.setattr(process, "run", run)
+
+    with pytest.raises(AeError, match="didn't answer"):
+        tickets.open_store("shop", CHOSEN).setup_question()
+    assert waited == [process.QUICK]

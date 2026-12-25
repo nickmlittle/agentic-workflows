@@ -89,6 +89,8 @@ Type `ae`. If nothing is set up yet, it shows what it found, how it will start a
 
 **Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest. You can change those first.
 
+If the repo is on GitHub and `gh` works, `ae` looks for tickets it already has: a repo called `<repo>-tickets` beside it, then issues on the repo itself. If its work may leave this laptop, it suggests those, and asks once whether AI tools may read and write them. Issues that strangers can write are only mentioned, for you to choose. If nothing answers within a few seconds, tickets go in files on this laptop. `ae` only looks: it makes no repo, label or issue.
+
 git signs each change with your name and email, and anyone you share the project with can see them. If git doesn't have them yet, `ae` asks before it makes a project's first commit, and saves them in git's own settings (`git config --global`). It isn't a sign-in, `ae` sends them nowhere, and it never changes a name or email that's already set.
 
 **Something else** has Quick task, Tidy up, Setup and Close. In Setup you can also change one project's answers. Nothing changes until you choose Save, and it asks before adding anything to another program. Closing the panel, or its window, leaves every agent running.
@@ -104,7 +106,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | Command | Does |
 | --- | --- |
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
-| `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop |
+| `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop, and suggests tickets it already has on GitHub |
 | `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
 | `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. `ae break shop` does it from anywhere |
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |

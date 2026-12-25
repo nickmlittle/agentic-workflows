@@ -9,6 +9,8 @@ from test_panel import (  # noqa: F401, fixtures too
     ENTER, LOCAL, Owner, at_the_keys, message, new_repo, opened, quick_hands, shop, terminal,
 )
 from test_projects import look as github_repo
+from test_projects import on_github as on_github_now
+from test_projects import there
 
 from ae import checks, pages, panel, projects, setup_pages, terminals, tools
 from ae.errors import AeError
@@ -785,3 +787,176 @@ def test_no_page_is_wider_or_higher_than_the_window(on_github, of_shop, home):
             assert max(map(width, here.lines())) <= 79 and len(here.lines()) <= 20
             here.panel.move(1)
         here.panel.escape()
+
+
+# Tickets a new repo already has on GitHub
+
+
+CODE, BESIDE = "someone/old-maps", "someone/old-maps-tickets"
+YES, NO = "Yes, through pull requests", "No, keep everything here"
+MAY = f"May AI tools read and write issues in {BESIDE}?"
+
+
+@pytest.fixture
+def taking_on(new_repo, terminal, git, gh):
+    """The page about a public repo whose tickets are in a private one beside it."""
+    git("remote", "add", "origin", "https://github.com/someone/old-maps.git", cwd=new_repo)
+
+    def begin(*repos, size=(80, 24)):
+        on_github_now(gh, *(repos or (there(CODE, "PUBLIC"), there(BESIDE, open=41))))
+        return Owner(size=size).choose("Start on a repo", "old-maps")
+
+    return begin
+
+
+def test_the_tickets_there_are_take_one_press_and_one_yes(taking_on, terminal):
+    here = taking_on()
+    assert """\
+ Its tickets               GitHub Issues in someone/old-maps-tickets (41 open)
+                           Files on this laptop, if its work stays here
+""" in here.text
+
+    here.choose(YES)
+    assert MAY in here.text and here.here.startswith("No")  # as with any other permission
+    assert load_project("old-maps") is None and terminal.opened == {}
+    here.choose("Yes, they may")
+
+    assert load_project("old-maps") == ProjectSettings("github", BESIDE)
+    assert opened(terminal) == ["old-maps-lead"]
+
+
+def test_no_to_that_question_keeps_them_in_files_and_goes_on(taking_on, terminal):
+    taking_on().choose(YES, "No, keep its tickets in files")
+
+    assert load_project("old-maps") == ProjectSettings() and opened(terminal) == ["old-maps-lead"]
+
+
+def test_esc_from_that_question_saves_nothing(taking_on, terminal):
+    here = taking_on().choose(YES)
+    here.panel.escape()
+
+    assert "May its work leave this laptop?" in here.text
+    assert load_project("old-maps") is None and terminal.opened == {}
+
+
+@pytest.mark.parametrize("first", [(), ("Change what's below", "New worktrees", "Save")])
+def test_nothing_goes_to_github_if_the_work_stays(taking_on, first):
+    here = taking_on().choose(*first)
+    assert MAY not in here.text  # it's only asked once it's known that the work may leave
+
+    here.choose(NO)
+
+    kept = load_project("old-maps")
+    assert (kept.tickets, kept.tickets_repo, kept.local_main) == ("files", "", "main")
+
+
+def test_the_suggestion_goes_with_other_answers(taking_on):
+    here = taking_on().choose("Change what's below", "Command that").write("make").choose("Save")
+    assert "(41 open)" in here.text
+
+    here.choose(YES, "Yes, they may")
+
+    assert load_project("old-maps") == ProjectSettings("github", BESIDE, "make")
+
+
+def test_files_can_be_chosen_instead_and_the_repo_found_is_offered_again(taking_on):
+    here = taking_on().choose("Change what's below", "Its tickets")
+    assert value(here, "Its tickets") == "files on this laptop"
+    here.choose("Its tickets")
+    assert here.panel.frame.typed == BESIDE
+    here.panel.escape()
+
+    here.choose("Save", YES)
+
+    assert load_project("old-maps") == ProjectSettings()
+
+
+def test_another_repo_can_be_chosen_and_is_agreed_to_once(taking_on, gh, terminal):
+    here = taking_on().choose("Change what's below", "Its tickets", "Its tickets").write("someone/other")
+
+    here.choose("Save", "Yes, they may", YES)
+
+    assert load_project("old-maps") == ProjectSettings("github", "someone/other")
+    assert opened(terminal) == ["old-maps-lead"]
+
+
+def test_public_issues_are_mentioned_and_left_to_the_owner(taking_on):
+    here = taking_on(there(CODE, "PUBLIC", open=12))
+    said = " ".join(here.text.split())
+    assert "Its tickets files on this laptop someone/old-maps has 12 open issues, but it's public" in said
+
+    here.choose(YES)
+
+    assert load_project("old-maps") == ProjectSettings()
+
+
+def test_after_a_lead_that_did_not_open_the_yes_is_not_asked_again(taking_on, terminal, monkeypatch):
+    with monkeypatch.context() as broken:
+        broken.setattr(terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room.")))
+        here = taking_on().choose(YES, "Yes, they may")
+    assert "No room." in here.text and load_project("old-maps").tickets == "github"
+
+    here.choose(YES)
+
+    assert opened(terminal) == ["old-maps-lead"]
+
+
+def test_after_that_keeping_the_work_here_takes_its_tickets_back_too(taking_on, terminal, monkeypatch):
+    with monkeypatch.context() as broken:
+        broken.setattr(terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room.")))
+        here = taking_on().choose(YES, "Yes, they may")
+
+    here.choose(NO)
+
+    assert load_project("old-maps") == ProjectSettings(local_main="main")
+
+
+def test_a_repo_that_became_public_meanwhile_is_not_agreed_to(taking_on, terminal, gh):
+    here = taking_on().choose(YES)
+    on_github_now(gh, there(BESIDE), visibility="PUBLIC")
+
+    here.choose("Yes, they may")
+
+    assert load_project("old-maps") is None and terminal.opened == {} and "has changed" in here.text
+    here.choose(YES)
+    assert "is public, so anyone can read its tickets" in here.text
+
+
+def test_a_name_and_email_can_be_asked_for_after_that_yes(taking_on, terminal, nameless, new_repo, git):
+    git("update-ref", "-d", "refs/heads/main", cwd=new_repo)
+    here = taking_on().choose(YES, "Yes, they may")
+    assert "What's your name?" in here.text
+
+    here.write("Robin Finch").write("robin@users.noreply.github.com")
+
+    assert load_project("old-maps") == ProjectSettings("github", BESIDE)
+    assert opened(terminal) == ["old-maps-lead"]
+
+
+def test_the_page_fits_with_what_was_found(taking_on):
+    text = taking_on(size=(80, 20)).text
+
+    assert "Merging" in text and "(more" not in text and "stays here\n" in text
+
+
+def test_the_public_repo_that_was_mentioned_is_filled_in(taking_on):
+    here = taking_on(there(CODE), there(BESIDE, "PUBLIC", open=5))
+    here.choose("Change what's below", "Its tickets")
+    assert here.panel.frame.typed == BESIDE
+
+    here.write("someone/other")
+
+    assert "public" not in here.text  # that was about the one it found
+
+
+def test_github_that_stops_answering_after_the_suggestion_says_how_to_go_on(taking_on, terminal, gh):
+    here = taking_on()
+    gh.when("api", "graphql", code=1, stderr="error connecting")
+
+    here.choose(YES)
+
+    said = " ".join(here.text.split())
+    assert "Nothing is saved yet. GitHub didn't do that: error connecting Try again, or" in said
+    assert load_project("old-maps") is None and terminal.opened == {}
+    here.choose("Change what's below", "Its tickets", "Save", YES)
+    assert load_project("old-maps") == ProjectSettings() and opened(terminal) == ["old-maps-lead"]
