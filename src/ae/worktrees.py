@@ -503,19 +503,22 @@ def _not_known(folder: Path) -> tuple[str, ...]:
     if already and _ask(folder, "config", "--bool", "user.useConfigOnly").stdout.strip() == "true":
         already = []
 
-    def can_sign(*given: str) -> bool:
+    def signed(*given: str) -> str:
+        """What git would sign with, given these. Empty if it can't."""
         told = [part for one in (*already, *given) for part in ("-c", f"user.{one}=x")]
-        for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
-            asked = _ask(folder, "-c", "user.useConfigOnly=true", *told, "var", who)
-            # git does with an empty email, such as when only the author has one.
-            if asked.returncode or "<>" in asked.stdout:
-                return False
-        return True
+        asked = [
+            _ask(folder, "-c", "user.useConfigOnly=true", *told, "var", who)
+            for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")
+        ]
+        return "" if any(one.returncode for one in asked) else "".join(one.stdout for one in asked)
 
-    # If both wouldn't help, something else is wrong, and git says what as it commits.
-    if can_sign() or not can_sign("name", "email"):
+    both = signed("name", "email")
+    if not both:  # something else is wrong, and git says what as it commits
         return ()
-    lacks = {"name": not can_sign("email"), "email": not can_sign("name")}
+    named = signed("name")
+    # git does with an empty email, such as when only the author has one.
+    no_email = not named or named.count("<>") > both.count("<>")
+    lacks = {"name": not signed("email"), "email": no_email}
     return tuple(one for one, lacking in lacks.items() if lacking)
 
 

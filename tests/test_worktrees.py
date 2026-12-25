@@ -360,6 +360,20 @@ def test_an_empty_email_does_not_count(new_repo, nameless, git, monkeypatch, emp
     worktrees.add_first_commit(new_repo)
 
 
+@pytest.mark.parametrize(("roles", "lacks"), [
+    (["AUTHOR"], ("email",)), (["AUTHOR", "COMMITTER"], ("name",)),
+])
+def test_an_empty_email_variable_does_not_let_git_guess_the_rest(
+    new_repo, nameless, git, monkeypatch, roles, lacks
+):
+    for role in roles:
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "")
+    if "name" not in lacks:
+        git("config", "--global", "user.name", "Robin", cwd=new_repo)
+
+    assert missing(new_repo).missing == lacks
+
+
 def in_the_repo(git, folder, home, monkeypatch):
     git("config", "user.name", "Robin", cwd=folder)
     git("config", "user.email", "robin@users.noreply.github.com", cwd=folder)
