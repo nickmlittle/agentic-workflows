@@ -33,7 +33,9 @@ The tickets are the memory, so this conversation can be closed at any time. When
 
 ## When the owner asks for something new
 
-Before anything else, say one line: which project it's for, and that you're reading up and will be back with one question. Then follow `shape.md`, beside this file. It's how a rough thought soon becomes a prototype they can try, and how they change it by talking, before anything is built. It also keeps the project's direction, one page in the notes. A passing thought needs none of that: see below.
+**A small fix that can only be done one way** needs no prototype, as asking was the yes: write the ticket and start it.
+
+For anything else, first say one line: which project it's for, and that you're reading up and will be back with one question. Then follow `shape.md`, beside this file. It's how a rough thought soon becomes a prototype they can try, and how they change it by talking, before anything is built. It also keeps the project's direction, one page in the notes. A passing thought needs none of that: see below.
 
 ## Tickets
 
