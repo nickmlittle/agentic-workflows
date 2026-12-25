@@ -159,11 +159,13 @@ It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from
 
 With Claude Code, `ae` adds a few rules for the agents it opens. They hold in automatic mode too:
 
-- **A lead** has to ask you before it opens an agent, merges or pushes. The question shows the whole command, such as `ae open 14-refund --ticket 14`. It can't change files in the project's main folder with its editing tools.
-- **Developers, designers and reviewers** can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all.
+- **A lead** has to ask you before it opens an agent, merges or pushes. The question shows the whole command, such as `ae open 14-refund --ticket 14`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools.
+- **Developers, designers and reviewers** can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
 - **Quick tasks** have no such rules, as you work with those agents yourself.
 
-**These catch slips. They aren't a sandbox.** They go by how a command is written, so an agent could still get past them, such as from inside a script. Your own Claude Code settings stay as they are.
+**These catch slips. They aren't a sandbox.** They go by how a command is written, so an agent could still get past them, such as from inside a script. If the work stays on this laptop, nothing stops a developer from merging in the project's main folder. Your own Claude Code settings stay as they are.
+
+An agent gets its rules when it's opened. After an upgrade, or after changing whether a project's work stays on this laptop, close the ones that are open and open them again.
 
 A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 

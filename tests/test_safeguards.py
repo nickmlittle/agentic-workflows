@@ -49,7 +49,9 @@ def decide(rules, command, shell="Bash"):
     for outcome in (REFUSE, ASK):
         for rule in rules.get(outcome, []):
             tool, _, pattern = rule[:-1].partition("(")
-            if tool == shell and any(_matches(pattern, part) for part in parts):
+            # Seen in the real one: it also looks at a command without its quotes.
+            plain = [re.sub("['\"]", "", part).strip() for part in parts]
+            if tool == shell and any(_matches(pattern, part) for part in (*parts, *plain)):
                 return outcome
     return NOTHING
 
@@ -72,7 +74,10 @@ MERGING = [
     "gh pr merge 31 --squash",
     "gh pr checks 31 && gh pr merge 31 --squash",
     "gh api -X PUT repos/o/r/pulls/31/merge",
+    "gh pr -R o/r merge 31",
+    "gh api repos/o/r/merges -f base=main -f head=14-refund",
     "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { x } }'",
 ]
 
 
@@ -84,12 +89,21 @@ MERGING = [
         ("ae open 14-refund", ASK),
         ('ae ticket status 14 "in progress"; ae open 14-refund --role designer', ASK),
         ("ae task tidy", ASK),
+        ("ae review 31", ASK),
         *((command, ASK) for command in MERGING),
         ("git merge --ff-only --no-overwrite-ignore 3f2a9c1", ASK),
         ("git -C /work/shop merge --ff-only 3f2a9c1", ASK),
+        ("git pull . 14-refund", ASK),
+        ("git pull --ff-only origin 14-refund", ASK),
+        ("git -C /work/shop pull origin 14-refund", ASK),
         ("git push", ASK),
         ("git push origin 14-refund:main", ASK),
         ("git -C /work/shop push", ASK),
+        ("git push upstream 14-refund:main", ASK),
+        ("git -C /work/shop push upstream 14-refund:main", ASK),
+        ("git pull", NOTHING),
+        ("git pull --ff-only", NOTHING),
+        ("git clean -f -- stray.txt", NOTHING),
         ("ae list", NOTHING),
         ("ae wait 14-refund 15-search --timeout 60", NOTHING),
         ("ae ticket list", NOTHING),
@@ -123,9 +137,14 @@ def test_the_owner_is_asked_before_a_lead_opens_an_agent_or_merges(
         ("git push origin HEAD:trunk", REFUSE),
         ("git push origin HEAD:trunk 2>&1 | tail -3", REFUSE),
         ("git push origin +trunk", REFUSE),
+        ("git push origin +trunk --force", REFUSE),
         ("git push origin HEAD:refs/heads/trunk", REFUSE),
+        ("git push origin HEAD:heads/trunk 2>&1", REFUSE),
         ("git push origin trunk --force", REFUSE),
         ("git -C . push origin HEAD:trunk", REFUSE),
+        ("git -C . push -u origin trunk", REFUSE),
+        ("git -c push.default=current push origin trunk", REFUSE),
+        ("git -C . push --all origin", REFUSE),
         ("cd /work/shop && git push origin trunk", REFUSE),
         ("git push --all origin", REFUSE),
         ("git push origin --mirror", REFUSE),
@@ -136,6 +155,10 @@ def test_the_owner_is_asked_before_a_lead_opens_an_agent_or_merges(
         ("git push -u origin 14-refund", NOTHING),
         ("git push --force-with-lease origin 14-refund", NOTHING),
         ("git push origin 14-trunk-line", NOTHING),
+        ("git push origin HEAD:refs/heads/trunk-line", NOTHING),
+        ("git -C . push -u origin 14-refund", NOTHING),
+        ("git -C . commit -m 'Explain the push to trunk here'", NOTHING),
+        ("git -C . stash push -m 'before trunk merge'", NOTHING),
         ("git push origin 14-refund && gh pr create --base trunk --title 'Fix it'", NOTHING),
         ("git commit -m 'Say when a git push to trunk fails'", NOTHING),
         ("git fetch origin && git merge origin/trunk", NOTHING),
@@ -143,7 +166,7 @@ def test_the_owner_is_asked_before_a_lead_opens_an_agent_or_merges(
         ("git stash push -m 'before trunk'", NOTHING),
         ("gh pr create --title 'Merge pull requests'", NOTHING),
         ("gh pr view 31", NOTHING),
-        ("gh api repos/o/r/pulls/31/comments", NOTHING),
+        ("gh api repos/o/r/pulls/31/comments -f path=src/merge.py -f body=Done", NOTHING),
     ],
 )
 def test_who_works_for_a_lead_cannot_merge_or_push_to_main(
@@ -166,7 +189,9 @@ def test_who_works_for_a_lead_cannot_merge_or_push_to_main(
         ("git commit -m x && git push", REFUSE),
         ("git merge main", NOTHING),
         ("git commit -m 'Explain git push'", NOTHING),
+        ("git -C . commit -m 'Add push notifications'", NOTHING),
         ("git stash push -m x", NOTHING),
+        ("git -C . stash push -m x", NOTHING),
     ],
 )
 def test_nothing_is_pushed_from_a_project_that_stays_on_the_laptop(

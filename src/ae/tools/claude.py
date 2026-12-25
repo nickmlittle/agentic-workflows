@@ -52,14 +52,27 @@ MAY_ASK = (*STILL_AT_WORK, "teammate")
 
 # Rules about commands match their text, wherever they are in a longer one. A rule can't have an
 # exception, so a lead asks before every `ae open`: without a role that's a developer.
-OPENING = ("ae open *", "ae task *")
-MERGING = ("gh pr merge *", "gh api *pulls/*/merge*", "gh api *mergePullRequest*")
-# git also takes options before the command, as in `git -C folder push`.
-GIT = ("git", "git -*")
-GIT_MERGE = tuple(f"{git} merge *" for git in GIT)
-GIT_PUSH = tuple(f"{git} push{more}" for git in GIT for more in ("", " *"))
+OPENING = ("ae open *", "ae task *", "ae review *")
+MERGING = (
+    "gh pr merge *",
+    "gh pr -* merge *",  # an option before the command, such as -R
+    "gh api *pulls/*/merge",
+    "gh api *pulls/*/merge *",
+    "gh api */merges",
+    "gh api */merges *",
+    "gh api *mergePullRequest*",
+    "gh api *PullRequestAutoMerge*",
+)
+# git too takes options before the command, as in `git -C folder push`. `-*` can also stand for
+# another command and what it's given, as in `git -C folder commit -m "Mend push"`. Asking once
+# too often does no harm, but refusing does. So a refusal looks for the name of the remote too.
+ANY_MERGE = ("git merge *", "git -* merge *", "git pull * *", "git -* pull * *")
+ANY_PUSH = ("git push *", "git -* push", "git -* push *")
+PUSH = ("git push ", "git -* push *origin")
 # Main as the last word or before more, by its name or as the target of another branch.
-TO_MAIN = ("* {0}", "* {0} *", "*:{0}", "*:{0} *", "*+{0}", "*+{0} *", "*refs/heads/{0}*")
+TO_MAIN = [
+    f"{start}{{0}}{end}" for start in ("* ", "*:", "*+", "*heads/") for end in ("", " *")
+]
 TO_ALL = ("*--all*", "*--mirror*")
 
 
@@ -268,14 +281,15 @@ def _in_registry() -> list[dict[str, Any]]:
 def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
     """Claude Code's rules for them. Those that refuse count over any that allow."""
     if limits.lead:
-        ask = _commands(*OPENING, *MERGING, *GIT_MERGE, *GIT_PUSH)
+        ask = _commands(*OPENING, *MERGING, *ANY_MERGE, *ANY_PUSH)
         return {"ask": ask, "deny": [f"Edit({_inside(folder)})"]}
     if limits.stays:
-        return {"deny": _commands(*MERGING, *GIT_PUSH)}
+        return {"deny": _commands(*MERGING, "git push *", "git -* push", "git -* push *origin*")}
     # The usual names too, as an agent has no business there and the real one may not be known.
     names = dict.fromkeys(name for name in (limits.main, "main", "master") if name)
-    ends = [*(end.format(name) for name in names for end in TO_MAIN), *TO_ALL]
-    return {"deny": _commands(*MERGING, *(f"{git} push {end}" for git in GIT for end in ends))}
+    to_main = [f"{push}{end.format(name)}" for push in PUSH for name in names for end in TO_MAIN]
+    to_all = [f"{git} push {end}" for git in ("git", "git -*") for end in TO_ALL]
+    return {"deny": _commands(*MERGING, *to_main, *to_all)}
 
 
 def _commands(*patterns: str) -> list[str]:
