@@ -7,7 +7,17 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from test_panel import LOCAL, Owner, opened, quick_hands, shop, terminal  # noqa: F401, fixtures too
+from test_panel import (  # noqa: F401, fixtures too
+    LOCAL,
+    Owner,
+    message,
+    nothing_yet,
+    opened,
+    quick_hands,
+    shop,
+    start,
+    terminal,
+)
 from test_setup_pages import ENTER, first, value  # noqa: F401, a fixture too
 
 from ae import checks, terminals
@@ -360,3 +370,24 @@ def test_going_to_an_agent_is_offered_too(shop, gate, terminal):
     here = Owner().choose("shop", "door", "Yes, from any terminal")
 
     assert gate == ["on"] and terminal.focused
+
+
+@pytest.mark.parametrize("no_first", [False, True])
+def test_a_name_for_git_and_a_refusal_are_asked_one_after_the_other(
+    nothing_yet, gate, terminal, nameless, git, no_first
+):
+    """Neither question may lose what was typed, or have the other asked again."""
+    here = start("bird-log", "Which birds came")
+    here.write("Robin Finch").write("robin@users.noreply.github.com")
+    assert "didn't let ae in" in here.text and opened(terminal) == []
+    if no_first:
+        here.choose("No, leave it as it is")
+        assert "What's the idea" in here.text and here.panel.frame.typed == "Which birds came"
+        here.panel.enter()
+        assert "didn't let ae in" in here.text  # and git's name isn't asked for again
+
+    here.choose("Yes, from any terminal")
+
+    assert gate == ["on"] and opened(terminal) == ["bird-log-lead"]
+    assert message(terminal, "bird-log-lead").endswith("Which birds came")
+    assert git("log", "--format=%an", cwd=nothing_yet / "bird-log") == "Robin Finch"

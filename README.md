@@ -89,6 +89,8 @@ Type `ae`. If nothing is set up yet, it shows what it found, how it will start a
 
 **Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest. You can change those first.
 
+git signs each change with your name and email, and anyone you share the project with can see them. If git doesn't have them yet, `ae` asks before it makes a project's first commit, and saves them in git's own settings (`git config --global`). It isn't a sign-in, `ae` sends them nowhere, and it never changes a name or email that's already set.
+
 **Something else** has Quick task, Tidy up, Setup and Close. In Setup you can also change one project's answers. Nothing changes until you choose Save, and it asks before adding anything to another program. Closing the panel, or its window, leaves every agent running.
 
 The panel needs a window of at least 80 by 20.

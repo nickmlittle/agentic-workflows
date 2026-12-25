@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from ae import agents, checks, overview, projects, settings, setup_pages, tickets, tools
+from ae import agents, checks, overview, projects, settings, setup_pages, tickets, tools, worktrees
 from ae.agents import Agent
 from ae.commands import terminals as opening
 from ae.commands import worktrees as tidying
@@ -411,7 +411,8 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
             begun.clear()
             panel.home(message)
 
-        panel.do(f"Making {name}, and opening its lead.", work, done)
+        failed = _ask_who_signs(panel, begun.setdefault("who", {}), lambda: begin(idea))
+        panel.do(f"Making {name}, and opening its lead.", work, done, failed)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         def leave() -> None:
@@ -435,6 +436,80 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
         ]
         return Page(f"Start {name}", lines, ask=begin, leave=leave,
                     enter="open its lead" if whole in made else "make it and open its lead")
+
+    return make
+
+
+# Who git says made the work
+
+
+def _ask_who_signs(
+    panel: Panel, typed: dict, again: Callable[[], None]
+) -> Callable[[Exception], None]:
+    """For when something failed: if git only lacks a name or email, ask, and do it again.
+
+    `typed` keeps what the owner typed, for when they leave those pages and come back.
+    """
+
+    def failed(error: Exception) -> None:
+        if isinstance(error, worktrees.NoName):
+            panel.push(who_signs(panel, error, typed, again), typed.get(error.missing[0], ""))
+        else:
+            panel.explain(error)
+
+    return failed
+
+
+def who_signs(
+    panel: Panel, lacks: worktrees.NoName, typed: dict, again: Callable[[], None], at: int = 0
+) -> Make:
+    """One page for each thing git lacks. Nothing is saved before the last."""
+    one, last = lacks.missing[at], at == len(lacks.missing) - 1
+    check = {"name": projects.name_for_git, "email": projects.email_for_git}[one]
+
+    def go_on(answer: str) -> None:
+        typed[one] = answer
+        if not answer:
+            panel.message = f"Type your {one} first, or press esc."
+            return
+        check(answer)
+        if last:
+            panel.do("Saving that in git's settings.", save, done, failed)
+        else:
+            after = typed.get(lacks.missing[at + 1], "")
+            panel.push(who_signs(panel, lacks, typed, again, at + 1), after)
+
+    def save(tell) -> str:
+        worktrees.sign_as(lacks.folder, {what: typed[what] for what in lacks.missing})
+        return ""
+
+    def done(_: str) -> None:
+        for _page in lacks.missing:
+            panel.pop()
+        again()
+
+    def failed(error: Exception) -> None:
+        panel.explain(error)
+        if isinstance(error, worktrees.NoName):
+            panel.message += " Put your own between the quotes. Then press enter here."
+
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        def leave() -> None:
+            typed[one] = frame.typed
+            panel.pop()
+
+        why = ("git keeps the history of your work, and signs each change with your name and "
+               "email. Anyone you share the project with can see them.")
+        where = ("This isn't a sign-in, and ae sends them nowhere. It asks once, and saves them in "
+                 "git's own settings, for all your projects on this laptop.")
+        if at:  # the page before said that
+            why = ("This goes beside your name on each change, so use one you don't mind others "
+                   "seeing.")
+            where = "ae saves both in git's own settings, for all your projects on this laptop."
+        lines = [*say(why, wide), Text(), *say(where, wide), Text(),
+                 Text(f"What's your {one}?", True), Text()]
+        return Page("Your name and email", lines, ask=go_on, leave=leave,
+                    enter="save and go on" if last else "go on")
 
     return make
 
@@ -493,7 +568,9 @@ def first_time(
                     name, stays, changed, frame.kept.get("saved"))
                 return opening.open_lead(name, lambda line: None, pick_up=False)
 
-            panel.do(f"Opening {plain(name)}'s lead.", work)
+            failed = _ask_who_signs(
+                panel, frame.kept.setdefault("who", {}), lambda: begin(stays))
+            panel.do(f"Opening {plain(name)}'s lead.", work, failed=failed)
 
         def keep(answers: projects.Answers) -> None:
             frame.kept["changed"] = answers

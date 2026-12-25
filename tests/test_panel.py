@@ -742,25 +742,165 @@ def test_a_lead_that_does_not_open_can_be_tried_again(nothing_yet, terminal, mon
     assert (nothing_yet / "bird-log" / "mine.txt").read_text(encoding="utf-8") == "mine"
 
 
-def test_without_a_name_for_git_it_says_what_to_do(nothing_yet, terminal, monkeypatch, git):
-    here = start("bird-log")
-    with monkeypatch.context() as nameless:
-        for who in ("AUTHOR", "COMMITTER"):
-            nameless.delenv(f"GIT_{who}_NAME")
-            nameless.delenv(f"GIT_{who}_EMAIL")
-        nameless.delenv("EMAIL", raising=False)
-        here.write("Which birds came")
-        said = " ".join(here.text.split())
-        assert "git doesn't know your name and email yet" in said
-        assert "git config --global user.name" in said and "Press enter to go on" in said
-        assert here.panel.frame.typed == "Which birds came" and load_project("bird-log") is None
+# git's name and email
 
-        git("config", "--global", "user.name", "Test", cwd=nothing_yet)
-        git("config", "--global", "user.email", "test@users.noreply.github.com", cwd=nothing_yet)
-        here.panel.enter()
+
+def git_settings(git, home):
+    path = home / "gitconfig"
+    return git("config", "--global", "--list", cwd=home).splitlines() if path.exists() else []
+
+
+SIGNED = ["user.name=Robin Finch", "user.email=robin@users.noreply.github.com"]
+
+
+def test_something_new_asks_for_a_name_and_email_and_goes_on(
+    nothing_yet, terminal, nameless, git, home
+):
+    here = start("bird-log", "Which birds came")
+    said = " ".join(here.text.split())
+    assert "What's your name?" in said and "signs each change with your name and email" in said
+    assert "Anyone you share the project with can see them." in said
+    assert "isn't a sign-in" in said and "git's own settings" in said
+    assert load_project("bird-log") is None
+
+    here.write("Robin  Finch")
+    assert "What's your email?" in here.text and git_settings(git, home) == []
+    here.write("robin@users.noreply.github.com")
+
+    assert git_settings(git, home) == SIGNED
+    assert opened(terminal) == ["bird-log-lead"]
+    assert message(terminal, "bird-log-lead").endswith("Which birds came")
+    signed = git("log", "--format=%an %ae", cwd=nothing_yet / "bird-log")
+    assert signed == "Robin Finch robin@users.noreply.github.com"
+
+
+@pytest.fixture
+def no_commits(terminal, home, git, monkeypatch):
+    monkeypatch.chdir(home)
+    folder = home / "Projects" / "old-maps"
+    folder.mkdir(parents=True)
+    git("init", "--quiet", "-b", "main", cwd=folder)
+    return folder
+
+
+@pytest.mark.parametrize("change", [False, True], ids=["as suggested", "with other answers"])
+def test_a_repo_without_commits_asks_for_them_too(
+    no_commits, terminal, nameless, git, home, change
+):
+    here = Owner().choose("Start on a repo", "old-maps")
+    if change:
+        here.choose("Change what's below first", "Command that checks it").write("npm test")
+        here.choose("Save")
+    here.choose("No, keep everything here")
+    assert "What's your name?" in here.text and load_project("old-maps") is None
+
+    here.write("Robin Finch").write("robin@users.noreply.github.com")
+
+    assert git_settings(git, home) == SIGNED and opened(terminal) == ["old-maps-lead"]
+    assert load_project("old-maps").check_command == ("npm test" if change else "")
+    assert git("log", "--format=%an %ae", cwd=no_commits) == "Robin Finch robin@users.noreply.github.com"
+
+
+def test_only_a_missing_email_is_asked_for(nothing_yet, terminal, nameless, git, home):
+    git("config", "--global", "user.name", "Robin", cwd=home)
+    here = start("bird-log", "Birds")
+    assert "What's your email?" in here.text
+
+    here.write("robin@users.noreply.github.com")
+
+    assert git_settings(git, home) == ["user.name=Robin", "user.email=robin@users.noreply.github.com"]
+    assert opened(terminal) == ["bird-log-lead"]
+
+
+def test_when_git_has_them_nothing_is_asked_or_written(nothing_yet, terminal, git, home):
+    start("bird-log", "Birds")
+
+    assert opened(terminal) == ["bird-log-lead"] and git_settings(git, home) == []
+
+
+@pytest.mark.parametrize("typed", ["", "...", "<>"])
+def test_a_name_git_would_not_take_is_refused(nothing_yet, terminal, nameless, typed):
+    here = start("bird-log", "Birds").write(typed)
+
+    assert "What's your name?" in here.text and here.panel.message
+    assert here.panel.frame.typed == typed
+
+
+@pytest.mark.parametrize("typed", ["", "robin", "@example.com", "robin@", "Robin <robin@users.noreply.github.com>"])
+def test_what_is_not_an_email_is_refused_and_kept(
+    nothing_yet, terminal, nameless, git, home, typed
+):
+    here = start("bird-log", "Birds").write("Robin").write(typed)
+
+    assert "What's your email?" in here.text and here.panel.message
+    assert here.panel.frame.typed == typed and git_settings(git, home) == []
+
+
+def test_esc_loses_nothing_that_was_typed(nothing_yet, terminal, nameless):
+    here = start("bird-log", "Birds").write("Robin")
+    here.panel.frame.typed = "robin@"
+    here.panel.escape()
+    assert "What's your name?" in here.text and here.panel.frame.typed == "Robin"
+    here.panel.escape()
+    assert "What's the idea" in here.text and here.panel.frame.typed == "Birds"
+
+    here.panel.enter()
+    assert here.panel.frame.typed == "Robin"
+    here.panel.enter()
+    assert here.panel.frame.typed == "robin@"
+
+
+def test_esc_from_a_name_for_a_repo_without_commits_keeps_it(no_commits, terminal, nameless):
+    here = Owner().choose("Start on a repo", "old-maps", "No, keep everything here")
+    here.panel.frame.typed = "Robin"
+    here.panel.escape()
+
+    here.choose("No, keep everything here")
+
+    assert "What's your name?" in here.text and here.panel.frame.typed == "Robin"
+
+
+def test_git_settings_that_cannot_be_written_leave_the_two_commands(
+    nothing_yet, terminal, nameless, git, home
+):
+    lock = home / "gitconfig.lock"
+    lock.write_text("", encoding="utf-8")
+    here = start("bird-log", "Birds").write("Robin").write("robin@users.noreply.github.com")
+    said = " ".join(here.text.split())
+    assert "Your name and email couldn't be saved" in said and "press enter here" in said
+    assert "git config --global user.name" in said and "git config --global user.email" in said
+    assert here.panel.frame.typed == "robin@users.noreply.github.com" and opened(terminal) == []
+
+    lock.unlink()  # and the owner runs them
+    git("config", "--global", "user.name", "Robin F", cwd=home)
+    git("config", "--global", "user.email", "r@users.noreply.github.com", cwd=home)
+    here.panel.enter()
 
     assert opened(terminal) == ["bird-log-lead"]
-    assert git("rev-list", "--count", "main", cwd=nothing_yet / "bird-log") == "1"
+    assert git_settings(git, home) == ["user.name=Robin F", "user.email=r@users.noreply.github.com"]
+
+
+def test_a_lead_that_does_not_open_after_that_leaves_the_idea(
+    nothing_yet, terminal, nameless, monkeypatch
+):
+    here = start("bird-log", "Birds").write("Robin")
+    monkeypatch.setattr(
+        terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room."))
+    )
+    here.write("robin@users.noreply.github.com")
+
+    assert "No room." in here.text and "What's the idea" in here.text
+    assert here.panel.frame.typed == "Birds"
+
+
+def test_the_pages_for_a_name_and_email_fit_the_smallest_window(nothing_yet, terminal, nameless, home):
+    (home / "gitconfig.lock").write_text("", encoding="utf-8")
+    here = Owner(size=(80, 20)).choose("Start something new").write("bird-log").write("Birds")
+    for typed in ("Robin", "robin@users.noreply.github.com", "robin"):  # and with what went wrong
+        lines = here.lines()
+        assert max(map(width, lines)) <= 79 and len(lines) + 1 <= 20
+        assert "more below" not in here.text and "What's your" in here.text
+        here.write(typed)
 
 
 def test_after_closing_ae_it_says_where_to_go_on(nothing_yet, terminal, monkeypatch, git):

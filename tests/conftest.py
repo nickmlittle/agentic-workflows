@@ -46,6 +46,14 @@ def home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def nameless(monkeypatch):
+    """git has no name and email. What it's told goes in the test's own settings file."""
+    for name in (*GIT_IDENTITY, "EMAIL"):
+        if name != "GIT_CONFIG_NOSYSTEM":
+            monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
 def ae():
     """Run `ae` as someone would, without a terminal attached."""
 

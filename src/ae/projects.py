@@ -205,6 +205,22 @@ def name_for(typed: str) -> str:
     return name
 
 
+def name_for_git(typed: str) -> str:
+    # What git leaves out of a name, or takes off its ends.
+    if not typed.strip(" .,:;<>\"\\'"):
+        raise AeError("A name needs at least one letter or digit.")
+    return typed
+
+
+def email_for_git(typed: str) -> str:
+    """Not whether it exists, only that it isn't something else."""
+    if "@" not in typed:
+        raise AeError("An email needs an @.")
+    if not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", typed):
+        raise AeError("Type the whole email and nothing else.")
+    return typed
+
+
 def must_be_new(name: str) -> None:
     """Refuse a name that's in use, or that ae still has something under: a new lead would go by it."""
     chosen = load_settings()
