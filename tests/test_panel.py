@@ -357,8 +357,10 @@ def shop(repo, terminal, home, monkeypatch):
 
 
 @pytest.fixture
-def new_repo(shop, git):
-    """A repo that ae hasn't worked on."""
+def new_repo(shop, git, gh):
+    """A repo that ae hasn't worked on. Its tickets would be looked for on GitHub: there are none."""
+    gh.when("--version", stdout="gh version 2.90.0\n")
+    gh.when("api", "graphql", stdout='{"data": {"itself": null, "beside": null}}', code=1)
     folder = shop.with_name("old-maps")
     git("clone", "--quiet", str(shop), str(folder), cwd=shop)
     git("remote", "remove", "origin", cwd=folder)

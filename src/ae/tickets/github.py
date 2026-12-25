@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, Iterator
 
 from ae import files, process, tickets
@@ -20,6 +22,7 @@ NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
 NOT_SIGNED_IN = 4  # gh's exit code for it
 TOUCHES = "**Touches:** "
 PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
+A_LOOK = 4.0  # seconds to look for tickets that are there already
 
 ISSUE = """
     id number title body state repository { nameWithOwner }
@@ -32,6 +35,14 @@ REPOSITORY = """query($owner: String!, $name: String!) {
     visibility hasIssuesEnabled viewerPermission isArchived
     issues(first: 1) { nodes { number } pageInfo { hasNextPage endCursor } }
   }
+}"""
+ALREADY_THERE = """query($owner: String!, $name: String!, $beside: String!) {
+  itself: repository(owner: $owner, name: $name) { ...found }
+  beside: repository(owner: $owner, name: $beside) { ...found }
+}
+fragment found on Repository {
+  nameWithOwner visibility hasIssuesEnabled viewerPermission isArchived
+  ever: issues { totalCount } open: issues(states: OPEN) { totalCount }
 }"""
 OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -65,6 +76,76 @@ NO_PARENT = """mutation($issue: ID!, $other: ID!) {
 STOP_WAITING_FOR = """mutation($issue: ID!, $other: ID!) {
   removeBlockedBy(input: { issueId: $issue, blockingIssueId: $other }) { clientMutationId }
 }"""
+
+
+@dataclass(frozen=True)
+class Found:
+    """Tickets that were on GitHub before ae was."""
+
+    repo: str
+    open: int
+    public: bool  # strangers can write there, and agents would read it
+
+    @property
+    def label(self) -> str:
+        return f"GitHub Issues in {self.repo} ({self.open or 'none'} open)"
+
+
+def already_there(repo: str) -> Found | None:
+    """The tickets of the project whose code is in `repo`: in `<repo>-tickets`, or its own issues.
+
+    It only looks, and not for long. None too if GitHub can't be asked. A private one goes first.
+    """
+    try:
+        found = _look_for(repo, time.monotonic() + A_LOOK)
+    except (AeError, OSError, ValueError, LookupError, TypeError, AttributeError):
+        return None  # no gh, not signed in, no answer, or one that makes no sense
+    return next((one for one in found if not one.public), found[0] if found else None)
+
+
+def _look_for(repo: str, until: float) -> list[Found]:
+    itself, beside = _both(repo, until)
+    now = itself["nameWithOwner"] if itself else repo
+    besides = [beside]
+    if now.lower() != repo.lower():  # it was renamed or moved, and its tickets maybe too
+        besides.insert(0, _both(now, until)[1])
+    # GitHub also follows an old name to wherever that went, which may be someone else's.
+    owner = now.split("/")[0]
+    names = {f"{owner}/{one.split('/')[1]}-tickets".lower() for one in (now, repo)}
+    there = [one for one in besides if one and one["nameWithOwner"].lower() in names]
+    there.append(itself)
+    return [
+        Found(one["nameWithOwner"], one["open"]["totalCount"], one["visibility"] == "PUBLIC")
+        for one in there
+        if one and not _why_not(one, "")
+        # Every repo can have issues. One made for tickets counts before it has any, if private.
+        and (one["ever"]["totalCount"] or one is not itself and one["visibility"] != "PUBLIC")
+    ]
+
+
+def _both(repo: str, until: float) -> tuple[Any, Any]:
+    """What GitHub says of a repo and the one for its tickets. None for one that can't be seen."""
+    owner, name = repo.split("/")
+    variables = {"owner": owner, "name": name, "beside": f"{name}-tickets"}
+    done = process.run(
+        ["gh", "api", "graphql", "--input", "-"],
+        text=json.dumps({"query": ALREADY_THERE, "variables": variables}),
+        timeout=max(0.1, until - time.monotonic()),
+    )
+    # gh fails if either isn't there, and still gives the other.
+    data = json.loads(done.stdout)["data"]
+    return data["itself"], data["beside"]
+
+
+def _why_not(repository: dict[str, Any], repo: str) -> str:
+    """Why tickets can't be kept there. Empty if they can."""
+    if not repository["hasIssuesEnabled"]:
+        return f"Issues are switched off in {repo}."
+    if repository["isArchived"]:
+        return f"{repo} is archived, so its issues can't change."
+    if repository["viewerPermission"] in (None, "READ"):
+        return f"You can read {repo} but not change its issues."
+    return ""
 
 
 class Unanswered(AeError):
@@ -223,12 +304,9 @@ class GitHubIssues(tickets.Store):
 
     def _look_at_repo(self) -> dict[str, Any]:
         repository = self._ask(REPOSITORY)
-        if not repository["hasIssuesEnabled"]:
-            raise AeError(f"Issues are switched off in {self.repo}.")
-        if repository["isArchived"]:
-            raise AeError(f"{self.repo} is archived, so its issues can't change.")
-        if repository["viewerPermission"] in (None, "READ"):
-            raise AeError(f"You can read {self.repo} but not change its issues.")
+        problem = _why_not(repository, self.repo)
+        if problem:
+            raise AeError(problem)
         return repository
 
     def _find(self, ticket: str) -> dict[str, Any]:

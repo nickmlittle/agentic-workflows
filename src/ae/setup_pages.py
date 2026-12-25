@@ -87,7 +87,7 @@ def _open_line(
     panel.push(make, typed=now)
 
 
-def _open_question(
+def open_question(
     panel: Panel, title: str, question: str, yes: tuple[str, str], no: tuple[str, str],
     answer: Callable[[bool], None],
 ) -> None:
@@ -118,7 +118,7 @@ def _ask_anywhere(
     panel: Panel, question: str, yes: tuple[str, str], no: str, answer: Callable[[bool], None],
     title: str = "Where ae can be started",
 ) -> None:
-    _open_question(panel, title, question, yes, ("No, leave it as it is", no), answer)
+    open_question(panel, title, question, yes, ("No, leave it as it is", no), answer)
 
 
 def offer_anywhere(
@@ -186,7 +186,7 @@ def _ask_each(
     if one.replaces:
         title, yes = f"{one.look.label} already has something there", "Yes, replace it"
     no = ("No, save without it", "ae may not be able to open agents until it's there")
-    _open_question(panel, title, one.question, (yes, "Then it saves"), no, answer)
+    open_question(panel, title, one.question, (yes, "Then it saves"), no, answer)
 
 
 def _save(
@@ -573,17 +573,26 @@ def in_short(now: Answers) -> list[tuple[str, str]]:
     others = now.others
     return [
         ("Its main branch", now.main or "ae can't tell"),
-        ("Its tickets", _where_tickets_are(others)),
+        ("Its tickets", _where_tickets_are(now)),
         ("Command that checks it", others.check_command or "none: agents look for the repo's own"),
         ("New worktrees get", WORKTREES[others.install_dependencies, others.copy_env_files]),
         ("Merging", _who_merges(others.lead_may_merge_small_fixes)),
     ]
 
 
-def _where_tickets_are(others: ProjectSettings) -> str:
-    if others.tickets == "github":
-        return f"GitHub Issues in {others.tickets_repo}"
+def _where_tickets_are(now: Answers) -> str:
+    if now.suggests_github:
+        return now.found.label
+    if now.others.tickets == "github":
+        return f"GitHub Issues in {now.others.tickets_repo}"
     return "files on this laptop"
+
+
+def about_found(now: Answers) -> str:
+    """What else to know about the tickets it already has. Empty if it has none."""
+    if now.suggests_github:
+        return "Files on this laptop, if its work stays here"
+    return projects.why_not_suggested(now.found) if now.found else ""
 
 
 def _who_merges(lead_may: bool) -> str:
@@ -650,7 +659,7 @@ def answers(
             return lambda: setattr(panel, "message", words)
 
         def let_it_go() -> None:
-            _open_question(
+            open_question(
                 panel, title, _may_push(repo.on_github, has_gh), ("Yes, once I save", ""),
                 ("No, keep it here", ""), lambda yes: put(stays=False) if yes else None,
             )
@@ -663,7 +672,9 @@ def answers(
                        [(one, one) for one in repo.branches], now.main, lambda one: put(main=one))
 
         def where_tickets_live() -> None:
-            if others.tickets == "github" and has_gh:
+            if now.suggests_github:
+                put(others=replace(others, tickets_repo=now.found.repo), agreed="", found=None)
+            elif others.tickets == "github" and has_gh:
                 change(tickets="files")
             elif has_gh:
                 _open_line(panel, "GitHub Issues", "Which repo, as owner/name?",
@@ -677,7 +688,7 @@ def answers(
                 tickets.open_store(name, replace(others, tickets="github", tickets_repo=typed))
             except AeError as error:
                 raise AeError("Give it as owner/name, such as someone/shop.") from error
-            change(tickets="github", tickets_repo=typed)
+            put(others=replace(others, tickets="github", tickets_repo=typed), agreed="", found=None)
 
         def check() -> None:
             _open_line(panel, "Command that checks it", "Which command checks the work?",
@@ -706,7 +717,7 @@ def answers(
 
             def ask(_: str) -> None:
                 if asked[0]:
-                    _open_question(panel, title, asked[0], ("Yes, they may", ""),
+                    open_question(panel, title, asked[0], ("Yes, they may", ""),
                                    ("No", "Goes back, to choose again"), answer)
                 else:
                     done(now)
@@ -734,7 +745,7 @@ def answers(
             only = "" if not new or not repo.shared else ", if it stays on this laptop"
             rows.append(row("branch", "Its main branch", branch, f"Finished work goes there{only}"))
         rows += [
-            row("tickets", "Its tickets", where_tickets_live),
+            row("tickets", "Its tickets", where_tickets_live, about_found(now) or changes),
             row("check", "Command that checks it", check),
             row("worktrees", "New worktrees get", worktrees),
         ]

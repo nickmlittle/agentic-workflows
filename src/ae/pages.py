@@ -6,6 +6,7 @@ panel that gives a function of a frame, its width and its height, as in `panel.F
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -18,7 +19,7 @@ from ae.commands.worktrees import Finished
 from ae.errors import AeError
 from ae.overview import Overview, Project
 from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
-from ae.plain import column, cut, plain, width
+from ae.plain import column, cut, plain, width, wrap
 from ae.status import NEEDS_YOU, UNKNOWN, WORKING
 
 LAST_ROWS = 4  # below the projects on the first page. One is for what's still to be built.
@@ -546,7 +547,8 @@ def _look_at_repo(panel: Panel, name: str) -> None:
 
     def work(tell) -> str:
         repo = projects.look_at(name)
-        found.extend([repo, projects.answers_for(repo, None)])
+        there = projects.find_tickets(repo.folder)
+        found.extend([repo, replace(projects.answers_for(repo, None), found=there)])
         return ""
 
     panel.do(f"Looking at {plain(name)}.", work,
@@ -560,16 +562,48 @@ def first_time(
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         changed = frame.kept.get("changed")
+        now = changed or suggested
 
         def begin(stays: bool) -> None:
+            if now.suggests_github and not stays:
+                ask_about_tickets()
+            else:
+                open_lead(stays, changed or (now if now.suggests_github else None))
+
+        def ask_about_tickets() -> None:
+            question: list[str] = []
+
+            def look(tell) -> str:
+                question.append(projects.question_about_tickets(name, now.settled(stays=False)))
+                return ""
+
+            def answer(yes: bool) -> None:
+                if yes:
+                    frame.kept["agreed"] = question[0]
+                    open_lead(False, replace(now, agreed=question[0]))
+                else:
+                    open_lead(False, replace(now, found=None))
+
+            def ask(_: str) -> None:
+                if question[0] == frame.kept.get("agreed"):  # before its lead failed to open
+                    answer(True)
+                    return
+                setup_pages.open_question(
+                    panel, f"{name}: its tickets", question[0],
+                    ("Yes, they may", "Its lead opens next"),
+                    ("No, keep its tickets in files on this laptop", "Its lead opens next"), answer)
+
+            panel.do("Looking at where its tickets live.", look, ask)
+
+        def open_lead(stays: bool, answers: projects.Answers | None) -> None:
             def work(tell) -> str:
                 # Kept, as its lead may fail to open, and the owner then choose again.
                 frame.kept["saved"] = projects.take_on(
-                    name, stays, changed, frame.kept.get("saved"))
+                    name, stays, answers, frame.kept.get("saved"))
                 return opening.open_lead(name, lambda line: None, pick_up=False)
 
             failed = _ask_who_signs(
-                panel, frame.kept.setdefault("who", {}), lambda: begin(stays))
+                panel, frame.kept.setdefault("who", {}), lambda: open_lead(stays, answers))
             panel.do(f"Opening {plain(name)}'s lead.", work, failed=failed)
 
         def keep(answers: projects.Answers) -> None:
@@ -584,7 +618,6 @@ def first_time(
                 has_gh.append(checks.has_gh())
                 return ""
 
-            now = changed or suggested
             panel.do(f"Looking at {plain(name)}.", look, lambda _: panel.push(
                 setup_pages.answers(panel, name, repo, now, has_gh[0], keep, new=True)))
 
@@ -610,8 +643,11 @@ def first_time(
         out.append(Row("change", "Change what's below first", change,
                        "Then say whether its work may leave"))
         out += [back(panel), Text()]
-        for what, answer in setup_pages.in_short(changed or suggested):
+        for what, answer in setup_pages.in_short(now):
             out.append(Text(f"{column(what, 26)}{answer}"))
+            if what == "Its tickets":
+                out += [Text(f"{'':26}{line}")
+                        for line in wrap(plain(setup_pages.about_found(now)), wide - 28) if line]
         return Page(f"{name}, for the first time", out)
 
     return make

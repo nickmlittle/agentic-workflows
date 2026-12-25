@@ -28,6 +28,7 @@ from ae.settings import (
     save_project,
     tickets_dir,
 )
+from ae.tickets import github
 
 style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
@@ -77,6 +78,20 @@ class Answers:
     main: str
     others: ProjectSettings = ProjectSettings()  # but for its `local_main`
     agreed: str = ""  # what the owner said yes to about where its tickets live
+    # Tickets it already has on GitHub, until the owner says where they live. Apart from the
+    # answers, as they're suggested only if its work may leave: see `settled`.
+    found: github.Found | None = None
+
+    @property
+    def suggests_github(self) -> bool:
+        return bool(self.found and not self.found.public)
+
+    def settled(self, stays: bool) -> Answers:
+        """Once the owner has said whether its work stays, which decides what was suggested."""
+        others = self.others
+        if self.suggests_github and not stays:
+            others = replace(others, tickets="github", tickets_repo=self.found.repo)
+        return replace(self, stays=stays, others=others, found=None)
 
     def as_settings(self, project: str) -> ProjectSettings:
         if self.stays and not self.main:
@@ -108,6 +123,17 @@ def answers_for(repo: Repo, before: ProjectSettings | None, has_gh: bool = True)
     there = now.local_main in repo.branches or not repo.branches
     main = now.local_main if there and now.local_main else _likely_main(repo.folder)
     return Answers(bool(now.local_main) if before else True, main, now)
+
+
+def find_tickets(folder: Path) -> github.Found | None:
+    """Those a repo already has on GitHub. It may take a few seconds, and changes nothing."""
+    repo = origin(folder)
+    return github.already_there(repo) if repo else None
+
+
+def why_not_suggested(found: github.Found) -> str:
+    many = f"{found.open or 'no'} open issue{'' if found.open == 1 else 's'}"
+    return f"{found.repo} has {many}, but it's public, so strangers can write there"
 
 
 def question_about_tickets(project: str, answers: Answers) -> str:
@@ -164,7 +190,7 @@ def take_on(
     """
     repo = look_at(project)
     if answers:
-        answers = replace(answers, stays=stays or not repo.shared)
+        answers = answers.settled(stays or not repo.shared)
         settings = answers.as_settings(project)
         if repo.empty:
             worktrees.add_first_commit(repo.folder)
@@ -308,8 +334,10 @@ def ask(project: str) -> ProjectSettings:
     )
     if not has_gh and not local_main:
         typer.echo(f"\nWithout gh: {checks.WITHOUT_GH}.")
+    # Tickets are looked for only the first time, and not if its work stays here.
+    found = find_tickets(folder) if has_gh and not before and not local_main else None
     # Last, because choosing where tickets live also saves the rest.
-    settings = _choose_tickets(project, folder, answers, has_gh)
+    settings = _choose_tickets(project, folder, answers, has_gh, found)
     typer.echo(f"Saved. Tickets for {project} are in {settings.tickets_repo or 'files on this laptop'}.")
     typer.echo(f"To change an answer, run `ae setup {project}`.")
     return settings
@@ -352,11 +380,19 @@ def _branches(folder: Path) -> list[str]:
 
 
 def _choose_tickets(
-    project: str, folder: Path, answers: ProjectSettings, has_gh: bool
+    project: str, folder: Path, answers: ProjectSettings, has_gh: bool, found: github.Found | None
 ) -> ProjectSettings:
-    while has_gh and _wants_github(answers.tickets == "github"):
-        repo = text("Which repo, as owner/name?", default=answers.tickets_repo or origin(folder))
-        settings = replace(answers, tickets="github", tickets_repo=repo.unsafe_ask().strip())
+    if found and found.public:
+        typer.echo(f"{why_not_suggested(found)}.")
+        found = None
+    while has_gh:
+        where = _where_tickets_live(answers.tickets, found)
+        if where == "files":
+            break
+        repo = found.repo if where == "found" else text(
+            "Which repo, as owner/name?", default=answers.tickets_repo or origin(folder)
+        ).unsafe_ask().strip()
+        settings = replace(answers, tickets="github", tickets_repo=repo)
         try:
             if tickets.choose(project, settings, owner.agree):
                 return settings
@@ -370,11 +406,13 @@ def _choose_tickets(
     return answers
 
 
-def _wants_github(now: bool) -> bool:
-    choices = [
-        questionary.Choice("Files on this laptop", False),
-        questionary.Choice("GitHub Issues", True),
-    ]
+def _where_tickets_live(now: str, found: github.Found | None) -> str:
+    choices = [questionary.Choice("Files on this laptop", "files")]
+    if found:
+        choices.append(questionary.Choice(found.label, "found"))
+    elsewhere = "GitHub Issues in another repo" if found else "GitHub Issues"
+    choices.append(questionary.Choice(elsewhere, "github"))
+    now = "found" if found else now
     return select("Where should its tickets live?", choices, default=now).unsafe_ask()
 
 
