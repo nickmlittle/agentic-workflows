@@ -406,8 +406,9 @@ def test_a_name_and_email_from_anywhere_git_reads_will_do(
 
 
 def test_what_is_wrong_with_something_else_is_not_taken_for_a_missing_name(
-    new_repo, nameless, monkeypatch
+    new_repo, nameless, git, home, monkeypatch
 ):
+    in_the_repo(git, new_repo, home, monkeypatch)
     monkeypatch.setenv("GIT_AUTHOR_DATE", "not a date")
 
     with pytest.raises(AeError, match="date") as refusal:
