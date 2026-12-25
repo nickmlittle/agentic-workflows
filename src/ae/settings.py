@@ -91,6 +91,11 @@ def project_notes_path(project: str) -> Path:
     return project_path(project).with_name(f"{project}.md")
 
 
+def handover_path(project: str) -> Path:
+    """What a lead leaves for the next one. Not .md, as that could be another project's notes."""
+    return project_path(project).with_name(f"{project}.handover.txt")
+
+
 def tickets_dir(project: str) -> Path:
     return data_dir() / "tickets" / _project_name(project)
 

@@ -40,6 +40,7 @@ class StandInTool(tools.Tool):
         return {
             "started": tools.Report(status.READY, session=said.get("session", ""), first=True),
             "asked": tools.Report(status.WORKING),
+            "typed": tools.Report(status.WORKING, heard=True),
             "step": tools.Report(thread=thread, question=tools.MAY_COME),
             "question": tools.Report(thread=thread, question=tools.OPEN, why=said.get("why", "")),
             "step over": tools.Report(thread=thread, question=tools.NONE),

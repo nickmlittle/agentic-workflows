@@ -98,6 +98,21 @@ def test_a_folder_outside_the_home_folder_is_named_in_full(folder, rule):
     assert claude._may_read(folder) == rule
 
 
+def test_it_may_write_one_file_there_and_nothing_else(module, home, tmp_path):
+    place = home / ".config" / "ae" / "projects" / "shop.handover.txt"
+
+    passed = settings_passed(module.start(Start("shop-lead", tmp_path, may_write=place)))
+
+    allowed = passed["permissions"]["allow"]
+    assert [rule for rule in allowed if not rule.startswith("Read(")] == [
+        "Edit(~/.config/ae/projects/shop.handover.txt)"
+    ]
+    # Agents that are open read theirs again, so each has to have its own.
+    others = settings_passed(module.start(Start("cafe-lead", tmp_path)))
+    assert not [rule for rule in others["permissions"]["allow"] if rule.startswith("Edit(")]
+    assert settings_passed(module.start(Start("shop-lead", tmp_path, may_write=place))) == passed
+
+
 def settings_passed(launch):
     file = launch.command[launch.command.index("--settings") + 1]
     with open(file, encoding="utf-8") as text:
@@ -205,6 +220,24 @@ def test_moving_to_another_conversation_is_not_stopping(running, reason):
     assert running("SessionEnd", reason=reason) == READY
     running("SessionStart", source=reason, session_id="def-456")
     assert agents.get("shop-login").session == "def-456"
+
+
+@pytest.mark.parametrize(
+    ("event", "said", "heard"),
+    [
+        ("UserPromptSubmit", {"prompt": "Yes, go on"}, True),
+        # Seen in the real one: a background command that ends comes in like this.
+        ("UserPromptSubmit", {"prompt": "<task-notification>\n<task-id>b0</task-id>"}, False),
+        ("PostToolBatch", {"tool_calls": [{"tool_name": "AskUserQuestion"}]}, True),
+        ("PostToolBatch", {"tool_calls": [{"tool_name": "Bash"}]}, False),
+        ("PostToolBatch", {"tool_calls": None}, False),
+        ("PostToolBatch", {}, False),
+        ("PreToolUse", {"tool_name": "AskUserQuestion"}, False),
+        ("Stop", {"background_tasks": []}, False),
+    ],
+)
+def test_the_owners_words_are_told_from_its_own_work_reporting_back(module, event, said, heard):
+    assert module.report(event, said).heard is heard
 
 
 def test_shortening_a_long_conversation_does_not_look_like_a_new_one(running):

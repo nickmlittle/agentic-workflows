@@ -1,0 +1,425 @@
+"""`ae break`: a fresh lead takes over from the last one, while the work goes on."""
+
+import io
+import json
+
+import pytest
+
+from ae import agents, briefing, owner, settings, tools
+from ae.commands import terminals
+from ae.errors import AeError
+from ae.settings import ProjectSettings, Settings, handover_path, save_project, save_settings
+from ae.status import DONE, STOPPED
+
+DOWN, ENTER = "\x1b[B", "\r"
+LEAD = "shop-lead"
+
+
+@pytest.fixture
+def terminal(standin_tool, standin_terminal):
+    save_settings(Settings("standin", "standin"))
+    return standin_terminal
+
+
+@pytest.fixture
+def lead(ae, repo, terminal, owner_types, monkeypatch):
+    """The lead of shop, which has ended its first turn, with the owner at a terminal."""
+    save_project("shop", ProjectSettings(local_main="main", install_dependencies=False))
+    monkeypatch.chdir(repo)
+    # The stand-in says nothing by itself, so there's nothing to wait for.
+    monkeypatch.setattr(agents, "ENDS_WITHIN", 0)
+    assert ae("start").exit_code == 0
+    first_turn()
+    return agents.get(LEAD)
+
+
+@pytest.fixture
+def handed_over(lead):
+    """It has written its handover, in a turn that has ended."""
+    hear("typed")
+    write_handover()
+    hear("finished")
+    return lead
+
+
+def hear(event, name=LEAD, **said):
+    agent = agents.get(name)
+    report = tools.get(agent.tool).report(event, said)
+    agents.hear(name, agent.run, report, agents.tick())
+
+
+def first_turn(session="talk-1"):
+    hear("started", session=session)
+    hear("asked")
+    hear("finished")
+
+
+def write_handover(text="We were on refunds."):
+    path = handover_path("shop")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def told(terminal, name=LEAD):
+    (opening,) = [one for one in terminal.opened.values() if one.agent == name]
+    return opening.launch.command
+
+
+def typed(terminal, name=LEAD):
+    agents.refresh(agents.get(name))
+    return terminal.typed[agents.get(name).window]
+
+
+# Changing leads
+
+
+def test_a_fresh_lead_takes_over_and_the_work_goes_on(ae, handed_over, terminal):
+    ae("open", "fix-login")
+    developer = agents.get("shop-fix-login")
+
+    result = ae("break")
+
+    assert result.exit_code == 0, result.stderr
+    assert "Closed the last lead of shop." in result.stdout
+    assert "Opened shop-lead" in result.stdout and "waits for you" in result.stdout
+    now = agents.get(LEAD)
+    assert now.run != handed_over.run
+    assert terminal.focused == now.window
+    command = told(terminal)
+    assert "--resume" not in command
+    assert str(handover_path("shop")) in command[-1] and "read it first" in command[-1]
+    assert "go by the tickets" not in command[-1]
+    assert agents.get("shop-fix-login") == developer
+    assert len(terminal.opened) == 2
+
+
+def test_from_anywhere_with_the_projects_name(ae, handed_over, home, monkeypatch):
+    monkeypatch.chdir(home)
+
+    assert ae("break", "shop").exit_code == 0
+
+    assert agents.get(LEAD).run != handed_over.run
+
+
+@pytest.mark.parametrize("who", ["an agent", "no terminal"])
+def test_only_the_owner_can(ae, handed_over, monkeypatch, who):
+    # Some AI tools give an agent a real terminal, so that isn't enough.
+    streams = () if who == "an agent" else (io.StringIO(),)
+    monkeypatch.setattr(owner, "can_be_asked", lambda: owner.is_here(*streams))
+    if who == "an agent":
+        monkeypatch.setenv("AE_AGENT", LEAD)
+
+    result = ae("break")
+
+    assert result.exit_code == 1
+    assert "Only the owner" in result.stderr
+    assert agents.get(LEAD).run == handed_over.run
+
+
+def refused(ae, terminal):
+    """It says why, and the lead is as it was."""
+    before = agents.get(LEAD)
+    result = ae("break")
+    assert result.exit_code == 1
+    now = agents.get(LEAD)
+    assert (now.run, now.doing, now.waits_for_owner) == (
+        *(before.run, before.doing, before.waits_for_owner),
+    )
+    assert len(terminal.opened) == 1
+    return result.stderr
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_not_without_a_handover(ae, lead, terminal, empty):
+    if empty:
+        write_handover("")
+
+    said = refused(ae, terminal)
+
+    assert "hasn't written a handover" in said
+    assert 'Say "break" to it' in said and str(handover_path("shop")) in said
+
+
+@pytest.mark.parametrize("began", ["typed", "asked", None])
+def test_not_with_one_from_before_its_last_turn(ae, handed_over, terminal, began):
+    """Also when its tool never said that the turn began, as for one without any step."""
+    if began:
+        hear(began)
+    hear("finished")
+
+    said = refused(ae, terminal)
+
+    assert "older than its last turn" in said and 'Say "break" to it' in said
+
+
+@pytest.mark.parametrize("how", ["interrupted", "failed"])
+def test_a_turn_that_was_cut_off_counts_too(ae, handed_over, terminal, how):
+    hear("typed")
+    hear(how)
+    if how == "failed":  # which needs the owner first
+        hear("typed")
+        hear("interrupted")
+
+    assert "older than its last turn" in refused(ae, terminal)
+
+
+def test_one_brought_up_to_date_will_do(ae, handed_over):
+    hear("typed")
+    write_handover("We were on refunds. They lean towards 500.")
+    hear("finished")
+
+    assert ae("break").exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "events, why, next_step",
+    [
+        (["typed"], "in the middle of something", "Wait"),
+        (["typed", "question"], "asking you something", "ae focus shop-lead"),
+    ],
+)
+def test_not_in_the_middle_of_a_turn(ae, handed_over, terminal, events, why, next_step):
+    for event in events:
+        hear(event)
+
+    said = refused(ae, terminal)
+
+    assert why in said and next_step in said
+
+
+def test_when_ae_cannot_tell_it_says_how_to_do_it_by_hand(
+    ae, handed_over, terminal, standin_tool, owner_types
+):
+    ae("close", "lead")
+    standin_tool.reports_allowed = False
+    owner_types(DOWN, ENTER)
+    ae("start")
+
+    said = refused(ae, terminal)
+
+    assert "can't tell" in said
+    assert said.index("break") < said.index("ae close shop-lead") < said.index("ae start shop")
+
+
+def test_a_project_without_a_lead(ae, repo, terminal, owner_types, monkeypatch):
+    save_project("shop", ProjectSettings(local_main="main"))
+    monkeypatch.chdir(repo)
+
+    result = ae("break")
+
+    assert result.exit_code == 1 and "ae start shop" in result.stderr
+
+
+def test_nothing_is_typed_to_it_while_it_closes(ae, handed_over, terminal, monkeypatch):
+    """It would start a turn that nobody sees the end of, and the message would be lost."""
+    window, really_close = handed_over.window, terminal.close
+
+    def close(which):
+        agents.send(LEAD, "12 is ready")
+        assert terminal.typed[window] == []
+        really_close(which)
+
+    monkeypatch.setattr(terminal, "close", close)
+
+    assert ae("break").exit_code == 0
+    assert len(agents.get(LEAD).held) == 1
+
+
+def test_one_that_cannot_be_closed_goes_on_as_it_was(ae, handed_over, terminal, monkeypatch):
+    def fail(window):
+        raise AeError("It's still running.")
+
+    monkeypatch.setattr(terminal, "close", fail)
+
+    assert "still running" in refused(ae, terminal)
+    agents.send(LEAD, "12 is ready")
+    assert len(typed(terminal)) == 1
+
+
+def test_if_the_fresh_one_cannot_be_opened_the_same_command_carries_on(
+    ae, handed_over, terminal, monkeypatch
+):
+    def fail(opening):
+        raise AeError("No room.", "Make some.")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(terminal, "open", fail)
+        result = ae("break")
+    assert result.exit_code == 1
+    assert "No room." in result.stderr and "ae break shop" in result.stderr
+    assert agents.get(LEAD).status == STOPPED
+
+    result = ae("break")
+
+    assert result.exit_code == 0, result.stderr
+    assert "read it first" in told(terminal)[-1]
+
+
+def test_a_stopped_one_without_a_handover_is_opened_another_way(ae, lead):
+    ae("close", "lead")
+
+    result = ae("break")
+
+    assert result.exit_code == 1
+    assert "ae start shop" in result.stderr and "Say" not in result.stderr
+
+
+# Messages meanwhile
+
+
+@pytest.fixture
+def took_over(ae, handed_over, terminal):
+    """A fresh lead that has played the handover back. A message came in between the two."""
+    agents.close(LEAD)
+    agents.send(LEAD, "12 is ready")
+    assert ae("break").exit_code == 0
+    first_turn("talk-2")
+    return agents.get(LEAD)
+
+
+def test_messages_wait_until_the_owner_has_answered(ae, took_over, terminal):
+    assert took_over.doing == DONE
+    assert typed(terminal) == []
+
+    sent = ae("send", "lead", "15 is ready")
+    assert "Held for shop-lead, which is waiting for the owner's answer first." in sent.stdout
+    assert "2 messages held: it is waiting for the owner's answer first" in ae("list").stdout
+    assert json.loads(ae("list", "--json").stdout)["agents"][0]["held"] == 2
+
+    hear("asked")  # such as when a command it left running has ended
+    hear("finished")
+    assert typed(terminal) == []
+
+    hear("typed")
+    texts = [text.partition("] ")[2] for text in typed(terminal)]
+    assert texts == ["12 is ready", "15 is ready"]
+
+
+def test_an_answer_while_it_is_still_summing_up_counts(ae, handed_over, terminal):
+    ae("break")
+    hear("started", session="talk-2")
+    hear("asked")
+    agents.send(LEAD, "12 is ready")
+    assert typed(terminal) == []
+
+    hear("typed")
+
+    assert len(typed(terminal)) == 1
+
+
+def test_the_first_message_is_not_the_owners(ae, handed_over, terminal):
+    """It comes in the same way as what they type."""
+    ae("break")
+    agents.send(LEAD, "12 is ready")
+    hear("started", session="talk-2")
+    hear("typed")
+    hear("finished")
+
+    assert typed(terminal) == []
+
+
+@pytest.mark.parametrize("then", ["break", "a new conversation", "carry on"])
+def test_nothing_is_lost_if_it_is_closed_before_they_answer(
+    ae, took_over, terminal, owner_types, then
+):
+    ae("close", "lead")
+    if then == "break":
+        result = ae("break")
+    else:
+        owner_types(*([ENTER] if then == "carry on" else [DOWN, ENTER]))
+        result = ae("start")
+    assert result.exit_code == 0, result.stderr
+    first_turn("talk-3")
+
+    # It only read the handover, which is still as good as it was.
+    assert ("read it first" in told(terminal)[-1]) == (then != "carry on")
+    assert "go by the tickets" not in told(terminal)[-1]
+    assert typed(terminal) == []
+    hear("typed")
+    assert len(typed(terminal)) == 1
+
+
+# Without the command
+
+
+def test_a_new_conversation_from_ae_start_takes_over_too(ae, handed_over, terminal, owner_types):
+    ae("close", "lead")
+    owner_types(DOWN, ENTER)
+
+    ae("start")
+
+    assert "read it first" in told(terminal)[-1]
+    assert agents.get(LEAD).waits_for_owner
+
+
+def test_one_that_goes_on_needs_no_handover(ae, handed_over, terminal, owner_types):
+    ae("close", "lead")
+    owner_types(ENTER)
+
+    ae("start")
+
+    assert "--resume" in told(terminal)
+    assert told(terminal)[-1] == briefing.first_message(tools.get("standin"), "shop", "lead")
+    assert not agents.get(LEAD).waits_for_owner
+
+
+@pytest.mark.parametrize("last", ["finished", "closed in the middle", "its window went"])
+def test_an_older_handover_is_said_to_be_one(ae, handed_over, terminal, owner_types, last):
+    hear("typed")
+    if last == "finished":
+        hear("finished")
+    if last == "its window went":
+        terminal.opened.clear()
+    else:
+        ae("close", "lead")
+    owner_types(DOWN, ENTER)
+
+    ae("start")
+
+    assert "go by the tickets" in told(terminal)[-1]
+
+
+def test_one_from_a_conversation_that_went_on_later_is_older(
+    ae, handed_over, terminal, owner_types
+):
+    ae("close", "lead")
+    owner_types(ENTER)
+    ae("start")
+    first_turn()
+
+    assert "older than its last turn" in refused(ae, terminal)
+
+
+def test_a_lead_told_what_to_start_with_has_its_answer(ae, handed_over, terminal):
+    agents.close(LEAD)
+    agents.send(LEAD, "12 is ready")
+    terminals.open_lead("shop", lambda line: None, "Mend the door", pick_up=False)
+    first_turn("talk-2")
+
+    assert "read it first" in told(terminal)[-1]
+    assert told(terminal)[-1].endswith("Mend the door")
+    assert len(typed(terminal)) == 1
+
+
+def test_it_may_write_its_handover_and_only_a_lead_may(ae, lead, standin_tool, monkeypatch):
+    begun, launch = {}, standin_tool._launch
+
+    def remember(start, extra):
+        begun[start.name] = start.may_write
+        return launch(start, extra)
+
+    monkeypatch.setattr(standin_tool, "_launch", remember)
+    agents.close(LEAD)
+    write_handover()
+    ae("break")
+    ae("open", "fix-login")
+
+    assert begun == {LEAD: handover_path("shop"), "shop-fix-login": None}
+
+
+def test_a_handover_is_never_another_projects_file():
+    names = ("shop", "shop.handover", "shop.handover.txt")
+    kinds = (settings.project_path, settings.project_notes_path, handover_path)
+    places = [kind(name) for name in names for kind in kinds]
+
+    assert len(set(places)) == len(places)

@@ -17,7 +17,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, ContextManager, Iterator, Sequence
+from typing import Any, Callable, ContextManager, Iterator, Sequence
 
 from ae import files, settings, terminals, tickets, tools, worktrees
 from ae.clock import tick
@@ -81,6 +81,12 @@ class Agent:
     why: str = ""  # what it needs the owner for, if its tool says
     said: str = ""  # the last thing it said, if its tool gives it. Only for the owner to see.
     visited: bool = False  # whether the owner has gone to it since it last reported a status
+    # For a lead that takes over: messages wait until the owner has answered it.
+    waits_for_owner: bool = False
+    # When its last two turns ended, in this conversation or the one before. The last one
+    # began after the first of these, whether or not its tool said so.
+    turn_ended: float = 0
+    turn_ended_before: float = 0
 
     @property
     def project_name(self) -> str:
@@ -126,6 +132,8 @@ class Agent:
             return why
         if set(self.questions.values()) - {tools.NONE}:
             return "is in the middle of a step that may ask the owner something"
+        if self.waits_for_owner:
+            return "is waiting for the owner's answer first"
         return "" if self.window else "is still opening"
 
 
@@ -146,10 +154,12 @@ def launch(
     resume: bool = False,
     level: str = "",
     last_run: str = "",
+    waits_for_owner: bool = False,
 ) -> Agent:
     """Open an agent and begin its record. Every agent is opened through here.
 
-    `last_run` is the one whose conversation `resume` was decided for.
+    `last_run` is the one whose conversation `resume` was decided for. With `waits_for_owner`
+    no message is typed to it until the owner has said something there.
     """
     name = start.name
     before = _load(name)
@@ -178,6 +188,9 @@ def launch(
         expects_first=bool(start.message),
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
+        waits_for_owner=waits_for_owner,
+        turn_ended=before.turn_ended if before else 0,
+        turn_ended_before=before.turn_ended_before if before else 0,
     )
     if not agent.reports or (tool.silent_until_message and not start.message):
         agent.status = UNKNOWN
@@ -324,6 +337,8 @@ def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     """`began` is when the event's hook started. Events can arrive in another order."""
     agent.why = report.why[:LONGEST_WHY] or agent.why
+    if report.heard and not agent.expects_first:  # the first one is from ae
+        agent.waits_for_owner = False
     _take_in_status(agent, report, began)
     if tools.OPEN not in agent.questions.values() and agent.status != NEEDS_YOU:
         agent.why = ""
@@ -349,10 +364,18 @@ def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
             return
         agent.threads.clear()
         agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
+    if report.status == DONE or (agent.status == WORKING and report.status != WORKING):
+        _note_turn_ended(agent)
     agent.status, agent.at = report.status, began
     agent.visited = False
     if report.said or report.status == DONE:
         agent.said = _both_ends(report.said)
+
+
+def _note_turn_ended(agent: Agent) -> None:
+    """Not one in which it only took over: until the owner answers, its handover still holds."""
+    if not agent.waits_for_owner:
+        agent.turn_ended_before, agent.turn_ended = agent.turn_ended, clock()
 
 
 def _both_ends(said: str) -> str:
@@ -464,7 +487,7 @@ def wait(names: Sequence[str], timeout: float | None = None) -> list[Agent]:
         if timeout is not None and now - begun >= timeout:
             states = ", ".join(f"{agent.name} is {agent.doing}" for agent in waiting)
             seconds = "1 second" if timeout == 1 else f"{timeout:g} seconds"
-            raise AeError(f"Nothing to report after {seconds}: {states}.", "Wait again.")
+            raise AeError(f"Nothing to report after {seconds}: {states}.", "See how far the work has come.")
         time.sleep(LOOK_EVERY)
         waiting = [get(agent.name) for agent in waiting]
         if now - looked >= LOOK_AGAIN_EVERY:
@@ -487,7 +510,7 @@ def refresh(agent: Agent) -> Agent:
     if agent.status != STOPPED and _is_open(agent) is False:
         with changing(agent.name) as now:
             if now.run == agent.run and now.status != STOPPED:
-                now.status, now.since = STOPPED, clock()
+                _note_stopped(now)
         return now
     if agent.held:
         with suppress(AeError):
@@ -519,8 +542,27 @@ def close(name: str) -> Agent:
         terminal.close(agent.window)
     with changing(agent.name) as now:
         if now.run == agent.run and now.status != STOPPED:
-            now.status, now.since = STOPPED, clock()
+            _note_stopped(now)
     return now
+
+
+def close_unless(name: str, refuse: Callable[[Agent], None]) -> Agent:
+    """Close an agent, unless `refuse` raises. No message sets it working in between."""
+    with changing(name) as agent:
+        refuse(agent)
+        before, agent.waits_for_owner = agent.waits_for_owner, True
+    try:
+        return close(name)
+    except BaseException:
+        with changing(name) as agent:
+            agent.waits_for_owner = before
+        raise
+
+
+def _note_stopped(agent: Agent) -> None:
+    if agent.status == WORKING:
+        _note_turn_ended(agent)
+    agent.status, agent.since = STOPPED, clock()
 
 
 def everyone() -> list[Agent]:
