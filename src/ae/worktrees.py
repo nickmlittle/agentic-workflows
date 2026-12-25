@@ -486,6 +486,30 @@ def add_first_commit(main: Path) -> None:
     _git(main, "update-ref", "HEAD", commit, "")  # only if it still has none
 
 
+def must_have_git() -> None:
+    done = _ask(None, "--version")  # raises if it isn't there at all
+    if done.returncode:  # such as on a Mac that has yet to install it
+        raise AeError(f"git doesn't run on this laptop. {_why(done)}")
+
+
+def start_repo(folder: Path) -> None:
+    """git in a new folder, on `main`, with an empty first commit. Goes on from a try that failed."""
+    _git(folder.parent, "init", "--quiet", str(folder))
+    if not needs_first_commit(folder):
+        return
+    _git(folder, "symbolic-ref", "HEAD", "refs/heads/main")  # `init -b` needs a newer git
+    # Asked in the repo, as the owner may have another name for some folders. Never a guess of
+    # git's own, which would put the laptop's name on every commit.
+    for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        if _ask(folder, "-c", "user.useConfigOnly=true", "var", who).returncode:
+            raise AeError(
+                "git doesn't know your name and email yet, and puts them on everything it saves.",
+                'In a terminal, run `git config --global user.name "your name"` and '
+                '`git config --global user.email "your email"`.',
+            )
+    add_first_commit(folder)
+
+
 def _worktree(project: str, name: str) -> Worktree:
     if not can_be_named(name):
         raise AeError(

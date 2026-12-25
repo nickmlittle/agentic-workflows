@@ -211,7 +211,23 @@ def try_the_first_run():
         owner.sees("Set up. You can change it", "What do you have?")
         owner.show("Set up")
 
-        owner.choose("A repo")
+        owner.choose("Start something new")
+        owner.sees("What do you want to call it?", "enter go on")
+        owner.press("Old maps", ENTER)
+        owner.sees("There's already something called old-maps")
+        owner.show("A name that's taken")
+        owner.press(*[BACKSPACE] * 8, "Bird log", ENTER)
+        owner.sees("What's the idea, in a sentence?", "bird-log")
+        owner.press("Which birds came to the feeder")
+        owner.sees("Which birds came to the feeder")
+        owner.show("Something new")
+        owner.press(ENTER)
+        owner.sees("Opened bird-log-lead", "Projects")
+        owner.show("Its lead is open")
+        if saved("projects/bird-log.json")["local_main"] != "main":
+            raise SystemExit("The work of something new should stay on this laptop.")
+
+        owner.choose("Start on a repo I already have")
         owner.sees("Which one?")
         owner.choose("old-maps")
         owner.sees("May its work leave this laptop?", "Command that checks it")
@@ -266,7 +282,7 @@ def try_the_first_run():
             raise SystemExit(f"The settings were saved as {now}.")
 
         owner.press(CLOSE)
-        owner.sees("ae is closed. 1 agent is still running")
+        owner.sees("ae is closed. 2 agents are still running")
         code = terminal.wait()
     if code:
         raise SystemExit(f"It ended with {code}.")
@@ -295,7 +311,7 @@ def _upgrade(owner, run):
     owner.show("The installed ae")
     if run().returncode != 1:
         raise SystemExit("It should have asked to close ae.")
-    owner.press(DOWN, ENTER)
+    owner.choose("Something else")
     owner.sees("Tidy up")  # it goes on
     owner.press(CLOSE)
     owner.sees("ae is closed.")
