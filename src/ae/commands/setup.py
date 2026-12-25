@@ -8,7 +8,7 @@ import typer
 
 from ae import checks, owner, projects, screen
 from ae import setup as laptop_setup
-from ae.checks import Laptop, Look, tick
+from ae.checks import Laptop, Look, named, tick
 from ae.errors import AeError
 from ae.settings import Settings, load_settings, save_settings, settings_path
 
@@ -60,6 +60,23 @@ def setup(
             message = f"Not saved yet. {error} {error.next_step}".strip()
             start = "terminal"
     _save(chosen, laptop)
+    _ask_where_ae_starts(named(laptop.terminals, chosen.terminal))
+
+
+def _ask_where_ae_starts(terminal: Optional[Look]) -> None:
+    """Whether `ae` may start outside the terminal it opens agents in. Enter changes nothing."""
+    now = terminal and terminal.anywhere
+    if not now:
+        return
+    if now.question:
+        if owner.agree(now.question):
+            typer.echo(terminal.module.start_anywhere())
+    elif now.by_ae:
+        typer.echo(f"ae starts from {now.says}, as you let it. {now.why_not}".strip())
+        if owner.agree("Turn that off?"):
+            typer.echo(terminal.module.stop_anywhere())
+    else:
+        typer.echo(f"ae starts from {now.says}. {now.why_not}")
 
 
 def doctor() -> None:
@@ -90,15 +107,17 @@ def _list(title: str, looks: tuple[Look, ...], chosen: str) -> None:
         mine = "   (your choice)" if look.name == chosen else ""
         typer.echo(f"  {tick(look.usable)} {look.label:<17}{says}{mine}")
         by_hand = look.module.cannot.items() if look.usable else ()
-        for line in (look.help, *look.notes, *(f"It can't {what}. {how}" for what, how in by_hand)):
+        now = look.anywhere
+        starts = now and f"ae starts from {now.says}. {now.why_not}".strip()
+        for line in (look.help, *look.notes, starts, *(f"It can't {what}. {how}" for what, how in by_hand)):
             if line:
                 typer.echo(f"    {line}")
 
 
 def _save(settings: Settings, laptop: Laptop) -> list[str]:
     save_settings(settings)
-    tool = checks.named(laptop.tools, settings.tool)
-    terminal = checks.named(laptop.terminals, settings.terminal)
+    tool = named(laptop.tools, settings.tool)
+    terminal = named(laptop.terminals, settings.terminal)
     typer.echo(f"Saved: {tool.label}, opening in {terminal.label}." if tool and terminal else "Saved.")
     if not laptop.gh.runs:
         typer.echo(f"Without gh: {checks.WITHOUT_GH}.")

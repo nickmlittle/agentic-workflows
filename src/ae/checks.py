@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence, Union
+from typing import Optional, Sequence, Union
 
 from ae import process, terminals, tools
 from ae.errors import AeError, NotBuilt
@@ -26,6 +26,7 @@ class Look:
     help: str = ""  # what to do when it isn't usable
     signed_out: bool = False
     notes: tuple[str, ...] = ()  # sentences there's no room for beside its name
+    anywhere: Optional[terminals.Anywhere] = None  # whether `ae` works outside it too
 
     @property
     def name(self) -> str:
@@ -103,7 +104,7 @@ def _look(module) -> Look:
         if found is None:
             return Look(module, False, "not installed", help=module.how_to_install)
         notes = []
-        signed_in = None
+        signed_in = anywhere = None
         says = [] if found.version else ["found", "version unknown"]
         if isinstance(module, tools.Tool):
             signed_in = module.signed_in()
@@ -124,6 +125,7 @@ def _look(module) -> Look:
             says = ["found"]
             if module.cannot:
                 says.append("some steps by hand")
+            anywhere = module.anywhere()
         if module.setup_question():
             adds = module.adds or "something"
             if isinstance(module, tools.Tool):  # sign-in has taken the room
@@ -132,7 +134,9 @@ def _look(module) -> Look:
                 says.append(f"adds {adds}")
     except (AeError, OSError) as error:
         return Look(module, False, "couldn't be checked", help=_words(error))
-    return Look(module, True, " · ".join(says), found.version, "", signed_in is False, tuple(notes))
+    says = " · ".join(says)
+    signed_out = signed_in is False
+    return Look(module, True, says, found.version, "", signed_out, tuple(notes), anywhere)
 
 
 def _program(name: str) -> Program:

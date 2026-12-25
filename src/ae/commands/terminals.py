@@ -90,9 +90,9 @@ def change_lead(project: str, tell: worktrees.Tell) -> str:
     lead = agents.lead_of(project)
     if lead is None:
         raise AeError(f"{project} has no lead yet.", f"Open one with `ae start {project}`.")
-    if lead.status == STOPPED:  # also when a break got no further than closing it
-        _must_have_handed_over(lead)
-    else:
+    _must_have_handed_over(lead)
+    _choices()[2].get_ready()  # or the last lead would be closed for nothing
+    if lead.status != STOPPED:  # it is when a break got no further than closing it
         agents.close_unless(lead.name, _must_have_handed_over)
         tell(f"Closed the last lead of {project}.")
     try:
@@ -172,6 +172,7 @@ def open_lead(
         agents.focus(lead.name)
         lost = f" It hasn't been told what you wrote: {about}" if about else ""
         return f"{lead.name} is already open.{lost}"
+    terminal.get_ready()
     projects.settings_for(project)
     folder = worktrees.main_checkout(project)
     kept = chosen.for_tool(tool.name)
@@ -345,6 +346,7 @@ def _review(project: str, pr: int, tell: worktrees.Tell) -> str:
             "To have a branch reviewed, use `ae open <name> --role reviewer`.",
         )
     before = agents.last(worktrees.folder_for(project, name))
+    terminal.get_ready()
     commit, base = worktrees.pull_request(project, pr)
     message = briefing.pull_request(project, pr, commit, base, name)
     choice = chosen.for_tool(tool.name).reviews
@@ -379,7 +381,7 @@ def _open(
     An agent that has stopped picks up its last one if it can, unless the owner is here and
     chooses otherwise. What isn't said about it is as it was then, if this is the same work.
     """
-    chosen, tool, _ = _choices()
+    chosen, tool, terminal = _choices()
     folder = worktrees.folder_of(project, name)
     before = agents.last(folder.name)
     if before and agents.is_in(before, folder):
@@ -391,6 +393,7 @@ def _open(
             level = level or before.level
     role, ticket, level = role or Role.developer.value, ticket or "", level or Level.everyday.value
 
+    terminal.get_ready()
     may_ask = may_ask and owner.can_be_asked()
     pick_up = False
     if before and not new:
