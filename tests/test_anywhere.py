@@ -4,6 +4,7 @@ The terminal here is a stand-in that may refuse. What cmux itself does is in `te
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from test_panel import LOCAL, Owner, opened, quick_hands, shop, terminal  # noqa: F401, fixtures too
@@ -39,7 +40,7 @@ def gate(standin_terminal, monkeypatch):
 
     def start():
         done.append("on")
-        standin_terminal.now = Anywhere("any terminal", by_ae=True)
+        standin_terminal.now = Anywhere("any terminal", was="a terminal in it")
         return "ae can now be started from any terminal."
 
     def stop():
@@ -48,6 +49,7 @@ def gate(standin_terminal, monkeypatch):
         return "Its setting is as it was before."
 
     standin_terminal.open = refuse_or(really_open)
+    standin_terminal.get_ready = refuse_or(standin_terminal.get_ready)
     standin_terminal.focus = refuse_or(standin_terminal.focus)
     standin_terminal.close = refuse_or(standin_terminal.close)
     standin_terminal.anywhere = lambda: standin_terminal.now
@@ -110,6 +112,36 @@ def test_one_that_still_refuses_is_not_asked_about_twice(
     assert result.exit_code == 1 and gate == ["on"]
 
 
+def test_a_refused_task_is_asked_what_to_do_only_once(
+    ae, in_shop, terminal, gate, owner_types, monkeypatch
+):
+    asked = []
+
+    def text(question, **_):
+        asked.append(question)
+        return SimpleNamespace(unsafe_ask=lambda: "Mend the door")
+
+    monkeypatch.setattr("ae.projects.text", text)
+    owner_types("y")
+
+    result = ae("task", "door")
+
+    assert result.exit_code == 0, result.output
+    assert len(asked) == 1 and gate == ["on"]
+    (task,) = terminal.opened.values()
+    assert "Mend the door" in task.launch.command[-1]
+
+
+def test_a_break_that_cannot_open_a_new_lead_leaves_the_last_one(shop, gate, terminal):
+    was, terminal.now = terminal.now, Anywhere("any terminal", was="a terminal in it")
+    opening.open_lead("shop", lambda line: None, pick_up=False)
+    terminal.now = was
+    terminal.close = lambda window: pytest.fail("It closed the last lead")
+
+    with pytest.raises(ShutOut):
+        opening.change_lead("shop", lambda line: None)
+
+
 def test_the_refusal_is_found_behind_other_words():
     first = ShutOut("No.", "", "standin", QUESTION)
     try:
@@ -139,7 +171,7 @@ def test_enter_in_setup_leaves_it_as_it_is(
     ae, only_standins, gate, owner_types, standin_terminal, on
 ):
     if on:
-        standin_terminal.now = Anywhere("any terminal", by_ae=True)
+        standin_terminal.now = Anywhere("any terminal", was="a terminal in it")
     owner_types("s", ENTER)
 
     assert ae("setup").exit_code == 0
@@ -147,7 +179,7 @@ def test_enter_in_setup_leaves_it_as_it_is(
 
 
 def test_setup_can_turn_it_off(ae, only_standins, gate, owner_types, standin_terminal):
-    standin_terminal.now = Anywhere("any terminal", by_ae=True)
+    standin_terminal.now = Anywhere("any terminal", was="a terminal in it")
     owner_types("s", "y")
 
     result = ae("setup")
@@ -236,12 +268,12 @@ def test_leaving_setup_changes_nothing(shop, gate):
 
 
 def test_setup_turns_it_off_when_saved(shop, gate, terminal):
-    terminal.now = Anywhere("any terminal", by_ae=True)
+    terminal.now = Anywhere("any terminal", was="a terminal in it")
     here = Owner().choose("Something else", "Setup")
     assert value(here, "Start ae from") == "any terminal"
 
     here.choose("Start ae from")
-    assert value(here, "Start ae from") == "as before, once you save" and gate == []
+    assert value(here, "Start ae from") == "a terminal in it, once you save" and gate == []
     here.choose("Save")
 
     assert gate == ["off"] and "Its setting is as it was before." in here.text
@@ -282,6 +314,17 @@ def test_a_refused_choice_asks_and_then_goes_on_with_what_was_typed(shop, gate, 
     assert "Opened shop-lead" in here.text
 
 
+def test_a_refused_quick_task_makes_one_worktree(shop, gate, terminal):
+    here = Owner().choose("Something else", "Quick task", "shop").write("Fix login")
+    assert "Stand-in terminal didn't let ae in" in here.text
+    assert not shop.with_name("shop-fix-login").exists()
+
+    here.choose("Yes, from any terminal")
+
+    assert opened(terminal) == ["shop-fix-login"]
+    assert not shop.with_name("shop-fix-login-2").exists()
+
+
 def test_no_to_a_refused_choice_says_where_to_run_it(shop, gate, terminal):
     here = Owner().choose("shop", "Open its lead").write("Mend the door")
 
@@ -292,7 +335,7 @@ def test_no_to_a_refused_choice_says_where_to_run_it(shop, gate, terminal):
 
 
 def test_going_to_an_agent_is_offered_too(shop, gate, terminal):
-    was, terminal.now = terminal.now, Anywhere("any terminal", by_ae=True)
+    was, terminal.now = terminal.now, Anywhere("any terminal", was="a terminal in it")
     opening.quick_task("shop", "door", lambda line: None)
     terminal.now, terminal.focused = was, ""
 

@@ -90,6 +90,7 @@ def change_lead(project: str, tell: worktrees.Tell) -> str:
     lead = agents.lead_of(project)
     if lead is None:
         raise AeError(f"{project} has no lead yet.", f"Open one with `ae start {project}`.")
+    _choices()[2].get_ready()  # or the last lead would be closed for nothing
     if lead.status == STOPPED:  # also when a break got no further than closing it
         _must_have_handed_over(lead)
     else:
@@ -172,6 +173,7 @@ def open_lead(
         agents.focus(lead.name)
         lost = f" It hasn't been told what you wrote: {about}" if about else ""
         return f"{lead.name} is already open.{lost}"
+    terminal.get_ready()
     projects.settings_for(project)
     folder = worktrees.main_checkout(project)
     kept = chosen.for_tool(tool.name)
@@ -337,6 +339,7 @@ def review(pr: int = typer.Argument(..., min=1, help="The pull request's number.
 
 def _review(project: str, pr: int, tell: worktrees.Tell) -> str:
     chosen, tool, terminal = _choices()
+    terminal.get_ready()
     name = f"pr-{pr}"
     _must_not_be_a_lead(project, name)
     if projects.settings_for(project).local_main:
@@ -379,7 +382,8 @@ def _open(
     An agent that has stopped picks up its last one if it can, unless the owner is here and
     chooses otherwise. What isn't said about it is as it was then, if this is the same work.
     """
-    chosen, tool, _ = _choices()
+    chosen, tool, terminal = _choices()
+    terminal.get_ready()
     folder = worktrees.folder_of(project, name)
     before = agents.last(folder.name)
     if before and agents.is_in(before, folder):

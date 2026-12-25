@@ -35,8 +35,12 @@ class Anywhere:
 
     says: str  # where it works from, in a few words
     question: str = ""  # asked before `start_anywhere`. Empty when it's on, or ae can't do it
-    by_ae: bool = False  # it's on, and ae did that, so `stop_anywhere` can put it back
+    was: str = ""  # if ae turned it on, where it worked from before. `stop_anywhere` does again
     why_not: str = ""  # why ae leaves it as it is
+
+    @property
+    def by_ae(self) -> bool:
+        return bool(self.was)
 
 
 class ShutOut(AeError):
@@ -57,6 +61,12 @@ def shut_out(error: BaseException | None) -> ShutOut | None:
 
 class Terminal(Module):
     runs_on: tuple[str, ...] = ("darwin", "win32")  # as in sys.platform
+
+    def get_ready(self) -> None:
+        """Before anything is asked or made for an agent: raise `ShutOut` if it couldn't open.
+
+        It may start the terminal's program for that.
+        """
 
     @abstractmethod
     def open(self, opening: Opening) -> str:

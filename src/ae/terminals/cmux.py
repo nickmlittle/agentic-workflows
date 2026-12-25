@@ -17,9 +17,9 @@ import uuid
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
-from ae import agents, files, process
+from ae import agents, files, owner, process
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import data_dir
@@ -45,17 +45,18 @@ STAND_INS = "/cmux-cli-shims/"
 # so also where cmux refuses to listen, and a cmux that's running takes a change up by itself.
 CONTROL = "automation.socketControlMode"
 INSIDE, OFF, AUTOMATION = "cmuxOnly", "off", "automation"
+CLOSED = {INSIDE: "a terminal in cmux", OFF: "no terminal yet: cmux is closed to ae"}
 # What an owner may have chosen in cmux instead, which ae never changes.
 CHOSEN = {
     AUTOMATION: ("Automation mode", "any terminal"),
     "password": ("Password mode", "any terminal, with a password"),
     "allowAll": ("Full open access", "any terminal"),
 }
-BY_HAND = (
-    "In cmux, open Settings, then Automation, and set Socket Control Mode to Automation mode."
+RUN_IT_THERE = "Run ae in a terminal in cmux."
+NOT_TAKEN_UP = (
+    "cmux has the new setting, but only uses it once it's opened again, which closes your agents."
 )
-RUN_IT_THERE = "Run this in a terminal in cmux."
-STARTS_WITHIN = 14  # seconds, for cmux itself. The rest of OPENS_WITHIN is for the agent.
+STARTS_WITHIN = 20  # seconds, for cmux itself
 TAKES_UP_WITHIN = 5  # for a running cmux to take up a change
 
 
@@ -73,12 +74,14 @@ class NotRunning(AeError):
 
 @dataclass(frozen=True)
 class Control:
-    """Who cmux lets control it."""
+    """Who cmux lets control it.
 
-    mode: str = ""
-    configured: bool = False  # in cmux's own file, not only in its settings window or by default
+    A choice in its settings window counts for more than its file, until the file changes.
+    """
+
+    now: str = ""  # what cmux goes by, or went by when it was last open. Empty if ae can't tell
+    in_file: str | None = None
     managed: bool = False  # by an organisation
-    problem: str = ""  # why ae can't tell
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,14 @@ class Cmux(Terminal):
         said = done.stdout.split()  # such as: cmux 0.65.2 (113)
         return Found(Path(program), said[1] if len(said) > 1 and done.returncode == 0 else "")
 
+    def get_ready(self) -> None:
+        try:
+            _ask("system.tree", all_windows=True)
+        except NotRunning:
+            if "CMUX_SURFACE_ID" in os.environ:  # then it is running, and something else is wrong
+                raise
+            _start_cmux()
+
     def open(self, opening: Opening) -> str:
         end = time.monotonic() + OPENS_WITHIN
         if shutil.which(opening.launch.command[0]) is None:
@@ -128,11 +139,7 @@ class Cmux(Terminal):
         start = _write_start(opening.launch)
         surface = ""
         try:
-            try:
-                surface = _make_workspace(opening, start / SCRIPT, end)
-            except NotRunning as error:
-                self._start_cmux(error)
-                surface = _make_workspace(opening, start / SCRIPT, end)
+            surface = _make_workspace(opening, start / SCRIPT, end)
             while not (start / PID).exists():
                 if time.monotonic() > end:
                     raise AeError(
@@ -214,75 +221,41 @@ class Cmux(Terminal):
         before = _control()
         now = _anywhere(before)
         if not now.question:  # also when it was changed since the owner was asked
-            if now.why_not:
-                raise AeError(now.why_not)
-            return "ae can already be started from any terminal."
+            raise AeError(now.why_not or "ae can already be started from any terminal.")
         note = _note()
         note.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # First, or nothing would know how to put it back if this were stopped halfway.
-        files.write(note, json.dumps({"before": before.mode if before.configured else None}))
+        # First, or nothing would know how to put it back if this were stopped halfway. Without
+        # a value in the file, cmux itself remembers what was chosen in its window.
+        files.write(note, json.dumps({"before": before.in_file and before.now, "was": before.now}))
         try:
             _own("config", "set", CONTROL, AUTOMATION)
         except AeError:
-            if _control().mode != AUTOMATION:
+            after = _control()
+            if after.now and after.in_file != AUTOMATION:
                 note.unlink()
+            if after.in_file != AUTOMATION:
                 raise
-        if not _is_taken_up():
-            return (
-                "cmux is set to listen to ae in any terminal, but hasn't taken that up yet. It "
-                "will when you next open it. ae doesn't restart it, as that closes your agents."
-            )
-        return "ae can now be started from any terminal. Setup can turn that off again."
+        if _takes_up(lambda now: now == AUTOMATION):
+            return "ae can now be started from any terminal. Setup can turn that off again."
+        return f"Not yet: {NOT_TAKEN_UP}"
 
     def stop_anywhere(self) -> str:
         _only_the_owner()
         now = _anywhere(_control())
         if not now.by_ae:
             raise AeError(now.why_not or "It's off already.")
-        before = _before()
-        if before in (INSIDE, OFF):
+        before = _noted("before")
+        if before in CLOSED:
             _own("config", "set", CONTROL, before)
         else:
             _own("config", "unset", CONTROL)
-        # Without a value of its own, cmux's file gives way to what the running cmux last took up.
-        end = time.monotonic() + TAKES_UP_WITHIN
-        while _control().mode == AUTOMATION:
-            if time.monotonic() > end:
-                # The note stays, so that this can be tried again.
-                return "cmux's setting is as it was before. cmux takes that up when you next open it."
-            time.sleep(LOOK_EVERY)
         _note().unlink()
-        return "cmux's setting is as it was before, so other terminals can't control it."
-
-    def _start_cmux(self, refused: NotRunning) -> None:
-        """Open cmux and wait until it listens, unless it wouldn't listen to this `ae`."""
-        if "CMUX_SURFACE_ID" in os.environ:  # then it is running, and something else is wrong
-            raise refused
-        control = _control()
-        if control.mode in (INSIDE, OFF):
-            what = (
-                "cmux's settings don't let any program control it."
-                if control.mode == OFF
-                else "cmux isn't running, and only listens to programs started in it."
-            )
-            raise _shut_out(what, control)
-        _open_app()
-        end = time.monotonic() + STARTS_WITHIN
-        while True:
-            try:
-                # It may listen before it has a window, which the agent's workspace goes in.
-                if _ask("system.tree", all_windows=True)["windows"]:
-                    return
-            except ShutOut:
-                raise
-            except AeError:
-                pass
-            if time.monotonic() > end:
-                raise AeError(
-                    "ae opened cmux, but it isn't answering yet.",
-                    "Look at cmux, and try again once it has a window.",
-                )
-            time.sleep(LOOK_EVERY * 5)
+        if _takes_up(lambda now: now != AUTOMATION):
+            return "cmux's setting is as it was before ae changed it."
+        return (
+            "Other apps can still control cmux until you quit it and open it again. Quitting it "
+            "closes your agents."
+        )
 
 
 # Who may control cmux
@@ -292,51 +265,61 @@ def _control() -> Control:
     try:
         setting = json.loads(_own("config", "get", CONTROL, "--json"))
         status = json.loads(_own("socket-status", "--json"))
-        return Control(str(setting["value"]), bool(setting["configured"]), bool(status["managed"]))
-    except (AeError, OSError) as error:
-        return Control(problem=str(error) or "it refused, and didn't say why")
-    except (ValueError, KeyError, TypeError):
-        return Control(problem="cmux gave an answer that ae doesn't know")
+        in_file = str(setting["value"]) if setting["configured"] else None
+        return Control(str(status["configured_mode"]), in_file, bool(status["managed"]))
+    except (AeError, OSError, ValueError, KeyError, TypeError):
+        return Control()
 
 
 def _anywhere(control: Control) -> Anywhere:
-    if control.problem:
-        why = control.problem.splitlines()[0].rstrip(".")
+    now, in_file = control.now, control.in_file
+    if not now:
         return Anywhere(
             "a terminal in cmux, as far as ae can tell",
-            why_not=f"ae can't change this in cmux: {why}. Update cmux if it's an older one. "
-            f"To do it yourself: {BY_HAND}",
+            why_not="ae can't change this in cmux. Update cmux, or do it yourself: in its "
+            "Settings, under Automation, set Socket Control Mode to Automation mode. Any other "
+            "app you run on this Mac can then control cmux too.",
         )
-    name, says = CHOSEN.get(control.mode, (control.mode, "as you set it in cmux"))
-    if control.managed:
-        # Only these two can be forced, whatever the owner's own setting says.
+    if control.managed:  # an organisation can only force one of the two that are closed
         why_not = "Your organization manages who may control cmux, so ae can't change it."
         return Anywhere("only where your organization lets it", why_not=why_not)
-    if control.mode not in (INSIDE, OFF):
-        if control.mode == AUTOMATION and _note().exists():
-            return Anywhere(says, by_ae=True)
+    was = ""
+    if in_file == AUTOMATION and _note().exists():
+        was = CLOSED.get(_noted("was"), CLOSED[INSIDE])
+    if now in CLOSED and in_file == AUTOMATION:
+        return Anywhere(
+            "any terminal, once cmux is reopened",
+            was=was,
+            why_not="cmux's file has Automation mode, but cmux doesn't use it yet. It will once "
+            "it's opened again, unless you chose something else in its Settings.",
+        )
+    chosen = in_file if now in CLOSED and in_file and in_file not in CLOSED else now
+    if chosen not in CLOSED:
+        name, says = CHOSEN.get(chosen, (chosen, "as you set it in cmux"))
+        if chosen == AUTOMATION and was:
+            return Anywhere(says, was=was)
         return Anywhere(says, why_not=f"You chose {name} in cmux, so ae leaves it alone.")
-    says, now = "a terminal in cmux", "only listens to programs started in it"
-    if control.mode == OFF:
-        says, now = "nowhere: cmux lets nothing control it", "lets no program control it"
+    listens = "cmux only listens to programs started in it."
+    if now == OFF:
+        listens = "cmux listens to no program at all, by its settings."
     return Anywhere(
-        says,
-        question=f"cmux now {now}. To start ae from any terminal, ae would put cmux in its "
-        "Automation mode. Every other app running as you on this Mac can then control cmux too. "
-        "That includes reading its terminals and typing into them. Setup can turn it off again.\n"
+        CLOSED[now],
+        question=f"{listens} ae can change that, with cmux's Automation mode.\n\n"
+        "Any other app you run on this Mac could then control cmux too: read what's in its "
+        "terminals, and type into them.\n\n"
+        "Setup can turn it off again.\n"
         "Start ae from any terminal?",
     )
 
 
 def _shut_out(what: str, control: Control) -> ShutOut:
     now = _anywhere(control)
-    if control.mode == AUTOMATION and not control.managed:
-        next_step = (
-            "It's set to listen to any terminal, but hasn't taken that up. It will when you next "
-            f"open it. Until then: {RUN_IT_THERE}"
-        )
-    elif now.question:
-        next_step = f"{RUN_IT_THERE} In `ae setup`, the owner can let it start from any terminal."
+    if now.question:
+        next_step = RUN_IT_THERE
+        if not owner.can_be_asked():
+            next_step += " In `ae setup`, the owner can let it start from any terminal."
+    elif control.in_file == AUTOMATION and not control.managed:
+        next_step = f"{NOT_TAKEN_UP} Until then: {RUN_IT_THERE}"
     else:
         next_step = f"{RUN_IT_THERE} {now.why_not}"
     return ShutOut(what, next_step, Cmux.name, now.question)
@@ -354,9 +337,9 @@ def _note() -> Path:
     return data_dir() / "cmux-control.json"
 
 
-def _before() -> str | None:
+def _noted(what: str) -> str | None:
     try:
-        return json.loads(files.read(_note()))["before"]
+        return json.loads(files.read(_note()))[what]
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -369,23 +352,53 @@ def _own(*args: str) -> str:
     return done.stdout
 
 
-def _is_taken_up() -> bool:
+def _takes_up(is_done: Callable[[str], bool]) -> bool:
     """Whether cmux goes by its new setting, or isn't running and will when it's opened."""
     end = time.monotonic() + TAKES_UP_WITHIN
     while True:
-        with suppress(AeError, ValueError, KeyError, TypeError):
-            # The running cmux notes there what it has taken up. In a terminal in cmux nothing
-            # else shows it, as cmux listens to that either way.
-            taken_up = json.loads(_own("socket-status", "--json"))["configured_mode"] == AUTOMATION
-            try:
-                _ask("system.tree", all_windows=True)
-                if taken_up:
-                    return True
-            except NotRunning:
-                return True
+        # A running cmux notes what it goes by. Whether it listens to this `ae` doesn't tell, as
+        # it listens to a terminal in it either way.
+        now = _control().now
+        if now and is_done(now):
+            return True
+        try:
+            _ask("system.tree", all_windows=True)
+        except NotRunning:
+            return True
+        except AeError:
+            pass
         if time.monotonic() > end:
             return False
         time.sleep(LOOK_EVERY)
+
+
+def _start_cmux() -> None:
+    """Open cmux and wait until it listens, unless it wouldn't listen to this `ae`."""
+    control = _control()
+    if control.managed or _anywhere(control).question:
+        raise _shut_out(
+            "cmux listens to no program at all, by its settings."
+            if control.now == OFF
+            else "cmux isn't running, and only listens to programs started in it.",
+            control,
+        )
+    _open_app()
+    end = time.monotonic() + STARTS_WITHIN
+    while True:
+        try:
+            # It may listen before it has a window, which the agent's workspace goes in.
+            if _ask("system.tree", all_windows=True)["windows"]:
+                return
+        except ShutOut:
+            raise
+        except AeError:
+            pass
+        if time.monotonic() > end:
+            raise AeError(
+                "ae opened cmux, but it isn't answering yet.",
+                "Look at cmux, and try again once it has a window.",
+            )
+        time.sleep(LOOK_EVERY * 5)
 
 
 def _open_app() -> None:

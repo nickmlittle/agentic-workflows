@@ -72,7 +72,7 @@ def _ask_where_ae_starts(terminal: Optional[Look]) -> None:
         if owner.agree(now.question):
             typer.echo(terminal.module.start_anywhere())
     elif now.by_ae:
-        typer.echo(f"ae starts from {now.says}, as you let it control {terminal.label}.")
+        typer.echo(f"ae starts from {now.says}, as you let it. {now.why_not}".strip())
         if owner.agree("Turn that off?"):
             typer.echo(terminal.module.stop_anywhere())
     else:
