@@ -47,6 +47,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 1. Add a file named as in the package's `NAMES`, such as `tools/claude.py`, with a class for the interface, and end it with `MODULE = YourClass`.
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
    If it needs something added to another program's folder, `setup_question` asks for it and is empty once it's there, `adds` names it in a few words, and `set_up` adds it. Setup calls them.
+   A terminal that only listens to programs started in it says so with `anywhere`, and raises `ShutOut` when it refuses. The owner is then offered to change that, in Setup and where it was refused.
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
 
 A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.

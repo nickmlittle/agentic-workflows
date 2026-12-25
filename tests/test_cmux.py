@@ -53,6 +53,15 @@ class StandInCmux:
         self.warns = ""
         self.refuses = {}  # method, or "paste" -> what it says
         self.before = {}  # the same -> what to do first
+        self.is_running = True
+        self.is_inside = True  # whether `ae` was started in it
+        self.in_file = None  # who may control it, in its own file
+        self.in_window = None  # and as chosen in its settings window
+        self.goes_by = "cmuxOnly"  # what the running one has taken up
+        self.takes_up = True
+        self.managed = False
+        self.is_old = False
+        self.opened_with = []  # the environment, for each time the app was opened
 
     def new_id(self, kind):
         self.count += 1
@@ -64,6 +73,12 @@ class StandInCmux:
         self.calls.append((args, text))
         if args == ["--version"]:
             return "cmux 0.65.2 (113) [abc]\n", 0
+        if args[0] in ("config", "socket-status"):
+            return self.own(*args)
+        if not self.is_running or self.goes_by == "off":
+            return "Error: Socket not found at /x/cmux.sock", 1
+        if not self.is_inside and self.goes_by not in ("automation", "allowAll"):
+            return "ERROR: Access denied - only processes started inside cmux can connect", 1
         method = args[1] if args[0] == "rpc" else args[0]
         self.before.get(method, lambda: None)()
         size = len(json.dumps(text, ensure_ascii=False).encode()) if text else 0
@@ -80,6 +95,35 @@ class StandInCmux:
             return self.paste(args[1:], text), 0
         except Refused as refusal:
             return f"Error: {refusal}", 1
+
+    def own(self, *args):
+        """What it does without connecting to the one that's running."""
+        if self.is_old:
+            return f"Error: Unknown config subcommand '{args[1]}'. Run 'cmux config --help'.", 1
+        if args == ("socket-status", "--json"):
+            mode = self.goes_by if self.is_running else self.in_window or "cmuxOnly"
+            return json.dumps({"managed": self.managed, "configured_mode": mode}), 0
+        assert args[2] == "automation.socketControlMode"
+        if args[1] == "get":
+            assert args[3:] == ("--json",)
+            value = self.in_file or self.in_window or "cmuxOnly"
+            return json.dumps({"configured": self.in_file is not None, "value": value}), 0
+        if args[1] in self.refuses:
+            return f"Error: {self.refuses[args[1]]}", 1
+        self.in_file = {"set": args[3:], "unset": (None,)}[args[1]][0]
+        self.take_up()
+        return "OK\n", 0
+
+    def take_up(self):
+        if self.is_running and self.takes_up:
+            self.goes_by = self.in_file or self.in_window or "cmuxOnly"
+
+    def open_app(self, args):
+        end = args.index("/usr/bin/open")
+        assert args[:2] == ["env", "-i"] and args[end + 1] == "-g"
+        self.opened_with.append(dict(each.split("=", 1) for each in args[2:end]))
+        self.is_running = True
+        self.take_up()
 
     def paste(self, args, text):
         assert args[0::2] == ["--workspace", "--surface", "--submit"] and args[5] == "-"
@@ -227,6 +271,9 @@ def app(tmp_path, monkeypatch):
     standin, really_run = StandInCmux(folder), process._execute
 
     def execute(args, cwd, text, timeout=None, without=()):
+        if "/usr/bin/open" in args:
+            standin.open_app(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
         if args[0] != "cmux":
             return really_run(args, cwd, text, timeout, without)
         said, status = standin.run(args[1:], text)
@@ -235,6 +282,8 @@ def app(tmp_path, monkeypatch):
 
     monkeypatch.setattr(process, "_execute", execute)
     monkeypatch.setattr(cmux, "_program", lambda: "cmux")
+    monkeypatch.setattr(cmux, "TAKES_UP_WITHIN", 0.2)
+    monkeypatch.delenv("CMUX_SURFACE_ID", raising=False)  # these tests may run in cmux
     programs = tmp_path / "programs"
     programs.mkdir()
     program = programs / "standin"
@@ -628,6 +677,241 @@ def test_an_agent_that_does_not_end_is_reported(
         module.close(window)
 
 
+# Starting ae from any terminal
+
+
+@pytest.fixture
+def outside(app):
+    """`ae` in another terminal, which cmux doesn't listen to."""
+    app.is_inside = False
+    return app
+
+
+def test_it_is_off_until_the_owner_says_yes_and_the_question_says_what_changes(module, outside):
+    now = module.anywhere()
+
+    assert (now.says, now.by_ae, now.why_not) == ("a terminal in cmux", False, "")
+    for words in ("only listens to programs started in it", "Every other app running as you",
+                  "reading its terminals and typing into them", "turn it off again"):
+        assert words in now.question
+    assert outside.in_file is None
+
+
+@pytest.mark.parametrize("in_file", [None, "cmuxOnly", "off"])
+@pytest.mark.parametrize("in_window", [None, "off"])
+def test_turning_it_off_puts_back_what_was_there(module, outside, in_file, in_window):
+    outside.in_file, outside.in_window = in_file, in_window
+    outside.take_up()
+
+    assert "now be started from any terminal" in module.start_anywhere()
+    assert outside.in_file == "automation"
+    now = module.anywhere()
+    assert (now.says, now.by_ae, now.question, now.why_not) == ("any terminal", True, "", "")
+
+    assert "as it was before" in module.stop_anywhere()
+    assert (outside.in_file, outside.in_window) == (in_file, in_window)
+    assert module.anywhere().question and not module.anywhere().by_ae
+
+
+@pytest.mark.parametrize(
+    ("mode", "name"),
+    [("automation", "Automation mode"), ("password", "Password mode"),
+     ("allowAll", "Full open access"), ("something-new", "something-new")],
+)
+def test_what_the_owner_chose_in_cmux_is_left_alone_and_said(module, outside, mode, name):
+    outside.in_file = mode
+
+    now = module.anywhere()
+
+    assert not now.question and not now.by_ae
+    assert now.why_not == f"You chose {name} in cmux, so ae leaves it alone."
+    for change in (module.start_anywhere, module.stop_anywhere):
+        with pytest.raises(AeError, match="leaves it alone"):
+            change()
+    assert outside.in_file == mode
+
+
+def test_a_choice_made_while_the_question_was_open_is_kept(module, outside):
+    assert module.anywhere().question
+    outside.in_file = "password"
+
+    with pytest.raises(AeError, match="Password mode"):
+        module.start_anywhere()
+
+    assert outside.in_file == "password"
+
+
+def test_a_cmux_that_an_organization_manages_is_left_alone(module, outside):
+    outside.managed = True
+
+    assert "Your organization manages" in module.anywhere().why_not
+    with pytest.raises(AeError, match="Your organization manages"):
+        module.start_anywhere()
+    assert outside.in_file is None
+
+
+def test_with_an_older_cmux_it_says_how_to_do_it_by_hand(module, outside):
+    outside.is_old = True
+
+    now = module.anywhere()
+
+    assert not now.question
+    assert "Update cmux" in now.why_not and "Socket Control Mode to Automation mode" in now.why_not
+    with pytest.raises(AeError, match="Socket Control Mode"):
+        module.start_anywhere()
+
+
+def test_a_cmux_that_fails_without_a_word_is_not_taken_for_a_choice(module, outside, monkeypatch):
+    monkeypatch.setattr(outside, "own", lambda *args: ("", 1))
+
+    assert "didn't say why" in module.anywhere().why_not
+
+
+def test_an_agent_can_change_nothing(module, outside, monkeypatch):
+    monkeypatch.setenv("AE_AGENT", "shop-lead")
+
+    for change in (module.start_anywhere, module.stop_anywhere):
+        with pytest.raises(AeError, match="Only the owner"):
+            change()
+
+    assert outside.in_file is None
+
+
+def test_a_change_that_cmux_refuses_leaves_nothing_behind(module, outside):
+    outside.refuses["set"] = "The proposed config is invalid."
+
+    with pytest.raises(AeError, match="proposed config is invalid"):
+        module.start_anywhere()
+
+    outside.in_file = "automation"  # the owner does it in cmux instead
+    assert not module.anywhere().by_ae
+
+
+@pytest.mark.parametrize("is_inside", [True, False])
+def test_a_running_cmux_that_does_not_take_it_up_is_said_and_not_restarted(
+    module, outside, is_inside
+):
+    outside.is_inside, outside.takes_up = is_inside, False
+
+    assert "hasn't taken that up yet" in module.start_anywhere()
+
+    assert outside.opened_with == []
+    if not is_inside:
+        with pytest.raises(terminals.ShutOut) as refused:
+            cmux._ask("system.tree", all_windows=True)
+        assert not refused.value.question  # or it would be asked again and again
+        assert "when you next open it" in refused.value.next_step
+
+
+def test_one_that_has_not_taken_up_turning_it_off_can_be_told_again(module, outside):
+    module.start_anywhere()
+    outside.takes_up = False
+    outside.in_window = "automation"  # what cmux says until it's opened again
+
+    assert "when you next open it" in module.stop_anywhere()
+
+    assert outside.in_file is None and module.anywhere().by_ae
+
+
+@on_a_mac
+def test_a_refusal_brings_the_question_that_would_change_it(open_agent, module, outside):
+    with pytest.raises(terminals.ShutOut) as refused:
+        open_agent()
+
+    assert refused.value.question == module.anywhere().question
+    assert (refused.value.terminal, outside.titles()) == ("cmux", [])
+
+    module.start_anywhere()
+    open_agent()
+    assert outside.titles() == ["shop-login"]
+
+
+@on_a_mac
+def test_a_refusal_that_ae_cannot_change_says_why(open_agent, outside):
+    outside.managed = True
+
+    with pytest.raises(terminals.ShutOut) as refused:
+        open_agent()
+
+    assert not refused.value.question
+    assert "Your organization manages" in refused.value.next_step
+
+
+# Starting cmux
+
+
+@on_a_mac
+def test_cmux_is_opened_when_it_is_not_running_and_may_be_controlled(
+    open_agent, outside, monkeypatch
+):
+    outside.is_running, outside.in_file = False, "automation"
+    monkeypatch.setenv("AE_AGENT", "shop-lead")
+    monkeypatch.setenv("CMUX_SOCKET_MODE", "allowAll")
+
+    open_agent()
+
+    assert outside.titles() == ["shop-login"]
+    (given,) = outside.opened_with
+    assert set(given) <= {"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "PATH"}
+    assert given["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+@on_a_mac
+@pytest.mark.parametrize("mode", ["cmuxOnly", "off"])
+def test_one_that_would_not_listen_is_not_opened_but_asked_about(open_agent, module, outside, mode):
+    outside.is_running, outside.in_file = False, mode
+
+    with pytest.raises(terminals.ShutOut) as refused:
+        open_agent()
+    assert refused.value.question and outside.opened_with == []
+
+    module.start_anywhere()
+    open_agent()
+    assert len(outside.opened_with) == 1 and outside.titles() == ["shop-login"]
+
+
+@on_a_mac
+def test_an_agent_waits_until_cmux_has_a_window(open_agent, outside):
+    outside.is_running, outside.in_file = False, "automation"
+    windows, outside.windows = outside.windows, {}
+    looked = []
+
+    def look():
+        looked.append(1)
+        if len(looked) == 3:
+            outside.windows = windows
+
+    outside.before["system.tree"] = look
+
+    open_agent()
+
+    assert outside.titles() == ["shop-login"]
+
+
+@on_a_mac
+def test_a_cmux_that_opens_too_slowly_is_said(open_agent, outside, monkeypatch):
+    monkeypatch.setattr(cmux, "STARTS_WITHIN", 0.3)
+    outside.is_running, outside.in_file = False, "automation"
+    outside.open_app = lambda args: None
+
+    with pytest.raises(AeError, match="isn't answering yet"):
+        open_agent()
+
+    assert list((data_dir() / "cmux").iterdir()) == []
+
+
+@on_a_mac
+def test_in_a_terminal_in_cmux_it_is_never_opened(open_agent, app, monkeypatch):
+    """It must be running, so something else is wrong."""
+    monkeypatch.setenv("CMUX_SURFACE_ID", "surface-0")
+    app.refuses["system.tree"] = "Socket not found at /x/cmux.sock"
+
+    with pytest.raises(AeError, match="isn't running, or"):
+        open_agent()
+
+    assert app.opened_with == []
+
+
 # Without cmux
 
 
@@ -635,8 +919,8 @@ def test_an_agent_that_does_not_end_is_reported(
 @pytest.mark.parametrize(
     ("cmux_says", "ae_says", "next_step"),
     [
-        ("Socket not found at /x/cmux.sock", "isn't running, or", "Open cmux"),
-        ("Failed to connect to /x/cmux.sock", "isn't running, or", "Open cmux"),
+        ("Socket not found at /x/cmux.sock", "isn't running, and only", "in a terminal in cmux"),
+        ("Failed to connect to /x/cmux.sock", "isn't running, and only", "in a terminal in cmux"),
         (
             "ERROR: Access denied - only processes started inside cmux can connect",
             "only listens to programs started in it",

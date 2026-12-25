@@ -26,7 +26,9 @@ FIRST_WORDS = "Write a few words first, or press esc."
 
 
 def new(seen: Overview = Overview(), first_time: bool = False) -> Panel:
-    return Panel(home, small, seen, setup_pages.first_run if first_time else None)
+    panel = Panel(home, small, seen, setup_pages.first_run if first_time else None)
+    panel.offer = partial(setup_pages.offer_anywhere, panel)
+    return panel
 
 
 # Lines

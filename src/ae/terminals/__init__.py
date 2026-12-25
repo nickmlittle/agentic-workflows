@@ -6,6 +6,7 @@ from abc import abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from ae.errors import AeError
 from ae.modules import Module, load
 from ae.tools import Launch
 
@@ -26,6 +27,32 @@ class Opening:
     agent: str
     project: Path  # the main checkout; its name groups a project's agents
     launch: Launch
+
+
+@dataclass(frozen=True)
+class Anywhere:
+    """Whether `ae` works from any terminal, for one that may only listen to what's started in it."""
+
+    says: str  # where it works from, in a few words
+    question: str = ""  # asked before `start_anywhere`. Empty when it's on, or ae can't do it
+    by_ae: bool = False  # it's on, and ae did that, so `stop_anywhere` can put it back
+    why_not: str = ""  # why ae leaves it as it is
+
+
+class ShutOut(AeError):
+    """The terminal doesn't listen to this `ae`. `question` is what would change that, if any."""
+
+    def __init__(self, message: str, next_step: str, terminal: str, question: str = "") -> None:
+        super().__init__(message, next_step)
+        self.terminal = terminal
+        self.question = question
+
+
+def shut_out(error: BaseException | None) -> ShutOut | None:
+    """The refusal behind an error, which may have been put in other words since."""
+    while error is not None and not isinstance(error, ShutOut):
+        error = error.__cause__
+    return error
 
 
 class Terminal(Module):
@@ -58,6 +85,22 @@ class Terminal(Module):
 
     def is_open(self, window: str) -> bool:
         raise self.refuse(SEE)
+
+    def anywhere(self) -> Anywhere | None:
+        """None when there's nothing to say: `ae` works from any terminal. It never raises."""
+        return None
+
+    def start_anywhere(self) -> str:
+        """Let `ae` work from any terminal, and say what was done.
+
+        It widens who may control the owner's terminals, so only after they've said yes to
+        `Anywhere.question`. It refuses an agent.
+        """
+        raise AeError(f"There's nothing to change in {self.label}.")
+
+    def stop_anywhere(self) -> str:
+        """Put back what was there before `start_anywhere`, and say what was done."""
+        raise AeError(f"There's nothing to change in {self.label}.")
 
 
 def get(name: str) -> Terminal:

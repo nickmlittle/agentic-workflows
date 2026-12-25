@@ -133,7 +133,9 @@ Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, af
 
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
 
-**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. Run `ae` in a terminal in cmux, as cmux doesn't listen to other programs unless you change its settings. A message waits while something is half-typed or a question is open there.
+**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. A message waits while something is half-typed or a question is open there.
+
+cmux only listens to programs started in it, so at first `ae` has to run in a terminal in cmux. The first run, Setup, and `ae` itself when cmux refuses it, offer to **start ae from any terminal**. A yes puts cmux in its Automation mode, in cmux's own settings: every other app running as you on that Mac can then control cmux too, which includes reading its terminals and typing into them. `ae` never does this without your yes, `ae setup --defaults` leaves it as it is, and an agent can't say yes for you. Setup shows whether it's on, and turning it off puts back what was there before. If you already chose Automation mode, Password mode or Full open access in cmux, `ae` leaves that alone. It needs cmux 0.65 or later; in an older one, change Socket Control Mode in cmux's settings, under Automation. If cmux isn't running when an agent should open, `ae` opens it.
 
 ### Worktrees from the old version
 

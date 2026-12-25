@@ -9,7 +9,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any, Callable, Sequence
 
-from ae import checks, projects, settings, tickets, tools
+from ae import checks, projects, settings, terminals, tickets, tools
 from ae import setup as laptop_setup
 from ae.checks import Laptop, Look, named
 from ae.errors import AeError
@@ -111,6 +111,60 @@ def _open_question(
         panel.message = "ae closed before you could answer a question, so nothing was saved."
 
 
+# Starting ae outside the terminal that agents open in
+
+
+def _ask_anywhere(
+    panel: Panel, question: str, yes: tuple[str, str], no: tuple[str, str],
+    answer: Callable[[bool], None],
+) -> None:
+    _open_question(panel, "Where ae can be started", question, yes, no, answer)
+
+
+def offer_anywhere(
+    panel: Panel, error: Exception, again: Callable[[], None], otherwise: Callable[[], None]
+) -> bool:
+    """When the terminal doesn't listen to this `ae`: ask to change that, and then try again."""
+    refused = terminals.shut_out(error)
+    if not (refused and refused.question) or panel.closing:
+        return False
+
+    def answer(yes: bool) -> None:
+        if not yes:
+            otherwise()
+            return
+        module = terminals.get(refused.terminal)
+        panel.do(f"Changing {module.label}'s setting.", lambda tell: module.start_anywhere(),
+                 lambda _: again())
+
+    _ask_anywhere(panel, refused.question, ("Yes, from any terminal", "Then it goes on"),
+                  ("No, leave it as it is", "Then this can't be done from here"), answer)
+    return True
+
+
+def _anywhere_row(
+    panel: Panel, look: Look, wanted: bool | None, wide: int, put: Callable[[bool | None], None]
+) -> Row:
+    """`wanted` is what saving will change it to. None leaves it."""
+    now = look.anywhere
+
+    def ask() -> None:
+        _ask_anywhere(panel, now.question, ("Yes, once I save", ""), ("No, leave it as it is", ""),
+                      lambda yes: put(True) if yes else None)
+
+    if wanted is not None:
+        value = "any terminal, once you save" if wanted else "as before, once you save"
+        go, hint = (lambda: put(None)), "enter leaves it as it is now"
+    elif now.question:
+        value, go, hint = now.says, ask, "enter lets it start from any terminal, and asks first"
+    elif now.by_ae:
+        value, go, hint = now.says, lambda: put(False), "You let ae do this. enter turns it off"
+    else:
+        value, go = now.says, lambda: setattr(panel, "message", now.why_not)
+        hint = "enter says why ae leaves this as it is"
+    return _row(f"anywhere/{look.name}", "Start ae from", value, wide, go, hint)
+
+
 # This laptop's settings
 
 
@@ -136,8 +190,11 @@ def _ask_each(
 def _save(
     panel: Panel, before: Settings, now: Settings, laptop: Laptop, agreed: list[Addition],
     saved: Callable[[str], None], again: Callable[[], None] = lambda: None,
+    anywhere: Sequence[tuple[Look, bool]] = (),
 ) -> None:
     """Add what the owner agreed to, then save. If that can't be added, nothing is saved.
+
+    `anywhere` is the terminals where they turned starting ae from any terminal on or off.
 
     `before` is what was saved when the page opened, and `again` is called if this fails.
     """
@@ -147,9 +204,11 @@ def _save(
             raise AeError("The settings were changed elsewhere meanwhile.",
                           "Leave this page and open it again to see them.")
         laptop_setup.add_agreed(agreed, tell)
+        said = [look.module.start_anywhere() if on else look.module.stop_anywhere()
+                for look, on in anywhere]
         save_settings(now)
         problems = laptop_setup.missing(now, laptop, in_panel=True)
-        return " ".join(["Still to do:", *problems]) if problems else ""
+        return " ".join([*said, *(["Still to do:", *problems] if problems else [])])
 
     def failed(error: Exception) -> None:
         again()
@@ -182,6 +241,10 @@ def setup(
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         now: Settings = frame.kept.setdefault("now", begin)
+        wanted: dict[str, bool | None] = frame.kept.setdefault("anywhere", {})
+        # What ae turned on can also be turned off once agents open somewhere else.
+        starts = [look for look in laptop.terminals if look.anywhere
+                  and (look.name == now.terminal or look.anywhere.by_ae)]
 
         def put_folder(folder: str) -> None:
             put(replace(now, projects_folder=folder))
@@ -198,7 +261,9 @@ def setup(
                 return ""
 
             def add_and_save(agreed: list[Addition]) -> None:
-                _save(panel, before, now, laptop, agreed, saved)
+                changed = [(look, wanted[look.name]) for look in starts
+                           if wanted.get(look.name) is not None]
+                _save(panel, before, now, laptop, agreed, saved, anywhere=changed)
 
             panel.do("Looking at what this needs.", look,
                      lambda _: _ask_each(panel, found, [], add_and_save))
@@ -209,6 +274,8 @@ def setup(
             _module_row(panel, "terminal", "Agents open in", laptop.terminals, now.terminal, wide,
                         lambda look: put(replace(now, terminal=look.name))),
         ]
+        rows += [_anywhere_row(panel, look, wanted.get(look.name), wide,
+                               partial(wanted.__setitem__, look.name)) for look in starts]
         tool = named(laptop.tools, now.tool)
         if tool:
             rows += _tool_rows(panel, tool, now, wide, put)
@@ -416,8 +483,19 @@ def _first_lines(panel: Panel, kept: dict[str, Any], wide: int, close: Row) -> l
             kept["looked"] = False
             panel.stack[0].here = ""  # so that enter waits until what comes has been read
 
-        _ask_each(panel, asks, shown, lambda agreed: _save(
-            panel, kept["before"], now, laptop, agreed, started, look_again))
+        def save(agreed: list[Addition], anywhere: Sequence[tuple[Look, bool]] = ()) -> None:
+            _save(panel, kept["before"], now, laptop, agreed, started, look_again, anywhere)
+
+        def ask_anywhere(agreed: list[Addition]) -> None:
+            if not (terminal and terminal.anywhere and terminal.anywhere.question):
+                save(agreed)
+                return
+            _ask_anywhere(
+                panel, terminal.anywhere.question, ("Yes, from any terminal", "Then it saves"),
+                ("No, leave it as it is", "Then it saves. Setup can change it later"),
+                lambda yes: save(agreed, [(terminal, True)] if yes else []))
+
+        _ask_each(panel, asks, shown, ask_anywhere)
 
     tool, terminal = named(laptop.tools, now.tool), named(laptop.terminals, now.terminal)
     found = [(tool.label, "does the work")] if tool and tool.usable else []
