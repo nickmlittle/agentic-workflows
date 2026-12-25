@@ -119,6 +119,8 @@ class ToolContract(ModuleContract):
             report = module.report(event, said)
             asks = report.question == tools.OPEN
             assert (status.NEEDS_YOU if asks else report.status) == wanted
+            # Whether a lead's handover is up to date goes by it.
+            assert report.prompted == (wanted == status.WORKING)
         assert module.report("NoSuchEvent", {}) is None
 
     def test_the_skill_goes_in_the_owners_home_folder(self, module):

@@ -83,11 +83,9 @@ class Agent:
     visited: bool = False  # whether the owner has gone to it since it last reported a status
     # For a lead that takes over: messages wait until the owner has answered it.
     waits_for_owner: bool = False
-    # For a lead: how its handover's file was when its last turn ended, and the one before that,
-    # in this conversation or an earlier one. Not when they ended: files can go by another clock.
+    # For a lead: how its handover's file was when something last came in, in this conversation
+    # or an earlier one. Not when that was, as files can go by another clock. None if not known.
     handover_then: str | None = None
-    handover_before: str | None = None
-    turn_counted: bool = False  # whether the end of the turn it's in, or was in last, is in those
 
     @property
     def project_name(self) -> str:
@@ -172,6 +170,7 @@ def launch(
         raise AeError(f"{name} was opened again meanwhile.", "Try again.")
     session = before.session if before and resume else ""
     begin = tool.resume(start, session) if resume else tool.start(start)
+    saw_it = before is not None and before.reports and before.role == role
     agent = Agent(
         name=name,
         project=str(project),
@@ -190,11 +189,8 @@ def launch(
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
         waits_for_owner=waits_for_owner,
-        handover_then=before.handover_then if before else None,
-        handover_before=before.handover_before if before else None,
+        handover_then=before.handover_then if saw_it else None,
     )
-    if agent.handover_then is None:  # what's there now isn't from a turn that ae saw
-        agent.handover_then = agent.handover_before = _handover_now(agent)
     if not agent.reports or (tool.silent_until_message and not start.message):
         agent.status = UNKNOWN
     with _record_locked(name):
@@ -340,10 +336,10 @@ def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     """`began` is when the event's hook started. Events can arrive in another order."""
     agent.why = report.why[:LONGEST_WHY] or agent.why
-    if report.prompted:
-        agent.turn_counted = False
     if report.heard and not agent.expects_first:  # the first one is from ae
         agent.waits_for_owner = False
+    if report.prompted or report.heard:
+        _note_handover(agent)
     _take_in_status(agent, report, began)
     if tools.OPEN not in agent.questions.values() and agent.status != NEEDS_YOU:
         agent.why = ""
@@ -369,29 +365,24 @@ def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
             return
         agent.threads.clear()
         agent.needs_you_after = clock() + STARTS_WITHIN  # for the first message to go in
-    if report.status == DONE or (agent.status == WORKING and report.status != WORKING):
-        _note_turn_ended(agent, report.same_turn)
     agent.status, agent.at = report.status, began
     agent.visited = False
     if report.said or report.status == DONE:
         agent.said = _both_ends(report.said)
 
 
-def _note_turn_ended(agent: Agent, same_turn: bool = False) -> None:
-    """Not one in which it only took over: until the owner answers, its handover still holds.
+def _note_handover(agent: Agent) -> None:
+    """Something came in, so what's there doesn't have it. From now on only a newer one will do.
 
-    `same_turn` is for one that had ended before, which may not have been counted then.
+    Not before the owner has answered a lead that takes over: until then its handover still holds.
     """
-    if agent.waits_for_owner:
-        return
-    if not (same_turn and agent.turn_counted):
-        agent.handover_before = agent.handover_then
-    agent.handover_then, agent.turn_counted = _handover_now(agent), True
+    if not agent.waits_for_owner:
+        agent.handover_then = _handover_now(agent)
 
 
 def handed_over_last(agent: Agent) -> bool:
-    """Whether a lead's handover is from its last turn, rather than from before it."""
-    return _handover_now(agent) != agent.handover_before
+    """Whether a lead wrote its handover after the last thing that came in."""
+    return agent.handover_then is not None and _handover_now(agent) != agent.handover_then
 
 
 def _handover_now(agent: Agent) -> str:
@@ -485,6 +476,7 @@ def deliver(name: str) -> None:
             with changing(name) as agent:
                 agent.before_typing = []
                 agent.typed_at = tick()
+                _note_handover(agent)  # its tool may be closed before it says so
                 agent.held = [held for held in agent.held if held["id"] != message["id"]]
 
 
@@ -535,7 +527,7 @@ def refresh(agent: Agent) -> Agent:
     if agent.status != STOPPED and _is_open(agent) is False:
         with changing(agent.name) as now:
             if now.run == agent.run and now.status != STOPPED:
-                _note_stopped(now)
+                now.status, now.since = STOPPED, clock()
         return now
     if agent.held:
         with suppress(AeError):
@@ -567,7 +559,7 @@ def close(name: str) -> Agent:
         terminal.close(agent.window)
     with changing(agent.name) as now:
         if now.run == agent.run and now.status != STOPPED:
-            _note_stopped(now)
+            now.status, now.since = STOPPED, clock()
     return now
 
 
@@ -582,12 +574,6 @@ def close_unless(name: str, refuse: Callable[[Agent], None]) -> Agent:
         with changing(name) as agent:
             agent.waits_for_owner = before
     return agent
-
-
-def _note_stopped(agent: Agent) -> None:
-    if agent.status == WORKING:
-        _note_turn_ended(agent)
-    agent.status, agent.since = STOPPED, clock()
 
 
 def everyone() -> list[Agent]:

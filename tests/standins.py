@@ -51,7 +51,6 @@ class StandInTool(tools.Tool):
                 question=tools.NONE,
                 alone=said.get("alone", True),
                 said=said.get("said", ""),
-                same_turn=said.get("same_turn", False),
             ),
             "failed": tools.Report(status.NEEDS_YOU, question=tools.NONE, why="had an error"),
             "ended": tools.Report(status.STOPPED),

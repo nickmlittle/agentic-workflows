@@ -46,7 +46,7 @@ When the owner says "break", they want a fresh lead to carry on from here, as a 
    - **Who is working on what,** and what you'd look at when each is done.
 3. Tell the owner to run `ae break` in a terminal of their own, in this folder, and end your turn. It closes you and opens the fresh lead. Only they can run it.
 
-Until they do, bring the handover up to date in every turn, also when it's only an agent's message or an `ae wait` that ended: `ae break` refuses one from before your last turn, as something would be missing.
+Until they do, bring the handover up to date in every turn, also when it's only an agent's message or an `ae wait` that ended: `ae break` refuses one from before the last thing that came in, as that would be missing.
 
 ### Taking over
 

@@ -60,9 +60,12 @@ def write_handover(text="We were on refunds.", ahead=0):
     """`ahead` is by how many seconds the file's clock is before Python's."""
     path = handover_path("shop")
     path.parent.mkdir(parents=True, exist_ok=True)
+    last = path.stat().st_mtime if path.exists() else 0
     path.write_text(text, encoding="utf-8")
-    if ahead:
-        os.utime(path, (time.time() + ahead,) * 2)
+    now = time.time() + ahead
+    if abs(now - last) < 1:  # a real one takes longer, and a file's time can move in steps
+        now = last + 1
+    os.utime(path, (now, now))
 
 
 def told(terminal, name=LEAD):
@@ -145,16 +148,15 @@ def test_not_without_a_handover(ae, lead, terminal, empty):
     assert 'Say "break" to it' in said and str(handover_path("shop")) in said
 
 
-@pytest.mark.parametrize("began", ["typed", "asked", None])
+@pytest.mark.parametrize("began", ["typed", "asked"])
 def test_not_with_one_from_before_its_last_turn(ae, handed_over, terminal, began):
-    """Also when its tool never said that the turn began, as for one without any step."""
-    if began:
-        hear(began)
+    """Also when that was only its own work reporting back."""
+    hear(began)
     hear("finished")
 
     said = refused(ae, terminal)
 
-    assert "older than its last turn" in said and 'Say "break" to it' in said
+    assert "came in after shop-lead wrote its handover" in said and 'Say "break" to it' in said
 
 
 @pytest.mark.parametrize("ahead", [-3600, -0.01, 0.01, 3600])
@@ -166,7 +168,7 @@ def test_it_does_not_go_by_the_time_of_the_file(ae, lead, terminal, ahead):
     assert agents.handed_over_last(agents.get(LEAD))
     hear("typed")
     hear("finished")
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
     hear("typed")
     write_handover("We were on refunds. They lean towards 500.", ahead=ahead)
@@ -178,33 +180,110 @@ def test_a_turn_that_was_cut_off_counts_too(ae, handed_over, terminal):
     hear("typed")
     hear("interrupted")
 
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
 
-def test_a_turn_that_was_sent_on_is_not_another_one(ae, handed_over):
-    """Or it would be refused every time."""
+@pytest.mark.parametrize("end", ["finished", "interrupted", "ended"])
+def test_what_it_does_by_itself_afterwards_leaves_it_as_it_was(ae, handed_over, end):
+    """Such as when a hook of the owner's sends it on: the turn then ends twice."""
     hear("step")
-    hear("finished", same_turn=True)
+    hear("step over")
+    hear(end)
 
     assert ae("break").exit_code == 0
 
 
-def test_one_that_was_sent_on_counts_if_its_first_end_did_not(ae, handed_over, terminal):
-    """As a helper of its own was still at work then."""
+def test_a_turn_that_ends_while_a_helper_works_counts_too(ae, lead, terminal):
+    """Seen in the real one: it's only done once the helper is, a few turns later."""
     hear("typed")
+    write_handover()
     hear("helper at work")
-    hear("finished", same_turn=True)
+    hear("typed")  # "Make it 500 instead"
+    hear("helper at work")
+    hear("asked")
+    hear("finished")
 
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
 
-def test_an_answer_to_a_fresh_lead_that_was_sent_on_counts(ae, took_over, terminal):
-    """Its first end wasn't counted, as the owner hadn't answered yet."""
+def test_what_came_in_after_it_was_written_counts_in_the_same_turn_too(ae, lead, terminal):
     hear("typed")
-    assert len(typed(terminal)) == 1  # the message that was held
-    hear("finished", same_turn=True)
+    write_handover()
+    hear("typed")
+    hear("finished")
 
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+@pytest.mark.parametrize("who", ["the fresh lead", "the owner"])
+def test_a_file_that_was_changed_earlier_does_not_have_what_came_in(ae, took_over, terminal, who):
+    if who == "the fresh lead":  # while it takes over
+        write_handover("We were on refunds, I read.")
+        hear("typed")
+    else:
+        hear("typed")
+        hear("finished")
+        write_handover("We were on refunds and emails.")
+        hear("typed")
+    assert len(typed(terminal)) == 1  # the message that was held
+    hear("finished")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+def test_a_message_counts_even_if_it_closes_before_taking_it_in(ae, handed_over):
+    agents.send(LEAD, "12 is ready")
+    ae("close", "lead")
+
+    result = ae("break")
+
+    assert result.exit_code == 1 and "came in after shop-lead wrote its handover" in result.stderr
+
+
+def test_one_from_before_a_lead_ae_could_not_see_stays_old(
+    ae, handed_over, terminal, standin_tool, owner_types
+):
+    for sees in (False, True):
+        ae("close", "lead")
+        standin_tool.reports_allowed = sees
+        owner_types(DOWN, ENTER)
+        ae("start")
+    assert "go by the tickets" in told(terminal)[-1]
+    first_turn("talk-3")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+def test_an_old_one_stays_old_for_the_lead_after_that(ae, handed_over, terminal, owner_types):
+    hear("typed")
+    hear("finished")
+    ae("close", "lead")
+    owner_types(DOWN, ENTER)
+    ae("start")
+    first_turn("talk-2")
+
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
+
+
+def test_what_a_removed_task_of_that_name_left_does_not_count(home, terminal):
+    write_handover()
+    tool, start = tools.get("standin"), tools.Start(LEAD, home / "gone")
+    project = home / "Projects" / "shop"
+    agents.launch(tool, start, project, terminal, "developer")
+    first_turn()
+    agents.close(LEAD)
+
+    agents.launch(tool, tools.Start(LEAD, project), project, terminal, "lead")
+
+    assert not agents.handed_over_last(agents.get(LEAD))
+
+
+def test_one_written_again_as_long_as_before_is_a_new_one(ae, handed_over):
+    hear("typed")
+    write_handover("We were on refundz.")
+    hear("finished")
+
+    assert ae("break").exit_code == 0
 
 
 def test_after_an_error_there_is_a_way_on(ae, lead, terminal):
@@ -234,7 +313,7 @@ def test_one_from_before_ae_knew_of_a_lead_is_older(ae, repo, terminal, owner_ty
     hear("typed")
     hear("finished")
 
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
 
 def test_one_brought_up_to_date_will_do(ae, handed_over):
@@ -462,7 +541,7 @@ def test_one_from_a_conversation_that_went_on_later_is_older(
     ae("start")
     first_turn()
 
-    assert "older than its last turn" in refused(ae, terminal)
+    assert "came in after shop-lead wrote its handover" in refused(ae, terminal)
 
 
 def test_a_lead_told_what_to_start_with_has_its_answer(ae, handed_over, terminal):

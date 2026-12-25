@@ -33,7 +33,7 @@ class Handover:
     """What the last lead of a project left for the next one."""
 
     written: float  # seconds since 1970
-    is_latest: bool  # known to have been written in its last turn
+    is_latest: bool  # known to have been written after the last thing that came in
 
 
 def first_message(

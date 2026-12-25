@@ -133,8 +133,8 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
     if handover is None:
         raise AeError(f"{lead.name} hasn't written a handover.", by_hand)
     if not handover.is_latest:
-        is_or_may = "is" if lead.reports else "may be"
-        raise AeError(f"The handover of {lead.name} {is_or_may} older than its last turn.", by_hand)
+        came = "came" if lead.reports else "may have come"
+        raise AeError(f"Something {came} in after {lead.name} wrote its handover.", by_hand)
 
 
 def handover_of(project: str, lead: Optional[agents.Agent]) -> Optional[briefing.Handover]:
