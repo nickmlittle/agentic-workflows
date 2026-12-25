@@ -24,12 +24,16 @@ class StandInTool(tools.Tool):
         self.found = Found(Path("standin"), "1.0")
         self.skill_folder = Path.home() / ".standin" / "skills"
         self.reports_allowed = True
+        self.limits_allowed = True
 
     def find(self):
         return self.found
 
     def reports_status(self, folder):
         return self.can(tools.STATUS) and self.reports_allowed
+
+    def keeps_limits(self, folder):
+        return self.can(tools.LIMITS) and self.limits_allowed
 
     def report(self, event, said):
         thread = said.get("thread", "")
@@ -66,7 +70,8 @@ class StandInTool(tools.Tool):
             if not self.can(tools.AUTO_PERMISSIONS):
                 raise self.refuse(tools.AUTO_PERMISSIONS)
             command.append("--auto")
-        return tools.Launch((*command, start.message), start.folder)
+        limits = {"STANDIN_LIMITS": str(start.limits)} if self.can(tools.LIMITS) else {}
+        return tools.Launch((*command, start.message), start.folder, limits)
 
 
 class LimitedTool(StandInTool):
@@ -76,6 +81,7 @@ class LimitedTool(StandInTool):
         tools.AUTO_PERMISSIONS: "Choose 'ask me' in ae setup.",
         tools.STATUS: "Look at its window.",
         tools.OWN_REVIEWER: "Use ae open --role reviewer.",
+        tools.LIMITS: "Watch what it merges.",
     }
 
 

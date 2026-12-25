@@ -115,6 +115,11 @@ def _look(module) -> Look:
                 says.append("not signed in")
             if module.can(tools.STATUS) and not module.reports_status(Path.home()):
                 notes.append("Its status reports are turned off, so ae can't see what it's doing.")
+            if module.can(tools.LIMITS) and not module.keeps_limits(Path.home()):
+                notes.append(
+                    "A company policy makes it ignore ae's rules, so it may open agents and merge "
+                    "without asking you."
+                )
         else:
             says = ["found"]
             if module.cannot:

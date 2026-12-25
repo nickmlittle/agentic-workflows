@@ -23,6 +23,8 @@ SERVER_RUNNING = {"id": "b1", "type": "shell", "status": "running", "command": "
 def no_policy(tmp_path, monkeypatch):
     """This laptop's own Claude Code settings stay out of the tests."""
     monkeypatch.setattr(claude, "POLICY_FOLDER", tmp_path / "policy")
+    monkeypatch.setattr(claude, "PREFERENCES_FOLDER", tmp_path / "preferences")
+    monkeypatch.setattr(claude, "REGISTRY_KEY", r"SOFTWARE\ae-tests\none")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
 
 

@@ -87,6 +87,15 @@ class ToolContract(ModuleContract):
             passed = passed.lower().replace("_", "-")
             assert not [word for word in SKIPS_ALL_CHECKS if word in passed]
 
+    def test_limits_change_what_is_started(self, module, begin, tmp_path):
+        if not module.can(tools.LIMITS):
+            assert not module.keeps_limits(tmp_path)
+            pytest.skip(f"{module.label} says it can't {tools.LIMITS}")
+        kinds = (None, tools.Limits(lead=True), tools.Limits("main"), tools.Limits("main", stays=True))
+        begun = [begin(self.start(tmp_path, limits=limits)) for limits in kinds]
+
+        assert all(begun.count(one) == 1 for one in begun)
+
     def test_resume_goes_back_to_a_conversation(self, module, tmp_path):
         start = self.start(tmp_path, message="")
         known = module.resume(start, "abc-123")

@@ -104,6 +104,7 @@ def open_lead(
         model=kept.everyday.model,
         effort=kept.everyday.effort,
         permissions=kept.permissions,
+        limits=tools.Limits(lead=True),
     )
     resume = lead is not None and not agents.why_not_pick_up(lead, tool, folder, agents.LEAD, "")
     if resume and pick_up is None:
@@ -347,6 +348,8 @@ def _make_and_launch(
     """`last_run` is the one whose conversation it picks up."""
     chosen, tool, terminal = _choices()
     tree = worktrees.make(project, name, tell)
+    kept = settings.load_project(project)
+    stays = bool(kept and kept.local_main)
     start = tools.Start(
         name=tree.folder.name,
         folder=tree.folder,
@@ -354,6 +357,7 @@ def _make_and_launch(
         model=choice.model,
         effort=choice.effort,
         permissions=chosen.for_tool(tool.name).permissions,
+        limits=None if role == agents.TASK else tools.Limits(tree.main_branch, stays),
     )
     try:
         return agents.launch(
