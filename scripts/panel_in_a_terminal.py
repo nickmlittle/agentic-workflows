@@ -188,6 +188,9 @@ def try_the_first_run():
         home = Path(folder)
         env = make_projects(home)
         os.environ.update(env)
+        for who in ("AUTHOR", "COMMITTER"):  # git doesn't know the owner yet
+            del os.environ[f"GIT_{who}_NAME"], os.environ[f"GIT_{who}_EMAIL"]
+        os.environ.pop("EMAIL", None)
         maps = home / "Projects" / "old-maps"
         # Nothing contacts it: its work stays here.
         origin = "https://github.com/someone/old-maps.git"
@@ -222,6 +225,14 @@ def try_the_first_run():
         owner.sees("Which birds came to the feeder")
         owner.show("Something new")
         owner.press(ENTER)
+        owner.sees("What's your name?", "isn't a sign-in", "enter go on")
+        owner.show("git has no name yet")
+        owner.press("Robin Finch", ENTER)
+        owner.sees("What's your email?", "enter save and go on")
+        owner.press("robin", ENTER)
+        owner.sees("An email needs an @")
+        owner.show("Nor an email")
+        owner.press("@example.com", ENTER)
         owner.sees("Opened bird-log-lead", "Projects")
         owner.show("Its lead is open")
         if saved("projects/bird-log.json")["local_main"] != "main":

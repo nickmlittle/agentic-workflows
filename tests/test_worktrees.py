@@ -297,6 +297,165 @@ def test_a_repo_that_has_commits_gets_no_other(repo, git):
     assert git("rev-parse", "HEAD", cwd=repo) == before
 
 
+def missing(folder):
+    with pytest.raises(worktrees.NoName) as refusal:
+        worktrees.add_first_commit(folder)
+    assert worktrees.needs_first_commit(folder)
+    return refusal.value
+
+
+def test_git_never_guesses_who_made_the_first_commit(new_repo, nameless):
+    refusal = missing(new_repo)
+
+    assert refusal.missing == ("name", "email") and refusal.folder == new_repo
+    assert "git doesn't know your name and email yet" in str(refusal)
+    assert 'git config --global user.name "your name"' in refusal.next_step
+    assert 'git config --global user.email "your email"' in refusal.next_step
+
+
+@pytest.mark.parametrize(("there", "lacks"), [("name", "email"), ("email", "name")])
+def test_only_what_git_lacks_is_missing(new_repo, nameless, git, there, lacks):
+    git("config", f"user.{there}", "me@users.noreply.github.com", cwd=new_repo)
+
+    refusal = missing(new_repo)
+
+    assert refusal.missing == (lacks,)
+    assert f"user.{lacks}" in refusal.next_step and f"user.{there}" not in refusal.next_step
+
+
+def test_a_name_for_only_the_author_is_not_enough(new_repo, nameless, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Robin")
+    monkeypatch.setenv("EMAIL", "robin@users.noreply.github.com")
+
+    assert missing(new_repo).missing == ("name",)
+
+
+def test_an_email_variable_git_is_told_to_ignore_does_not_count(
+    new_repo, nameless, git, monkeypatch
+):
+    monkeypatch.setenv("EMAIL", "robin@users.noreply.github.com")
+    git("config", "--global", "user.name", "Robin", cwd=new_repo)
+    git("config", "--global", "user.useConfigOnly", "true", cwd=new_repo)
+
+    assert missing(new_repo).missing == ("email",)
+
+
+@pytest.mark.parametrize("role", ["author", "committer"])
+def test_an_email_for_one_role_does_not_leave_the_other_empty(new_repo, nameless, git, role):
+    git("config", "user.name", "Robin", cwd=new_repo)
+    git("config", f"{role}.email", "robin@users.noreply.github.com", cwd=new_repo)
+
+    assert missing(new_repo).missing == ("email",)
+
+
+@pytest.mark.parametrize("empty", ["", " "])
+def test_an_empty_email_does_not_count(new_repo, nameless, git, monkeypatch, empty):
+    monkeypatch.setenv("EMAIL", empty)
+    git("config", "--global", "user.name", "Robin", cwd=new_repo)
+    git("config", "--global", "user.email", "", cwd=new_repo)
+    assert missing(new_repo).missing == ("email",)
+
+    worktrees.sign_as(new_repo, {"email": "robin@users.noreply.github.com"})
+
+    worktrees.add_first_commit(new_repo)
+
+
+@pytest.mark.parametrize(("roles", "lacks"), [
+    (["AUTHOR"], ("email",)), (["AUTHOR", "COMMITTER"], ("name",)),
+])
+def test_an_empty_email_variable_does_not_let_git_guess_the_rest(
+    new_repo, nameless, git, monkeypatch, roles, lacks
+):
+    for role in roles:
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "")
+    if "name" not in lacks:
+        git("config", "--global", "user.name", "Robin", cwd=new_repo)
+
+    assert missing(new_repo).missing == lacks
+
+
+def in_the_repo(git, folder, home, monkeypatch):
+    git("config", "user.name", "Robin", cwd=folder)
+    git("config", "user.email", "robin@users.noreply.github.com", cwd=folder)
+
+
+def for_some_folders(git, folder, home, monkeypatch):
+    theirs = home / "work.gitconfig"
+    git("config", "--file", str(theirs), "user.name", "Robin", cwd=folder)
+    git("config", "--file", str(theirs), "user.email", "robin@users.noreply.github.com", cwd=folder)
+    where = f"includeIf.gitdir/i:{folder.resolve().parent.as_posix()}/.path"
+    git("config", "--global", where, theirs.as_posix(), cwd=folder)
+
+
+def in_variables(git, folder, home, monkeypatch):
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Robin")
+    monkeypatch.setenv("EMAIL", "robin@users.noreply.github.com")
+
+
+@pytest.mark.parametrize("given", [in_the_repo, for_some_folders, in_variables])
+def test_a_name_and_email_from_anywhere_git_reads_will_do(
+    new_repo, nameless, git, home, monkeypatch, given
+):
+    given(git, new_repo, home, monkeypatch)
+
+    worktrees.add_first_commit(new_repo)
+
+    signed = git("log", "-1", "--format=%an %ae %cn %ce", cwd=new_repo)
+    assert signed == "Robin robin@users.noreply.github.com Robin robin@users.noreply.github.com"
+
+
+def test_what_is_wrong_with_something_else_is_not_taken_for_a_missing_name(
+    new_repo, nameless, git, home, monkeypatch
+):
+    in_the_repo(git, new_repo, home, monkeypatch)
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "not a date")
+
+    with pytest.raises(AeError, match="date") as refusal:
+        worktrees.add_first_commit(new_repo)
+
+    assert not isinstance(refusal.value, worktrees.NoName)
+
+
+@pytest.mark.parametrize("name", ["Robin Finch", 'Zoë "Zo" O\'Neil \\ #1; x', "-x", "--unset", "修理"])
+def test_git_is_told_the_name_and_email_as_typed(new_repo, nameless, git, name):
+    worktrees.sign_as(new_repo, {"name": name, "email": "robin@users.noreply.github.com"})
+
+    assert git("config", "--global", "user.name", cwd=new_repo) == name
+    assert git("config", "--global", "user.email", cwd=new_repo) == "robin@users.noreply.github.com"
+    worktrees.add_first_commit(new_repo)
+
+
+def test_what_was_set_meanwhile_is_never_changed(new_repo, nameless, git):
+    git("config", "--global", "user.name", "Robin", cwd=new_repo)
+
+    worktrees.sign_as(new_repo, {"name": "Someone Else", "email": "robin@users.noreply.github.com"})
+
+    assert git("config", "--global", "user.name", cwd=new_repo) == "Robin"
+    assert git("config", "--global", "user.email", cwd=new_repo) == "robin@users.noreply.github.com"
+
+
+def test_a_name_the_repo_empties_does_not_cost_the_one_for_all_repos(new_repo, nameless, git):
+    git("config", "--global", "user.name", "Robin", cwd=new_repo)
+    git("config", "--global", "user.email", "robin@users.noreply.github.com", cwd=new_repo)
+    git("config", "user.name", "", cwd=new_repo)
+
+    with pytest.raises(AeError):
+        worktrees.sign_as(new_repo, {"name": "Someone Else"})
+
+    assert git("config", "--global", "user.name", cwd=new_repo) == "Robin"
+
+
+def test_git_settings_that_cannot_be_written_are_explained(new_repo, nameless, home):
+    (home / "gitconfig.lock").write_text("", encoding="utf-8")  # as if git were writing them
+
+    with pytest.raises(worktrees.NoName) as refusal:
+        worktrees.sign_as(new_repo, {"name": "Robin", "email": "robin@users.noreply.github.com"})
+
+    assert "couldn't be saved" in str(refusal.value)
+    assert "git config --global user.name" in refusal.value.next_step
+
+
 def test_one_with_history_it_has_only_fetched_is_not_given_another_start(new_repo, origin, git):
     git("remote", "add", "origin", str(origin), cwd=new_repo)
     git("fetch", "--quiet", "origin", cwd=new_repo)
