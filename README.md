@@ -141,7 +141,7 @@ If nothing may be pushed anywhere, run this once, with the name of the repo's fo
 ae setup shop
 ```
 
-Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, and `ae finish` and Tidy up remove a worktree only when its work is on that branch. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Nothing stops an agent from pushing if it ignores that, so if it must be impossible, remove the remote.
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, and `ae finish` and Tidy up remove a worktree only when its work is on that branch. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Claude Code also refuses the usual ways to push (see [What agents can't do by themselves](#what-agents-cant-do-by-themselves)), but that isn't watertight. If pushing must be impossible, remove the remote.
 
 Run it again to change an answer, or use Setup in the panel. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
@@ -156,6 +156,20 @@ A file from an older `ae` is kept as `config.old.json` beside it.
 `ae setup` asks before adding a skill called `ae-lead` to your AI tool's skill folder. It tells the lead, developers, designers and reviewers how to work. The designer uses the Impeccable and Intent skills if you have them, and doesn't need them. Only `ae` starts it, and your other skills aren't touched.
 
 It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from then on. To go back to ae's version, delete the `ae-lead` folder and run `ae setup`.
+
+## What agents can't do by themselves
+
+With Claude Code, `ae` adds a few rules for the agents it opens. They hold in automatic mode too:
+
+- **A lead** has to ask you before it opens an agent, merges or pushes. The question shows the whole command, such as `ae open 14-refund --ticket 14`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools.
+- **Developers, designers and reviewers** can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
+- **Quick tasks** have no such rules, as you work with those agents yourself.
+
+**These catch slips. They aren't a sandbox.** They go by how a command is written, so an agent could still get past them, such as from inside a script. If the work stays on this laptop, nothing stops a developer from merging in the project's main folder. Your own Claude Code settings stay as they are.
+
+An agent gets its rules when it's opened. After an upgrade, or after changing whether a project's work stays on this laptop, close the ones that are open and open them again.
+
+A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 
 ## Working on ae
 

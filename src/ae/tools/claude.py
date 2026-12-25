@@ -5,17 +5,21 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import plistlib
+import re
 import shutil
 import sys
-from pathlib import Path, PureWindowsPath
+from hashlib import sha256
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Mapping
+from xml.parsers.expat import ExpatError
 
 from ae import files, hook, process, skill, worktrees
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import AUTO, config_dir, data_dir
 from ae.status import DONE, NEEDS_YOU, READY, STOPPED, WORKING
-from ae.tools import MAY_COME, NONE, OPEN, Launch, Report, Start, Tool
+from ae.tools import MAY_COME, NONE, OPEN, Launch, Limits, Report, Start, Tool
 
 # Where a company puts settings that nobody on the laptop can change.
 POLICY_FOLDER = Path(
@@ -24,6 +28,9 @@ POLICY_FOLDER = Path(
         "win32": r"C:\Program Files\ClaudeCode",
     }.get(sys.platform, "/etc/claude-code")
 )
+# The same from the software that manages the company's laptops.
+PREFERENCES_FOLDER = Path("/Library/Managed Preferences")  # on a Mac
+REGISTRY_KEY = r"SOFTWARE\Policies\ClaudeCode"  # on Windows
 
 # Each event `report` knows, and which kinds of it to hear about.
 EVENTS = {
@@ -42,6 +49,30 @@ EVENTS = {
 }
 STILL_AT_WORK = ("subagent", "workflow")  # their end starts another turn
 MAY_ASK = (*STILL_AT_WORK, "teammate")
+
+# Rules about commands match their text, wherever they are in a longer one. A rule can't have an
+# exception, so a lead asks before every `ae open`: without a role that's a developer.
+OPENING = ("ae open *", "ae task *", "ae review *")
+MERGING = (
+    "gh pr merge *",
+    "gh api *pulls/*/merge",
+    "gh api *pulls/*/merge *",
+    "gh api */merges",
+    "gh api */merges *",
+    "gh api *mergePullRequest*",
+    "gh api *PullRequestAutoMerge*",
+)
+# Options can come before the command too, as in `git -C folder push`. `-*` can also stand for
+# another command and what it's given, as in `git -C folder commit -m "Mend push"`. Asking once
+# too often does no harm, but refusing does. So a refusal looks for the name of the remote too.
+ANY_MERGE = ("gh pr -* merge *", "git merge *", "git -* merge *", "git pull * *", "git -* pull * *")
+ANY_PUSH = ("git push *", "git -* push", "git -* push *")
+PUSH = ("git push ", "git -* push *origin")
+# Main as the last word or before more, by its name or as the target of another branch.
+TO_MAIN = [
+    f"{start}{{0}}{end}" for start in ("* ", "*:", "*+", "*heads/") for end in ("", " *")
+]
+TO_ALL = [f"{git} push *{option}*" for git in ("git", "git -*") for option in ("--all", "--mirror")]
 
 
 class Claude(Tool):
@@ -79,7 +110,7 @@ class Claude(Tool):
         # "ask" is passed too, as Claude Code may otherwise start in auto mode.
         mode = {"ask": "default", "auto": "auto"}[start.permissions]
         command = ["claude", *conversation, "--name", start.name, "--permission-mode", mode]
-        command += ["--settings", str(self._settings_file())]
+        command += ["--settings", str(self._settings_file(start))]
         if start.model != AUTO:
             command += ["--model", start.model]
         if start.effort != AUTO:
@@ -88,20 +119,23 @@ class Claude(Tool):
             command += ["--", start.message]
         return Launch(tuple(command), start.folder)
 
-    def _settings_file(self) -> Path:
+    def _settings_file(self, start: Start) -> Path:
         """Passed with --settings, which adds to the owner's own settings and changes none.
 
         Agents may read their instructions and the project's notes without asking the owner.
+        Each set of limits has a file of its own, as open agents read theirs again when it changes.
         """
         hooks = {}
         for event, kinds in EVENTS.items():
             program, *args = hook.command(event)
             run = {"type": "command", "command": program, "args": args, "timeout": 10}
             hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
-        path = data_dir() / "claude-hooks.json"
         folders = (self.skill_folder / skill.NAME, config_dir() / "projects")
-        allow = {"allow": [_may_read(folder) for folder in folders]}
-        text = json.dumps({"hooks": hooks, "permissions": allow}, indent=2, ensure_ascii=False) + "\n"
+        limits = _limits(start.limits, start.folder) if start.limits else {}
+        rules = {"allow": [_may_read(folder) for folder in folders], **limits}
+        which = f"-{sha256(json.dumps(limits).encode()).hexdigest()[:12]}" if limits else ""
+        path = data_dir() / f"claude-hooks{which}.json"
+        text = json.dumps({"hooks": hooks, "permissions": rules}, indent=2, ensure_ascii=False) + "\n"
         try:
             # Agents that are open read it too, so it's only touched when it differs.
             if not path.exists() or files.read(path) != text:
@@ -119,6 +153,11 @@ class Claude(Tool):
         # The last one that says anything counts.
         said = [found.get("disableAllHooks") for found in (*usual, *rules)]
         return next((value for value in reversed(said) if value is not None), False) is not True
+
+    def keeps_limits(self, folder: Path) -> bool:
+        """A company policy can have only its own rules count."""
+        _, policies = _settings_for(folder)
+        return not any(policy.get("allowManagedPermissionRulesOnly") for policy in policies)
 
     def report(self, event: str, said: Mapping[str, Any]) -> Report | None:
         helper = str(said.get("agent_id") or "")  # only in a subagent
@@ -206,6 +245,7 @@ def _settings_for(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, An
         POLICY_FOLDER / "managed-settings.json",
         *sorted(POLICY_FOLDER.glob("managed-settings.d/*.json")),
     ]
+    managed = _in_registry() if sys.platform == "win32" else _in_preferences()
     main = None if sys.platform == "win32" else worktrees.main_of(folder)
     usual = [
         _own_folder() / "settings.json",
@@ -214,17 +254,62 @@ def _settings_for(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, An
         *([main / ".claude" / "settings.local.json"] if main else []),
         folder / ".claude" / "settings.local.json",
     ]
-    return [_read(path) for path in usual], [_read(path) for path in policy]
+    return [_read(path) for path in usual], [*(_read(path) for path in policy), *managed]
+
+
+def _in_preferences() -> list[dict[str, Any]]:
+    name = "com.anthropic.claudecode.plist"
+    found = []
+    for path in (PREFERENCES_FOLDER / name, *PREFERENCES_FOLDER.glob(f"*/{name}")):  # or per user
+        with contextlib.suppress(OSError, ValueError, ExpatError):
+            found.append(plistlib.loads(path.read_bytes()))
+    return [one for one in found if isinstance(one, dict)]
+
+
+def _in_registry() -> list[dict[str, Any]]:
+    import winreg  # only on Windows
+
+    found = []
+    for whose in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            with winreg.OpenKey(whose, REGISTRY_KEY) as key:
+                found.append(json.loads(winreg.QueryValueEx(key, "Settings")[0]))
+    return [one for one in found if isinstance(one, dict)]
+
+
+def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
+    """Claude Code's rules for them. Those that refuse count over any that allow."""
+    if limits.lead:
+        ask = _commands(*OPENING, *MERGING, *ANY_MERGE, *ANY_PUSH)
+        return {"ask": ask, "deny": [f"Edit({_inside(folder)})"]}
+    if limits.stays:
+        push = ("git push *", "git -* push", "git -* push *origin*", *TO_ALL)
+        return {"deny": _commands(*MERGING, *push)}
+    # The usual names too, as an agent has no business there and the real one may not be known.
+    names = dict.fromkeys(name for name in (limits.main, "main", "master") if name)
+    to_main = [f"{push}{end.format(name)}" for push in PUSH for name in names for end in TO_MAIN]
+    return {"deny": _commands(*MERGING, *to_main, *TO_ALL)}
+
+
+def _commands(*patterns: str) -> list[str]:
+    """In both shells. On Windows, refusing something in Bash alone would turn PowerShell off."""
+    return [f"{shell}({pattern})" for shell in ("Bash", "PowerShell") for pattern in patterns]
 
 
 def _may_read(folder: Path) -> str:
     """Claude Code's rule for reading everything in a folder without asking."""
-    with contextlib.suppress(ValueError):
-        return f"Read(~/{folder.relative_to(Path.home()).as_posix()}/**)"
+    return f"Read({_inside(folder)})"
+
+
+def _inside(folder: PurePath) -> str:
+    """Everything in a folder, as Claude Code's rules write it."""
     place = folder.as_posix()
     if folder.drive:  # C:/tools is written //c/tools
         place = f"/{folder.drive[0].lower()}{place[len(folder.drive):]}"
-    return f"Read(/{place}/**)"
+    place = f"/{place}"
+    with contextlib.suppress(ValueError):
+        place = f"~/{folder.relative_to(Path.home()).as_posix()}"
+    return re.sub(r"([\\\[\]*?])", r"\\\1", place) + "/**"  # or they'd stand for other letters
 
 
 def _read(path: Path) -> dict[str, Any]:
