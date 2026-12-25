@@ -83,10 +83,10 @@ class Agent:
     visited: bool = False  # whether the owner has gone to it since it last reported a status
     # For a lead that takes over: messages wait until the owner has answered it.
     waits_for_owner: bool = False
-    # When its last two turns ended, in this conversation or the one before. The last one
-    # began after the first of these, whether or not its tool said so.
-    turn_ended: float = 0
-    turn_ended_before: float = 0
+    # For a lead: how its handover's file was when its last turn ended, and the one before that,
+    # in this conversation or an earlier one. Not when they ended: files can go by another clock.
+    handover_then: str | None = None
+    handover_before: str | None = None
     turn_counted: bool = False  # whether the end of the turn it's in, or was in last, is in those
 
     @property
@@ -171,7 +171,6 @@ def launch(
     if resume and last_run and (before is None or before.run != last_run):
         raise AeError(f"{name} was opened again meanwhile.", "Try again.")
     session = before.session if before and resume else ""
-    ended = before.turn_ended if before and before.turn_ended else clock()  # none before now
     begin = tool.resume(start, session) if resume else tool.start(start)
     agent = Agent(
         name=name,
@@ -191,9 +190,11 @@ def launch(
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
         waits_for_owner=waits_for_owner,
-        turn_ended=ended,
-        turn_ended_before=(before.turn_ended_before if before else 0) or ended,
+        handover_then=before.handover_then if before else None,
+        handover_before=before.handover_before if before else None,
     )
+    if agent.handover_then is None:  # what's there now isn't from a turn that ae saw
+        agent.handover_then = agent.handover_before = _handover_now(agent)
     if not agent.reports or (tool.silent_until_message and not start.message):
         agent.status = UNKNOWN
     with _record_locked(name):
@@ -384,8 +385,22 @@ def _note_turn_ended(agent: Agent, same_turn: bool = False) -> None:
     if agent.waits_for_owner:
         return
     if not (same_turn and agent.turn_counted):
-        agent.turn_ended_before = agent.turn_ended
-    agent.turn_ended, agent.turn_counted = clock(), True
+        agent.handover_before = agent.handover_then
+    agent.handover_then, agent.turn_counted = _handover_now(agent), True
+
+
+def handed_over_last(agent: Agent) -> bool:
+    """Whether a lead's handover is from its last turn, rather than from before it."""
+    return _handover_now(agent) != agent.handover_before
+
+
+def _handover_now(agent: Agent) -> str:
+    """Something else each time it's written. Empty if there's none."""
+    if agent.role == LEAD:
+        with suppress(OSError):
+            found = settings.handover_path(agent.project_name).stat()
+            return f"{found.st_mtime_ns}/{found.st_size}"
+    return ""
 
 
 def _both_ends(said: str) -> str:

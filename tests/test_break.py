@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import time
 
 import pytest
 
@@ -55,10 +56,13 @@ def first_turn(session="talk-1"):
     hear("finished")
 
 
-def write_handover(text="We were on refunds."):
+def write_handover(text="We were on refunds.", ahead=0):
+    """`ahead` is by how many seconds the file's clock is before Python's."""
     path = handover_path("shop")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+    if ahead:
+        os.utime(path, (time.time() + ahead,) * 2)
 
 
 def told(terminal, name=LEAD):
@@ -151,6 +155,23 @@ def test_not_with_one_from_before_its_last_turn(ae, handed_over, terminal, began
     said = refused(ae, terminal)
 
     assert "older than its last turn" in said and 'Say "break" to it' in said
+
+
+@pytest.mark.parametrize("ahead", [-3600, -0.01, 0.01, 3600])
+def test_it_does_not_go_by_the_time_of_the_file(ae, lead, terminal, ahead):
+    """On Windows Python's clock can be 16 ms behind a file's, and a server's is its own."""
+    hear("typed")
+    write_handover(ahead=ahead)
+    hear("finished")
+    assert agents.handed_over_last(agents.get(LEAD))
+    hear("typed")
+    hear("finished")
+    assert "older than its last turn" in refused(ae, terminal)
+
+    hear("typed")
+    write_handover("We were on refunds. They lean towards 500.", ahead=ahead)
+    hear("finished")
+    assert ae("break").exit_code == 0
 
 
 def test_a_turn_that_was_cut_off_counts_too(ae, handed_over, terminal):

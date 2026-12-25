@@ -145,7 +145,7 @@ def handover_of(project: str, lead: Optional[agents.Agent]) -> Optional[briefing
         return None
     if not found.st_size:
         return None
-    known = lead is not None and lead.reports and found.st_mtime > lead.turn_ended_before
+    known = lead is not None and lead.reports and agents.handed_over_last(lead)
     return briefing.Handover(found.st_mtime, known)
 
 
