@@ -67,13 +67,19 @@ img { display: block; max-width: 100%; border: 1px solid var(--line); }
 (() => {
   const main = document.querySelector("main");
   const work = window.work;
-  if (!work) {
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
     main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
-    return;
   }
+})();
 
+function show(main, work) {
   const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
-  const list = (items) => (items || []).filter((item) => safe(item));
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
   const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
 
   const MARKS = ["missing", "different", "not checked", "same"];
@@ -81,7 +87,7 @@ img { display: block; max-width: 100%; border: 1px solid var(--line); }
     const mark = safe(example.mark).toLowerCase();
     return MARKS.includes(mark) ? mark : "not checked";
   };
-  const examples = (work.examples || []).filter(Boolean);
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
   const others = list(work.others);
   const counted = MARKS
     .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
@@ -105,7 +111,7 @@ img { display: block; max-width: 100%; border: 1px solid var(--line); }
   };
   const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
     <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
-  const pictures = (work.pictures || []).filter(Boolean);
+  const pictures = all(work.pictures);
   const why = safe(work.noPictures);
 
   const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
@@ -113,11 +119,12 @@ img { display: block; max-width: 100%; border: 1px solid var(--line); }
   const unchecked = list(work.unchecked);
   const open = list(work.open);
   const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
 
   document.title = `Is it right? ${String(work.title ?? "")}`;
   main.innerHTML = `
     <h1>Is it right? ${safe(work.title)}</h1>
-    <p class="soft">Signed off: ${safe(work.page) ? `<a href="${safe(work.page)}">${version}</a>` : version}.
+    <p class="soft">Signed off: ${page ? `<a href="${page}">${version}</a>` : version}.
       Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
     <p class="count">${counted}${more}</p>
 
@@ -148,7 +155,7 @@ img { display: block; max-width: 100%; border: 1px solid var(--line); }
       }
     }
   });
-})();
+}
 </script>
 </body>
 </html>

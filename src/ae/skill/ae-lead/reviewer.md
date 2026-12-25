@@ -15,10 +15,10 @@ Prove a finding by running it where you can. Skip style and taste.
 
 **If the ticket has a sign-off,** the owner said yes to exactly that version, and hears from you whether they got it. The latest sign-off on the ticket counts.
 
-- Check that the version is the one they saw: `git rev-parse 21-refund-screen:drawings/14-refund/v3.html`, with the branch under review and the ticket's page, prints the number on the ticket. Where the sign-off's words differ from it, the words count.
+- Check that the version is the one they saw: `git rev-parse 21-refund-screen:drawings/14-refund/v3.html`, with the branch under review and the ticket's page, prints the number on the ticket. If the version is a commit, `git switch --detach` to it to run it, then switch back; if it's a worked example, it's in the ticket comment named. Where the sign-off's words differ from it, the words count.
 - Open that version and the finished thing, and go through both in the same states and sizes. Try each example yourself: a test that passes may test something else. Then look for what no example mentions: something moved, reworded, left out or added, or anything it says it doesn't do.
 - The developer has made a page with pictures of both, `right.html`. Check that each pair really shows the same state and size, and that it's how the work looks now.
-- In your answer, give each example a mark by its number: **same**, **different** or **missing**, with what you saw. Then any other differences, and what you couldn't check. No mark for what you couldn't try, and never a guess: the owner relies on these. A difference is a finding, even if you like it better.
+- In your answer, give each example a mark by its number: **same**, **different** or **missing**, with what you saw. Then any other differences, and what you couldn't check. No mark for an example that the ticket says is another ticket's, or for what you couldn't try, and never a guess: the owner relies on these. A difference is a finding, even if you like it better.
 
 **Your answer** is **ready** or **not ready**, then at most 10 findings, most important first. Mark each **must fix**, **should fix** or **note**, and say where it is, what goes wrong with an example, and the smallest fix. "Ready, nothing found" is a good answer. Marks for a sign-off come on top of the 10.
 

@@ -21,6 +21,7 @@ RUN = """
 const { scripts, work } = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const main = { innerHTML: "", querySelectorAll: () => [] };
 global.window = global;
+global.addEventListener = () => {};
 global.document = { title: "", querySelector: () => main };
 const run = (text) => { try { (0, eval)(text); } catch (error) { console.error(String(error)); } };
 if (work === null) run(scripts[0]); else global.work = work;
@@ -162,3 +163,26 @@ def test_the_template_as_it_ships_claims_nothing():
 
 def test_it_needs_no_server_or_internet():
     assert not re.search(r'(src|href)="?(https?:)?//|fetch\(|import |@import|type="module"', PAGE)
+
+
+def test_one_line_where_a_list_belongs_is_shown_all_the_same():
+    html = shown({"open": "npm start", "unchecked": "A real phone", "others": "The button is grey"})
+
+    assert "npm start" in html and "A real phone" in html and "The button is grey" in html
+
+
+def test_an_example_given_as_a_line_keeps_its_words():
+    html = shown({"examples": ["It fits a phone"], "others": [{"says": "The button is grey"}]})
+
+    assert headline(html) == "1 not checked, and 1 other difference"
+    assert "It fits a phone" in html and "The button is grey" in html
+
+
+def test_what_it_cannot_make_a_page_of_says_so():
+    assert "can&#39;t be read" in shown(top='window.work = { get title() { throw Error("half a") } }')
+
+
+def test_the_version_is_a_link_only_to_a_page_beside_it():
+    html = shown({"version": "v3", "page": "javascript:alert(1)"})
+
+    assert "v3" in html and "href" not in html
