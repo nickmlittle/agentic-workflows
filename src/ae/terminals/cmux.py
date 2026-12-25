@@ -45,7 +45,7 @@ STAND_INS = "/cmux-cli-shims/"
 # so also where cmux refuses to listen, and a cmux that's running takes a change up by itself.
 CONTROL = "automation.socketControlMode"
 INSIDE, OFF, AUTOMATION = "cmuxOnly", "off", "automation"
-CLOSED = {INSIDE: "a terminal in cmux", OFF: "no terminal yet: cmux is closed to ae"}
+CLOSED = {INSIDE: "a terminal in cmux", OFF: "no terminal yet"}
 # What an owner may have chosen in cmux instead, which ae never changes.
 CHOSEN = {
     AUTOMATION: ("Automation mode", "any terminal"),
@@ -53,8 +53,11 @@ CHOSEN = {
     "allowAll": ("Full open access", "any terminal"),
 }
 RUN_IT_THERE = "Run ae in a terminal in cmux."
-NOT_TAKEN_UP = (
-    "cmux has the new setting, but only uses it once it's opened again, which closes your agents."
+# ae can't tell which: a choice in cmux's window counts for more than its file until that changes.
+NOT_USED = (
+    "cmux's file has Automation mode, but cmux isn't using it. If you chose another mode in its "
+    "Settings, change it there. Otherwise it's used once cmux is opened again, which closes your "
+    "agents."
 )
 STARTS_WITHIN = 20  # seconds, for cmux itself
 TAKES_UP_WITHIN = 5  # for a running cmux to take up a change
@@ -237,14 +240,20 @@ class Cmux(Terminal):
                 raise
         if _takes_up(lambda now: now == AUTOMATION):
             return "ae can now be started from any terminal. Setup can turn that off again."
-        return f"Not yet: {NOT_TAKEN_UP}"
+        return (
+            "cmux has the new setting, but only uses it once it's opened again, which closes your "
+            "agents."
+        )
 
     def stop_anywhere(self) -> str:
         _only_the_owner()
-        now = _anywhere(_control())
+        control = _control()
+        now = _anywhere(control)
         if not now.by_ae:
             raise AeError(now.why_not or "It's off already.")
         before = _noted("before")
+        if control.now in CLOSED and control.now != _noted("was"):
+            before = control.now  # the owner has since chosen this in its window
         if before in CLOSED:
             _own("config", "set", CONTROL, before)
         else:
@@ -288,17 +297,16 @@ def _anywhere(control: Control) -> Anywhere:
         was = CLOSED.get(_noted("was"), CLOSED[INSIDE])
     if now in CLOSED and in_file == AUTOMATION:
         return Anywhere(
-            "any terminal, once cmux is reopened",
+            "any terminal, but cmux isn't using that yet",
             was=was,
-            why_not="cmux's file has Automation mode, but cmux doesn't use it yet. It will once "
-            "it's opened again, unless you chose something else in its Settings.",
+            why_not=NOT_USED,
         )
     chosen = in_file if now in CLOSED and in_file and in_file not in CLOSED else now
     if chosen not in CLOSED:
         name, says = CHOSEN.get(chosen, (chosen, "as you set it in cmux"))
         if chosen == AUTOMATION and was:
             return Anywhere(says, was=was)
-        return Anywhere(says, why_not=f"You chose {name} in cmux, so ae leaves it alone.")
+        return Anywhere(says, why_not=f"cmux's own settings say {name}, so ae leaves it alone.")
     listens = "cmux only listens to programs started in it."
     if now == OFF:
         listens = "cmux listens to no program at all, by its settings."
@@ -315,11 +323,11 @@ def _anywhere(control: Control) -> Anywhere:
 def _shut_out(what: str, control: Control) -> ShutOut:
     now = _anywhere(control)
     if now.question:
-        next_step = RUN_IT_THERE
+        next_step = RUN_IT_THERE if control.now == INSIDE else "Setup can change that."
         if not owner.can_be_asked():
-            next_step += " In `ae setup`, the owner can let it start from any terminal."
+            next_step += " In `ae setup`, the owner can let ae start from any terminal."
     elif control.in_file == AUTOMATION and not control.managed:
-        next_step = f"{NOT_TAKEN_UP} Until then: {RUN_IT_THERE}"
+        next_step = f"{NOT_USED} Until then: {RUN_IT_THERE}"
     else:
         next_step = f"{RUN_IT_THERE} {now.why_not}"
     return ShutOut(what, next_step, Cmux.name, now.question)

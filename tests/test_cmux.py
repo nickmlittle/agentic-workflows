@@ -734,7 +734,7 @@ def test_what_the_owner_chose_in_cmux_is_left_alone_and_said(module, outside, mo
     now = module.anywhere()
 
     assert not now.question and not now.by_ae
-    assert now.why_not == f"You chose {name} in cmux, so ae leaves it alone."
+    assert now.why_not == f"cmux's own settings say {name}, so ae leaves it alone."
     for change in (module.start_anywhere, module.stop_anywhere):
         with pytest.raises(AeError, match="leaves it alone"):
             change()
@@ -751,6 +751,27 @@ def test_a_choice_made_in_cmux_after_a_yes_is_the_owners(module, outside, mode):
         module.stop_anywhere()
 
     assert outside.goes_by == mode
+
+
+@pytest.mark.parametrize("in_file", [None, "cmuxOnly"])
+def test_closing_cmux_in_its_window_after_a_yes_is_kept(module, outside, in_file):
+    outside.put_in_file(in_file)
+    module.start_anywhere()
+    outside.goes_by = "off"
+
+    module.stop_anywhere()
+
+    assert outside.goes_by == "off" and not module.anywhere().by_ae
+
+
+def test_a_refusal_after_that_does_not_only_say_to_open_cmux_again(module, outside):
+    module.start_anywhere()
+    outside.goes_by = "cmuxOnly"
+
+    with pytest.raises(terminals.ShutOut) as refused:
+        module.get_ready()
+
+    assert "If you chose another mode in its Settings, change it there." in refused.value.next_step
 
 
 @pytest.mark.parametrize("is_running", [True, False])
@@ -859,7 +880,7 @@ def test_a_running_cmux_that_does_not_take_it_up_is_said_and_not_restarted(
 
     assert "only uses it once it's opened again, which closes your agents" in said
     assert outside.opened_with == []
-    assert module.anywhere().says == "any terminal, once cmux is reopened"
+    assert module.anywhere().says == "any terminal, but cmux isn't using that yet"
     if not is_inside:
         with pytest.raises(terminals.ShutOut) as refused:
             module.get_ready()
@@ -901,6 +922,16 @@ def test_only_who_cannot_be_asked_is_told_what_the_owner_can_do(
 
     assert "Run ae in a terminal in cmux." in refused.value.next_step
     assert ("ae setup" in refused.value.next_step) != is_here
+
+
+def test_one_that_listens_to_nothing_is_not_said_to_work_in_cmux(module, outside, monkeypatch):
+    monkeypatch.setattr("ae.owner.can_be_asked", lambda: True)
+    outside.goes_by = "off"
+
+    with pytest.raises(terminals.ShutOut) as refused:
+        module.get_ready()
+
+    assert refused.value.next_step == "Setup can change that."
 
 
 @pytest.mark.parametrize("is_running", [True, False])

@@ -132,14 +132,32 @@ def test_a_refused_task_is_asked_what_to_do_only_once(
     assert "Mend the door" in task.launch.command[-1]
 
 
-def test_a_break_that_cannot_open_a_new_lead_leaves_the_last_one(shop, gate, terminal):
+def test_a_break_that_cannot_open_a_new_lead_leaves_the_last_one(
+    shop, gate, terminal, monkeypatch
+):
     was, terminal.now = terminal.now, Anywhere("any terminal", was="a terminal in it")
     opening.open_lead("shop", lambda line: None, pick_up=False)
     terminal.now = was
     terminal.close = lambda window: pytest.fail("It closed the last lead")
+    monkeypatch.setattr(opening, "_must_have_handed_over", lambda lead: None)
 
     with pytest.raises(ShutOut):
         opening.change_lead("shop", lambda line: None)
+
+
+def test_nothing_is_asked_for_what_ae_would_refuse_anyway(
+    ae, in_shop, gate, terminal, owner_types
+):
+    was, terminal.now = terminal.now, Anywhere("any terminal", was="a terminal in it")
+    opening.open_lead("shop", lambda line: None, pick_up=False)
+    opening.quick_task("shop", "door", lambda line: None)
+    terminal.now = was
+    owner_types("y")
+
+    assert "so it has no pull requests" in ae("review", "5").stderr
+    assert "shop-lead" in ae("break").stderr
+    assert "already open" in ae("open", "door").stderr
+    assert gate == []
 
 
 def test_the_refusal_is_found_behind_other_words():
