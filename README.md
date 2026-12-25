@@ -113,6 +113,8 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
 
+**Ask the lead for something new**, in a sentence. It reads up, comes back with a question, and has a prototype made: a page you open with a double-click and can really use. Say what's wrong with it in your own words, and you get the next version, with the earlier ones still there. Nothing is built until you say yes. Start with "idea:" to have a thought written down for later instead.
+
 **An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it on its project's page. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
 
 After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
@@ -151,7 +153,7 @@ A file from an older `ae` is kept as `config.old.json` beside it.
 
 ## What agents are told
 
-`ae setup` asks before adding a skill called `ae-lead` to your AI tool's skill folder. It tells the lead, developers, designers and reviewers how to work. Only `ae` starts it, and your other skills aren't touched.
+`ae setup` asks before adding a skill called `ae-lead` to your AI tool's skill folder. It tells the lead, developers, designers and reviewers how to work. The designer uses the Impeccable and Intent skills if you have them, and doesn't need them. Only `ae` starts it, and your other skills aren't touched.
 
 It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from then on. To go back to ae's version, delete the `ae-lead` folder and run `ae setup`.
 
