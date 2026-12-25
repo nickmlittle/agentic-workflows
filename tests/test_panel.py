@@ -91,13 +91,20 @@ class Owner:
 
 # Invented projects, as they'd look
 
+NOW = int(time.time())
+
+
+@pytest.fixture
+def stopped_clock(monkeypatch):
+    """For a test that compares minutes. It may run long after this file was loaded."""
+    monkeypatch.setattr(agents, "clock", lambda: NOW)
+
 
 def agent(project, name, status=WORKING, minutes=0, role="developer", **more):
     role = "lead" if name == "lead" else role
-    now = time.time()
     return agents.Agent(
         f"{project}-{name}", f"/work/{project}", f"/work/{project}-{name}", "standin", "standin",
-        role=role, status=status, since=now - minutes * 60, needs_you_after=now + 60, **more,
+        role=role, status=status, since=NOW - minutes * 60, needs_you_after=NOW + 60, **more,
     )
 
 
@@ -110,7 +117,7 @@ def quick_hands(monkeypatch):
 def seen(*there, names=NAMES[:3], days=()):
     days = [*days, *[0] * len(names)]
     found = [
-        Project(name, Path("/work") / name, time.time() - day * 86400, True, True,
+        Project(name, Path("/work") / name, NOW - day * 86400, True, True,
                 tuple(one for one in there if one.project == f"/work/{name}"))
         for name, day in zip(names, days)
     ]
@@ -124,7 +131,7 @@ BUSY = (agent("harbor-shop", "19-emails"), agent("tide-tables", "8-low-tide"),
         agent("recipe-box", "lead"))
 
 
-def test_the_first_page_is_one_list_with_who_needs_the_owner_first():
+def test_the_first_page_is_one_list_with_who_needs_the_owner_first(stopped_clock):
     here = Owner(seen(REFUND, SHOP_LEAD, TIDE_LEAD, *BUSY))
 
     assert here.text == """\
