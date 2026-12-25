@@ -147,6 +147,7 @@ def test_the_first_page_is_one_list_with_who_needs_the_owner_first(stopped_clock
      tide-tables                      1 needs you, 1 working
      recipe-box                       1 working
 
+   Start something new
    Start on a repo I already have
    Something else
 
@@ -165,7 +166,7 @@ def test_with_no_projects_it_asks_what_you_have():
     here = Owner(Overview())
 
     assert "What do you have?" in here.text
-    assert here.rows() == ["A repo", "Something else"]
+    assert here.rows() == ["Start something new", "A repo", "Something else"]
 
 
 def test_no_choice_is_there_that_is_not_built_yet():
@@ -598,6 +599,180 @@ def test_a_mistake_in_ae_does_not_close_the_panel(shop, terminal, monkeypatch):
     here.choose("shop", "fix-login")
 
     assert "Something went wrong" in here.text and here.panel.busy == ""
+
+
+# Something new
+
+
+@pytest.fixture
+def nothing_yet(terminal, home, monkeypatch):
+    """A laptop with settings and no projects, nor a folder for them."""
+    monkeypatch.chdir(home)
+    return home / "Projects"
+
+
+def start(name, idea=None):
+    here = Owner().choose("Start something new").write(name)
+    return here if idea is None else here.write(idea)
+
+
+def test_something_new_is_made_and_its_lead_opened_with_the_idea(nothing_yet, terminal, git):
+    here = Owner()
+    assert here.here == "Start something new"
+    here.choose("Start something new").write("Bird Log")
+    folder = nothing_yet / "bird-log"
+    assert "ae makes the folder" in here.text and "bird-log. For another name" in here.text
+    assert "stays on this laptop. `ae setup bird-log` can" in " ".join(here.text.split())
+    assert not nothing_yet.exists()
+
+    here.write("Which birds came to the feeder")
+
+    assert opened(terminal) == ["bird-log-lead"]
+    assert message(terminal, "bird-log-lead").endswith("now: Which birds came to the feeder")
+    assert load_project("bird-log") == ProjectSettings(local_main="main")
+    assert git("branch", "--show-current", cwd=folder) == "main"
+    assert git("rev-list", "--count", "main", cwd=folder) == "1"
+    assert os.listdir(folder) == [".git"]
+    assert "Opened bird-log-lead" in here.text and here.here.startswith("bird-log")
+
+
+def test_the_idea_may_be_left_empty(nothing_yet, terminal):
+    start("bird-log", "")
+
+    assert message(terminal, "bird-log-lead").endswith("where things stand.")
+
+
+@pytest.mark.parametrize(("typed", "name"), [
+    ("Mum's Café  list!", "mums-cafe-list"), ("..bird..log..", "bird-log"), ("2048", "2048"),
+])
+def test_a_name_is_made_tidy(typed, name):
+    assert projects.name_for(typed) == name
+
+
+@pytest.mark.parametrize("typed", [
+    "", "..", "../escaped", "..\\escaped", "/etc", "C:\\work", "修理", "a" * 41,
+    "CON", "nul", "Com1", "lpt9", "-",
+])
+def test_a_name_that_will_not_do_is_refused_and_can_be_changed(nothing_yet, terminal, typed):
+    here = start(typed)
+
+    assert "What do you want to call it?" in here.text and here.panel.message
+    assert here.panel.frame.typed == typed and not nothing_yet.exists()
+
+
+def test_a_folder_that_is_there_is_never_touched(shop, terminal, git):
+    notes = shop.with_name("notes")
+    notes.mkdir()
+    before = git("rev-parse", "HEAD", cwd=shop)
+
+    for name in ("Shop", "notes"):
+        here = start(name)
+        assert "There's already something called" in here.text
+        assert "What do you want to call it?" in here.text
+
+    assert os.listdir(notes) == [] and git("rev-parse", "HEAD", cwd=shop) == before
+    here.write("bird-log").write("")
+    assert opened(terminal) == ["bird-log-lead"]
+
+
+def test_a_folder_that_comes_while_the_idea_is_typed_is_not_touched(nothing_yet, terminal):
+    here = start("bird-log")
+    (nothing_yet / "bird-log").mkdir(parents=True)
+
+    here.write("Birds")
+
+    assert "There's already something called bird-log" in here.text
+    assert "go on from there" not in here.text
+    assert os.listdir(nothing_yet / "bird-log") == [] and load_project("bird-log") is None
+
+
+@pytest.mark.parametrize("left", [
+    lambda: save_project("bird-log", ProjectSettings()),
+    lambda: settings.handover_path("bird-log").write_text("Old", encoding="utf-8"),
+    lambda: settings.project_notes_path("bird-log").write_text("Old", encoding="utf-8"),
+    lambda: settings.tickets_dir("bird-log").mkdir(parents=True),
+    lambda: (agents.folder().mkdir(parents=True),
+             agents.record_path("bird-log-lead").write_text("{}", encoding="utf-8")),
+], ids=["settings", "handover", "notes", "tickets", "lead"])
+def test_nothing_of_an_earlier_project_is_taken_over(nothing_yet, terminal, left):
+    save_project("shop", LOCAL)  # which makes the folder that some of those go in
+    here = Owner()
+    left()
+
+    here.choose("Start something new").write("bird-log")
+
+    assert "from an earlier project called bird-log" in " ".join(here.text.split())
+    assert not nothing_yet.exists()
+
+
+def test_esc_goes_back_to_the_name_and_keeps_the_idea(nothing_yet, terminal):
+    here = start("bird-log")
+    here.panel.frame.typed = "Which birds came"
+    here.panel.escape()
+    assert here.panel.frame.typed == "bird-log"
+
+    here.write("Owl log")
+
+    assert here.panel.frame.typed == "Which birds came" and "owl-log" in here.text
+
+
+def test_a_lead_that_does_not_open_can_be_tried_again(nothing_yet, terminal, monkeypatch, git):
+    here = start("bird-log")
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room.", "Close one."))
+        )
+        here.write("Which birds came")
+    assert "No room. Close one. Then press enter to go on" in here.text
+    assert here.panel.frame.typed == "Which birds came" and "ae has made the folder" in here.text
+    (nothing_yet / "bird-log" / "mine.txt").write_text("mine", encoding="utf-8")
+
+    here.panel.escape()  # also by way of the name
+    here.write("bird-log").write("Which birds came")
+
+    assert opened(terminal) == ["bird-log-lead"]
+    assert message(terminal, "bird-log-lead").endswith("Which birds came")
+    assert git("rev-list", "--count", "main", cwd=nothing_yet / "bird-log") == "1"
+    assert (nothing_yet / "bird-log" / "mine.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_without_a_name_for_git_it_says_what_to_do(nothing_yet, terminal, monkeypatch, git):
+    here = start("bird-log")
+    with monkeypatch.context() as nameless:
+        for who in ("AUTHOR", "COMMITTER"):
+            nameless.delenv(f"GIT_{who}_NAME")
+            nameless.delenv(f"GIT_{who}_EMAIL")
+        nameless.delenv("EMAIL", raising=False)
+        here.write("Which birds came")
+        said = " ".join(here.text.split())
+        assert "git doesn't know your name and email yet" in said
+        assert "git config --global user.name" in said and "Then press enter" in said
+        assert here.panel.frame.typed == "Which birds came" and load_project("bird-log") is None
+
+        git("config", "--global", "user.name", "Test", cwd=nothing_yet)
+        git("config", "--global", "user.email", "test@users.noreply.github.com", cwd=nothing_yet)
+        here.panel.enter()
+
+    assert opened(terminal) == ["bird-log-lead"]
+    assert git("rev-list", "--count", "main", cwd=nothing_yet / "bird-log") == "1"
+
+
+def test_a_projects_folder_that_cannot_be_made_is_said(nothing_yet, terminal):
+    nothing_yet.write_text("a file", encoding="utf-8")
+
+    here = start("bird-log", "Birds")
+
+    assert "is a file, not a folder." in " ".join(here.text.split())
+    assert here.panel.frame.typed == "Birds" and "go on from there" not in here.text
+
+
+def test_the_pages_for_something_new_fit_the_smallest_window(nothing_yet, terminal):
+    here = Owner(size=(80, 20)).choose("Start something new")
+    for _ in range(2):
+        lines = here.lines()
+        assert max(map(width, lines)) <= 79 and len(lines) + 1 <= 20
+        assert "more below" not in here.text
+        here.write("a" * 40)
 
 
 # Taking on a repo

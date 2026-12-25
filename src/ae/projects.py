@@ -5,7 +5,9 @@ The answers stay on the laptop and are never written to the repo.
 
 from __future__ import annotations
 
+import os
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -14,9 +16,18 @@ from typing import Any, Sequence
 import questionary
 import typer
 
-from ae import checks, owner, process, tickets, worktrees
+from ae import agents, checks, owner, process, tickets, worktrees
 from ae.errors import AeError
-from ae.settings import ProjectSettings, load_project, save_project
+from ae.settings import (
+    ProjectSettings,
+    handover_path,
+    load_project,
+    load_settings,
+    project_notes_path,
+    project_path,
+    save_project,
+    tickets_dir,
+)
 
 style = questionary.Style(owner.LOOK)
 text = partial(questionary.text, style=style)
@@ -25,6 +36,10 @@ select = partial(questionary.select, style=style)
 checkbox = partial(questionary.checkbox, style=style)
 
 ON_GITHUB = re.compile(r"github\.com[:/]([\w-]+/[\w.-]+?)(?:\.git)?/?$", re.ASCII)
+
+LONGEST_NAME = 40  # of a new project, as its worktrees' folders begin with it
+# What Windows won't call a folder. Refused on a Mac too, as the project may move.
+NOT_FOLDERS = re.compile(r"con|prn|aux|nul|(com|lpt)[0-9]")
 
 
 def pick(question: str, choices: Sequence[tuple[str, Any]]) -> Any:
@@ -173,6 +188,62 @@ def take_on(
         worktrees.add_first_commit(repo.folder)
     tickets.choose(project, settings, owner.agree)  # which are files, so it asks nothing
     return settings
+
+
+def name_for(typed: str) -> str:
+    """A tidy name for a new project's folder, from what the owner calls it."""
+    if "/" in typed or "\\" in typed:
+        raise AeError("That's a path.", "Give only a name: ae makes the folder in your projects folder.")
+    letters = unicodedata.normalize("NFKD", typed).encode("ascii", "ignore").decode().lower()
+    name = "-".join(re.findall(r"[a-z0-9]+", letters.replace("'", "")))
+    if not name:
+        raise AeError("A name needs a letter from a to z, or a digit.")
+    if len(name) > LONGEST_NAME:
+        raise AeError(f"That's too long for a folder: use at most {LONGEST_NAME} characters.")
+    if NOT_FOLDERS.fullmatch(name):
+        raise AeError(f"Windows doesn't allow a folder called {name}.", "Choose another name.")
+    return name
+
+
+def must_be_new(name: str) -> None:
+    """Refuse a name that's in use, or that ae still has something under: a new lead would go by it."""
+    chosen = load_settings()
+    if os.path.lexists(chosen.projects_path / name):
+        raise _already_there(name)
+    kept = (project_path(name), project_notes_path(name), handover_path(name), tickets_dir(name),
+            agents.record_path(f"{name}-{agents.LEAD}"))
+    if any(path.exists() for path in kept):
+        raise AeError(
+            f"ae still has settings, tickets or a lead from an earlier project called {name}.",
+            "Choose another name.",
+        )
+
+
+def make_folder(name: str) -> None:
+    """A new project's, which must not be there yet."""
+    must_be_new(name)
+    projects = load_settings().projects_path
+    try:
+        projects.mkdir(parents=True, exist_ok=True)
+        (projects / name).mkdir()
+    except FileExistsError as error:
+        if projects.is_dir():  # it came just now
+            raise _already_there(name) from error
+        raise AeError(f"{projects} is a file, not a folder.", "Change it under Setup.") from error
+    except OSError as error:
+        raise AeError(f"Can't make {projects / name}: {error}") from error
+
+
+def _already_there(name: str) -> AeError:
+    folder = load_settings().projects_folder
+    return AeError(f"There's already something called {name} in {folder}, which ae leaves alone.",
+                   "Choose another name.")
+
+
+def begin(name: str) -> None:
+    """git and settings for a folder that `make_folder` made. Its work stays on this laptop."""
+    worktrees.start_repo(load_settings().projects_path / name)
+    take_on(name, stays=True)
 
 
 def ask(project: str) -> ProjectSettings:

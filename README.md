@@ -76,6 +76,7 @@ Type `ae`. If nothing is set up yet, it shows what it found, how it will start a
      tide-tables                      1 needs you, 1 working
      recipe-box                       1 working
 
+   Start something new
    Start on a repo I already have
    Something else
 ```
@@ -83,6 +84,8 @@ Type `ae`. If nothing is set up yet, it shows what it found, how it will start a
 **Needs you** has the agents that can't go on without you (`!`), those `ae` can't read (`?`), and those that ended their turn and wait for your answer. A lead, a quick task or a review you asked for waits until you've gone to it from the panel. Agents that work for a lead are listed only if they have a question, or if their lead isn't open. Press enter to go to one.
 
 **A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there.
+
+**Start something new** is for an idea without a project. Give it a name and say what the idea is, in a sentence. `ae` shows the folder's name, makes the folder in your projects folder, starts git there and opens its lead with your idea. The work stays on this laptop. `ae setup <project>` can change that later.
 
 **Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest. You can change those first.
 

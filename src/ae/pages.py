@@ -21,7 +21,7 @@ from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
 from ae.plain import column, cut, plain, width
 from ae.status import NEEDS_YOU, UNKNOWN, WORKING
 
-LAST_ROWS = 4  # below the projects on the first page. Two are for what's still to be built.
+LAST_ROWS = 4  # below the projects on the first page. One is for what's still to be built.
 FIRST_WORDS = "Write a few words first, or press esc."
 
 
@@ -102,12 +102,14 @@ def home(panel: Panel) -> Make:
         seen = panel.seen
         more = Row("more", "Something else", lambda: panel.push(something_else(panel)),
                    "Quick task, tidy up, setup, close ae")
+        new = Row("new", "Start something new", lambda: panel.push(something_new(panel)),
+                  "Give it a name and say what the idea is. ae makes the project")
         problem = [*say(seen.problem, wide)[:3], Text()] if seen.problem else []
         if not seen.projects:
             repo = Row("repo", "A repo", lambda: panel.push(repos(panel)),
                        "Pick it, and talk to a lead about it")
             nothing = Text("Nothing here yet. What do you have?", True)
-            return Page("ae", [*problem, nothing, Text(), repo, more])
+            return Page("ae", [*problem, nothing, Text(), new, repo, more])
 
         out = [*problem, *_who_needs_you(panel, frame, wide, high)]
         room = max(3, high - 1 - len(out) - LAST_ROWS - 2)
@@ -124,7 +126,7 @@ def home(panel: Panel) -> Make:
             rest = f"  and {len(seen.projects) - len(shown)} more"
             out.append(Row("all projects", rest, lambda: panel.push(every)))
         repo = Row("repo", "Start on a repo I already have", lambda: panel.push(repos(panel)))
-        return Page("ae", [*out, Text(), repo, more], overview.summary(seen))
+        return Page("ae", [*out, Text(), new, repo, more], overview.summary(seen))
 
     return make
 
@@ -352,6 +354,73 @@ def open_lead(panel: Panel, project: Project, pick_up: bool) -> Make:
         about = "Leave it empty, and it tells you where things stand."
         lines = [Text("What should it start with?", True), *say(about, wide), Text()]
         return Page(f"Open {project.name}'s lead", lines, ask=begin, enter="open its window")
+
+    return make
+
+
+# Something new
+
+
+def something_new(panel: Panel) -> Make:
+    """Its name, on this page, and then the idea. Nothing is made before that."""
+
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        def go_on(typed: str) -> None:
+            if not typed:
+                panel.message = FIRST_WORDS
+                return
+            name = projects.name_for(typed)
+            if name not in frame.kept.get("made", ()):
+                projects.must_be_new(name)
+            panel.push(the_idea(panel, name, frame.kept), typed=frame.kept.get("idea", ""))
+
+        folder = settings.load_settings().projects_folder
+        about = f"You see the folder's name before ae makes it, in {folder}."
+        lines = [Text("What do you want to call it?", True), *say(about, wide), Text()]
+        return Page("Start something new", lines, ask=go_on, enter="go on")
+
+    return make
+
+
+def the_idea(panel: Panel, name: str, kept: dict) -> Make:
+    """`kept` is what the page before remembers: the idea, and which folders ae has made.
+
+    A folder that ae made is gone on with when something after that failed.
+    """
+
+    def begin(idea: str) -> None:
+        def work(tell) -> str:
+            made = kept.setdefault("made", set())
+            if name not in made:
+                projects.make_folder(name)
+                made.add(name)
+            projects.begin(name)
+            about = f"Something new, to shape with them now: {idea}" if idea else ""
+            return opening.open_lead(name, lambda line: None, about, pick_up=False)
+
+        panel.do(f"Making {name}, and opening its lead.", work, failed=failed)
+
+    def failed(error: Exception) -> None:
+        again = " Then press enter to go on from there." if name in kept.get("made", ()) else ""
+        panel.message = f"{in_words(error)}{again}"
+
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        def leave() -> None:
+            kept["idea"] = frame.typed
+            panel.pop()
+
+        folder = Path(settings.load_settings().projects_folder) / name
+        where = f"ae makes the folder {folder}. For another name, press esc."
+        if name in kept.get("made", ()):
+            where = f"ae has made the folder {folder}."
+        stays = f"Its work stays on this laptop. `ae setup {name}` can change that later."
+        lines = [
+            *say(where, wide), *say(stays, wide), Text(),
+            Text("What's the idea, in a sentence?", True),
+            *say("Its lead starts with that. You can also leave it empty, and tell the lead.", wide),
+            Text(),
+        ]
+        return Page(f"Start {name}", lines, ask=begin, enter="make it and open its lead", leave=leave)
 
     return make
 
