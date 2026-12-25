@@ -49,8 +49,8 @@ Each version is a new file and the earlier ones stay as they were, so the owner 
 **Nothing is built until the owner says yes to one version.** "Nice" isn't that yes. Ask, naming the version and anything still loose: "Shall I have v3 built? Still open: what happens to a half refund." Then:
 
 1. Put the yes and the version on the ticket, and tell the designer, who hands over the prototype. The designer never builds the real thing, as a prototype takes shortcuts that shouldn't end up in the product.
-2. Write a ticket or a few for developers. They start from the main branch, so name the version, and the branch and commit that have it.
-3. The prototype's branch is merged like any other, which keeps every version. **But never merge one that changed the running app.** `ae close` its designer, keep the worktree until the real thing is merged, then follow "A ticket that ends without merging" in `SKILL.md`.
+2. Write a ticket or a few for developers. Name the version and its page's path, which is on the main branch once the prototype is merged. Until then, name the branch and commit that have it too, as developers start from main.
+3. The prototype's branch is merged like any other, which keeps every version. **But never merge one that changed the running app.** `ae close` its designer and set its ticket to `done`, or it would keep the building from starting. Keep its worktree and branch until the real thing is merged, then tell the owner which they are: removing them is theirs to do.
 
 ## Direction
 
