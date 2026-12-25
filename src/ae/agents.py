@@ -87,6 +87,7 @@ class Agent:
     # began after the first of these, whether or not its tool said so.
     turn_ended: float = 0
     turn_ended_before: float = 0
+    turn_counted: bool = False  # whether the end of the turn it's in, or was in last, is in those
 
     @property
     def project_name(self) -> str:
@@ -338,6 +339,8 @@ def hear(name: str, run: str, report: tools.Report, began: int) -> bool:
 def _take_in(agent: Agent, report: tools.Report, began: int) -> None:
     """`began` is when the event's hook started. Events can arrive in another order."""
     agent.why = report.why[:LONGEST_WHY] or agent.why
+    if report.prompted:
+        agent.turn_counted = False
     if report.heard and not agent.expects_first:  # the first one is from ae
         agent.waits_for_owner = False
     _take_in_status(agent, report, began)
@@ -373,13 +376,16 @@ def _take_in_status(agent: Agent, report: tools.Report, began: int) -> None:
         agent.said = _both_ends(report.said)
 
 
-def _note_turn_ended(agent: Agent, again: bool = False) -> None:
-    """Not one in which it only took over: until the owner answers, its handover still holds."""
+def _note_turn_ended(agent: Agent, same_turn: bool = False) -> None:
+    """Not one in which it only took over: until the owner answers, its handover still holds.
+
+    `same_turn` is for one that had ended before, which may not have been counted then.
+    """
     if agent.waits_for_owner:
         return
-    if not again:
+    if not (same_turn and agent.turn_counted):
         agent.turn_ended_before = agent.turn_ended
-    agent.turn_ended = clock()
+    agent.turn_ended, agent.turn_counted = clock(), True
 
 
 def _both_ends(said: str) -> str:

@@ -237,7 +237,10 @@ def test_moving_to_another_conversation_is_not_stopping(running, reason):
     ],
 )
 def test_the_owners_words_are_told_from_its_own_work_reporting_back(module, event, said, heard):
-    assert module.report(event, said).heard is heard
+    report = module.report(event, said)
+
+    assert report.heard is heard
+    assert report.prompted == (event == "UserPromptSubmit")
 
 
 def test_a_turn_that_a_hook_of_the_owners_sent_on_is_still_the_same_one(module):

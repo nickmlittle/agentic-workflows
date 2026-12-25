@@ -39,8 +39,9 @@ class StandInTool(tools.Tool):
         thread = said.get("thread", "")
         return {
             "started": tools.Report(status.READY, session=said.get("session", ""), first=True),
-            "asked": tools.Report(status.WORKING),
-            "typed": tools.Report(status.WORKING, heard=True),
+            "asked": tools.Report(status.WORKING, prompted=True),
+            "typed": tools.Report(status.WORKING, prompted=True, heard=True),
+            "helper at work": tools.Report(status.WORKING, question=tools.NONE),
             "step": tools.Report(thread=thread, question=tools.MAY_COME),
             "question": tools.Report(thread=thread, question=tools.OPEN, why=said.get("why", "")),
             "step over": tools.Report(thread=thread, question=tools.NONE),

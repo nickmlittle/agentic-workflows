@@ -168,6 +168,24 @@ def test_a_turn_that_was_sent_on_is_not_another_one(ae, handed_over):
     assert ae("break").exit_code == 0
 
 
+def test_one_that_was_sent_on_counts_if_its_first_end_did_not(ae, handed_over, terminal):
+    """As a helper of its own was still at work then."""
+    hear("typed")
+    hear("helper at work")
+    hear("finished", same_turn=True)
+
+    assert "older than its last turn" in refused(ae, terminal)
+
+
+def test_an_answer_to_a_fresh_lead_that_was_sent_on_counts(ae, took_over, terminal):
+    """Its first end wasn't counted, as the owner hadn't answered yet."""
+    hear("typed")
+    assert len(typed(terminal)) == 1  # the message that was held
+    hear("finished", same_turn=True)
+
+    assert "older than its last turn" in refused(ae, terminal)
+
+
 def test_after_an_error_there_is_a_way_on(ae, lead, terminal):
     """Such as a limit that has been reached, where it can't answer any more."""
     hear("typed")

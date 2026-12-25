@@ -181,7 +181,7 @@ class Claude(Tool):
         if event == "UserPromptSubmit":
             # Can come while a step is under way, so it says nothing about questions.
             typed = not str(said.get("prompt") or "").lstrip().startswith(NOT_TYPED)
-            return Report(WORKING, session=session, heard=typed)
+            return Report(WORKING, session=session, prompted=True, heard=typed)
         if event == "PreToolUse":
             return Report(WORKING, question=MAY_COME)
         if event == "PostToolBatch":

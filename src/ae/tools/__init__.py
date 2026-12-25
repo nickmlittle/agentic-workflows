@@ -78,6 +78,7 @@ class Report:
     question: str = ""  # MAY_COME, OPEN or NONE, for the part of the agent below
     thread: str | None = ""  # a subagent's id, "" for the agent itself, None if not known
     alone: bool = False  # no subagent or anything like it is still at work
+    prompted: bool = False  # something came in that begins a turn, or adds to one
     # Someone has said something to it or answered it, rather than its own work reporting back.
     heard: bool = False
     same_turn: bool = False  # with DONE: this turn had ended before, and something sent it on
