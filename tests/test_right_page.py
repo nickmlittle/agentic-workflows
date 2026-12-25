@@ -70,23 +70,23 @@ def test_it_counts_the_marks_itself_with_what_is_wrong_first():
         }
     )
 
-    assert headline(html) == "1 missing, 1 different, 2 same"
+    assert headline(html) == "Of 4 examples: 1 missing, 1 different, 2 same."
     assert "Shows one" in html
 
 
 @pytest.mark.parametrize("mark", ["", None, "ok", "constructor", "Same, I think"])
 def test_anything_but_the_three_marks_is_not_checked(mark):
-    assert headline(shown({"examples": [example("The total is on top", mark)]})) == "1 not checked"
+    assert headline(shown({"examples": [example("The total is on top", mark)]})) == "Of 1 example: 1 not checked."
 
 
 def test_a_mark_may_be_in_capitals():
-    assert headline(shown({"examples": [example("The total is on top", " Missing")]})) == "1 missing"
+    assert headline(shown({"examples": [example("The total is on top", " Missing")]})) == "Of 1 example: 1 missing."
 
 
 def test_other_differences_are_in_the_headline_too():
     html = shown({"examples": [example("It fits", "same")], "others": ["The button is grey"]})
 
-    assert headline(html) == "1 same, and 1 other difference"
+    assert headline(html) == "Of 1 example: 1 same. 1 other difference."
     assert "The button is grey" in html
 
 
@@ -114,7 +114,7 @@ def test_a_picture_that_was_not_taken_says_so_and_the_rest_is_there():
 
     assert "No picture" in html
     assert "There&#39;s no browser here." in html
-    assert headline(html) == "1 same"
+    assert headline(html) == "Of 1 example: 1 same."
 
 
 def test_it_never_claims_that_everything_was_checked():
@@ -174,7 +174,7 @@ def test_one_line_where_a_list_belongs_is_shown_all_the_same():
 def test_an_example_given_as_a_line_keeps_its_words():
     html = shown({"examples": ["It fits a phone"], "others": [{"says": "The button is grey"}]})
 
-    assert headline(html) == "1 not checked, and 1 other difference"
+    assert headline(html) == "Of 1 example: 1 not checked. 1 other difference."
     assert "It fits a phone" in html and "The button is grey" in html
 
 
@@ -186,3 +186,9 @@ def test_the_version_is_a_link_only_to_a_page_beside_it():
     html = shown({"version": "v3", "page": "javascript:alert(1)"})
 
     assert "v3" in html and "href" not in html
+
+
+def test_what_was_not_checked_comes_before_the_pictures():
+    html = shown({"unchecked": ["A real phone"], "pictures": [{"state": "empty"}]})
+
+    assert html.index("A real phone") < html.index("Side by side")

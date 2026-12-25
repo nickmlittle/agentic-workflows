@@ -15,7 +15,8 @@ window.work = {
 
   // The "it's right when..." examples, word for word and in the same order.
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
-  // how: "a test", or what was tried by hand. note: what's different.
+  // how: "a test", or what was tried by hand. note: what's different, or that the
+  // signed-off version itself doesn't do this yet, so that its picture doesn't confuse.
   examples: [
     { says: "", mark: "", how: "", note: "" },
   ],
@@ -93,8 +94,9 @@ function show(main, work) {
     .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
     .filter(([count]) => count)
     .map(([count, mark]) => `${count} ${mark}`)
-    .join(", ") || "No examples to compare";
-  const more = others.length ? `, and ${others.length} other difference${others.length > 1 ? "s" : ""}` : "";
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
 
   const example = (each) => {
     const mark = markOf(each);
@@ -124,23 +126,24 @@ function show(main, work) {
   document.title = `Is it right? ${String(work.title ?? "")}`;
   main.innerHTML = `
     <h1>Is it right? ${safe(work.title)}</h1>
-    <p class="soft">Signed off: ${page ? `<a href="${page}">${version}</a>` : version}.
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
       Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
-    <p class="count">${counted}${more}</p>
+    <p class="count">${count}${more}</p>
 
     <h2>It&#39;s right when</h2>
     <ol>${examples.map(example).join("")}</ol>
     ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
 
-    <h2>Side by side</h2>
-    ${why ? `<p>${why}</p>` : ""}
-    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}
-
-    <h2>What nobody has checked</h2>
+    <h2>What else nobody has checked</h2>
     ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
 
     <h2>Open it yourself</h2>
-    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}`;
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
 
   // A picture that isn't there, and two that can't be compared, have to show.
   for (const image of main.querySelectorAll("img")) {
