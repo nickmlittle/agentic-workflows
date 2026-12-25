@@ -382,6 +382,7 @@ def _branches(folder: Path) -> list[str]:
 def _choose_tickets(
     project: str, folder: Path, answers: ProjectSettings, has_gh: bool, found: github.Found | None
 ) -> ProjectSettings:
+    likely = answers.tickets_repo or (found.repo if found else origin(folder))
     if found and found.public:
         typer.echo(f"{why_not_suggested(found)}.")
         found = None
@@ -390,7 +391,7 @@ def _choose_tickets(
         if where == "files":
             break
         repo = found.repo if where == "found" else text(
-            "Which repo, as owner/name?", default=answers.tickets_repo or origin(folder)
+            "Which repo, as owner/name?", default=likely
         ).unsafe_ask().strip()
         settings = replace(answers, tickets="github", tickets_repo=repo)
         try:

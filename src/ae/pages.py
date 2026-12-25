@@ -593,7 +593,11 @@ def first_time(
                     ("Yes, they may", "Its lead opens next"),
                     ("No, keep its tickets in files on this laptop", "Its lead opens next"), answer)
 
-            panel.do("Looking at where its tickets live.", look, ask)
+            def failed(error: Exception) -> None:
+                panel.message = (f"Nothing is saved yet. {error} Try again, or for tickets in files "
+                                 "choose Change what's below first, and Its tickets.")
+
+            panel.do("Looking at where its tickets live.", look, ask, failed)
 
         def open_lead(stays: bool, answers: projects.Answers | None) -> None:
             def work(tell) -> str:

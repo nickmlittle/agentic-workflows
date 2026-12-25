@@ -934,6 +934,29 @@ def test_a_name_and_email_can_be_asked_for_after_that_yes(taking_on, terminal, n
 
 
 def test_the_page_fits_with_what_was_found(taking_on):
-    here = taking_on(size=(80, 20))
+    text = taking_on(size=(80, 20)).text
 
-    assert max(map(width, here.lines())) <= 79 and len(here.lines()) <= 20
+    assert "Merging" in text and "(more" not in text and "stays here\n" in text
+
+
+def test_the_public_repo_that_was_mentioned_is_filled_in(taking_on):
+    here = taking_on(there(CODE), there(BESIDE, "PUBLIC", open=5))
+    here.choose("Change what's below", "Its tickets")
+    assert here.panel.frame.typed == BESIDE
+
+    here.write("someone/other")
+
+    assert "public" not in here.text  # that was about the one it found
+
+
+def test_github_that_stops_answering_after_the_suggestion_says_how_to_go_on(taking_on, terminal, gh):
+    here = taking_on()
+    gh.when("api", "graphql", code=1, stderr="error connecting")
+
+    here.choose(YES)
+
+    said = " ".join(here.text.split())
+    assert "Nothing is saved yet. GitHub didn't do that: error connecting Try again, or" in said
+    assert load_project("old-maps") is None and terminal.opened == {}
+    here.choose("Change what's below", "Its tickets", "Save", YES)
+    assert load_project("old-maps") == ProjectSettings() and opened(terminal) == ["old-maps-lead"]

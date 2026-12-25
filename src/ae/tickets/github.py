@@ -303,7 +303,7 @@ class GitHubIssues(tickets.Store):
             self._call("graphql", query=change, variables={"issue": issue, "other": other})
 
     def _look_at_repo(self) -> dict[str, Any]:
-        repository = self._ask(REPOSITORY)
+        repository = self._ask(REPOSITORY, within=process.QUICK)
         problem = _why_not(repository, self.repo)
         if problem:
             raise AeError(problem)
@@ -329,10 +329,11 @@ class GitHubIssues(tickets.Store):
                 return items
             after = page["pageInfo"]["endCursor"]
 
-    def _ask(self, query: str, **variables: Any) -> dict[str, Any]:
+    def _ask(self, query: str, within: float | None = None, **variables: Any) -> dict[str, Any]:
         owner, name = self.repo.split("/")
         variables = {"owner": owner, "name": name, **variables}
-        return self._call("graphql", query=query, variables=variables)["data"]["repository"]
+        answer = self._call("graphql", within=within, query=query, variables=variables)
+        return answer["data"]["repository"]
 
     def _write(self, method: str, path: str, change: dict[str, Any]) -> dict[str, Any]:
         """Change an issue. Only a POST makes something new, so only it can make two."""
@@ -347,10 +348,13 @@ class GitHubIssues(tickets.Store):
                 f"Look with `{look}` before trying again. {NO_SWITCH}",
             ) from error
 
-    def _call(self, *args: str, **payload: Any) -> dict[str, Any]:
-        """Everything goes in as JSON, so no text can be taken for an option or a file."""
+    def _call(self, *args: str, within: float | None = None, **payload: Any) -> dict[str, Any]:
+        """Everything goes in as JSON, so no text can be taken for an option or a file.
+
+        `within` is how many seconds to wait. Only for a look: a change may still go through.
+        """
         try:
-            done = process.run(["gh", "api", *args, "--input", "-"], text=json.dumps(payload))
+            done = process.run(["gh", "api", *args, "--input", "-"], text=json.dumps(payload), timeout=within)
         except AeError as error:
             raise AeError(str(error), NO_SWITCH) from error
         try:

@@ -513,6 +513,13 @@ def test_ae_setup_only_mentions_issues_strangers_can_write(gh, pushed, owner_typ
     assert "someone/shop has 1 open issue, but it's public" in capsys.readouterr().out
 
 
+def test_ae_setup_fills_in_the_public_repo_it_mentioned(gh, pushed, owner_types):
+    on_github(gh, there(CODE), there(BESIDE, "PUBLIC", open=5), visibility="PUBLIC")
+    owner_types(USUAL, DOWN, ENTER, ENTER, "y")
+
+    assert projects.settings_for("shop") == ProjectSettings("github", BESIDE)
+
+
 def test_ae_setup_does_not_look_again_for_a_project_that_is_set_up(ae, gh, pushed, owner_types):
     on_github(gh, there(CODE), there(BESIDE, open=41))
     save_project("shop", ProjectSettings(check_command="make"))

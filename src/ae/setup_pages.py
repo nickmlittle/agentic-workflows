@@ -677,9 +677,10 @@ def answers(
             elif others.tickets == "github" and has_gh:
                 change(tickets="files")
             elif has_gh:
+                there = now.found.repo if now.found else projects.origin(repo.folder)
                 _open_line(panel, "GitHub Issues", "Which repo, as owner/name?",
                            "Saving tries it, and asks you before agents use it.",
-                           others.tickets_repo or projects.origin(repo.folder), take_repo)
+                           others.tickets_repo or there, take_repo)
             else:
                 panel.message = "That needs gh, which isn't on this laptop or doesn't run."
 
