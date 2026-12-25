@@ -682,7 +682,7 @@ def test_a_folder_that_comes_while_the_idea_is_typed_is_not_touched(nothing_yet,
     here.write("Birds")
 
     assert "There's already something called bird-log" in here.text
-    assert "go on from there" not in here.text
+    assert "ae has made" not in here.text
     assert os.listdir(nothing_yet / "bird-log") == [] and load_project("bird-log") is None
 
 
@@ -723,12 +723,17 @@ def test_a_lead_that_does_not_open_can_be_tried_again(nothing_yet, terminal, mon
             terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room.", "Close one."))
         )
         here.write("Which birds came")
-    assert "No room. Close one. Then press enter to go on" in here.text
-    assert here.panel.frame.typed == "Which birds came" and "ae has made the folder" in here.text
+    assert "No room. Close one." in here.text and "enter open its lead" in here.text
+    assert here.panel.frame.typed == "Which birds came" and "Press enter to go on" in here.text
     (nothing_yet / "bird-log" / "mine.txt").write_text("mine", encoding="utf-8")
 
-    here.panel.escape()  # also by way of the name
-    here.write("bird-log").write("Which birds came")
+    here.panel.escape()  # also by way of the first page
+    here.panel.escape()
+    here.choose("Start something new")
+    assert here.panel.frame.typed == "bird-log"
+    here.panel.enter()
+    assert here.panel.frame.typed == "Which birds came"
+    here.panel.enter()
 
     assert opened(terminal) == ["bird-log-lead"]
     assert message(terminal, "bird-log-lead").endswith("Which birds came")
@@ -746,7 +751,7 @@ def test_without_a_name_for_git_it_says_what_to_do(nothing_yet, terminal, monkey
         here.write("Which birds came")
         said = " ".join(here.text.split())
         assert "git doesn't know your name and email yet" in said
-        assert "git config --global user.name" in said and "Then press enter" in said
+        assert "git config --global user.name" in said and "Press enter to go on" in said
         assert here.panel.frame.typed == "Which birds came" and load_project("bird-log") is None
 
         git("config", "--global", "user.name", "Test", cwd=nothing_yet)
@@ -757,13 +762,69 @@ def test_without_a_name_for_git_it_says_what_to_do(nothing_yet, terminal, monkey
     assert git("rev-list", "--count", "main", cwd=nothing_yet / "bird-log") == "1"
 
 
+def test_after_closing_ae_it_says_where_to_go_on(nothing_yet, terminal, monkeypatch, git):
+    here = start("bird-log")
+    with monkeypatch.context() as broken:
+        broken.setattr(projects, "take_on", lambda *_, **__: pytest.fail("Not saved"))
+        broken.setattr(projects.worktrees, "add_first_commit",
+                       lambda _: (_ for _ in ()).throw(AeError("No commit.")))
+        here.write("Birds")
+    assert "No commit." in here.text
+
+    here = start("bird-log")
+    assert "choose Start on a repo I already have." in " ".join(here.text.split())
+    here.panel.escape()
+    here.choose("A repo", "bird-log", "No, keep")
+    assert opened(terminal) == ["bird-log-lead"]
+
+    here = start("bird-log")
+    assert "pick it under Projects on the first page." in " ".join(here.text.split())
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["does not run", "is not there"])
+def test_without_git_nothing_is_left_behind(nothing_yet, terminal, monkeypatch, there):
+    here, really_run = start("bird-log"), process._execute
+
+    def execute(args, *rest):
+        if args[0] != "git":
+            return really_run(args, *rest)
+        if there:
+            return subprocess.CompletedProcess(args, 1, "", "No developer tools were found.")
+        raise AeError("git isn't installed, or isn't on the PATH.")
+
+    monkeypatch.setattr(process, "_execute", execute)
+    here.write("Birds")
+
+    assert "git " in here.panel.message and here.panel.frame.typed == "Birds"
+    assert not nothing_yet.exists()
+
+
+def test_another_name_after_a_failure_says_that_the_first_stays(nothing_yet, terminal, monkeypatch):
+    here = start("bird-log")
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            terminal, "open", lambda opening: (_ for _ in ()).throw(AeError("No room."))
+        )
+        here.write("Birds")
+    here.panel.escape()
+
+    here.write("owl-log")
+    assert "What ae made before stays where it is: bird-log." in here.text
+    here.panel.enter()
+
+    assert opened(terminal) == ["owl-log-lead"] and (nothing_yet / "bird-log").is_dir()
+    assert Owner().choose("Start something new").panel.frame.typed == ""
+    here.choose("Start something new")  # what's done isn't there to go on with
+    assert here.panel.frame.typed == ""
+
+
 def test_a_projects_folder_that_cannot_be_made_is_said(nothing_yet, terminal):
     nothing_yet.write_text("a file", encoding="utf-8")
 
     here = start("bird-log", "Birds")
 
     assert "is a file, not a folder." in " ".join(here.text.split())
-    assert here.panel.frame.typed == "Birds" and "go on from there" not in here.text
+    assert here.panel.frame.typed == "Birds" and "ae has made" not in here.text
 
 
 def test_the_pages_for_something_new_fit_the_smallest_window(nothing_yet, terminal):

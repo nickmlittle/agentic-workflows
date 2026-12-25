@@ -97,12 +97,14 @@ def small(panel: Panel) -> Make:
 
 def home(panel: Panel) -> Make:
     """One list: who needs the owner, then projects, then everything else."""
+    begun: dict = {}  # something new that isn't done yet, kept for as long as the panel is open
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         seen = panel.seen
         more = Row("more", "Something else", lambda: panel.push(something_else(panel)),
                    "Quick task, tidy up, setup, close ae")
-        new = Row("new", "Start something new", lambda: panel.push(something_new(panel)),
+        new = Row("new", "Start something new", lambda: panel.push(
+            something_new(panel, begun), typed=begun.get("name", "")),
                   "Give it a name and say what the idea is. ae makes the project")
         problem = [*say(seen.problem, wide)[:3], Text()] if seen.problem else []
         if not seen.projects:
@@ -361,18 +363,24 @@ def open_lead(panel: Panel, project: Project, pick_up: bool) -> Make:
 # Something new
 
 
-def something_new(panel: Panel) -> Make:
-    """Its name, on this page, and then the idea. Nothing is made before that."""
+def something_new(panel: Panel, begun: dict) -> Make:
+    """Its name, on this page, and then the idea. Nothing is made before that.
+
+    `begun` remembers the name, the idea, and which folders ae has made. One of those is gone on
+    with when something after that failed, until it has a lead.
+    """
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         def go_on(typed: str) -> None:
             if not typed:
                 panel.message = FIRST_WORDS
                 return
+            begun["name"] = typed
             name = projects.name_for(typed)
-            if name not in frame.kept.get("made", ()):
+            has_lead = agents.record_path(f"{name}-{agents.LEAD}").exists()
+            if has_lead or name not in begun.get("made", ()):
                 projects.must_be_new(name)
-            panel.push(the_idea(panel, name, frame.kept), typed=frame.kept.get("idea", ""))
+            panel.push(the_idea(panel, name, begun), typed=begun.get("idea", ""))
 
         folder = settings.load_settings().projects_folder
         about = f"You see the folder's name before ae makes it, in {folder}."
@@ -382,15 +390,12 @@ def something_new(panel: Panel) -> Make:
     return make
 
 
-def the_idea(panel: Panel, name: str, kept: dict) -> Make:
-    """`kept` is what the page before remembers: the idea, and which folders ae has made.
-
-    A folder that ae made is gone on with when something after that failed.
-    """
-
+def the_idea(panel: Panel, name: str, begun: dict) -> Make:
     def begin(idea: str) -> None:
+        begun["idea"] = idea
+
         def work(tell) -> str:
-            made = kept.setdefault("made", set())
+            made = begun.setdefault("made", set())
             if name not in made:
                 projects.make_folder(name)
                 made.add(name)
@@ -398,29 +403,33 @@ def the_idea(panel: Panel, name: str, kept: dict) -> Make:
             about = f"Something new, to shape with them now: {idea}" if idea else ""
             return opening.open_lead(name, lambda line: None, about, pick_up=False)
 
-        panel.do(f"Making {name}, and opening its lead.", work, failed=failed)
+        def done(message: str) -> None:
+            begun.clear()
+            panel.home(message)
 
-    def failed(error: Exception) -> None:
-        again = " Then press enter to go on from there." if name in kept.get("made", ()) else ""
-        panel.message = f"{in_words(error)}{again}"
+        panel.do(f"Making {name}, and opening its lead.", work, done)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         def leave() -> None:
-            kept["idea"] = frame.typed
+            begun["idea"] = frame.typed
             panel.pop()
 
         folder = Path(settings.load_settings().projects_folder) / name
         where = f"ae makes the folder {folder}. For another name, press esc."
-        if name in kept.get("made", ()):
-            where = f"ae has made the folder {folder}."
+        made = begun.get("made", set())
+        if name in made:
+            where = f"ae has made the folder {folder}. Press enter to go on from there."
+        others = " and ".join(sorted(made - {name}))
+        left = f"What ae made before stays where it is: {others}." if others else ""
         stays = f"Its work stays on this laptop. `ae setup {name}` can change that later."
         lines = [
-            *say(where, wide), *say(stays, wide), Text(),
+            *say(where, wide), *say(stays, wide), *(say(left, wide) if left else []), Text(),
             Text("What's the idea, in a sentence?", True),
             *say("Its lead starts with that. You can also leave it empty, and tell the lead.", wide),
             Text(),
         ]
-        return Page(f"Start {name}", lines, ask=begin, enter="make it and open its lead", leave=leave)
+        return Page(f"Start {name}", lines, ask=begin, leave=leave,
+                    enter="open its lead" if name in made else "make it and open its lead")
 
     return make
 

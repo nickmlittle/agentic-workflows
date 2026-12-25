@@ -486,6 +486,12 @@ def add_first_commit(main: Path) -> None:
     _git(main, "update-ref", "HEAD", commit, "")  # only if it still has none
 
 
+def must_have_git() -> None:
+    done = _ask(None, "--version")  # raises if it isn't there at all
+    if done.returncode:  # such as on a Mac that has yet to install it
+        raise AeError(f"git doesn't run on this laptop. {_why(done)}")
+
+
 def start_repo(folder: Path) -> None:
     """git in a new folder, on `main`, with an empty first commit. Goes on from a try that failed."""
     _git(folder.parent, "init", "--quiet", str(folder))

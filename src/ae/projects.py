@@ -222,6 +222,7 @@ def must_be_new(name: str) -> None:
 def make_folder(name: str) -> None:
     """A new project's, which must not be there yet."""
     must_be_new(name)
+    worktrees.must_have_git()  # or an empty folder would be left behind
     projects = load_settings().projects_path
     try:
         projects.mkdir(parents=True, exist_ok=True)
@@ -235,9 +236,17 @@ def make_folder(name: str) -> None:
 
 
 def _already_there(name: str) -> AeError:
-    folder = load_settings().projects_folder
-    return AeError(f"There's already something called {name} in {folder}, which ae leaves alone.",
-                   "Choose another name.")
+    """It may be one that ae made, before something after that failed and ae was closed."""
+    chosen = load_settings()
+    instead = ""
+    if (chosen.projects_path / name / ".git" / "HEAD").is_file():
+        instead = " To work on that one, choose Start on a repo I already have."
+        if project_path(name).exists():
+            instead = " To work on that one, pick it under Projects on the first page."
+    return AeError(
+        f"There's already something called {name} in {chosen.projects_folder}, which ae leaves alone.",
+        f"Choose another name.{instead}",
+    )
 
 
 def begin(name: str) -> None:
