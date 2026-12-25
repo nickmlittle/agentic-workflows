@@ -424,6 +424,22 @@ def test_a_closed_lead_goes_on_or_a_fresh_one_starts(shop, terminal, choice):
     assert ("--resume" in command) == choice.startswith("Carry on")
 
 
+def test_a_fresh_lead_takes_over_from_the_handover(shop, terminal):
+    here = Owner().choose("shop", "Open its lead").write("")
+    hear("shop-lead", "started", session="talk-1")
+    hear("shop-lead", "asked")
+    path = settings.handover_path("shop")
+    path.write_text("We were on refunds.", encoding="utf-8")
+    hear("shop-lead", "finished")
+    agents.close("shop-lead")
+    here.panel.look()
+
+    here.choose("shop", "Start with a fresh lead").write("")
+
+    assert "read it first" in message(terminal, "shop-lead")
+    assert str(path) in message(terminal, "shop-lead")
+
+
 def test_a_lead_whose_conversation_is_gone_can_start_afresh(shop, terminal, monkeypatch):
     here = Owner().choose("shop", "Open its lead").write("")
     hear("shop-lead", "started", session="talk-1")

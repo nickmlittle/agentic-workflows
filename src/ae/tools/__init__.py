@@ -46,6 +46,7 @@ class Start:
     effort: str = AUTO
     permissions: str = "ask"
     limits: Limits | None = None  # none for a quick task, which works with the owner
+    may_write: Path | None = None  # one file outside its folder, without asking the owner
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:
@@ -77,6 +78,10 @@ class Report:
     question: str = ""  # MAY_COME, OPEN or NONE, for the part of the agent below
     thread: str | None = ""  # a subagent's id, "" for the agent itself, None if not known
     alone: bool = False  # no subagent or anything like it is still at work
+    prompted: bool = False  # something came in, whoever it's from: it begins a turn or adds to one
+    # Someone has said something to it or answered it, rather than its own work reporting back.
+    heard: bool = False
+    in_turn: bool | None = None  # whether the agent itself is in a turn now. None if it doesn't say
     # For the owner to read, as the tool gave it: it's made safe to show where it's shown.
     why: str = ""  # with a question or an error: what it wants, such as "wants to run npm test"
     said: str = ""  # at the end of a turn: the last thing it said, if the tool gives it

@@ -49,6 +49,8 @@ EVENTS = {
 }
 STILL_AT_WORK = ("subagent", "workflow")  # their end starts another turn
 MAY_ASK = (*STILL_AT_WORK, "teammate")
+# What isn't from the owner, though it comes in as if they had typed it.
+NOT_TYPED = ("<task-notification>", "<cross-session-message")
 
 # Rules about commands match their text, wherever they are in a longer one. A rule can't have an
 # exception, so a lead asks before every `ae open`: without a role that's a developer.
@@ -123,7 +125,7 @@ class Claude(Tool):
         """Passed with --settings, which adds to the owner's own settings and changes none.
 
         Agents may read their instructions and the project's notes without asking the owner.
-        Each set of limits has a file of its own, as open agents read theirs again when it changes.
+        Each set of rules has a file of its own, as open agents read theirs again when it changes.
         """
         hooks = {}
         for event, kinds in EVENTS.items():
@@ -132,8 +134,10 @@ class Claude(Tool):
             hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
         folders = (self.skill_folder / skill.NAME, config_dir() / "projects")
         limits = _limits(start.limits, start.folder) if start.limits else {}
-        rules = {"allow": [_may_read(folder) for folder in folders], **limits}
-        which = f"-{sha256(json.dumps(limits).encode()).hexdigest()[:12]}" if limits else ""
+        writes = [f"Edit({_place(start.may_write)})"] if start.may_write else []
+        rules = {"allow": [*(_may_read(folder) for folder in folders), *writes], **limits}
+        own = {**limits, **({"allow": writes} if writes else {})}
+        which = f"-{sha256(json.dumps(own).encode()).hexdigest()[:12]}" if own else ""
         path = data_dir() / f"claude-hooks{which}.json"
         text = json.dumps({"hooks": hooks, "permissions": rules}, indent=2, ensure_ascii=False) + "\n"
         try:
@@ -175,12 +179,14 @@ class Claude(Tool):
                 return Report(session=session)
             return Report(READY, session=session, first=True)
         if event == "UserPromptSubmit":
-            # Can come while a step is under way, so it says nothing about questions.
-            return Report(WORKING, session=session)
+            # Comes when Enter is pressed, also while a step is under way, so it says nothing
+            # about questions. Claude Code takes it in when that step ends, or the turn.
+            typed = not str(said.get("prompt") or "").lstrip().startswith(NOT_TYPED)
+            return Report(WORKING, session=session, prompted=True, heard=typed, in_turn=True)
         if event == "PreToolUse":
-            return Report(WORKING, question=MAY_COME)
+            return Report(WORKING, question=MAY_COME, in_turn=True)
         if event == "PostToolBatch":
-            return Report(WORKING, question=NONE)
+            return Report(WORKING, question=NONE, heard=_has_answered(said), in_turn=True)
         if event == "Stop":
             # Older versions don't say what is still running.
             tasks = said.get("background_tasks")
@@ -191,14 +197,23 @@ class Claude(Tool):
                 question=NONE,
                 said=str(said.get("last_assistant_message") or ""),  # nor do they give this
                 alone=tasks is not None and not kinds.intersection(MAY_ASK),
+                in_turn=False,
             )
         if event == "StopFailure":
-            return Report(NEEDS_YOU, question=NONE, why="stopped: Claude Code had an error")
+            why = "stopped: Claude Code had an error"
+            return Report(NEEDS_YOU, question=NONE, why=why, in_turn=False)
         if event == "Interrupt":
-            return Report(READY, question=NONE)
+            return Report(READY, question=NONE, in_turn=False)
         if event == "SessionEnd" and said.get("reason") not in ("clear", "resume"):
             return Report(STOPPED)
         return None
+
+
+def _has_answered(said: Mapping[str, Any]) -> bool:
+    """Whether one of the steps that ended was a question to the owner."""
+    calls = said.get("tool_calls")
+    calls = calls if isinstance(calls, list) else []
+    return any(isinstance(call, dict) and call.get("tool_name") == "AskUserQuestion" for call in calls)
 
 
 def _what_it_wants(said: Mapping[str, Any]) -> str:
@@ -303,13 +318,18 @@ def _may_read(folder: Path) -> str:
 
 def _inside(folder: PurePath) -> str:
     """Everything in a folder, as Claude Code's rules write it."""
-    place = folder.as_posix()
-    if folder.drive:  # C:/tools is written //c/tools
-        place = f"/{folder.drive[0].lower()}{place[len(folder.drive):]}"
+    return f"{_place(folder)}/**"
+
+
+def _place(path: PurePath) -> str:
+    """One file or folder, as they write it."""
+    place = path.as_posix()
+    if path.drive:  # C:/tools is written //c/tools
+        place = f"/{path.drive[0].lower()}{place[len(path.drive):]}"
     place = f"/{place}"
     with contextlib.suppress(ValueError):
-        place = f"~/{folder.relative_to(Path.home()).as_posix()}"
-    return re.sub(r"([\\\[\]*?])", r"\\\1", place) + "/**"  # or they'd stand for other letters
+        place = f"~/{path.relative_to(Path.home()).as_posix()}"
+    return re.sub(r"([\\\[\]*?])", r"\\\1", place)  # or they'd stand for other letters
 
 
 def _read(path: Path) -> dict[str, Any]:

@@ -6,10 +6,14 @@ and what the owner chose in the settings.
 
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
+
 from ae import skill
 from ae.settings import (
     AUTO,
     ProjectSettings,
+    handover_path,
     load_project,
     load_settings,
     project_notes_path,
@@ -24,13 +28,28 @@ AGAIN = (
 )
 
 
+@dataclass(frozen=True)
+class Handover:
+    """What the last lead of a project left for the next one."""
+
+    written: float  # seconds since 1970
+    is_latest: bool  # known to have been written after the last thing that came in
+
+
 def first_message(
-    tool: Tool, project: str, role: str, ticket: str = "", again: bool = False, about: str = ""
+    tool: Tool,
+    project: str,
+    role: str,
+    ticket: str = "",
+    again: bool = False,
+    about: str = "",
+    handover: Handover | None = None,
 ) -> str:
     """One line, for a lead, developer, designer or reviewer.
 
     `again` is for one that has its last conversation, and may have missed what changed.
-    `about` is what the owner wants a lead to start with, in their words.
+    `about` is what the owner wants a lead to start with, in their words, and `handover` what
+    it takes over from.
     Raises `AeError` if the tool doesn't have the skill, so ask before making a worktree.
     """
     instructions = skill.path(tool, role)
@@ -46,13 +65,20 @@ def first_message(
             f"At most {most} developers and designers may be open at once.",
             who,
             f"The project's notes are in {notes}, if there are any yet.",
+            f"When the owner says break, your handover goes in {handover_path(project)}.",
         ]
         about = " ".join(about.split())
-        said.append(
-            f"The owner wants you to start with this: {about}"
-            if about
-            else "Start by telling the owner where things stand."
-        )
+        if handover:
+            said += _taking_over(handover)
+        if about:
+            said.append(f"The owner wants you to start with this: {about}")
+        elif handover:
+            said.append(
+                "Take over as your instructions say: play it back in three or four lines, then "
+                "end your turn and wait for the owner's answer before you do anything else."
+            )
+        else:
+            said.append("Start by telling the owner where things stand.")
         return tool.use_skill(" ".join([f"ae opened you as the lead of {project}.", *said]))
 
     said += _notes(project)
@@ -75,6 +101,14 @@ def first_message(
         "If you had handed over and nothing asks for more, change nothing and end your turn.",
     ]
     return " ".join([*begin, *said])
+
+
+def _taking_over(handover: Handover) -> list[str]:
+    when = time.strftime("%Y-%m-%d at %H:%M", time.localtime(handover.written))
+    said = [f"The lead before you left one there, written on {when}: read it first."]
+    if not handover.is_latest:
+        said.append("More may have happened after it, so where they differ, go by the tickets.")
+    return said
 
 
 def quick_task(project: str, name: str, about: str = "", again: bool = False) -> str:

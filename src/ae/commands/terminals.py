@@ -5,6 +5,7 @@ import os
 import re
 import unicodedata
 from contextlib import suppress
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from typing import Optional, Tuple
@@ -23,7 +24,7 @@ from ae import (
     worktrees,
 )
 from ae.errors import AeError
-from ae.status import STOPPED
+from ae.status import NEEDS_YOU, STARTING, STOPPED, UNKNOWN, WORKING
 
 
 PICKED_UP, NEW = "picked up", "new"  # an agent's conversation
@@ -71,13 +72,91 @@ def start(
     typer.echo(open_lead(project, typer.echo))
 
 
+def take_a_break(
+    project: Optional[str] = typer.Argument(None, help="Leave it out for the one you're in."),
+) -> None:
+    """Close the lead and open a fresh one, which carries on from its handover."""
+    owner.must_be_here(
+        "Only the owner can change leads, at a terminal.",
+        "The owner can run `ae break` in a terminal of their own.",
+    )
+    chosen, _, _ = _choices()
+    project = worktrees.as_on_disk(project) if project else _project_here(chosen)
+    typer.echo(change_lead(project, typer.echo))
+
+
+def change_lead(project: str, tell: worktrees.Tell) -> str:
+    """Give a project a fresh lead that knows what the last one did, and say what was done."""
+    lead = agents.lead_of(project)
+    if lead is None:
+        raise AeError(f"{project} has no lead yet.", f"Open one with `ae start {project}`.")
+    if lead.status == STOPPED:  # also when a break got no further than closing it
+        _must_have_handed_over(lead)
+    else:
+        agents.close_unless(lead.name, _must_have_handed_over)
+        tell(f"Closed the last lead of {project}.")
+    try:
+        return f"{open_lead(project, tell, pick_up=False)} It sums up, then waits for you."
+    except AeError as error:
+        again = f"The last lead is closed, and its handover kept: run `ae break {project}` again."
+        raise AeError(str(error), f"{error.next_step} {again}".strip()) from error
+
+
+def _must_have_handed_over(lead: agents.Agent) -> None:
+    project = lead.project_name
+    by_hand = f"`ae start {project}` opens one anyway: it reads the tickets."
+    if lead.status != STOPPED:
+        again = f"then run `ae break {project}` again."
+        if lead.doing in (WORKING, STARTING):
+            raise AeError(
+                f"{lead.name} is in the middle of something.", f"Wait until it's done, {again}"
+            )
+        if lead.status == NEEDS_YOU:  # with nothing to answer, and it may keep happening
+            raise AeError(
+                f"{lead.name} stopped with an error.",
+                f"Run `ae close {lead.name}`, {again}",
+            )
+        if lead.doing == NEEDS_YOU:
+            raise AeError(
+                f"{lead.name} is asking you something.",
+                f"Go to it with `ae focus {lead.name}` and answer it, {again}",
+            )
+        if lead.doing == UNKNOWN:
+            raise AeError(
+                f"ae can't tell what {lead.name} is doing.",
+                f'Say "break" to it. Once it has written its handover, run `ae close {lead.name}`, '
+                f"then `ae start {project}` for a new conversation.",
+            )
+        path = settings.handover_path(project)
+        by_hand = f'Say "break" to it. Once it has written {path}, run `ae break {project}` again.'
+    handover = handover_of(project, lead)
+    if handover is None:
+        raise AeError(f"{lead.name} hasn't written a handover.", by_hand)
+    if not handover.is_latest:
+        came = "came" if lead.reports else "may have come"
+        raise AeError(f"Something {came} in after {lead.name} wrote its handover.", by_hand)
+
+
+def handover_of(project: str, lead: Optional[agents.Agent]) -> Optional[briefing.Handover]:
+    """What the last lead left for the next one. None if it left nothing."""
+    try:
+        found = settings.handover_path(project).stat()
+    except OSError:
+        return None
+    if not found.st_size:
+        return None
+    known = lead is not None and lead.reports and agents.handed_over_last(lead)
+    return briefing.Handover(found.st_mtime, known)
+
+
 def open_lead(
     project: str, tell: worktrees.Tell, about: str = "", pick_up: Optional[bool] = None
 ) -> str:
     """Open a project's lead, or go to it, and say what was done.
 
     `about` is what the owner wants it to start with. `pick_up` is whether to go on with its last
-    conversation, if there is one. Without an answer, the owner is asked in the terminal.
+    conversation, if there is one. Without an answer, the owner is asked in the terminal. A new
+    conversation takes over from the handover, if the last lead left one.
     """
     chosen, tool, terminal = _choices()
     name = f"{project}-{agents.LEAD}"
@@ -105,12 +184,22 @@ def open_lead(
         effort=kept.everyday.effort,
         permissions=kept.permissions,
         limits=tools.Limits(lead=True),
+        may_write=settings.handover_path(project),
     )
+    handover = handover_of(project, lead)
     resume = lead is not None and not agents.why_not_pick_up(lead, tool, folder, agents.LEAD, "")
     if resume and pick_up is None:
-        resume = _wants_to_pick_up(f"The lead of {project}", ": it reads the tickets")
+        reads = "the handover and the tickets" if handover else "the tickets"
+        resume = _wants_to_pick_up(f"The lead of {project}", f": it reads {reads}")
     elif resume:
         resume = pick_up
+    if handover and not resume:
+        message = briefing.first_message(
+            tool, project, agents.LEAD, about=about, handover=handover
+        )
+        begin = replace(begin, message=message)
+    # The owner has yet to answer one that takes over, also if it was closed before they did.
+    takes_over = lead.waits_for_owner if resume else handover is not None
     if not lead:
         tell(f"If you've opened a lead for {project} by hand, close it: ae can't see that one.")
     agent = agents.launch(
@@ -121,6 +210,7 @@ def open_lead(
         agents.LEAD,
         resume=resume,
         last_run=lead.run if lead else "",
+        waits_for_owner=takes_over and not about.strip(),
     )
     with suppress(AeError):  # it's open, which is what matters
         agents.focus(agent.name)

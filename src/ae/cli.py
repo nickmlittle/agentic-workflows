@@ -39,6 +39,7 @@ for name, function in {
     "setup": setup.setup,
     "doctor": setup.doctor,
     "start": terminals.start,
+    "break": terminals.take_a_break,
     "task": terminals.task,
     "review": terminals.review,
     "list": agents.list_agents,

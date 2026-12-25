@@ -253,10 +253,13 @@ def _open_lead_rows(panel: Panel, project: Project) -> list[Row]:
         return [Row("lead", "Open its lead", first, "Opens in its own window")]
     on = partial(panel.push, open_lead(panel, project, pick_up=True))
     afresh = partial(panel.push, open_lead(panel, project, pick_up=False))
+    handover = opening.handover_of(project.name, last)
+    reads = "It reads the tickets instead of the old conversation"
+    if handover:
+        reads = f"It reads the tickets, and the handover from {overview.day(handover.written)}"
     return [
         Row("lead", "Carry on with its lead", on, "Its conversation goes on where it stopped"),
-        Row("fresh", "Start with a fresh lead", afresh,
-            "It reads the tickets instead of the old conversation"),
+        Row("fresh", "Start with a fresh lead", afresh, reads),
     ]
 
 

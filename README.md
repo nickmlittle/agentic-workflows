@@ -101,6 +101,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
 | `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop |
 | `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
+| `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. `ae break shop` does it from anywhere |
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
@@ -112,6 +113,8 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae finish <name>` | Closes a finished agent and removes its worktree, only if nothing would be lost |
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
+
+**When a conversation with the lead gets long**, it slows down and drifts. Say "break" to it: it writes down what's only in that conversation, such as half an idea or the question it had for you. Then run `ae break` in a terminal of your own. It closes the lead and opens a fresh one, which plays that back in a few lines and waits for your answer. The other agents keep working, and their messages to the lead wait until you've answered. `ae break` refuses if the lead is in the middle of something, or if something came in after it wrote its handover: say "break" again. The panel's "Start with a fresh lead" and a new conversation from `ae start` use the last handover too, and tell the lead if it may be out of date.
 
 **Ask the lead for something new**, in a sentence. It reads up, comes back with a question, and has a prototype made: a page you open with a double-click and can really use. Say what's wrong with it in your own words, and you get the next version, with the earlier ones still there. Nothing is built until you say yes to one version: what's still loose, what it does and doesn't do, and a few examples of when it's right. When it's finished, you get a page with pictures of it beside the version you agreed to, and what's the same, different, missing or not checked. Start with "idea:" to have a thought written down for later instead.
 
@@ -161,7 +164,7 @@ It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from
 
 With Claude Code, `ae` adds a few rules for the agents it opens. They hold in automatic mode too:
 
-- **A lead** has to ask you before it opens an agent, merges or pushes. The question shows the whole command, such as `ae open 14-refund --ticket 14`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools.
+- **A lead** has to ask you before it opens an agent, merges or pushes. The question shows the whole command, such as `ae open 14-refund --role developer --ticket 14`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools. It may write its handover without asking you, and no other file.
 - **Developers, designers and reviewers** can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
 - **Quick tasks** have no such rules, as you work with those agents yourself.
 

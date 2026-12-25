@@ -74,6 +74,34 @@ def test_the_projects_notes(tool):
     assert str(path) in tell(tool, "developer")
 
 
+def test_a_lead_knows_where_its_handover_goes(tool):
+    where = str(settings.handover_path("shop"))
+
+    assert where in tell(tool, "lead", "")
+    assert where not in tell(tool, "developer")
+
+
+@pytest.mark.parametrize("latest", [True, False])
+def test_a_lead_that_takes_over_reads_it_and_waits(tool, latest):
+    handover = briefing.Handover(written=0, is_latest=latest)
+
+    said = briefing.first_message(tool, "shop", "lead", handover=handover)
+
+    assert "read it first" in said and "wait for the owner's answer" in said
+    assert "where things stand" not in said
+    assert ("go by the tickets" in said) != latest
+    assert len(said.splitlines()) == 1
+
+
+def test_what_the_owner_wants_is_the_answer_it_would_wait_for(tool):
+    handover = briefing.Handover(written=0, is_latest=True)
+
+    said = briefing.first_message(tool, "shop", "lead", about="Mend it", handover=handover)
+
+    assert "read it first" in said and "start with this: Mend it" in said
+    assert "wait for" not in said
+
+
 def test_who_approves_merges(tool):
     everything = "The owner approves every merge"
     assert everything in tell(tool, "lead", "")

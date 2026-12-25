@@ -13,7 +13,7 @@ def test_help_lists_every_command_in_the_design(ae):
 
     assert result.exit_code == 0
     for name in (
-        "setup doctor start task review list open send wait focus close finish ticket hook"
+        "setup doctor start break task review list open send wait focus close finish ticket hook"
     ).split():
         assert f" {name} " in result.output
 
