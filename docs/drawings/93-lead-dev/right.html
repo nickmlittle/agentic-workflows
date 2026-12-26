@@ -11,15 +11,15 @@ window.work = {
   title: "Tidy up: ask a lead dev which can go, and accept its fixes",
   version: "v4",
   page: "../91-worktree-list/v4.html",
-  finished: "d505cd6",
+  finished: "3f0035b",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
     {"says": "A squash-merged worktree shows as merged, even in a repo ae never worked on. `d` deletes its folder and its branch, here and on GitHub.", "mark": "same", "how": "a test", "note": "Built in #92, whose page has its pictures. Its test still passes."},
     {"says": "`d` on one that isn't merged deletes the folder, and the branch is still there.", "mark": "same", "how": "a test", "note": "Built in #92, whose page has its pictures. Its test still passes."},
-    {"says": "When `.env.local` is only in the worktree, the lead dev suggests copying it. `f` copies it to the main folder, then `d` deletes the worktree without a warning.", "mark": "", "how": "a test, and in a real terminal", "note": "The reviewer found it the same. What ae does and says once a fix has worked was changed after that review, so nobody has checked it again. Its test passes, and its pictures came out the same."},
-    {"says": "If that copy fails, nothing is deleted and it says so.", "mark": "", "how": "a test, and in a real terminal", "note": "The reviewer found it the same. What ae says when a fix fails was changed after that review, so nobody has checked it again. Its test passes, and its pictures came out the same."},
-    {"says": "Without GitHub, it says \"can't tell\" for any it can't be sure are merged.", "mark": "", "how": "a test", "note": "Built in #92, whose page has its pictures. The reviewer found it the same. The reviewer also found that after a fix it still said \"can go\", with a tick. That was changed after that review, so nobody has checked it again. Its test passes, and there's a new one for this."},
+    {"says": "When `.env.local` is only in the worktree, the lead dev suggests copying it. `f` copies it to the main folder, then `d` deletes the worktree without a warning.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
+    {"says": "If that copy fails, nothing is deleted and it says so.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
+    {"says": "Without GitHub, it says \"can't tell\" for any it can't be sure are merged.", "mark": "same", "how": "a test", "note": "Built in #92, whose page has its pictures. Its test still passes. By the sign-off's words. ae is stricter than the signed-off version here: see below."},
     {"says": "`a` on one worktree gives advice on that one only, and ticks nothing.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
     {"says": "`a` on a second one while the first is being read puts it next in line.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
   ],
@@ -32,6 +32,7 @@ window.work = {
     "Leftovers are called \"its 2 files\", as ae writes the words itself. The signed-off version said \"its 2 screenshots\".",
     "If a file changes after the lead dev has read a worktree, its advice for that one is dropped, and f does nothing with it. If one changes during a fix, it isn't ticked or deleted, and ae says so.",
     "ae suggests no fix if a file to commit may hold secrets, such as .env or a key, if a merge isn't finished there, on a branch that others start from, or on one that another worktree has too.",
+    "Without GitHub, ae is stricter than the signed-off version. The lead dev's \"can go\" becomes \"can't tell if it's merged\", also after a fix, and ae doesn't tick it. The signed-off version still ticked some.",
     "One branch in two worktrees: the line at the bottom now says that the branch is kept. After #92 it promised that it goes.",
     "A list that just fits in the window no longer scrolls. After #92 it did, by one line.",
   ],
