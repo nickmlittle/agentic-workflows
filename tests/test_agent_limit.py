@@ -8,6 +8,8 @@ import pytest
 from ae import agents, terminals, tools
 from ae.commands import terminals as opening
 from ae.errors import AeError
+from ae.panel import MOST_SAID, in_words
+from ae.plain import wrap
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 from ae.status import STOPPED
 
@@ -54,13 +56,27 @@ def test_one_too_many_is_refused_and_leaves_nothing_behind(ae, shop, opened, sta
     assert result.exit_code == 1
     said = " ".join(result.stderr.split())
     assert (
-        "shop has 2 developers and designers open, and Setup allows 2 for each project: "
-        "shop-header (done), shop-login (starting)." in said
+        "shop has 2 developers and designers open, and Setup allows 2 for each project. "
+        "First run `ae finish <name>` or `ae close <name>`, or the owner can allow more in Setup. "
+        "Open now: shop-header (done), shop-login (starting)." in said
     )
-    assert "`ae finish <name>`" in said and "`ae close <name>`" in said
-    assert "The owner can change how many, in Setup." in said
     assert not (shop.parent / "shop-search").exists()
     assert len(standin_terminal.opened) == 2 and len(agents.everyone()) == 2
+
+
+def test_a_narrow_panel_still_says_what_to_do(ae, opened):
+    """It shows only the first lines of a long message, so the names come last."""
+    _allow(5)
+    opened(*(f"{number}-a-name-of-some-length" for number in range(5)))
+    ae("close", "0-a-name-of-some-length")
+    opened("another")
+
+    with pytest.raises(AeError) as refused:
+        opening.open_again(agents.get("shop-0-a-name-of-some-length"), print)
+
+    lines = wrap(in_words(refused.value), 58)
+    assert len(lines) > MOST_SAID
+    assert "the owner can allow more in Setup." in " ".join(lines[: MOST_SAID - 1])
 
 
 def test_a_limit_of_one_reads_well(ae, opened):

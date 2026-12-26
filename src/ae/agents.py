@@ -245,11 +245,11 @@ def must_have_room(project: Path, name: str, role: str) -> None:
         return
     who = "developer or designer" if len(others) == 1 else "developers and designers"
     names = ", ".join(f"{agent.name} ({agent.doing})" for agent in others)
+    # The names come last, as the panel leaves out the end of a long message.
     raise AeError(
-        f"{project.name} has {len(others)} {who} open, and Setup allows {most} for each project: "
-        f"{names}.",
-        "Once the work of one has merged, run `ae finish <name>`, or make room with "
-        "`ae close <name>`: its work is kept. The owner can change how many, in Setup.",
+        f"{project.name} has {len(others)} {who} open, and Setup allows {most} for each project.",
+        "First run `ae finish <name>` or `ae close <name>`, or the owner can allow more in Setup. "
+        f"Open now: {names}.",
     )
 
 
