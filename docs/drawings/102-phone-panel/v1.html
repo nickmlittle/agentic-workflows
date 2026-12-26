@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ae on a phone, version 1</title>
+<style>
+:root { --desk:#d5dde0; --ink:#152126; --soft:#3f4f56; --line:#aebbc0; --here:#fff; --act:#0a5a66; --mono:Menlo,Consolas,"DejaVu Sans Mono",monospace; color-scheme:light; }
+@media (prefers-color-scheme:dark) { :root { --desk:#263238; --ink:#e8eef0; --soft:#b6c4ca; --line:#47565d; --here:#35444b; --act:#8fd3dd; color-scheme:dark; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--desk); color:var(--ink); font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif; display:grid; grid-template-columns:250px minmax(0,1fr); min-height:100vh; }
+button, select, input { font:inherit; color:inherit; }
+button { touch-action:manipulation; }
+button:focus-visible, select:focus-visible, input:focus-visible, #term:focus-visible { outline:3px solid var(--act); outline-offset:2px; }
+nav { padding:18px 10px 18px 14px; border-right:1px solid var(--line); }
+nav h2 { font-size:14px; margin:16px 0 4px 10px; } nav h2:first-child { margin-top:0; }
+nav button { display:block; width:100%; text-align:left; border:0; background:none; padding:5px 10px; border-radius:6px; cursor:pointer; line-height:1.3; }
+nav button:hover { background:color-mix(in srgb,var(--here) 50%,transparent); }
+nav button[aria-current=true] { background:var(--here); font-weight:600; }
+#pick { display:none; }
+main { padding:18px 26px 24px; min-width:0; }
+#brief { margin:0 0 12px; min-height:44px; max-width:66ch; }
+#stage { max-width:100%; overflow-x:auto; padding-bottom:12px; }
+#frame { width:max-content; border-radius:9px; overflow:hidden; border:1px solid #0008; box-shadow:0 5px 12px #0003; }
+#bar { background:#c3c9cc; color:#1c1c1c; font-size:14px; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; min-height:36px; }
+#bar button { justify-self:start; border:0; background:none; padding:6px 12px; min-height:36px; cursor:pointer; color:#0a4650; font-weight:600; }
+#term { font-family:var(--mono); white-space:pre; padding:6px 4px; overflow:hidden; outline-offset:-3px !important; }
+#term div { height:1.32em; line-height:1.32em; } #term b { font-weight:700; }
+.dark { background:#16191b; color:#c9cfd1; } .dark b { color:#fff; }
+.light { background:#fff; color:#333; } .light b { color:#000; }
+#list { padding:4px 8px 12px; overflow-y:auto; font-size:16px; }
+#list h3 { font-size:14px; font-weight:600; margin:12px 8px 2px; }
+#list button { display:block; width:100%; text-align:left; min-height:44px; padding:6px 12px; border:0; border-bottom:1px solid #8886; background:none; cursor:pointer; }
+#keys { display:grid; gap:6px; max-width:420px; }
+#keys > div { display:grid; gap:4px; } #digits { grid-template-columns:repeat(10,1fr); } #moves { grid-template-columns:repeat(4,1fr); } #typing { grid-template-columns:1fr auto auto; }
+#keys button, #under button, #under select, #field { background:var(--here); border:1px solid var(--line); border-radius:6px; padding:5px 0; cursor:pointer; min-height:44px; min-width:0; }
+#under button, #under select { padding:5px 11px; min-height:36px; } #typing button { padding:5px 12px; }
+#field { font-size:16px; padding:5px 10px; cursor:text; width:100%; }
+#keys button:active { background:var(--line); }
+[hidden] { display:none !important; }
+#note { color:var(--soft); margin:10px 0 0; max-width:66ch; }
+#under { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:14px; align-items:center; max-width:760px; }
+#under label { display:flex; gap:6px; align-items:center; }
+@media (max-width:900px) {
+  body { display:block; } nav { border:0; padding:8px 6px 0; } nav h2, #states { display:none; }
+  #pick { display:flex; gap:8px; align-items:center; } #pick select { flex:1; min-width:0; min-height:44px; background:var(--here); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+  main { padding:6px; } #brief { min-height:0; margin:0 4px 6px; font-size:14px; line-height:1.35; } #stage { padding-bottom:6px; } #frame { border-radius:6px; margin:0 auto; } #keys { max-width:none; }
+  #under button, #under select { min-height:44px; } #under label { flex-wrap:wrap; }
+}
+</style>
+<nav aria-label="States"><div id="states"></div><label id="pick">See it when <select id="state"></select></label></nav>
+<main>
+  <p id="brief" aria-live="polite"></p>
+  <div id="stage"><div id="frame">
+    <div id="bar"><button id="out">‹ Workspaces</button><span id="where"></span></div>
+    <div id="term" tabindex="0" role="application" aria-label="The panel. Press a number to choose, or use the arrow keys and enter."></div>
+    <div id="list" hidden></div>
+  </div></div>
+  <div id="keys" aria-label="Keys">
+    <div id="digits"></div>
+    <div id="typing"><input id="field" aria-label="What you type" autocomplete="off" enterkeyhint="go"><button data-key="Enter">enter</button><button data-key="Escape">esc</button></div>
+    <div id="moves"><button data-key="Escape">esc</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="Enter">enter</button></div>
+  </div>
+  <p id="note" aria-live="polite"></p>
+  <div id="under">
+    <button id="again">Start again</button>
+    <label>Size <select id="size"><option value="45x30">45 by 30, held upright</option><option value="45x20">45 by 20, with the keyboard up</option><option value="38x30">38 by 30, narrower</option><option value="38x20">38 by 20, the smallest</option><option value="90x14">90 by 14, held sideways</option><option value="80x24">80 by 24, on the Mac</option><option value="30x12">30 by 12, too small</option></select></label>
+    <label>A tap on a line <select id="taps"><option value="no">does nothing</option><option value="yes">chooses it</option></select></label>
+    <label>When ae goes to an agent, the phone <select id="follows"><option value="no">stays where it is</option><option value="yes">shows it</option></select></label>
+    <label>Look <select id="theme"><option value="dark">dark</option><option value="light">light</option></select></label>
+  </div>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const KEPT = 'ae-102-phone-panel-v1';
+const STEADY = 300; // ms before a key counts on something that has only just come up, as in the panel
+const LEAST = [36, 14]; // the smallest the panel works in
+const MOST_AT_ONCE = 3; // developers and designers in a project, a setting of ae's
+
+// Everything here is made up.
+
+const agent = (p, name, role, doing, mins, more = {}) => ({ id: `${p}/${name}`, p, name, role, doing, mins, visited: false, log: [], ...more });
+const people = () => [
+  agent('harbor-shop', 'lead', 'lead', 'done', 12, { said: 'The search fix is reviewed and ready. Merge it?', log: ['The search fix is reviewed and ready. It changes two files, and all checks pass.', 'Merge it?'] }),
+  agent('harbor-shop', '14-refund', 'developer', 'needs', 4, { why: 'wants to run npm test', log: ['The refund page is in place. Next I\'d like to run the tests.'], asks: 'npm test' }),
+  agent('harbor-shop', '15-search', 'developer', 'working', 9),
+  agent('tide-tables', 'lead', 'lead', 'done', 26, { said: 'Which harbour should open first?', log: ['The list can open on one harbour. I\'d take the one you looked at last.', 'Which harbour should open first?'] }),
+  agent('tide-tables', '9-moon-phase', 'designer', 'working', 31),
+  agent('recipe-box', 'lead', 'lead', 'working', 6),
+  agent('recipe-box', '18-import', 'developer', 'stopped', 200),
+];
+const projectsThen = () => [
+  { name: 'harbor-shop', used: 0 }, { name: 'tide-tables', used: 0 }, { name: 'recipe-box', used: 0 },
+  { name: 'bird-log', used: 3, handover: '3 days ago', left: 'The photos are in. Next is a page for each bird, or shall we do the map first?' },
+  { name: 'little-library', used: 12, left: 'The borrowers\' page is renamed. Nothing is under way.' },
+];
+const ticketsThen = () => ({
+  'harbor-shop': { ready: [[21, 'Choose a delivery day', 'delivery-day'], [22, 'Gift cards at checkout', 'gift-cards'], [24, 'A page for sold-out things', 'sold-out', 'designer']], wait: 2 },
+  'tide-tables': { ready: [[11, 'Remember the last harbour', 'last-harbour'], [12, 'A dark screen for night use', 'night-screen', 'designer']], wait: 0 },
+  'recipe-box': { ready: [[19, 'Metric units everywhere', 'metric-units']], wait: 1 },
+  'bird-log': { ready: [[6, 'A page for each bird', 'bird-page', 'designer'], [7, 'Birds on a map', 'map']], wait: 0 },
+  'little-library': { ready: [], wait: 0 },
+});
+const FRESH = {
+  'harbor-shop': ['We were on gift cards. You lean to one fixed set of amounts. 15-search is nearly done, and the search fix waits for your yes.', 'Merge the search fix?'],
+  'tide-tables': ['We were on where the list opens. You lean to the harbour you looked at last. 9-moon-phase is drawing.', 'Shall it open on the last harbour?'],
+  'recipe-box': ['We were on bringing in old recipes. 18-import has stopped, halfway through the photos.', 'Shall I open 18-import again?'],
+  'bird-log': ['We were on what comes after the photos.', 'A page for each bird, or the map first?'],
+  'little-library': ['Nothing is under way.', 'What would you like to do next?'],
+};
+const tree = (p, b, days, is, fact, more = {}) => ({ id: `${p}/${b}`, p, b, days, is, fact, commits: 2, ...more });
+const treesThen = () => [
+  tree('recipe-box', '17-photos', 21, 'merged', 'merged as #23', { says: ['can go', 'Merged, with nothing to lose.'] }),
+  tree('harbor-shop', '12-teapot-photos', 2, 'merged', 'merged as #48', { says: ['can go', 'Merged, with nothing to lose.'] }),
+  tree('tide-tables', '7-moon-names', 9, 'merged', 'merged', { says: ['can go', 'Merged, with nothing to lose.'] }),
+  tree('harbor-shop', '9-gift-cards', 42, 'not', '3 files not committed', { files: ['src/cards/price.ts', 'src/cards/GiftCard.tsx', 'notes.txt'], says: ['fix: commit its files', 'Its 3 files are the start of using a card, and some notes.'], fix: 'Commit the 3 files' }),
+  tree('harbor-shop', '15-search', 0, 'not', 'its agent is working', { agent: true, says: ['wait', 'Its agent isn\'t done.'] }),
+  tree('harbor-shop', '11-teapot-zoom', 35, 'not', '2 commits, only here', { says: ['can go', '#48 has the same change, and that one is on main.'] }),
+  tree('recipe-box', '18-import', 1, 'not', '4 commits, only here', { commits: 4, says: ['keep', 'It stopped halfway, and the rest is still to do.'] }),
+];
+
+let world, ui, run = 0; // timers of an earlier state stop counting
+const look = { cols: 45, rows: 30, theme: 'dark', taps: false, follows: false };
+const compact = () => look.cols < 80 || look.rows < 20;
+
+// Words
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const cut = (text, room) => (text.length <= room ? text : room < 4 ? text.slice(0, Math.max(0, room)) : `${text.slice(0, room - 3)}...`);
+const col = (text, room) => cut(text, room - 1).padEnd(room);
+function wrap(text, room) {
+  const lines = [''];
+  for (let word of text.split(' ')) {
+    while (word.length > room) { if (lines.at(-1)) lines.push(''); lines[lines.length - 1] = word.slice(0, room); word = word.slice(room); lines.push(''); }
+    const last = lines.at(-1); if (last && last.length + 1 + word.length > room) lines.push(word); else lines[lines.length - 1] = last ? `${last} ${word}` : word;
+  }
+  return lines;
+}
+const ago = (mins) => (mins < 1 ? 'now' : mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h`);
+const day = (days) => (days < 1 ? 'today' : days < 2 ? 'yesterday' : `${days} days ago`);
+const T = (text = '', bold = false) => ({ text, bold });
+/** A choice. `sub` is a second line on a phone, `hint` the line at the bottom on the Mac. */
+const R = (id, text, go, sub = '', hint = sub) => ({ id, text, go, sub, hint });
+const say = (text, w, bold) => wrap(text, w - 2).map((line) => T(line, bold));
+const back = (text = 'Back') => R('back', text, pop);
+
+// Who is doing what
+
+const byId = (id) => world.agents.find((one) => one.id === id);
+const open = (p) => world.agents.filter((one) => one.p === p && one.doing !== 'stopped');
+const leadOf = (p) => byId(`${p}/lead`)?.doing !== 'stopped' ? byId(`${p}/lead`) : undefined;
+const helpers = (p) => open(p).filter((one) => one.role !== 'lead');
+const full = (one) => `${one.p} ${one.name}`;
+const needsYou = (one) => one.doing === 'needs' || (one.doing === 'done' && !one.visited && (one.role === 'lead' || one.role === 'task' || !leadOf(one.p)));
+/** Those that can't go on, then a lead that has just taken over, then whoever has waited longest. */
+const needing = (some = world.agents) => some.filter(needsYou).sort((a, b) => (b.doing === 'needs') - (a.doing === 'needs') || Boolean(b.fresh) - Boolean(a.fresh) || b.mins - a.mins);
+const quote = (text, room) => { if (text.length + 2 > room) { const asked = text.match(/[^.!?]*\?+/g); text = cut((asked ? asked.at(-1) : text).trim(), room - 2); } return `"${text}"`; };
+const why = (one, room) => (one.doing === 'needs' ? one.why : one.said ? quote(one.said, room) : 'has finished its turn');
+const mark = (one) => (one.doing === 'needs' ? '!' : ' ');
+function doing(one, room) {
+  if (needsYou(one)) return why(one, room);
+  if (one.doing === 'working') return `working, ${ago(one.mins)}`;
+  if (one.doing === 'stopped') return 'stopped';
+  return one.role === 'lead' || one.role === 'task' ? 'waiting for your answer' : 'finished, for its lead';
+}
+const count = (some, nobody = '') => { const need = needing(some).length, working = some.filter((one) => one.doing === 'working').length; return [need ? `${need} need${need === 1 ? 's' : ''} you` : nobody, working ? `${working} working` : ''].filter(Boolean).join(', '); };
+function status(p, room = 99) {
+  const job = world.breaks[p.name];
+  if (job && job.at !== 'done') return ['nothing', 'failed'].includes(job.at) ? 'its break needs you' : 'taking a break';
+  const said = open(p.name).length ? count(open(p.name)) || 'open, nothing under way' : `closed, last used ${day(p.used)}`;
+  return said.length <= room ? said : open(p.name).length ? said.split(',')[0] : `closed, ${day(p.used)}`;
+}
+const projects = () => [...world.projects].sort((a, b) => Boolean(open(b.name).length) - Boolean(open(a.name).length) || a.used - b.used);
+const named = (p) => world.projects.find((one) => one.name === p);
+
+// Pages. One is a name and what it was given, so that it's still there after closing this.
+
+const top_ = () => ui.stack.at(-1);
+function push(name, args = {}) { ui.msg = ''; ui.stack.push({ name, args, cur: null, at: 0, from: 0, typed: '' }); ui.moved = Date.now(); }
+function pop() { ui.msg = ''; if (ui.stack.length > 1) ui.stack.pop(); ui.moved = Date.now(); }
+/** Back to a page that was open, or to one on top of the first. */
+function backTo(name, args = {}) { while (ui.stack.length > 1 && top_().name !== name) ui.stack.pop(); if (top_().name !== name) push(name, args); ui.msg = ''; ui.moved = Date.now(); }
+const elsewhere = () => { ui.msg = 'That works as it does today, so it isn\'t in this drawing.'; };
+/** As many as there are numbers and lines for. The last number leads to the rest, and round again. */
+function paged(f, items, h, each, before = 0) {
+  const fit = Math.floor(h / each), most = 9 - before;
+  if (items.length <= Math.min(fit, most)) return items;
+  const size = Math.max(2, Math.min(Math.floor((h - 1) / each), most - 1));
+  if (f.from >= items.length) f.from = 0;
+  const rest = items.length - f.from - size;
+  return [...items.slice(f.from, f.from + size), R('next', rest > size ? `The next ${size}, of ${rest} more` : rest > 0 ? `The last ${rest}` : 'The first ones again', () => { f.from = rest > 0 ? f.from + size : 0; f.cur = null; f.at = 0; ui.moved = Date.now(); })];
+}
+const agentRow = (one, w, narrow) => {
+  const go = () => goTo(one), time = ago(one.mins);
+  if (!narrow) { const n = Math.min(44, Math.floor(w * 0.42)), r = w - n - 15; return R(one.id, `${mark(one)} ${col(full(one), n)}${col(why(one, r - 1), r)}${time.padStart(9)}`, go, '', `Go to ${full(one)}`); }
+  const room = w - 5 - 3 - time.length, p = cut(one.p, Math.max(6, room - one.name.length - 1));
+  return R(one.id, `${mark(one)} ${cut(`${p} ${one.name}`, room).padEnd(room)} ${time}`, go, `  ${why(one, w - 8)}`);
+};
+const projectRow = (one, w, narrow) => {
+  const n = narrow ? 15 : Math.min(44, Math.floor(w * 0.42));
+  return R(`p/${one.name}`, `${narrow ? '' : '  '}${col(one.name, n)}${status(one, narrow ? w - 6 - n : 99)}`, () => push('project', { p: one.name }), '', 'Its agents, and what you can do there');
+};
+
+const pages = {
+  small() { return { title: 'ae', lines: [...say(`This window is ${look.cols} by ${look.rows}. Make it at least ${LEAST.join(' by ')}.`, look.cols - 1, true), T(), ...say(needing().length ? `${plural(needing().length, 'agent needs', 'agents need')} you.` : 'Nobody needs you.', look.cols - 1)] }; },
+
+  home(f, w, h) {
+    const narrow = compact(), waiting = needing(), out = [], all = projects();
+    const last = [R('new', 'Start something new', elsewhere, '', 'Give it a name and say what the idea is. ae makes the project'), R('repo', 'Start on a repo I already have', elsewhere, '', 'Pick it, and talk to a lead about it'), R('more', 'Something else', () => push('more'), '', 'Quick task, tidy up, setup, close ae')];
+    if (!all.length) return { title: 'ae', right: 'nothing running', lines: [T('Nothing here yet. What do you have?', true), T(), ...last] };
+    const most = narrow ? 3 : Math.max(3, h - 15), some = waiting.length > most ? waiting.slice(0, narrow ? 2 : most) : waiting;
+    out.push(T(waiting.length ? 'Needs you' : 'Nobody needs you.', true), ...some.map((one) => agentRow(one, w, narrow)));
+    if (some.length < waiting.length) out.push(R('all', `${narrow ? '' : '  '}and ${waiting.length - some.length} more`, () => push('waiting')));
+    out.push(T(), T('Projects', true));
+    const used = out.filter((line) => line.id).length, room = narrow ? 6 - used : Math.max(3, h - out.length - 5), shown = all.length > room ? all.slice(0, room - 1) : all;
+    out.push(...shown.map((one) => projectRow(one, w, narrow)));
+    if (shown.length < all.length) out.push(R('projects', `${narrow ? '' : '  '}and ${all.length - shown.length} more`, () => push('projects')));
+    return { title: 'ae', right: world.agents.some((one) => one.doing !== 'stopped') ? count(world.agents, 'nobody needs you') : 'nothing running', lines: [...out, T(), ...last] };
+  },
+  waiting(f, w, h) { return { title: 'Needs you', lines: [...paged(f, needing().map((one) => agentRow(one, w, compact())), h - 2, compact() ? 2 : 1), T(), back()] }; },
+  projects(f, w, h) { return { title: 'All projects', lines: [...paged(f, projects().map((one) => projectRow(one, w, compact())), h - 2, 1), T(), back()] }; },
+  more() {
+    return { title: 'Something else', lines: [R('quick', 'Quick task', () => push('which'), 'One agent, without a ticket or a review'), R('tidy', 'Tidy up', openTidy, 'See every worktree, and delete some'),
+      R('setup', 'Setup', elsewhere, 'AI tool, terminal, defaults'), R('close', 'Close ae', elsewhere, 'Everyone goes on working'), T(), back()] };
+  },
+  which(f, w, h) { return { title: 'Quick task: in which project?', lines: [...paged(f, projects().map((one) => ({ ...projectRow(one, w, compact()), go: () => push('quick', { p: one.name }) })), h - 2, 1), T(), back()] }; },
+
+  project(f, w, h) {
+    const { p } = f.args, narrow = compact(), out = [], lead = leadOf(p), job = world.breaks[p], left = named(p).left;
+    const there = [...needing(open(p)), ...open(p).filter((one) => !needsYou(one)), ...world.agents.filter((one) => one.p === p && one.doing === 'stopped' && one.role !== 'lead')];
+    if (!there.length && left) out.push(T(`Where you left it, ${day(named(p).used)}`, true), ...say(`The lead said: "${left}"`, w), T());
+    const n = narrow ? Math.min(17, Math.max(...there.map((one) => one.name.length), 4) + 1) : Math.min(24, Math.floor(w * 0.36));
+    const row = (one) => R(one.id, `${mark(one)} ${col(one.name, n)}${cut(doing(one, w - n - (narrow ? 8 : 6)), w - n - (narrow ? 8 : 6))}`, one.doing === 'stopped' ? () => push('reopen', { id: one.id }) : () => goTo(one), '', one.doing === 'stopped' ? `Open ${one.name} again` : `Go to ${full(one)}`);
+    if (f.args.all) return { title: `${p}: its agents`, lines: [...paged(f, there.map(row), h - 2, 1), T(), back()] };
+    const some = narrow && there.length > 4 ? there.slice(0, 3) : there;
+    if (there.length) out.push(T('Agents', true), ...some.map(row));
+    if (some.length < there.length) out.push(R('agents', `and ${there.length - some.length} more`, () => push('project', { p, all: true })));
+    if (there.length) out.push(T());
+    const known = byId(`${p}/lead`) || left;
+    if (job && job.at !== 'done') out.push(R('break', 'See how its break is going', () => push('break', { p })));
+    else if (lead) out.push(R('break', 'Take a break', () => push('break', { p }), 'A fresh lead carries on'), R('closelead', 'Close its lead', () => push('closelead', { p }), '', 'Its conversation can be picked up again'));
+    else {
+      if (known) out.push(R('on', 'Carry on with its lead', () => push('openlead', { p, on: true }), 'Its conversation goes on'));
+      out.push(R('fresh', known ? 'Start with a fresh lead' : 'Open its lead', () => push('openlead', { p }), named(p).handover ? `With a handover from ${named(p).handover}` : 'It reads the tickets'));
+    }
+    out.push(R('ticket', 'Start an agent on a ticket', () => pickTicket(p), '', 'A developer or designer, in a worktree of its own'), R('quick', 'Quick task', () => push('quick', { p }), '', 'One agent, without a ticket or a review'));
+    if (helpers(p).length) out.push(R('close', 'Close one of its other agents', () => push('closeone', { p }), '', 'Its work stays, and it can be opened again'));
+    return { title: p, right: status(named(p), look.cols - p.length - 6), lines: [...out, T(), back()] };
+  },
+
+  // A break, from asking for it to the fresh lead
+
+  break(f, w) {
+    const { p } = f.args, lead = leadOf(p), job = world.breaks[p], others = helpers(p).length, title = `A break for ${p}`;
+    const go = `Your other ${others === 1 ? 'agent keeps' : `${others} agents keep`} working.`;
+    if (!job) {
+      if (!lead) return { title, lines: [T('Its lead isn\'t open.', true), T(), back()] };
+      if (lead.doing === 'needs') return { title, lines: [T('Its lead is asking you something.', true), T(`  It ${lead.why}`), T(), ...say('It can\'t hand over before you\'ve answered. Then come back here.', w), T(), R('go', 'Go to it, and answer', () => goTo(lead)), back('Not now')] };
+      const busy = lead.doing === 'working';
+      return { title, lines: [...(busy ? [...say(`Its lead is in the middle of something, for ${ago(lead.mins)} now.`, w, true), T()] : []),
+        ...say('The lead writes down what\'s only in your conversation. Then ae closes it, and opens a fresh one that carries on from there.', w), T(), ...(others ? [...say(go, w), T()] : []),
+        R('go', busy ? 'Take the break when it\'s done' : 'Take the break', () => { world.breaks[p] = { at: busy ? 'waiting' : named(p).ready ? 'closing' : 'writing' }; onBreak(p); }, busy ? 'You don\'t have to wait here' : 'It takes about a minute'), back('Not now')] };
+    }
+    if (job.at === 'done') {
+      const [said, asks] = FRESH[p];
+      return { title: `${p} has a fresh lead`, lines: [T('It says:', true), ...say(said, w - 2).map((line) => T(`  ${line.text}`)), T(), T('And asks you:', true), ...say(asks, w - 2).map((line) => T(`  ${line.text}`)), T(),
+        R('go', 'Go to it, and answer', () => { delete world.breaks[p]; home(); goTo(byId(`${p}/lead`)); }), R('back', 'Later. It\'s first on the list', () => { delete world.breaks[p]; home(); }), T(),
+        ...say(`Its workspace is called ${p} lead, as before, and is in the same place.`, w)] };
+    }
+    if (job.at === 'nothing') return { title, lines: [T('The lead wrote nothing down.', true), T(), ...say('It\'s still open, and nothing is lost.', w), T(), R('again', 'Ask it again', () => { job.at = 'writing'; onBreak(p); }), R('go', 'Go to it, and look', () => goTo(lead)), R('without', 'Break without it', () => { job.at = 'closing'; onBreak(p); }, 'The fresh one only reads the tickets'), R('back', 'Stop, and keep this lead', () => { delete world.breaks[p]; pop(); })] };
+    if (job.at === 'failed') return { title, lines: [T('The fresh lead didn\'t open.', true), T(), ...say('cmux didn\'t answer. The last lead is closed, and what it wrote down is kept.', w), T(), R('again', 'Try again', () => { job.at = 'opening'; onBreak(p); }), R('back', 'Back, and do it later', pop)] };
+    const steps = [['waiting', 'Wait until it\'s done'], ['writing', job.again ? 'Write down what just came in' : 'Write down what\'s only there'], ['closing', 'Close it'], ['opening', 'Open a fresh lead']].filter(([at]) => at !== 'waiting' || job.waited || job.at === 'waiting');
+    const now = steps.findIndex(([at]) => at === job.at), early = ['waiting', 'writing'].includes(job.at);
+    return { title, lines: [...steps.map(([, words], i) => T(`${(i < now ? 'done' : i === now ? 'now' : 'next').padEnd(6)}${words}`, i === now)), T(),
+      ...(job.again && job.at === 'writing' ? [...say('A message came in after it had written. So it adds that first.', w), T()] : []),
+      ...say(`${others ? `${go} ` : ''}You can put your phone away: the Mac goes on with this.`, w), T(),
+      ...(early ? [R('stop', 'Stop, and keep this lead', () => { delete world.breaks[p]; if (lead?.asked) { lead.doing = 'done'; lead.asked = false; } pop(); ui.msg = 'No break. The lead is still there.'; })] : []), R('back', 'Back. The break goes on', pop)] };
+  },
+  closelead(f, w) {
+    const { p } = f.args, lead = leadOf(p), others = helpers(p).length;
+    if (!lead) return { title: `Close ${p}'s lead?`, lines: [T('It isn\'t open any more.'), T(), back()] };
+    return { title: `Close ${p}'s lead?`, lines: [...(lead.doing === 'working' ? [...say(`It's in the middle of something, for ${ago(lead.mins)} now.`, w, true), T()] : lead.doing === 'needs' ? [...say('It\'s asking you something.', w, true), T()] : []),
+      ...say('You can pick up its conversation again later.', w), ...(others ? [T(), ...say(`Its other ${others === 1 ? 'agent keeps' : `${others} agents keep`} working. What ${others === 1 ? 'it has' : 'they have'} to say comes to you.`, w)] : []), T(),
+      R('go', 'Close it', () => work(`Closing ${p}'s lead...`, 900, () => { lead.doing = 'stopped'; lead.fresh = false; backTo('project', { p }); ui.msg = `Closed ${p}'s lead.`; })),
+      R('break', 'Take a break instead', () => { pop(); push('break', { p }); }, 'A fresh lead carries on'), back('Keep it open')] };
+  },
+  openlead(f, w) {
+    const { p, on } = f.args, title = `Open ${p}'s lead`;
+    if (!compact() || f.args.type) return { title, ask: (typed) => openLead(p, on, typed), enter: 'open it', lines: [T('What should it start with?', true), ...say('Leave it empty, and it tells you where things stand.', w), T()] };
+    return { title, lines: [...say(on ? 'Its conversation goes on where it stopped.' : named(p).handover ? `A new conversation. It reads the tickets, and the handover from ${named(p).handover}.` : 'A new conversation. It reads the tickets.', w), T(),
+      R('go', 'Open it', () => openLead(p, on, ''), 'It tells you where things stand'), R('say', 'First say what to start with', () => push('openlead', { p, on, type: true }), 'You type a sentence'), back()] };
+  },
+
+  // Agents
+
+  tickets(f, w, h) {
+    const { p } = f.args, { ready, wait } = world.tickets[p], later_ = wait ? `${wait} more wait${wait === 1 ? 's' : ''} for other tickets.` : '';
+    if (!ready.length) return { title: `${p}: which ticket?`, lines: [T('No ticket can start now.', true), ...(later_ ? [T(later_)] : []), T(), ...say('Ask its lead for something new, or choose Quick task.', w), T(), back()] };
+    return { title: `${p}: which ticket?`, lines: [...paged(f, ready.map(([n, words]) => R(`t/${n}`, `${n} ${words}`, () => push('ticket', { p, n }))), h - 4, 1), T(), ...(later_ ? [T(later_), T()] : []), back()] };
+  },
+  ticket(f, w) {
+    const { p, n } = f.args, found = world.tickets[p].ready.find((one) => one[0] === n);
+    if (!found) return { title: `Ticket ${n}`, lines: [T('It has started.'), T(), back()] };
+    const first = found[3] || 'developer', second = first === 'designer' ? 'developer' : 'designer', name = `${n}-${found[2]}`;
+    const go = (role) => () => work(`Starting ${name}...`, 1300, () => {
+      if (world.quirk === 'start') { world.quirk = ''; ui.msg = `${name} didn't start: GitHub can't be reached. Nothing was made. Try again.`; return; }
+      world.agents.push(agent(p, name, role, 'working', 0)); world.tickets[p].ready = world.tickets[p].ready.filter((one) => one !== found);
+      backTo('project', { p }); ui.msg = `Started ${name}. It's at work.`;
+    });
+    return { title: `Start ticket ${n}?`, lines: [...say(found[1], w, true), T(), ...say(`It gets a worktree of its own. ${leadOf(p) ? 'ae tells the lead that you started it.' : 'No lead is open, so it comes to you when it\'s done.'}`, w), T(),
+      R('first', `Start a ${first}`, go(first), first === 'designer' ? 'It makes a drawing to try first' : 'It builds it'), R('second', `Start a ${second} instead`, go(second)), back()] };
+  },
+  full(f, w) {
+    const { p } = f.args;
+    return { title: `${p}: no room`, lines: [...say(`${MOST_AT_ONCE} agents are open there, the most at once.`, w, true), T(), ...helpers(p).filter((one) => one.role !== 'task').map((one) => T(`  ${col(one.name, 18)}${cut(doing(one, w - 22), w - 22)}`)), T(), ...say('Setup can change how many.', w), T(), R('close', 'Close one first', () => { pop(); push('closeone', { p }); }, 'Its work stays'), back()] };
+  },
+  quick(f, w) {
+    const { p } = f.args;
+    return { title: `Quick task in ${p}`, enter: 'start it', ask: (typed) => {
+      if (!typed) { ui.msg = 'Write a few words first.'; return; }
+      const small = new Set('a an the of for to and or in on with my me i we it is are be can could should make let please'.split(' '));
+      let name = typed.toLowerCase().match(/[a-z0-9]+/g)?.filter((word) => !small.has(word)).slice(0, 2).join('-').slice(0, 30) || 'quick-task'; for (let i = 2, was_ = name; byId(`${p}/${name}`); i += 1) name = `${was_}-${i}`;
+      work(`Opening an agent in ${p}...`, 1200, () => { const one = agent(p, name, 'task', 'working', 0, { log: [`You asked: ${typed}`] }); world.agents.push(one); backTo('project', { p }); goTo(one); });
+    }, lines: [T('What should be done?', true), ...say('One agent does it in a worktree of its own. No ticket, no review.', w), T()] };
+  },
+  closeone(f, w, h) {
+    const { p } = f.args, some = helpers(p);
+    return { title: `Close which one?`, right: p, lines: [...(some.length ? paged(f, some.map((one) => R(one.id, `${col(one.name, 18)}${cut(doing(one, w - 25), w - 25)}`, () => push('closeit', { id: one.id }))), h - 2, 1) : [T('No other agent is open.')]), T(), back()] };
+  },
+  closeit(f, w) {
+    const one = byId(f.args.id);
+    if (one.doing === 'stopped') return { title: `Close ${one.name}?`, lines: [T('It has stopped already.'), T(), back()] };
+    return { title: `Close ${one.name}?`, right: one.p, lines: [...(one.doing === 'working' ? [...say(`It's in the middle of something, for ${ago(one.mins)} now.`, w, true), T()] : []), ...say('Its work stays where it is, and it can be opened again.', w), T(),
+      R('go', 'Close it', () => work(`Closing ${one.name}...`, 900, () => { one.doing = 'stopped'; one.said = ''; backTo('project', { p: one.p }); ui.msg = `Closed ${one.name}.`; })), back('Keep it open')] };
+  },
+  reopen(f) {
+    const one = byId(f.args.id), go = (log) => () => work(`Opening ${one.name}...`, 1200, () => { Object.assign(one, { doing: 'working', mins: 0, visited: false, log }); backTo('project', { p: one.p }); ui.msg = `Opened ${one.name}. It's at work.`; });
+    return { title: `Open ${one.name} again`, right: one.p, lines: [R('on', 'Carry on where it stopped', go(one.log), 'Its conversation goes on'), R('new', 'Start a new conversation', go([]), 'Its work is still there'), T(), back()] };
+  },
+
+  // Tidy up. The letters d, a and f of the Mac are choices on a worktree's own page here.
+
+  tidy(f, w, h) {
+    const list = world.trees, easy = list.filter(isEasy), acts = [], unread = list.filter((one) => !one.read);
+    if (!list.length) return { title: 'Tidy up', lines: [T('There\'s nothing left to delete.', true), ...say('Each project\'s own folder is still there.', w), T(), back()] };
+    if (easy.length) acts.push(R('easy', easy.length === 1 ? 'Delete the merged one' : `Delete the ${easy.length} merged ones`, () => push('several'), '', ''));
+    if (world.reading) acts.push(R('ask', 'Stop the lead dev', () => { world.reading = false; }));
+    else acts.push(R('ask', !unread.length ? 'Ask the lead dev again' : unread.length < list.length ? `Ask a lead dev about ${unread.length} more` : `Ask a lead dev about all ${list.length}`, () => { if (!unread.length) for (const one of list) one.read = false; world.reading = true; readOn(); }));
+    const rows = list.map((one) => R(one.id, cut(`${one.p} ${one.b}`, w - 6), () => push('tree', { id: one.id }), cut(one.read ? `Lead dev: ${one.says[0]}` : `${loses(one) ? '! ' : ''}${one.fact}${one.agent ? '' : `, ${day(one.days)}`}`, w - 6)));
+    return { title: 'Tidy up', right: world.reading ? `a lead dev has read ${list.length - unread.length} of ${list.length}` : plural(list.length, 'worktree'), lines: [...acts, T(), ...paged(f, rows, h - acts.length - 3, 2, acts.length), T(), back()] };
+  },
+  several(f, w) {
+    const some = world.trees.filter(isEasy), shown = some.slice(0, 6);
+    return { title: `Delete ${plural(some.length, 'worktree')}?`, lines: [...shown.map((one) => T(`  ${cut(`${one.p} ${one.b}`, w - 4)}`)), ...(some.length > 6 ? [T(`  and ${some.length - 6} more like these`)] : []), T(), ...say('All of it is on main, so nothing is lost. Their folders and branches go.', w), T(),
+      R('go', some.length === 1 ? 'Delete it' : `Delete these ${some.length}`, () => work(`Deleting ${plural(some.length, 'worktree')}...`, 1300, () => {
+        const stuck = world.quirk === 'stuck' ? some.at(-1) : null; world.quirk = ''; if (stuck) stuck.stuck = true;
+        world.trees = world.trees.filter((one) => one === stuck || !some.includes(one)); backTo('tidy');
+        ui.msg = `Deleted ${plural(some.length - (stuck ? 1 : 0), 'worktree')}, with ${some.length - (stuck ? 1 : 0) === 1 ? 'its branch' : 'their branches'}.${stuck ? ` ${stuck.p} ${stuck.b} is still there: a program is using its folder. Close what's open in it, and try again.` : ''}`;
+      })), back('Back, and delete nothing')] };
+  },
+  tree(f, w) {
+    const one = world.trees.find((x) => x.id === f.args.id), gone = isMerged(one), it = one.files ? `the ${plural(one.files.length, 'file')}` : '', out = [T(`In ${one.p}, changed ${day(one.days)}`), T(), T(one.agent ? 'Its agent is still working there.' : `${gone ? 'M' : 'Not m'}erged${gone && one.fact.includes('#') ? ` as ${one.fact.split(' ').at(-1)}` : ''}.`, true)];
+    if (one.files) out.push(...say(`${plural(one.files.length, 'file')} would be lost, as no commit has ${one.files.length === 1 ? 'it' : 'them'}:`, w), ...one.files.map((file) => T(`  ${cut(file, w - 4)}`)));
+    out.push(...say(gone ? 'Deleting it takes its folder and its branch. All of it is on main.' : `Deleting it takes its folder. Its branch is kept, with ${plural(one.commits, 'commit')}.`, w));
+    if (one.read) out.push(T(), ...say(`Lead dev: "${one.says[1]}"`, w));
+    else if (one.asked) out.push(T(), T('The lead dev is reading it...'));
+    out.push(T());
+    const del = (words) => R('go', words, () => work(`Deleting ${one.b}...`, 900, () => { world.trees = world.trees.filter((x) => x !== one); if (one.agent) world.agents = world.agents.filter((x) => x.id !== one.id); backTo('tidy'); ui.msg = `Deleted ${one.p} ${one.b}${gone ? ' and its branch' : `. Its branch is kept, with ${plural(one.commits, 'commit')}`}.`; }));
+    const ask = (words) => R('ask', words, () => { one.asked = true; later(1500, () => { one.read = true; one.asked = false; ui.moved = Date.now(); }); });
+    if (one.agent) out.push(R('agent', 'Go to its agent', () => goTo(byId(one.id))), del('Close its agent, and delete it'));
+    else if (one.files) out.push(...(one.read ? [R('fix', one.fix, () => work('Committing them to its branch...', 900, () => { one.files = null; one.commits += 1; one.fact = `${one.commits} commits, only here`; one.says = ['can go', 'Its branch has all of it now.']; ui.msg = 'Committed them to its branch, which is kept. Nothing was pushed.'; }), 'To its branch. Nothing is pushed')] : one.asked ? [] : [ask('Ask a lead dev how to keep them')]), del(`Delete it, and lose ${it}`));
+    else out.push(del('Delete it'), ...(one.read || one.asked ? [] : [ask('Ask a lead dev first')]));
+    return { title: one.b, lines: [...out, back('Keep it')] };
+  },
+};
+const isMerged = (one) => one.is === 'merged';
+const loses = (one) => Boolean(one.files || one.agent);
+const isEasy = (one) => isMerged(one) && !loses(one);
+
+// What the choices do
+
+function later(ms, act) { const mine = run; setTimeout(() => { if (mine === run) { act(); draw(); } }, ms); }
+/** What ae does while the panel waits for it. */
+function work(words, ms, done) { ui.msg = ''; ui.busy = words; later(ms, () => { ui.busy = ''; ui.moved = Date.now(); done(); }); }
+function home() { ui.stack = []; push('home'); }
+function goTo(one) {
+  work(`Going to ${full(one)}...`, 350, () => {
+    one.visited = true; one.fresh = false;
+    if (look.follows || !compact()) { ui.view = 'window'; ui.win = one.id; ui.moved = Date.now(); }
+    else ui.msg = `The Mac shows ${full(one)} now. Here, tap Workspaces at the top, then ${one.name} under ${one.p}.`;
+  });
+}
+function openTidy() {
+  if (!compact()) { ui.msg = 'At this size, Tidy up stays as it is today. Choose a phone size to see it there.'; return; }
+  work('Looking through ~/Projects, and asking GitHub...', 900, () => push('tidy'));
+}
+function readOn() {
+  const one = world.trees.find((x) => !x.read);
+  if (!world.reading) return;
+  if (!one) { world.reading = false; const n = world.trees.filter((x) => x.fix && x.files).length, m = world.trees.filter((x) => x.says[0] === 'can go').length; if (ui.view === 'panel') ui.msg = `The lead dev is done. It thinks ${m} can go${n ? `, and suggests a fix for ${n}` : ''}.`; return; }
+  later(500, () => { if (world.reading) one.read = true; readOn(); });
+}
+function pickTicket(p) {
+  if (helpers(p).filter((one) => one.role !== 'task').length >= MOST_AT_ONCE) return push('full', { p });
+  work(`Reading ${p}'s tickets...`, 700, () => { if (world.quirk === 'tickets') { world.quirk = ''; ui.msg = 'Its tickets can\'t be read just now: GitHub can\'t be reached. Try again in a moment.'; } else push('tickets', { p }); });
+}
+function newLead(p, more) {
+  const [said, asks] = FRESH[p];
+  world.agents = world.agents.filter((one) => one.id !== `${p}/lead`);
+  const one = agent(p, 'lead', 'lead', 'done', 0, { said: asks, log: [said, asks], ...more });
+  world.agents.push(one); named(p).ready = false; named(p).used = 0; return one;
+}
+function openLead(p, on, about) {
+  work(`Opening ${p}'s lead...`, 1400, () => {
+    const old = byId(`${p}/lead`);
+    const one = on && old ? Object.assign(old, { doing: 'done', visited: false, mins: 0 }) : newLead(p);
+    if (about) Object.assign(one, { doing: 'working', mins: 0, log: [...(on ? one.log : []), `You: ${about}`] });
+    home(); goTo(one);
+  });
+}
+/** A break goes on whatever the owner does meanwhile. */
+function onBreak(p) {
+  const job = world.breaks[p], lead = byId(`${p}/lead`); ui.moved = Date.now();
+  const next = (ms, act) => later(ms, () => { if (world.breaks[p] === job) { act(); if (world.breaks[p] === job) onBreak(p); } });
+  const isOpen = () => ui.view === 'panel' && top_().name === 'break' && top_().args.p === p;
+  if (job.at === 'waiting') { job.waited = true; next(5000, () => { job.at = 'writing'; }); }
+  else if (job.at === 'writing') {
+    lead.doing = 'working'; lead.asked = true; lead.mins = 0;
+    next(job.again ? 3000 : 4500, () => {
+      if (world.quirk === 'nothing') { world.quirk = ''; job.at = 'nothing'; lead.doing = 'done'; lead.visited = true; } else if (world.quirk === 'again') { world.quirk = ''; job.again = true; } else job.at = 'closing';
+    });
+  } else if (job.at === 'closing') next(1000, () => { lead.doing = 'stopped'; job.at = 'opening'; if (ui.view === 'window' && ui.win === lead.id) ui.view = 'list'; });
+  else if (job.at === 'opening') next(2000, () => {
+    if (world.quirk === 'failed') { world.quirk = ''; job.at = 'failed'; return; }
+    newLead(p, { fresh: true }); job.at = 'done'; if (!isOpen()) { delete world.breaks[p]; ui.msg = `${p} has a fresh lead. It waits for your answer.`; }
+  });
+}
+
+// An agent's own window, and the app's list. Stand-ins: they aren't ae's to design.
+
+function windowLines(one, w) {
+  const out = [T(full(one), true), T()];
+  for (const line of one.log) out.push(...say(line, w), T());
+  if (one.doing === 'needs') out.push(T('Run this command?', true), T(`  ${one.asks}`), T(), T('1 Yes'), T('2 Yes, and don\'t ask again'), T('3 No, and say what to do'));
+  else if (one.doing === 'working') out.push(T(`Working... ${ago(one.mins)}`)); else if (one.doing !== 'stopped') out.push(...say(`> ${ui.said || ''}_`, w, true)); else out.push(T('This one has stopped.'));
+  return out;
+}
+function answer(one, n) {
+  one.log.push(`You: ${['Yes', 'Yes, and don\'t ask again', 'No'][n - 1]}`); one.visited = true; one.mins = 0;
+  if (n < 3) one.doing = 'working'; else { one.doing = 'done'; one.log.push('What should I do instead?'); }
+}
+function tell(one, text) {
+  if (!text) return;
+  one.log.push(`You: ${text}`); one.doing = 'working'; one.mins = 0; ui.said = '';
+  later(2200, () => {
+    if (one.doing !== 'working') return;
+    const isBreak = one.role === 'lead' && /^break\W*$/i.test(text); if (isBreak) named(one.p).ready = true;
+    one.log.push(isBreak ? 'It\'s written down. Now choose "Take a break" in ae.' : 'Good. I\'m on it, and it\'s on the ticket.'); one.said = one.log.at(-1); one.doing = 'done'; one.visited = ui.view === 'window' && ui.win === one.id;
+  });
+}
+const show = (id) => { ui.view = id ? 'window' : 'panel'; ui.win = id; ui.said = ''; ui.moved = Date.now(); if (id) { byId(id).visited = true; byId(id).fresh = false; } else ui.msg = ''; draw(); };
+
+// The frame, laid out as ae's panel does it
+
+function screen() {
+  const { cols, rows } = look, room = cols - 1;
+  if (ui.view === 'window') {
+    const body = windowLines(byId(ui.win), room).slice(-rows).map((line) => ({ segs: [[cut(` ${line.text}`, room), line.bold]] }));
+    while (body.length < rows) body.push({ segs: [] });
+    return { page: {}, choices: [], seen: new Set(), lines: body, small: false };
+  }
+  const small = cols < LEAST[0] || rows < LEAST[1], few = compact(), frame = small ? { name: 'small', args: {} } : top_();
+  const words = ui.busy || ui.msg, said = words ? wrap(words, room - 2).slice(0, 6).map((line) => T(line, true)) : [];
+  const page = pages[frame.name](frame, room, rows - 4 - Math.max(0, few ? said.length - 1 : 0)), choices = page.ask ? [] : page.lines.filter((line) => line.id);
+  let n = 0; for (const row of choices) row.n = row.id === 'back' ? 0 : (n += 1);
+  let at = choices.findIndex((row) => row.id === frame.cur);
+  if (at < 0 && choices.length) { at = Math.min(frame.at || 0, choices.length - 1); if (frame.cur) ui.moved = Date.now(); frame.cur = choices[at].id; }
+  frame.at = Math.max(0, at);
+  const hint = !few && !page.ask ? choices[at]?.hint || '' : '', foot = said.length ? said : few ? [] : [T(cut(hint, room - 2))];
+  let keys = '';
+  if (!small && page.ask) keys = few ? `enter: ${page.enter}   0 and enter: back` : `enter ${page.enter}   esc back`;
+  else if (!small) keys = few ? `1-9 choose   ${ui.stack.length > 1 ? '0 back' : '↑↓ and enter work too'}` : `↑↓ move   enter choose${ui.stack.length > 1 ? '   esc back' : ''}`;
+  let body = [];
+  for (const line of page.lines) {
+    if (!line.id) { body.push({ segs: [[cut(` ${line.text}`, room), line.bold]], blank: !line.text }); continue; }
+    const chosen = line.id === frame.cur, pointer = chosen ? '»' : ' ';
+    body.push({ segs: [[cut(few ? ` ${pointer} ${line.n} ${line.text}` : ` ${pointer} ${line.text}`, room), chosen]], id: line.id });
+    if (few && line.sub) body.push({ segs: [[cut(`     ${line.sub}`, room), false]], id: line.id });
+  }
+  if (page.ask) body.push(...wrap(`${frame.typed}_`, room - 5).slice(-5).map((line, i) => ({ segs: [[`${i ? '   ' : ' » '}${line}`, true]] })));
+  const right = page.right || '', title = cut(page.title, room - right.length - 4);
+  const head = [{ segs: [[` ${title}`, true], [' '.repeat(Math.max(1, room - 2 - title.length - right.length)) + right]] }, { segs: [] }];
+  const high = rows - head.length - foot.length - 1;
+  // On a phone the empty lines go before anything has to scroll.
+  for (let i = body.length - 1; few && i >= 0 && body.length > high; i -= 1) if (body[i].blank) body.splice(i, 1);
+  if (body.length > high) {
+    const first = page.ask ? body.length - 1 : body.findIndex((line) => line.id === frame.cur), last = page.ask ? first : body.findLastIndex((line) => line.id === frame.cur);
+    const from = last < high - 1 ? 0 : Math.min(last - high + 2, body.length - high), below = from + high < body.length; body = body.slice(from, from + high);
+    if (below) body[high - 1] = { segs: [['   (more below)']] };
+    if (from) body[0] = { segs: [['   (more above)']] };
+  }
+  const seen = new Set(body.map((line) => line.id).filter(Boolean));
+  while (body.length < high) body.push({ segs: [] });
+  return { page, frame, choices, seen, small, lines: [...head, ...body, ...foot.map((line) => ({ segs: [[` ${line.text}`, line.bold]] })), { segs: [[cut(` ${keys}`, room)]] }] };
+}
+const esc = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+let signature = '';
+function draw() {
+  const term = $('term'), list = $('list'), { lines, page, choices, seen, small } = screen(), space = $('stage').clientWidth - 12;
+  // What a number means may just have changed under the owner's thumb.
+  const now = `${ui.stack.length} ${choices.filter((row) => seen.has(row.id)).map((row) => row.id + row.n).join()}`; if (now !== signature && signature) ui.moved = Date.now(); signature = now;
+  const size = Math.max(8, Math.min(15, Math.floor((space / (look.cols * 0.603)) * 10) / 10));
+  for (const part of [term, list]) { part.className = look.theme; part.style.width = `${Math.ceil(look.cols * size * 0.603) + 8}px`; }
+  term.style.fontSize = `${size}px`; list.style.height = `${Math.round(look.rows * size * 1.32) + 12}px`;
+  term.innerHTML = lines.map(({ segs, id }) => `<div${id ? ` data-id="${esc(id)}"` : ''}>${segs.map(([text, bold]) => (bold ? `<b>${esc(text)}</b>` : esc(text))).join('') || ' '}</div>`).join('');
+  term.style.cursor = look.taps && ui.view === 'panel' ? 'pointer' : 'default';
+  const isList = ui.view === 'list', one = ui.view === 'window' ? byId(ui.win) : null; term.hidden = isList; list.hidden = !isList; $('out').style.visibility = isList ? 'hidden' : '';
+  $('where').textContent = isList ? 'Workspaces' : one ? one.name : 'ae';
+  if (isList) {
+    const groups = projects().filter((p) => open(p.name).length); list.innerHTML = '<button data-open="">ae</button>';
+    for (const p of groups) list.innerHTML += `<h3>${p.name}</h3>${[leadOf(p.name), ...helpers(p.name)].filter(Boolean).map((x) => `<button data-open="${x.id}">${x.name}</button>`).join('')}`;
+  }
+  const types = Boolean(!small && !ui.busy && (page.ask || (one && one.doing === 'done'))), field = $('field'), text = page.ask ? top_().typed : ui.said || '';
+  $('typing').hidden = !types; $('digits').hidden = $('moves').hidden = types || isList;
+  if (types && field.value !== text) field.value = text;
+  if (types && document.activeElement !== field) field.focus({ preventScroll: true });
+  $('note').textContent = isList ? 'A stand-in for the app\'s own list. A lead keeps its name and its place at the top of its project.' : one ? 'A stand-in for the agent\'s own window, which ae doesn\'t draw. Tap Workspaces to go back to ae.' : ui.note || 'The buttons stand in for the phone\'s keyboard. Your own keyboard works too. Everything is made up, and it stays as you leave it.';
+  ui.note = '';
+  for (const b of $('states').querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.id === world.state);
+  $('state').value = world.state; $('brief').textContent = STATES.find((s) => s.id === world.state).go;
+  $('size').value = `${look.cols}x${look.rows}`; $('theme').value = look.theme; $('taps').value = look.taps ? 'yes' : 'no'; $('follows').value = look.follows ? 'yes' : 'no';
+  keep();
+}
+const isSteady = () => Date.now() - ui.moved >= STEADY;
+function choose(row, frame) { if (!row || !isSteady()) return; ui.msg = ''; frame.cur = row.id; row.go(); }
+function press(key) {
+  if (ui.busy || ui.view === 'list') return;
+  if (ui.view === 'window') {
+    const one = byId(ui.win);
+    if (one.doing === 'needs' && /^[1-3]$/.test(key)) answer(one, Number(key));
+    else if (one.doing === 'done' && key === 'Enter') tell(one, (ui.said || '').trim());
+    return draw();
+  }
+  const { page, frame, choices, seen, small } = screen(); if (small) return;
+  if (page.ask) {
+    const typed = frame.typed.trim().replace(/\s+/g, ' ');
+    if (key === 'Escape' || (key === 'Enter' && typed === '0' && compact())) { frame.typed = ''; pop(); } else if (key === 'Enter' && (typed || isSteady())) { ui.msg = ''; page.ask(typed); }
+  } else if (key === 'ArrowDown' || key === 'ArrowUp') { if (choices.length) { frame.at = (frame.at + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length; frame.cur = choices[frame.at].id; } ui.msg = ''; ui.moved = 0; }
+  else if (key === 'Escape') { const row = choices.find((one) => one.id === 'back'); if (row) row.go(); }
+  else if (key === 'Enter') choose(choices[frame.at], frame);
+  else if (/^\d$/.test(key) && compact()) choose(choices.find((row) => row.n === Number(key) && seen.has(row.id)), frame);
+  draw();
+}
+
+// It's as it was after closing this. A break goes on; what ae was waiting for didn't happen.
+
+function keep() { try { localStorage.setItem(KEPT, JSON.stringify({ world, stack: ui.stack, msg: ui.msg, view: ui.view, win: ui.win, said: ui.said, look })); } catch { /* then it starts again */ } }
+function kept() { try { return JSON.parse(localStorage.getItem(KEPT)); } catch { return null; } }
+
+const at = (cur) => { top_().cur = cur; };
+const inside = (p, cur) => { push('project', { p }); if (cur) at(cur); };
+const begun = (p, job) => { push('break', { p }); world.breaks[p] = job; onBreak(p); };
+const STATES = [
+  { group: 'Start here', id: 'open', name: 'You open it', go: 'Press 1 to go to who needs you first. Or press 4: a break, closing the lead and starting agents are all there.', set() {} },
+  { id: 'nobody', name: 'Nobody needs you', go: 'Everyone is at work, so there\'s room for more projects.', set() { for (const one of world.agents) if (one.doing !== 'stopped') Object.assign(one, { doing: 'working', log: [] }); } },
+  { id: 'many', name: 'More than fits', go: 'Seven need you, and there are nine projects. "And more" leads to the rest, so a number is always enough.', set() {
+    for (const [i, name] of ['choir-rota', 'seed-swap', 'night-bus', 'claude-made-a-long-name'].entries()) { world.projects.push({ name, used: 0 }); world.tickets[name] = { ready: [], wait: 0 }; FRESH[name] = FRESH['little-library']; world.agents.push(agent(name, 'lead', 'lead', 'done', 40 + i * 35, { said: ['Shall I start with the choir\'s calendar?', 'Both are ready. Which one first?', 'Merge it?', 'The old names are gone. Shall I also rename the borrowers\' page while I\'m there?'][i], log: ['Something for you to answer.'] })); } } },
+  { id: 'empty', name: 'Nothing here yet', go: 'No projects at all.', set() { world.agents = []; world.projects = []; } },
+  { group: 'A break', id: 'break', name: 'Take a break', go: 'Press the number of "Take a break", then 1. Wait about ten seconds for the fresh lead, then go to it. You type nothing.', set() { inside('harbor-shop', 'break'); } },
+  { id: 'leave', name: 'You leave it running', go: 'It\'s under way. Press 0 until you\'re back on the first page, and wait. The fresh lead comes up there by itself.', set() { inside('harbor-shop', 'break'); begun('harbor-shop', { at: 'writing' }); } },
+  { id: 'fresh', name: 'The fresh lead is there', go: 'It says where you were, and what it asks. Press 1. ae tells you where to find it: tap Workspaces, then lead. Below you can choose what the phone does.', set() { inside('harbor-shop', 'break'); newLead('harbor-shop', { fresh: true }); push('break', { p: 'harbor-shop' }); world.breaks['harbor-shop'] = { at: 'done' }; } },
+  { id: 'busy', name: 'The lead is busy', go: 'Press 1, and the break waits until the lead is done with what it\'s on.', set() { inside('recipe-box', 'break'); push('break', { p: 'recipe-box' }); } },
+  { id: 'asks', name: 'The lead asks something', go: 'It wants a yes from you, so it can\'t hand over yet. Answer it, then come back.', set() { Object.assign(byId('harbor-shop/lead'), { doing: 'needs', why: 'wants to merge #51', asks: 'gh pr merge 51 --squash', log: ['You said yes to the search fix, so I\'ll merge it.'] }); inside('harbor-shop', 'break'); push('break', { p: 'harbor-shop' }); } },
+  { id: 'again', name: 'Something comes in', go: 'A message comes in just after the lead has written. ae has it add that, so you don\'t have to do it again.', set() { world.quirk = 'again'; inside('harbor-shop', 'break'); begun('harbor-shop', { at: 'writing' }); } },
+  { id: 'nothing', name: 'It writes nothing down', go: 'Wait a few seconds. The lead is kept, and you choose what to do.', set() { world.quirk = 'nothing'; inside('harbor-shop', 'break'); begun('harbor-shop', { at: 'writing' }); } },
+  { id: 'failed', name: 'The fresh one won\'t open', go: 'Wait a few seconds. The old lead is closed by then, and what it wrote is kept. Try again.', set() { world.quirk = 'failed'; inside('harbor-shop', 'break'); begun('harbor-shop', { at: 'closing' }); } },
+  { group: 'The lead', id: 'close', name: 'Close the lead', go: 'Press the number of "Close its lead". It asks first, as a wrong number is easily pressed on a phone.', set() { inside('harbor-shop', 'closelead'); } },
+  { id: 'closebusy', name: 'Close one that\'s busy', go: 'It says so first.', set() { inside('recipe-box', 'closelead'); push('closelead', { p: 'recipe-box' }); } },
+  { id: 'start', name: 'Start a lead', go: 'bird-log is closed. Carry on with its lead, or start with a fresh one. Neither needs any typing.', set() { inside('bird-log', 'on'); } },
+  { group: 'Agents', id: 'ticket', name: 'Start one on a ticket', go: 'Press the number of "Start an agent on a ticket", then pick one. You stay here, so you can start the next.', set() { inside('harbor-shop', 'ticket'); } },
+  { id: 'full', name: 'Three are open already', go: 'A project may have three at once. Close one first.', set() { world.agents.push(agent('harbor-shop', '20-emails', 'developer', 'done', 15)); inside('harbor-shop', 'ticket'); push('full', { p: 'harbor-shop' }); } },
+  { id: 'unread', name: 'Tickets can\'t be read', go: 'Press the number of "Start an agent on a ticket". GitHub is out of reach the first time.', set() { world.quirk = 'tickets'; inside('harbor-shop', 'ticket'); } },
+  { id: 'startfails', name: 'It doesn\'t start', go: 'Press 1. It fails the first time, and nothing is left behind.', set() { world.quirk = 'start'; inside('harbor-shop', 'ticket'); push('tickets', { p: 'harbor-shop' }); push('ticket', { p: 'harbor-shop', n: 21 }); } },
+  { id: 'quick', name: 'A quick task', go: 'The only thing here that you have to type, or say to your phone\'s keyboard.', set() { inside('harbor-shop', 'quick'); push('quick', { p: 'harbor-shop' }); } },
+  { id: 'stopped', name: 'One that has stopped', go: 'Press the number of 18-import to open it again.', set() { inside('recipe-box', 'recipe-box/18-import'); } },
+  { group: 'Tidy up', id: 'tidy', name: 'The list', go: 'Press 1 to delete the merged ones at once. Any other opens a page that says what would happen.', set() { push('more'); at('tidy'); push('tidy'); } },
+  { id: 'files', name: 'One would lose files', go: 'Press 1. A lead dev reads it, and suggests how to keep the files.', set() { push('more'); at('tidy'); push('tidy'); at('harbor-shop/9-gift-cards'); push('tree', { id: 'harbor-shop/9-gift-cards' }); } },
+  { id: 'partly', name: 'One can\'t be deleted', go: 'Press 1. Two go, and one stays, as a program is using it.', set() { world.quirk = 'stuck'; push('more'); at('tidy'); push('tidy'); push('several'); } },
+  { id: 'clean', name: 'Nothing is left', go: 'Every worktree is gone.', set() { world.trees = []; push('more'); at('tidy'); push('tidy'); } },
+];
+function begin(id) {
+  run += 1; signature = '';
+  world = { state: id, agents: people(), projects: projectsThen(), tickets: ticketsThen(), trees: treesThen(), breaks: {}, reading: false, quirk: '' };
+  ui = { stack: [], msg: '', busy: '', moved: 0, view: 'panel', win: null, said: '', note: '' };
+  push('home'); STATES.find((s) => s.id === id).set(); ui.moved = 0; draw();
+}
+const backToKeys = () => { if ($('typing').hidden) $('term').focus({ preventScroll: true }); };
+let group;
+for (const s of STATES) {
+  if (s.group) { const h = document.createElement('h2'); h.textContent = s.group; $('states').append(h); group = document.createElement('optgroup'); group.label = s.group; $('state').append(group); }
+  const b = document.createElement('button'); b.textContent = s.name; b.dataset.id = s.id; b.onclick = () => { begin(s.id); backToKeys(); }; $('states').append(b); group.append(new Option(s.name, s.id));
+}
+for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) { const b = document.createElement('button'); b.textContent = n; b.dataset.key = n; $('digits').append(b); }
+$('state').onchange = (e) => { begin(e.target.value); backToKeys(); };
+$('again').onclick = () => { begin(world.state); backToKeys(); };
+$('size').onchange = (e) => { [look.cols, look.rows] = e.target.value.split('x').map(Number); draw(); backToKeys(); };
+$('theme').onchange = (e) => { look.theme = e.target.value; draw(); backToKeys(); };
+$('taps').onchange = (e) => { look.taps = e.target.value === 'yes'; draw(); backToKeys(); };
+$('follows').onchange = (e) => { look.follows = e.target.value === 'yes'; draw(); backToKeys(); };
+for (const b of document.querySelectorAll('#keys button')) b.onclick = () => press(b.dataset.key);
+$('field').oninput = (e) => { if (ui.view === 'window') ui.said = e.target.value; else { top_().typed = e.target.value; ui.msg = ''; } draw(); };
+$('out').onclick = () => { if (ui.busy) return; ui.view = 'list'; draw(); };
+$('list').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.open || null); };
+$('term').onclick = (e) => {
+  const id = e.target.closest('[data-id]')?.dataset.id; if (!id || ui.busy || ui.view !== 'panel') return;
+  if (!look.taps) { ui.note = 'Nobody knows yet whether a tap gets through to ae in the app. Press its number, or let taps through below.'; return draw(); }
+  const { frame, choices } = screen(); choose(choices.find((row) => row.id === id), frame); draw();
+};
+addEventListener('resize', draw);
+document.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.target.closest('select, button')) return;
+  const typing = event.target === $('field');
+  if (typing ? !['Enter', 'Escape'].includes(event.key) : !/^(Arrow(Up|Down)|Enter|Escape|\d)$/.test(event.key)) return;
+  event.preventDefault(); if (event.repeat && !event.key.startsWith('Arrow')) return; press(event.key);
+});
+
+const was = kept();
+if (was?.world && STATES.some((s) => s.id === was.world.state)) {
+  world = was.world; Object.assign(look, was.look);
+  for (const one of world.projects) FRESH[one.name] ||= FRESH['little-library'];
+  ui = { stack: was.stack, msg: was.msg, busy: '', moved: 0, view: was.view, win: was.win, said: was.said, note: '' };
+  for (const p of Object.keys(world.breaks)) if (!['done', 'nothing', 'failed'].includes(world.breaks[p].at)) onBreak(p);
+  if (world.reading) readOn(); for (const one of world.trees) if (one.asked) later(1500, () => { one.read = true; one.asked = false; });
+  draw();
+} else { if (innerWidth <= 900) look.rows = 20; begin('open'); }
+</script>
+</html>
