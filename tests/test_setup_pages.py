@@ -71,8 +71,8 @@ def test_the_first_run_says_what_it_found_and_how_it_starts(first, asks):
    git and gh         keep and share the work
 
  How it will start
- Agents ask before they change files or run commands. Three may work at once.
- Projects are in ~/Projects. It isn't there yet.
+ Agents ask before they change files or run commands. Three may work at once
+ in each project. Projects are in ~/Projects. It isn't there yet.
 
  It adds the thing to Stand-in terminal, used only by ae.
 
@@ -344,6 +344,13 @@ def test_a_list_opens_on_the_answer_there_is_and_esc_keeps_it(shop):
     here.choose("Save")
 
     assert load_settings().for_tool("standin") == mine
+
+
+def test_agents_at_once_says_that_it_is_for_each_project(in_setup):
+    here = in_setup().choose("Agents at once")
+
+    assert "How many may be open at once in each project?" in here.text
+    assert "Leads, reviewers and quick tasks don't count." in here.text
 
 
 @pytest.mark.parametrize("row, typed", [

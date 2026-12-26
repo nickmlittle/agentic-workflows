@@ -248,7 +248,7 @@ class Screen:
         about = {
             "permissions": "What it may do without asking you.",
             "projects_folder": f"Where your repos are. {folder_note(self.settings.projects_folder)}".strip(),
-            "agents_at_once": "How many tickets may be worked on at the same time.",
+            "agents_at_once": "How many developers and designers each project may have open.",
         }
         return [("", f" {WORK[row.name][1] if row.kind == 'work' else about[row.kind]}")]
 
