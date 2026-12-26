@@ -127,9 +127,13 @@ def mark() -> object:
 
 
 def in_order(waiting) -> list[Agent]:
-    """Those that can't go on, then those ae can't read, then those that ended their turn."""
+    """Those that can't go on, then those ae can't read, then those that ended their turn.
+
+    Of those last, a lead that has just taken over comes first: the owner is waiting for it.
+    """
     order = (NEEDS_YOU, UNKNOWN, DONE)
-    return sorted(waiting, key=lambda agent: (order.index(agent.doing), agent.since, agent.name))
+    return sorted(waiting, key=lambda agent: (
+        order.index(agent.doing), not agent.waits_for_owner, agent.since, agent.name))
 
 
 def _needs_owner(agent: Agent, has_lead: bool) -> bool:
@@ -161,10 +165,24 @@ def why(agent: Agent, room: int = 200) -> str:
     return "has a question for you"
 
 
+def _without_marks(said: str) -> str:
+    """Of Markdown."""
+    return plain(re.sub(r"(?m)^\s*(?:[-*>]|#+)\s+|[*`]+", "", said))
+
+
+def said_and_asked(said: str) -> tuple[str, str]:
+    """What it said last, and apart from that its last question. Either can be empty."""
+    sentences = re.split(r"(?<=[.!?:])\s+", _without_marks(said))
+    asked = [at for at, one in enumerate(sentences) if one.endswith("?")]
+    if not asked:
+        return " ".join(sentences), ""
+    question = sentences.pop(asked[-1])
+    return " ".join(sentences), question
+
+
 def quote(said: str, room: int) -> str:
     """The last thing it said, or only its question if there's no room for more."""
-    said = re.sub(r"(?m)^\s*(?:[-*>]|#+)\s+|[*`]+", "", said)
-    said = plain(said)
+    said = _without_marks(said)
     if not said:
         return ""
     if width(said) + 2 > room:
@@ -186,7 +204,15 @@ def doing_words(agent: Agent, project: Project, room: int = 200) -> str:
     return "waiting for your answer" if _works_with_owner(agent) else "finished, for its lead"
 
 
-def status(project: Project) -> str:
+def status(project: Project, room: int = 200) -> str:
+    """In a few words, and in fewer if there's no room for them."""
+    said = _status(project)
+    if width(said) <= room:
+        return said
+    return said.split(",")[0] if project.open else f"closed, {day(project.used)}"
+
+
+def _status(project: Project) -> str:
     count = _count(project.needing, project.open)
     if count:
         return count

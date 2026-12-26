@@ -12,17 +12,17 @@ from typing import Callable
 from ae import agents, settings, worktrees
 from ae.commands import worktrees as tidying
 from ae.commands.worktrees import Listed
-from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
-from ae.plain import column, cut, plain, width, wrap
+from ae.panel import Frame, Make, Page, Panel, Row, Text, back, fits_a_phone, in_words, paged, say
+from ae.plain import both, column, cut, plain, width, wrap
 from ae.plain import count as _count
 from ae.plain import joined as _and
 from ae.status import NEEDS_YOU, STARTING, STOPPED, UNKNOWN
-from ae.tidy_lead import DONE, READING, Reading
+from ae.tidy_lead import READING, Reading
 from ae.tidy_lead import STOPPED as STOPPED_EARLY
 from ae.tidy_lead import as_a_part as _as_a_part
 from ae.tidy_lead import in_words_for
 from ae.tidy_lead import named as _named
-from ae.worktrees import EMPTY, MERGED, OPEN, UNMERGED, UNSURE
+from ae.worktrees import COMMIT, EMPTY, MERGED, OPEN, UNMERGED, UNSURE
 
 PATIENCE = 3  # seconds before the list is shown while a slow repo is still being looked at
 DAY = 86400
@@ -93,7 +93,8 @@ def _is_easy(one: Listed) -> bool:
 
 def _goes_whole(one: Listed) -> bool:
     """Its branch too, so there's nothing to say before it's deleted."""
-    return _is_easy(one) and (one.found.branch_goes or not one.found.state.branch)
+    whole = one.found.branch_goes or not one.found.state.branch
+    return _is_easy(one) and whole and not one.let_go
 
 
 def _env(one: Listed) -> str:
@@ -384,6 +385,7 @@ def tidy_up(panel: Panel) -> Make:
 
         panel.apart(work, looks=True)
 
+    @fits_a_phone
     def make(frame: Frame, wide: int, high: int) -> Page:
         if "listing" not in frame.kept:
             look(frame)
@@ -395,13 +397,19 @@ def tidy_up(panel: Panel) -> Make:
             return Page("Tidy up", [*say(text, wide), Text(), back(panel)])
         if not listing.was_shown:  # the pointer was on "Back" until now
             listing.was_shown, frame.here, frame.at = True, "", 0
-        if reading.news and not panel.message and not panel.busy:
-            panel.message, reading.news = reading.news, ""
+        _say_news(panel, reading)
         if not listing.there and listing.done:
             return _nothing_left(panel, listing, wide, lambda: look(frame))
+        if panel.is_compact:
+            return _short_list(panel, frame, listing, reading, wide, high, lambda: look(frame))
         return _list(panel, frame, listing, reading, wide, high, lambda: look(frame))
 
     return make
+
+
+def _say_news(panel: Panel, reading: Reading) -> None:
+    if reading.news and not panel.message and not panel.busy:
+        panel.message, reading.news = reading.news, ""
 
 
 def _is_the_same(one: Listed, other: Listed) -> bool:
@@ -417,8 +425,9 @@ def _nothing_left(
     if listing.problems:
         out = [Text("ae found no worktrees where it could look.", True)]
     folder = plain(settings.load_settings().projects_folder)
+    beside = _shortly if panel.is_compact else _not_looked_at
     return Page("Tidy up", [
-        *out, *_not_looked_at(listing, wide), Text(),
+        *out, *beside(listing, wide), Text(),
         Row("look", "Look again", again, f"Looks through {folder} once more"), back(panel)])
 
 
@@ -631,15 +640,306 @@ def fix_several(panel: Panel, reading: Reading, some: list[Listed]) -> Make:
     return make
 
 
+# In a small window. There's nothing to tick, and what the letters do is on a worktree's own page.
+
+
+def _shortly(listing: Listing, wide: int) -> list[Text]:
+    out = []
+    if listing.waiting:
+        out += say(f"Still looking at {_and([plain(one) for one in listing.waiting])}...", wide)[:2]
+    if listing.problems:
+        names = _and([plain(name) for name, _ in listing.problems])
+        out += say(f"ae couldn't look at {names}.", wide)[:2]
+    return out
+
+
+def _short_list(
+    panel: Panel, frame: Frame, listing: Listing, reading: Reading, wide: int, high: int,
+    again: Callable[[], None],
+) -> Page:
+    everyone, unread, acts = listing.in_order, reading.unread, []
+    whole = [one for one in everyone if _goes_whole(one)]
+    if whole:
+        words = "Delete the merged one" if len(whole) == 1 else f"Delete the {len(whole)} merged ones"
+        acts.append(Row("merged", words, lambda: panel.push(delete_merged(panel, listing, reading, whole))))
+    if reading.needs_owner:
+        acts.append(Row("visit", "Go to the lead dev", reading.go_to))
+    if reading.is_busy:
+        acts.append(Row("stop", "Stop the lead dev", reading.stop))
+    elif unread:
+        words = f"Ask a lead dev about {len(unread)} more"
+        if len(unread) == len(everyone):
+            words = f"Ask a lead dev about {'it' if len(unread) == 1 else f'all {len(unread)}'}"
+        acts.append(Row("ask", words, reading.ask_all))
+    else:
+        acts.append(Row("ask again", "Ask the lead dev again", reading.ask_again))
+    if listing.done and (listing.problems or any(one.is_out_of_reach for one in everyone)):
+        acts.append(Row("look", "Look again", again))
+
+    def row(one: Listed) -> Row:
+        sub, advice = _beside(one, reading), reading.advice(one)
+        if advice:
+            sub = f"Lead dev: {sub}"
+        elif not sub:
+            sub, age = _fact(one), _age(one.found.state.changed)
+            ago = age if age in ("today", "yesterday") else f"{age} ago"
+            if not one.at_work and not _cannot_go(one):
+                tries = [f"{sub}, {ago}", f"{sub}, {age}"]
+                sub = next((line for line in tries if width(line) <= wide - 6), sub)
+        go = partial(panel.push, one_worktree(panel, reading, one.id))
+        name = both(plain(one.project), plain(one.name), wide - 5)
+        return Row(one.id, name, go, sub, sub=plain(sub))
+
+    beside = _shortly(listing, wide)
+    rows = paged(frame, [*map(row, everyone)], high - len(acts) - len(beside) - 3,
+                 each=2, before=len(acts))
+    right = _count(len(everyone), "worktree")
+    if reading.needs_owner:
+        right = "the lead dev needs you"
+    elif reading.is_busy and reading.state == READING:
+        right = f"lead dev: {len(everyone) - len(unread)} of {len(everyone)}"
+    return Page("Tidy up", [
+        *acts, Text(), *rows, Text(), *beside, *([Text()] if beside else []), back(panel)], right)
+
+
+def delete_merged(panel: Panel, listing: Listing, reading: Reading, some: list[Listed]) -> Make:
+    """Those of which nothing is lost, and whose branches go too."""
+
+    def go() -> None:
+        panel.pop()
+        _delete(panel, listing, reading, some)
+
+    @fits_a_phone
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        one = len(some) == 1
+        about = say(f"{'It is' if one else 'All of it is'} merged, so nothing is lost. "
+                    f"{'Its folder and branch go' if one else 'Their folders and branches go'}.", wide)
+        who = _who_closes(some)
+        about += say(who, wide) if who else []
+        names = [both(plain(each.project), plain(each.name), wide - 4) for each in some]
+        names = _that_fit(names, max(2, high - len(about) - 4))
+        words = "Delete it" if one else f"Delete these {len(some)}"
+        return Page(f"Delete {_count(len(some), 'worktree')}?", [
+            *(Text(cut(f"  {name}", wide - 2)) for name in names), Text(), *about, Text(),
+            Row("go", words, go), back(panel, "Back, and delete nothing")])
+
+    return make
+
+
+def _who_closes(some: list[Listed]) -> str:
+    """Which agents go with those that nobody is at work in. Empty if there are none."""
+    doing = [doing for one in some for _, doing, _ in one.agents if doing != STOPPED]
+    if not doing:
+        return ""
+    if UNKNOWN in doing:
+        whose = "its agent is" if len(some) == 1 else "every agent there is"
+        return f"ae can't tell what {whose} doing, and closes {'it' if len(some) == 1 else 'them'} too."
+    if len(some) == 1:
+        return "Its agent is done, and closes too."
+    if len(doing) == 1:
+        return "One has an agent that is done, and closes too."
+    return f"{len(doing)} agents there are done, and close too."
+
+
+def one_worktree(panel: Panel, reading: Reading, which: str) -> Make:
+    """What it is, what would be lost, and what can be done with it."""
+
+    def delete(one: Listed) -> None:
+        panel.pop()
+        _delete(panel, reading.listing, reading, [one])
+
+    def visit(one: Listed) -> None:
+        from ae import pages  # which has this one's page
+
+        pages.go_to(panel, agents.get(one.at_work[0]))
+
+    @fits_a_phone
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        frame.kept["worktree"] = which
+        _say_news(panel, reading)
+        one = reading.listing.there.get(which)
+        if one is None:
+            return Page("Tidy up", [Text("It isn't there any more."), Text(), back(panel)])
+        if frame.kept.get("found") != one.found:  # read once for each time it's looked at
+            frame.kept.update(found=one.found, differs=_differs(one),
+                              missing=worktrees.folders_missing(one.found))
+        rows, suggests = _what_can_be_done(one, reading, wide, delete, visit)
+        rows.append(back(panel, "Keep it"))
+        blocks = _about_it(one, reading, wide, frame.kept, suggests)
+        details = _details(one, frame.kept["differs"], wide)
+        lines = [line for block in _in_the_room(blocks, details, high - len(rows))
+                 for line in (*block, Text())]
+        return Page(plain(one.name), [*lines, *rows], leave=panel.pop)
+
+    return make
+
+
+def _what_can_be_done(
+    one: Listed, reading: Reading, wide: int, delete: Callable[[Listed], None],
+    visit: Callable[[Listed], None],
+) -> tuple[list[Row], str]:
+    """The choices, and what the lead dev suggests if there's no room for it in one."""
+    rows, asks, suggests, fix = [], [], "", reading.fix_of(one)
+    if one.at_work:
+        rows.append(Row(f"visit/{one.at_work[0]}", "Go to its agent", partial(visit, one)))
+    elif fix:
+        said = in_words_for(one, fix)
+        words, sub = said.row[:1].upper() + said.row[1:], "Nothing is deleted by this"
+        if fix.files == COMMIT:
+            sub = "To its branch. Nothing is pushed"
+        if width(plain(words)) > wide - 5:
+            words, suggests = "Do what it suggests", said.row
+        rows.append(Row(f"fix/{said.row}", words, partial(reading.fix, [one]), sub, sub=sub))
+    elif not reading.advice(one) and one.id != reading.now and one.id not in reading.waiting:
+        keep = f"Ask a lead dev how to keep {'it' if _how_many_lost(one) == 1 else 'them'}"
+        words = keep if one.loses else "Ask a lead dev first"
+        asks = [Row("ask", words, partial(reading.ask, one))]
+    if _cannot_go(one):
+        return [*rows, *asks], suggests
+    if one.loses:
+        rows, asks = [*rows, *asks], []
+    lost, words = _and(_lost(one)), "Delete it"
+    if one.found.state.files and _how_many_lost(one) == len(one.found.state.files):
+        lost = f"the {_count(len(one.found.state.files), 'file')}"
+    if one.at_work:
+        words = "Close its agent, and delete it"
+    elif one.loses:
+        words = f"Delete it, and lose {lost}"
+        if width(words) > wide - 5:
+            words = "Delete it, and lose all of that"
+    # Another id if it means something else now, or a number could be pressed on what was there.
+    rows.append(Row(f"go/{lost if one.loses else ''}/{bool(one.at_work)}", words, partial(delete, one)))
+    return [*rows, *asks], suggests
+
+
+def _how_many_lost(one: Listed) -> int:
+    state = one.found.state
+    return len(state.files) + len(state.env) + state.loose
+
+
+def _about_it(
+    one: Listed, reading: Reading, wide: int, known: dict, suggests: str
+) -> dict[str, list[Text]]:
+    """What there's to say about it, a few lines each."""
+    kind, more, advice = one.found.kind, _more(one), reading.advice(one)
+    head = {EMPTY: "Nothing in it yet.", UNSURE: "ae can't tell if it's merged.",
+            UNMERGED: "Not merged."}.get(kind, more)
+    said = ""
+    if advice:
+        said = f'Lead dev: "{advice.long}"' if advice.long else (
+            f"Lead dev: {advice.says}{f', {advice.why}' if advice.why else ''}.")
+        said += f" It suggests: {suggests}." if suggests else ""
+        fix = reading.fix_of(one)
+        if fix and fix.files == COMMIT:
+            said += " The repo's own commit checks don't run."
+    elif one.id == reading.now:
+        said = "The lead dev is reading it..."
+    elif one.id in reading.waiting:
+        said = "The lead dev reads it next..."
+    who = ""
+    if any(doing == UNKNOWN for _, doing, _ in one.agents):
+        who = "ae can't tell what its agent is doing."
+    elif not one.can_tell:
+        who = "ae can't tell if someone is at work there."
+    elif not one.at_work and any(doing != STOPPED for _, doing, _ in one.agents):
+        who = "Its agent is done, and closes too."
+    state, lost, by_hand = one.found.state, [], []
+    goes = say(_what_goes(one), wide)
+    if _cannot_go(one):
+        goes = [*say("ae can't delete it safely.", wide, bold=True), *say(_in_the_way(one), wide)]
+    elif one.at_work:
+        is_ = {STARTING: "is just starting", NEEDS_YOU: "is waiting for you"}
+        head = f"Its agent {is_.get(one.at_work[1], 'is still working')} there."
+        more = head
+        goes = say("Deleting it closes the agent, and loses what it hasn't committed. "
+                   f"{_what_goes(one)}", wide)
+    if _how_many_lost(one) and not _cannot_go(one) and not one.let_go:
+        them = "it" if len(state.files) == 1 else "them"
+        words = f"{_count(len(state.files), 'file')} would be lost, as no commit has {them}:"
+        if state.env or state.loose:  # each kind is named here, however little room there is
+            words = f"This would be lost: {_and(_lost(one))}."
+        lost = say(words, wide, bold=bool(state.env or state.loose))
+        by_hand = say(_copy_by_hand(one, known["missing"]), wide) if known["missing"] else []
+    return {
+        "where": say(f"In {one.project}, {_changed(one)[5:-1]}", wide), "head": say(head, wide, bold=True),
+        "more": say(more, wide) if more != head else [], "lost": lost, "by hand": by_hand, "goes": goes,
+        "who": say(who, wide) if who else [], "said": say(said, wide) if said else [],
+    }
+
+
+def _details(one: Listed, differs: dict[str, list[str]], wide: int) -> list[list[Text]]:
+    """The files that would be lost, each with its lines, and those that matter most first."""
+    if one.let_go or _cannot_go(one):
+        return []
+    state = one.found.state
+    words = [wrap(plain(_env_words(one, file, differs.get(file.name, []))), wide - 4)
+             for file in state.env]
+    words += [[cut(plain(f"{file.name}, {file.how}"), wide - 4)] for file in state.files]
+    return [[Text(f"  {line}") for line in lines] for lines in words]
+
+
+def _in_the_room(
+    blocks: dict[str, list[Text]], details: list[list[Text]], room: int
+) -> list[list[Text]]:
+    """What matters least goes first. What kinds would be lost always stays, and every choice."""
+    least = sum(map(len, details[:3])) + (len(details) > 3)  # of the files themselves
+
+    def over() -> int:
+        return least + sum(map(len, blocks.values())) - room
+
+    def shorten(name: str, most: int) -> None:
+        there = blocks[name]
+        fit = max(most, len(there) - max(0, over()))
+        if fit < len(there):
+            blocks[name] = [*there[: fit - 1], Text("...")]
+
+    shorten("said", 4)
+    if over() + sum(map(bool, blocks.values())) > 0:
+        blocks["more"] = []  # rather than the empty lines between the others
+    if over() > 0:
+        blocks["where"] = []
+    shorten("said", 2)
+    if over() > 0:
+        least = 0  # they're counted in the line above them
+    for name in ("said", "head", "who", "goes"):  # only in the smallest windows
+        if over() > 0:
+            blocks[name] = []
+    left, shown = room - sum(map(len, blocks.values())), []
+    whole = sum(map(len, details)) <= left
+    while details and len(shown) + len(details[0]) + (not whole) <= left:
+        shown += details.pop(0)
+    if details and shown:
+        shown.append(Text(f"  and {_count(len(details), 'more file')}"))
+    blocks["lost"] += shown
+    return [block for block in blocks.values() if block]
+
+
+def _what_goes(one: Listed) -> str:
+    found, state = one.found, one.found.state
+    along = f" with {one.let_go}" if one.let_go else ""
+    if found.branch_goes:
+        its = f"its {'empty ' if found.kind == EMPTY else ''}branch"
+        if found.origin_goes:
+            return f"Deleting it takes its folder{along} and {its}, here and on GitHub."
+        if found.on_origin:
+            on = "origin" if "known GitHub host" in str(found.pulls) else "GitHub"
+            return f"Deleting it takes its folder{along} and {its} here. The one on {on} stays."
+        return f"Deleting it takes its folder{along} and {its}."
+    if not state.branch:
+        return f"Deleting it takes its folder{along}. It has no branch of its own."
+    with_it = f", with {_count(_own(found), 'commit')}" if found.commits else ""
+    if one.loses and not found.commits:
+        with_it = ", but it has none of this"
+    return f"Deleting it takes its folder{along}. Its branch is kept{with_it}."
+
+
 # Before something is lost
 
 
 def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) -> Make:
     """For one that has something no branch keeps."""
     found, state = one.found, one.found.state
-    # Read once, as a page is drawn again and again.
-    differs = {file.name: worktrees.settings_that_differ(found.tree, file.name)
-               for file in state.env if file.how.startswith("differs")}
+    differs = _differs(one)  # read once, as a page is drawn again and again
     missing = worktrees.folders_missing(found)
 
     def keep() -> None:
@@ -671,11 +971,7 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
         elif not reading.advice(one) and not one.at_work and one.id != reading.now:
             extra = [Row("ask", "Ask a lead dev about this one", ask,
                          "It reads only this one, and says how to keep what would be lost")]
-        lost = [f"{file.name}, {file.how}" for file in state.files]
-        for file in state.env:
-            lost += wrap(plain(_env_words(one, file, differs.get(file.name, []))), wide - 4)
-        if state.loose:
-            lost.append(f"{_count(state.loose, 'commit')} that no branch has")
+        lost = _each_lost(one, differs, wide)
         if one.at_work:
             doing = {STARTING: "is just starting", NEEDS_YOU: "is waiting for you"}
             out.append(Text(f"Its agent {doing.get(one.at_work[1], 'is still working')} there.", True))
@@ -685,9 +981,7 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
             out.append(Text("This would be lost:", True))
         after = [*say(_what_is_kept(one), wide), Text()]
         if missing:
-            names = missing if len(missing) < 4 else [*missing[:2], f"{len(missing) - 2} more"]
-            after = [*say(plain(f"{one.project} has no folder {_and(names)}, so ae can't copy that "
-                                "there. To keep it, copy it by hand."), wide), *after]
+            after = [*say(_copy_by_hand(one, missing), wide), *after]
         room = max(1, high - len(out) - len(after) - 3 - len(extra))
         out += [Text(cut(f"  {plain(line)}", wide - 2)) for line in _that_fit(lost, room)]
         out += [Text(), *after, Row("keep", "Keep it", keep, "Goes back to the list"), *extra]
@@ -704,6 +998,28 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
         return Page(f"Delete {_named(one)}?", out)
 
     return make
+
+
+def _differs(one: Listed) -> dict[str, list[str]]:
+    """In which settings its .env files differ from its project's own. Never a value."""
+    return {file.name: worktrees.settings_that_differ(one.found.tree, file.name)
+            for file in one.found.state.env if file.how.startswith("differs")}
+
+
+def _each_lost(one: Listed, differs: dict[str, list[str]], wide: int) -> list[str]:
+    state = one.found.state
+    lost = [f"{file.name}, {file.how}" for file in state.files]
+    for file in state.env:
+        lost += wrap(plain(_env_words(one, file, differs.get(file.name, []))), wide - 4)
+    if state.loose:
+        lost.append(f"{_count(state.loose, 'commit')} that no branch has")
+    return lost
+
+
+def _copy_by_hand(one: Listed, missing: list[str]) -> str:
+    names = missing if len(missing) < 4 else [*missing[:2], f"{len(missing) - 2} more"]
+    return plain(f"{one.project} has no folder {_and(names)}, so ae can't copy that there. "
+                 "To keep it, copy it by hand.")
 
 
 def _env_words(one: Listed, file: worktrees.Unsaved, differs: list[str]) -> str:

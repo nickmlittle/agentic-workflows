@@ -25,7 +25,7 @@ from ae import agents, files, process
 from ae.errors import AeError
 from ae.modules import Found, TooOld
 from ae.settings import data_dir
-from ae.terminals import TYPES_WITHIN, Opening, Terminal
+from ae.terminals import TYPES_WITHIN, NotEntered, Opening, Terminal
 from ae.terminals.input_box import half_typed, no_pictures
 from ae.tools import Launch
 
@@ -56,6 +56,10 @@ class Gone(AeError):
 
 class NotRunning(AeError):
     """There was nothing to connect to, so nothing was done."""
+
+
+class Unknown(AeError):
+    """It was asked, but its answer didn't come. It may have done it."""
 
 
 @dataclass(frozen=True)
@@ -149,7 +153,10 @@ class Cmux(Terminal):
         text = no_pictures(text.replace(PASTE_ENDS, ""))
         keys = f"{PASTE_BEGINS}{text} {PASTE_ENDS}\r".encode()
         write = ("write", "--bytes-base64", base64.b64encode(keys).decode())
-        _ask("terminal", agent.terminal, *write, end=end)
+        try:
+            _ask("terminal", agent.terminal, *write, end=end)
+        except Unknown as error:
+            raise NotEntered(str(error), error.next_step) from error
 
     def focus(self, window: str) -> None:
         agent = _parts(window)
@@ -190,6 +197,9 @@ class Cmux(Terminal):
             return bool(_ask("terminal", agent.terminal, "show")["running"])
         except Gone:
             return False
+
+    def on_a_phone(self, agent: str) -> str:
+        return f"The Mac shows {agent}. On a phone, tap Workspaces, then that name."
 
 
 def _is_asking(terminal: dict[str, Any]) -> bool:
@@ -371,7 +381,7 @@ def _ask(*words: str, end: float | None = None) -> Any:
     try:
         done = process.run(args, timeout=left)
     except process.NoAnswer:
-        raise AeError("cmux isn't answering.", "Look at cmux, and try again.") from None
+        raise Unknown("cmux isn't answering.", "Look at cmux, and try again.") from None
     if done.returncode:
         raise _problem(done.stderr.strip())
     try:
@@ -393,6 +403,8 @@ def _problem(said: str) -> AeError:
         return Gone("That isn't in cmux any more.")
     if code == "socket.unreachable":
         return NotRunning("cmux isn't running.", "Open cmux, and try again.")
+    if code == "transport":  # the connection broke, also when it had begun
+        return Unknown(f"cmux refused. {message}".strip())
     return AeError(f"cmux refused. {message}".strip())
 
 

@@ -20,6 +20,7 @@ from ae import (
     projects,
     settings,
     terminals,
+    tickets,
     tools,
     worktrees,
 )
@@ -85,21 +86,40 @@ def take_a_break(
     typer.echo(change_lead(project, typer.echo))
 
 
-def change_lead(project: str, tell: worktrees.Tell) -> str:
-    """Give a project a fresh lead that knows what the last one did, and say what was done."""
+class NotHandedOver(AeError):
+    """The lead is still open, and hasn't written down all that it knows."""
+
+
+def change_lead(
+    project: str, tell: worktrees.Tell, go_there: bool = True, handed_over: bool = True
+) -> str:
+    """Give a project a fresh lead that knows what the last one did, and say what was done.
+
+    Without `handed_over` the owner lets go of what the last one didn't write down.
+    """
     lead = agents.lead_of(project)
     if lead is None:
         raise AeError(f"{project} has no lead yet.", f"Open one with `ae start {project}`.")
-    _must_have_handed_over(lead)
+    check = _must_have_handed_over if handed_over else _must_not_be_busy
+    check(lead)
     _choices()[2].get_ready()  # or the last lead would be closed for nothing
     if lead.status != STOPPED:  # it is when a break got no further than closing it
-        agents.close_unless(lead.name, _must_have_handed_over)
+        agents.close_unless(lead.name, check)
         tell(f"Closed the last lead of {project}.")
     try:
-        return f"{open_lead(project, tell, pick_up=False)} It sums up, then waits for you."
+        opened = open_lead(project, tell, pick_up=False, go_there=go_there)
+        return f"{opened} It sums up, then waits for you."
     except AeError as error:
         again = f"The last lead is closed, and its handover kept: run `ae break {project}` again."
         raise AeError(str(error), f"{error.next_step} {again}".strip()) from error
+
+
+def _must_not_be_busy(lead: agents.Agent) -> None:
+    """For when the owner goes on without a handover. One with an error may be closed like that."""
+    if lead.doing in (WORKING, STARTING):
+        raise NotHandedOver(f"{lead.name} is in the middle of something.", "Wait until it's done.")
+    if lead.doing == NEEDS_YOU and lead.status != NEEDS_YOU:
+        raise NotHandedOver(f"{lead.name} is asking you something.", "Answer it first.")
 
 
 def _must_have_handed_over(lead: agents.Agent) -> None:
@@ -108,21 +128,21 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
     if lead.status != STOPPED:
         again = f"then run `ae break {project}` again."
         if lead.doing in (WORKING, STARTING):
-            raise AeError(
+            raise NotHandedOver(
                 f"{lead.name} is in the middle of something.", f"Wait until it's done, {again}"
             )
         if lead.status == NEEDS_YOU:  # with nothing to answer, and it may keep happening
-            raise AeError(
+            raise NotHandedOver(
                 f"{lead.name} stopped with an error.",
                 f"Run `ae close {lead.name}`, {again}",
             )
         if lead.doing == NEEDS_YOU:
-            raise AeError(
+            raise NotHandedOver(
                 f"{lead.name} is asking you something.",
                 f"Go to it with `ae focus {lead.name}` and answer it, {again}",
             )
         if lead.doing == UNKNOWN:
-            raise AeError(
+            raise NotHandedOver(
                 f"ae can't tell what {lead.name} is doing.",
                 f'Say "break" to it. Once it has written its handover, run `ae close {lead.name}`, '
                 f"then `ae start {project}` for a new conversation.",
@@ -131,10 +151,10 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
         by_hand = f'Say "break" to it. Once it has written {path}, run `ae break {project}` again.'
     handover = handover_of(project, lead)
     if handover is None:
-        raise AeError(f"{lead.name} hasn't written a handover.", by_hand)
+        raise NotHandedOver(f"{lead.name} hasn't written a handover.", by_hand)
     if not handover.is_latest:
         came = "came" if lead.reports else "may have come"
-        raise AeError(f"Something {came} in after {lead.name} wrote its handover.", by_hand)
+        raise NotHandedOver(f"Something {came} in after {lead.name} wrote its handover.", by_hand)
 
 
 def handover_of(project: str, lead: Optional[agents.Agent]) -> Optional[briefing.Handover]:
@@ -150,7 +170,8 @@ def handover_of(project: str, lead: Optional[agents.Agent]) -> Optional[briefing
 
 
 def open_lead(
-    project: str, tell: worktrees.Tell, about: str = "", pick_up: Optional[bool] = None
+    project: str, tell: worktrees.Tell, about: str = "", pick_up: Optional[bool] = None,
+    go_there: bool = True,
 ) -> str:
     """Open a project's lead, or go to it, and say what was done.
 
@@ -213,8 +234,9 @@ def open_lead(
         last_run=lead.run if lead else "",
         waits_for_owner=takes_over and not about.strip(),
     )
-    with suppress(AeError):  # it's open, which is what matters
-        agents.focus(agent.name)
+    if go_there:
+        with suppress(AeError):  # it's open, which is what matters
+            agents.focus(agent.name)
     if resume and agents.ended_at_once(agent.name):
         raise NoConversation(
             f"{tool.label} couldn't pick up that conversation. It may have deleted it.",
@@ -321,12 +343,68 @@ def quick_task(project: str, about: str, tell: worktrees.Tell) -> str:
     return _go_to(*_open(project, name, tell, **task), terminal)
 
 
-def name_for(about: str) -> str:
+def start_on_ticket(project: str, ticket: str, role: str, tell: worktrees.Tell) -> str:
+    """Start an agent on a ticket, for the owner in the panel, who stays there. Gives its name.
+
+    The lead is told, as it's the one that follows the work and changes the ticket's status.
+    """
+    _choices()
+    found = tickets.open_store(project, projects.settings_for(project)).show(ticket)
+    if found.status != "ready":
+        raise AeError(f"Ticket {ticket} is {found.status} now.", "Choose another one.")
+    main = worktrees.main_checkout(project)
+    taken = agents.on_ticket(main, ticket)
+    if taken:
+        raise AeError(f"{taken.name} is on ticket {ticket} already.", "Choose another one.")
+    agents_there = {agent.name.casefold() for agent in agents.everyone()}
+    name = worktrees.free_name(
+        project,
+        f"{ticket}-{name_for(found.title, 'ticket')}",
+        lambda name: worktrees.folder_for(project, name).casefold() in agents_there,
+    )
+    # As the lead chooses it: a design is always the harder kind of work.
+    level = Level.risky if role == Role.designer.value else Level.everyday
+    try:
+        agent, _ = _open(
+            project, name, tell, ticket=ticket, role=role, level=level.value, new=True, may_ask=False
+        )
+    except AeError as error:
+        folder = worktrees.folder_of(project, name)
+        if not folder.exists():  # it got no further than that
+            raise
+        # What to do is in the one before: this one says that a command will use the worktree.
+        next_step = getattr(error.__cause__, "next_step", "")
+        left = _what_is_left(folder)
+        raise AeError(str(error), f"{next_step} {left}".strip()) from error
+    lead = agents.lead_of(project)
+    if lead and lead.status != STOPPED:
+        said = (f"The owner started {agent.name} in ae's panel, a {role} for ticket {ticket}. Set "
+                "the ticket to in progress, and follow its work as if you had opened it.")
+        with suppress(AeError):  # it's at work, and `ae list` has it
+            agents.send(lead.name, said, sender=agents.ITSELF)
+    return agent.name
+
+
+def _what_is_left(folder: Path) -> str:
+    """After a start that failed: the new worktree goes, if that's safe."""
+    def refuse(*_: object) -> None:
+        raise AeError("ae can't tell if it's empty.")
+
+    try:
+        if any(Path(agent.folder) == folder for agent in agents.everyone()):
+            raise AeError("An agent is there.")
+        worktrees.finish(worktrees.find(folder.name), lambda _: None, refuse, lambda: None)
+    except (AeError, OSError):
+        return f"Its new worktree {folder.name} is still there: Tidy up can delete it."
+    return "Nothing was made. Try again."
+
+
+def name_for(about: str, otherwise: str = "quick-task") -> str:
     """A short name for a task, from what should be done."""
     plain = unicodedata.normalize("NFKD", about).encode("ascii", "ignore").decode().lower()
     words = re.findall(r"[a-z0-9]+", plain.replace("'", ""))
     telling = [word for word in words if word not in SMALL_WORDS][:2]
-    name = "-".join(telling)[:LONGEST_NAME].rstrip("-") or "quick-task"
+    name = "-".join(telling)[:LONGEST_NAME].rstrip("-") or otherwise
     return f"{name}-task" if name in NOT_NAMES else name
 
 

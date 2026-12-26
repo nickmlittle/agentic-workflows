@@ -735,6 +735,22 @@ def test_it_looks_right_before_it_types(open_agent, module, app):
 
 
 @on_a_mac
+def test_a_message_that_may_have_been_typed_is_told_apart(open_agent, module, app):
+    """Or a break would type its request again."""
+    window = open_agent()
+    app.says_nothing_after = "terminal write"
+    with pytest.raises(terminals.NotEntered):
+        module.send(window, "hello")
+    assert app.terminals[terminal_of(window)]["took"] == ["hello"]
+
+    app.says_nothing_after = "terminal state"  # before it types
+    with pytest.raises(AeError) as refused:
+        module.send(window, "hello")
+    assert not isinstance(refused.value, terminals.NotEntered)
+    assert app.terminals[terminal_of(window)]["took"] == ["hello"]
+
+
+@on_a_mac
 def test_a_slow_cmux_is_given_up_on_before_anything_is_typed(open_agent, module, app, monkeypatch):
     monkeypatch.setattr(cmux, "TYPES_WITHIN", 0.2)
     window = open_agent()

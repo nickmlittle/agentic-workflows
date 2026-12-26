@@ -27,7 +27,7 @@ from ae import files, hook, process
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import data_dir
-from ae.terminals import TYPES_WITHIN, Opening, Terminal
+from ae.terminals import TYPES_WITHIN, NotEntered, Opening, Terminal
 
 PROTOCOL = 1  # as in extension.js
 EXTENSION = Path(__file__).resolve().parent.parent / "vscode_extension"
@@ -172,9 +172,15 @@ class VSCode(Terminal):
         agent = _parts(window)
         # For when the owner is using that agent: the extension runs it once they stop.
         retry = hook.command(hook.DELIVER)
-        _find(agent).ask(
-            "send", within=TYPES_WITHIN * 0.95, tab=agent.tab, text=text, retry=retry
-        )
+        try:
+            _find(agent).ask(
+                "send", within=TYPES_WITHIN * 0.95, tab=agent.tab, text=text, retry=retry
+            )
+        except AeError as error:
+            # As the extension says it, or it couldn't say any more how far it came.
+            if "was not entered" in str(error) or error.next_step == NO_ANSWER:
+                raise NotEntered(str(error), error.next_step) from error
+            raise
 
     def focus(self, window: str) -> None:
         agent = _parts(window)

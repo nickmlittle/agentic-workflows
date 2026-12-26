@@ -26,8 +26,9 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | --- | --- |
 | `cli.py`, `commands/` | The commands, one file per group. They refuse by raising `AeError`. `commands/menu.py` is what `ae` alone opens. |
 | `overview.py` | What the panel shows: who needs the owner and why, and how each project is doing. |
-| `panel.py`, `window.py`, `pages.py` | The control panel: its frame, the terminal it's in, and its pages. Each choice calls the function of a command, so both do the same. A page is made afresh each time it's drawn, so making one must be quick: use `find` or `do` for anything slow, and never print. |
-| `tidy_pages.py` | The panel's pages for tidying up: the list of every worktree, and what's shown before something is lost. |
+| `panel.py`, `window.py`, `pages.py` | The control panel: its frame, the terminal it's in, and its pages. Each choice calls the function of a command, so both do the same. A page is made afresh each time it's drawn, so making one must be quick: use `find` or `do` for anything slow, and never print. A page with `fits_a_phone` also works from 36 by 14, with a number for each choice: at most nine, each with an id of its own that changes with what it does. |
+| `lead_break.py`, `break_pages.py` | A break taken in the panel. The first goes on in its own thread, from asking the lead for its handover to what the fresh one says. The second has its page. |
+| `tidy_pages.py` | The panel's pages for tidying up: the list of every worktree, and what's shown before something is lost. A small window has pages of its own there. |
 | `tidy_lead.py`, `lead_dev.py` | Tidy up's lead dev. `lead_dev.py` asks it about one worktree and checks its answer: only text, and one of the fixes ae knows. `tidy_lead.py` keeps what it was asked and said for as long as the panel is open, and has the fixes done once the owner accepts them. It gets names of settings, never a value. |
 | `setup_pages.py` | The panel's pages for settings: the first run, Setup and one project's answers. |
 | `plain.py` | Text for a screen. Anything an agent wrote goes through it. |
