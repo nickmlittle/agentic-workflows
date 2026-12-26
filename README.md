@@ -175,7 +175,7 @@ With Claude Code, `ae` adds a few rules for the agents it opens. They hold in au
 
 - **A lead** has to ask you before it merges or pushes. The question shows the whole command, such as `gh pr merge 31 --squash`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools. It may write its handover without asking you, and no other file.
 - **Developers, designers and reviewers** can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
-- **Quick tasks** have no such rules, as you work with those agents yourself.
+- **Quick tasks** have no such rules, as you work with those agents yourself. That's also so for one a lead opened: it's told never to have another agent merge or push to main for it, but nothing stops it.
 
 **What never needs your yes:** any agent may use `ae list`, `ae wait`, `ae focus` and `ae send`, and read and write tickets with `ae ticket`. A lead may also open agents, with `ae open`, `ae task` and `ae review`: it's told to open only what you agreed to. This holds with Permissions on "ask me" too. If one of these is joined to another command, that one is still checked. With "ask me", Claude Code may still ask about a long ticket comment, mostly in PowerShell, as it can't check every way of writing one.
 

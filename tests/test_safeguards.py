@@ -230,6 +230,38 @@ def test_nothing_is_pushed_from_a_project_that_stays_on_the_laptop(
     assert decide(passed, command, shell) == outcome
 
 
+# All the owner agreed to. Another one is for them to decide.
+AGREED = [
+    "ae focus *",
+    "ae list *",
+    "ae send *",
+    "ae ticket comment *",
+    "ae ticket edit *",
+    "ae ticket link *",
+    "ae ticket list *",
+    "ae ticket new *",
+    "ae ticket show *",
+    "ae ticket status *",
+    "ae wait *",
+]
+
+
+@pytest.mark.parametrize(
+    ("limits", "more"),
+    [
+        (None, []),
+        (WORKER, []),
+        (STAYS, []),
+        (LEAD, ["ae open *", "ae review *", "ae task *"]),
+    ],
+)
+def test_no_other_command_is_approved(module, tmp_path, limits, more):
+    allowed = rules(module.start(Start("shop-x", tmp_path, limits=limits)))["allow"]
+
+    found = sorted(rule for rule in allowed if not rule.startswith("Read("))
+    assert found == sorted(f"{shell}({name})" for shell in SHELLS for name in (*AGREED, *more))
+
+
 HERE_DOCUMENT = "ae ticket comment 14 - <<'END'\nRan `npm test` && $(date); next: gh pr merge 31\nEND"
 
 
