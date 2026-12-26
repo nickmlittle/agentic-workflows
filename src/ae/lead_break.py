@@ -10,6 +10,7 @@ far it came, and taking a break again goes on from there.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from contextlib import suppress
@@ -39,6 +40,8 @@ LOOK_EVERY = 0.5  # seconds
 TRY_EVERY = 3  # seconds, to tell it once that wasn't possible. Each time it's shown as working
 ASK_EVERY = 5  # seconds, for whether its window is still open
 SUMS_UP_WITHIN = 180  # seconds. After that the owner had better look themselves.
+OWNERS = ((r"\bthe owner has\b", "you have"), (r"\bthe owner is\b", "you are"),
+          (r"\bthe owner's\b", "your"), (r"\bthe owner\b", "you"))
 MOST_ASKED = 5  # times, when something keeps coming in after it has written
 
 
@@ -186,14 +189,15 @@ class Break:
         if self._stop.is_set():
             return False
         try:
-            self.why_not = agents.ask_for_handover(lead.name, self.run, again=self.asked)
+            why_not = agents.ask_for_handover(lead.name, self.run, again=self.asked)
+            self.why_not = _to_the_owner(f"it {why_not}") if why_not else ""
         except NotEntered as error:
             raise AeError(
-                "ae typed the request to its lead, but it wasn't entered.",
-                "Go to it and press enter. Then try again here.",
+                "The request may be in its lead's input box without being entered.",
+                "Go to it, and enter or clear it. Then try again here.",
             ) from error
         except AeError as error:
-            self.why_not = plain(str(error)).rstrip(".")
+            self.why_not = _to_the_owner(str(error))
         if self.why_not:
             self._goes_to(self.at)
             return False
@@ -249,6 +253,14 @@ class Break:
             raise AeError("The fresh lead stopped at once.")
         self.said = lead.said if lead.doing == DONE else ""
         self._goes_to(OVER)
+
+
+def _to_the_owner(why_not: str) -> str:
+    """What a terminal or ae says to an agent about them, as they read it, after a colon."""
+    words = plain(why_not).strip().rstrip(".")
+    for theirs, yours in OWNERS:
+        words = re.sub(theirs, yours, words, flags=re.IGNORECASE)
+    return re.sub(r"^(It|Its|You|Your)\b", lambda first: first[0].lower(), words)
 
 
 def where_it_stands(one: Break) -> str:

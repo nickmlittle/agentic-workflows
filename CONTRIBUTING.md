@@ -38,6 +38,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `setup.py`, `screen.py` | Suggesting settings and what they need added, and the screen of `ae setup`, which the installers open. |
 | `projects.py` | The questions about a project, asked the first time it's used and by `ae setup <project>`. Get a project's settings with `settings_for`. The panel changes them as `Answers`, which keep whether work stays apart from the branch: settings without a `local_main` say it may be pushed. |
 | `agents.py`, `status.py` | Each agent's record: its status, and when a message may be typed. Open agents with `agents.launch`, never by calling a terminal yourself. Ask `why_not_pick_up` before giving one its last conversation. |
+| `terminals/input_box.py` | What's half-typed in an AI tool's input box, by what its terminal shows. For a terminal that would type over it, such as cmux. A new tool's box has to be one it can read, or its messages wait forever: add its screens to `tests/test_input_box.py`. |
 | `vscode_extension/` | The VS Code extension, in plain JavaScript. `terminals/vscode.py` packs it, installs it and talks to it. |
 | `hook.py` | What an AI tool runs to report an event. It must be quick, never fail and never print. |
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
@@ -52,7 +53,6 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 1. Add a file named as in the package's `NAMES`, such as `tools/claude.py`, with a class for the interface, and end it with `MODULE = YourClass`.
 2. Put anything it can't do in `cannot`, with what the owner does by hand instead.
    If it needs something added to another program's folder, `setup_question` asks for it and is empty once it's there, `adds` names it in a few words, and `set_up` adds it. Setup calls them.
-   A terminal that only listens to programs started in it says so with `anywhere`, and raises `ShutOut` when it refuses. The owner is then offered to change that, in Setup and where it was refused.
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
 
 A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.

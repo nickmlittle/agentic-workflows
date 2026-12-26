@@ -431,7 +431,7 @@ def test_enter_is_not_typed_once_ae_has_given_up(open_agent, module, window):
     window.do("stall", seconds=3.5)  # from the moment the message is handed over
 
     begun = time.monotonic()
-    with pytest.raises(AeError):
+    with pytest.raises(terminals.NotEntered):
         module.send(agent, "hello")
     assert time.monotonic() - begun < terminals.TYPES_WITHIN
 

@@ -136,7 +136,7 @@ STATES = {
        (lead_break.WAITING, lead_break.CLOSING, lead_break.OPENING, lead_break.NOTHING)},
     "adding what came in": lambda here: a_break(here, lead_break.WRITING, again=True, waited=True),
     "half typed": lambda here: a_break(here, lead_break.WAITING, waited=True,
-                                       why_not="The owner has half-typed something there"),
+                                       why_not="you have half-typed something there"),
     "failed": lambda here: a_break(here, lead_break.FAILED, closed=True, problem="cmux didn't answer."),
     "over": lambda here: a_break(here, lead_break.OVER, said=f"{SAYS} Merge the search fix?"),
 }

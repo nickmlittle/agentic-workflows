@@ -6,11 +6,13 @@ thread, as in the real panel, and what it posts is done here when the owner look
 
 import json
 import queue
+import sys
 import threading
 import time
 
 import pytest
 from test_break import write_handover
+from test_cmux import app, module, open_agent  # noqa: F401
 from test_panel import (  # noqa: F401
     ENTER,
     Owner,
@@ -355,7 +357,7 @@ def test_it_never_gets_into_what_the_owner_has_half_typed(lead, terminal, monkey
 
     monkeypatch.setattr(terminal, "send", send)
     here = on_its_page().choose("Take the break")
-    here.sees("It can't be told yet: The owner has half-typed something there. ae tries again.")
+    here.sees("It can't be told yet: you have half-typed something there. ae tries again.")
     assert lead.typed == []
 
     hear(LEAD, "typed")  # what the owner had half typed, which sets it working
@@ -376,6 +378,43 @@ def test_it_is_not_typed_where_it_could_answer_a_question(lead, event):
     assert lead.typed == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="cmux only runs on macOS")
+@pytest.mark.parametrize("there, says", [
+    ({"half": "please do not"}, "it can't be told yet: you have half-typed something there."),
+    ({"asks": True}, "it can't be told yet: it's asking you something."),
+    ({"box": False}, "it can't be told yet: its input box can't be seen, so it may be asking something."),
+])
+def test_in_cmux_its_input_box_is_looked_at_before_the_request_is_typed(  # noqa: F811
+    lead, app, open_agent, there, says
+):
+    """Through ae's real module for cmux, with the stand-in for cmux itself."""
+    window = open_agent(LEAD)
+    with agents.changing(LEAD) as agent:
+        agent.terminal, agent.window = "cmux", window
+    box = app.terminals[window.split("/")[0]]
+    was = dict(box)
+    box.update(there)
+
+    here = on_its_page().choose("Take the break")
+
+    here.until(lambda: says in here.look().lower())
+    assert box["took"] == [] and "terminal write" not in " ".join(app.asked())
+    box.update({name: was[name] for name in there})
+    here.sees("now Write down")
+    assert box["took"] == [agents.BREAK] and box["half"] == ""
+
+
+@pytest.mark.parametrize("says, words", [
+    ("The owner has half-typed something there.", "you have half-typed something there"),
+    ("The owner is using its window.", "you are using its window"),
+    ("It's asking the owner something.", "it's asking you something"),
+    ("it is waiting for the owner's answer first", "it is waiting for your answer first"),
+    ("cmux isn't answering.", "cmux isn't answering"),
+])
+def test_why_it_cannot_be_told_yet_is_said_to_the_owner(says, words):
+    assert lead_break._to_the_owner(says) == words
+
+
 def test_a_request_that_was_typed_but_not_entered_is_not_typed_again(lead, terminal, monkeypatch):
     sent = []
 
@@ -386,7 +425,7 @@ def test_a_request_that_was_typed_but_not_entered_is_not_typed_again(lead, termi
     monkeypatch.setattr(terminal, "send", send)
     here = on_its_page().choose("Take the break")
 
-    here.sees("The break didn't work.", "it wasn't entered. Go to it and press enter.",
+    here.sees("The break didn't work.", "without being entered. Go to it, and enter or clear it.",
               "Its lead is still open")
     time.sleep(0.2)
     assert len(sent) == 1

@@ -152,9 +152,6 @@ class Panel:
         self.apart: Callable[..., None] = lambda work, looks=False: work()
         self.post: Callable[[Callable[[], None]], None] = lambda change: change()
         self.leave: Callable[[], None] = lambda: None
-        # Given an error and how to try again. Whether it asks the owner something about it,
-        # and does the third if they say no.
-        self.offer: Callable[..., bool] = lambda error, again, otherwise: False
         self.look: Callable[[], None] = lambda: None
 
     # Pages
@@ -385,19 +382,12 @@ class Panel:
                 result = lambda: (done or self.home)(message)
             except Exception as error:  # anything else would close the panel
                 # `error` is gone once this block ends.
-                result = lambda error=error: self._failed(
-                    error, lambda: self.do(words, work, done, failed), failed or self.explain)
+                result = lambda error=error: (failed or self.explain)(error)
             with suppress(Exception):  # it'll be looked at again in a moment
                 self.look()
             self.post(lambda: self._end(result))
 
         self.apart(run)
-
-    def _failed(
-        self, error: Exception, again: Callable[[], None], otherwise: Callable[[Exception], None]
-    ) -> None:
-        if not self.offer(error, again, lambda: otherwise(error)):
-            otherwise(error)
 
     def _end(self, result: Callable[[], None]) -> None:
         self.busy = self.said = ""

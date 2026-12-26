@@ -1,74 +1,57 @@
-"""cmux, through its own `cmux` program.
+"""cmux 2.0 or later, through its own `cmux` program.
 
-Each agent has a workspace, in a group for its project. An agent's id is its terminal there
-(a "surface" to cmux), its process and when that began.
+Each agent has a workspace, in a group for its project. An agent's id is its terminal there,
+its process and when that began.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
-import subprocess
 import time
 import uuid
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Iterator
 
-from ae import agents, files, owner, process
+from ae import agents, files, process
 from ae.errors import AeError
-from ae.modules import Found
+from ae.modules import Found, TooOld
 from ae.settings import data_dir
-from ae.terminals import TYPES_WITHIN, Anywhere, NotEntered, Opening, ShutOut, Terminal
+from ae.terminals import TYPES_WITHIN, Opening, Terminal
+from ae.terminals.input_box import half_typed, no_pictures
 from ae.tools import Launch
 
-USUAL_PLACE = "/Applications/cmux.app/Contents/Resources/bin/cmux"
+OLDEST = 2  # the first version with these commands
+USUAL_PLACES = tuple(
+    f"{folder}/{app}.app/Contents/Resources/bin/cmux"
+    for app in ("cmux", "cmux RC")
+    for folder in ("/Applications", "~/Applications")
+)
 ANSWERS_WITHIN = 5  # seconds
 OPENS_WITHIN = 25  # for all of opening an agent. Less than the core allows.
-ENDS_WITHIN = 6  # for an AI tool to end after its workspace has closed
+ENDS_WITHIN = 6  # for an AI tool to end after its terminal has closed
+STARTS_WITHIN = 20  # for cmux itself
+PATIENCE = 10  # for another `ae` to finish with the groups
 LOOK_EVERY = 0.05
 SCRIPT, PID = "start.sh", "pid"  # in a folder for each opening
+PASTE_BEGINS, PASTE_ENDS = "\x1b[200~", "\x1b[201~"
+LAST = 9999  # a place in a group. cmux takes one that's too high as the last.
 
-# cmux drops about half of the requests over this size, before it has read them whole.
-# A smaller one is always read, so if that gets no answer it may have been done.
-ALWAYS_READ = 4096  # bytes
-
-# Its folder of stand-ins for AI tools, which tell cmux what they're doing. Each terminal has
-# its own, so the one of whoever runs `ae` is no use to the agent.
-STAND_INS = "/cmux-cli-shims/"
-
-# Who may control cmux, which is its own setting. It reads and changes it without connecting,
-# so also where cmux refuses to listen, and a cmux that's running takes a change up by itself.
-CONTROL = "automation.socketControlMode"
-INSIDE, OFF, AUTOMATION = "cmuxOnly", "off", "automation"
-CLOSED = {INSIDE: "a terminal in cmux", OFF: "no terminal yet"}
-# What an owner may have chosen in cmux instead, which ae never changes.
-CHOSEN = {
-    AUTOMATION: ("Automation mode", "any terminal"),
-    "password": ("Password mode", "any terminal, with a password"),
-    "allowAll": ("Full open access", "any terminal"),
-}
-RUN_IT_THERE = "Run ae in a terminal in cmux."
-# ae can't tell which: a choice in cmux's window counts for more than its file until that changes.
-NOT_USED = (
-    "cmux's file has Automation mode, but cmux isn't using it. If you chose another mode in its "
-    "Settings, change it there. Otherwise it's used once cmux is opened again, which closes your "
-    "agents."
-)
-STARTS_WITHIN = 20  # seconds, for cmux itself
-TAKES_UP_WITHIN = 5  # for a running cmux to take up a change
+# Its folders of stand-ins for AI tools, which tell cmux what they're doing. The agent gets the
+# one of its own terminal, so the one of whoever runs `ae` is left out.
+STAND_INS = re.compile(r"/cmux-tui/builds/[^/]+/shims/|/cmux-cli-shims/")
 
 
 class Gone(AeError):
     """What was asked about isn't in cmux any more."""
-
-
-class Dropped(AeError):
-    """cmux hung up without an answer."""
 
 
 class NotRunning(AeError):
@@ -76,20 +59,8 @@ class NotRunning(AeError):
 
 
 @dataclass(frozen=True)
-class Control:
-    """Who cmux lets control it.
-
-    A choice in its settings window counts for more than its file, until the file changes.
-    """
-
-    now: str = ""  # what cmux goes by, or went by when it was last open. Empty if ae can't tell
-    in_file: str | None = None
-    managed: bool = False  # by an organisation
-
-
-@dataclass(frozen=True)
 class Agent:
-    surface: str
+    terminal: str
     pid: int
     began: str
 
@@ -103,13 +74,6 @@ class Agent:
         return not (began and self.began) or began == self.began
 
 
-@dataclass(frozen=True)
-class Place:
-    window: str
-    workspace: str
-    surfaces: tuple[str, ...]  # all there are in the workspace
-
-
 class Cmux(Terminal):
     name = "cmux"
     label = "cmux"
@@ -117,21 +81,16 @@ class Cmux(Terminal):
     runs_on = ("darwin",)
 
     def find(self) -> Found | None:
-        program = _program()
-        if program is None:
-            return None
-        try:
-            done = process.run([program, "--version"], timeout=process.QUICK)
-        except (AeError, OSError):
-            return Found(Path(program))
-        said = done.stdout.split()  # such as: cmux 0.65.2 (113)
-        return Found(Path(program), said[1] if len(said) > 1 and done.returncode == 0 else "")
+        found = _best()
+        if found and _is_too_old(found):
+            raise _too_old(found)
+        return found
 
     def get_ready(self) -> None:
         try:
-            _ask("system.tree", all_windows=True)
+            _ask("workspace", "list")
         except NotRunning:
-            if "CMUX_SURFACE_ID" in os.environ:  # then it is running, and something else is wrong
+            if "CMUX_TUI_TERMINAL_ID" in os.environ:  # it is running, and something else is wrong
                 raise
             _start_cmux()
 
@@ -140,9 +99,15 @@ class Cmux(Terminal):
         if shutil.which(opening.launch.command[0]) is None:
             raise AeError(f"{opening.launch.command[0]} isn't installed, or isn't on the PATH.")
         start = _write_start(opening.launch)
-        surface = ""
+        workspace = terminal = ""
         try:
-            surface = _make_workspace(opening, start / SCRIPT, end)
+            # Empty at first, or it would stay after the agent has ended.
+            made = _ask("workspace", "create", "--name", opening.agent, "--empty", end=end)
+            workspace = made["value"]["workspace_id"]
+            _put_in_group(opening, workspace, end)
+            run = ("run", "--on-exit", "close", "--", *_start_command(start / SCRIPT))
+            made = _ask("workspace", workspace, *run, end=end)
+            terminal = made["value"]["terminal_id"]
             while not (start / PID).exists():
                 if time.monotonic() > end:
                     raise AeError(
@@ -152,9 +117,9 @@ class Cmux(Terminal):
                     )
                 time.sleep(LOOK_EVERY)
             pid = int(files.read(start / PID))
-            window = f"{surface}/{pid}/{process.began(pid)}"
+            window = f"{terminal}/{pid}/{process.began(pid)}"
         except BaseException:
-            _call_off(start, surface)
+            _call_off(start, workspace, terminal)
             raise
         shutil.rmtree(start, ignore_errors=True)
         return window
@@ -162,275 +127,193 @@ class Cmux(Terminal):
     def send(self, window: str, text: str) -> None:
         end = time.monotonic() + TYPES_WITHIN * 0.95
         agent = _parts(window)
-        # Asked first, so that a cmux that's stuck is found out before it's given the message.
-        place = _find(agent, within=end - time.monotonic())
-        # As a paste, so that a new line in it isn't taken as Enter. cmux refuses it when the
-        # owner has half-typed something there, or a question is open.
-        paste = ["paste", "--workspace", place.workspace, "--surface", agent.surface]
-        while True:
-            left = end - time.monotonic()
-            if left <= 0:
-                raise AeError("cmux was too slow. Nothing was typed.")
-            try:
-                done = _run([*paste, "--submit", "-"], text, left)
-            except Dropped:
-                if len(json.dumps(text, ensure_ascii=False).encode()) <= ALWAYS_READ:
-                    raise
-                continue
-            if "not sent" in done.stderr:  # it calls this a warning
-                raise NotEntered("cmux typed the message, but didn't enter it.")
-            return
+        if not agent.is_running:
+            raise Gone("That agent isn't open.")
+        # cmux types over whatever is there, so look first. As late as possible: what the owner
+        # begins to type after this would get the message added to it.
+        now = _ask("terminal", agent.terminal, "show", end=end)
+        if not now.get("tab_id"):
+            raise _its_tab_was_closed()
+        if _is_asking(now):
+            raise AeError("It's asking the owner something.")
+        shown = _ask("terminal", agent.terminal, "state", "read", end=end)
+        typed = half_typed(base64.b64decode(shown["state_base64"]).decode("utf-8", "replace"))
+        if typed is None:
+            raise AeError("Its input box can't be seen, so it may be asking something.")
+        if typed:
+            raise AeError("The owner has half-typed something there.")
+        # As a paste, so that a new line in it isn't taken as Enter. With the real Enter in the
+        # same write, so that nothing can be typed in between. The space before that closes the
+        # tool's list of emoji or files, which would take the Enter after a word like `:80`. It
+        # also keeps a \ at the end from making the Enter a new line.
+        text = no_pictures(text.replace(PASTE_ENDS, ""))
+        keys = f"{PASTE_BEGINS}{text} {PASTE_ENDS}\r".encode()
+        write = ("write", "--bytes-base64", base64.b64encode(keys).decode())
+        _ask("terminal", agent.terminal, *write, end=end)
 
     def focus(self, window: str) -> None:
         agent = _parts(window)
-        place = _find(agent)
-        _ask("workspace.select", workspace_id=place.workspace)
-        _ask("surface.focus", workspace_id=place.workspace, surface_id=agent.surface)
-        _ask("window.focus", window_id=place.window)
+        if not agent.is_running:
+            raise Gone("That agent isn't open.")
+        workspace, tab = _find(agent.terminal)
+        _ask("workspace", workspace, "focus")
+        _ask("tab", tab, "focus")  # the owner may have others beside it
+        _show_app()
 
     def close(self, window: str) -> None:
         agent = _parts(window)
-        if not self.is_open(window):
-            return  # and so has its workspace. If cmux has brought that back, it's the owner's.
-        _close(agent.surface)
-        # The folder it works in may be about to go too.
-        end = time.monotonic() + ENDS_WITHIN
-        while agent.is_running:
-            if time.monotonic() > end:
-                raise AeError(
-                    f"The agent is still running, as process {agent.pid}.",
-                    "Close its workspace in cmux if it's still there, and try again.",
-                )
-            time.sleep(LOOK_EVERY)
+        if self.is_open(window):
+            # Its workspace goes too, unless the owner has added something there. Closing only
+            # the workspace would leave the agent running for a while.
+            with suppress(Gone):
+                _ask("terminal", agent.terminal, "close")
+            # The folder it works in may be about to go too.
+            end = time.monotonic() + ENDS_WITHIN
+            while agent.is_running:
+                if time.monotonic() > end:
+                    raise AeError(
+                        f"The agent is still running, as process {agent.pid}.",
+                        "Close its workspace in cmux if it's still there, and try again.",
+                    )
+                time.sleep(LOOK_EVERY)
+        with suppress(AeError):
+            _remove_empty_groups()
 
     def is_open(self, window: str) -> bool:
         agent = _parts(window)
         if not agent.is_running:
-            return False  # its workspace closes as soon as it ends
+            return False  # its terminal closes as soon as it ends
         if agent.began:
             return True
         # Another program may have its number by now, so go by cmux.
         try:
-            _find(agent)
+            return bool(_ask("terminal", agent.terminal, "show")["running"])
         except Gone:
             return False
-        return True
 
     def on_a_phone(self, agent: str) -> str:
         return f"The Mac shows {agent}. On a phone, tap Workspaces, then that name."
 
-    def anywhere(self) -> Anywhere:
-        return _anywhere(_control())
 
-    def start_anywhere(self) -> str:
-        _only_the_owner()
-        before = _control()
-        now = _anywhere(before)
-        if not now.question:  # also when it was changed since the owner was asked
-            raise AeError(now.why_not or "ae can already be started from any terminal.")
-        note = _note()
-        note.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # First, or nothing would know how to put it back if this were stopped halfway. Without
-        # a value in the file, cmux itself remembers what was chosen in its window.
-        files.write(note, json.dumps({"before": before.in_file and before.now, "was": before.now}))
-        try:
-            _own("config", "set", CONTROL, AUTOMATION)
-        except AeError:
-            after = _control()
-            if after.now and after.in_file != AUTOMATION:
-                note.unlink()
-            if after.in_file != AUTOMATION:
-                raise
-        if _takes_up(lambda now: now == AUTOMATION):
-            return "ae can now be started from any terminal. Setup can turn that off again."
-        return (
-            "cmux has the new setting, but only uses it once it's opened again, which closes your "
-            "agents."
-        )
-
-    def stop_anywhere(self) -> str:
-        _only_the_owner()
-        control = _control()
-        now = _anywhere(control)
-        if not now.by_ae:
-            raise AeError(now.why_not or "It's off already.")
-        before = _noted("before")
-        if control.now in CLOSED and control.now != _noted("was"):
-            before = control.now  # the owner has since chosen this in its window
-        if before in CLOSED:
-            _own("config", "set", CONTROL, before)
-        else:
-            _own("config", "unset", CONTROL)
-        _note().unlink()
-        if _takes_up(lambda now: now != AUTOMATION):
-            return "cmux's setting is as it was before ae changed it."
-        return (
-            "Other apps can still control cmux until you quit it and open it again. Quitting it "
-            "closes your agents."
-        )
+def _is_asking(terminal: dict[str, Any]) -> bool:
+    """Whether the AI tool itself has told cmux so. Not every tool does."""
+    said = (terminal.get("extra") or {}).get("program_status") or []
+    return any(one.get("state") == "blocked" for one in said)
 
 
-# Who may control cmux
+def _find(terminal: str) -> tuple[str, str]:
+    """Its workspace and tab now, as the owner may have moved it."""
+    for workspace in _ask("workspace", "list", "--tree"):
+        for pane in workspace["panes"]:
+            for tab in pane["tabs"]:
+                if tab["content_id"] == terminal:
+                    return workspace["id"], tab["id"]
+    raise _its_tab_was_closed()
 
 
-def _control() -> Control:
-    try:
-        setting = json.loads(_own("config", "get", CONTROL, "--json"))
-        status = json.loads(_own("socket-status", "--json"))
-        in_file = str(setting["value"]) if setting["configured"] else None
-        return Control(str(status["configured_mode"]), in_file, bool(status["managed"]))
-    except (AeError, OSError, ValueError, KeyError, TypeError):
-        return Control()
-
-
-def _anywhere(control: Control) -> Anywhere:
-    now, in_file = control.now, control.in_file
-    if not now:
-        return Anywhere(
-            "a terminal in cmux, as far as ae can tell",
-            why_not="ae can't change this in cmux. Update cmux, or do it yourself: in its "
-            "Settings, under Automation, set Socket Control Mode to Automation mode. Any other "
-            "app you run on this Mac can then control cmux too.",
-        )
-    if control.managed:  # an organisation can only force one of the two that are closed
-        why_not = "Your organization manages who may control cmux, so ae can't change it."
-        return Anywhere("only where your organization lets it", why_not=why_not)
-    was = ""
-    if in_file == AUTOMATION and _note().exists():
-        was = CLOSED.get(_noted("was"), CLOSED[INSIDE])
-    if now in CLOSED and in_file == AUTOMATION:
-        return Anywhere(
-            "any terminal, but cmux isn't using that yet",
-            was=was,
-            why_not=NOT_USED,
-        )
-    chosen = in_file if now in CLOSED and in_file and in_file not in CLOSED else now
-    if chosen not in CLOSED:
-        name, says = CHOSEN.get(chosen, (chosen, "as you set it in cmux"))
-        if chosen == AUTOMATION and was:
-            return Anywhere(says, was=was)
-        return Anywhere(says, why_not=f"cmux's own settings say {name}, so ae leaves it alone.")
-    listens = "cmux only listens to programs started in it."
-    if now == OFF:
-        listens = "cmux listens to no program at all, by its settings."
-    return Anywhere(
-        CLOSED[now],
-        question=f"{listens} ae can change that, with cmux's Automation mode.\n\n"
-        "Any other app you run on this Mac could then control cmux too: read what's in its "
-        "terminals, and type into them.\n\n"
-        "Setup can turn it off again.\n"
-        "Start ae from any terminal?",
+def _its_tab_was_closed() -> Gone:
+    """cmux gives the owner half a minute to reopen it, and only then ends what runs in it."""
+    return Gone(
+        "Its tab was closed in cmux, which ends the agent soon.",
+        "Reopen it in cmux, or close it with `ae close` and open it again. "
+        "It goes on where it was.",
     )
 
 
-def _shut_out(what: str, control: Control) -> ShutOut:
-    now = _anywhere(control)
-    if now.question:
-        next_step = RUN_IT_THERE if control.now == INSIDE else "Setup can change that."
-        if not owner.can_be_asked():
-            next_step += " In `ae setup`, the owner can let ae start from any terminal."
-    elif control.in_file == AUTOMATION and not control.managed:
-        next_step = f"{NOT_USED} Until then: {RUN_IT_THERE}"
-    else:
-        next_step = f"{RUN_IT_THERE} {now.why_not}"
-    return ShutOut(what, next_step, Cmux.name, now.question)
+# Groups
 
 
-def _only_the_owner() -> None:
-    if os.environ.get("AE_AGENT"):
-        raise AeError(
-            "Only the owner can change who may control cmux.", "The owner can do it in `ae setup`."
-        )
-
-
-def _note() -> Path:
-    """What cmux's setting was before ae changed it. It's there for as long as it's changed."""
-    return data_dir() / "cmux-control.json"
-
-
-def _noted(what: str) -> str | None:
-    try:
-        return json.loads(files.read(_note()))[what]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _own(*args: str) -> str:
-    """One of cmux's commands that don't connect to it."""
-    done = process.run([_must_have(), *args], timeout=ANSWERS_WITHIN)
-    if done.returncode:
-        raise AeError((done.stderr or done.stdout).strip().removeprefix("Error: "))
-    return done.stdout
-
-
-def _takes_up(is_done: Callable[[str], bool]) -> bool:
-    """Whether cmux goes by its new setting, or isn't running and will when it's opened."""
-    end = time.monotonic() + TAKES_UP_WITHIN
-    while True:
-        # A running cmux notes what it goes by. Whether it listens to this `ae` doesn't tell, as
-        # it listens to a terminal in it either way.
-        now = _control().now
-        if now and is_done(now):
-            return True
+@contextmanager
+def _groups() -> Iterator[dict[str, str]]:
+    """The group ae made for each project, by its id: names aren't unique, and the owner may
+    change them. One `ae` at a time, so that none removes a group another is about to use.
+    """
+    path = data_dir() / "cmux-groups.json"
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with files.lock(path.with_suffix(".lock"), PATIENCE) as held:
+        if not held:
+            raise AeError("Another ae is busy with cmux's groups.", "Try again in a moment.")
+        known: dict[str, str] = {}
+        with suppress(OSError, ValueError):
+            known = dict(json.loads(files.read(path)))
+        before = dict(known)
         try:
-            _ask("system.tree", all_windows=True)
-        except NotRunning:
-            return True
-        except AeError:
-            pass
-        if time.monotonic() > end:
-            return False
-        time.sleep(LOOK_EVERY)
+            yield known
+        finally:
+            if known != before:
+                files.write(path, json.dumps(known, indent=2) + "\n")
+
+
+def _put_in_group(opening: Opening, workspace: str, end: float) -> None:
+    """In the project's group, whatever the owner has since called it. The lead goes on top."""
+    project = str(opening.project)
+    is_lead = opening.agent == f"{opening.project.name}-{agents.LEAD}"
+    with _groups() as known:
+        if known.get(project) not in _group_ids(end):
+            made = _ask("workspace", "group", "create", "--name", opening.project.name, end=end)
+            known[project] = made["value"]["id"]
+        add = ("add", "--workspace", workspace, "--index", "0" if is_lead else str(LAST))
+        _ask("workspace", "group", known[project], *add, end=end)
+
+
+def _remove_empty_groups() -> None:
+    """Of those ae made. cmux keeps a group after its last workspace has gone."""
+    with _groups() as known:
+        there = _group_ids()
+        used = {workspace["group_id"] for workspace in _ask("workspace", "list")}
+        for project, group in list(known.items()):
+            if group in there and group not in used:
+                _ask("workspace", "group", group, "delete")
+            if group not in used:
+                del known[project]
+
+
+def _group_ids(end: float | None = None) -> set[str]:
+    return {group["id"] for group in _ask("workspace", "group", "list", end=end)}
+
+
+# Starting cmux
 
 
 def _start_cmux() -> None:
-    """Open cmux and wait until it listens, unless it wouldn't listen to this `ae`."""
-    control = _control()
-    if control.managed or _anywhere(control).question:
-        raise _shut_out(
-            "cmux listens to no program at all, by its settings."
-            if control.now == OFF
-            else "cmux isn't running, and only listens to programs started in it.",
-            control,
-        )
-    _open_app()
+    """Open cmux and wait until it answers."""
+    if not _show_app(behind=True):
+        raise AeError("cmux isn't running.", "Open cmux, and try again.")
     end = time.monotonic() + STARTS_WITHIN
     while True:
-        try:
-            # It may listen before it has a window, which the agent's workspace goes in.
-            if _ask("system.tree", all_windows=True)["windows"]:
-                return
-        except ShutOut:
-            raise
-        except AeError:
-            pass
+        with suppress(AeError):
+            _ask("workspace", "list")
+            return
         if time.monotonic() > end:
-            raise AeError(
-                "ae opened cmux, but it isn't answering yet.",
-                "Look at cmux, and try again once it has a window.",
-            )
+            raise AeError("ae opened cmux, but it isn't answering yet.", "Look at cmux, and try again.")
         time.sleep(LOOK_EVERY * 5)
 
 
-def _open_app() -> None:
-    """Behind the owner's windows, and as if from the Dock.
+def _show_app(behind: bool = False) -> bool:
+    """Bring cmux to the front, or open it `behind` the owner's windows. As if from the Dock.
 
     `open` gives an app what's in our environment. With AE_AGENT in it, every terminal in cmux
-    would pass for an agent.
+    would pass for an agent. False when its program isn't in an app.
     """
     app = next((up for up in Path(_must_have()).resolve().parents if up.suffix == ".app"), None)
+    if app is None:
+        return False
     env = {name: os.environ.get(name, "") for name in ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR")}
     env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
     given = [f"{name}={value}" for name, value in env.items() if value]
-    what = [str(app)] if app else ["-a", "cmux"]
-    done = process.run(["env", "-i", *given, "/usr/bin/open", "-g", *what], timeout=process.QUICK)
+    how = ["-g"] if behind else []
+    done = process.run(["env", "-i", *given, "/usr/bin/open", *how, str(app)], timeout=process.QUICK)
     if done.returncode:
         raise AeError(f"ae couldn't open cmux. {done.stderr.strip()}".strip(), "Open it yourself.")
+    return True
+
+
+# Starting an agent
 
 
 def _parts(window: str) -> Agent:
-    surface, pid, began = window.split("/")
-    return Agent(surface, int(pid), began)
+    terminal, pid, began = window.split("/")
+    return Agent(terminal, int(pid), began)
 
 
 def _write_start(launch: Launch) -> Path:
@@ -439,10 +322,10 @@ def _write_start(launch: Launch) -> Path:
     start.mkdir(parents=True, mode=0o700)
     pid = shlex.quote(str(start / PID))
     path = os.environ.get("PATH", "").split(os.pathsep)
-    path = os.pathsep.join(entry for entry in path if STAND_INS not in f"{entry}/")
+    path = os.pathsep.join(entry for entry in path if not STAND_INS.search(f"{entry}/"))
     env = {**launch.env}
     ours = shlex.quote(env.pop("PATH", path))
-    stand_ins = "${CMUX_AGENT_COMMAND_SHIM_ROOT:+$CMUX_AGENT_COMMAND_SHIM_ROOT:}"
+    stand_ins = "${CMUX_TUI_AGENT_SHIMS:+$CMUX_TUI_AGENT_SHIMS:}"
     lines = [
         'rm -f -- "$0"',
         f"cd -- {shlex.quote(str(launch.folder))} || exit",
@@ -458,149 +341,119 @@ def _write_start(launch: Launch) -> Path:
     return start
 
 
-def _call_off(start: Path, surface: str) -> None:
+def _call_off(start: Path, workspace: str, terminal: str) -> None:
     """Leave nothing running, even if cmux started it and never said so."""
     gone = start.with_suffix(".gone")
     start.rename(gone)  # what hasn't said its process by now can't go on
     with suppress(OSError, ValueError):
         os.kill(int(files.read(gone / PID)), signal.SIGHUP)  # as when a terminal closes
     shutil.rmtree(gone, ignore_errors=True)
-    if surface:
-        with suppress(AeError):
-            _close(surface)
+    for what, made in (("terminal", terminal), ("workspace", workspace)):
+        if made:
+            with suppress(AeError):
+                _ask(what, made, "close")
 
 
-def _start_command(script: Path) -> str:
+def _start_command(script: Path) -> tuple[str, ...]:
     """Through the owner's own shell, with their settings for it, as in any terminal in cmux."""
-    return f'"${{SHELL:-/bin/sh}}" -ilc {shlex.quote(f"exec /bin/sh {shlex.quote(str(script))}")}'
+    through = 'exec "${SHELL:-/bin/sh}" -ilc "$1"'
+    return "/bin/sh", "-c", through, "sh", f"exec /bin/sh {shlex.quote(str(script))}"
 
 
-def _make_workspace(opening: Opening, script: Path, end: float) -> str:
-    """Give back its terminal's id."""
-    is_lead = opening.agent == f"{opening.project.name}-{agents.LEAD}"
-    for attempt in range(2):
-        window, group = _group(opening.project, end)
-        try:
-            made = _ask(
-                "workspace.create",
-                end - time.monotonic(),
-                **({"window_id": window} if window else {}),
-                title=opening.agent,
-                cwd=str(opening.launch.folder),
-                focus=False,
-                group_id=group,
-                group_placement="top" if is_lead else "end",
-                initial_command=_start_command(script),
-            )
-            return str(made["surface_id"])
-        except Gone:
-            if attempt:  # its last agent closed just then, and the group with it
-                raise
-    raise AssertionError
+# Asking cmux
 
 
-def _group(project: Path, end: float) -> tuple[str, str]:
-    """The project's group and the window it's in, whatever the owner has since called it.
-
-    cmux gives it a workspace of its own, for the heading, and removes it with its last agent.
-    """
-    known_by = f"ae:{project}"
-    windows = _ask("system.tree", end - time.monotonic(), all_windows=True)["windows"]
-    for window in windows:
-        found = _ask("workspace.group.list", end - time.monotonic(), window_id=window["id"])
-        for group in found["groups"]:
-            if group.get("external_id") == known_by:
-                return window["id"], group["id"]
-    # In the window being used. If another `ae` has just made it, cmux gives that one back.
-    current = next((window["id"] for window in windows if window.get("current")), "")
-    group = _ask(
-        "workspace.group.create",
-        end - time.monotonic(),
-        **({"window_id": current} if current else {}),
-        name=project.name,
-        cwd=str(project),
-        external_id=known_by,
-    )["group"]
-    return current, group["id"]
-
-
-def _close(surface: str) -> None:
-    """Close the terminal, and its workspace unless the owner has added something there."""
-    with suppress(Gone):
-        place = _find(surface)
-        # Without `force`, cmux refuses as the agent is still running.
-        if place.surfaces == (surface,):
-            _ask("workspace.close", workspace_id=place.workspace, force=True)
-        else:
-            _ask("surface.close", workspace_id=place.workspace, surface_id=surface, force=True)
-
-
-def _find(agent: Agent | str, within: float = ANSWERS_WITHIN) -> Place:
-    """Where it is now, as the owner may have moved it."""
-    if isinstance(agent, Agent):
-        if not agent.is_running:
-            raise Gone("That agent isn't open.")
-        agent = agent.surface
-    for window in _ask("system.tree", within, all_windows=True)["windows"]:
-        for workspace in window["workspaces"]:
-            surfaces = tuple(
-                surface["id"] for pane in workspace["panes"] for surface in pane["surfaces"]
-            )
-            if agent in surfaces:
-                return Place(window["id"], workspace["id"], surfaces)
-    raise Gone("That agent isn't in cmux any more.")
-
-
-def _ask(method: str, within: float = ANSWERS_WITHIN, **details: Any) -> dict[str, Any]:
-    done = _run(["rpc", method, "-"], json.dumps(details), min(within, ANSWERS_WITHIN))
+def _ask(*words: str, end: float | None = None) -> Any:
+    """Run one of its commands, by `end` at the latest, and give back what it answers."""
+    left = ANSWERS_WITHIN if end is None else min(end - time.monotonic(), ANSWERS_WITHIN)
+    if left <= 0:
+        raise AeError("cmux was too slow.", "Look at cmux, and try again.")
+    # Whatever comes after a -- is the command to run.
+    at = words.index("--") if "--" in words else len(words)
+    args = [_must_have(), *words[:at], "--json", *words[at:]]
     try:
-        answer = json.loads(done.stdout)
-        if isinstance(answer, dict):
-            return answer
-    except ValueError:
-        pass
-    raise AeError(f"cmux gave an answer to {method} that ae doesn't know.", "Update cmux and ae.")
-
-
-def _run(args: Sequence[str], text: str, within: float) -> subprocess.CompletedProcess[str]:
-    program = _must_have()
-    try:
-        done = process.run([program, *args], text=text, timeout=max(within, 0.1))
+        done = process.run(args, timeout=left)
     except process.NoAnswer:
         raise AeError("cmux isn't answering.", "Look at cmux, and try again.") from None
     if done.returncode:
-        raise _problem((done.stderr or done.stdout).strip())
-    return done
+        raise _problem(done.stderr.strip())
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise AeError(
+            f"cmux gave an answer to `{' '.join(words[:2])}` that ae doesn't know.",
+            "Update cmux and ae.",
+        ) from None
 
 
 def _problem(said: str) -> AeError:
-    if "not_found" in said:
-        return Gone("That agent isn't in cmux any more.")
-    if "Socket closed" in said:
-        return Dropped("cmux didn't answer.", "Try again.")
-    if "Access denied" in said:
-        return _shut_out("cmux only listens to programs started in it.", _control())
-    if "Socket not found" in said or "Failed to connect" in said:
-        return NotRunning(
-            "cmux isn't running, or doesn't let programs connect.",
-            "Open cmux, and run this in a terminal there.",
-        )
-    if "someone is typing" in said:
-        return AeError("The owner has half-typed something there.")
-    if "waiting on a question" in said:
-        return AeError("It's asking the owner something.")
-    return AeError(f"cmux refused. {said}".strip())
+    """It says what's wrong in JSON on the last line, after any warnings."""
+    code, message = "", said
+    with suppress(ValueError, IndexError, KeyError, TypeError):
+        wrong = json.loads(said.splitlines()[-1])
+        code, message = str(wrong["code"]), str(wrong["message"])
+    if code in ("selector.not_found", "resource.not_found"):
+        return Gone("That isn't in cmux any more.")
+    if code == "socket.unreachable":
+        return NotRunning("cmux isn't running.", "Open cmux, and try again.")
+    return AeError(f"cmux refused. {message}".strip())
+
+
+# Finding cmux
 
 
 def _must_have() -> str:
-    program = _program()
-    if program is None:
+    found = _best()
+    if found is None:
         raise AeError("cmux isn't installed, or ae can't find it.", Cmux.how_to_install)
-    return program
+    if _is_too_old(found):
+        raise _too_old(found)
+    return str(found.path)
 
 
-def _program() -> str | None:
-    return shutil.which("cmux") or shutil.which(USUAL_PLACE)
+def _best() -> Found | None:
+    """The first that's new enough, or else the first: an older one may come first on the PATH."""
+    oldest = None
+    for program in _programs():
+        found = Found(Path(program), _version(program))
+        if not _is_too_old(found):
+            return found
+        oldest = oldest or found
+    return oldest
+
+
+def _programs() -> list[str]:
+    """The one of the cmux this runs in comes first, as others have other workspaces."""
+    places = (os.environ.get("CMUX_TUI_CLI"), "cmux", *map(os.path.expanduser, USUAL_PLACES))
+    return [found for found in (shutil.which(place) for place in places if place) if found]
+
+
+def _version(program: str) -> str:
+    """Empty if it doesn't say."""
+    with suppress(AeError, OSError):
+        return _version_of(program, os.stat(program).st_mtime_ns)
+    return ""
+
+
+@lru_cache(maxsize=None)
+def _version_of(program: str, _changed: int) -> str:
+    """Asked once, as every command needs it, and again when the program has been updated."""
+    done = process.run([program, "--version"], timeout=process.QUICK)
+    said = done.stdout.split()  # such as: cmux 2.0.0 (f8be962; ghostty ccec94a)
+    return said[1] if len(said) > 1 and done.returncode == 0 else ""
+
+
+def _is_too_old(found: Found) -> bool:
+    major = re.match(r"\d+", found.version)
+    return bool(major) and int(major[0]) < OLDEST
+
+
+def _too_old(found: Found) -> TooOld:
+    return TooOld(
+        f"ae needs cmux {OLDEST}.0 or later, and this is {found.version}.",
+        f"Update cmux. {Cmux.how_to_install}",
+        found.version,
+    )
 
 
 MODULE = Cmux

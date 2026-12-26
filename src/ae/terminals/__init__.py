@@ -30,44 +30,14 @@ class Opening:
 
 
 class NotEntered(AeError):
-    """A message was typed, but is still in the agent's box. Typing it again would add to that."""
-
-
-@dataclass(frozen=True)
-class Anywhere:
-    """Whether `ae` works from any terminal, for one that may only listen to what's started in it."""
-
-    says: str  # where it works from, in a few words
-    question: str = ""  # asked before `start_anywhere`. Empty when it's on, or ae can't do it
-    was: str = ""  # if ae turned it on, where it worked from before. `stop_anywhere` does again
-    why_not: str = ""  # why ae leaves it as it is
-
-    @property
-    def by_ae(self) -> bool:
-        return bool(self.was)
-
-
-class ShutOut(AeError):
-    """The terminal doesn't listen to this `ae`. `question` is what would change that, if any."""
-
-    def __init__(self, message: str, next_step: str, terminal: str, question: str = "") -> None:
-        super().__init__(message, next_step)
-        self.terminal = terminal
-        self.question = question
-
-
-def shut_out(error: BaseException | None) -> ShutOut | None:
-    """The refusal behind an error, which may have been put in other words since."""
-    while error is not None and not isinstance(error, ShutOut):
-        error = error.__cause__
-    return error
+    """A message is still in the agent's box, or may be. Typing it again would add to that."""
 
 
 class Terminal(Module):
     runs_on: tuple[str, ...] = ("darwin", "win32")  # as in sys.platform
 
     def get_ready(self) -> None:
-        """Before anything is asked or made for an agent: raise `ShutOut` if it couldn't open.
+        """Before anything is asked or made for an agent: raise if it couldn't open.
 
         It may start the terminal's program for that.
         """
@@ -86,7 +56,8 @@ class Terminal(Module):
 
         Whether it's safe to type now is for the caller to have checked. That holds for
         TYPES_WITHIN seconds, as the agent is kept waiting meanwhile. So give up by then,
-        and make sure that nothing is typed later.
+        and make sure that nothing is typed later. If it may be typed by then, but not
+        entered, raise NotEntered.
         """
         raise self.refuse(SEND)
 
@@ -106,22 +77,6 @@ class Terminal(Module):
         A short sentence. Empty if there's no such app.
         """
         return ""
-
-    def anywhere(self) -> Anywhere | None:
-        """None when there's nothing to say: `ae` works from any terminal. It never raises."""
-        return None
-
-    def start_anywhere(self) -> str:
-        """Let `ae` work from any terminal, and say what was done.
-
-        It widens who may control the owner's terminals, so only after they've said yes to
-        `Anywhere.question`. It refuses an agent.
-        """
-        raise AeError(f"There's nothing to change in {self.label}.")
-
-    def stop_anywhere(self) -> str:
-        """Put back what was there before `start_anywhere`, and say what was done."""
-        raise AeError(f"There's nothing to change in {self.label}.")
 
 
 def get(name: str) -> Terminal:
