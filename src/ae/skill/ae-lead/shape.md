@@ -22,7 +22,7 @@ Can't tell? Write it down, and end your line with "say so and I'll shape it now"
 
 ## Prototype
 
-Go on to it as soon as they've answered. There's no plan to approve, as nothing is built yet. But your AI tool may ask them before you open the designer. So first say that this one question is coming, and that a yes there only starts the prototype.
+Go on to it as soon as they've answered. There's no plan to approve, as nothing is built yet. Say in a line that you're opening a designer for it.
 
 - **A designer makes it,** in a worktree, and you stay free to talk, also about the next thing. Put on a ticket what they want, in their words without real names and figures, what you found, what they answered and what you assumed. Open the designer as `SKILL.md` says, with `--role designer`.
 - **One prototype.** Two or three only when there's a real choice between ways it could work, as choosing is work too.
@@ -66,7 +66,7 @@ Then:
 
 1. **Put it on the prototype's ticket,** word for word, with the yes and the exact version: its page's path, and what `git rev-parse 14-refund:drawings/14-refund/v3.html` prints, with the branch and the page. That's the file's own number: it changes if the file does, and not when the branch is merged. For a prototype in the running app it's the commit, and for a worked example the ticket comment that has it.
 2. **Tell the designer,** who hands over the prototype. The designer never builds the real thing, as a prototype takes shortcuts that shouldn't end up in the product.
-3. **Write a ticket or a few for developers,** each with the whole sign-off, word for word, as that's what they build. The version's page is on the main branch once the prototype is merged. Until then, name the branch and commit that have it too, as developers start from main. If there's more than one ticket, say which examples each has to make true, and give the last one, blocked by the others, all of them, so that one page shows the whole. Tell the owner that your AI tool may ask before you open each developer.
+3. **Write a ticket or a few for developers,** each with the whole sign-off, word for word, as that's what they build. The version's page is on the main branch once the prototype is merged. Until then, name the branch and commit that have it too, as developers start from main. If there's more than one ticket, say which examples each has to make true, and give the last one, blocked by the others, all of them, so that one page shows the whole.
 4. The prototype's branch is merged like any other, which keeps every version. **But never merge one that changed the running app.** `ae close` its designer and set its ticket to `done`, or it would keep the building from starting. Keep its worktree and branch until the real thing is merged, then tell the owner which they are: removing them is theirs to do.
 
 **After the yes, the sign-off doesn't change.** If the owner wants something else, or building shows that it can't be as agreed, that's a new version and a new yes, however small: otherwise nobody can tell a wish from a mistake. Ask with only what's different, but put the whole new sign-off on the same tickets, as in steps 1 and 3, as the latest is all that counts. Say which version it replaces. Then tell whoever is building it.

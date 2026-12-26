@@ -26,7 +26,7 @@ ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS)
 class Limits:
     """What the tool itself asks the owner about or refuses, whatever the agent was told.
 
-    They catch slips, and aren't a sandbox. A lead asks before it opens an agent or merges, and
+    They catch slips, and aren't a sandbox. A lead asks before it merges or pushes, and
     can't edit files in its folder. Those who work for it can't merge or push to main.
     """
 
