@@ -214,13 +214,14 @@ class Owner:
         comes into the list. Only then it's pressed again, and never once another page is open.
         """
         self.sees(words)
-        before, until = self._numbered_once_still(), time.monotonic() + 15
+        until = time.monotonic() + 15
+        before = self._numbered_once_still(until)
 
         def was_dropped():
             now = self._numbered()
             return now[0] == before[0] and now != before and self._number_of(words)
 
-        while time.monotonic() < until:
+        while True:
             number = self._number_of(words)
             if not number:
                 raise SystemExit(f"{self.terminal.text}\n\nThere's no number for {words!r}.")
@@ -228,11 +229,10 @@ class Owner:
             self.terminal.watch(lambda: self._numbered() != before, 2)
             if not was_dropped():
                 return
-            now = self._numbered_once_still()
+            now = self._numbered_once_still(until)
             if not was_dropped():  # the page came after all
                 return
             before = now
-        raise SystemExit(f"{self.terminal.text}\n\nThe numbers keep changing.")
 
     def _number_of(self, words):
         return next((line[3] for line in self.terminal.text.splitlines()
@@ -244,11 +244,12 @@ class Owner:
         names = [re.split(r"\s{2,}", line[4:].strip())[0] for line in lines if line[3:4].isdigit()]
         return re.split(r"\s{2,}", lines[0].strip())[0], names
 
-    def _numbered_once_still(self):
-        while True:
+    def _numbered_once_still(self, until):
+        while time.monotonic() < until:
             there = self._numbered()
             if not self.terminal.watch(lambda: self._numbered() != there, 0.6):
                 return there
+        raise SystemExit(f"{self.terminal.text}\n\nThe numbers keep changing.")
 
     def point_at(self, name):
         """The row that has it, whatever it starts with."""

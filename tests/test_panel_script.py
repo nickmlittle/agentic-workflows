@@ -21,6 +21,7 @@ class Terminal:
         self.later = []  # when, and what happens then
         self.as_it_is_pressed = []  # what happens just before the panel gets each key
         self.is_deaf = False
+        self.draws = lambda text: text  # what has arrived of it
 
     def opens(self, here):
         self.here = here
@@ -28,7 +29,7 @@ class Terminal:
         self.sleep(1)
 
     def read(self):
-        self.text = self.here.text
+        self.text = self.draws(self.here.text)
 
     def sleep(self, seconds):
         self.now += seconds
@@ -145,3 +146,32 @@ def test_it_gives_up_if_the_numbers_keep_changing(script, terminal):
         script.press_number("tide-tables  ")
 
     assert 2 < len(terminal.pressed) < 20 and is_open(terminal) == "ae"
+
+
+def test_it_gives_up_too_if_they_are_never_still_enough_to_press_one(script, terminal):
+    began = terminal.now
+    terminal.later = [(began + at / 2, (goes if at % 2 else comes_in)(terminal)) for at in range(100)]
+
+    with pytest.raises(SystemExit, match="keep changing"):
+        script.press_number("tide-tables  ")
+
+    assert terminal.pressed == [] and terminal.now - began < 20
+
+
+def test_a_page_that_is_drawn_bit_by_bit_is_not_pressed_on(script, terminal):
+    """Its choices may be there before its title is, on a slow machine."""
+    first = terminal.here.lines()[0]
+
+    def the_page_opens():
+        until = terminal.now + 0.5
+        terminal.draws = lambda text: text if terminal.now > until else "\n".join(
+            [first, *text.splitlines()[1:]])
+        terminal.is_deaf = True
+        here = terminal.here.panel
+        here.push(pages.pick(here, "All projects", print))
+
+    terminal.as_it_is_pressed = [the_page_opens]
+
+    script.press_number("tide-tables  ")
+
+    assert terminal.pressed == ["3"] and "All projects" in terminal.text
