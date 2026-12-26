@@ -43,18 +43,21 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.9", "3.13"]
-        part: [worktrees, tidying up, control panel, the rest]
+        part: [worktrees, tidying up, lead dev, control panel, the rest]
         include:
           - part: worktrees
             files: tests/test_worktrees.py
           - part: tidying up
             files: tests/test_tidy_up.py
+          - part: lead dev
+            files: tests/test_lead_dev.py
           - part: control panel
             files: tests/test_panel.py tests/test_setup_pages.py
           - part: the rest
             files: >-
               --ignore=tests/test_worktrees.py
               --ignore=tests/test_tidy_up.py
+              --ignore=tests/test_lead_dev.py
               --ignore=tests/test_panel.py
               --ignore=tests/test_setup_pages.py
     steps:

@@ -508,6 +508,7 @@ def test_env_files_are_copied_only_when_the_owner_said_so(make, commit, git, rep
     git("push", cwd=repo)
     (repo / ".env").write_text("KEY=1\n", encoding="utf-8")
     (repo / "web" / ".env.local").write_text("KEY=2\n", encoding="utf-8")
+    (repo / ".env.from-18-import").write_text("KEY=3\n", encoding="utf-8")  # another worktree's
     (repo / "node_modules" / "thing").mkdir(parents=True)
     (repo / "node_modules" / "thing" / ".env").write_text("x", encoding="utf-8")
 
@@ -519,6 +520,7 @@ def test_env_files_are_copied_only_when_the_owner_said_so(make, commit, git, rep
     assert (folder / ".env").read_text(encoding="utf-8") == "KEY=1\n"
     assert (folder / "web" / ".env.local").read_text(encoding="utf-8") == "KEY=2\n"
     assert not (folder / "node_modules").exists()
+    assert not (folder / ".env.from-18-import").exists()
     assert git("status", "--porcelain", cwd=folder) == ""
 
     (folder / ".env").write_text("KEY=changed\n", encoding="utf-8")

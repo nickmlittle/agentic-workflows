@@ -123,7 +123,8 @@ def home(panel: Panel) -> Make:
             repo = Row("repo", "Start on a repo I already have", lambda: panel.push(repos(panel)),
                        "Pick it, and talk to a lead about it")
             nothing = Text("Nothing here yet. What do you have?", True)
-            return Page("ae", [*problem, nothing, Text(), new, repo, more])
+            waiting = _who_needs_you(panel, frame, wide, high) if seen.needing else []
+            return Page("ae", [*problem, *waiting, nothing, Text(), new, repo, more])
 
         out = [*problem, *_who_needs_you(panel, frame, wide, high)]
         room = max(3, high - 1 - len(out) - LAST_ROWS - 2)
@@ -421,7 +422,7 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
             begun.clear()
             panel.home(message)
 
-        failed = _ask_who_signs(panel, begun.setdefault("who", {}), lambda: begin(idea))
+        failed = ask_who_signs(panel, begun.setdefault("who", {}), lambda: begin(idea))
         panel.do(f"Making {name}, and opening its lead.", work, done, failed)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
@@ -453,7 +454,7 @@ def the_idea(panel: Panel, name: str, begun: dict) -> Make:
 # Who git says made the work
 
 
-def _ask_who_signs(
+def ask_who_signs(
     panel: Panel, typed: dict, again: Callable[[], None]
 ) -> Callable[[Exception], None]:
     """For when something failed: if git only lacks a name or email, ask, and do it again.
@@ -615,7 +616,7 @@ def first_time(
                     name, stays, answers, frame.kept.get("saved"))
                 return opening.open_lead(name, lambda line: None, pick_up=False)
 
-            failed = _ask_who_signs(
+            failed = ask_who_signs(
                 panel, frame.kept.setdefault("who", {}), lambda: open_lead(stays, answers))
             panel.do(f"Opening {plain(name)}'s lead.", work, failed=failed)
 

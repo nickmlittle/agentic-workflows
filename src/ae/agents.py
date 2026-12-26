@@ -44,6 +44,9 @@ SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
 REVIEWER, TASK = "reviewer", "task"  # roles too. TASK is a quick task, with no lead.
+# The one that reads worktrees for Tidy up. It's on no ticket and changes nothing, so it isn't
+# one of the developers and designers that may be open at once.
+LEAD_DEV = "lead dev"
 LIMITED = ("developer", "designer")  # roles of which a project may only have so many open
 
 clock = time.time
@@ -468,8 +471,11 @@ def _note(agent: Agent, thread: str, question: str, began: int) -> None:
     last[question] = max(began, last.get(question, 0))
 
 
-def send(name: str, text: str) -> Sent:
-    """Type a message into an agent's terminal, or hold it until that's safe."""
+def send(name: str, text: str, sender: str = "") -> Sent:
+    """Type a message into an agent's terminal, or hold it until that's safe.
+
+    Unless said, it's from the agent this runs in.
+    """
     try:
         agent = refresh(find(name))
     except NoAgent as error:
@@ -484,7 +490,8 @@ def send(name: str, text: str) -> Sent:
             f"That's {len(text)} characters. A message can have {LONGEST}.",
             "Put it on a ticket, and send a line that says so.",
         )
-    text = f"[message from {os.environ.get('AE_AGENT') or 'an unnamed sender'}] {text}"
+    sender = sender or os.environ.get("AE_AGENT") or "an unnamed sender"
+    text = f"[message from {sender}] {text}"
     terminal = terminals.get(agent.terminal)
     if not terminal.can(terminals.SEND):
         return _put_on_ticket(agent, text, terminal)

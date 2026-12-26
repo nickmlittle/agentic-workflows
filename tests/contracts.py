@@ -96,6 +96,19 @@ class ToolContract(ModuleContract):
 
         assert all(begun.count(one) == 1 for one in begun)
 
+    def test_one_that_only_reads_is_held_to_it_or_refused(self, module, begin, tmp_path):
+        reads = tools.Reads(tmp_path / "Projects", (".env*",), (".ssh",))
+        start = self.start(tmp_path, reads=reads)
+        if not module.can(tools.READ_ONLY):
+            with pytest.raises(CannotDo) as refusal:
+                begin(start)
+            assert refusal.value.next_step
+            return
+        assert begin(start) != begin(self.start(tmp_path))
+        # No other choice loosens it.
+        assert not module.can(tools.AUTO_PERMISSIONS) or begin(
+            self.start(tmp_path, reads=reads, permissions="auto")) == begin(start)
+
     def test_resume_goes_back_to_a_conversation(self, module, tmp_path):
         start = self.start(tmp_path, message="")
         known = module.resume(start, "abc-123")

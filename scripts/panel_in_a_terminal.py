@@ -11,10 +11,12 @@ See `a_terminal.py` for what they need.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from contextlib import contextmanager
@@ -58,7 +60,29 @@ def inside(first_time):
     hear("tide-tables-lead", "finished", said="Which harbour should open first?")
     opening.quick_task("harbor-shop", "Refund emails", print)
     hear("harbor-shop-refund-emails", "question", why="wants to run npm test")
+    answer_as_the_lead_dev(hear)
     app()
+
+
+def answer_as_the_lead_dev(hear):
+    """Tidy up's, which says the same of every worktree, a moment after it's asked."""
+    from ae.lead_dev import LeadDev
+
+    really = LeadDev._say
+
+    def say(self, question):
+        really(self, question)
+        number = re.search(r"Question (\w+):", question)[1]
+        answer = {"question": number, "says": "fix", "env": "keep", "long": "Only a setting is new."}
+
+        def later():
+            hear("ae-lead-dev", "asked")
+            time.sleep(1)
+            hear("ae-lead-dev", "finished", said=json.dumps(answer))
+
+        threading.Thread(target=later, daemon=True).start()
+
+    LeadDev._say = say
 
 
 @contextmanager
@@ -90,6 +114,8 @@ def make_projects(home):
     for args in (["worktree", "add", "-q", "-b", "lamp-room", tree],
                  ["-C", tree, "commit", "-q", "--allow-empty", "-m", "Lamp room"]):
         subprocess.run(["git", *args], cwd=folder, env=env, check=True)
+    (folder / ".git" / "info" / "exclude").write_text(".env*\n", encoding="utf-8")
+    Path(tree, ".env.local").write_text("LAMP=made-up\n", encoding="utf-8")
     return env
 
 
@@ -193,6 +219,17 @@ def try_keys():
         owner.show("Tidy up")
         projects = Path(folder, "Projects")
         owner.point_at("lamp-room")
+        owner.sees("d asks first, as .env.local would be lost.")
+        owner.press("a")
+        owner.sees("! the lead dev is reading...", "a lead dev is reading 1", "Stop the lead dev")
+        owner.sees('Lead dev: "Only a setting is new."', "! fix: copy .env.local to old-maps")
+        owner.show("What the lead dev says")
+        owner.press("f")
+        owner.sees("Copied .env.local to old-maps. It can go now: d deletes it.")
+        if not (projects / "old-maps" / ".env.local").exists():
+            raise SystemExit("It should have been copied.")
+        owner.point_at("refund-emails")  # moving takes the message away
+        owner.point_at("lamp-room")
         owner.sees("d deletes the folder and keeps the branch with its 1 commit.")
         owner.press("d")
         owner.sees("Deleted old-maps lamp-room. Its branch is kept, with 1 commit.")
@@ -211,7 +248,7 @@ def try_keys():
             raise SystemExit("It should have been kept.")
 
         owner.press(CLOSE)
-        owner.sees("ae is closed. 3 agents are still running")
+        owner.sees("ae is closed. 4 agents are still running")
         code = terminal.wait()
     if code:
         raise SystemExit(f"It ended with {code}.")

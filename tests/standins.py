@@ -75,11 +75,15 @@ class StandInTool(tools.Tool):
             command += ["--model", start.model]
         if start.effort != AUTO:
             command += ["--effort", start.effort]
-        if start.permissions == "auto":
+        if start.permissions == "auto" and not start.reads:
             if not self.can(tools.AUTO_PERMISSIONS):
                 raise self.refuse(tools.AUTO_PERMISSIONS)
             command.append("--auto")
         limits = {"STANDIN_LIMITS": str(start.limits)} if self.can(tools.LIMITS) else {}
+        if start.reads:
+            if not self.can(tools.READ_ONLY):
+                raise self.refuse(tools.READ_ONLY)
+            command.append("--only-reads")
         return tools.Launch((*command, start.message), start.folder, limits)
 
 
@@ -91,6 +95,7 @@ class LimitedTool(StandInTool):
         tools.STATUS: "Look at its window.",
         tools.OWN_REVIEWER: "Use ae open --role reviewer.",
         tools.LIMITS: "Watch what it merges.",
+        tools.READ_ONLY: "Look at the worktree yourself.",
     }
 
 

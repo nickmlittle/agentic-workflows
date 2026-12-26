@@ -28,6 +28,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `overview.py` | What the panel shows: who needs the owner and why, and how each project is doing. |
 | `panel.py`, `window.py`, `pages.py` | The control panel: its frame, the terminal it's in, and its pages. Each choice calls the function of a command, so both do the same. A page is made afresh each time it's drawn, so making one must be quick: use `find` or `do` for anything slow, and never print. |
 | `tidy_pages.py` | The panel's pages for tidying up: the list of every worktree, and what's shown before something is lost. |
+| `tidy_lead.py`, `lead_dev.py` | Tidy up's lead dev. `lead_dev.py` asks it about one worktree and checks its answer: only text, and one of the fixes ae knows. `tidy_lead.py` keeps what it was asked and said for as long as the panel is open, and has the fixes done once the owner accepts them. It gets names of settings, never a value. |
 | `setup_pages.py` | The panel's pages for settings: the first run, Setup and one project's answers. |
 | `plain.py` | Text for a screen. Anything an agent wrote goes through it. |
 | `settings.py` | Settings and project settings. Reading never writes. |
@@ -41,7 +42,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
 | `briefing.py` | The first message for each role: what the skill can't know, such as the ticket and the owner's settings. |
 | `files.py` | Files that several programs change at once. |
-| `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost (`finish`). Also `look_everywhere` and `delete`, for the owner in the panel, with looser rules: never use those for an agent. A `Base` is what work starts from and is merged into: `origin`, or this laptop when the work stays here. |
+| `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost (`finish`). Also `look_everywhere`, `delete` and `put_right`, for the owner in the panel, with looser rules: never use those for an agent. A `Base` is what work starts from and is merged into: `origin`, or this laptop when the work stays here. |
 | `owner.py` | Questions only the owner can answer. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
 
@@ -54,6 +55,8 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 3. In a test file, subclass `ToolContract`, `TerminalContract` or `StoreContract` from `tests/contracts.py` and give it what it asks for. A tool that reports status also gives `events`, and needs its own test that it really reports: run the hooks it was launched with, as in `tests/test_claude.py`.
 
 A tool gets the skill by naming its `skill_folder`. Its `use_skill` is the message that starts it. The skill must never start by itself: test that with the real tool, and that agents can read the files beside `SKILL.md` without asking.
+
+A start with `reads` is for an agent that only reads. The tool itself has to hold it to that, and keep it from opening the files named in `never`, whatever it's told or finds in a file. If it can't, it says so in `cannot`, and ae doesn't open one. Try that with the real tool.
 
 A tool's `report` says what each event means. If a question to the owner can be on screen before the event that says so, report `MAY_COME` when the step begins and `NONE` when it ends. Messages wait in between, as typing one could answer the question.
 

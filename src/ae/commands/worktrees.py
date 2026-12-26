@@ -40,6 +40,7 @@ class Listed:
 
     found: worktrees.Found
     agents: Tuple[Tuple[str, str, float], ...] = ()  # name, what it's doing, and since when
+    let_go: str = ""  # what the owner lets go with the folder, in a few words
 
     @property
     def id(self) -> str:
@@ -65,7 +66,21 @@ class Listed:
 
     @property
     def loses(self) -> bool:
-        return self.found.loses or self.at_work is not None
+        return self.found.loses and not self.let_go or self.at_work is not None
+
+    @property
+    def is_out_of_reach(self) -> bool:
+        """GitHub was asked and didn't answer. Rather than a repo that's elsewhere, or kept here."""
+        found = self.found
+        asked = bool(found.around.base) and not found.around.only_here
+        return found.kind == worktrees.UNSURE and asked and "known GitHub host" not in str(found.pulls)
+
+    def is_like(self, other: "Listed") -> bool:
+        """Whether what was said about the one still holds for the other."""
+        mine, others = self.found, other.found
+        same = (mine.kind, mine.state, bool(self.at_work)) == (
+            others.kind, others.state, bool(other.at_work))
+        return same and self.id == other.id
 
 
 @dataclass
@@ -82,6 +97,59 @@ def look_everywhere(tell: Callable[[worktrees.News, Optional[Listed]], None]) ->
     worktrees.look_everywhere(
         lambda news: tell(news, Listed(news.found, _doing_in(news.found)) if news.found else None)
     )
+
+
+def look_again(one: Listed) -> Listed:
+    """As it is now, also whether an agent is at work there."""
+    found = worktrees.look_again(one.found)
+    return Listed(found, _doing_in(found))
+
+
+def put_right(one: Listed, fix: worktrees.Fix) -> Listed:
+    """Do what the lead dev suggested and the owner accepted, and give how it is now."""
+    if any(doing in AT_WORK for _, doing, _ in _doing_in(one.found)):
+        raise NotPutRight(_AtWork.WHY, look_again(one), changed=True)
+    try:
+        found = worktrees.put_right(one.found, fix)
+    except (worktrees.Changed, worktrees.NotFixed) as error:
+        now = Listed(error.now, _doing_in(error.now))
+        changed = isinstance(error, worktrees.Changed)
+        raise NotPutRight(f"{error} {error.next_step}".strip(), now, changed) from error
+    now = Listed(found, _doing_in(found))
+    if now.at_work or not worktrees.is_put_right(one.found, fix, found):
+        # Such as a file that was saved during it, which the owner hasn't seen.
+        raise NotPutRight("It changed meanwhile.", now, changed=True, was_done=True)
+    return now
+
+
+class NotPutRight(AeError):
+    """It didn't work, and nothing is lost. `now` is how it is.
+
+    `changed` is whether it isn't as the lead dev saw it, so that its advice no longer holds, and
+    `was_done` whether that came only after the fix.
+    """
+
+    def __init__(self, why: str, now: Listed, changed: bool, was_done: bool = False) -> None:
+        super().__init__(why)
+        self.now, self.changed, self.was_done = now, changed, was_done
+
+    def is_needless(self, one: Listed) -> bool:
+        """Whether nothing is in the way any more, such as after the same fix for another one."""
+        mine, others = self.now.found, one.found
+        bare = [replace(found.state, files=(), env=()) for found in (mine, others)]
+        return self.changed and not self.now.loses and bare[0] == bare[1] and mine.kind == others.kind
+
+    def main_has_another_now(self, one: Listed) -> bool:
+        """Whether all is as it was there, and the main folder only got .env files that it didn't
+        have. If one has gone from it, what was said about them may no longer be true."""
+        mine, others = self.now.found, one.found
+        same = [(replace(found.state, env=()), [(file.name, file.mark) for file in found.state.env])
+                for found in (mine, others)]
+        came = all(
+            now.how == then.how or then.how.startswith("not in") and now.how.startswith("differs")
+            for now, then in zip(mine.state.env, others.state.env))
+        return (self.changed and not self.was_done and not self.now.at_work and came
+                and same[0] == same[1] and mine.kind == others.kind)
 
 
 def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
@@ -130,8 +198,10 @@ def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
 class _AtWork(AeError):
     """An agent has begun there since the owner looked."""
 
+    WHY = "An agent has begun there since you looked."
+
     def __init__(self, now: Listed) -> None:
-        super().__init__("An agent has begun there since you looked.")
+        super().__init__(self.WHY)
         self.now = now
 
 

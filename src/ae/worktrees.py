@@ -6,6 +6,8 @@ anywhere else. Whatever happens along the way goes to `tell`, a line at a time.
 
 from __future__ import annotations
 
+import fnmatch
+import glob
 import json
 import os
 import queue
@@ -188,6 +190,7 @@ AT_ONCE = threading.BoundedSemaphore(8)  # questions to GitHub
 DEEP = 3  # how many ordinary folders a repo may be in, inside the projects folder
 
 # Branches that others start from. Fully merged, they'd look finished with.
+START_FROM_IT = "others start from it"
 SHARED = re.compile(
     r"main|master|trunk|develop|development|dev|staging|production|prod|live|qa|uat|testing"
     r"|integration|next(-(major|minor|release))?|(support|maintenance|maint|lts)([/-].*)?|alpha|beta|canary|nightly|gh-pages|stable([/-].*)?|releases?([/-]v?\d.*|/.*)?"
@@ -240,6 +243,7 @@ class Around:
     shared: bool = False  # it has a remote
     kept: bool = False  # the owner chose to keep its work on this laptop, so GitHub isn't asked
     why: str = ""  # why it couldn't be asked, or there's no base
+    twice: frozenset[str] = frozenset()  # branches that more than one of its folders has
 
     @property
     def only_here(self) -> bool:
@@ -392,6 +396,284 @@ def delete(
     return went in said
 
 
+# What stands in the way of deleting one, put right. Only for the owner, once they've said yes.
+
+COMMIT, KEEP, LET_GO = "commit", "keep", "let go"
+
+COMMITS_WITHIN = 60  # seconds, as the owner may have to approve a signature
+
+BESIDE = ".from-"  # and the task, in the name of a .env file kept beside the main folder's own
+
+# Files that usually hold secrets, by name, whatever the capitals, and folders of such a name. The
+# lead dev can't open them, and ae never commits one.
+SECRETS = (
+    ".env*", "*.env", "*.env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
+    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_rsa", "*_ed25519", ".netrc", "_netrc", ".npmrc",
+    ".yarnrc.yml", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials", ".dockercfg",
+    "credentials", "credentials.*", "*credential*.json", "*credentials*.csv", "*credentials*.y*ml",
+    "secret.*", "secrets.*", "*.secret", "*.secrets", "*secrets*.json", "*secrets*.y*ml",
+    "*service-account*.json", "*service_account*.json", "*serviceaccount*.json",
+    "*firebase-adminsdk*.json", "client_secret*.json", "client-secret*.json", "*accesskeys*.csv", "rootkey*.csv", "kubeconfig*", "*.tfvars",
+    "*.tfvars.json", "*.tfstate*", "*.ovpn", ".vault*", ".my.cnf", ".s3cfg",
+)
+SECRET_FOLDERS = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
+
+SHOWN = 60_000  # characters of a diff, for the lead dev
+
+
+@dataclass(frozen=True)
+class Fix:
+    """What ae does about what no branch keeps, so that the worktree can go."""
+
+    files: str = ""  # COMMIT or LET_GO, for those that aren't committed
+    env: str = ""  # KEEP or LET_GO, for the .env files
+    copies: tuple[str, ...] = ()  # .env files that go to the main folder under the same name
+    beside: tuple[tuple[str, str], ...] = ()  # and under another, as it has one that differs
+    ignored: bool = True  # whether git ignores those other names. If not, they aren't copied.
+
+
+class NotFixed(AeError):
+    """It didn't work. Nothing is lost, and `now` is how it is."""
+
+    def __init__(self, error: Exception, now: Found) -> None:
+        super().__init__(str(error), getattr(error, "next_step", ""))
+        self.now = now
+
+
+def holds_secrets(name: str) -> bool:
+    """As far as the names of a file and its folders say."""
+    parts = name.replace("\\", "/").lower().split("/")
+    if any(folder in SECRET_FOLDERS for folder in parts[:-1]):
+        return True
+    return any(fnmatch.fnmatchcase(part, one) for part in parts for one in SECRETS)
+
+
+def fix_for(found: Found, files: str, env: str) -> Fix | None:
+    """The fix that's meant, if ae can do it and nothing would then be in the way."""
+    state, tree = found.state, found.tree
+    if state.stays or state.loose or not found.loses:
+        return None
+    if state.files and not (files == LET_GO or files == COMMIT and not why_not_commit(found)):
+        return None
+    if state.env and not (env == LET_GO or env == KEEP and not why_not_keep(found)):
+        return None
+    copies, beside = [], []
+    for file in state.env if env == KEEP else ():
+        if file.how.startswith("not in"):
+            copies.append(file.name)
+        else:
+            beside.append((file.name, _name_beside(tree, file.name, state.branch)))
+    return Fix(files if state.files else "", env if state.env else "", tuple(copies),
+               tuple(beside), all(_is_ignored(tree.main, other) for _, other in beside))
+
+
+def why_not_commit(found: Found) -> str:
+    """Why ae won't commit what's there. Empty if it can."""
+    state = found.state
+    if not state.branch:
+        return "no branch is checked out there"
+    if found.keeps == START_FROM_IT:
+        return f"others start from {state.branch}"
+    if state.branch in found.around.twice:  # and would seem to have undone it
+        return f"another worktree has {state.branch} too"
+    own, _ = _git_folders(found.tree.folder) or (None, None)
+    under_way = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+    if own is None or any((own / name).exists() for name in under_way):
+        return "a merge or rebase isn't finished there"
+    if any(file.how == "in conflict" for file in state.files):
+        return "some are in conflict"
+    secret = next(
+        (one.name for one in state.files if one.how != "deleted" and holds_secrets(one.name)), "")
+    return f"{secret} may hold secrets, and those don't belong in a commit" if secret else ""
+
+
+def why_not_keep(found: Found) -> str:
+    """Why ae can't keep its .env files in the main folder. Empty if it can."""
+    for file in found.state.env:
+        if not file.how.startswith(("not in", "differs")):
+            return f"{file.name} is {file.how}"
+    return ""
+
+
+def put_right(found: Found, fix: Fix) -> Found:
+    """Do what the owner accepted, and give how the worktree is now.
+
+    Nothing is overwritten, deleted or pushed. What may go with the folder stays until then.
+    """
+    _as_it_was(found, at_work=False)
+    try:
+        for name, other in (*((name, name) for name in fix.copies), *fix.beside):
+            _keep_env_file(found.tree, name, other)
+        if fix.files == COMMIT:
+            _commit_all(found)
+    except (AeError, OSError) as error:
+        raise NotFixed(error, look_again(found)) from error
+    return look_again(found)
+
+
+def is_put_right(found: Found, fix: Fix, now: Found) -> bool:
+    """Whether nothing is in the way after a fix but what was let go: exactly that, as it was."""
+    files = found.state.files if fix.files == LET_GO else ()
+    env = found.state.env if fix.env == LET_GO else ()
+    left = now.state
+    return (left.files, left.env, left.loose, left.stays) == (files, env, 0, "")
+
+
+def look_again(found: Found) -> Found:
+    return _look_at(found.tree, found.around)
+
+
+def _keep_env_file(tree: Worktree, name: str, other: str) -> None:
+    """Copy it to the main folder, but never over anything, nor where git would commit it."""
+    source, target, where = tree.folder / name, tree.main / other, tree.main.name
+    if not target.parent.is_dir():
+        raise AeError(f"{where} has no folder for it.")
+    if not _is_ignored(tree.main, other):
+        raise AeError(f"git doesn't ignore {other} in {where}, so it could end up in a commit.")
+    what = source.read_bytes()
+    try:
+        # Only if nothing has that name, a link to nowhere included. And only for the owner to read.
+        only_new = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        handle = os.open(target, only_new, 0o600)
+    except FileExistsError as error:
+        raise AeError(f"{where} has a file called {other} now.") from error
+    except PermissionError as error:
+        raise AeError(f"{where}'s folder can't be written to.") from error
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(what)
+        shutil.copymode(source, target)
+    except BaseException:
+        with suppress(OSError):
+            target.unlink()  # or half of it would look like all of it
+        raise
+
+
+def _is_ignored(folder: Path, name: str) -> bool:
+    return not _ask(folder, "check-ignore", "--quiet", "--", name).returncode
+
+
+def _name_beside(tree: Worktree, name: str, branch: str) -> str:
+    task = re.sub(r"[^\w.-]", "-", _folder_name(branch) or tree.folder.name)
+    names = (f"{name}{BESIDE}{task}{'' if number == 1 else f'-{number}'}" for number in count(1))
+    return next(one for one in names if not os.path.lexists(tree.main / one))
+
+
+def _is_kept_beside(tree: Worktree, name: str) -> bool:
+    """Whether the main folder has the same file under the name that `_name_beside` gives."""
+    kept = tree.main / name
+    with suppress(OSError):
+        for other in kept.parent.glob(f"{glob.escape(kept.name)}{BESIDE}*"):
+            if not _why_not_same(tree.folder / name, other, tree):
+                return True
+    return False
+
+
+def must_know_who(found: Found) -> None:
+    """Raise `NoName` if git has no name to sign a commit with there."""
+    _must_know_who(found.tree.folder)
+
+
+def _commit_all(found: Found) -> None:
+    """All that isn't committed, to its own branch. Nothing is pushed.
+
+    Without the repo's hooks, as one could push, or refuse what isn't finished.
+    """
+    twice = _in_two_places(found.tree.main)  # another may have been made since
+    why = why_not_commit(replace(found, around=replace(found.around, twice=twice)))
+    if why:
+        raise AeError(f"Not committed, as {why}.")
+    folder, (own, _, _) = found.tree.folder, _where_it_is(found.tree)
+    _must_know_who(folder)
+    no_hooks = _without_hooks(folder, own)
+    index, expected = own / "index", set(_names_changed(folder, no_hooks))
+    before = index.read_bytes() if index.exists() else None
+    tip = _ask(folder, "rev-parse", "HEAD").stdout
+    try:
+        added = _ask(folder, *no_hooks, "add", "--all")
+        if added.returncode:
+            raise AeError(_why(added))
+        now = _names_changed(folder, no_hooks)
+        if set(now) - expected:
+            raise AeError("It changed meanwhile.", "Look at it again.")
+        if any(code[0] != "D" and holds_secrets(name) for name, code in now.items()):
+            raise AeError("One of them may hold secrets, and those don't belong in a commit.")
+        if not now:  # only line endings were different
+            return
+        many = len(found.state.files)
+        words = "Keep a file that wasn't committed"
+        if many > 1:
+            words = f"Keep {many} files that weren't committed"
+        done = _ask(folder, *no_hooks, "commit", "--quiet", "--no-verify", "-m", words,
+                    timeout=COMMITS_WITHIN)
+        if done.returncode:
+            raise AeError(_why(done))
+    except BaseException:
+        # What was staged, and what wasn't. Unless the commit was made all the same.
+        if before is not None and _ask(folder, "rev-parse", "HEAD").stdout == tip:
+            index.write_bytes(before)
+        raise
+
+
+def _without_hooks(folder: Path, own: Path) -> tuple[str, ...]:
+    """What to give git so that it runs no hook: none from a folder, nor from its settings, which
+    can have some since git 2.54."""
+    off = ["-c", f"core.hooksPath={own / 'no-hooks'}"]
+    done = _ask(folder, "config", "-z", "--name-only", "--get-regexp", r"^hook\.")
+    if done.returncode not in (0, 1):  # 1 is none
+        raise AeError(f"Can't tell which hooks git has. {_why(done)}")
+    keys = [key.split(".", 1)[1].rpartition(".") for key in done.stdout.split("\0") if key]
+    for name in sorted({name for name, dot, _ in keys if dot}):  # a hook's own can be empty
+        # git takes a setting's name to end at the =. The other is for what isn't UTF-8.
+        if "=" in name or "\ufffd" in name:
+            raise AeError(f"ae can't switch off git's hook {name}, and it might push.")
+        off += ["-c", f"hook.{name}.enabled=false"]
+    return tuple(off)
+
+
+def _names_changed(folder: Path, no_hooks: tuple[str, ...]) -> dict[str, str]:
+    """Each file that isn't as in the last commit, and git's two letters for how.
+
+    This too can run a hook, as git saves what it finds out about the files.
+    """
+    done = _ask(folder, *no_hooks, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames",
+                "--ignore-submodules=none")
+    if done.returncode:
+        raise AeError(f"git status failed in {folder}. {_why(done)}")
+    return {part[3:]: part[:2] for part in done.stdout.split("\0") if part}
+
+
+def describe(found: Found) -> str:
+    """What git says about a worktree, for an agent that can't ask git. Never from a file that
+    usually holds secrets."""
+    folder, base, tip = found.tree.folder, found.around.base, found.state.tip
+    spared = [f":(exclude,glob,icase)**/{one}" for one in SECRETS]
+    spared += [f":(exclude,glob,icase)**/{one}/**" for one in (*SECRETS, *SECRET_FOLDERS)]
+    diff = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
+    log = ("log", "--no-color", "--no-show-signature", "--format=%h %cs %s")
+
+    def said(*args: str) -> str:
+        with suppress(AeError):
+            done = _ask(folder, *args, timeout=ANSWERS_WITHIN)
+            if not done.returncode:
+                shown = done.stdout.strip("\n")
+                more = "\n(There is more.)" if len(shown) > SHOWN else ""
+                return f"{shown[:SHOWN]}{more}" or "(none)"
+        return "(git couldn't say)"
+
+    parts = []
+    if base:
+        parts += [
+            ("Its commits that main hasn't got", said(*log, "-n", "50", f"{base.main_ref}..{tip}", "--")),
+            ("The latest commits on main", said(*log, "-n", "80", base.main_ref, "--")),
+            ("What its commits change", said(*diff, f"{base.main_ref}...{tip}", "--", ".", *spared)),
+        ]
+    if found.state.files:
+        parts.append(("What isn't committed, but for new files",
+                      said(*diff, "HEAD", "--", ".", *spared)))
+    return "\n\n".join(f"## {title}\n{text}" for title, text in parts)
+
+
 def settings_that_differ(tree: Worktree, name: str) -> list[str]:
     """The names of those in a .env file that the main checkout's has otherwise. Never a value.
 
@@ -484,6 +766,18 @@ def _worktrees_of(main: Path) -> list[Worktree]:
 
 
 def _around(main: Path) -> Around:
+    return replace(_compared_with(main), twice=_in_two_places(main))
+
+
+def _in_two_places(main: Path) -> frozenset[str]:
+    """git won't delete a branch that another folder still has."""
+    listed = _git(main, "worktree", "list", "--porcelain").splitlines()
+    start = "branch refs/heads/"
+    found = [line[len(start) :] for line in listed if line.startswith(start)]
+    return frozenset(one for one in found if found.count(one) > 1)
+
+
+def _compared_with(main: Path) -> Around:
     """Only reads, also from origin: of what's there, it brings in no more than the main branch."""
     remotes = bool(_git(main, "remote"))
     # Settings go by the name of a folder in the projects folder. If they can't be read, the
@@ -600,7 +894,9 @@ def _state(tree: Worktree, around: Around) -> State:
         stays = f"{error} {error.next_step}".strip()
     files = _not_committed(tree.folder)
     env = tuple(
-        Unsaved(name, why, _mark(tree.folder / name)) for name, why in _env_files_only_here(tree)
+        Unsaved(name, why, _mark(tree.folder / name))
+        for name, why in _env_files_only_here(tree)
+        if not _is_kept_beside(tree, name)
     )
     loose = 0
     if not branch:
@@ -725,6 +1021,8 @@ def _judge(
         kind = UNMERGED  # something was begun
 
     keeps = _why_keep(tree, branch, base)
+    if not keeps and branch in around.twice:
+        keeps = "another folder has it too"
     branch_goes = bool(branch) and kind in (MERGED, EMPTY) and not keeps
     # Those from a fork too, as origin may be the owner's own.
     still_open = next((one.number for one in known if one.state == "OPEN"), 0)
@@ -746,7 +1044,7 @@ def _why_keep(tree: Worktree, branch: str, base: Base | None) -> str:
     if not branch:
         return ""
     if SHARED.fullmatch(branch) or base and branch.casefold() == base.main.casefold():
-        return "others start from it"
+        return START_FROM_IT
     task = tree.folder.name[len(tree.project) + 1 :]
     if tree.folder.name.startswith(f"{tree.project}-") and not _same_folder(branch, task):
         # Not renamed but switched, perhaps to one that others share.
@@ -1429,6 +1727,8 @@ def _copy_env_files(tree: Worktree, tell: Tell) -> None:
     for name in ignored.split("\0"):
         source, copy = tree.main / name, tree.folder / name
         if not source.name.startswith(".env") or not source.is_file():
+            continue
+        if BESIDE in source.name:  # kept from another worktree
             continue
         if copy.exists() or not copy.parent.is_dir():
             continue
