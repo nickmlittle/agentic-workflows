@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidy up: every worktree, and which can go</title>
+<style>
+:root { --desk:#d5dde0; --ink:#152126; --line:#aebbc0; --here:#fff; --act:#0a5a66; color-scheme:light; }
+@media (prefers-color-scheme:dark) { :root { --desk:#263238; --ink:#e8eef0; --line:#47565d; --here:#35444b; --act:#8fd3dd; color-scheme:dark; } }
+* { box-sizing:border-box; }
+body { margin:0; height:100dvh; display:grid; grid-template-rows:auto 1fr; background:var(--desk); color:var(--ink); font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
+h1 { font-size:16px; margin:0; } p { margin:0; }
+button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:6px; padding:5px 12px; min-height:36px; cursor:pointer; }
+button[aria-pressed=true] { background:var(--here); font-weight:600; } button:focus-visible { outline:3px solid var(--act); outline-offset:2px; }
+iframe { border:0; width:100%; height:100%; display:block; }
+</style>
+<header><h1>Tidy up: every worktree, and which can go</h1><div id="versions" role="group" aria-label="Versions"></div><p id="what"></p></header>
+<iframe title="The drawing"></iframe>
+<script>
+'use strict';
+// The newest first. Once handed over, a version is never changed.
+const VERSIONS = [
+  { file: 'v1.html', name: 'Version 1', what: 'The first. None is chosen yet.' },
+];
+const frame = document.querySelector('iframe');
+function show(version) {
+  frame.src = version.file;
+  document.getElementById('what').textContent = version.what;
+  for (const b of document.getElementById('versions').children) b.setAttribute('aria-pressed', b.textContent === version.name);
+}
+for (const version of VERSIONS) {
+  const b = document.createElement('button'); b.textContent = version.name; b.onclick = () => show(version);
+  document.getElementById('versions').append(b);
+}
+frame.onload = () => frame.focus(); // so that the keys work at once
+show(VERSIONS[0]);
+</script>
+</html>
