@@ -62,7 +62,8 @@ class Page:
     narrows: bool = False  # typing narrows its list
     exact: bool = False  # `ask` gets the spaces inside what was typed too, as in a path
     leave: Callable[[], None] | None = None  # what esc does, if it's more than going back
-    # Letters that do something with the row the pointer is on: what, in a word, and how.
+    # Letters that do something with the row the pointer is on: what, in a word, and how. One
+    # without a word isn't shown among the keys.
     keys: dict[str, tuple[str, Callable[[], None]]] = field(default_factory=dict)
     foot: int = 1  # how many lines there are at the bottom at least, so that the list stays put
 
@@ -116,6 +117,7 @@ class Panel:
         self._moved_at = NEVER
         self._pressed_at = NEVER
         self._found: dict[str, tuple[object, Any]] = {}  # name -> for which version, and what
+        self.kept: dict[str, Any] = {}  # what a page remembers after it's left
         # Replaced by `run`.
         self.apart: Callable[..., None] = lambda work, looks=False: work()
         self.post: Callable[[Callable[[], None]], None] = lambda change: change()
@@ -387,7 +389,7 @@ class Panel:
             return f"enter {page.enter}" if page.rows else ""
         keys = [] if page.ask else ["↑↓ move"]
         keys.append(f"enter {page.enter}")
-        keys += [f"{letter} {what}" for letter, (what, _) in page.keys.items()]
+        keys += [f"{letter} {what}" for letter, (what, _) in page.keys.items() if what]
         return "   ".join([*keys, *(["esc back"] if len(self.stack) > 1 else [])])
 
 

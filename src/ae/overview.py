@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ae import agents, settings, worktrees
-from ae.agents import LEAD, REVIEWER, TASK, Agent
+from ae.agents import LEAD, LEAD_DEV, REVIEWER, TASK, Agent
 from ae.errors import AeError
 from ae.plain import cut, plain, width
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
@@ -53,20 +53,26 @@ class Overview:
     projects: tuple[Project, ...] = ()  # in use: the open ones, then the one used last
     repos: tuple[Project, ...] = ()  # that ae hasn't worked on, in the same order
     problem: str = ""  # what couldn't be read
+    others: tuple[Agent, ...] = ()  # of no project: Tidy up's lead dev, if it's open
 
     @property
     def open(self) -> list[Agent]:
-        return [agent for project in self.projects for agent in project.open]
+        return [*(agent for project in self.projects for agent in project.open), *self.others]
 
     @property
     def needing(self) -> list[Agent]:
-        return in_order(agent for project in self.projects for agent in project.needing)
+        return in_order([
+            *(agent for project in self.projects for agent in project.needing),
+            # Once it has answered it only waits for the next question.
+            *(agent for agent in self.others if agent.doing != DONE and _needs_owner(agent, False)),
+        ])
 
 
 def look(ask_terminals: bool = True) -> Overview:
     """Everything as it is now. Asking the terminals who is still open takes a little longer."""
     problems: list[str] = []
     of_project: dict[str, list[Agent]] = {}
+    others: list[Agent] = []
     for name in agents.names():
         try:
             agent = agents.get(name)
@@ -76,7 +82,10 @@ def look(ask_terminals: bool = True) -> Overview:
         except (AeError, OSError) as error:
             problems.append(str(error))
             continue
-        of_project.setdefault(_key(agent.project), []).append(agent)
+        if agent.role != LEAD_DEV:
+            of_project.setdefault(_key(agent.project), []).append(agent)
+        elif agent.doing != STOPPED:
+            others.append(agent)
 
     projects, repos, mains = [], [], []
     try:
@@ -101,7 +110,7 @@ def look(ask_terminals: bool = True) -> Overview:
             projects.append(project)
     for found in (projects, repos):
         found.sort(key=lambda project: (bool(project.open), project.used), reverse=True)
-    return Overview(tuple(projects), tuple(repos), " ".join(problems))
+    return Overview(tuple(projects), tuple(repos), " ".join(problems), tuple(others))
 
 
 def mark() -> object:

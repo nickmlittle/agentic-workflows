@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Sequence
 
 from prompt_toolkit.utils import get_cwidth
 
@@ -28,6 +29,15 @@ def safe(text: str) -> str:
     # Control characters, and the hidden ones that can turn text around.
     kept = (one for one in COMMANDS.sub("", text) if unicodedata.category(one)[0] != "C")
     return "".join(kept)
+
+
+def count(number: int, one: str) -> str:
+    return f"{number} {one if number == 1 else f'{one}s'}"
+
+
+def joined(words: Sequence[str]) -> str:
+    """Such as "a, b and c"."""
+    return " and ".join(filter(None, [", ".join(words[:-1]), *words[-1:]]))
 
 
 def width(text: str) -> int:

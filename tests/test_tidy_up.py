@@ -1526,7 +1526,7 @@ def test_thirty_worktrees_are_quick_to_look_at(thirty, github, monkeypatch):
     here = tidy_up((100, 60))
 
     assert "30 worktrees in 3 projects" in here.text
-    assert len(started) <= 30 * 8 + 3 * 5  # for each worktree, and for each repo
+    assert len(started) <= 30 * 8 + 3 * 6  # for each worktree, and for each repo
 
 
 # Changes that git has set aside are in neither its status nor its stash

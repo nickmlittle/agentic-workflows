@@ -1,17 +1,27 @@
-"""The panel's pages for tidying up: every worktree in the projects folder, and deleting them."""
+"""The panel's pages for tidying up: every worktree in the projects folder, and deleting them.
+
+What the lead dev is asked and says, and its fixes, are in `tidy_lead`.
+"""
 
 from __future__ import annotations
 
 import time
 from functools import partial
-from typing import Callable, Sequence
+from typing import Callable
 
 from ae import agents, settings, worktrees
 from ae.commands import worktrees as tidying
 from ae.commands.worktrees import Listed
 from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
 from ae.plain import column, cut, plain, width, wrap
+from ae.plain import count as _count
+from ae.plain import joined as _and
 from ae.status import NEEDS_YOU, STARTING, STOPPED, UNKNOWN
+from ae.tidy_lead import DONE, READING, Reading
+from ae.tidy_lead import STOPPED as STOPPED_EARLY
+from ae.tidy_lead import as_a_part as _as_a_part
+from ae.tidy_lead import in_words_for
+from ae.tidy_lead import named as _named
 from ae.worktrees import EMPTY, MERGED, OPEN, UNMERGED, UNSURE
 
 PATIENCE = 3  # seconds before the list is shown while a slow repo is still being looked at
@@ -57,24 +67,6 @@ class Listing:
 
 
 # Words
-
-
-def _count(number: int, one: str) -> str:
-    return f"{number} {one if number == 1 else f'{one}s'}"
-
-
-def _and(words: Sequence[str]) -> str:
-    return " and ".join(filter(None, [", ".join(words[:-1]), *words[-1:]]))
-
-
-def _as_a_part(why: str) -> str:
-    """Of a sentence that has begun."""
-    why = plain(why)
-    return why[:1].lower() + why[1:] if why[1:2].islower() or why.startswith("A ") else why
-
-
-def _named(one: Listed) -> str:
-    return plain(f"{one.project} {one.name}")
 
 
 def _age(changed: float) -> str:
@@ -276,8 +268,8 @@ def _in_the_way(one: Listed) -> str:
     return said[:1].upper() + said[1:]
 
 
-def _what_d_does(one: Listed, wide: int, only: bool) -> str:
-    """With the reason a branch stays, if there's room for it."""
+def _what_d_does(one: Listed, wide: int, only: bool, can_ask: bool = False) -> str:
+    """With the reason a branch stays, if there's room for it. Or with what else there is to do."""
     found, state = one.found, one.found.state
     if _cannot_go(one):
         return "d says why ae can't delete it, and what you can do."
@@ -285,6 +277,14 @@ def _what_d_does(one: Listed, wide: int, only: bool) -> str:
         says = [f"d asks first, as its agent is {_agent_is(one)}."]
     elif one.loses:
         says = [f"d asks first, as {_and(_lost(one))} would be lost."]
+        if can_ask and not only:
+            says.insert(0, f"{says[0]} a asks a lead dev.")
+    elif one.let_go:
+        branch = " and keeps the branch" if state.branch else ""
+        if found.branch_goes:
+            branch = f" and its branch{', here and on GitHub' if found.origin_goes else ''}"
+        says = [f"d deletes the folder with {one.let_go},{branch}." if branch
+                else f"d deletes the folder with {one.let_go}."]
     elif found.branch_goes:
         branch = f"its {'empty ' if found.kind == EMPTY else ''}branch"
         says = [f"d deletes the folder and {branch}."]
@@ -311,14 +311,52 @@ def _what_d_does(one: Listed, wide: int, only: bool) -> str:
     return next((line for line in lines if width(line) <= wide - 2), lines[-1])
 
 
+def _beside(one: Listed, reading: Reading) -> str:
+    """What the lead dev says of it, or that it's about to. Empty if it wasn't asked."""
+    advice, mark = reading.advice(one), "! " if one.loses or _cannot_go(one) else ""
+    if advice:
+        why = in_words_for(one, advice.fix).row if advice.fix else advice.why
+        return f"{mark}{advice.says}{f': {why}' if why else ''}"
+    if one.id == reading.now:
+        return f"{mark}the lead dev is reading..."
+    return f"{mark}the lead dev reads it next..." if one.id in reading.waiting else ""
+
+
+def _below(
+    one: Listed, reading: Reading, wide: int, whole: bool, only: bool
+) -> tuple[str, ...]:
+    """The lines at the bottom: what it says, then what f does or what it is, and what d does."""
+    advice, about = reading.advice(one), _about(one, wide, whole)
+    asked = advice or one.id in reading.waiting or one.id == reading.now
+    what_d_does = _what_d_does(one, wide, only, can_ask=not asked)
+    if not advice:
+        return about, what_d_does
+    said = [f'Lead dev: "{advice.long}"'] if advice.long else []
+    if not advice.fix:
+        return (*said, about, what_d_does)
+    tries = [f"f {does}" for does in in_words_for(one, advice.fix).f]
+    lines = [next((line for line in tries if width(line) <= wide - 2), tries[-1]), what_d_does]
+    who = "" if one.can_tell else " Someone may be at work."
+    for at in (1, 0):
+        if who and width(lines[at] + who) <= wide - 2:
+            lines[at] += who
+            break
+    return (*said, *lines)
+
+
 # The list
 
 
 def tidy_up(panel: Panel) -> Make:
+    # What the lead dev has said outlives the page, and so do the ticks.
+    reading: Reading = panel.kept.setdefault("lead dev", Reading(panel, lambda one: _more(one)))
+
     def look(frame: Frame) -> None:
         listing = frame.kept["listing"] = Listing()
-        listing.ticked = frame.kept.pop("ticked", set())
-        was = frame.kept.pop("was", {})
+        before = reading.listing
+        listing.ticked = set(before.ticked) if before else set()
+        was = dict(before.there) if before else {}
+        reading.listing, reading.frame = listing, frame
 
         def hear(news: worktrees.News, one: Listed | None) -> None:
             def change() -> None:
@@ -327,9 +365,10 @@ def tidy_up(panel: Panel) -> Make:
                 if news.problem:
                     listing.problems.append(news.problem)
                 if one:
-                    listing.there[one.id] = one
+                    there = reading.seen_again(one) if listing is reading.listing else one
+                    listing.there[one.id] = there
                     # It was ticked as something else.
-                    if one.id in was and not _is_the_same(one, was[one.id]):
+                    if one.id in was and not _is_the_same(there, was[one.id]):
                         listing.ticked.discard(one.id)
 
             panel.post(change)
@@ -339,6 +378,8 @@ def tidy_up(panel: Panel) -> Make:
             listing.ticked &= set(listing.there)
             if problem:
                 listing.problems.append(("ae", problem))
+            if listing is reading.listing:
+                reading.go_on()
 
         def work() -> None:
             problem = ""
@@ -349,11 +390,6 @@ def tidy_up(panel: Panel) -> Make:
             panel.post(lambda: finish(problem))
 
         panel.apart(work, looks=True)
-
-    def again(frame: Frame) -> None:
-        listing: Listing = frame.kept["listing"]
-        frame.kept.update(ticked=listing.ticked, was=listing.there)
-        look(frame)
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         if "listing" not in frame.kept:
@@ -366,9 +402,11 @@ def tidy_up(panel: Panel) -> Make:
             return Page("Tidy up", [*say(text, wide), Text(), back(panel)])
         if not listing.was_shown:  # the pointer was on "Back" until now
             listing.was_shown, frame.here, frame.at = True, "", 0
+        if reading.news and not panel.message and not panel.busy:
+            panel.message, reading.news = reading.news, ""
         if not listing.there and listing.done:
-            return _nothing_left(panel, listing, wide, lambda: again(frame))
-        return _list(panel, frame, listing, wide, high - 1, lambda: again(frame))
+            return _nothing_left(panel, listing, wide, lambda: look(frame))
+        return _list(panel, frame, listing, reading, wide, high, lambda: look(frame))
 
     return make
 
@@ -404,10 +442,13 @@ def _not_looked_at(listing: Listing, wide: int) -> list[Text]:
 
 
 def _list(
-    panel: Panel, frame: Frame, listing: Listing, wide: int, high: int, again: Callable[[], None]
+    panel: Panel, frame: Frame, listing: Listing, reading: Reading, wide: int, high: int,
+    again: Callable[[], None],
 ) -> Page:
     everyone, chosen = listing.in_order, listing.chosen
-    acts = _acts(panel, frame, listing, again)
+    foot = 3 if reading.has_said else 2
+    high -= foot - 1  # as it's given for one line at the bottom
+    acts = _acts(panel, frame, listing, reading, again)
     beside = _not_looked_at(listing, wide)
     groups = [(words, [one for one in everyone if one.found.kind == kind]) for kind, words in GROUPS]
     groups = [(words, some) for words, some in groups if some]
@@ -426,11 +467,13 @@ def _list(
         project, name = plain(one.project), plain(one.name)
         whole = width(project) >= for_project or width(name) >= for_name
         start = (f"[{'x' if one.id in listing.ticked else ' '}] {column(project, for_project)}"
-                 f"{column(name, for_name)}{column(_age(one.found.state.changed), 11)}")
+                 f"{column(name, for_name)}")
+        beside = _beside(one, reading)
+        if not reading.advice(one):
+            start += column(_age(one.found.state.changed), 11)
         others = bool(chosen) and [one.id] != [other.id for other in chosen]
-        return Row(one.id, start + cut(plain(_fact(one)), wide - 3 - width(start)),
-                   partial(_tick, panel, listing, one),
-                   (_about(one, wide, whole), _what_d_does(one, wide, others)))
+        return Row(one.id, start + cut(plain(beside or _fact(one)), wide - 3 - width(start)),
+                   partial(_tick, panel, listing, one), _below(one, reading, wide, whole, others))
 
     out: list = []
     for words, some in groups:
@@ -445,14 +488,25 @@ def _list(
         out.append(Text())
     projects = len({one.project for one in everyone})
     right = f"{_count(len(everyone), 'worktree')} in {_count(projects, 'project')}"
-    if cut_off:
+    if reading.needs_owner:
+        right = "the lead dev needs you"
+    elif reading.is_busy and reading.state == READING:
+        right = f"a lead dev has read {len(everyone) - len(reading.unread)} of {len(everyone)}"
+    elif reading.is_busy:
+        right = f"a lead dev is reading {len(reading.waiting) or 1}"
+    elif cut_off:
         right = "GitHub can't be reached"
-    return Page("Tidy up", [*out, *acts], right, enter="tick or choose", foot=2,
-                keys={"d": ("delete", partial(_press_d, panel, frame, listing))})
+    keys = {
+        "a": ("ask", partial(_press_a, panel, frame, listing, reading)),
+        # Without a word it isn't among those at the bottom, but says what it would need.
+        "f": ("fix" if reading.to_fix else "", partial(_press_f, panel, frame, listing, reading)),
+        "d": ("delete", partial(_press_d, panel, frame, listing, reading)),
+    }
+    return Page("Tidy up", [*out, *acts], right, enter="tick or choose", foot=foot, keys=keys)
 
 
 def _acts(
-    panel: Panel, frame: Frame, listing: Listing, again: Callable[[], None]
+    panel: Panel, frame: Frame, listing: Listing, reading: Reading, again: Callable[[], None]
 ) -> list[Row]:
     acts, chosen = [], listing.chosen
     easy = [one for one in listing.in_order if _is_easy(one) and one.id not in listing.ticked]
@@ -461,7 +515,7 @@ def _acts(
         hint = "First shows which branches are kept, and what would be lost"
         if all(_goes_whole(one) for one in chosen):
             hint = "Folders and branches. All are merged, so nothing is lost"
-        acts.append(Row("go", words, partial(_delete_ticked, panel, frame, listing), hint))
+        acts.append(Row("go", words, partial(_delete_ticked, panel, listing, reading), hint))
     elif easy:
         words = "Tick the merged one with nothing to lose"
         if len(easy) > 1:
@@ -471,13 +525,58 @@ def _acts(
         if not all(_goes_whole(one) for one in easy):
             then = "Then enter shows which branches are kept"
         acts.append(Row("go", words, tick, then))
+    fixes, unread = reading.to_fix, reading.unread
+    if len(fixes) > 1 and not unread:
+        acts.append(Row("fixes", f"Fix the {len(fixes)} with something in the way",
+                        lambda: panel.push(fix_several(panel, reading, fixes)),
+                        "First shows what will happen to each"))
     unsure = [one for one in listing.in_order if _is_out_of_reach(one)]
     if listing.done and (unsure or listing.problems):
         hint = "Looks once more"
         if unsure:
             hint = f"Asks GitHub once more. Now: {unsure[0].found.pulls}"
         acts.append(Row("look", "Look again", again, hint))
+    if reading.needs_owner:
+        acts.append(Row("visit", "Go to the lead dev", reading.go_to,
+                        "Its AI tool may be asking whether to trust the empty folder it works from"))
+    if reading.is_busy:
+        acts.append(Row("lead", "Stop the lead dev", reading.stop, "What it has said so far stays"))
+    elif unread:
+        few = len(unread)
+        words = f"Ask a lead dev about all {few}"
+        if reading.state == STOPPED_EARLY or few < len(listing.there):
+            words = f"Ask a lead dev about the other {'one' if few == 1 else few}"
+        elif few == 1:
+            words = "Ask a lead dev about it"
+        hint = "It says which can go, and suggests fixes. It never sees what's in a .env file"
+        acts.append(Row("lead", words, reading.ask_all, hint))
     return [*acts, back(panel)]
+
+
+def _press_a(panel: Panel, frame: Frame, listing: Listing, reading: Reading) -> None:
+    one = listing.there.get(frame.here)
+    if one is None:
+        panel.message = "Move to a worktree first. a asks about the one the pointer is on."
+    else:
+        reading.ask(one)
+
+
+def _press_f(panel: Panel, frame: Frame, listing: Listing, reading: Reading) -> None:
+    one = listing.there.get(frame.here)
+    if one is None:
+        panel.message = "Move to a worktree first. f fixes the one the pointer is on."
+    elif reading.fix_of(one):
+        reading.fix([one])
+    elif _cannot_go(one):
+        _say_why_not(panel, one)
+    elif one.at_work:
+        panel.message = f"Its agent is {_agent_is(one)} there. Wait until it's done."
+    elif one.loses and reading.advice(one):
+        panel.message = "The lead dev suggests no fix for this one. d says what would be lost."
+    elif one.loses:
+        panel.message = "Press a first. A lead dev then says how this can be fixed."
+    else:
+        panel.message = "Nothing stands in the way here."
 
 
 def _tick(panel: Panel, listing: Listing, one: Listed) -> None:
@@ -491,30 +590,58 @@ def _say_why_not(panel: Panel, one: Listed) -> None:
     panel.message = f"ae can't delete {_named(one)} safely. {_in_the_way(one)}"
 
 
-def _press_d(panel: Panel, frame: Frame, listing: Listing) -> None:
+def _press_d(panel: Panel, frame: Frame, listing: Listing, reading: Reading) -> None:
     one = listing.there.get(frame.here)
     if one is None:
         panel.message = "Move to a worktree first. d deletes the one the pointer is on."
     elif _cannot_go(one):
         _say_why_not(panel, one)
     elif one.loses:
-        panel.push(delete_one(panel, listing, one))
+        panel.push(delete_one(panel, listing, reading, one))
     else:
-        _delete(panel, listing, [one])
+        _delete(panel, listing, reading, [one])
 
 
-def _delete_ticked(panel: Panel, frame: Frame, listing: Listing) -> None:
+def _delete_ticked(panel: Panel, listing: Listing, reading: Reading) -> None:
     chosen = listing.chosen
     if all(_goes_whole(one) for one in chosen):
-        _delete(panel, listing, chosen)
+        _delete(panel, listing, reading, chosen)
     else:
-        panel.push(delete_several(panel, listing, chosen))
+        panel.push(delete_several(panel, listing, reading, chosen))
+
+
+def fix_several(panel: Panel, reading: Reading, some: list[Listed]) -> Make:
+    """All that the lead dev suggested: what will happen to each."""
+
+    def go() -> None:
+        panel.pop()
+        reading.fix(some)
+
+    def make(frame: Frame, wide: int, high: int) -> Page:
+        words = [(one, in_words_for(one, reading.fix_of(one))) for one in some if reading.fix_of(one)]
+        pairs = [line for one, said in words
+                 for line in (Text(_named(one), True), Text(cut(f"  {said.page}", wide - 2)))]
+        note = "No worktree is deleted by this. Each can go afterwards."
+        if any(said.skips_checks for _, said in words):
+            note += " Nothing is pushed, and the repo's own commit checks don't run."
+        after = [*say(note, wide), Text()]
+        rows = [Row("go", f"Do all {len(some)}", go, "If one fails, the others still go on"),
+                Row("back", "Back, and change nothing", panel.pop, "On the list, f does one by itself")]
+        room = high - len(after) - len(rows)
+        if len(pairs) + len(some) <= room:
+            pairs = [line for at in range(0, len(pairs), 2) for line in (*pairs[at : at + 2], Text())]
+        elif len(pairs) > room:
+            fit = max(1, (room - 1) // 2)
+            pairs = [*pairs[: 2 * fit], Text(f"and {len(some) - fit} more, which f shows one by one")]
+        return Page(f"Fix {_count(len(some), 'worktree')}?", [*pairs, *after, *rows])
+
+    return make
 
 
 # Before something is lost
 
 
-def delete_one(panel: Panel, listing: Listing, one: Listed) -> Make:
+def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) -> Make:
     """For one that has something no branch keeps."""
     found, state = one.found, one.found.state
     # Read once, as a page is drawn again and again.
@@ -527,10 +654,29 @@ def delete_one(panel: Panel, listing: Listing, one: Listed) -> Make:
 
     def go() -> None:
         panel.pop()
-        _delete(panel, listing, [one])
+        _delete(panel, listing, reading, [one])
+
+    def ask() -> None:
+        panel.pop()
+        reading.ask(one)
+
+    def fix() -> None:
+        panel.pop()
+        reading.fix([one], then=lambda now: _delete(panel, listing, reading, list(now)))
 
     def make(frame: Frame, wide: int, high: int) -> Page:
         out: list = []
+        fixes = reading.fix_of(one)
+        extra = []
+        if fixes:
+            said = in_words_for(one, fixes)
+            hint = "What the lead dev suggests. If it fails, nothing is deleted"
+            if said.skips_checks:
+                hint = "If it fails, nothing is deleted. The repo's own commit checks don't run"
+            extra = [Row("fix", f"{said.first}, then delete the folder", fix, hint)]
+        elif not reading.advice(one) and not one.at_work and one.id != reading.now:
+            extra = [Row("ask", "Ask a lead dev about this one", ask,
+                         "It reads only this one, and says how to keep what would be lost")]
         lost = [f"{file.name}, {file.how}" for file in state.files]
         for file in state.env:
             lost += wrap(plain(_env_words(one, file, differs.get(file.name, []))), wide - 4)
@@ -544,9 +690,9 @@ def delete_one(panel: Panel, listing: Listing, one: Listed) -> Make:
         else:
             out.append(Text("This would be lost:", True))
         after = [*say(_what_is_kept(one), wide), Text()]
-        room = max(1, high - len(out) - len(after) - 3)
+        room = max(1, high - len(out) - len(after) - 3 - len(extra))
         out += [Text(cut(f"  {plain(line)}", wide - 2)) for line in _that_fit(lost, room)]
-        out += [Text(), *after, Row("keep", "Keep it", keep, "Goes back to the list")]
+        out += [Text(), *after, Row("keep", "Keep it", keep, "Goes back to the list"), *extra]
         words = "Close its agent and delete the folder"
         if not one.at_work:
             what = _lost(one)
@@ -597,7 +743,9 @@ def _that_fit(lines: list[str], room: int) -> list[str]:
     return [*lines[: room - 1], f"and {len(lines) - room + 1} more"]
 
 
-def delete_several(panel: Panel, listing: Listing, chosen: list[Listed]) -> Make:
+def delete_several(
+    panel: Panel, listing: Listing, reading: Reading, chosen: list[Listed]
+) -> Make:
     """For some that keep their branch, or would lose something: what happens to each."""
     risky = [one for one in chosen if one.loses]
     fine = [one for one in chosen if not one.loses]
@@ -605,7 +753,7 @@ def delete_several(panel: Panel, listing: Listing, chosen: list[Listed]) -> Make
     def go(some: list[Listed]) -> None:
         panel.pop()
         listing.ticked -= {one.id for one in chosen} - {one.id for one in some}
-        _delete(panel, listing, some)
+        _delete(panel, listing, reading, some)
 
     parts = [
         ("Merged: the folder and its branch go",
@@ -650,9 +798,14 @@ def _parts(parts: list, wide: int, room: int, one_each: bool) -> list[Text]:
     for title, some in parts:
         out.append(Text(title, True))
         if one_each:
-            out += [Text(f"  {_named(one)}") for one in some] + [Text()]
+            for one in some:
+                goes = "goes" if len(one.found.state.files) + len(one.found.state.env) == 1 else "go"
+                too = f"{one.let_go} {goes} too" if one.let_go else ""
+                out.append(Text(f"  {column(_named(one), 32)}{too}".rstrip()))
+            out.append(Text())
             continue
-        lines, most = wrap(", ".join(map(_named, some)), wide - 4), max(1, room // len(parts) - 1)
+        names = [f"{_named(one)} with {one.let_go}" if one.let_go else _named(one) for one in some]
+        lines, most = wrap(", ".join(names), wide - 4), max(1, room // len(parts) - 1)
         if len(lines) > most:
             lines = [*lines[: most - 1], cut(lines[most - 1], wide - 9) + " ..."]
         out += [Text(f"  {line}") for line in lines]
@@ -685,7 +838,7 @@ def _several_rows(
 # Deleting
 
 
-def _delete(panel: Panel, listing: Listing, some: list[Listed]) -> None:
+def _delete(panel: Panel, listing: Listing, reading: Reading, some: list[Listed]) -> None:
     results: list[tidying.Deleted] = []
 
     def work(tell) -> str:
@@ -699,11 +852,13 @@ def _delete(panel: Panel, listing: Listing, some: list[Listed]) -> None:
         for one, _went in result.gone:
             listing.there.pop(one.id, None)
             listing.ticked.discard(one.id)
+            reading.went(one)
         for one, _why in result.stuck:
-            listing.there[one.id] = one  # as it is now
+            listing.there[one.id] = reading.seen_again(one)  # as it is now
             listing.ticked.discard(one.id)
         panel.settle()
         panel.message = _what_came_of(result)
+        reading.go_on()
 
     what = _named(some[0]) if len(some) == 1 else _count(len(some), "worktree")
     panel.do(f"Deleting {what}.", work, done)

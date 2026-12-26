@@ -40,6 +40,7 @@ class Listed:
 
     found: worktrees.Found
     agents: Tuple[Tuple[str, str, float], ...] = ()  # name, what it's doing, and since when
+    let_go: str = ""  # what the owner lets go with the folder, in a few words
 
     @property
     def id(self) -> str:
@@ -65,7 +66,14 @@ class Listed:
 
     @property
     def loses(self) -> bool:
-        return self.found.loses or self.at_work is not None
+        return self.found.loses and not self.let_go or self.at_work is not None
+
+    def is_like(self, other: "Listed") -> bool:
+        """Whether what was said about the one still holds for the other."""
+        mine, others = self.found, other.found
+        same = (mine.kind, mine.state, bool(self.at_work)) == (
+            others.kind, others.state, bool(other.at_work))
+        return same and self.id == other.id
 
 
 @dataclass
@@ -82,6 +90,36 @@ def look_everywhere(tell: Callable[[worktrees.News, Optional[Listed]], None]) ->
     worktrees.look_everywhere(
         lambda news: tell(news, Listed(news.found, _doing_in(news.found)) if news.found else None)
     )
+
+
+def look_again(one: Listed) -> Listed:
+    """As it is now, also whether an agent is at work there."""
+    found = worktrees.look_again(one.found)
+    return Listed(found, _doing_in(found))
+
+
+def put_right(one: Listed, fix: worktrees.Fix) -> Listed:
+    """Do what the lead dev suggested and the owner accepted, and give how it is now."""
+    if any(doing in AT_WORK for _, doing, _ in _doing_in(one.found)):
+        raise NotPutRight(_AtWork.WHY, look_again(one), changed=True)
+    try:
+        now = worktrees.put_right(one.found, fix)
+    except (worktrees.Changed, worktrees.NotFixed) as error:
+        now = Listed(error.now, _doing_in(error.now))
+        changed = isinstance(error, worktrees.Changed)
+        raise NotPutRight(f"{error} {error.next_step}".strip(), now, changed) from error
+    return Listed(now, _doing_in(now))
+
+
+class NotPutRight(AeError):
+    """It didn't work, and nothing is lost. `now` is how it is.
+
+    `changed` is whether it wasn't as the lead dev saw it, so that its advice no longer holds.
+    """
+
+    def __init__(self, why: str, now: Listed, changed: bool) -> None:
+        super().__init__(why)
+        self.now, self.changed = now, changed
 
 
 def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
@@ -130,8 +168,10 @@ def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
 class _AtWork(AeError):
     """An agent has begun there since the owner looked."""
 
+    WHY = "An agent has begun there since you looked."
+
     def __init__(self, now: Listed) -> None:
-        super().__init__("An agent has begun there since you looked.")
+        super().__init__(self.WHY)
         self.now = now
 
 

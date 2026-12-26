@@ -19,7 +19,8 @@ AUTO_PERMISSIONS = "run with auto permissions"
 STATUS = "report its status"
 OWN_REVIEWER = "start its own reviewer"
 LIMITS = "hold an agent to limits"
-ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS)
+READ_ONLY = "hold an agent to reading"
+ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS, READ_ONLY)
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,18 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class Reads:
+    """For an agent that only reads: the tool gives it nothing to change, run or send anything with.
+
+    It never stops to ask the owner for more either. A tool that can't be held to this refuses.
+    """
+
+    folder: Path  # what it may read, besides its own folder
+    never: tuple[str, ...] = ()  # names of files that it can't open there, whatever the capitals
+    never_in: tuple[str, ...] = ()  # and of folders
+
+
+@dataclass(frozen=True)
 class Start:
     """An agent to start. `AUTO` leaves the model or effort to the tool."""
 
@@ -47,6 +60,7 @@ class Start:
     permissions: str = "ask"
     limits: Limits | None = None  # none for a quick task, which works with the owner
     may_write: Path | None = None  # one file outside its folder, without asking the owner
+    reads: Reads | None = None  # for one that only reads. `permissions` and `limits` don't count then
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:
