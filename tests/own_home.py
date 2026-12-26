@@ -1,4 +1,8 @@
-"""Keeps the tests out of the owner's real ae folders, also what a test left at work in a thread."""
+"""Keeps the tests out of the owner's real ae folders, also what a test left at work in a thread.
+
+It starts when `conftest.py` imports this. Python doesn't tell of everything: a test that itself
+names a real folder could still ask whether it exists, or give it to another program.
+"""
 
 import os
 import sys
@@ -11,6 +15,8 @@ import pytest
 WAITS = 10  # seconds, for a test's threads to end
 # What Python tells of before it does it, for whatever takes a path.
 WATCHED = ("open", "os.", "shutil.", "tempfile.")
+# These take along what's in a folder.
+WHOLE = ("os.rename", "shutil.move", "shutil.rmtree")
 
 _real = set()  # the folders
 _now = ""  # the test that's running
@@ -21,7 +27,6 @@ _really_start = threading.Thread.start
 @pytest.fixture(scope="session", autouse=True)
 def nobodys_home(tmp_path_factory):
     """What's there between tests, and for a thread that outlives its test."""
-    _guard()
     home = str(tmp_path_factory.mktemp("nobodys-home"))
     os.environ.update(HOME=home, USERPROFILE=home)
     for name in ("AE_CONFIG_DIR", "AE_DATA_DIR"):
@@ -66,7 +71,7 @@ def _start(thread):
 
 
 def _whose():
-    return getattr(threading.current_thread(), "of_test", _now)
+    return getattr(threading.current_thread(), "of_test", _now) or "Something outside a test"
 
 
 def _guard():
@@ -75,25 +80,31 @@ def _guard():
     for folder in (*filter(None, chosen), "~/.config/ae", "~/.local/share/ae"):
         path = os.path.abspath(os.path.expanduser(folder))
         _real.update(os.path.normcase(one) for one in (path, os.path.realpath(path)))
-    if threading.Thread.start is not _start:
-        threading.Thread.start = _start
-        sys.addaudithook(_look_at)
 
 
 def _look_at(event, args):
     if not event.startswith(WATCHED):
         return
     for path in args:
-        if isinstance(path, (str, bytes, os.PathLike)) and _is_real(path):
+        if isinstance(path, (str, bytes, os.PathLike)) and _is_real(path, event in WHOLE):
             said = f"{_whose()} would have used {os.fsdecode(path)}, outside its own home ({event})"
             _caught.append(said)
             # Not an `Exception`, which ae may take for something it can carry on after.
             raise pytest.fail.Exception(said, pytrace=False)
 
 
-def _is_real(path):
+def _is_real(path, or_holds_one):
     try:
         path = os.path.normcase(os.path.abspath(os.fsdecode(path)))
     except (OSError, ValueError):  # the folder it's in has gone, or it's no path
         return False
-    return any(path == folder or path.startswith(folder + os.sep) for folder in _real)
+    return any(
+        path == folder or path.startswith(folder + os.sep)
+        or or_holds_one and folder.startswith(path + os.sep)
+        for folder in _real
+    )
+
+
+threading.Thread.start = _start
+sys.addaudithook(_look_at)
+_guard()

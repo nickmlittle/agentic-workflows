@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 START = """
-import os, threading, time
+import os, shutil, threading, time
 from pathlib import Path
 
 import own_home
@@ -50,7 +50,9 @@ def run(tmp_path, owner_home):
         file.write_text(START.format(real=str(owner_home)) + tests, encoding="utf-8")
         before = files()
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-p", "own_home", "-p", "no:cacheprovider", "-q", str(file)],
+            # In a folder of its own, or it would first clear out what earlier runs left in pytest's.
+            [sys.executable, "-m", "pytest", "-p", "own_home", "-p", "no:cacheprovider", "-q",
+             f"--basetemp={tmp_path / 'small'}", str(file)],
             cwd=tmp_path, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
             env={**os.environ, "HOME": str(owner_home), "USERPROFILE": str(owner_home),
                  "PYTHONPATH": str(Path(__file__).parent), "PYTHONUTF8": "1", **env},
@@ -62,6 +64,10 @@ def run(tmp_path, owner_home):
     return run
 
 
+def test_all_tests_have_the_guard(request):
+    assert {"nobodys_home", "own_threads"} <= set(request.fixturenames)
+
+
 @pytest.mark.parametrize("use", [
     "(REAL / '.config/ae/config.json').read_text()",
     "(REAL / '.config/ae/config.json').write_text('mine')",
@@ -70,6 +76,8 @@ def run(tmp_path, owner_home):
     "os.listdir(REAL / '.local/share/ae')",
     "os.replace(__file__, REAL / '.local/share/ae/agents/harbor-shop-lead.json')",
     "os.chdir(REAL); open('.config/ae/config.json')",
+    "shutil.rmtree(REAL / '.local')",
+    "os.rename(REAL / '.config', REAL / 'moved')",
 ])
 def test_one_that_would_use_the_real_folders_fails_and_is_named(run, use):
     done = run(f"def test_a_stray():\n    {use}\n\ndef test_a_good_one():\n    pass\n")
@@ -78,6 +86,13 @@ def test_one_that_would_use_the_real_folders_fails_and_is_named(run, use):
     assert "test_small.py::test_a_stray would have used" in done.said
     assert "outside its own home" in done.said
     assert "2 passed" not in done.said and "test_a_good_one would" not in done.said
+
+
+def test_reading_them_while_the_test_file_is_loaded_fails_too(run):
+    done = run("settings.load_settings()\n\ndef test_a_good_one():\n    pass\n")
+
+    assert done.returncode != 0, done.said
+    assert "Something outside a test would have used" in done.said
 
 
 def test_folders_that_the_owner_chose_themselves_are_real_too(run, tmp_path):
@@ -108,6 +123,9 @@ def test_a_stray():
 def test_a_test_waits_for_its_threads_with_its_own_settings_still_there(run, tmp_path):
     """As when the panel goes to an agent: the test has seen enough before its record is saved."""
     done = run("""
+own_home.WAITS = 10
+
+
 def test_that_ends_early(tmp_path, monkeypatch):
     monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "data"))
     def work():
