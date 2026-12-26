@@ -288,7 +288,7 @@ def setup(
                                         "enter changes it")))),
             _row("at once", "Agents at once", str(now.agents_at_once), wide,
                  partial(_type_number, panel, now, put),
-                 "How many tickets may be worked on at the same time. enter changes it"),
+                 "How many may be open in each project. enter changes it"),
         ]
         others = []
         if which_project and any(one.here and one.taken_on for one in panel.seen.projects):
@@ -405,8 +405,8 @@ def _type_number(panel: Panel, now: Settings, put: Callable[[Settings], None]) -
             raise AeError("Give a whole number, 1 or more.")
         put(replace(now, agents_at_once=int(typed)))
 
-    _open_line(panel, "Agents at once", "How many may work at once?",
-               "Each works on a ticket of its own.", str(now.agents_at_once), take)
+    _open_line(panel, "Agents at once", "How many may be open at once in each project?",
+               "Developers and designers. Leads, reviewers and quick tasks don't count.", str(now.agents_at_once), take)
 
 
 # The first run
@@ -548,7 +548,7 @@ def _how_it_starts(now: Settings, note: str) -> str:
     said = [
         "Agents ask before they change files or run commands." if asks
         else "Agents decide what is safe, and ask about the rest.",
-        f"{number} may work at once.",
+        f"{number} may work at once in each project.",
         f"Projects are in {now.projects_folder}.",
         note,
     ]
