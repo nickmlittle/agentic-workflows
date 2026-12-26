@@ -101,6 +101,20 @@ def test_a_fresh_lead_takes_over_and_the_work_goes_on(ae, handed_over, terminal)
     assert len(terminal.opened) == 2
 
 
+def test_a_terminal_that_is_not_ready_does_not_cost_the_last_lead(
+    ae, handed_over, terminal, monkeypatch
+):
+    def fail():
+        raise AeError("The terminal is broken.", "Mend it.")
+
+    monkeypatch.setattr(terminal, "get_ready", fail)
+
+    result = ae("break")
+
+    assert result.exit_code == 1 and "The terminal is broken." in result.stderr
+    assert agents.get(LEAD).status == DONE and len(terminal.opened) == 1
+
+
 def test_from_anywhere_with_the_projects_name(ae, handed_over, home, monkeypatch):
     monkeypatch.chdir(home)
 

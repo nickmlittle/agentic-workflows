@@ -351,7 +351,6 @@ class Reading:
         return stopped
 
     def _failed(self, error: Exception) -> None:
-        asked, was = list(self._asked), self.state
         if self._ended():
             self._go_on()
             return
@@ -362,16 +361,7 @@ class Reading:
                          "is here, and nothing was ticked.")
             return
         self.state = STOPPED if self._said else NOBODY
-
-        def again() -> None:
-            self._asked, self.state = asked, was
-            self._go_on()
-
-        def otherwise() -> None:
-            self.news = in_words(error)
-
-        if not self.panel.offer(error, again, otherwise):
-            otherwise()
+        self.news = in_words(error)
 
     def _end(self) -> None:
         """Ticked only now, so that nothing changes while the owner chooses."""

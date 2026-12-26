@@ -141,6 +141,18 @@ def test_a_failed_open_keeps_the_worktree_and_can_be_run_again(
     assert _opened(terminal).launch.folder == folder
 
 
+def test_nothing_is_made_when_the_terminal_is_not_ready(ae, shop, terminal, home, monkeypatch):
+    def fail():
+        raise AeError("The terminal is broken.", "Mend it.")
+
+    monkeypatch.setattr(terminal, "get_ready", fail)
+
+    result = ae("open", "fix-login")
+
+    assert result.exit_code == 1 and "Mend it." in result.stderr
+    assert not (home / "Projects" / "shop-fix-login").exists() and agents.everyone() == []
+
+
 def test_an_open_agent_is_not_opened_twice(ae, shop, terminal):
     ae("open", "fix-login")
 
