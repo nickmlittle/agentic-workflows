@@ -14,7 +14,8 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
-from ae import owner, projects, settings, tools
+from ae import agents, owner, projects, settings, tools
+from ae.commands import terminals as opening
 from ae.settings import ProjectSettings, Settings, ToolSettings, save_project, save_settings
 from ae.tools import Limits, Start, claude
 
@@ -533,6 +534,46 @@ def test_a_quick_task_that_the_owner_opens_has_none(ae, held_to, someone):
     assert ae("task", "tidy").exit_code == 0
 
     assert held_to == {"shop-tidy": None}
+
+
+@pytest.mark.parametrize("role", ["developer", "designer", "reviewer"])
+def test_only_a_quick_task_goes_without_when_the_owner_opens_it(ae, held_to, someone, role):
+    someone(terminal=True)
+
+    assert ae("open", "14-refund", "--role", role).exit_code == 0
+
+    assert held_to == {"shop-14-refund": Limits(main="main")}
+
+
+def test_a_review_that_the_owner_asks_for_has_limits(ae, held_to, someone, monkeypatch):
+    monkeypatch.setattr("ae.worktrees.pull_request", lambda project, pr: ("3f2a9c1", "main"))
+    someone(terminal=True)
+
+    assert ae("review", "31").exit_code == 0
+
+    assert held_to == {"shop-pr-31": Limits(main="main")}
+
+
+def test_the_owners_quick_task_has_none_when_it_goes_on(ae, held_to, someone, standin_tool):
+    someone(terminal=True)
+    ae("task", "tidy")
+    talked = standin_tool.report("started", {"session": "talk-1"})
+    agents.hear("shop-tidy", agents.get("shop-tidy").run, talked, agents.tick())
+    ae("close", "tidy")
+    held_to.clear()
+
+    went_on = opening.open_again(agents.last("shop-tidy"), lambda line: None)
+
+    assert opening.PICKED_UP in went_on
+    assert held_to == {"shop-tidy": None}
+
+
+def test_a_quick_task_from_the_panel_has_none(held_to, someone):
+    someone(terminal=True)
+
+    opening.quick_task("shop", "Tidy header", lambda line: None)
+
+    assert held_to == {"shop-tidy-header": None}
 
 
 @pytest.mark.parametrize(

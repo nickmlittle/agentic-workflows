@@ -444,7 +444,8 @@ def _make_and_launch(
     kept = settings.load_project(project)
     stays = bool(kept and kept.local_main)
     # Only the owner's own quick task goes without limits. A lead may open one without a question,
-    # so it could otherwise have one merge. Having no AE_AGENT isn't enough: it can be taken out.
+    # so it could otherwise have one merge. Taking AE_AGENT out isn't enough to pass for the owner.
+    # An agent that also makes itself a terminal, such as with `script`, isn't caught by this.
     free = role == agents.TASK and owner.can_be_asked()
     start = tools.Start(
         name=tree.folder.name,
