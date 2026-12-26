@@ -106,7 +106,9 @@ def lead(shop, terminal, monkeypatch):
     hear(LEAD, "started", session="talk-1")
     hear(LEAD, "asked")
     hear(LEAD, "finished", said="The search fix is ready. Merge it?")
-    return Lead(terminal)
+    yield Lead(terminal)
+    # Many a test ends before its break does. That fails at its next look at the lead, and so ends.
+    monkeypatch.setattr(lead_break, "agents", None)
 
 
 def on_its_page(size=(38, 20)):

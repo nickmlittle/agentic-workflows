@@ -1143,9 +1143,13 @@ def test_wait_ignores_a_done_that_lasts_a_moment(ae, launch, hear, room_for_a_la
 
 
 def test_wait_ignores_a_done_from_while_a_message_was_typed(
-    ae, launch, hear, room_for_a_late_event, standin_terminal
+    ae, launch, hear, quick, standin_terminal, monkeypatch
 ):
     """The turn that ends then is the one before the message."""
+    # Only this moves the time on far enough, so a slow machine can't.
+    monkeypatch.setattr(agents, "SETTLES_IN", 60)
+    typing_took = [0]
+    monkeypatch.setattr(agents, "tick", lambda: tick() + typing_took[0])
     launch()
     hear("asked")
     window = agents.find("shop-login").window
@@ -1156,12 +1160,13 @@ def test_wait_ignores_a_done_from_while_a_message_was_typed(
         report = tools.Report(DONE, question=tools.NONE)
         ended.append(threading.Thread(target=agents.hear, args=("shop-login", run, report, tick())))
         ended[0].start()
-        time.sleep(1.0)  # Longer than a "done" takes to settle.
+        typing_took[0] = 61 * 10**9  # Longer than a "done" takes to settle.
 
     standin_terminal.while_typing = while_typing
     agents.send("shop-login", "hello")
     ended[0].join()
-    worker = threading.Timer(0.15, hear, ["asked"])
+    assert doing() == DONE
+    worker = threading.Timer(0.15, lambda: hear("asked", began=agents.tick()))
     worker.start()
 
     assert ae("wait", "shop-login", "--timeout", "1").exit_code == 1

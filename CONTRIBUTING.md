@@ -65,4 +65,4 @@ Report something after the start once the message an agent was opened with has g
 
 The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
-Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder.
+Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder. `tests/own_home.py` fails one that would use your real ae folders, or that ends while a thread it started is still at work: end that thread in the test or its fixture.
