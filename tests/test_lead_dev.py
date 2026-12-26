@@ -1096,7 +1096,7 @@ def test_without_github_a_fix_does_not_make_it_can_go(new_repo, new_tree, github
     here = tidy_up().choose("Ask a lead dev about all 2", "Fix the 2", "Do all 2")
 
     assert here.panel.message == (
-        "Fixed 2. ae can't tell if they're merged, so they aren't ticked.")
+        "Fixed 2. ae can't tell if they're merged, and didn't tick them.")
     assert "[x]" not in here.text and "can go" not in under(here, "Can't tell")
     assert flat(here).count("your call: can't tell if it's merged") == 2
 
@@ -1110,7 +1110,7 @@ def test_without_github_one_that_is_fixed_by_itself_says_so_too(new_repo, new_tr
     here = press(tidy_up().choose("Ask a lead dev about it").to("one"), "f")
 
     assert here.panel.message == (
-        "Copied .env.local to shop. ae can't tell if it's merged, so it isn't ticked.")
+        "Copied .env.local to shop. ae can't tell if it's merged, and didn't tick it.")
     press(here.to("one"), "d")
     assert not tree.exists()  # nothing was in the way
 
@@ -1168,3 +1168,76 @@ def test_two_with_env_files_that_differ_can_both_be_kept(new_repo, new_tree, dev
     kept = sorted(file.name for file in repo.glob(".env.local*"))
     assert len(kept) == 2 and kept[1].startswith(".env.local.from-")
     assert {(repo / one).read_text(encoding="utf-8") for one in kept} == {"KEY=one\n", "KEY=two\n"}
+
+
+# From the last review
+
+
+@pytest.mark.parametrize("env", ["let go", "keep"])
+def test_advice_on_an_env_file_is_dropped_if_the_main_folders_own_has_gone(shop, dev, env):
+    """It was given because there was another one. Now this is the only one."""
+    main = shop["units"].with_name("shop") / ".env"
+    dev.answers["units"] = {**dev.answers["units"], "env": env}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("units")
+    main.unlink()
+
+    press(here, "f")
+
+    assert "has another one now" not in here.panel.message and "try again" not in here.panel.message
+    assert "fix:" not in next(row for row in here.rows() if " units " in row)
+    press(here.to("units"), "d")
+    assert (shop["units"] / ".env").exists() and "would be lost" in flat(here)
+
+
+def test_one_that_was_deleted_by_hand_does_not_stop_the_other_fixes(shop, dev):
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4", "Fix the 3")
+    worktrees.shutil.rmtree(shop["cards"])
+
+    here.choose("Do all 3")
+
+    assert "Fixed 2." in here.panel.message and "Couldn't commit the 2 files" in here.panel.message
+    assert "Errno" not in here.panel.message and "Something went wrong" not in here.panel.message
+
+
+def test_a_hook_without_a_name_does_not_run_either(shop, fix, home):
+    tree, ran = shop["cards"], home / "ran.txt"
+    config = tree.with_name("shop") / ".git" / "config"
+    with config.open("a", encoding="utf-8") as file:
+        file.write(f'[hook ""]\n\tevent = post-commit\n\tcommand = echo x >> \\"{ran.as_posix()}\\"\n'
+                   "[hook]\n\tjobs = 2\n")
+
+    off = worktrees._without_hooks(tree, tree)
+    assert "hook..enabled=false" in off and not any("jobs" in one for one in off)
+    fix(tree, "commit")
+
+    assert not ran.exists()
+
+
+def test_a_hook_whose_name_ae_cannot_read_stops_the_commit(shop, fix, git):
+    tree = shop["cards"]
+    with (tree.with_name("shop") / ".git" / "config").open("ab") as file:
+        file.write(b'[hook "caf\xe9"]\n\tevent = post-commit\n\tcommand = true\n')
+    before = git("rev-parse", "HEAD", cwd=tree)
+
+    with pytest.raises(AeError, match="switch off"):
+        fix(tree, "commit")
+
+    assert git("rev-parse", "HEAD", cwd=tree) == before
+
+
+def test_a_second_worktree_of_the_branch_made_since_stops_the_commit(shop, dev, git):
+    tree = shop["cards"]
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("cards")
+    before = git("rev-parse", "HEAD", cwd=tree)
+    git("worktree", "add", "--force", tree.with_name("again"), "cards", cwd=tree)
+
+    press(here, "f")
+
+    assert "another worktree has cards too" in here.panel.message
+    assert git("rev-parse", "HEAD", cwd=tree) == before
+
+
+@pytest.mark.parametrize("name", [
+    "myapp-firebase-adminsdk-x1.json", "client-secret.json", "credential.json", "deploy_ed25519"])
+def test_more_usual_names_of_secret_files_are_known(name):
+    assert worktrees.holds_secrets(name)

@@ -19,7 +19,7 @@ from ae.errors import AeError
 from ae.lead_dev import CAN_GO, CANNOT_TELL, YOUR_CALL, Advice, LeadDev, Stopped
 from ae.panel import Frame, Panel, in_words
 from ae.plain import joined, plain
-from ae.worktrees import COMMIT, LET_GO, Fix
+from ae.worktrees import COMMIT, KEEP, LET_GO, Fix
 
 NOBODY, READING, DONE, STOPPED = "", "reading", "done", "stopped"  # when asked about all
 
@@ -411,7 +411,8 @@ class Reading:
 
         def work(tell) -> str:
             for one, said, _ in todo:
-                if said.advice.fix.files == COMMIT:  # before anything is changed
+                # Before anything is changed. What's wrong with one that's gone is said below.
+                if said.advice.fix.files == COMMIT and one.found.tree.folder.exists():
                     worktrees.must_know_who(one.found)
             for number, (one, said, words) in enumerate(todo, start=1):
                 if len(todo) > 1:
@@ -429,7 +430,7 @@ class Reading:
                                        "fixing it", False))
                         continue
                     fix, why = said.advice.fix, as_a_part(str(error))
-                    by_main = error.only_main_has_changed(one)
+                    by_main = fix.env == KEEP and error.main_has_another_now(one)
                     if by_main:  # such as by the fix for the one before
                         why = f"{plain(one.project)} has another one now"
                     if error.changed and not by_main:
@@ -494,11 +495,11 @@ def _what_was_fixed(
             who = "It" if len(done) == 1 else str(sure) if unsure else "They"
             said.append(f"{who} can go now, and {'is' if sure == 1 else 'are'} ticked.")
         if unsure:
-            one_ = len(unsure) == 1
+            one_ = len(unsure) == 1  # which the owner may have ticked
             they = "it's" if one_ else "they're"
             if sure:
                 they = f"the other {'one is' if one_ else f'{len(unsure)} are'}"
-            said.append(f"ae can't tell if {they} merged, so {'it isn' if one_ else 'they aren'}'t ticked.")
+            said.append(f"ae can't tell if {they} merged, and didn't tick {'it' if one_ else 'them'}.")
     for one, why, again in failed:
         said.append(f"{why.rstrip('.')}.")
         if one.found.tree.folder.exists():

@@ -139,12 +139,16 @@ class NotPutRight(AeError):
         bare = [replace(found.state, files=(), env=()) for found in (mine, others)]
         return self.changed and not self.now.loses and bare[0] == bare[1] and mine.kind == others.kind
 
-    def only_main_has_changed(self, one: Listed) -> bool:
-        """Whether all is as it was there, and only the main folder has other .env files now."""
+    def main_has_another_now(self, one: Listed) -> bool:
+        """Whether all is as it was there, and the main folder only got .env files that it didn't
+        have. If one has gone from it, what was said about them may no longer be true."""
         mine, others = self.now.found, one.found
         same = [(replace(found.state, env=()), [(file.name, file.mark) for file in found.state.env])
                 for found in (mine, others)]
-        return (self.changed and not self.was_done and not self.now.at_work
+        came = all(
+            now.how == then.how or then.how.startswith("not in") and now.how.startswith("differs")
+            for now, then in zip(mine.state.env, others.state.env))
+        return (self.changed and not self.was_done and not self.now.at_work and came
                 and same[0] == same[1] and mine.kind == others.kind)
 
 

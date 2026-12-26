@@ -408,12 +408,12 @@ BESIDE = ".from-"  # and the task, in the name of a .env file kept beside the ma
 # lead dev can't open them, and ae never commits one.
 SECRETS = (
     ".env*", "*.env", "*.env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
-    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_rsa", ".netrc", "_netrc", ".npmrc",
+    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_rsa", "*_ed25519", ".netrc", "_netrc", ".npmrc",
     ".yarnrc.yml", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials", ".dockercfg",
-    "credentials", "credentials.*", "*credentials*.json", "*credentials*.csv", "*credentials*.y*ml",
+    "credentials", "credentials.*", "*credential*.json", "*credentials*.csv", "*credentials*.y*ml",
     "secret.*", "secrets.*", "*.secret", "*.secrets", "*secrets*.json", "*secrets*.y*ml",
     "*service-account*.json", "*service_account*.json", "*serviceaccount*.json",
-    "client_secret*.json", "*accesskeys*.csv", "rootkey*.csv", "kubeconfig*", "*.tfvars",
+    "*firebase-adminsdk*.json", "client_secret*.json", "client-secret*.json", "*accesskeys*.csv", "rootkey*.csv", "kubeconfig*", "*.tfvars",
     "*.tfvars.json", "*.tfstate*", "*.ovpn", ".vault*", ".my.cnf", ".s3cfg",
 )
 SECRET_FOLDERS = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
@@ -579,7 +579,8 @@ def _commit_all(found: Found) -> None:
 
     Without the repo's hooks, as one could push, or refuse what isn't finished.
     """
-    why = why_not_commit(found)
+    twice = _in_two_places(found.tree.main)  # another may have been made since
+    why = why_not_commit(replace(found, around=replace(found.around, twice=twice)))
     if why:
         raise AeError(f"Not committed, as {why}.")
     folder, (own, _, _) = found.tree.folder, _where_it_is(found.tree)
@@ -621,9 +622,10 @@ def _without_hooks(folder: Path, own: Path) -> tuple[str, ...]:
     done = _ask(folder, "config", "-z", "--name-only", "--get-regexp", r"^hook\.")
     if done.returncode not in (0, 1):  # 1 is none
         raise AeError(f"Can't tell which hooks git has. {_why(done)}")
-    names = {key.split(".", 1)[1].rpartition(".")[0] for key in done.stdout.split("\0") if key}
-    for name in sorted(names - {""}):
-        if "=" in name:  # where git takes the setting's name to end
+    keys = [key.split(".", 1)[1].rpartition(".") for key in done.stdout.split("\0") if key]
+    for name in sorted({name for name, dot, _ in keys if dot}):  # a hook's own can be empty
+        # git takes a setting's name to end at the =. The other is for what isn't UTF-8.
+        if "=" in name or "\ufffd" in name:
             raise AeError(f"ae can't switch off git's hook {name}, and it might push.")
         off += ["-c", f"hook.{name}.enabled=false"]
     return tuple(off)
