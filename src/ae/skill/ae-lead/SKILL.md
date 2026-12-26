@@ -118,6 +118,8 @@ ae ticket status 14 "in progress"
 
 The name is the ticket's number and a word or two. It's also the branch and the end of the folder's name. For a designer it's `--role designer`. Always give the role and the ticket: without a role, a new one is a developer.
 
+**`ae open` refuses one developer or designer too many**, also when it's a stopped one you open again. One that's done counts until it's closed or finished. The limit is for this project alone, and you, reviewers and quick tasks don't count. If it refuses, finish or close one that has nothing left to do, or wait. Don't close one that's still working to make room, or open a developer under another role. If the owner wants more at once, they can change it in Setup.
+
 **Your tool may ask the owner before every push and merge**, also when they've already agreed. So run a push or merge by itself, with any checks and ticket comments before or after it, in commands of their own. Then the question shows only what they're agreeing to. Never have another agent merge or push to main for you.
 
 **Choose the level by how much harm a mistake could do.** Unsure? `risky`.

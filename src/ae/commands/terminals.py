@@ -392,6 +392,8 @@ def _open(
         if (role, ticket) == (before.role, before.ticket):
             level = level or before.level
     role, ticket, level = role or Role.developer.value, ticket or "", level or Level.everyday.value
+    # `launch` has the last word, but by then the owner was asked and the worktree is there.
+    agents.must_have_room(worktrees.main_checkout(project), folder.name, role)
 
     terminal.get_ready()
     may_ask = may_ask and owner.can_be_asked()

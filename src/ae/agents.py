@@ -5,6 +5,9 @@ the data folder. It has two locks:
 - `changing`, for as long as it takes to read, change and save the record.
 - `typing`, while a message is typed. Hooks wait for it after they report, so that a
   question can't come up under the typing. Take it before `changing`, never after.
+
+One more lock is for all of them, `_places_locked`: only one at a time takes a place among those
+that may be open. Take it before `changing` too.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
 REVIEWER, TASK = "reviewer", "task"  # roles too. TASK is a quick task, with no lead.
+LIMITED = ("developer", "designer")  # roles of which a project may only have so many open
 
 clock = time.time
 
@@ -195,10 +199,11 @@ def launch(
     )
     if not agent.reports or (tool.silent_until_message and not start.message):
         agent.status = UNKNOWN
-    with _record_locked(name):
+    with _places_locked(role), _record_locked(name):
         now = _load(name)
         if now and now.status != STOPPED and (before is None or now.run != before.run):
             raise AeError(f"{name} is already being opened.", "See it with `ae list`.")
+        must_have_room(project, name, role)
         # Not what was meant for a removed task whose name this lead has, or the other way round.
         agent.held = now.held if now and (now.role == LEAD) == (role == LEAD) else []
         _save(agent)
@@ -214,6 +219,38 @@ def launch(
         now.window = window
         now.needs_you_after = clock() + STARTS_WITHIN
     return now
+
+
+def must_have_room(project: Path, name: str, role: str) -> None:
+    """Refuse one more developer or designer than the owner allows in each project.
+
+    One counts until its window is closed, also when it's done, or when ae can't see its window.
+    """
+    if role not in LIMITED:
+        return
+    most = settings.load_settings().agents_at_once
+    others = [
+        agent
+        for agent in everyone()
+        if agent.role in LIMITED
+        and agent.status != STOPPED
+        and agent.name != name
+        and _same(agent.project, project)
+    ]
+    if len(others) < most:
+        return
+    # Asking a terminal takes a moment, so only now.
+    others = [agent for agent in others if _is_open(agent) is not False]
+    if len(others) < most:
+        return
+    who = "developer or designer" if len(others) == 1 else "developers and designers"
+    names = ", ".join(f"{agent.name} ({agent.doing})" for agent in others)
+    raise AeError(
+        f"{project.name} has {len(others)} {who} open, and Setup allows {most} for each project: "
+        f"{names}.",
+        "Once the work of one has merged, run `ae finish <name>`, or make room with "
+        "`ae close <name>`: its work is kept. The owner can change how many, in Setup.",
+    )
 
 
 def has_name(name: str, role: str) -> Agent | None:
@@ -667,6 +704,20 @@ def changing(name: str) -> Iterator[Agent]:
 def typing(name: str, patience: float | None = None, insist: bool = True) -> Iterator[None]:
     """Nobody else types to the agent, and what its hooks report waits."""
     with _locked(name, ".typing", patience, insist):
+        yield
+
+
+@contextmanager
+def _places_locked(role: str) -> Iterator[None]:
+    """From counting who is open until the new one counts, or two could get the last place."""
+    if role not in LIMITED:
+        yield
+        return
+    path = settings.data_dir() / "places.lock"  # not in `folder()`, where an agent could have it
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with files.lock(path, PATIENCE) as held:
+        if not held:
+            raise AeError("Other agents are being opened.", "Try again in a moment.")
         yield
 
 
