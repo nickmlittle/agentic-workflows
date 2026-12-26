@@ -1118,6 +1118,42 @@ def test_an_env_folder_that_cannot_be_opened_in_the_main_checkout(with_env_files
         (with_env_files.main / ".envs").chmod(0o755)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folders like this")
+def test_a_file_in_an_env_folder_that_cannot_be_entered_is_kept(with_env_files, finish):
+    """git still lists it, but nothing in there can be looked at."""
+    folder = with_env_files.folder / ".envs" / "a"
+    folder.mkdir(parents=True)
+    (folder / "production").write_text("KEY=1\n", encoding="utf-8")
+    folder.chmod(0o644)
+    try:
+        with pytest.raises(AeError, match=r": \.envs/a/production \("):
+            finish(with_env_files)
+    finally:
+        folder.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_a_link_to_a_folder_that_is_itself_called_env_is_kept_as_before(
+    with_env_files, finish, home
+):
+    (home / "shared").mkdir()
+    for folder in (with_env_files.folder, with_env_files.main):
+        (folder / ".envs").symlink_to(home / "shared")
+
+    with pytest.raises(AeError, match=r": \.envs \(a link to a folder\)\."):
+        finish(with_env_files)
+
+
+def test_only_a_copy_of_its_own_name_counts_as_kept_beside(with_env_files):
+    tree, beside = with_env_files, f".env.other{worktrees.BESIDE}fix-login"
+    (tree.folder / ".env").write_text("KEY=1\n", encoding="utf-8")
+    (tree.main / beside).write_text("KEY=1\n", encoding="utf-8")
+    assert not worktrees._is_kept_beside(tree, ".env", {})
+
+    (tree.main / f".env{worktrees.BESIDE}fix-login").write_text("KEY=1\n", encoding="utf-8")
+    assert worktrees._is_kept_beside(tree, ".env", {})
+
+
 def test_a_long_list_of_files_is_cut_short(pushed, tip, squash, finish):
     squash(tip)
     for number in range(500):

@@ -1266,7 +1266,7 @@ def _is_in_environment(top: Path, folders: list[str], known: dict[Path, bool]) -
         if not in_env:
             continue
         if place not in known:
-            known[place] = any((place / one).exists() for one in ("pyvenv.cfg", "conda-meta"))
+            known[place] = any(os.path.exists(place / one) for one in ("pyvenv.cfg", "conda-meta"))
         if known[place]:
             return True
     return False
