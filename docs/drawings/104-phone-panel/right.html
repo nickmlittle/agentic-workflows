@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  title: "Use ae's panel from a phone, with a break in one choice",
+  version: "v1",
+  page: "../102-phone-panel/v1.html",
+  finished: "01ca75b",
+
+  // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
+  examples: [
+    {"says": "At 45 by 20 and at 38 by 20, each of these pages fits and every choice can be made with a number.", "mark": "", "how": "a test for each page at both sizes, and in a real terminal", "note": "In the signed-off version, the longest message on the first page pushed 8 and 9 out of sight at 38 by 20. Here the message is shorter, and no message can do that."},
+    {"says": "A break takes one choice and a yes, with nothing typed. The fresh lead is there afterwards, and the page shows what it says and asks.", "mark": "", "how": "a test, in a real terminal, and once with a real Claude lead", "note": ""},
+    {"says": "If the lead is busy, the break waits. If it's asking you something, that has to be answered first.", "mark": "", "how": "a test each. Waiting for a busy lead also with a real one", "note": ""},
+    {"says": "If the lead writes no handover, it stays open and nothing is lost.", "mark": "", "how": "a test", "note": ""},
+    {"says": "Closing, deleting and taking a break ask first. Starting an agent when three are open is refused, with who is open.", "mark": "", "how": "a test each", "note": ""},
+    {"says": "At 80 by 24 the panel looks and works as it does today, with a break, closing the lead and starting an agent added to a project's page.", "mark": "", "how": "a test, and the tests from before", "note": "Closing an agent now asks first at this size too, as example 5 says."},
+  ],
+
+  // Anything else that isn't as signed off, one line each.
+  others: [
+    "\"Start a developer\" always comes first. The signed-off version put the designer first for some tickets, but a ticket doesn't say who it's for. The lead agreed to this.",
+    "After a break it says \"It's called harbor-shop-lead, as before.\" The signed-off version also said that its workspace is in the same place, which ae can't know. If the fresh lead says a lot, this line makes room for that.",
+    "After going to an agent it says \"The Mac shows harbor-shop-14-refund. On a phone, tap Workspaces, then that name.\" That's cmux's own name for it, and shorter.",
+    "At 80 by 24, a project's page has no empty line above Back, as today. The signed-off version had one.",
+    "If you've half typed something to the lead, the break says so and waits. The signed-off version didn't show this.",
+    "If the lead stopped with an error, or its AI tool can't say what it's doing, the page before a break says that, and offers to go on without a handover.",
+    "In Tidy up the ages and the order are as they are today: \"6 weeks\" rather than \"42 days\", and an agent at work comes last in its group. Files also say if they're new or changed.",
+    "A ticket that has an agent already, open or stopped, isn't in the list. Neither is an epic.",
+  ],
+
+  // The same state in a window of the same size, with the same made-up projects.
+  pictures: [
+    {"state": "1. The first page", "size": "45 by 20", "signedOff": "home-45x20-signed-off.png", "finished": "home-45x20-finished.png"},
+    {"state": "1. The first page", "size": "38 by 20", "signedOff": "home-38x20-signed-off.png", "finished": "home-38x20-finished.png"},
+    {"state": "1. More than fits", "size": "38 by 20", "signedOff": "many-38x20-signed-off.png", "finished": "many-38x20-finished.png"},
+    {"state": "1. The first page after going to an agent", "size": "38 by 20", "signedOff": "went-38x20-signed-off.png", "finished": "went-38x20-finished.png"},
+    {"state": "1. A project", "size": "45 by 20", "signedOff": "project-45x20-signed-off.png", "finished": "project-45x20-finished.png"},
+    {"state": "1. A project", "size": "38 by 20", "signedOff": "project-38x20-signed-off.png", "finished": "project-38x20-finished.png"},
+    {"state": "1. A project whose lead isn't open", "size": "38 by 20", "signedOff": "start-38x20-signed-off.png", "finished": "start-38x20-finished.png"},
+    {"state": "1. Tidy up", "size": "38 by 20", "signedOff": "tidy-38x20-signed-off.png", "finished": "tidy-38x20-finished.png"},
+    {"state": "1. A worktree with files to lose", "size": "38 by 20", "signedOff": "files-38x20-signed-off.png", "finished": "files-38x20-finished.png"},
+    {"state": "2. Before a break", "size": "38 by 20", "signedOff": "break-38x20-signed-off.png", "finished": "break-38x20-finished.png"},
+    {"state": "2. Before a break", "size": "80 by 24", "signedOff": "break-80x24-signed-off.png", "finished": "break-80x24-finished.png"},
+    {"state": "2. During it", "size": "38 by 20", "signedOff": "writing-38x20-signed-off.png", "finished": "writing-38x20-finished.png"},
+    {"state": "2. After it", "size": "45 by 20", "signedOff": "fresh-45x20-signed-off.png", "finished": "fresh-45x20-finished.png"},
+    {"state": "2. After it", "size": "38 by 20", "signedOff": "fresh-38x20-signed-off.png", "finished": "fresh-38x20-finished.png"},
+    {"state": "2. After it", "size": "80 by 24", "signedOff": "fresh-80x24-signed-off.png", "finished": "fresh-80x24-finished.png"},
+    {"state": "2. The fresh lead doesn't open", "size": "38 by 20", "signedOff": "failed-38x20-signed-off.png", "finished": "failed-38x20-finished.png"},
+    {"state": "3. The lead is busy", "size": "38 by 20", "signedOff": "busy-38x20-signed-off.png", "finished": "busy-38x20-finished.png"},
+    {"state": "3. The lead asks something", "size": "38 by 20", "signedOff": "asks-38x20-signed-off.png", "finished": "asks-38x20-finished.png"},
+    {"state": "4. It wrote nothing down", "size": "38 by 20", "signedOff": "nothing-38x20-signed-off.png", "finished": "nothing-38x20-finished.png"},
+    {"state": "5. Before the lead is closed", "size": "38 by 20", "signedOff": "closelead-38x20-signed-off.png", "finished": "closelead-38x20-finished.png"},
+    {"state": "5. Which other one to close", "size": "38 by 20", "signedOff": "closeone-38x20-signed-off.png", "finished": "closeone-38x20-finished.png"},
+    {"state": "5. Three are open", "size": "38 by 20", "signedOff": "full-38x20-signed-off.png", "finished": "full-38x20-finished.png"},
+    {"state": "Which ticket", "size": "38 by 20", "signedOff": "tickets-38x20-signed-off.png", "finished": "tickets-38x20-finished.png"},
+    {"state": "Before an agent starts", "size": "38 by 20", "signedOff": "ticket-38x20-signed-off.png", "finished": "ticket-38x20-finished.png"},
+    {"state": "6. The first page", "size": "80 by 24", "signedOff": "home-80x24-signed-off.png", "finished": "home-80x24-finished.png"},
+    {"state": "6. A project", "size": "80 by 24", "signedOff": "project-80x24-signed-off.png", "finished": "project-80x24-finished.png"},
+  ],
+  noPictures: "",
+
+  unchecked: [
+    "A real phone, with a terminal's phone app. These sizes were tried in a terminal on a Mac.",
+    "A break in cmux itself, as nothing was tried in the cmux you have open. The one with a real lead ran in a terminal made for it, with the lead's instructions as installed now, from before this change.",
+    "A real lead that writes no handover, that asks something during a break, or where you've half typed something. Those were tried with a stand-in.",
+    "Whether cmux 2.0 keeps the request out of half-typed text. That check comes with ticket 101.",
+  ],
+  open: [
+    "Go to the folder of this ticket's worktree, in a terminal.",
+    "Type: uv run ae",
+    "Make the window smaller than 80 by 20, or open that terminal on your phone.",
+  ],
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

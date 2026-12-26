@@ -12,7 +12,6 @@ from test_panel import (  # noqa: F401
     BUSY,
     LONG,
     NAMES,
-    NOW,
     REFUND,
     SHOP_LEAD,
     TIDE_LEAD,
@@ -33,7 +32,7 @@ from ae.errors import AeError
 from ae.overview import Overview
 from ae.plain import width
 from ae.settings import handover_path
-from ae.status import DONE, NEEDS_YOU, STARTING, STOPPED, UNKNOWN
+from ae.status import DONE, NEEDS_YOU, STARTING, UNKNOWN
 from ae.tickets import Draft
 
 SIZES = [(45, 20), (38, 20)]
@@ -556,5 +555,3 @@ def test_a_handover_is_mentioned_before_a_fresh_lead_starts(shop, terminal):
 
     assert "and the handover from" in flat(here)
 
-
-assert STOPPED and NOW  # used by what's imported above

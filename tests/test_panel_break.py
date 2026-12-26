@@ -25,7 +25,6 @@ from test_panel import (  # noqa: F401
 from ae import agents, lead_break, owner, pages, settings
 from ae.commands import terminals as opening
 from ae.errors import AeError
-from ae.status import DONE, WORKING
 
 LEAD = "shop-lead"
 SIZES = pytest.mark.parametrize("size", [(38, 20), (80, 24)], ids=str)
@@ -92,6 +91,7 @@ class Lead:
 def lead(shop, terminal, monkeypatch):
     monkeypatch.setattr(lead_break, "LOOK_EVERY", 0.01)
     monkeypatch.setattr(lead_break, "ASK_EVERY", 0.05)
+    monkeypatch.setattr(lead_break, "TRY_EVERY", 0.05)
     opening.open_lead("shop", lambda line: None)
     hear(LEAD, "started", session="talk-1")
     hear(LEAD, "asked")
@@ -277,9 +277,13 @@ def test_it_never_gets_into_what_the_owner_has_half_typed(lead, terminal, monkey
     monkeypatch.setattr(terminal, "send", send)
     here = on_its_page().choose("Take the break")
     here.sees("It can't be told yet: The owner has half-typed something there. ae tries again.")
-    assert agents.get(LEAD).doing == DONE and lead.typed == []
+    assert lead.typed == []
 
+    hear(LEAD, "typed")  # what the owner had half typed, which sets it working
     typing[0] = False
+    here.sees("now Wait until it's done").never_sees("half-typed")
+    assert lead.typed == []
+    hear(LEAD, "finished")
     lead.is_told()
     here.sees("now Write down")
 
@@ -509,4 +513,4 @@ def test_a_break_in_the_real_panel(ae, lead, terminal, at_the_keys):  # noqa: F8
 
     assert result.exit_code == 0, (result.stderr, result.exception)
     assert agents.get(LEAD).run != was
-    assert settings.handover_path("shop").exists() and WORKING != DONE
+    assert settings.handover_path("shop").exists()

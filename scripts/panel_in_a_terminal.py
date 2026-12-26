@@ -89,7 +89,7 @@ def answer_as_the_lead_dev(hear):
 
 def take_breaks_as_the_lead(hear):
     """Asked for a handover it writes one, and a fresh one sums up."""
-    from ae import agents, terminals
+    from ae import terminals
     from ae.settings import handover_path
 
     terminal, name = terminals.get("standin"), "tide-tables-lead"

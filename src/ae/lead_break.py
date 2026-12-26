@@ -35,6 +35,7 @@ EARLY = (WAITING, WRITING)
 NEEDS_OWNER = (NOTHING, FAILED)
 
 LOOK_EVERY = 0.5  # seconds
+TRY_EVERY = 3  # seconds, to tell it once that wasn't possible. Each time it's shown as working
 ASK_EVERY = 5  # seconds, for whether its window is still open
 SUMS_UP_WITHIN = 180  # seconds. After that the owner had better look themselves.
 MOST_ASKED = 5  # times, when something keeps coming in after it has written
@@ -156,8 +157,8 @@ class Break:
                 elif self._ask(lead):
                     was, times = agents.get(lead.name).handover_then, times + 1
             elif self.at == WAITING and not self.asked:
-                self.waited = True
-            self._stop.wait(LOOK_EVERY)
+                self.waited, self.why_not = True, ""
+            self._stop.wait(TRY_EVERY if self.why_not else LOOK_EVERY)
             if time.monotonic() - looked >= ASK_EVERY:
                 lead, looked = self._lead(), time.monotonic()
             else:
