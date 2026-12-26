@@ -33,14 +33,22 @@ jobs:
         if: ${{ !cancelled() }} # Even if 3.9 failed. The job fails if either does.
         run: uv run --isolated --python 3.13 pytest
 
+  # In two parts side by side, as starting git is slow on Windows. The second part is every file
+  # that isn't in the first, so a new one is always in one of them.
   windows-tests:
-    name: Tests (windows-latest, Python ${{ matrix.python }})
+    name: Tests (windows-latest, Python ${{ matrix.python }}, ${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         python: ["3.9", "3.13"]
+        part: [worktrees, the rest]
+        include:
+          - part: worktrees
+            files: tests/test_tidy_up.py tests/test_worktrees.py
+          - part: the rest
+            files: --ignore=tests/test_tidy_up.py --ignore=tests/test_worktrees.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,8 +57,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: false
-      - run: uv run pytest
+      - run: uv run pytest --durations=15 ${{ matrix.files }}
       - name: Press keys in the control panel
+        if: matrix.part == 'the rest'
         run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
 
   install:

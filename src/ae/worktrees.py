@@ -435,6 +435,12 @@ def _repos_here() -> tuple[list[Path], list[Path]]:
                 if kept.is_dir() and any(kept.iterdir()):
                     mains.setdefault(folder.resolve(), folder)
                 continue
+            # Its file says "gitdir: <repo>/.git/worktrees/<name>". git needn't be asked about
+            # a repo that's known by now: it lists its own worktrees.
+            says = (folder / ".git").read_text(encoding="utf-8", errors="replace").strip()
+            places = Path(folder, says[len("gitdir: ") :]).parents
+            if len(places) > 2 and places[0].name == "worktrees" and places[2].resolve() in mains:
+                continue
             main = main_of(folder)  # which may be somewhere else
             if main and _is_main_checkout(main):
                 mains.setdefault(main.resolve(), main)
@@ -570,9 +576,7 @@ def _pulls_of(main: Path, branch: str) -> tuple[Pull, ...] | str:
 
 
 def _state(tree: Worktree, around: Around) -> State:
-    own, _ = _git_folders(tree.folder) or (None, None)
-    if own is None or not _is_ours(tree):
-        raise AeError(f"{tree.folder} isn't a worktree of {tree.project} any more.")
+    own, branch, tip = _where_it_is(tree)
     stays = ""
     try:
         _not_in_it_or_locked(tree, own)
@@ -580,7 +584,6 @@ def _state(tree: Worktree, around: Around) -> State:
         _nothing_set_aside(tree, own)
     except AeError as error:
         stays = f"{error} {error.next_step}".strip()
-    branch, tip = _branch(tree.folder), _git(tree.folder, "rev-parse", "HEAD")
     files = _not_committed(tree.folder)
     env = tuple(
         Unsaved(name, why, _mark(tree.folder / name)) for name, why in _env_files_only_here(tree)
@@ -594,14 +597,38 @@ def _state(tree: Worktree, around: Around) -> State:
         with suppress(OSError):
             times.append((own / name).stat().st_mtime)
     changed = max(times, default=0.0)
-    return State(identity(tree.folder), branch, tip, files, env, loose, stays, changed)
+    return State(_made_at(own), branch, tip, files, env, loose, stays, changed)
+
+
+def _where_it_is(tree: Worktree) -> tuple[Path, str, str]:
+    """Where git keeps its things, its branch and its last commit. Refuse if it isn't the repo's.
+
+    All in one question, as starting git is slow on Windows and this is asked for every worktree.
+    """
+    folder, wanted = tree.folder, ("--show-toplevel", "--git-dir", "--git-common-dir")
+    if folder.is_dir():
+        asked = _ask(folder, "rev-parse", *wanted, "HEAD", "--symbolic-full-name", "HEAD")
+        lines = asked.stdout.splitlines()
+        if asked.returncode and _is_ours(tree):  # nothing is committed there yet, or it's broken
+            raise AeError(f"git rev-parse failed in {folder}. {_why(asked)}")
+        if not asked.returncode and len(lines) == 5:
+            top, own, shared = ((folder / line).resolve() for line in lines[:3])
+            with suppress(OSError):
+                ours = os.path.samefile(shared, tree.main / ".git")
+                if ours and os.path.samefile(top, folder) and not os.path.samefile(own, shared):
+                    ref, heads = lines[4], "refs/heads/"
+                    return own, ref[len(heads) :] if ref.startswith(heads) else "", lines[3]
+    raise AeError(f"{folder} isn't a worktree of {tree.project} any more.")
 
 
 def _nothing_set_aside(tree: Worktree, own: Path) -> None:
     """Refuse if git keeps changes for the end of a rebase or merge. No status or stash has them."""
-    kept = [own / "rebase-merge" / "autostash", own / "rebase-apply" / "autostash"]
-    ref = _ask(tree.folder, "rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH")
-    if any(one.exists() for one in kept) or not ref.returncode:
+    names = ("rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH")
+    kept = any((own / name).exists() for name in names)
+    if not kept and (own / "reftable").exists():  # then only git can read it
+        ref = _ask(tree.folder, "rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH")
+        kept = not ref.returncode
+    if kept:
         raise AeError(
             f"{tree.folder.name} has changes that git set aside for a rebase or merge.",
             "Finish that or abort it there first.",
@@ -652,7 +679,9 @@ def _judge(
     theirs = base.branches.get(branch, "") if base and branch else ""
     commits = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}")) if base else 0
     only_here: int | None = commits
-    if commits and base.branches:
+    if commits and tip in base.branches.values():
+        only_here = 0
+    elif commits and base.branches:
         # Under any name. Those that this laptop hasn't got are passed over.
         there = "\n".join([tip, f"^{base.main_ref}", *(f"^{one}" for one in base.branches.values())])
         asked = ["git", "rev-list", "--count", "--ignore-missing", "--stdin"]
@@ -1262,8 +1291,10 @@ def _must_be_ours(tree: Worktree) -> None:
 def identity(folder: Path) -> str:
     """Another one when a worktree is removed and made again. Empty for anything else."""
     own, shared = _git_folders(folder) or (None, None)
-    if own is None or own == shared:
-        return ""
+    return "" if own is None or own == shared else _made_at(own)
+
+
+def _made_at(own: Path) -> str:
     # git writes this file as it makes the worktree, and never again.
     return str((own / "commondir").stat().st_mtime_ns)
 

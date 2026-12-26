@@ -5,13 +5,24 @@ Real git throughout. `origin` is a folder that stands in for GitHub, and `gh` is
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
+from functools import partial
 
 import pytest
-from test_panel import LOCAL, Owner, at_the_keys, hear, opened, quick_hands, terminal  # noqa: F401
+from test_panel import (  # noqa: F401
+    LOCAL,
+    Owner,
+    Screen,
+    at_the_keys,
+    hear,
+    opened,
+    quick_hands,
+    terminal,
+)
 
 from ae import agents, pages, panel, process, settings, tidy_pages, worktrees
 from ae.commands import terminals as opening
@@ -61,23 +72,35 @@ def github(gh):
     return GitHub(gh)
 
 
+@pytest.fixture(scope="session")
+def made_once(tmp_path_factory):
+    """Where `new_repo` keeps the repo that it copies, as starting git is slow on Windows."""
+    return tmp_path_factory.mktemp("made-once")
+
+
 @pytest.fixture
-def new_repo(home, git, terminal, monkeypatch):
+def new_repo(home, git, terminal, monkeypatch, made_once):
     """Makes a repo with one commit. With `shared` it has an `origin`. ae has never worked on it."""
     monkeypatch.chdir(home)
+    alone, shares, its_origin = (made_once / name for name in ("alone", "shares", "origin.git"))
+    if not alone.exists():
+        alone.mkdir()
+        git("init", "-b", "main", cwd=alone)
+        (alone / ".gitignore").write_text(".env*\nnode_modules\n", encoding="utf-8")
+        git("add", ".", cwd=alone)
+        git("commit", "-m", "First", cwd=alone)
+        shutil.copytree(alone, shares)
+        git("clone", "--quiet", "--bare", str(alone), str(its_origin), cwd=home)
+        git("remote", "add", "origin", str(its_origin), cwd=shares)
+        git("fetch", "--quiet", cwd=shares)
 
     def run(name, shared=True):
         folder = home / "Projects" / name
-        folder.mkdir(parents=True)
-        git("init", "-b", "main", cwd=folder)
-        (folder / ".gitignore").write_text(".env*\nnode_modules\n", encoding="utf-8")
-        git("add", ".", cwd=folder)
-        git("commit", "-m", "First", cwd=folder)
+        shutil.copytree(shares if shared else alone, folder)
         if shared:
             origin = home / "github" / f"{name}.git"
-            git("clone", "--quiet", "--bare", str(folder), str(origin), cwd=home)
-            git("remote", "add", "origin", str(origin), cwd=folder)
-            git("fetch", "--quiet", cwd=folder)
+            shutil.copytree(its_origin, origin)
+            git("config", "remote.origin.url", str(origin), cwd=folder)
         return folder
 
     return run
@@ -1230,12 +1253,21 @@ def test_d_held_down_does_not_go_on_to_the_next(several, monkeypatch):
 
 def test_d_works_in_a_terminal_and_a_paste_of_it_does_not(ae, several, at_the_keys):
     """The pointer is on "done", the first one."""
-    to_tidy_up = ("\x1b[A", "\r", "\x1b[B", "\r", lambda: time.sleep(2))
 
-    at_the_keys(ae, *to_tidy_up, "\x1b[200~d\x1b[201~", lambda: time.sleep(1))
+    def until(is_so):
+        end = time.monotonic() + 60
+        while not is_so() and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def run(*keys):
+        screen = Screen()
+        listed = partial(until, lambda: "nothing to lose" in "".join(screen.wrote))
+        at_the_keys(ae, "\x1b[A", "\r", "\x1b[B", "\r", listed, *keys, screen=screen)
+
+    run("\x1b[200~d\x1b[201~", lambda: time.sleep(1))
     assert several["done"].exists()
 
-    at_the_keys(ae, *to_tidy_up, "d", lambda: time.sleep(2))
+    run("d", lambda: until(lambda: not several["done"].exists()))
     assert not several["done"].exists() and several["begun"].exists()
 
 
@@ -1370,7 +1402,8 @@ def test_the_pointer_is_on_the_first_one_once_it_has_looked(new_repo, new_tree, 
 
 @pytest.mark.parametrize("size", [(80, 20), (80, 24), (120, 40)])
 def test_nothing_is_wider_or_higher_than_the_window(new_repo, new_tree, github, size):
-    repo = new_repo("community-orchestra-rehearsal-scheduler")
+    # Long, but on Windows git needs all of a path to be under 260 characters.
+    repo = new_repo("community-orchestra-planner")
     for number in range(12):
         tree = new_tree(repo, f"claude/{number}-let-players-swap-parts", commits=0)
         if number % 2:
@@ -1395,6 +1428,28 @@ def test_nothing_is_wider_or_higher_than_the_window(new_repo, new_tree, github, 
     here.choose("Delete the 12 ticked")
     fits()
     assert "even if the branch is kept" in here.text and "above" not in here.lines()[2]
+
+
+@pytest.fixture
+def thirty(new_repo, git):
+    for name in ("alpha", "bravo", "delta"):
+        repo = new_repo(name)
+        for number in range(10):
+            folder = repo.with_name(f"{name}-task-{number}")
+            git("worktree", "add", "-b", f"task-{number}", str(folder), cwd=repo)
+
+
+def test_thirty_worktrees_are_quick_to_look_at(thirty, github, monkeypatch):
+    """What takes long is starting programs, on Windows most of all. So those are counted."""
+    started, really = [], process._execute
+    monkeypatch.setattr(
+        process, "_execute", lambda args, *more: (started.append(args), really(args, *more))[1]
+    )
+
+    here = tidy_up((100, 60))
+
+    assert "30 worktrees in 3 projects" in here.text
+    assert len(started) <= 30 * 8 + 3 * 5  # for each worktree, and for each repo
 
 
 # Changes that git has set aside are in neither its status nor its stash
