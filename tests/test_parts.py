@@ -13,10 +13,13 @@ def test_every_file_is_in_exactly_one_part():
     parts = dict(re.findall(r"^ +- part: (.+)\n((?:(?! +- part:).*\n?)+)", job, re.M))
     assert list(parts) == names.split(", ")  # or a part would run every file, or none
 
-    last = parts.pop("the rest")
-    named = [file for files in parts.values() for file in re.findall(r"tests/\w+\.py", files)]
-    left_out = re.findall(r"--ignore=(tests/\w+\.py)", last)
+    asked_for = re.findall(r"matrix\.part == '(.+?)'", checks)
+    assert asked_for and set(asked_for) <= set(parts)  # or that step would never run
 
-    assert all("--ignore" not in files for files in parts.values())
-    assert len(named) == len(set(named)) and all((REPO / file).is_file() for file in named)
-    assert sorted(left_out) == sorted(named) == sorted(re.findall(r"tests/\w+\.py", last))
+    # Nothing but files, as another option could leave out tests.
+    words = {part: re.sub(r"^ +files:( >-)?", "", said).split() for part, said in parts.items()}
+    last = words.pop("the rest")
+    named = [file for files in words.values() for file in files]
+    assert all(words.values()) and len(named) == len(set(named))
+    assert all(re.fullmatch(r"tests/test_\w+\.py", file) and (REPO / file).is_file() for file in named)
+    assert sorted(last) == sorted(f"--ignore={file}" for file in named)
