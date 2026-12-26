@@ -193,8 +193,8 @@ class Break:
             self.why_not = _to_the_owner(f"it {why_not}") if why_not else ""
         except NotEntered as error:
             raise AeError(
-                "The request may be in its lead's input box without being entered.",
-                "Go to it, and enter or clear it. Then try again here.",
+                "ae can't tell if the request reached its lead.",
+                "Go to it, and enter or clear it if it's still in the input box. Then try again here.",
             ) from error
         except AeError as error:
             self.why_not = _to_the_owner(str(error))

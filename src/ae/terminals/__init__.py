@@ -30,7 +30,7 @@ class Opening:
 
 
 class NotEntered(AeError):
-    """A message is still in the agent's box, or may be. Typing it again would add to that."""
+    """A message was typed, or may be, and nobody knows if it was entered. So don't type it again."""
 
 
 class Terminal(Module):
@@ -56,8 +56,8 @@ class Terminal(Module):
 
         Whether it's safe to type now is for the caller to have checked. That holds for
         TYPES_WITHIN seconds, as the agent is kept waiting meanwhile. So give up by then,
-        and make sure that nothing is typed later. If it may be typed by then, but not
-        entered, raise NotEntered.
+        and make sure that nothing is typed later. If it may be typed by then, and
+        it isn't known to be entered, raise NotEntered.
         """
         raise self.refuse(SEND)
 

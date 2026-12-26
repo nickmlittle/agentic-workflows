@@ -439,6 +439,27 @@ def test_enter_is_not_typed_once_ae_has_given_up(open_agent, module, window):
     assert window.terminal("shop-login")["typed"] == "\x1b[200~hello\x1b[201~"
 
 
+def test_a_message_that_was_not_entered_is_told_apart(open_agent, module, monkeypatch):
+    """By the extension's own words, which are the only sign of it."""
+    words = "VS Code was too slow. The message was not entered."
+    extension = Path(vscode.__file__).parent.parent / "vscode_extension" / "extension.js"
+    assert f"throw new Refusal('{words}')" in extension.read_text(encoding="utf-8")
+    agent = open_agent()
+
+    def refuse(says):
+        def ask(*_, **__):
+            raise AeError(says)
+        monkeypatch.setattr(vscode.Window, "ask", ask)
+
+    refuse(words)
+    with pytest.raises(terminals.NotEntered):
+        module.send(agent, "hello")
+    refuse("VS Code was too slow. Nothing was typed.")
+    with pytest.raises(AeError) as refused:
+        module.send(agent, "hello")
+    assert not isinstance(refused.value, terminals.NotEntered)
+
+
 def test_enter_waits_until_the_message_has_been_taken_in(open_agent, module, window):
     module.send(open_agent(), "hello")
 

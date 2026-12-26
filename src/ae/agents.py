@@ -518,7 +518,7 @@ def send(name: str, text: str, sender: str = "") -> Sent:
             "Put it on a ticket, and send a line that says so.",
         )
     if not sender:
-        sender = os.environ.get("AE_AGENT", "")
+        sender = _without_keys(os.environ.get("AE_AGENT", ""))  # as it'll be typed
         # No agent is called that, or has a name that would end the start of the message early.
         if sender.strip().casefold() in ("", ITSELF) or re.search(r"[\[\]\r\n]", sender):
             sender = "an unnamed sender"

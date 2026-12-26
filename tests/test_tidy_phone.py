@@ -3,6 +3,8 @@
 Real git, as in `test_tidy_up.py`, and the stand-in lead dev of `test_lead_dev.py`.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from test_lead_dev import CAN_GO, COPY, dev, imports, one_at_a_time, shop  # noqa: F401
 from test_panel import hear, opened, quick_hands, terminal  # noqa: F401
@@ -19,7 +21,7 @@ from test_tidy_up import (  # noqa: F401
     tidy_up,
 )
 
-from ae import agents
+from ae import agents, tidy_pages
 
 SMALL = pytest.mark.parametrize("size", SIZES, ids=str)
 
@@ -66,6 +68,18 @@ def test_an_agent_that_closes_with_a_merged_one_is_named_first(
 
     assert says in flat(here)
     assert agents.get("shop-fix-login").status != "stopped"
+
+
+@pytest.mark.parametrize("doing, says", [
+    ([["done"], ["ready"], []], "2 agents there are done, and close too."),
+    ([["done"], ["unknown"]], "ae can't tell what every agent there is doing, and closes them too."),
+    ([["done"], ["stopped"]], "One has an agent that is done, and closes too."),
+    ([["stopped"], []], ""),
+])
+def test_which_agents_close_with_several(doing, says):
+    some = [SimpleNamespace(agents=[("shop-one", one, 0.0) for one in each]) for each in doing]
+
+    assert tidy_pages._who_closes(some) == says
 
 
 def test_going_back_deletes_nothing(new_repo, new_tree, squash):  # noqa: F811
