@@ -20,7 +20,8 @@ from ae.overview import Overview
 from ae.owner import POINTER
 from ae.plain import cut, plain, safe, width, wrap
 
-COLUMNS, LINES = 80, 20  # the smallest it works in
+COLUMNS, LINES = 80, 20  # in anything smaller, such as a phone, each choice has a number
+LEAST_COLUMNS, LEAST_LINES = 36, 14  # the smallest it works in
 LOOK_EVERY = 1  # seconds, for whether an agent has reported anything
 ASK_EVERY = 10  # seconds, for what no agent reports, such as a window that was closed
 STEADY = 0.4  # seconds before enter counts on something the owner may not have read yet
@@ -30,6 +31,8 @@ MOST_SAID = 6  # lines, for what went wrong
 NEVER = float("-inf")  # as time.monotonic() may have begun just now
 
 BUSY = "Wait until this is done."
+DIGITS = "0123456789"
+BACK = "back"  # the id of the row that 0 is for
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,7 @@ class Row:
     text: str
     go: Callable[[], None]
     hint: str | tuple[str, ...] = ""  # what's said about it at the bottom, a line each
+    sub: str = ""  # the line below it in a small window, which has no hints
 
 
 Line = Union[Text, Row]
@@ -88,11 +92,29 @@ Make = Callable[[Frame, int, int], Page]
 Shown = tuple  # a line, and how much of its start is bold
 
 
+def fits_a_phone(make: Make) -> Make:
+    """For a page that also works in a small window: at most nine choices, and one to go back."""
+    make.fits_a_phone = True
+    return make
+
+
+@dataclass
+class _Laid:
+    """A line of a page, before it's known whether there's room for all of them."""
+
+    text: str
+    bold: int = 0
+    row: Row | None = None
+    number: int | None = None  # what chooses the row. On its first line only
+    is_sub: bool = False
+
+
 @dataclass(frozen=True)
 class Drawn:
     top: list[Shown]
     foot: list[Shown]
     asks: bool  # there's a line to type on between the two
+    numbers: tuple = ()  # what each number in sight means, and on which page
 
 
 class Panel:
@@ -114,8 +136,16 @@ class Panel:
         self.busy = ""  # what's being done
         self.said = ""  # and how far that is
         self.closing = False  # once that's done
+        self.news: list[str] = []  # to say once there's nothing else to say
+        # What mustn't be cut off, though the owner can go on meanwhile. Taken and given back by
+        # other threads.
+        self._held: list[str] = []
+        self._left = False
+        self._holding = threading.Lock()
         self._moved_at = NEVER
         self._pressed_at = NEVER
+        self._numbers: tuple = ()  # as they were last drawn
+        self._changed_at = NEVER  # and when they last came to mean something else
         self._found: dict[str, tuple[object, Any]] = {}  # name -> for which version, and what
         self.kept: dict[str, Any] = {}  # what a page remembers after it's left
         # Replaced by `run`.
@@ -130,12 +160,28 @@ class Panel:
     # Pages
 
     @property
-    def is_small(self) -> bool:
+    def is_compact(self) -> bool:
+        """As on a phone. Its choices have numbers."""
         return self.size[0] < COLUMNS or self.size[1] < LINES
+
+    @property
+    def is_too_small(self) -> bool:
+        """For any page."""
+        return self.size[0] < LEAST_COLUMNS or self.size[1] < LEAST_LINES
+
+    @property
+    def is_small(self) -> bool:
+        """For the page that's open."""
+        fits = getattr(self.stack[-1].make, "fits_a_phone", False)
+        return self.is_too_small or self.is_compact and not fits
 
     @property
     def frame(self) -> Frame:
         return self._small if self.is_small else self.stack[-1]
+
+    def hidden_page(self) -> Page:
+        """The one that's open but doesn't fit, as it would be if it did."""
+        return self.stack[-1].make(self.stack[-1], COLUMNS - 1, LINES - 4)
 
     def push(self, make: Make, typed: str = "", here: str = "") -> None:
         self.message = ""
@@ -153,10 +199,20 @@ class Panel:
         self.message = message
         self._moved_at = time.monotonic()
 
+    def back_to(self, is_it: Callable[[Frame], bool], message: str = "") -> None:
+        """Back to a page that's open below this one, or else to the first."""
+        while len(self.stack) > 1 and not is_it(self.stack[-1]):
+            self.stack.pop()
+        self.message = message
+        self._moved_at = time.monotonic()
+
     def page(self) -> Page:
         """The one that's open, with the pointer on one of its rows."""
+        if self.news and not self.message and not self.busy:
+            self.message = self.news.pop(0)
         frame, (columns, lines) = self.frame, self.size
-        page = frame.make(frame, columns - 1, lines - 4)
+        said = len(self._said(columns - 1)) if self.is_compact else 0
+        page = frame.make(frame, columns - 1, lines - 4 - max(0, said - 1))
         ids = [row.id for row in page.rows]
         if frame.here in ids:
             frame.at = ids.index(frame.here)
@@ -182,6 +238,10 @@ class Panel:
             return
         page = self.page()
         typed = " ".join(self.frame.typed.split())
+        if self.is_compact and page.ask and typed == "0":  # a phone may have no esc
+            self.frame.typed = ""
+            (page.leave or self.pop)()
+            return
         if not typed and time.monotonic() - self._moved_at < STEADY:
             return
         if page.ask:
@@ -201,8 +261,23 @@ class Panel:
         except (AeError, OSError) as error:
             self.explain(error)
 
+    def choose(self, number: int) -> None:
+        """The row that has this number, if the owner has had time to see that it does."""
+        page, drawn = self.page(), self.draw()  # which notices if they mean something else now
+        if self.busy or time.monotonic() - max(self._changed_at, self._moved_at) < STEADY:
+            return
+        meant = dict(drawn.numbers[1:]).get(number)
+        row = next((row for row in page.rows if row.id == meant), None)
+        if row:
+            self.frame.here = row.id
+            self.message = ""
+            self._try(row.go)
+
     def escape(self) -> None:
-        if self.busy or self.is_small:  # what it would leave can't be seen
+        if self.busy or self.is_too_small:  # what it would leave can't be seen
+            return
+        if self.is_small:
+            self.leave_hidden()
             return
         page = self.page()
         if page.narrows and self.frame.typed:
@@ -210,21 +285,29 @@ class Panel:
         else:
             (page.leave or self.pop)()
 
+    def leave_hidden(self) -> None:
+        """The page that doesn't fit in this window."""
+        (self.hidden_page().leave or self.pop)()
+
     def type(self, text: str) -> None:
         """On a page with a list that typing narrows."""
-        if self.page().narrows and not self.busy:
+        if self.page().narrows and not self.busy and not self.is_compact:
             self.frame.typed += plain(text).lower()
             self._start_over()
 
     def press(self, letter: str) -> None:
         """One that does something on this page, or else what's typed."""
         page = self.page()
-        if letter not in page.keys:
+        is_number = self.is_compact and letter in DIGITS
+        if not is_number and (self.is_compact or letter not in page.keys):
             self.type(letter)
             return
         # Held down, a key comes again and again, and would go on to the next row.
         last, self._pressed_at = self._pressed_at, time.monotonic()
         if self.busy or self._pressed_at - max(last, self._moved_at) < STEADY:
+            return
+        if is_number:
+            self.choose(int(letter))
             return
         self.message = ""
         self._try(page.keys[letter][1])
@@ -234,7 +317,7 @@ class Panel:
         self._moved_at = time.monotonic()
 
     def erase(self) -> None:
-        if self.page().narrows and not self.busy:
+        if self.page().narrows and not self.busy and not self.is_compact:
             self.frame.typed = self.frame.typed[:-1]
             self._start_over()
 
@@ -245,8 +328,35 @@ class Panel:
     def close(self) -> None:
         """Close the panel, but never in the middle of something."""
         self.closing = True
-        if not self.busy:
-            self.leave()
+        self._leave_if_done()
+
+    def _leave_if_done(self) -> None:
+        with self._holding:
+            if self.busy or self._held:
+                return
+            self._left = True  # from now on nothing may begin that can't be cut off
+        self.leave()
+
+    def hold(self, words: str) -> bool:
+        """Keep the panel from closing until `let_go`. False if it's closing already.
+
+        For another thread, before it does something that mustn't be cut off.
+        """
+        with self._holding:
+            if self._left:
+                return False
+            self._held.append(words)
+            return True
+
+    def let_go(self, words: str) -> None:
+        with self._holding:
+            self._held.remove(words)
+
+        def go_on() -> None:
+            if self.closing:
+                self._leave_if_done()
+
+        self.post(go_on)
 
     # Work that takes time
 
@@ -292,8 +402,8 @@ class Panel:
     def _end(self, result: Callable[[], None]) -> None:
         self.busy = self.said = ""
         result()
-        if self.closing and not self.busy:  # it may have gone on to the next thing
-            self.leave()
+        if self.closing:  # unless it has gone on to the next thing
+            self._leave_if_done()
 
     def explain(self, error: Exception) -> None:
         self.message = in_words(error)
@@ -326,71 +436,126 @@ class Panel:
     def draw(self) -> Drawn:
         page, (columns, lines) = self.page(), self.size
         room = columns - 1  # Windows leaves the last column empty
-        foot = [*self._foot(page, room), (cut(f" {self._keys(page)}", room), 0)]
+        laid = self._lay(page, room)
+        foot = [*self._foot(page, room, laid), (cut(f" {self._keys(page, room)}", room), 0)]
         right = plain(page.right)
+        if self.is_compact and width(plain(page.title)) + width(right) + 4 > room:
+            right = ""
         title = cut(plain(page.title), room - width(right) - 4)
         gap = room - 2 - width(title) - width(right)
         head = [(f" {title}{' ' * gap}{right}", 1 + len(title)), ("", 0)]
         typing = len(self._typed_lines(room)) if page.ask else 0
         high = lines - len(head) - len(foot) - typing
-        body = self._body(page, room, high)
+        body = self._that_fit(page, laid, high)
         if len(body) < high:
             foot.insert(0, ("", 0))
-        return Drawn(head + body, foot, page.ask is not None)
+        numbers = (self.frame.number, *(
+            (line.number, line.row.id) for line in body if line.number is not None and line.row))
+        if numbers != self._numbers:
+            self._numbers, self._changed_at = numbers, time.monotonic()
+        return Drawn([*head, *((line.text, line.bold) for line in body)], foot,
+                     page.ask is not None, numbers)
 
     def _typed_lines(self, room: int) -> list[str]:
         return wrap(self.frame.typed, room - 5)[-6:]
 
-    def _body(self, page: Page, room: int, high: int) -> list[Shown]:
-        out, here = [], 0
+    def _lay(self, page: Page, room: int) -> list[_Laid]:
+        """Every line of it, with a number for each choice in a small window."""
+        out, number = [], 0
         for line in page.lines:
             text = safe(line.text)
             if isinstance(line, Text):
                 text = cut(f" {text}", room)
-                out.append((text, len(text) if line.bold else 0))
+                out.append(_Laid(text, len(text) if line.bold else 0))
                 continue
-            chosen = line.id == self.frame.here
-            if chosen:
-                here = len(out)
+            chosen, its = line.id == self.frame.here, None
+            if self.is_compact:
+                if line.id == BACK:
+                    its = 0
+                elif number < 9:
+                    number = its = number + 1
+                text = f"{' ' if its is None else its} {text}"
             text = cut(f" {POINTER if chosen else ' '} {text}", room)
-            out.append((text, len(text) if chosen else 0))
-        if page.ask:
-            here = len(out) - 1
+            out.append(_Laid(text, len(text) if chosen else 0, line, its))
+            if self.is_compact and line.sub:
+                out.append(_Laid(cut(f"     {safe(line.sub)}", room), 0, line, is_sub=True))
+        return out
+
+    def _that_fit(self, page: Page, out: list[_Laid], high: int) -> list[_Laid]:
+        """In a small window the empty lines go first, and then the second lines of choices.
+
+        A choice that's out of sight has no number, so that has to be the last thing to happen.
+        """
         high = max(1, high)
+        for can_go in (lambda line: not line.text.strip(), lambda line: line.is_sub):
+            for at in range(len(out) - 1, -1, -1):
+                if self.is_compact and len(out) > high and can_go(out[at]):
+                    out = [*out[:at], *out[at + 1 :]]
         if len(out) <= high:
             return out
+        here = len(out) - 1 if page.ask else max(
+            [at for at, line in enumerate(out) if line.row and line.row.id == self.frame.here],
+            default=0)
         start = 0 if here < high - 1 else min(here - high + 2, len(out) - high)
         view = out[start : start + high]
         if start + high < len(out) and high > 1:
-            view[-1] = ("   (more below)", 0)
+            view[-1] = _Laid("   (more below)")
         if start and high > 1:
-            view[0] = ("   (more above)", 0)
+            view[0] = _Laid("   (more above)")
         return view
 
-    def _foot(self, page: Page, room: int) -> list[Shown]:
+    def _said(self, room: int) -> list[str]:
+        """What's being done, or else what came of it."""
         if self.busy:
             after = BUSY if not self.closing else "ae closes once this is done."
             said = f"{self.busy} {plain(self.said) or after}"
+        elif self.closing and self._held:
+            said = f"{self._held[0]} ae closes once this is done."
         else:
             said = plain(self.message)
-        if not said:
+        lines = wrap(said, room - 2) if said else []
+        return self._shortened(lines, MOST_SAID)
+
+    @staticmethod
+    def _shortened(lines: list[str], most: int) -> list[str]:
+        return lines if len(lines) <= most else [*lines[: most - 1], "..."]
+
+    def _foot(self, page: Page, room: int, laid: list[_Laid]) -> list[Shown]:
+        said = self._said(room)
+        if said:
+            if self.is_compact:  # never so much that it pushes a choice out of sight
+                least = sum(bool(line.text.strip()) and not line.is_sub for line in laid)
+                said = self._shortened(said, max(2, self.size[1] - 3 - least))
+            foot = [(f" {line}", len(line) + 1) for line in said]
+        elif self.is_compact:
+            foot = []
+        else:
             hint = "" if page.ask or not page.rows else page.rows[self.frame.at].hint
             hints = (hint,) if isinstance(hint, str) else hint
             foot = [(cut(f" {plain(one)}", room), 0) for one in hints]
-        else:
-            lines = wrap(said, room - 2)
-            if len(lines) > MOST_SAID:
-                lines = [*lines[: MOST_SAID - 1], "..."]
-            foot = [(f" {line}", len(line) + 1) for line in lines]
+        if self.is_compact:
+            return foot
         return [*foot, *[("", 0)] * (page.foot - len(foot))]
 
-    def _keys(self, page: Page) -> str:
-        if self.is_small:
-            return f"enter {page.enter}" if page.rows else ""
+    def _keys(self, page: Page, room: int) -> str:
+        if self.is_compact:
+            return self._few_keys(page, room)
         keys = [] if page.ask else ["↑↓ move"]
         keys.append(f"enter {page.enter}")
         keys += [f"{letter} {what}" for letter, (what, _) in page.keys.items() if what]
         return "   ".join([*keys, *(["esc back"] if len(self.stack) > 1 else [])])
+
+    def _few_keys(self, page: Page, room: int) -> str:
+        if page.ask:
+            back = "0 and enter: back"
+            tries = [f"enter: {what}   {back}" for what in (page.enter, "go on")]
+            return next((keys for keys in tries if width(keys) < room), tries[-1])
+        if not page.rows:
+            return ""
+        if self.is_small and not any(row.id == BACK for row in page.rows):
+            return f"enter {page.enter}"
+        has_back = any(row.id == BACK for row in page.rows)
+        return f"1-9 choose   {'0 back' if has_back else '↑↓ and enter work too'}"
 
 
 def in_words(error: Exception) -> str:
@@ -403,8 +568,31 @@ def say(text: str, wide: int, bold: bool = False) -> list[Text]:
     return [Text(line, bold) for line in wrap(plain(text), wide - 2)]
 
 
-def back(panel: Panel) -> Row:
-    return Row("back", "Back", panel.pop)
+def back(panel: Panel, words: str = "Back") -> Row:
+    return Row(BACK, words, panel.pop)
+
+
+def paged(frame: Frame, rows: list[Row], high: int, each: int = 1, before: int = 0) -> list[Row]:
+    """As many as there are numbers and lines for, in a small window. The last leads to the rest.
+
+    `each` is how many lines one takes, and `before` how many choices are above them.
+    """
+    most = 9 - before
+    if len(rows) <= min(high // each, most):
+        return rows
+    size = max(2, min((high - 1) // each, most - 1))
+    first = frame.kept.get("first", 0)
+    first = first if first < len(rows) else 0
+    left = len(rows) - first - size
+    words = "The first ones again"
+    if left > 0:
+        words = f"The next {size}, of {left} more" if left > size else f"The last {left}"
+
+    def turn() -> None:
+        frame.kept["first"] = first + size if left > 0 else 0
+        frame.here, frame.at = "", 0
+
+    return [*rows[first : first + size], Row(f"next/{first}", words, turn)]
 
 
 class Looker(threading.Thread):

@@ -96,6 +96,13 @@ class Terminal(Module):
     def is_open(self, window: str) -> bool:
         raise self.refuse(SEE)
 
+    def on_a_phone(self, agent: str) -> str:
+        """Where to look for an agent in this terminal's app on a phone, once it was gone to.
+
+        A short sentence. Empty if there's no such app.
+        """
+        return ""
+
     def anywhere(self) -> Anywhere | None:
         """None when there's nothing to say: `ae` works from any terminal. It never raises."""
         return None

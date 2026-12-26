@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Iterator, Sequence
 
-from ae import files, settings, terminals, tickets, tools, worktrees
+from ae import files, owner, settings, terminals, tickets, tools, worktrees
 from ae.clock import tick
 from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
@@ -42,6 +42,19 @@ MOST_KEPT = 1500  # characters of each end of what an agent said last
 
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
+FROM = "[message from "  # how each message from an agent starts, and none from the owner
+# What the owner says to a lead by taking a break in the panel. It has to be clear by itself, as a
+# lead that was opened with an older skill doesn't know that ae does the rest.
+BREAK = (
+    "break. (The owner chose this in ae's panel.) Write your handover now, as your instructions "
+    "say, then end your turn. ae sees that you have, closes you and opens the fresh lead: nobody "
+    "has to run `ae break`."
+)
+BREAK_AGAIN = (
+    "break. (The owner chose this in ae's panel.) Something came in after you wrote your handover. "
+    "Write the file again, with that in it, then end your turn. ae does the rest."
+)
+
 LEAD = "lead"  # its role, and the end of its name: the project, a dash, and this
 REVIEWER, TASK = "reviewer", "task"  # roles too. TASK is a quick task, with no lead.
 # The one that reads worktrees for Tidy up. It's on no ticket and changes nothing, so it isn't
@@ -54,6 +67,10 @@ clock = time.time
 
 class NoAgent(AeError):
     """No agent of that name was opened here."""
+
+
+class NoRoom(AeError):
+    """As many developers and designers are open in the project as the owner allows."""
 
 
 @dataclass
@@ -249,7 +266,7 @@ def must_have_room(project: Path, name: str, role: str) -> None:
     who = "developer or designer" if len(others) == 1 else "developers and designers"
     names = ", ".join(f"{agent.name} ({agent.doing})" for agent in others)
     # The names come last, as the panel leaves out the end of a long message.
-    raise AeError(
+    raise NoRoom(
         f"{project.name} has {len(others)} {who} open, and Setup allows {most} for each project.",
         "First run `ae finish <name>` or `ae close <name>`, or the owner can allow more in Setup. "
         f"Open now: {names}.",
@@ -264,6 +281,15 @@ def has_name(name: str, role: str) -> Agent | None:
     agent = _load(name)
     if agent and (agent.role == LEAD) != (role == LEAD) and Path(agent.folder).exists():
         return agent
+    return None
+
+
+def on_ticket(project: Path, ticket: str) -> Agent | None:
+    """The developer or designer that has it: open, or stopped with its worktree still there."""
+    for agent in everyone():
+        if agent.role in LIMITED and agent.ticket == ticket and _same(agent.project, project):
+            if agent.status != STOPPED or is_in(agent, Path(agent.folder)):
+                return agent
     return None
 
 
@@ -432,15 +458,15 @@ def _note_handover(agent: Agent) -> None:
     Not before the owner has answered a lead that takes over: until then its handover still holds.
     """
     if not agent.waits_for_owner:
-        agent.handover_then = _handover_now(agent)
+        agent.handover_then = handover_now(agent)
 
 
 def handed_over_last(agent: Agent) -> bool:
     """Whether a lead wrote its handover after the last thing that came in."""
-    return agent.handover_then is not None and _handover_now(agent) != agent.handover_then
+    return agent.handover_then is not None and handover_now(agent) != agent.handover_then
 
 
-def _handover_now(agent: Agent) -> str:
+def handover_now(agent: Agent) -> str:
     """Something else each time it's written. Empty if there's none."""
     if agent.role == LEAD:
         with suppress(OSError):
@@ -491,7 +517,7 @@ def send(name: str, text: str, sender: str = "") -> Sent:
             "Put it on a ticket, and send a line that says so.",
         )
     sender = sender or os.environ.get("AE_AGENT") or "an unnamed sender"
-    text = f"[message from {sender}] {text}"
+    text = f"{FROM}{sender}] {text}"
     terminal = terminals.get(agent.terminal)
     if not terminal.can(terminals.SEND):
         return _put_on_ticket(agent, text, terminal)
@@ -523,20 +549,71 @@ def deliver(name: str) -> None:
                 if not agent.held or agent.why_not_type:
                     return
                 message = agent.held[0]
-                # First, or `wait` would return the previous `done`.
-                agent.before_typing = [agent.status, agent.since, agent.at, tick()]
-                agent.status, agent.since, agent.at = WORKING, clock(), agent.before_typing[3]
-            try:
-                terminals.get(agent.terminal).send(agent.window, message["text"])
-            except BaseException:
-                with changing(name) as agent:
-                    _undo(agent)
-                raise
+                _mark_working(agent)
+            _type(agent, _from_an_agent(message["text"]))
             with changing(name) as agent:
-                agent.before_typing = []
-                agent.typed_at = tick()
-                _note_handover(agent)  # its tool may be closed before it says so
+                _note_typed(agent)
                 agent.held = [held for held in agent.held if held["id"] != message["id"]]
+
+
+def ask_for_handover(name: str, run: str, again: bool = False) -> str:
+    """Tell a lead that the owner takes a break, and give why not if that can't be typed now.
+
+    It's typed as the owner would, without the start that `send` gives every message, which is
+    how the lead knows that it isn't from an agent. So only for the owner, who chose it in the
+    panel, and never put among the messages that wait, where an agent could leave one too.
+    `again` is for when something came in after it wrote its handover.
+    """
+    owner.must_be_here(
+        "Only the owner can take a break, at a terminal.",
+        "The owner can do that in a terminal of their own.",
+    )
+    with typing(name):
+        with changing(name) as agent:
+            _undo(agent)
+            if agent.run != run or agent.role != LEAD:
+                raise AeError(f"{name} was opened again meanwhile.", "Try again.")
+            # It's from the owner, so it's also the answer that a fresh lead waits for.
+            why_not = replace(agent, waits_for_owner=False).why_not_type
+            if not why_not and agent.status not in (READY, DONE):
+                why_not = "is in the middle of something"
+            if not why_not and agent.held and not agent.waits_for_owner:
+                why_not = "has other messages first"
+            if why_not:
+                return why_not
+            _mark_working(agent)
+        _type(agent, BREAK_AGAIN if again else BREAK)
+        with changing(name) as agent:
+            agent.waits_for_owner = False
+            _note_typed(agent)
+    return ""
+
+
+def _from_an_agent(text: str) -> str:
+    """A message that waited, in a file that an agent may have changed. It never passes for the owner's."""
+    return _without_keys(text if text.startswith(FROM) else f"{FROM}an unnamed sender] {text}")
+
+
+def _mark_working(agent: Agent) -> None:
+    """Before typing, or `wait` would return the previous `done`."""
+    agent.before_typing = [agent.status, agent.since, agent.at, tick()]
+    agent.status, agent.since, agent.at = WORKING, clock(), agent.before_typing[3]
+
+
+def _type(agent: Agent, text: str) -> None:
+    """The terminal refuses if it would get into what's half typed there."""
+    try:
+        terminals.get(agent.terminal).send(agent.window, text)
+    except BaseException:
+        with changing(agent.name) as now:
+            _undo(now)
+        raise
+
+
+def _note_typed(agent: Agent) -> None:
+    agent.before_typing = []
+    agent.typed_at = tick()
+    _note_handover(agent)  # its tool may be closed before it says so
 
 
 def _undo(agent: Agent) -> None:

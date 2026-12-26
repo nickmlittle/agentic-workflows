@@ -216,6 +216,9 @@ class Cmux(Terminal):
             return False
         return True
 
+    def on_a_phone(self, agent: str) -> str:
+        return f"The Mac shows {agent}. On a phone, tap Workspaces, then that name."
+
     def anywhere(self) -> Anywhere:
         return _anywhere(_control())
 
