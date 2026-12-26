@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidy up, version 3</title>
+<style>
+:root { --desk:#d5dde0; --ink:#152126; --soft:#3f4f56; --line:#aebbc0; --here:#fff; --act:#0a5a66; --mono:Menlo,Consolas,"DejaVu Sans Mono",monospace; color-scheme:light; }
+@media (prefers-color-scheme:dark) { :root { --desk:#263238; --ink:#e8eef0; --soft:#b6c4ca; --line:#47565d; --here:#35444b; --act:#8fd3dd; color-scheme:dark; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--desk); color:var(--ink); font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif; display:grid; grid-template-columns:236px minmax(0,1fr); min-height:100vh; }
+button, select { font:inherit; color:inherit; }
+button:focus-visible, select:focus-visible, #term:focus-visible { outline:3px solid var(--act); outline-offset:2px; }
+nav { padding:18px 10px 18px 14px; border-right:1px solid var(--line); }
+nav h2 { font-size:14px; margin:16px 0 4px 10px; } nav h2:first-child { margin-top:0; }
+nav button { display:block; width:100%; text-align:left; border:0; background:none; padding:6px 10px; border-radius:6px; cursor:pointer; line-height:1.3; }
+nav button:hover { background:color-mix(in srgb,var(--here) 50%,transparent); }
+nav button[aria-current=true] { background:var(--here); font-weight:600; }
+#pick { display:none; }
+main { padding:18px 26px 24px; min-width:0; }
+#brief { margin:0 0 12px; min-height:44px; max-width:70ch; }
+#stage { max-width:100%; overflow-x:auto; padding-bottom:14px; }
+#frame { width:max-content; border-radius:9px; overflow:hidden; border:1px solid #0008; box-shadow:0 5px 12px #0003; }
+#bar { background:#c3c9cc; color:#222; font-size:13px; padding:4px 12px; text-align:center; }
+#term { font-family:var(--mono); white-space:pre; padding:6px 4px; overflow:hidden; outline-offset:-3px !important; }
+#term div { height:1.32em; line-height:1.32em; } #term b { font-weight:700; }
+.dark { background:#16191b; color:#c9cfd1; } .dark b { color:#fff; }
+.light { background:#fff; color:#333; } .light b { color:#000; }
+.shell { background:#012456; color:#eeedf0; } .shell b { color:#fff; }
+#keys { display:flex; flex-wrap:wrap; gap:8px; }
+#keys button, #under button, #under select { background:var(--here); border:1px solid var(--line); border-radius:6px; padding:5px 11px; cursor:pointer; min-height:36px; }
+#keys button:active { background:var(--line); }
+#note { color:var(--soft); margin:10px 0 0; max-width:70ch; }
+#under { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:14px; align-items:center; }
+#under label { display:flex; gap:6px; align-items:center; }
+@media (max-width:900px) {
+  body { display:block; } nav { border:0; padding:12px 12px 0; } nav h2, #states { display:none; }
+  #pick { display:flex; gap:8px; align-items:center; } #pick select { flex:1; min-width:0; min-height:44px; background:var(--here); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+  main { padding:12px; } #keys button { min-height:46px; flex:1 0 auto; } #under button, #under select { min-height:44px; }
+}
+</style>
+<nav aria-label="States"><div id="states"></div><label id="pick">See it when <select id="state"></select></label></nav>
+<main>
+  <p id="brief" aria-live="polite"></p>
+  <div id="stage"><div id="frame"><div id="bar">ae</div><div id="term" tabindex="0" role="application" aria-label="The panel. Use the arrow keys, enter, f, d and esc."></div></div></div>
+  <div id="keys" aria-label="Keys"><button data-key="ArrowUp">↑ up</button><button data-key="ArrowDown">↓ down</button><button data-key="Enter">enter</button><button data-key="f">f</button><button data-key="d">d</button><button data-key="Escape">esc</button></div>
+  <p id="note">Use your keyboard, or these buttons. Everything here is made up, and nothing on this laptop is deleted. It stays as you leave it when you close the page.</p>
+  <div id="under">
+    <button id="again">Start again</button>
+    <label>GitHub <select id="github"><option value="yes">answers</option><option value="no">is out of reach</option></select></label>
+    <label>Size <select id="size"><option value="80x24">80 by 24</option><option value="80x20">80 by 20, the smallest</option><option value="100x30">100 by 30</option><option value="120x40">120 by 40</option><option value="56x12">56 by 12, too small</option></select></label>
+    <label>Look <select id="theme"><option value="dark">dark</option><option value="light">light</option><option value="shell">classic PowerShell</option></select></label>
+    <label>Letters <select id="letters"><option value="fit">fit the window</option><option value="big">bigger, and scroll</option></select></label>
+  </div>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const KEPT = 'ae-91-worktree-list-v3';
+const STEADY = 400; // ms before a key counts on a row that has only just come under the pointer, as in the panel
+
+// Made-up worktrees. `proof` is who can say whether it's merged: git on this laptop, or only GitHub.
+// `fix` is what the lead dev suggests for what stands in the way, and `then` what's true once ae has done it.
+// ae compares .env files itself: the lead dev and this page get the names of settings, never a value.
+// `alone` is one with no agent of ae's, so ae can't tell whether someone is at work there.
+const all = () => [
+  { p: 'recipe-box', b: '18-import', days: 21, is: 'merged', proof: 'github', fact: 'merged as #23', more: 'Merged as #23.', remote: true, env: '.env.local', commits: 4,
+    fix: { row: 'copy .env.local to recipe-box', f: 'copies .env.local to recipe-box. Then nothing is in the way.', long: 'Only its .env.local isn\'t in recipe-box yet.', first: 'Copy .env.local to recipe-box', page: '.env.local is copied to recipe-box', doing: 'Copying .env.local to recipe-box', did: 'Copied .env.local to recipe-box.', cannot: 'Couldn\'t copy .env.local: recipe-box\'s folder can\'t be written to.', now: '.env.local is in recipe-box now', after: 'Nothing is left that recipe-box hasn\'t got.', then: { env: '' } } },
+  { p: 'tide-tables', b: '7-moon-phase', days: 9, is: 'merged', proof: 'git', fact: 'merged, only on this laptop', more: 'Merged into its own main. tide-tables is only on this laptop.', commits: 2, says: 'can go', long: 'Merged, with nothing to lose.' },
+  { p: 'tide-tables', b: 'spring-tides', days: 6, is: 'empty', proof: 'git', fact: 'only on this laptop', more: 'No commits and no files of its own.', commits: 0, alone: true, says: 'your call', why: 'nobody began in 6 days', long: 'Nothing was done here since it was made, 6 days ago.' },
+  { p: 'harbor-shop', b: '12-teapot-photos', days: 2, is: 'merged', proof: 'github', fact: 'merged as #48', more: 'Merged as #48.', remote: true, commits: 5, says: 'can go', long: 'Merged, with nothing to lose.' },
+  { p: 'harbor-shop', b: '15-search', days: 1, is: 'open', proof: 'github', fact: '#51, waiting for review', more: 'Pull request #51 waits for review.', remote: true, commits: 6, says: 'keep', why: '#51 waits for your review', long: '#51 is finished, and changes to it would be made here.' },
+  { p: 'bird-log', b: 'colour-picker', days: 150, is: 'merged', proof: 'github', fact: 'merged as #7', more: 'Merged as #7.', remote: true, commits: 3, alone: true, says: 'can go', long: 'Merged, with nothing to lose.' },
+  { p: 'recipe-box', b: 'try-dark-mode', days: 120, is: 'not', proof: 'github', fact: '1 commit, on GitHub too', more: '1 commit, and GitHub has a copy.', remote: true, commits: 1, alone: true,
+    says: 'can go', why: 'an early try, redone in #31', long: 'An early try. #31 did it another way, and is on main.' },
+  { p: 'harbor-shop', b: '9-gift-cards', days: 42, is: 'not', proof: 'github', fact: '5 commits, only here', more: '5 commits, and no copy anywhere else.', commits: 5, files: ['src/cards/price.ts, changed', 'src/cards/GiftCard.tsx, new', 'notes.txt, new'],
+    fix: { row: 'commit its 3 files', f: 'commits them to the branch 9-gift-cards, which is kept. Nothing is pushed.', long: 'Its 3 files are the start of using a card, and some notes.', first: 'Commit the 3 files', page: 'its 3 files are committed to its branch, which is kept', doing: 'Committing the 3 files to 9-gift-cards', did: 'Committed the 3 files to the branch 9-gift-cards.', cannot: 'Couldn\'t commit the 3 files.', now: 'its branch has all of it', after: 'Half done, but all of it is in the branch for later.', then: { files: null, commits: 6, fact: '6 commits, only here', more: '6 commits, and no copy anywhere else.' } } },
+  { p: 'harbor-shop', b: '11-teapot-zoom', days: 35, is: 'not', proof: 'github', fact: '2 commits, only here', more: '2 commits, and no copy anywhere else.', commits: 2,
+    says: 'can go', why: '#48 has the same change', long: '#48 has the same change, and that one is on main.' },
+  { p: 'recipe-box', b: '16-metric-units', days: 12, is: 'not', proof: 'github', fact: '1 commit since #19 merged', more: '#19 merged, but 1 commit was added after it. Only here.', commits: 1, env: '.env', differs: ['PHOTO_FOLDER', 'UPLOADS'],
+    fix: { row: 'keep its .env beside recipe-box\'s', f: 'keeps it in recipe-box as .env.from-16-metric-units. git ignores it.', long: 'Its .env differs from recipe-box\'s in PHOTO_FOLDER and UPLOADS.', first: 'Keep its .env beside recipe-box\'s', page: 'its .env is kept in recipe-box as .env.from-16-metric-units', doing: 'Keeping its .env in recipe-box as .env.from-16-metric-units', did: 'Kept its .env in recipe-box as .env.from-16-metric-units. recipe-box\'s own .env is as it was.', cannot: 'Couldn\'t keep its .env in recipe-box.', now: 'its .env is kept in recipe-box', after: 'The commit after #19 fixes a typo, and main has that fix too.', then: { env: '', differs: null } } },
+  { p: 'harbor-shop', b: '19-emails', days: 0, is: 'not', proof: 'github', fact: '2 commits, only here', more: '2 commits, only here.', commits: 2, agent: 4, files: ['src/emails/refund.ts, changed', 'src/emails/send.ts, changed'],
+    says: 'wait', why: 'its agent isn\'t done', long: 'Its agent is at work, and commits when it\'s done. Nothing to fix.' },
+].map((one) => ({ ...one, id: `${one.p}/${one.b}`, on: false }));
+const crowd = () => {
+  const words = ['choir-rota', 'seed-swap', 'night-bus', 'little-library'], tasks = ['new-colours', 'faster-search', 'print-view', 'week-view'];
+  const long = { ...all()[8], p: 'little-library', b: 'claude/rename-the-borrowers-page', id: 'long', days: 75, fact: '2 commits, only here', more: '2 commits, only here.', alone: true };
+  return [...all(), long, ...words.flatMap((p, i) => tasks.map((t, j) => {
+    const number = i * 4 + j + 3, b = `${number}-${t}`, commits = 1 + ((i + j * 2) % 5), n = plural(commits, 'commit'), here = i < 2; // the first two aren't on GitHub
+    const merged = (i + j) % 2 === 0, home = `${p} is only on this laptop.`;
+    return { id: `${p}/${b}`, p, b, days: 3 + i * 13 + j * 5, is: merged ? 'merged' : 'not', proof: here ? 'git' : 'github', commits, on: false, alone: j === 3, remote: merged && !here,
+      fact: merged ? (here ? 'merged, only on this laptop' : `merged as #${number + 20}`) : `${n}, only here`,
+      more: merged ? (here ? `Merged into its own main. ${home}` : `Merged as #${number + 20}.`) : here ? `${n}, not in its own main. ${home}` : `${n}, and no copy anywhere else.`,
+      ...(merged ? { says: 'can go', long: 'Merged, with nothing to lose.' } : { says: 'your call', why: 'nothing on main replaces it', long: 'Nothing on main replaces it, and it looks finished.' }) };
+  }))];
+};
+
+let world, ui;
+const look = { cols: 80, rows: 24, theme: 'dark', letters: 'fit' };
+let run = 0; // timers of an earlier state stop counting
+
+// Words
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const cut = (text, room) => (text.length <= room ? text : room < 4 ? text.slice(0, room) : `${text.slice(0, room - 3)}...`);
+const col = (text, room) => cut(text, room - 1).padEnd(room);
+function wrap(text, room) {
+  const lines = [''];
+  for (const word of text.split(' ')) { const last = lines.at(-1); if (last && last.length + 1 + word.length > room) lines.push(word); else lines[lines.length - 1] = last ? `${last} ${word}` : word; }
+  return lines;
+}
+const age = (days) => (days < 1 ? 'today' : days < 2 ? 'yesterday' : days < 14 ? `${days} days` : days < 60 ? `${Math.floor(days / 7)} weeks` : `${Math.floor(days / 30)} months`);
+const changed = (one) => `Last changed ${one.days < 2 ? age(one.days) : `${age(one.days)} ago`}.`;
+const named = (one) => `${one.p} ${one.b}`;
+const T = (text = '', bold = false) => ({ text, bold });
+const R = (id, text, go, hint = '') => ({ id, text, go, hint });
+const say = (text, w, bold) => wrap(text, w - 2).map((line) => T(line, bold));
+
+// What's true of a worktree. Without GitHub, only what git can tell on this laptop is.
+
+const kind = (one) => (world.seenGithub || one.proof === 'git' ? one.is : 'unknown');
+const merged = (one) => kind(one) === 'merged';
+const branchGoes = (one) => ['merged', 'empty'].includes(kind(one)); // as there's nothing in it that isn't on main
+const loses = (one) => Boolean(one.files || one.env || one.agent); // what no branch keeps
+const fact = (one) => (one.agent ? '! its agent is working' : one.files ? `! ${plural(one.files.length, 'file')} not committed` : one.env ? (one.differs ? `! its ${one.env} is different` : `! ${one.env} is only here`) : kind(one) === 'unknown' ? plural(one.commits, 'commit') + (one.remote ? ', on GitHub too' : ', only here') : one.fact);
+const more = (one) => (kind(one) === 'unknown' ? `${loses(one) ? '' : 'GitHub can\'t be asked whether it\'s merged. '}${plural(one.commits, 'commit')}${one.remote ? ', and GitHub has a copy' : ', only here'}.` : one.more);
+const lost = (one) => [...(one.files ? [plural(one.files.length, 'uncommitted file')] : []), ...(one.env ? [one.env] : [])].join(' and ');
+const GROUPS = [
+  ['merged', 'Merged into main: probably safe to delete'],
+  ['empty', 'Nothing in it yet: someone may have just begun'],
+  ['open', 'Pull request open: its branch is kept'],
+  ['unknown', 'Can\'t tell, as GitHub can\'t be reached: its branch is kept'],
+  ['not', 'Not merged: its branch is kept'],
+];
+const ordered = () => GROUPS.flatMap(([name]) => world.trees.filter((one) => kind(one) === name).sort((a, b) => Boolean(a.agent) - Boolean(b.agent) || b.days - a.days));
+const ticked = () => ordered().filter((one) => one.on);
+const unread = () => ordered().filter((one) => !world.advice[one.id]);
+const fixable = (one) => world.advice[one.id]?.says === 'fix';
+const toFix = () => ordered().filter(fixable);
+/** What the lead dev says of one. Without GitHub it can't know that one is merged either, so it doesn't say so. */
+function adviceOn(one) {
+  if (one.fix) return { says: 'fix', why: one.fix.row, long: one.fix.long };
+  if (kind(one) === 'unknown' && one.is !== 'not') return { says: 'your call', why: 'can\'t tell if it\'s merged', long: 'Only GitHub can say whether it\'s merged. Look again later.', blind: true };
+  return { says: one.says || 'your call', why: one.why || '', long: one.long };
+}
+
+/** The lines at the bottom for one with a fix: what's wrong, what f does, and what d does. */
+function fixLines(one, w) {
+  const lines = [`Lead dev: "${one.fix.long}"`, `f ${one.fix.f}`, whatDdoes(one)], who = ' Someone may be at work.';
+  if (one.alone) { const i = [2, 1].find((n) => lines[n].length + who.length <= w - 2); if (i) lines[i] += who; }
+  return lines;
+}
+/** The most that fits on the line. Its whole name if the list cuts it, and that ae can't tell who's there, always do. */
+function about(one, w, whole) {
+  const name = whole ? `${named(one)}:` : '', who = one.alone ? 'ae can\'t tell if someone is at work there.' : '', short = one.alone ? 'Someone may be at work.' : '';
+  const busy = one.agent ? `Its agent has been working for ${one.agent} minutes.` : one.files ? `${plural(one.files.length, 'file')} not committed.` : '';
+  const tries = [[name, busy, more(one), who, changed(one)], [name, busy, more(one), who], [name, busy, more(one), short], [name, busy, who], [name, busy, short]];
+  const lines = tries.map((parts) => parts.filter(Boolean).join(' '));
+  return lines.find((line) => line.length <= w - 2) || lines.at(-1);
+}
+function whatDdoes(one) {
+  const only = ticked().length && !(ticked().length === 1 && one.on) ? ' Only this one.' : '';
+  if (one.agent) return `d asks first, as its agent is working.${only}`;
+  if (loses(one)) return `d asks first, as ${lost(one)} would be lost.${only}`;
+  if (kind(one) === 'empty') return `d deletes the folder and its empty branch.${only}`;
+  if (one.letGo) return `d deletes the folder with ${one.letGo}, and keeps the branch.${only}`;
+  if (merged(one)) return `d deletes the folder and its branch${one.remote ? ', here and on GitHub' : ''}.${only}`;
+  return `d deletes the folder and keeps the branch${one.commits ? ` with its ${plural(one.commits, 'commit')}` : ''}.${only}`;
+}
+
+// Pages. One is a name and what it was given, so that it's still there after closing this.
+
+const top_ = () => ui.stack.at(-1);
+function push(name, args = {}) { ui.msg = ''; ui.stack.push({ name, args, cur: null, at: 0 }); ui.moved = Date.now(); }
+function pop() { ui.msg = ''; if (ui.stack.length > 1) ui.stack.pop(); ui.moved = Date.now(); }
+const elsewhere = () => { ui.msg = 'That\'s in ae already, so it isn\'t in this drawing.'; };
+const byId = (id) => world.trees.find((one) => one.id === id);
+
+const pages = {
+  small() { return { title: 'ae', lines: [...say(`This window is ${look.cols} by ${look.rows}. Make it at least 80 by 20.`, look.cols - 1, true), T(), T('Nobody needs you.')] }; },
+
+  home() {
+    return { title: 'ae', right: 'nobody needs you, 1 working', lines: [T('Nobody needs you.', true), T(), T('Projects', true),
+      ...[['harbor-shop', '1 working'], ['tide-tables', 'closed, last used 6 days ago'], ['recipe-box', 'closed, last used 12 days ago']].map(([name, how]) => R(name, `  ${col(name, 33)}${how}`, elsewhere, 'Its agents, and what you can do there')),
+      T(), R('new', 'Start something new', elsewhere), R('repo', 'Start on a repo I already have', elsewhere), R('more', 'Something else', () => push('more'), 'Quick task, tidy up, setup, close ae')] };
+  },
+  more() {
+    return { title: 'Something else', lines: [R('quick', 'Quick task', elsewhere, 'One agent, without a ticket or a review'),
+      R('tidy', 'Tidy up', () => { push('tidy'); scan(); }, 'See every worktree, and delete those that can go'),
+      R('setup', 'Setup', elsewhere, 'AI tool, terminal, defaults'), R('close', 'Close ae, and leave everyone running', elsewhere, 'Agents go on working'), R('back', 'Back', pop)] };
+  },
+
+  tidy(f, w, h) {
+    if (world.looking) return { title: 'Tidy up', lines: [T(`Looking through ~/Projects, and asking GitHub: ${world.looked} of ${plural(world.trees.length, 'worktree')}...`), T(), R('back', 'Back', pop)] };
+    const list = ordered(), out = [], off = !world.seenGithub;
+    const projects = new Set(list.map((one) => one.p)).size;
+    if (!list.length) return { title: 'Tidy up', lines: [T('There\'s nothing left to delete.', true), ...say('The projects folder has no worktrees now. Each project\'s own folder is still there.', w), T(), R('look', 'Look again', scan, 'Looks through ~/Projects once more'), R('back', 'Back', pop)] };
+    const now = world.lead === 'reading' ? unread()[0] : null, fixes = toFix();
+    const shown = GROUPS.map(([name, words]) => [words, list.filter((one) => kind(one) === name)]).filter(([, some]) => some.length);
+    const some = ticked(), easy = list.filter((one) => merged(one) && !loses(one) && !one.on);
+    const acts = [];
+    if (some.length) acts.push(R('go', some.length === 1 ? 'Delete the one ticked' : `Delete the ${some.length} ticked`, deleteTicked, some.every((one) => merged(one) && !loses(one)) ? 'Folders and branches. All are merged, so nothing is lost' : 'First shows which branches are kept, and what would be lost'));
+    else if (easy.length) acts.push(R('go', easy.length === 1 ? 'Tick the merged one with nothing to lose' : `Tick the ${easy.length} merged ones with nothing to lose`, () => { for (const one of easy) one.on = true; }, 'Then enter again deletes them'));
+    if (off) acts.push(R('look', 'Look again', scan, 'Asks GitHub once more'));
+    if (world.lead === 'reading') acts.push(R('lead', 'Stop the lead dev', stopLead, 'What it has said so far stays'));
+    else if (unread().length) acts.push(R('lead', world.lead === 'stopped' || unread().length < list.length ? `Ask a lead dev about the other ${unread().length === 1 ? 'one' : unread().length}` : list.length === 1 ? 'Ask a lead dev about it' : `Ask a lead dev about all ${list.length}`, startLead, 'It says which can go, and suggests fixes. It never sees what\'s in a .env file'));
+    if (fixes.length > 1 && !unread().length) acts.splice(acts.length && acts[0].id === 'go' ? 1 : 0, 0, R('fixes', `Fix the ${fixes.length} with something in the way`, () => push('fixes', { ids: fixes.map((one) => one.id) }), 'First shows what will happen to each'));
+    acts.push(R('back', 'Back', pop));
+    // Air between the groups only if it all still fits.
+    const roomy = shown.length * 2 + list.length + acts.length <= h, tight = shown.length + list.length + 1 + acts.length > h + 1;
+    // As wide as the names need, if there's room. One that's cut is whole in the lines at the bottom.
+    const spare = Math.floor((w - 79) / 2), wide = (key, most) => Math.min(most + spare, Math.max(...list.map((one) => one[key].length)) + 2);
+    const forP = wide('p', 15), forB = wide('b', 18);
+    for (const [words, these] of shown) {
+      out.push(T(words, true));
+      for (const one of these) {
+        const said = world.advice[one.id];
+        const start = `[${one.on ? 'x' : ' '}] ${col(one.p, forP)}${col(one.b, forB)}`, room = w - 3 - start.length;
+        const end = said ? `${loses(one) ? '! ' : ''}${said.says}${said.why ? `: ${said.why}` : ''}` : one === now ? `${loses(one) ? '! ' : ''}the lead dev is reading...` : fact(one);
+        out.push(R(one.id, start + (said ? cut(end, room) : col(age(one.days), 11) + cut(end, room - 11)), () => { one.on = !one.on; }, fixable(one) ? fixLines(one, w) : [
+          ...(said ? [`Lead dev: "${said.long}"`] : []), about(one, w, one.p.length >= forP || one.b.length >= forB), whatDdoes(one)]));
+      }
+      if (roomy) out.push(T());
+    }
+    if (!roomy && !(tight && shown.length + list.length + acts.length <= h + 1)) out.push(T());
+    const right = off && world.lead !== 'reading' ? 'GitHub can\'t be reached' : world.lead === 'reading' ? `a lead dev has read ${list.length - unread().length} of ${list.length}` : `${plural(list.length, 'worktree')} in ${plural(projects, 'project')}`;
+    return { title: 'Tidy up', right, lines: [...out, ...acts], d: true, foot: Object.keys(world.advice).length ? 3 : 2, keys: `↑↓ move   enter tick or choose${fixes.length ? '   f fix' : ''}   d delete   esc back` };
+  },
+
+  // d, on one that has something no branch keeps
+  one(f, w) {
+    const one = byId(f.args.id), out = [];
+    if (one.agent) out.push(T('Its agent is still working there.', true), ...say('Deleting it closes the agent, and loses what it hasn\'t committed:', w));
+    else out.push(T('This would be lost:', true));
+    for (const file of one.files || []) out.push(T(`  ${file}`));
+    if (one.env && one.differs) out.push(T(`  ${one.env}, which differs from ${one.p}'s own in ${one.differs.join(' and ')}`));
+    else if (one.env) out.push(T(`  ${one.env}, which ${one.p}'s own folder doesn't have`));
+    out.push(T(), ...say(merged(one) ? 'Its work is merged, but this was never part of it.' : `The branch ${one.b} is kept with its ${plural(one.commits, 'commit')}, but ${one.env || one.files.length === 1 ? 'this isn\'t' : 'these aren\'t'} in it.`, w), T(),
+      R('keep', 'Keep it', () => { pop(); ui.msg = 'Nothing was deleted.'; }, 'Goes back to the list'),
+      ...(fixable(one) && one.fix.first ? [R('fix', `${one.fix.first}, then delete the folder`, () => { pop(); fix([one.id], () => remove([one.id])); }, 'What the lead dev suggests. If it fails, nothing is deleted')] : []),
+      R('go', one.agent ? 'Close its agent and delete the folder' : `Delete it, and lose ${one.files ? `the ${plural(one.files.length, 'file')}` : one.env}`, () => { pop(); remove([one.id]); }, merged(one) ? 'The folder and its branch' : 'The folder. The branch is kept'));
+    return { title: `Delete ${named(one)}?`, lines: out };
+  },
+
+  // all fixes at once
+  fixes(f, w) {
+    const list = f.args.ids.map(byId).filter((one) => one && fixable(one)), out = [];
+    for (const one of list) out.push(T(named(one), true), T(`  ${one.fix.page}`), T());
+    out.push(...say('No worktree is deleted by this. Each can go afterwards.', w), T(),
+      R('go', list.length === 1 ? 'Do it' : `Do all ${list.length}`, () => { pop(); fix(list.map((one) => one.id)); }, 'If one fails, the others still go on'), R('back', 'Back, and change nothing', pop, 'On the list, f does one by itself'));
+    return { title: `Fix ${plural(list.length, 'worktree')}?`, lines: out };
+  },
+
+  // several, of which some keep their branch or would lose something
+  several(f, w) {
+    const list = f.args.ids.map(byId).filter(Boolean), risky = list.filter(loses), fine = list.filter((one) => !loses(one)), out = [];
+    const part = (title, some) => { if (some.length) out.push(T(title, true), ...some.map((one) => T(`  ${one.letGo ? `${col(named(one), 32)}${one.letGo} go too` : named(one)}`)), T()); };
+    part('Merged: the folder and its branch go', fine.filter(merged));
+    part('Nothing in it yet: the folder and its empty branch go', fine.filter((one) => kind(one) === 'empty'));
+    part('Not merged: the folder goes, and its branch is kept', fine.filter((one) => kind(one) === 'not'));
+    part('Pull request open: the folder goes, and its branch is kept', fine.filter((one) => kind(one) === 'open'));
+    part('Can\'t tell if it\'s merged: the folder goes, and its branch is kept', fine.filter((one) => kind(one) === 'unknown'));
+    if (risky.length) out.push(T('These would lose something, even if the branch is kept', true), ...risky.map((one) => T(`  ${col(named(one), 32)}${[...(one.agent ? ['its agent is working'] : []), lost(one)].filter(Boolean).join(', ')}`)), T());
+    const go = (some) => () => { pop(); for (const one of risky) if (!some.includes(one)) one.on = false; remove(some.map((one) => one.id)); };
+    if (risky.length && fine.length) out.push(R('fine', fine.length === 1 ? 'Delete the one with nothing to lose' : `Delete the ${fine.length} with nothing to lose`, go(fine), `The other ${risky.length === 1 ? 'one stays' : `${risky.length} stay`}`));
+    if (risky.length) {
+      const back = R('back', 'Back, and delete nothing', pop), every = R('all', `Delete all ${list.length}, and lose what's named above`, go(list), risky.some((one) => one.agent) ? 'Closes the agent at work too' : 'What was never committed can\'t be got back');
+      out.push(...(fine.length ? [every, back] : [back, every]));
+    } else out.push(R('all', `Delete ${list.length === 1 ? 'it' : `these ${list.length}`}`, go(list), 'Every commit stays, on main or in a branch that\'s kept'), R('back', 'Back, and delete nothing', pop));
+    return { title: `Delete ${plural(list.length, 'worktree')}?`, lines: out };
+  },
+};
+
+// What the choices do
+
+function later(ms, act) { const mine = run; setTimeout(() => { if (mine === run) { act(); draw(); } }, ms); }
+function scan() {
+  ui.msg = ''; world.looking = true; world.looked = 0; world.cannotFinish = false;
+  const mine = run, step = () => {
+    if (mine !== run || !world.looking) return;
+    world.looked += 1;
+    if (world.looked < world.trees.length) return later(110, step);
+    world.looking = false; if (world.github) for (const id of Object.keys(world.advice)) if (world.advice[id].blind) delete world.advice[id]; // it can tell now
+    world.seenGithub = world.github; ui.moved = Date.now(); Object.assign(top_(), { cur: null, at: 0 });
+    if (!world.github) for (const one of world.trees) if (one.on && !merged(one)) one.on = false; // it was ticked as something else
+  };
+  later(250, step);
+}
+function deleteTicked() {
+  const some = ticked();
+  if (some.every((one) => merged(one) && !loses(one))) remove(some.map((one) => one.id));
+  else push('several', { ids: some.map((one) => one.id) });
+}
+function pressD() {
+  const one = byId(top_().cur);
+  if (!one) { ui.msg = 'Move to a worktree first. d deletes the one the pointer is on.'; return; }
+  if (loses(one)) push('one', { id: one.id }); else remove([one.id]);
+}
+function pressF() {
+  const one = byId(top_().cur);
+  if (!one) ui.msg = 'Move to a worktree first. f fixes the one the pointer is on.';
+  else if (fixable(one)) fix([one.id]);
+  else if (one.agent) ui.msg = 'Its agent is at work there. Wait until it\'s done.';
+  else if (loses(one)) ui.msg = 'Ask a lead dev first. It says how this can be fixed.';
+  else ui.msg = 'Nothing stands in the way here.';
+}
+/** What the lead dev suggested, done by ae. `then` is only done if all of it worked. */
+function fix(ids, then) {
+  const done = [], failed = [];
+  const next = () => {
+    const one = byId(ids[done.length + failed.length]);
+    if (!one) {
+      ui.busy = ''; ui.moved = Date.now();
+      if (then && !failed.length) return then();
+      const said = done.length === 1 && !failed.length ? [done[0].fix.did, 'It can go now, and is ticked.'] : done.length ? [`Fixed ${done.length}. ${done.length === 1 ? 'It can go now, and is' : 'They can go now, and are'} ticked.`] : [];
+      for (const x of failed) said.push(`${x.fix.cannot} Nothing was lost: it's still in ${named(x)}${then ? ', which wasn\'t deleted' : ''}. You can try again.`);
+      if (ui.msg) said.push(ui.msg); // the lead dev was done meanwhile
+      ui.msg = said.join(' '); return;
+    }
+    ui.busy = `${ids.length > 1 ? `${done.length + failed.length + 1} of ${ids.length}: ` : ''}${one.fix.doing}...`;
+    later(600, () => {
+      if (one.fixFails) { one.fixFails = false; failed.push(one); } else {
+        done.push({ ...one }); world.advice[one.id] = { says: 'can go', why: one.fix.now, long: one.fix.after };
+        Object.assign(one, one.fix.then, { fix: null, on: true });
+      }
+      next();
+    });
+  };
+  ui.msg = ''; next(); draw();
+}
+function remove(ids) {
+  const gone = [], stuck = [];
+  const next = () => {
+    const one = byId(ids[gone.length + stuck.length]);
+    if (!one) return end();
+    ui.busy = `Deleting ${ids.length > 1 ? `${gone.length + stuck.length + 1} of ${ids.length}: ` : ''}${named(one)}...`;
+    later(ids.length > 1 ? 450 : 600, () => {
+      if (one.stuck) { stuck.push(one); one.on = false; } else { gone.push({ ...one, branchWent: branchGoes(one), wasEmpty: kind(one) === 'empty' }); world.trees = world.trees.filter((x) => x !== one); delete world.advice[one.id]; }
+      if (world.lead === 'reading' && !unread().length) endLead();
+      next();
+    });
+  };
+  const end = () => {
+    ui.busy = ''; ui.moved = Date.now();
+    const kept = gone.filter((one) => !one.branchWent), said = [];
+    if (gone.length === 1) said.push(gone[0].branchWent ? `Deleted ${named(gone[0])} and its ${gone[0].wasEmpty ? 'empty ' : ''}branch.` : `Deleted ${named(gone[0])}. Its branch is kept${gone[0].commits ? `, with ${plural(gone[0].commits, 'commit')}` : ''}.`);
+    else if (gone.length) said.push(`Deleted ${gone.length} worktrees. ${kept.length ? `Kept ${kept.length === 1 ? 'the branch' : 'the branches'} ${kept.map((one) => one.b).join(', ')}.` : `Their branches went too, as ${gone.some((one) => one.wasEmpty) ? 'nothing in them was missing from main' : 'all were merged'}.`}`);
+    for (const one of stuck) said.push(`${named(one)} is still there: a program is using its folder. Close what's open in it, and try again.`);
+    if (ui.msg) said.push(ui.msg); // the lead dev was done meanwhile
+    ui.msg = said.join(' ');
+  };
+  ui.msg = ''; next(); draw();
+}
+function startLead() { world.lead = 'reading'; ui.msg = ''; readOn(); }
+function readOn() {
+  later(Math.min(900, 12000 / world.trees.length), () => {
+    if (world.lead !== 'reading') return;
+    const one = unread()[0];
+    if (one) world.advice[one.id] = adviceOn(one);
+    if (world.leadFails && Object.keys(world.advice).length === 3) { world.lead = 'stopped'; world.leadFails = false; ui.msg = 'The lead dev stopped before it was done: its AI tool had an error. What it said so far is here, and nothing was ticked.'; return; }
+    if (unread().length) readOn(); else endLead();
+  });
+}
+function endLead() {
+  world.lead = 'done';
+  // Ticked only at the end, so that nothing changes under a list that's being deleted, and never one that would lose something.
+  const can = ordered().filter((one) => world.advice[one.id]?.says === 'can go' && !loses(one));
+  for (const one of can) one.on = true;
+  const fixes = toFix().length;
+  ui.msg = `The lead dev is done. ${can.length ? `It ticked the ${can.length === 1 ? 'one' : can.length} it thinks can go` : 'It found none that can go as they are'}${fixes ? `, and suggests a fix for ${fixes}` : ''}. Nothing is changed or deleted until you do it.`;
+}
+function stopLead() { world.lead = 'stopped'; ui.msg = 'Stopped the lead dev. Nothing was ticked.'; }
+
+// The frame, laid out as ae's panel does it
+
+function screen() {
+  const { cols, rows } = look, room = cols - 1, small = cols < 80 || rows < 20;
+  const frame = small ? { name: 'small', args: {}, cur: null, at: 0 } : top_();
+  let page = pages[frame.name](frame, room, rows - 5 - 1);
+  const choices = page.lines.filter((line) => line.id);
+  let at = choices.findIndex((row) => row.id === frame.cur);
+  if (at < 0 && choices.length) { at = Math.min(frame.at, choices.length - 1); if (frame.cur) ui.moved = Date.now(); frame.cur = choices[at].id; }
+  frame.at = Math.max(0, at);
+  if (page.foot) page = pages[frame.name](frame, room, rows - 2 - page.foot - 2);
+  const hint = choices[at]?.hint || '', words = ui.busy || ui.msg;
+  const foot = words ? wrap(words, room - 2).map((line) => T(line, true)) : [].concat(hint).map((line) => T(cut(line, room - 2)));
+  while (foot.length < (page.foot || 1)) foot.push(T()); // or the list would jump as the pointer moves
+  const keys = small ? '' : page.keys || `↑↓ move   enter choose${ui.stack.length > 1 ? '   esc back' : ''}`;
+  const right = page.right || '', title = cut(page.title, room - right.length - 4);
+  const head = [[[` ${title}`, true], [' '.repeat(Math.max(1, room - 2 - title.length - right.length)) + right]], []];
+  const high = rows - head.length - foot.length - 1;
+  let here = 0;
+  let body = page.lines.map((line, i) => {
+    if (!line.id) return [[cut(` ${line.text}`, room), line.bold]];
+    const chosen = line.id === frame.cur; if (chosen) here = i;
+    return [[cut(` ${chosen ? '»' : ' '} ${line.text}`, room), chosen]];
+  });
+  if (body.length > high) {
+    const from = here < high - 1 ? 0 : Math.min(here - high + 2, body.length - high), below = from + high < body.length;
+    body = body.slice(from, from + high);
+    if (below) body[high - 1] = [['   (more below)']];
+    if (from) body[0] = [['   (more above)']];
+  }
+  while (body.length < high) body.push([]);
+  return { page, frame, choices, lines: [...head, ...body, ...foot.map((line) => [[` ${line.text}`, line.bold]]), [[` ${keys}`]]] };
+}
+const esc = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function draw() {
+  const term = $('term'), { lines } = screen();
+  const fits = Math.floor(((document.querySelector('main').clientWidth - parseFloat(getComputedStyle(document.querySelector('main')).paddingLeft) * 2 - 12) / (look.cols * 0.603)) * 10) / 10;
+  term.style.fontSize = `${look.letters === 'big' ? 15 : Math.min(15, fits)}px`;
+  term.className = look.theme;
+  term.innerHTML = lines.map((line) => `<div>${line.map(([text, bold]) => (bold ? `<b>${esc(text)}</b>` : esc(text))).join('') || ' '}</div>`).join('');
+  term.style.width = `calc(${look.cols}ch + 8px)`;
+  for (const b of $('states').querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.id === world.state);
+  $('state').value = world.state; $('brief').textContent = STATES.find((s) => s.id === world.state).go;
+  $('github').value = world.github ? 'yes' : 'no'; $('size').value = `${look.cols}x${look.rows}`; $('theme').value = look.theme; $('letters').value = look.letters;
+  keep();
+}
+function press(key) {
+  if (look.cols < 80 || look.rows < 20 || ui.busy) return;
+  const { page, frame, choices } = screen(), steady = Date.now() - ui.moved >= STEADY;
+  if (key === 'ArrowDown' || key === 'ArrowUp') { if (choices.length) { frame.at = (frame.at + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length; frame.cur = choices[frame.at].id; } ui.msg = ''; ui.moved = 0; }
+  else if (key === 'Escape') { if (frame.name === 'tidy') world.looking = false; pop(); }
+  else if (key === 'Enter' && steady && choices.length) { ui.msg = ''; choices[frame.at].go(); }
+  else if (key === 'd' && steady && page.d) { ui.msg = ''; pressD(); }
+  else if (key === 'f' && steady && page.d) { ui.msg = ''; pressF(); }
+  draw();
+}
+
+// It's as it was after closing this. What was under way goes on: a deletion that was cut off didn't happen.
+
+function keep() { try { localStorage.setItem(KEPT, JSON.stringify({ world, stack: ui.stack, msg: ui.msg, look })); } catch { /* then it starts again */ } }
+function kept() { try { return JSON.parse(localStorage.getItem(KEPT)); } catch { return null; } }
+
+const at = (cur) => { top_().cur = cur; };
+const advised = () => { for (const one of world.trees) world.advice[one.id] = adviceOn(one); endLead(); ui.msg = ''; };
+const STATES = [
+  { id: 'example', fresh: true, name: 'Your .env example, in full', go: '18-import is merged, but its .env.local is only there. Press enter to ask the lead dev, and wait ten seconds. Then move up to 18-import, press f to fix it, and then d to delete it.', set() { at('lead'); } },
+  { id: 'differs', fresh: true, name: 'A .env file that differs', go: '16-metric-units has another .env than recipe-box. You see which settings differ, never what they are. Press f to keep both, or d to see the other choices.', set() { advised(); at('recipe-box/16-metric-units'); } },
+  { id: 'commit', fresh: true, name: 'Files to commit', go: 'Press f. The three files are committed to the branch, which is kept. Then the folder can go.', set() { advised(); at('harbor-shop/9-gift-cards'); } },
+  { id: 'others', fresh: true, name: 'Leftovers, and a merged one', go: 'try-dark-mode has two old screenshots: f lets them go. 12-teapot-photos is merged but has a new file: f commits it, and its branch is then kept.', set() {
+    Object.assign(byId('recipe-box/try-dark-mode'), { files: ['screen-1.png, new', 'screen-2.png, new'], fix: { row: 'let go of its 2 screenshots', f: 'lets them go. They\'re deleted with the folder, and not before.', long: 'Its 2 files are screenshots of the early try. Leftovers.', page: 'its 2 screenshots may go with the folder', doing: 'Noting that the 2 screenshots may go', did: 'The 2 screenshots go when you delete the folder.', cannot: '', now: 'its 2 screenshots go along', after: 'An early try. #31 did it another way, and is on main.', then: { files: null, letGo: 'its 2 screenshots' } } });
+    Object.assign(byId('harbor-shop/12-teapot-photos'), { files: ['docs/photo-sizes.md, new'], fix: { row: 'commit its new file', f: 'commits it to the branch, which is then kept. Nothing is pushed.', long: 'Merged, but a page on photo sizes was written afterwards.', first: 'Commit the file', page: 'its new file is committed to its branch, which is then kept', doing: 'Committing docs/photo-sizes.md', did: 'Committed docs/photo-sizes.md to the branch 12-teapot-photos.', cannot: 'Couldn\'t commit the file.', now: 'its branch has the new file', after: 'Merged, but for a page on photo sizes that\'s in the branch.', then: { files: null, is: 'not', commits: 1, fact: '1 commit since #48 merged', more: '#48 merged, but 1 commit was added after it. Only here.' } } });
+    advised(); at('recipe-box/try-dark-mode'); } },
+  { id: 'fixall', fresh: true, name: 'Several fixes at once', go: 'Press enter. First you see what will happen to each of the three.', set() { advised(); at('fixes'); } },
+  { id: 'fixfails', fresh: true, name: 'A fix that fails', go: 'Press f. The file can\'t be copied, so nothing changes and nothing is lost. Press f again and it works.', set() { byId('recipe-box/18-import').fixFails = true; advised(); at('recipe-box/18-import'); } },
+  { id: 'list', name: 'You open it', go: 'Eleven worktrees. Move with the arrows, tick with enter, and press d to delete the one the pointer is on. The two lines at the bottom say what d would do.', set() { scan(); } },
+  { id: 'merged', name: 'd on a merged one', go: 'Press d. The folder and its branch go at once, as all of it is on main.', set() { at('harbor-shop/12-teapot-photos'); } },
+  { id: 'elsewhere', name: 'A repo ae never worked on', go: 'bird-log has never been used with ae. It\'s on GitHub, so its pull request counts all the same. The first line at the bottom says that ae can\'t tell who\'s at work there.', set() { at('bird-log/colour-picker'); } },
+  { id: 'local', name: 'A repo only on this laptop', go: 'tide-tables isn\'t on GitHub, so it\'s compared with its own main branch, and says so.', set() { at('tide-tables/7-moon-phase'); } },
+  { id: 'empty', name: 'Nothing in it yet', go: 'Someone may have just begun here, so it isn\'t under merged, and "Tick the merged ones" leaves it alone. You can still tick it or press d.', set() { at('tide-tables/spring-tides'); } },
+  { id: 'unmerged', name: 'd on one that isn\'t', go: 'Press d. The folder goes, and the branch is kept with its commits.', set() { at('harbor-shop/11-teapot-zoom'); } },
+  { id: 'ticks', name: 'Several are ticked', go: 'Press enter to delete the five. First you see which branches are kept, and which one would lose files.', set() { for (const id of ['tide-tables/7-moon-phase', 'harbor-shop/12-teapot-photos', 'recipe-box/try-dark-mode', 'harbor-shop/11-teapot-zoom', 'harbor-shop/9-gift-cards']) byId(id).on = true; at('go'); } },
+  { id: 'files', name: 'Files not committed', go: 'You pressed d on one with files that are in no commit. It asks first, and the pointer starts on keeping it.', set() { at('harbor-shop/9-gift-cards'); push('one', { id: 'harbor-shop/9-gift-cards' }); } },
+  { id: 'env', name: 'A .env file only there', go: 'This one is merged, but its .env.local isn\'t in the project\'s own folder. So d asks here too.', set() { at('recipe-box/18-import'); push('one', { id: 'recipe-box/18-import' }); } },
+  { id: 'agent', name: 'An agent at work in it', go: 'You pressed d on one that an agent is working in.', set() { at('harbor-shop/19-emails'); push('one', { id: 'harbor-shop/19-emails' }); } },
+  { id: 'reading', name: 'A lead dev is reading', go: 'You asked a lead dev. It reads all eleven, and its advice comes in one at a time. You can go on meanwhile. Wait about ten seconds for the end.', set() { startLead(); } },
+  { id: 'advice', name: 'The lead dev\'s advice', go: 'It says one line beside each. It ticked the five it thinks can go, and suggests a fix for three. Move to one to read why.', set() { advised(); endLead(); at('recipe-box/18-import'); } },
+  { id: 'leadfails', name: 'The lead dev stops early', go: 'After three, its AI tool fails. What it said stays, and you can ask about the rest.', set() { world.leadFails = true; startLead(); } },
+  { id: 'offline', name: 'GitHub is out of reach', go: 'Only what this laptop can tell for sure is called merged. Set GitHub to "answers" below, then choose "Look again".', set() { world.github = world.seenGithub = false; } },
+  { id: 'partly', name: 'One can\'t be deleted', go: 'Press enter to delete the three. A program is still using one of the folders, so that one stays.', set() { byId('bird-log/colour-picker').stuck = true; for (const id of ['tide-tables/7-moon-phase', 'bird-log/colour-picker', 'harbor-shop/12-teapot-photos']) byId(id).on = true; at('go'); } },
+  { id: 'many', name: 'There are 28', go: 'More than fit. The list scrolls with the pointer, and the up arrow on the first one goes round to the choices at the end.', set() { world.trees = crowd(); } },
+  { id: 'none', name: 'Nothing is left', go: 'Every worktree is gone.', set() { world.trees = []; } },
+];
+function begin(id) {
+  run += 1;
+  world = { state: id, trees: all(), advice: {}, lead: '', github: true, seenGithub: true, looking: false, looked: 0 };
+  ui = { stack: [], msg: '', busy: '', moved: 0 };
+  push('home'); at('more'); push('more'); at('tidy'); push('tidy');
+  STATES.find((s) => s.id === id).set();
+  ui.moved = 0; draw();
+}
+const backToKeys = () => $('term').focus({ preventScroll: true });
+for (const s of STATES) {
+  if (s === STATES[0] || s.id === 'list') { const h = document.createElement('h2'); h.textContent = s.fresh ? 'New in this version' : 'See it when'; $('states').append(h); }
+  const b = document.createElement('button'); b.textContent = s.name; b.dataset.id = s.id; b.onclick = () => { begin(s.id); backToKeys(); }; $('states').append(b);
+  $('state').append(new Option(s.name, s.id));
+}
+$('state').onchange = (e) => { begin(e.target.value); backToKeys(); };
+$('again').onclick = () => { begin(world.state); backToKeys(); };
+$('github').onchange = (e) => { world.github = e.target.value === 'yes'; draw(); backToKeys(); };
+$('size').onchange = (e) => { [look.cols, look.rows] = e.target.value.split('x').map(Number); draw(); backToKeys(); };
+$('theme').onchange = (e) => { look.theme = e.target.value; draw(); backToKeys(); };
+$('letters').onchange = (e) => { look.letters = e.target.value; draw(); backToKeys(); };
+for (const b of $('keys').children) b.onclick = () => press(b.dataset.key);
+addEventListener('resize', draw);
+document.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.target.closest('select, button')) return;
+  if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'd', 'f'].includes(event.key)) return;
+  event.preventDefault(); if (event.repeat && !event.key.startsWith('Arrow')) return; press(event.key);
+});
+
+const was = kept();
+if (was && STATES.some((s) => s.id === was.world?.state)) {
+  world = was.world; ui = { stack: was.stack, msg: was.msg, busy: '', moved: 0 }; Object.assign(look, was.look);
+  if (world.looking) scan();
+  if (world.lead === 'reading') readOn();
+  draw();
+} else begin('list');
+backToKeys();
+</script>
+</html>
