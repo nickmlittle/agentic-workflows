@@ -308,6 +308,12 @@ def test_one_nothing_was_done_in_is_not_called_merged(new_repo, new_tree, github
     assert "There's nothing left to delete." in here.text
 
 
+def test_one_that_was_started_over_is_not_called_merged(new_repo, new_tree, github, git):
+    git("reset", "--hard", "main", cwd=new_tree(new_repo("shop"), "fix"))
+
+    assert "fix" in under(tidy_up(), "Nothing in it yet")
+
+
 def test_one_begun_without_a_commit_is_not_called_empty(new_repo, new_tree, github):
     (new_tree(new_repo("shop"), "fix", commits=0) / "notes.txt").write_text("x", encoding="utf-8")
 
@@ -379,7 +385,8 @@ def test_a_repo_on_something_else_than_github_says_so(new_repo, new_tree, github
 # What's kept
 
 
-@pytest.mark.parametrize("branch", ["trunk", "develop", "release/2.1"])
+@pytest.mark.parametrize("branch", [
+    "trunk", "develop", "release/2.1", "next", "1.x", "v2", "stable/2", "qa", "beta"])
 def test_a_branch_others_start_from_is_never_deleted(new_repo, new_tree, github, git, branch):
     repo = new_repo("shop")
     tree = new_tree(repo, branch, pushed=True)
@@ -461,7 +468,108 @@ def test_a_commit_pushed_after_the_look_stays_on_github(
     press(here, "d")
 
     assert git("rev-parse", "fix", cwd=home / "github" / "shop.git") == theirs
-    assert "Couldn't delete fix on origin." in flat(here)
+    assert repo.with_name("shop-fix").exists() and "it has changed since you looked" in flat(here)
+    press(here, "d")
+    assert branches(git, repo) == ["main"]
+    assert git("rev-parse", "fix", cwd=home / "github" / "shop.git") == theirs
+
+
+def test_a_branch_with_another_pull_request_open_stays_on_github(
+    new_repo, new_tree, squash, github, git
+):
+    """GitHub closes a pull request when its branch is deleted."""
+    repo = new_repo("shop")
+    tip = squash(new_tree(repo, "fix", pushed=True), 3)
+    github.add(4, "fix", tip, state="OPEN", into="release/2")
+
+    here = tidy_up().to("fix")
+    assert "deletes the folder and its branch here. GitHub's stays, as #4 is open." in here.text
+    press(here, "d")
+
+    assert branches(git, repo) == ["main"] and "fix" in on_github(git, repo)
+
+
+def test_a_branch_that_stays_here_stays_on_github_too(new_repo, new_tree, squash, git):
+    """git keeps one that another worktree has checked out."""
+    repo = new_repo("shop")
+    squash(new_tree(repo, "fix", pushed=True), 7)
+    git("worktree", "add", "--force", str(repo.with_name("shop-again")), "fix", cwd=repo)
+
+    here = press(tidy_up().to("fix"), "d")
+
+    assert "Its branch is kept" in flat(here)
+    assert "fix" in branches(git, repo) and "fix" in on_github(git, repo)
+
+
+# What was merged when the list was made may not be any more
+
+
+@pytest.fixture
+def merged_then_not(new_repo, new_tree, github, git):
+    """Merged into main, and a way to take it back out of there."""
+
+    def run(shared):
+        repo = new_repo("tide", shared)
+        tree = new_tree(repo, "moon", pushed=shared)
+        before = git("rev-parse", "main", cwd=repo)
+        if shared:
+            git("push", "--quiet", "origin", "moon:main", cwd=repo)
+            undo = lambda: git("push", "--quiet", "--force", "origin", f"{before}:main", cwd=repo)
+        else:
+            git("merge", "--ff-only", "moon", cwd=repo)
+            undo = lambda: git("reset", "--hard", before, cwd=repo)
+        return repo, tree, undo
+
+    return run
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_only_branch_with_the_work_is_kept_if_main_no_longer_has_it(
+    merged_then_not, git, shared
+):
+    repo, tree, undo = merged_then_not(shared)
+    here = tidy_up().choose("Tick the merged one")
+    undo()
+
+    here.choose("Delete the one ticked")
+
+    assert tree.exists() and "moon" in branches(git, repo)
+    assert not shared or "moon" in on_github(git, repo)
+    assert "it has changed since you looked" in flat(here)
+    here.panel.move(0)
+    assert "moon" in under(here, "Not merged: its branch is kept")
+
+
+def test_it_is_kept_too_if_main_loses_it_while_the_agent_closes(
+    merged_then_not, git, terminal, monkeypatch
+):
+    repo, tree, undo = merged_then_not(False)
+    save_project("tide", LOCAL)
+    opening.quick_task("tide", "other", print)
+    path = agents.record_path("tide-other")
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")),
+                                "folder": str(tree)}), encoding="utf-8")
+    hear("tide-other", "finished")
+    really_close = terminal.close
+    monkeypatch.setattr(terminal, "close", lambda window: (undo(), really_close(window)))
+
+    press(tidy_up().to("moon"), "d")
+
+    assert tree.exists() and "moon" in branches(git, repo)
+
+
+def test_nothing_is_pushed_for_a_project_kept_on_this_laptop_since_the_look(
+    new_repo, new_tree, squash, git
+):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "fix", pushed=True)
+    squash(tree, 3)
+    here = tidy_up().to("fix")
+    save_project("shop", LOCAL)
+
+    press(here, "d")
+
+    assert tree.exists() and "fix" in branches(git, repo) and "fix" in on_github(git, repo)
 
 
 # Projects whose work stays on this laptop, and those ae can't be sure of
@@ -494,6 +602,62 @@ def test_a_project_kept_on_this_laptop_never_contacts_a_remote(
     asked = {word for args in calls for word in args[:2]}
     assert "worktree" in asked  # it was listening
     assert not asked & {"gh", "fetch", "pull", "push", "ls-remote"}
+
+
+def test_one_squashed_in_a_project_kept_on_this_laptop_is_not_called_unmerged(
+    new_repo, new_tree, squash, git
+):
+    """The lead's answer of 26 December: it was compared with this laptop's main only."""
+    repo = new_repo("shop")
+    squash(new_tree(repo, "fix", commits=2, pushed=True), 9)
+    save_project("shop", LOCAL)
+
+    here = tidy_up().to("fix")
+
+    assert "2 commits, not in main here" in under(here, "Can't tell if it's merged")
+    assert "Compared with this laptop's main only." in here.text
+    assert "Not merged" not in here.text and "only here" not in here.text
+    assert "can't be reached" not in here.text and "Look again" not in here.text
+
+
+def test_a_copy_on_github_is_mentioned_for_a_project_kept_on_this_laptop(
+    new_repo, new_tree, gh, git
+):
+    repo = new_repo("shop")
+    new_tree(repo, "fix", commits=2, pushed=True)
+    save_project("shop", LOCAL)
+
+    assert "2 commits, and GitHub has a copy." in tidy_up((110, 24)).to("fix").text
+
+
+def test_commits_of_a_colleague_on_top_do_not_make_it_only_here(
+    new_repo, new_tree, github, commit, git, home
+):
+    repo = new_repo("shop")
+    new_tree(repo, "fix", commits=2, pushed=True)
+    other = home / "colleague"
+    git("clone", "--quiet", "-b", "fix", str(home / "github" / "shop.git"), str(other), cwd=home)
+    commit(other, "more.txt")
+    git("push", "--quiet", "origin", "fix", cwd=other)
+
+    here = tidy_up((110, 24)).to("fix")
+
+    assert "2 commits, and GitHub has others" in under(here, "Not merged")
+    assert "only here" not in here.text and "no copy" not in here.text
+
+
+def test_a_remote_called_something_else_is_not_looked_at_and_it_says_so(
+    new_repo, new_tree, squash, git
+):
+    repo = new_repo("shop")
+    squash(new_tree(repo, "fix", pushed=True), 9)
+    git("remote", "rename", "origin", "upstream", cwd=repo)
+
+    here = tidy_up().to("fix")
+
+    assert "1 commit, not in main here" in under(here, "Can't tell if it's merged")
+    assert "Only compared with main here, as it has no origin. Someone" in here.text
+    assert "only here" not in here.text and "stays on this laptop" not in here.text
 
 
 def test_with_settings_that_cannot_be_read_nobody_is_asked_and_the_branch_stays(
@@ -654,10 +818,10 @@ def test_one_that_git_cannot_remove_safely_says_why_and_stays(
     here = tidy_up().to("fix")
     assert "! ae can't delete it safely" in here.text
     press(here, "d")
-    assert why in flat(here)
+    assert why in here.panel.message
     here.panel.enter()
 
-    assert why in flat(here) and "[x]" not in here.text
+    assert why in here.panel.message and "[x]" not in here.text
     assert tree.exists()
 
 
@@ -700,7 +864,7 @@ def test_one_that_has_changed_since_the_look_stays(
     press(here, "d")
 
     assert tree.exists() and "fix" in branches(git, repo) and "fix" in on_github(git, repo)
-    assert "is still there. It has changed since you looked." in flat(here)
+    assert "is still there: it has changed since you looked." in flat(here)
     here.panel.message = ""
     row = next(line for line in here.lines() if "[ ]" in line)
     assert "merged as #7" not in row  # it's shown as it is now
@@ -732,7 +896,7 @@ def test_what_an_agent_does_as_it_closes_is_kept(
     press(here, "d")
 
     assert tree.exists() and "fix" in branches(git, repo) and "fix" in on_github(git, repo)
-    assert "It has changed since you looked" in flat(here)
+    assert "it has changed since you looked" in flat(here)
 
 
 def test_files_the_owner_agreed_to_lose_stay_if_there_are_more(new_repo, new_tree, github):
@@ -743,7 +907,7 @@ def test_files_the_owner_agreed_to_lose_stay_if_there_are_more(new_repo, new_tre
 
     here.choose("Delete it, and lose the 1 file")
 
-    assert (tree / "two.txt").exists() and "It has changed since you looked" in flat(here)
+    assert (tree / "two.txt").exists() and "it has changed since you looked" in flat(here)
     assert "! 2 files not committed" in press(here, "x").to("fix").choose("fix").text
 
 
@@ -820,7 +984,7 @@ def test_an_agent_that_began_since_the_look_keeps_its_worktree(task, terminal):
     press(here, "d")
 
     assert task.exists() and opened(terminal) == ["shop-fix-login"]
-    assert "An agent has begun there since you looked" in flat(here)
+    assert "an agent has begun there since you looked" in flat(here)
     here.panel.move(0)
     assert "! its agent is working" in here.text
 
@@ -838,7 +1002,7 @@ def test_an_agent_that_will_not_close_does_not_stop_the_next(
     here = tidy_up().choose("fix-login", "other", "Delete the 2 ticked", "Delete these 2")
 
     assert task.exists() and not other.exists()
-    assert "shop fix-login is still there. It won't close." in flat(here)
+    assert "shop fix-login is still there: it won't close." in flat(here)
 
 
 def test_ae_says_when_it_cannot_tell_who_is_there(new_repo, new_tree, github, task, standin_tool):
@@ -934,7 +1098,7 @@ def test_a_folder_in_use_stays_whole_with_its_branch(several, monkeypatch, git):
     here = tidy_up().choose(" begun", " empty", "Delete the 2 ticked", "Delete these 2")
 
     assert several["begun"].is_dir() and not several["empty"].exists()
-    assert "shop begun is still there. A program is using its folder." in flat(here) and "begun" in branches(git, several["begun"])
+    assert "shop begun is still there: a program is using its folder." in flat(here) and "begun" in branches(git, several["begun"])
 
 
 # The keys
@@ -996,6 +1160,16 @@ def test_worktrees_anywhere_in_the_projects_folder_are_listed(
     assert "shop  old" in here.text and "far   near" in here.text and "outside" not in here.text
     press(here.to("old"), "d")
     assert not deep.exists() and repo.is_dir()
+
+
+def test_a_repo_inside_an_ordinary_folder_is_looked_at_too(new_repo, new_tree, github, git):
+    repo = new_repo("client/shop")
+    tree = new_tree(repo, "fix")
+
+    here = tidy_up()
+    press(here.to("fix"), "d")
+
+    assert not tree.exists() and "fix" in branches(git, repo)
 
 
 @pytest.mark.parametrize("breaks", ["repo", "worktree", "bare"])

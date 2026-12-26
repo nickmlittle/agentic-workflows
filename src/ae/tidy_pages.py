@@ -67,6 +67,12 @@ def _and(words: Sequence[str]) -> str:
     return " and ".join(filter(None, [", ".join(words[:-1]), *words[-1:]]))
 
 
+def _as_a_part(why: str) -> str:
+    """Of a sentence that has begun."""
+    why = plain(why)
+    return why[:1].lower() + why[1:] if why[1:2].islower() or why.startswith("A ") else why
+
+
 def _named(one: Listed) -> str:
     return plain(f"{one.project} {one.name}")
 
@@ -86,9 +92,10 @@ def _changed(one: Listed) -> str:
 
 
 def _is_out_of_reach(one: Listed) -> bool:
-    """Rather than on something else than GitHub, or with a main branch that ae can't tell."""
+    """GitHub was asked and didn't answer. Rather than a repo that's elsewhere, or kept here."""
     found = one.found
-    return bool(found.around.base) and "known GitHub host" not in str(found.pulls)
+    asked = bool(found.around.base) and not found.around.only_here
+    return found.kind == UNSURE and asked and "known GitHub host" not in str(found.pulls)
 
 
 def _cannot_go(one: Listed) -> bool:
@@ -127,8 +134,8 @@ def _own(found: worktrees.Found) -> int:
 
 def _where(found: worktrees.Found) -> str:
     """Where those are besides here."""
-    if found.around.base and found.around.base.local:
-        return "only here"
+    if found.only_here is None:
+        return "and GitHub has others"
     if not found.only_here:
         return "on GitHub too"
     return "only here" if found.only_here >= _own(found) else f"{found.only_here} only here"
@@ -161,7 +168,7 @@ def _fact(one: Listed) -> str:
     if found.kind in (MERGED, EMPTY):
         if found.pull:
             return f"merged as #{found.pull.number}"
-        alone = "only on this laptop" if base and base.local else ""
+        alone = "only on this laptop" if base and base.local and not found.around.shared else ""
         if found.kind == EMPTY:
             return alone or "no commits of its own"
         return ", ".join(filter(None, ["merged", alone]))
@@ -171,7 +178,17 @@ def _fact(one: Listed) -> str:
         return "ae can't compare it"
     if found.since:
         return f"{_count(found.since, 'commit')} since #{found.pull.number} merged"
+    if found.around.only_here:
+        return f"{_count(found.commits, 'commit')}, not in {base.main} here"
     return f"{_count(found.commits, 'commit')}, {_where(found)}"
+
+
+def _copies(found: worktrees.Found) -> str:
+    """How many commits, and where."""
+    where = _where(found)
+    said = {"on GitHub too": " and GitHub has a copy", "only here": " and no copy anywhere else",
+            "and GitHub has others": " and GitHub has others on that branch"}
+    return f"{_count(found.commits, 'commit')},{said.get(where, f' {where}')}."
 
 
 def _more(one: Listed) -> str:
@@ -179,15 +196,17 @@ def _more(one: Listed) -> str:
     found, main = one.found, plain(one.project)
     base, shared = found.around.base, found.around.shared
     home = ""
-    if base and base.local:
-        home = (f"The work of {main} stays on this laptop." if shared
-                else f"{main} is only on this laptop.")
+    if base and base.local and not shared:
+        home = f"{main} is only on this laptop."
+    elif found.around.kept:
+        home = f"The work of {main} stays on this laptop."
     commits = _count(found.commits, "commit")
     if found.kind == MERGED:
         if found.pull:
             return f"Merged as #{found.pull.number}."
-        return f"Merged into its own {plain(base.main)}. {home}" if home else (
-            f"All of it is on {plain(base.main)}.")
+        if base.local:
+            return f"Merged into its own {plain(base.main)}. {home}".strip()
+        return f"All of it is on {plain(base.main)}."
     if found.kind == EMPTY:
         return "No commits and no files of its own."
     if found.kind == OPEN:
@@ -199,11 +218,15 @@ def _more(one: Listed) -> str:
     if base is None:
         return found.around.why
     if found.kind == UNSURE:
-        why = ("GitHub can't be asked whether it's merged." if _is_out_of_reach(one)
-               else "It isn't on GitHub, so ae can't tell.")
-        copy = {"on GitHub too": ", and GitHub has a copy" if _is_out_of_reach(one)
-                else ", and origin has a copy"}
-        return f"{why} {commits}{copy.get(_where(found), f', {_where(found)}')}."
+        if found.around.only_here:
+            if not found.around.kept:
+                return f"Only compared with {plain(base.main)} here, as it has no origin."
+            why = f"Compared with this laptop's {plain(base.main)} only."
+            # What git last heard. Without a copy that it knows of, there may still be one.
+            return f"{why} {_copies(found)}" if found.on_origin else why
+        if _is_out_of_reach(one):
+            return f"GitHub can't be asked whether it's merged. {_copies(found)}"
+        return f"It isn't on GitHub, so ae can't tell. {commits}."
     if home:
         return f"{commits}, not in its own {plain(base.main)}. {home}"
     if found.pull and found.since:
@@ -212,9 +235,7 @@ def _more(one: Listed) -> str:
         return f"#{found.pull.number} merged, but {added} after it.{where}"
     if found.pull:
         return f"#{found.pull.number} merged, but with another last commit. {commits} here."
-    where = _where(found)
-    copies = {"on GitHub too": ", and GitHub has a copy", "only here": ", and no copy anywhere else"}
-    return f"{commits}{copies.get(where, f', {where}')}."
+    return _copies(found)
 
 
 def _about(one: Listed, wide: int, whole: bool) -> str:
@@ -264,6 +285,9 @@ def _what_d_does(one: Listed, wide: int, only: bool) -> str:
         says = [f"d deletes the folder and {branch}."]
         if found.origin_goes:
             says = [f"d deletes the folder and {branch}, here and on GitHub."]
+        elif found.on_origin and found.still_open:
+            says = [f"d deletes the folder and {branch} here. GitHub's stays, as "
+                    f"#{found.still_open} is open.", f"d deletes the folder and {branch} only here."]
         elif found.on_origin:
             says = [f"d deletes the folder and {branch} here. The one on GitHub stays.",
                     f"d deletes the folder and {branch} only here."]
@@ -436,7 +460,7 @@ def _acts(
             words = f"Tick the {len(easy)} merged ones with nothing to lose"
         tick = partial(listing.ticked.update, [one.id for one in easy])
         acts.append(Row("go", words, tick, "Then enter again deletes them"))
-    unsure = [one for one in listing.in_order if one.found.kind == UNSURE]
+    unsure = [one for one in listing.in_order if _is_out_of_reach(one)]
     if listing.done and (unsure or listing.problems):
         hint = "Looks once more"
         if unsure:
@@ -698,5 +722,5 @@ def _what_came_of(result: tidying.Deleted) -> str:
             if any(one.found.kind == EMPTY for one, _ in gone):
                 why = "nothing in them was missing from main"
             said.append(f"Their branches went too, as {why}.")
-    said += [f"{_named(one)} is still there. {plain(why)}" for one, why in result.stuck]
+    said += [f"{_named(one)} is still there: {_as_a_part(why)}" for one, why in result.stuck]
     return " ".join([*said, *map(plain, result.notes)])

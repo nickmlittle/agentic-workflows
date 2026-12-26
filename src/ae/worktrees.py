@@ -185,11 +185,13 @@ ANSWERS_WITHIN = 15  # seconds, for origin and GitHub each
 FETCHES_WITHIN = 30
 LOOKS_WITHIN = 60  # for all of it. What's left then is named, but not listed.
 AT_ONCE = threading.BoundedSemaphore(8)  # questions to GitHub
+DEEP = 3  # how many ordinary folders a repo may be in, inside the projects folder
 
 # Branches that others start from. Fully merged, they'd look finished with.
 SHARED = re.compile(
-    r"main|master|trunk|develop|development|dev|staging|stable|production|prod|gh-pages"
-    r"|releases?([/-]v?\d.*|/.*)?",
+    r"main|master|trunk|develop|development|dev|next|staging|production|prod|qa|testing"
+    r"|alpha|beta|canary|nightly|gh-pages|stable([/-].*)?|releases?([/-]v?\d.*|/.*)?"
+    r"|v\d+(\.[\dx]+)*|\d+(\.[\dx]+)+",  # such as v2 and 1.x, but not 12, which may be a ticket
     re.IGNORECASE,
 )
 SETTING = re.compile(r"(?:export\s+)?([A-Z][A-Z0-9_]{0,60})\s*=(.*)")
@@ -236,7 +238,13 @@ class Around:
     base: Base | None  # None if ae can't tell which branch is the main one
     answered: bool = True  # whether origin could be asked, if there is one
     shared: bool = False  # it has a remote
+    kept: bool = False  # the owner chose to keep its work on this laptop, so GitHub isn't asked
     why: str = ""  # why it couldn't be asked, or there's no base
+
+    @property
+    def only_here(self) -> bool:
+        """It's compared with this laptop's main, though it may have been merged elsewhere."""
+        return bool(self.base) and self.base.local and self.shared
 
 
 @dataclass(frozen=True)
@@ -252,9 +260,10 @@ class Found:
     commits: int = 0  # that main hasn't got
     since: int = 0  # of those, how many came after `pull` was merged
     on_origin: str = ""  # the branch's last commit there, as far as is known
-    only_here: int = 0  # commits that origin hasn't got either
+    only_here: int | None = 0  # commits that origin hasn't got either. None if that's not known.
     branch_goes: bool = False
     origin_goes: bool = False  # the branch on GitHub too
+    still_open: int = 0  # another pull request from it, which GitHub would close
     keeps: str = ""  # why its branch is kept, if that isn't because of what's in it
 
     @property
@@ -350,7 +359,7 @@ def look_everywhere(tell: Callable[[News], None]) -> None:
 
 
 def delete(
-    found: Found, tell: Tell, close_agents: Callable[[], None], at_work: bool = False
+    found: Found, tell: Tell, close_agents: Callable[[], bool], at_work: bool = False
 ) -> bool:
     """Delete the folder, and its branch if that has nothing main hasn't. Whether the branch went.
 
@@ -358,11 +367,14 @@ def delete(
 
     The owner has seen what would be lost. So if anything has changed since, nothing goes. Only
     if they know that an agent is `at_work` there may it have changed more files, or committed
-    to a branch that's kept.
+    to a branch that's kept. `close_agents` says whether there were any.
     """
     _as_it_was(found, at_work)
-    close_agents()
+    _still_merged(found)
+    closed = close_agents()
     _wait_until_unused(found.tree.folder)
+    if closed:  # which can take a while
+        _still_merged(found)
     now = _as_it_was(found, at_work)  # an agent can still write or commit as it closes
     # git refuses if there are such files, so without --force it looks for new ones once more.
     said: list[str] = []
@@ -415,22 +427,34 @@ def _repos_here() -> tuple[list[Path], list[Path]]:
 
     And those worktrees whose repo has no main checkout.
     """
-    folder, mains, bare = load_settings().projects_path, {}, []
-    for main in main_checkouts():
-        with suppress(OSError):
-            if any((main / ".git" / "worktrees").iterdir()):
-                mains.setdefault(main.resolve(), main)
-    names = sorted(os.listdir(folder)) if folder.is_dir() else []
-    for name in names:  # one here may belong to a repo that's somewhere else
+    top, mains, bare = load_settings().projects_path, {}, []
+    for folder in _checkouts_in(top, os.listdir(top), DEEP) if top.is_dir() else ():
         with suppress(OSError, AeError):
-            if not (folder / name / ".git").is_file():
+            if (folder / ".git").is_dir():
+                kept = folder / ".git" / "worktrees"
+                if kept.is_dir() and any(kept.iterdir()):
+                    mains.setdefault(folder.resolve(), folder)
                 continue
-            main = main_of(folder / name)
+            main = main_of(folder)  # which may be somewhere else
             if main and _is_main_checkout(main):
                 mains.setdefault(main.resolve(), main)
-            elif identity(folder / name):
-                bare.append(folder / name)
+            elif identity(folder):
+                bare.append(folder)
     return list(mains.values()), bare
+
+
+def _checkouts_in(top: Path, names: list[str], deep: int) -> Iterable[Path]:
+    """Every checkout in a folder and in the ordinary folders there, without asking git."""
+    for name in sorted(names):
+        folder, inside = top / name, []
+        with suppress(OSError):  # one that this laptop won't open
+            if (folder / ".git").exists():
+                yield folder
+            elif deep and folder.is_dir() and not folder.is_symlink():
+                if not name.startswith(".") and name not in _installed():
+                    inside = os.listdir(folder)
+        if inside:
+            yield from _checkouts_in(folder, inside, deep - 1)
 
 
 def _worktrees_of(main: Path) -> list[Worktree]:
@@ -457,13 +481,14 @@ def _around(main: Path) -> Around:
         try:
             base = _on_this_laptop(Worktree(main.name, "", main, main))
         except AeError as error:
-            return Around(None, False, remotes, str(error))
+            return Around(None, False, remotes, why=str(error))
         if base:
-            return Around(replace(base, branches=_known_on_origin(main)), True, remotes)
+            return Around(replace(base, branches=_known_on_origin(main)), True, remotes, kept=True)
     if _ask(main, "remote", "get-url", "origin").returncode:
         name = _likely_main(_branches(main))
         if not name:
-            return Around(None, True, remotes, "ae can't tell which branch is the main one.")
+            why = "ae can't tell which branch is the main one."
+            return Around(None, True, remotes, why=why)
         return Around(Base(name, f"refs/heads/{name}", {}, local=True), True, remotes)
     try:
         return Around(_origin_now(main), True, True)
@@ -472,7 +497,7 @@ def _around(main: Path) -> Around:
         name = _ask(main, "symbolic-ref", "--quiet", head).stdout.strip()[len(_on_origin("")) :]
         name = name if name in known else _likely_main(known)
         base = Base(name, _on_origin(name), known) if name else None
-        return Around(base, False, True, str(error))
+        return Around(base, False, True, why=str(error))
 
 
 def _likely_main(branches: Iterable[str]) -> str:
@@ -502,6 +527,8 @@ def _look_at(tree: Worktree, around: Around) -> Found:
     pulls: tuple[Pull, ...] | str = ()
     if around.base is None:
         pulls = around.why
+    elif around.only_here:
+        pulls = "GitHub isn't asked about it."
     elif state.branch and not around.base.local:
         with AT_ONCE:
             pulls = _pulls_of(tree.main, state.branch)
@@ -597,8 +624,10 @@ def _judge(
     known = () if isinstance(pulls, str) else pulls
     theirs = base.branches.get(branch, "") if base and branch else ""
     commits = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}")) if base else 0
-    only_here = commits
-    if theirs and not _ask(main, "cat-file", "-e", f"{theirs}^{{commit}}").returncode:
+    only_here: int | None = commits
+    if theirs and _ask(main, "cat-file", "-e", f"{theirs}^{{commit}}").returncode:
+        only_here = None  # someone went on from it, or did it over
+    elif theirs:
         only_here = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}", f"^{theirs}"))
 
     into_main = [one for one in known if base and one.state == "MERGED" and one.into == base.main]
@@ -620,13 +649,14 @@ def _judge(
 
     keeps = _why_keep(tree, branch, base)
     branch_goes = bool(branch) and kind in (MERGED, EMPTY) and not keeps
+    still_open = next((one.number for one in known if one.state == "OPEN" and not one.from_fork), 0)
     origin_goes = bool(
-        branch_goes and kind == MERGED and theirs and around.answered and not base.local
+        branch_goes and kind == MERGED and not still_open and theirs and around.answered and not base.local
         and (theirs in (tip, pull and pull.tip) or _contains(main, tip, theirs)
              or _contains(main, base.main_ref, theirs))
     )
     return Found(tree, state, around, pulls, kind, pull, commits, since, theirs, only_here,
-                 branch_goes, origin_goes, keeps)
+                 branch_goes, origin_goes, still_open, keeps)
 
 
 def _why_keep(tree: Worktree, branch: str, base: Base | None) -> str:
@@ -649,8 +679,10 @@ def _was_worked_on(main: Path, branch: str, tip: str, main_ref: str) -> bool:
     If not, someone may have just begun.
     """
     if branch:
-        log = _ask(main, "reflog", "show", "--format=%gs", f"refs/heads/{branch}").stdout
-        if re.search(r"^(commit|cherry-pick|revert|am)\b", log, re.MULTILINE):
+        log = _ask(main, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}").stdout
+        made = re.findall(r"^(\w+) (?:commit|cherry-pick|revert|am)\b", log, re.MULTILINE)
+        # Not those that were taken back since, to start over.
+        if tip in made or any(_contains(main, tip, one) for one in made[:50]):
             return True
     # One that main itself was at is where a branch starts. Any other was merged into it.
     line = _git(main, "rev-list", "--first-parent", main_ref, "--not", f"{tip}^@")
@@ -668,6 +700,20 @@ def _as_it_was(found: Found, at_work: bool) -> State:
     if now.stays:
         raise AeError(now.stays)
     return now
+
+
+def _still_merged(found: Found) -> None:
+    """Refuse if its branch was to go, and main has lost its work since, or it may not be pushed.
+
+    So the settings, git and GitHub are all asked again.
+    """
+    if not found.branch_goes:
+        return
+    now = _look_at(found.tree, _around(found.tree.main))
+    if (now.kind, now.branch_goes, now.origin_goes) != (found.kind, True, found.origin_goes):
+        raise Changed(now)
+    if found.origin_goes and now.on_origin != found.on_origin:
+        raise Changed(now)
 
 
 def _in_short(error: Exception, folder: Path) -> str:
@@ -915,8 +961,8 @@ def _delete_branch(main: Path, branch: str, tip: str, theirs: str | None, tell: 
     deleted = _ask(main, "branch", "--quiet", "-D", branch)
     if deleted.returncode:
         tell(f"Couldn't delete the branch {branch}. {_why(deleted)}")
-    else:
-        tell(f"Deleted the branch {branch}.")
+        return
+    tell(f"Deleted the branch {branch}.")
     if theirs:
         # Only if it's still at the commit that was checked.
         lease = f"--force-with-lease=refs/heads/{branch}:{theirs}"

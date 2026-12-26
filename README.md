@@ -97,7 +97,7 @@ git signs each change with your name and email, and anyone you share the project
 
 The panel needs a window of at least 80 by 20.
 
-**Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, not merged. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The two lines at the bottom say what `d` would do.
+**Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, can't tell, not merged. It finds repos in the projects folder itself and up to three folders deeper. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The two lines at the bottom say what `d` would do.
 
 - **Merged:** the folder and its branch go, here and on GitHub. A squash merge counts only if the branch's last commit is the one that was merged.
 - **Not merged, or a pull request is open:** the folder goes, and its branch is kept with its commits. Branches that others start from, such as `main`, `develop` and `release/2.1`, are always kept.

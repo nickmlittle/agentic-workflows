@@ -94,7 +94,7 @@ def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
         tell(f"{number} of {len(chosen)}: {one.project} {one.name}")
         closed: List[str] = []
 
-        def close_agents(one: Listed = one, closed: List[str] = closed) -> None:
+        def close_agents(one: Listed = one, closed: List[str] = closed) -> bool:
             now = replace(one, agents=_doing_in(one.found))
 
             def refuse(agent: agents.Agent) -> None:
@@ -106,6 +106,7 @@ def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
             for name, _, _ in now.agents:
                 agents.close_unless(name, refuse)
                 closed.append(name)
+            return bool(closed)
 
         try:
             went = worktrees.delete(one.found, done.notes.append, close_agents, bool(one.at_work))
