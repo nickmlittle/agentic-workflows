@@ -252,7 +252,7 @@ def test_all_fixes_at_once_first_say_what_will_happen_to_each(shop, git, dev):
 
     for line in ("its 2 files are committed to its branch, which is kept",
                  "its .env is kept in shop as .env.from-units",
-                 "its file may go with the folder"):
+                 "its new file may go with the folder"):
         assert line in here.text
     assert "the repo's own commit checks don't run" in flat(here)
     assert not (repo / ".env.from-units").exists()
@@ -266,7 +266,7 @@ def test_all_fixes_at_once_first_say_what_will_happen_to_each(shop, git, dev):
     assert (shop["dark"] / "screen.txt").exists()
     here.panel.move(0)
     here.choose("Delete the 4 ticked")
-    assert "its file go too" not in here.text and "its file goes too" in here.text
+    assert "its new file goes too" in here.text
     here.choose("Delete these 4")
     assert not any(tree.exists() for tree in shop.values())
     assert branches(git, repo) == ["cards", "dark", "main", "units"]
@@ -405,6 +405,13 @@ def test_from_the_page_that_d_shows_it_can_be_asked_about_that_one(imports, dev)
     press(here, "d").choose("Copy .env.local to recipe-box, then delete the folder")
     assert not imports.exists()
     assert here.panel.message == "Deleted recipe-box 18-import and its branch."
+
+
+def test_letting_go_is_no_second_way_to_delete_it_and_lose_them(shop, dev):
+    here = press(tidy_up().choose("Ask a lead dev about all 4").to("dark"), "d")
+
+    assert "Delete it, and lose the 1 file" in here.text
+    assert "then delete the folder" not in here.text and "Ask a lead dev" not in here.text
 
 
 @pytest.mark.parametrize("asked", [False, True])
@@ -685,7 +692,7 @@ def test_a_merged_one_with_a_new_file_is_not_merged_any_more_once_that_is_commit
 
     press(here, "f")
 
-    assert "Committed the file to the branch photos." in here.panel.message
+    assert "Committed sizes.md to the branch photos." in here.panel.message
     here.panel.move(0)
     assert "photos" in under(here, "Not merged: its branch is kept")
     press(here.to("photos"), "d")
@@ -721,6 +728,40 @@ def test_a_commit_that_fails_leaves_what_was_staged_as_it_was(shop, fix, git):
         fix(tree, files="commit")
 
     assert git("status", "--porcelain", cwd=tree) == before
+
+
+def test_adding_files_runs_no_hook_either(shop, fix, monkeypatch):
+    """git has one for whenever what's staged changes."""
+    seen, really = [], worktrees._ask
+
+    def ask(folder, *args, **more):
+        seen.append(args)
+        return really(folder, *args, **more)
+
+    monkeypatch.setattr(worktrees, "_ask", ask)
+    fix(shop["cards"], files="commit")
+
+    changing = [args for args in seen if {"add", "commit"} & set(args)]
+    assert len(changing) == 2
+    assert all(args[0] == "-c" and args[1].startswith("core.hooksPath=") for args in changing)
+
+
+def test_a_commit_that_was_made_all_the_same_is_not_half_undone(shop, fix, git, monkeypatch):
+    """Such as when git takes too long afterwards."""
+    tree, really = shop["cards"], worktrees._ask
+
+    def ask(folder, *args, **more):
+        done = really(folder, *args, **more)
+        if "commit" in args:
+            raise AeError("git took too long.")
+        return done
+
+    monkeypatch.setattr(worktrees, "_ask", ask)
+    with pytest.raises(worktrees.NotFixed, match="took too long"):
+        fix(tree, files="commit")
+
+    assert git("status", "--porcelain", cwd=tree) == ""
+    assert git("show", "cards:price.txt", cwd=tree) == "1"
 
 
 def test_without_a_name_git_asks_for_one_before_anything_is_changed(shop, dev, nameless, git):
@@ -771,8 +812,8 @@ def test_a_fix_for_two_things_does_both(imports, dev, git):
     (imports / "notes.txt").write_text("x", encoding="utf-8")
     dev.answers["18-import"] = {**COPY, "files": "commit"}
     here = tidy_up((100, 30)).choose("Ask a lead dev about it").to("18-import")
-    assert "fix: copy .env.local to recipe-box and commit its file" in here.text
-    assert ("f copies .env.local to recipe-box and commits its file: no push, no commit checks."
+    assert "fix: copy .env.local to recipe-box and commit its new file" in here.text
+    assert ("f copies .env.local to recipe-box and commits its new file: no push, no commit checks."
             ) in here.text
 
     press(here, "f")
@@ -785,11 +826,11 @@ def test_a_fix_for_two_things_does_both(imports, dev, git):
 def test_files_let_go_stay_until_the_folder_goes_and_only_those(shop, dev):
     here = tidy_up().choose("Ask a lead dev about all 4").to("dark")
     press(here, "f")
-    assert here.panel.message == ("Its file goes when you delete the folder. "
+    assert here.panel.message == ("Its new file goes when you delete the folder. "
                                   "It can go now, and is ticked.")
     assert (shop["dark"] / "screen.txt").exists()
     here.to("dark").panel.move(0)
-    assert "d deletes the folder with its file, and keeps the branch." in here.text
+    assert "d deletes the folder with its new file, and keeps the branch." in here.text
     (shop["dark"] / "more.txt").write_text("x", encoding="utf-8")
 
     press(here, "d")
@@ -807,6 +848,30 @@ def test_nothing_is_wider_or_higher_than_the_window(shop, dev, size):
         for _ in range(9):
             assert max(map(width, here.lines())) <= size[0] - 1 and len(here.lines()) <= size[1]
             here.panel.move(1)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_list_that_just_fits_does_not_scroll(new_repo, new_tree, github, dev, asked):
+    repo = new_repo("shop")
+    for number in range(13):  # with a heading, three choices and what's around it, that's 20 or 21
+        new_tree(repo, f"{number}-x")
+    here = tidy_up((80, 21 + asked))
+    if asked:
+        press(here, "a")
+        here.panel.move(0)
+
+    assert "more below" not in here.text and "Back" in here.text
+
+
+def test_from_the_page_that_d_shows_files_can_be_committed_first(shop, dev, git):
+    here = press(tidy_up().choose("Ask a lead dev about all 4").to("cards"), "d")
+    assert "The repo's own commit checks don't run." in flat(here.to("Commit the 2 files"))
+
+    here.choose("Commit the 2 files, then delete the folder")
+
+    assert here.panel.message == "Deleted shop cards. Its branch is kept, with 2 commits."
+    assert not shop["cards"].exists()
+    assert git("show", "cards:price.txt", cwd=shop["done"].with_name("shop")) == "1"
 
 
 def test_a_branch_in_two_folders_is_not_promised_to_go(new_repo, new_tree, squash, git):

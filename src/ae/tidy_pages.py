@@ -484,7 +484,7 @@ def _list(
             out.append(Text())
     if beside:
         out += [*beside, *([Text()] if roomy else [])]
-    if not roomy and lines < high + 1:
+    if not roomy and lines != high:  # one more, and what just fits would scroll
         out.append(Text())
     projects = len({one.project for one in everyone})
     right = f"{_count(len(everyone), 'worktree')} in {_count(projects, 'project')}"
@@ -570,7 +570,7 @@ def _press_f(panel: Panel, frame: Frame, listing: Listing, reading: Reading) -> 
     elif _cannot_go(one):
         _say_why_not(panel, one)
     elif one.at_work:
-        panel.message = f"Its agent is {_agent_is(one)} there. Wait until it's done."
+        panel.message = "Its agent is at work there. Wait until it's done."
     elif one.loses and reading.advice(one):
         panel.message = "The lead dev suggests no fix for this one. d says what would be lost."
     elif one.loses:
@@ -668,11 +668,11 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
         out: list = []
         fixes = reading.fix_of(one)
         extra = []
-        if fixes:
-            said = in_words_for(one, fixes)
+        said = in_words_for(one, fixes) if fixes else None
+        if said and said.first:
             hint = "What the lead dev suggests. If it fails, nothing is deleted"
             if said.skips_checks:
-                hint = "If it fails, nothing is deleted. The repo's own commit checks don't run"
+                hint = "The repo's own commit checks don't run. If it fails, nothing is deleted"
             extra = [Row("fix", f"{said.first}, then delete the folder", fix, hint)]
         elif not reading.advice(one) and not one.at_work and one.id != reading.now:
             extra = [Row("ask", "Ask a lead dev about this one", ask,

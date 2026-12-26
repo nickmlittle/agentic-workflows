@@ -43,7 +43,7 @@ def as_a_part(why: str) -> str:
 class Words:
     row: str  # beside the worktree, after "fix:"
     f: tuple[str, ...]  # what f does, the longest first
-    first: str  # on the page that d shows, before ", then delete the folder"
+    first: str  # on the page that d shows, before ", then delete the folder". It can be empty.
     page: str  # on the page with all of them
     doing: str
     did: str
@@ -66,6 +66,7 @@ class _Part:
     did: str
     cannot: str
     now: str
+    first: str = ""  # if it's not as in the row
 
 
 def in_words_for(one: Listed, fix: Fix) -> Words:
@@ -81,9 +82,11 @@ def in_words_for(one: Listed, fix: Fix) -> Words:
         cannot = "Couldn't do all of it"
     lets_go = [_files(one)] if fix.files == LET_GO else []
     lets_go += [_env_files(one)] if fix.env == LET_GO else []
-    row = joined([part.row for part in parts])
+    first = joined([part.first or part.row for part in parts])
+    if len(lets_go) == len(parts):  # which is what "Delete it, and lose" does already
+        first = ""
     return Words(
-        row=row, f=f, first=row[:1].upper() + row[1:],
+        row=joined([part.row for part in parts]), f=f, first=first[:1].upper() + first[1:],
         page=joined([part.page for part in parts]),
         doing=joined([parts[0].doing, *(as_a_part(part.doing) for part in parts[1:])]),
         did=" ".join(part.did for part in parts), cannot=cannot,
@@ -91,8 +94,10 @@ def in_words_for(one: Listed, fix: Fix) -> Words:
 
 
 def _files(one: Listed) -> str:
-    many = len(one.found.state.files)
-    return "its file" if many == 1 else f"its {many} files"
+    files = one.found.state.files
+    if len(files) == 1:
+        return "its new file" if files[0].how == "new" else "its file"
+    return f"its {len(files)} files"
 
 
 def _env_files(one: Listed) -> str:
@@ -127,16 +132,18 @@ def _parts_of(one: Listed, fix: Fix) -> list[_Part]:
     them, are = ("it", "is") if many == 1 else ("them", "are")
     if fix.files == COMMIT:
         then = "then " if one.found.branch_goes else ""
-        the = "the file" if many == 1 else f"the {many} files"
-        what = _files(one)
+        what, the = _files(one), "the file" if many == 1 else f"the {many} files"
+        named_ = plain(one.found.state.files[0].name) if many == 1 else the
         parts.append(_Part(
             f"commits {them} to the branch {branch}, which is {then}kept. Nothing is pushed, and "
             "the repo's own commit checks don't run.",
             f"commits {them} to its branch, which is {then}kept: no push, no commit checks.",
             f"commits {what}", f"commit {what}",
             f"{what} {are} committed to its branch, which is {then}kept",
-            f"Committing {the} to {branch}", f"Committed {the} to the branch {branch}.",
-            f"Couldn't commit {the}", f"its branch has {'it' if many == 1 else 'all of it'}"))
+            f"Committing {named_} to {branch}", f"Committed {named_} to the branch {branch}.",
+            f"Couldn't commit {the}",
+            f"its branch has {what.replace('its', 'the', 1) if many == 1 else 'all of it'}",
+            f"commit {the}"))
     for lets_go, what, number in (
         (fix.files == LET_GO, _files(one), many),
         (fix.env == LET_GO, _env_files(one) if one.found.state.env else "", len(one.found.state.env)),

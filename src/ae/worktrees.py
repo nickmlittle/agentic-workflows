@@ -571,8 +571,10 @@ def _commit_all(found: Found) -> None:
     _must_know_who(folder)
     index, expected = own / "index", set(_names_changed(folder))
     before = index.read_bytes() if index.exists() else None
+    tip = _ask(folder, "rev-parse", "HEAD").stdout
+    no_hooks = ("-c", f"core.hooksPath={own / 'no-hooks'}")
     try:
-        added = _ask(folder, "add", "--all")
+        added = _ask(folder, *no_hooks, "add", "--all")
         if added.returncode:
             raise AeError(_why(added))
         now = _names_changed(folder)
@@ -586,13 +588,13 @@ def _commit_all(found: Found) -> None:
         words = "Keep a file that wasn't committed"
         if many > 1:
             words = f"Keep {many} files that weren't committed"
-        no_hooks = ("-c", f"core.hooksPath={own / 'no-hooks'}")
         done = _ask(folder, *no_hooks, "commit", "--quiet", "--no-verify", "-m", words,
                     timeout=COMMITS_WITHIN)
         if done.returncode:
             raise AeError(_why(done))
     except BaseException:
-        if before is not None:  # what was staged, and what wasn't
+        # What was staged, and what wasn't. Unless the commit was made all the same.
+        if before is not None and _ask(folder, "rev-parse", "HEAD").stdout == tip:
             index.write_bytes(before)
         raise
 
