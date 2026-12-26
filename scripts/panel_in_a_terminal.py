@@ -4,7 +4,8 @@
     python scripts/panel_in_a_terminal.py upgrade powershell -File install.ps1 -Yes
 
 The first has made-up projects in folders of its own, and stand-ins for the AI tool and the
-terminal agents open in: once with agents at work, and once with nothing set up yet. The second opens the installed `ae`, and tries to upgrade it: before
+terminal agents open in: once with agents at work, also at the size of a phone, and once with
+nothing set up yet. The second opens the installed `ae`, and tries to upgrade it: before
 the panel is closed, which must change nothing, and after. Both print what the screen showed.
 See `a_terminal.py` for what they need.
 """
@@ -19,7 +20,7 @@ import tempfile
 import threading
 import time
 import types
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -61,6 +62,7 @@ def inside(first_time):
     opening.quick_task("harbor-shop", "Refund emails", print)
     hear("harbor-shop-refund-emails", "question", why="wants to run npm test")
     answer_as_the_lead_dev(hear)
+    take_breaks_as_the_lead(hear)
     app()
 
 
@@ -83,6 +85,42 @@ def answer_as_the_lead_dev(hear):
         threading.Thread(target=later, daemon=True).start()
 
     LeadDev._say = say
+
+
+def take_breaks_as_the_lead(hear):
+    """Asked for a handover it writes one, and a fresh one sums up."""
+    from ae import agents, terminals
+    from ae.settings import handover_path
+
+    terminal, name = terminals.get("standin"), "tide-tables-lead"
+    really_send, really_open = terminal.send, terminal.open
+
+    def apart(*work):
+        def run():
+            for step in work:
+                time.sleep(0.7)
+                with suppress(Exception):
+                    step()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def send(window, text):
+        really_send(window, text)
+        if text.startswith("break"):
+            path = handover_path("tide-tables")
+            apart(lambda: hear(name, "asked"),
+                  lambda: path.parent.mkdir(parents=True, exist_ok=True),
+                  lambda: path.write_text("We were on which harbour opens first.", encoding="utf-8"),
+                  lambda: hear(name, "finished"))
+
+    def open_(opening):
+        window = really_open(opening)
+        said = "We were on the harbours.\n\nShall the north one open first?"
+        if opening.agent == name:
+            apart(lambda: hear(name, "asked"), lambda: hear(name, "finished", said=said))
+        return window
+
+    terminal.send, terminal.open = send, open_
 
 
 @contextmanager
@@ -141,6 +179,16 @@ class Owner:
             self._move_until(lambda: f" » {words}" in self.terminal.text, words)
             self._press_and_look(ENTER)
 
+    def press_number(self, words):
+        """The one that a choice has, once it has been there for a moment."""
+        self.sees(words)
+        time.sleep(0.6)
+        for line in self.terminal.text.splitlines():
+            if words in line and line[3:4].isdigit():
+                self.press(line[3])
+                return
+        raise SystemExit(f"{self.terminal.text}\n\nThere's no number for {words!r}.")
+
     def point_at(self, name):
         """The row that has it, whatever it starts with."""
         self._move_until(
@@ -185,12 +233,12 @@ def try_keys():
         owner.show("After going to the lead, it's no longer listed")
 
         owner.press(DOWN, ENTER)
-        owner.sees("Quick task", "Close one of its agents", "esc back")
+        owner.sees("Quick task", "Close one of its other agents", "esc back")
         owner.show("A project")
         owner.press(ESC)
         owner.sees("Start on a repo I already have")
         owner.press(ENTER)
-        owner.sees("Close one of its agents")
+        owner.sees("Close one of its other agents")
         while " » Quick task" not in terminal.text:
             before = terminal.text
             owner.press(DOWN)
@@ -208,6 +256,7 @@ def try_keys():
         terminal.resize(56, 12)
         owner.sees("This window is 56 by 12.", "1 agent needs you. First:")
         owner.show("56 by 12")
+        use_as_on_a_phone(owner, Path(folder))
         terminal.resize(120, 40)
         owner.sees("Needs you", "Something else")
         owner.show("120 by 40")
@@ -252,6 +301,37 @@ def try_keys():
         code = terminal.wait()
     if code:
         raise SystemExit(f"It ended with {code}.")
+
+
+def use_as_on_a_phone(owner, folder):
+    """With numbers only, at two sizes. The second time, the lead gets a break."""
+    for columns in (45, 38):
+        owner.terminal.resize(columns, 20)
+        owner.sees("1 ! harbor-shop refund-emails", "1-9 choose")
+        owner.show(f"{columns} by 20")
+        owner.press_number("tide-tables")
+        owner.sees("Take a break", "0 Back")
+        owner.show(f"A project at {columns} by 20")
+        owner.press_number("Close its lead")
+        owner.sees("Close tide-tables's lead?", "0 Keep it open")
+        owner.press_number("Keep it open")
+        owner.sees("Start an agent on a ticket")
+        owner.press_number("Back")
+        owner.sees("Something else")
+    owner.press_number("tide-tables")
+    owner.sees("Take a break")
+    owner.press_number("Take a break")
+    owner.sees("1 Take the break", "0 Not now")
+    owner.press_number("Take the break")
+    owner.sees("now   Write down what's only there")
+    owner.show("A break")
+    owner.sees("now   Open a fresh lead")
+    owner.sees("tide-tables has a fresh lead", "We were on the harbours.", "Shall the north one open first?")
+    owner.show("After the break")
+    owner.press_number("Go to it, and answer")
+    owner.sees("Something else", "1-9 choose")
+    if "It says:" in owner.terminal.text:
+        raise SystemExit("It should be back on the first page.")
 
 
 def try_the_first_run():

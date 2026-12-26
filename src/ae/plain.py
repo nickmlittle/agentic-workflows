@@ -58,6 +58,11 @@ def cut(text: str, room: int) -> str:
     return "".join(kept) + dots
 
 
+def both(project: str, name: str, room: int) -> str:
+    """The two beside each other. If they don't fit, the project is cut first: names differ more."""
+    return cut(f"{cut(project, max(8, room - width(name) - 1))} {name}", room)
+
+
 def column(text: str, room: int) -> str:
     """Cut or filled up to exactly this wide, with at least one space at the end."""
     text = cut(text, room - 1)

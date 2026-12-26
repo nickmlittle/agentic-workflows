@@ -47,7 +47,7 @@ from ae.panel import (
     paged,
     say,
 )
-from ae.plain import column, cut, plain, width, wrap
+from ae.plain import both, column, cut, plain, width, wrap
 from ae.status import NEEDS_YOU, STARTING, UNKNOWN, WORKING
 
 LAST_ROWS = 4  # below the projects on the first page. One is for what's still to be built.
@@ -90,7 +90,9 @@ def _count(number: int, one: str, many: str = "") -> str:
 # Going somewhere
 
 
-def _go_to(panel: Panel, agent: Agent) -> None:
+def go_to(panel: Panel, agent: Agent, who: str = "", stay: bool = False) -> None:
+    """Show its window. `stay` is for a page that the owner comes back to."""
+
     def work(tell) -> str:
         agents.focus(agent.name)
         return ""  # its window says it
@@ -98,10 +100,10 @@ def _go_to(panel: Panel, agent: Agent) -> None:
     def done(_: str) -> None:
         if panel.is_compact:  # the owner may be on a phone, which stays where it is
             panel.message = _on_a_phone(agent)
-        else:
+        elif not stay:
             panel.home()
 
-    panel.do(f"Going to {_full(agent)}.", work, done)
+    panel.do(f"Going to {who or _full(agent)}.", work, done)
 
 
 def _on_a_phone(agent: Agent) -> str:
@@ -112,7 +114,7 @@ def _on_a_phone(agent: Agent) -> str:
 
 
 def _visit(panel: Panel, agent: Agent) -> Callable[[], None]:
-    return lambda: _go_to(panel, agent)
+    return lambda: go_to(panel, agent)
 
 
 def _find(panel: Panel, folder: Path) -> Project | None:
@@ -198,9 +200,9 @@ def _agent_row(panel: Panel, agent: Agent, wide: int) -> Row:
     """One that needs the owner. In a small window its reason gets a line of its own."""
     go, since = _visit(panel, agent), overview.ago(agent.since)
     if panel.is_compact:
-        room, task = wide - 5 - 3 - width(since), _short(agent)
-        project = cut(plain(agent.project_name), max(6, room - width(task) - 1))
-        text = f"{_mark(agent)} {column(cut(f'{project} {task}', room), room + 1)}{since}"
+        room = wide - 5 - 3 - width(since)
+        who = both(plain(agent.project_name), _short(agent), room)
+        text = f"{_mark(agent)} {column(who, room + 1)}{since}"
         return Row(agent.name, text, go, sub=f"  {overview.why(agent, wide - 8)}")
     names = min(44, int(wide * 0.42))
     reasons = wide - names - 15
@@ -257,10 +259,10 @@ def project_page(panel: Panel, folder: Path) -> Make:
         project, compact = _find(panel, folder), panel.is_compact
         if project is None:
             return Page(folder.name, [Text("There's nothing open here any more."), Text(), back(panel)])
-        out: list = []
-        lead, rows = project.lead, _agents_there(panel, frame, project, wide)
-        if not lead and project.here and not (compact and rows):
-            out += _where_it_was_left(panel, frame, project, wide)
+        lead = project.lead
+        left = _where_it_was_left(panel, frame, project, wide) if project.here and not lead else []
+        rows = _agents_there(panel, frame, project, wide)
+        out = [] if compact and rows else left
         if compact and len(rows) > 4:  # or there wouldn't be a number for every choice
             rest = partial(panel.push, all_its_agents(panel, folder))
             rows = [*rows[:3], Row("agents", f"and {len(rows) - 3} more", rest)]
@@ -268,7 +270,7 @@ def project_page(panel: Panel, folder: Path) -> Make:
             out += [Text("Agents", True), *rows, Text()]
         breaks = break_pages.is_under_way(panel, project)
         if project.here and (lead or breaks):
-            out.append(break_pages.row(panel, project, _go_to))
+            out.append(break_pages.row(panel, project, go_to))
         if lead and not breaks:
             out.append(Row("close lead", "Close its lead",
                            lambda: panel.push(close_lead(panel, folder)),
@@ -425,7 +427,7 @@ def close_lead(panel: Panel, folder: Path) -> Make:
 
         def take_a_break() -> None:
             panel.pop()
-            panel.push(break_pages.take_a_break(panel, folder, _go_to))
+            panel.push(break_pages.take_a_break(panel, folder, go_to))
 
         out = [*_what_it_is_on(lead, wide), *say("You can pick up its conversation again later.", wide),
                Text()]
@@ -456,8 +458,9 @@ def close_one(panel: Panel, folder: Path) -> Make:
     @fits_a_phone
     def make(frame: Frame, wide: int, high: int) -> Page:
         project = _find(panel, folder)
-        there, names = _others(project) if project else [], 18 if panel.is_compact else 26
-        rows = []
+        there, names, rows = _others(project) if project else [], 26, []
+        if panel.is_compact:
+            names = min(18, max([width(_short(one)) for one in there], default=0) + 1)
         for agent in there:
             room = wide - names - (7 if panel.is_compact else 5)
             words = cut(overview.doing_words(agent, project, room), room)
@@ -530,7 +533,8 @@ def _pick_ticket(panel: Panel, folder: Path) -> None:
 def which_ticket(panel: Panel, folder: Path, there: list[tickets.Ticket], waits: int) -> Make:
     """`waits` is how many are ready, but wait for others."""
     title = f"{plain(folder.name)}: which ticket?"
-    later = [Text(f"{waits} more {'waits' if waits == 1 else 'wait'} for other tickets.")] if waits else []
+    more = f"{waits} more" if there else str(waits)
+    later = [Text(f"{more} {'waits' if waits == 1 else 'wait'} for other tickets.")] if waits else []
 
     @fits_a_phone
     def make(frame: Frame, wide: int, high: int) -> Page:

@@ -1,0 +1,219 @@
+"""Tidy up in a small window: a number for each choice, and a page for each worktree.
+
+Real git, as in `test_tidy_up.py`, and the stand-in lead dev of `test_lead_dev.py`.
+"""
+
+import pytest
+from test_lead_dev import CAN_GO, COPY, dev, imports, one_at_a_time, shop  # noqa: F401
+from test_panel import hear, opened, quick_hands, terminal  # noqa: F401
+from test_phone import SIZES, choose, fits, flat, number_of, numbers, press
+from test_tidy_up import (  # noqa: F401
+    branches,
+    commit,
+    github,
+    new_repo,
+    new_tree,
+    several,
+    squash,
+    task,
+    tidy_up,
+)
+
+from ae import agents
+
+SMALL = pytest.mark.parametrize("size", SIZES, ids=str)
+
+
+@SMALL
+def test_the_merged_ones_go_with_one_choice_and_a_yes(new_repo, new_tree, squash, git, size):  # noqa: F811
+    repo = new_repo("shop")
+    trees = [new_tree(repo, name, pushed=True) for name in ("one", "two", "three")]
+    for number, tree in enumerate(trees[:2], start=5):
+        squash(tree, number)
+    here = fits(tidy_up(size))
+
+    here = fits(choose(here, "Delete the 2 merged ones"))
+    assert "shop one" in here.text and "shop two" in here.text and "three" not in here.text
+    assert "All of it is merged, so nothing is lost." in flat(here)
+    assert all(tree.exists() for tree in trees)
+    choose(here, "Delete these 2")
+
+    assert [tree.exists() for tree in trees] == [False, False, True]
+    assert branches(git, repo) == ["main", "three"]
+    assert "Deleted 2 worktrees." in flat(fits(here))
+
+
+def test_going_back_deletes_nothing(new_repo, new_tree, squash):  # noqa: F811
+    tree = new_tree(new_repo("shop"), "one", pushed=True)
+    squash(tree, 5)
+
+    here = choose(tidy_up((38, 20)), "Delete the merged one", "Back, and delete nothing")
+
+    assert tree.exists() and "shop one" in here.text
+
+
+@SMALL
+def test_each_worktree_has_a_page_that_says_what_would_happen(several, git, size):  # noqa: F811
+    here = tidy_up(size)
+    for name, says in {
+        "done": ("Merged as #7.", "Deleting it takes its folder and its branch"),
+        "empty": ("Nothing in it yet.", "its empty branch"),
+        "begun": ("Not merged.", "Its branch is kept, with 1 commit."),
+        "risky": ("Not merged.", "This would be lost:", "notes.txt, new", "Delete it, and lose"),
+    }.items():
+        choose(here, f"shop {name}")
+        fits(here)
+        assert all(one in flat(here) for one in says), here.text
+        press(here, 0)
+    assert all(tree.exists() for tree in several.values())
+
+    choose(here, "shop begun", "Delete it")
+
+    assert not several["begun"].exists() and "begun" in branches(git, several["done"])
+    assert "Deleted shop begun. Its branch is kept, with 1 commit." in flat(here)
+
+
+def test_one_that_would_lose_something_says_so_in_the_choice(several):  # noqa: F811
+    here = choose(tidy_up((45, 20)), "shop risky")
+    ids = set(numbers(here).values())
+    assert "Delete it, and lose 1 uncommitted file" in here.text
+
+    choose(here, "Delete it, and lose")
+
+    assert not several["risky"].exists() and any("uncommitted" in one for one in ids)
+
+
+@SMALL
+def test_the_lead_dev_reads_them_and_its_fix_is_a_choice(shop, dev, git, size):  # noqa: F811
+    here = choose(tidy_up(size), "Ask a lead dev about all 4")
+    assert "The lead dev is done. It thinks 1 can go, and suggests a fix for 3." in flat(here)
+    assert "tick" not in here.text
+    here.panel.move(0)
+    fits(here)
+    assert "Lead dev: can go" in here.text and "Ask the lead dev again" in here.text
+
+    fits(choose(here, "shop cards"))
+    assert 'Lead dev: "The start of using a card."' in flat(here)
+    assert "No push, and no commit checks" in here.text
+    choose(here, "Commit its 2 files")
+
+    assert "Committed the 2 files to the branch cards. It can go now." in flat(here)
+    assert git("status", "--porcelain", cwd=shop["cards"]) == "" and shop["cards"].exists()
+    here.panel.move(0)
+    assert "Its branch is kept, with 2 commits." in flat(fits(here))
+    # Ticked unseen, they'd be a surprise once the window is large again.
+    assert here.panel.kept["lead dev"].listing.ticked == set()
+
+
+@SMALL
+def test_an_env_file_that_differs_says_in_which_setting(shop, size):  # noqa: F811
+    here = fits(choose(tidy_up(size), "shop units"))
+
+    assert "UPLOADS" in here.text and "hush" not in here.text
+
+
+def test_one_can_be_read_by_itself(imports, dev, one_at_a_time):  # noqa: F811
+    dev.answers["18-import"] = COPY
+    here = choose(tidy_up((38, 20)), "recipe-box 18-import")
+    assert "KEY" not in here.text and ".env.local" in here.text
+    go_on = one_at_a_time(here)
+    choose(here, "Ask a lead dev how to keep it")
+    assert "The lead dev is reading it..." in fits(here).text
+
+    go_on()
+
+    assert "Only its .env.local isn't in recipe-box yet." in flat(fits(here))
+    choose(here, "Copy .env.local to recipe-box")
+    assert (imports.with_name("recipe-box") / ".env.local").exists() and imports.exists()
+    here.panel.move(0)
+    choose(here, "Delete it")
+    assert not imports.exists()
+
+
+def test_what_it_said_is_forgotten_when_it_is_asked_again(imports, dev):  # noqa: F811
+    dev.answers["18-import"] = COPY
+    here = choose(tidy_up((38, 20)), "Ask a lead dev about it")
+    dev.answers["18-import"] = {**CAN_GO, "says": "your call", "long": "Ask who wrote it."}
+
+    choose(here, "Ask the lead dev again", "recipe-box 18-import")
+
+    assert dev.asked == ["18-import"] * 2 and "Ask who wrote it." in here.text
+
+
+def test_it_can_be_stopped(shop, dev, one_at_a_time):  # noqa: F811
+    here = tidy_up((38, 20))
+    one_at_a_time(here)
+    choose(here, "Ask a lead dev about all 4", "Stop the lead dev")
+
+    assert "Stopped the lead dev." in here.text and "tick" not in here.text
+
+
+@SMALL
+def test_an_agent_at_work_can_be_gone_to_or_closed(task, terminal, commit, size):  # noqa: F811
+    commit(task, "a.txt")
+    hear("shop-fix-login", "asked")
+    here = fits(choose(tidy_up(size), "shop fix-login"))
+    assert "Its agent is still working there." in flat(here)
+    assert "loses what it hasn't committed" in flat(here)
+
+    choose(here, "Go to its agent")
+    assert terminal.focused == agents.get("shop-fix-login").window and "Keep it" in here.text
+
+    choose(here, "Close its agent, and delete it")
+    assert not task.exists() and opened(terminal) == []
+
+
+@SMALL
+def test_one_that_cannot_go_safely_says_why_and_offers_no_way_to(new_repo, new_tree, github, git, size):  # noqa: F811
+    tree = new_tree(new_repo("shop"), "one")
+    git("worktree", "lock", str(tree), cwd=tree)
+
+    here = fits(choose(tidy_up(size), "shop one"))
+
+    assert "ae can't delete it safely." in flat(here) and "Delete it" not in here.text
+
+
+@SMALL
+def test_many_with_long_names_fit_and_all_can_be_reached(new_repo, new_tree, github, size):  # noqa: F811
+    repo, found = new_repo("community-orchestra-planner"), set()
+    for number in range(12):
+        tree = new_tree(repo, f"claude/{number}-let-players-swap-parts", commits=0)
+        for name in range(20 if number % 2 else 0):
+            (tree / f"修理{name}-of-a-rather-long-name.txt").write_text("x", encoding="utf-8")
+    here = tidy_up(size)
+    while True:
+        fits(here)
+        rows = {number: one for number, one in numbers(here).items() if "orchestra" in one}
+        found |= set(rows.values())
+        press(here, next(iter(rows)))
+        assert "Keep it" in fits(here).text
+        press(here, 0)
+        if "The first ones again" in here.text:
+            break
+        press(here, max(numbers(here)))
+    assert len(found) == 12
+    choose(here, "The first ones again")
+    assert "The last 6" in here.text and "claude/" in here.text
+
+
+def test_nothing_there_and_a_folder_it_cannot_look_at(home, terminal, new_repo, github):  # noqa: F811
+    here = tidy_up((38, 20))
+    assert "There's nothing left to delete." in fits(here).text
+    assert number_of(here, "Look again") == "1"
+    choose(here, "Look again")
+    assert "There's nothing left to delete." in here.text
+
+
+def test_the_page_of_one_that_is_gone_says_so(several):  # noqa: F811
+    here = choose(tidy_up((38, 20)), "shop begun")
+    here.panel.kept["lead dev"].listing.there.clear()
+
+    assert "It isn't there any more." in fits(here).text
+
+
+def test_on_the_mac_it_is_as_it_was(several):  # noqa: F811
+    here = tidy_up()
+
+    assert "[ ] shop  done" in here.text and "d delete" in here.text
+    here.choose("shop  done")
+    assert "[x] shop  done" in here.text

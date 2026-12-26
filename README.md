@@ -83,7 +83,7 @@ Type `ae`. If nothing is set up yet, it shows what it found, how it will start a
 
 **Needs you** has the agents that can't go on without you (`!`), those `ae` can't read (`?`), and those that ended their turn and wait for your answer. A lead, a quick task or a review you asked for waits until you've gone to it from the panel. Agents that work for a lead are listed only if they have a question, or if their lead isn't open. Press enter to go to one.
 
-**A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there.
+**A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; take a break, which gives it a fresh lead; close its lead; start a developer or designer on a ticket that's ready; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there. Closing asks first.
 
 **Start something new** is for an idea without a project. Give it a name and say what the idea is, in a sentence. `ae` shows the folder's name, makes the folder in your projects folder, starts git there and opens its lead with your idea. The work stays on this laptop. `ae setup <project>` can change that later.
 
@@ -95,7 +95,7 @@ git signs each change with your name and email, and anyone you share the project
 
 **Something else** has Quick task, Tidy up, Setup and Close. In Setup you can also change one project's answers. Nothing changes until you choose Save, and it asks before adding anything to another program. Closing the panel, or its window, leaves every agent running.
 
-The panel needs a window of at least 80 by 20.
+**On a phone**, or in any window smaller than 80 by 20, each choice has a number, and 0 goes back. So you can use it through your terminal's phone app with only the number keys. Choosing an agent shows it in the terminal on your computer, and says what to tap to see it on the phone. It works from 36 by 14. Setup, Start something new and Start on a repo I already have need 80 by 20. In Tidy up, each worktree has a page of its own there, and ticking several needs the larger window.
 
 **Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, can't tell, not merged. It finds repos in the projects folder itself and up to three folders deeper. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The lines at the bottom say what `d` would do.
 
@@ -123,7 +123,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
 | `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop, and suggests tickets it already has on GitHub |
 | `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
-| `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. `ae break shop` does it from anywhere |
+| `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. The panel's "Take a break" does both. `ae break shop` does it from anywhere |
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
@@ -136,7 +136,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 
 **The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
 
-**When a conversation with the lead gets long**, it slows down and drifts. Say "break" to it: it writes down what's only in that conversation, such as half an idea or the question it had for you. Then run `ae break` in a terminal of your own. It closes the lead and opens a fresh one, which plays that back in a few lines and waits for your answer. The other agents keep working, and their messages to the lead wait until you've answered. `ae break` refuses if the lead is in the middle of something, or if something came in after it wrote its handover: say "break" again. The panel's "Start with a fresh lead" and a new conversation from `ae start` use the last handover too, and tell the lead if it may be out of date.
+**When a conversation with the lead gets long**, it slows down and drifts. Choose "Take a break" on the project's page in the panel. The lead writes down what's only in that conversation, such as half an idea or the question it had for you. Then `ae` closes it and opens a fresh one, which plays that back in a few lines and waits for your answer. The page shows how far it is, and then what the fresh lead says and asks. If the lead is busy, the break waits. If it's asking you something, or you've half typed something to it, that comes first. If it writes nothing down, it stays open. The other agents keep working, and their messages to the lead wait until you've answered. You can also do it by hand: say "break" to the lead, and then run `ae break` in a terminal of your own. `ae break` refuses if the lead is in the middle of something, or if something came in after it wrote its handover: say "break" again. The panel's "Start with a fresh lead" and a new conversation from `ae start` use the last handover too, and tell the lead if it may be out of date.
 
 **Ask the lead for something new**, in a sentence. It reads up, comes back with a question, and has a prototype made: a page you open with a double-click and can really use. Say what's wrong with it in your own words, and you get the next version, with the earlier ones still there. Nothing is built until you say yes to one version: what's still loose, what it does and doesn't do, and a few examples of when it's right. When it's finished, you get a page with pictures of it beside the version you agreed to, and what's the same, different, missing or not checked. Start with "idea:" to have a thought written down for later instead.
 

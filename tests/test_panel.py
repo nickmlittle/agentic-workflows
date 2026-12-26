@@ -248,8 +248,8 @@ def test_a_small_window_says_how_large_and_who_needs_the_owner(monkeypatch):
     monkeypatch.setattr(agents, "focus", went.append)
     here = Owner(seen(REFUND, SHOP_LEAD), (56, 12))
 
-    assert "This window is 56 by 12. Make it at least 80 by 20." in here.text
-    assert "2 agents need you. First:\n » 14-refund, harbor-shop" in here.text
+    assert "This window is 56 by 12. Make it at least 36 by 14." in here.text
+    assert "2 agents need you. First:\n » 1 14-refund, harbor-shop" in here.text
     here.panel.enter()
     assert went == ["harbor-shop-14-refund"]
 
@@ -423,9 +423,10 @@ def test_a_closed_lead_goes_on_or_a_fresh_one_starts(shop, terminal, choice):
     hear("shop-lead", "started", session="talk-1")
     hear("shop-lead", "finished", said="Import is merged. Next is the list.")
     here.panel.look()
-    here.choose("shop  ", "Close one", "lead")
+    here.choose("shop  ", "Close its lead", "Close it")
     assert "Closed shop lead." in here.text and terminal.opened == {}
 
+    here.panel.home()
     here.choose("shop")
     assert "Where you left it, today" in here.text
     assert 'The lead said: "Import is merged. Next is the list."' in here.text
@@ -1168,7 +1169,7 @@ DOWN, ENTER, ESC = "\x1b[B", "\r", "\x1b"
 
 def test_ae_opens_the_panel_and_it_stays_open_until_it_is_closed(ae, shop, terminal, at_the_keys):
     result = at_the_keys(
-        ae, ENTER, DOWN, ENTER, "Make the header blue", "\x7f\x7f\x7f\x7fred", ENTER,
+        ae, ENTER, DOWN, DOWN, ENTER, "Make the header blue", "\x7f\x7f\x7f\x7fred", ENTER,
         DOWN, ESC,
     )
 
@@ -1199,7 +1200,7 @@ def test_ctrl_c_while_an_agent_is_opened_leaves_nothing_half_made(
     monkeypatch.setattr(terminal, "open", slowly)
 
     result = at_the_keys(
-        ae, ENTER, DOWN, ENTER, "Make the header blue", ENTER, "\x03", "\x03", screen=screen
+        ae, ENTER, DOWN, DOWN, ENTER, "Make the header blue", ENTER, "\x03", "\x03", screen=screen
     )
 
     assert opened(terminal) == ["shop-header-blue"]
@@ -1232,7 +1233,7 @@ def test_what_went_wrong_stays_when_a_page_opens_with_what_was_typed_before(at_t
 
 def test_a_paste_of_several_lines_is_not_sent_off_half_way(ae, shop, terminal, at_the_keys):
     pasted = "\x1b[200~Make the header\nblue, and\r\nbold\x1b[201~"
-    at_the_keys(ae, ENTER, DOWN, ENTER, pasted, ENTER)
+    at_the_keys(ae, ENTER, DOWN, DOWN, ENTER, pasted, ENTER)
 
     assert message(terminal, "shop-header-blue").endswith("The task: Make the header blue, and bold")
 

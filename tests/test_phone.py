@@ -65,6 +65,11 @@ def choose(here, *path):
     return here
 
 
+def flat(here):
+    """What it says, wherever its lines end."""
+    return " ".join(here.text.split())
+
+
 def fits(here):
     """The page is no larger than the window, and every choice on it has its number in sight."""
     columns, lines = here.panel.size
@@ -147,7 +152,7 @@ def showing(home):
         here = Owner(seen(*there, names=names), size)
         STATES[state](here)
         if state in OF_A_BREAK:
-            here.panel.push(break_pages.take_a_break(here.panel, SHOP, pages._go_to))
+            here.panel.push(break_pages.take_a_break(here.panel, SHOP, pages.go_to))
         return here
 
     return run
@@ -185,14 +190,14 @@ def test_no_message_pushes_a_number_of_the_first_page_out_of_sight(showing, size
     fits(here)
 
     assert len(numbers(here)) == 9
-    assert words[:20] in here.text
+    assert words[:20] in flat(here)
 
 
 def test_the_first_page_on_a_phone(showing, stopped_clock):
     here = showing("home", (45, 20), [REFUND, SHOP_LEAD, TIDE_LEAD, *BUSY], NAMES[:3])
 
     assert here.text == """\
- ae                    3 need you, 3 working
+ ae                   3 need you, 3 working
 
  Needs you
  » 1 ! harbor-shop 14-refund           4 min
@@ -211,7 +216,7 @@ def test_the_first_page_on_a_phone(showing, stopped_clock):
    8 Start on a repo I already have
    9 Something else
 
- 1-9 choose   ↑↓ and enter work too""".replace("\n\n 1-9", "\n 1-9")
+ 1-9 choose  ↑↓ and enter work too"""
 
 
 def test_more_than_fit_are_reached_with_numbers_too(showing):
@@ -232,7 +237,7 @@ def test_more_than_fit_are_reached_with_numbers_too(showing):
 
 
 def test_a_number_chooses_and_0_goes_back(showing):
-    here = choose(showing("home", (38, 20)), "and 6 more")
+    here = press(showing("home", (38, 20)), 6)
     assert "All projects" in here.text
 
     choose(here, "harbor-shop")
@@ -297,7 +302,7 @@ def test_a_window_with_fewer_lines_or_columns_than_it_can_do_with_says_so(showin
 @pytest.mark.parametrize("words", ["Start something new", "Start on a repo I already have"])
 def test_a_page_that_needs_more_room_says_so_and_0_goes_back(shop, terminal, words):
     here = choose(Owner(size=(38, 20)), words)
-    assert "needs a window of 80 by 20." in here.text and "This one is 38 by 20." in here.text
+    assert "needs a window of 80 by 20. This one is 38 by 20." in flat(here)
     here.panel.size = (80, 24)
     assert "What do you want to call it?" in here.text or "Which one?" in here.text
     here.panel.size = (38, 20)
@@ -398,7 +403,7 @@ def test_an_agent_starts_on_a_ticket_and_the_lead_is_told(shop, terminal, ready,
     before = terminal.focused
     ticket = ready("Choose a delivery day")
     here = Owner(size=size).choose("shop  ", "Start an agent on a ticket", "Choose a delivery day")
-    assert "Start ticket 1?" in here.text and "ae tells the lead" in here.text
+    assert "Start ticket 1?" in here.text and "ae tells the lead" in flat(here)
     assert opened(terminal) == ["shop-lead"]
 
     here.choose(f"Start a {role}")
@@ -407,7 +412,7 @@ def test_an_agent_starts_on_a_ticket_and_the_lead_is_told(shop, terminal, ready,
     now = agents.get("shop-1-choose-delivery")
     assert (now.role, now.ticket) == (role, ticket)
     assert now.level == ("risky" if role == "designer" else "everyday")
-    assert "Started 1-choose-delivery. It's at work." in here.text
+    assert "Started 1-choose-delivery. It's at work." in flat(here)
     assert "Start an agent on a ticket" in here.text  # still there, to start the next
     assert terminal.focused == before
     (told,) = terminal.typed[agents.get("shop-lead").window]
@@ -428,7 +433,7 @@ def test_only_tickets_that_can_start_are_offered(shop, terminal, ready):
     here.choose("Start an agent on a ticket")
 
     assert here.rows() == ["2 High", "Back"]
-    assert "No lead is open" in here.choose("2 High").text
+    assert "No lead is open" in flat(here.choose("2 High"))
 
 
 def test_a_ticket_that_has_started_meanwhile_is_not_started_again(shop, terminal, ready, store):
@@ -492,10 +497,10 @@ def test_a_project_at_80_by_24_is_as_it_was_with_three_choices_added(showing, st
  harbor-shop                                             2 need you, 1 working
 
  Agents
- » ! 14-refund                  wants to run npm test
-     lead                       "The search fix is reviewed. Merge it?"
-     15-search                  working, 9 min
-     20-emails                  finished, for its lead
+ » ! 14-refund               wants to run npm test
+     lead                    "The search fix is reviewed. Merge it?"
+     15-search               working, 9 min
+     20-emails               finished, for its lead
 
    Take a break
    Close its lead
@@ -541,7 +546,7 @@ def test_a_handover_is_mentioned_before_a_fresh_lead_starts(shop, terminal):
 
     fits(choose(here, "Start with a fresh lead"))
 
-    assert "and the handover from" in " ".join(here.text.split())
+    assert "and the handover from" in flat(here)
 
 
 assert STOPPED and NOW  # used by what's imported above

@@ -222,17 +222,22 @@ class Reading:
         return advice.fix if advice else None
 
     def go_to(self) -> None:
-        def work(tell) -> str:
-            agents.focus(self._dev.name)
-            return ""
+        from ae import pages  # which has the pages that have this
 
-        self.panel.do("Going to the lead dev.", work, lambda _: None)
+        pages.go_to(self.panel, agents.get(self._dev.name), "the lead dev", stay=True)
 
     # Asking
 
     def ask_all(self) -> None:
         self.state, self.news = READING, ""
         self._go_on()
+
+    def ask_again(self) -> None:
+        """About all of them, as if it had said nothing yet."""
+        for one in self.listing.in_order:
+            self.forget(one)
+            self.listing.there[one.id] = replace(one, let_go="")
+        self.ask_all()
 
     def ask(self, one: Listed) -> None:
         """About this one only. Asked again, it reads it again, such as when an agent is done."""
@@ -251,7 +256,12 @@ class Reading:
         self.needs_owner = False
         if self._now:
             self._stop.set()
-        self.panel.message = "Stopped the lead dev. Nothing was ticked."
+        self.panel.message = f"Stopped the lead dev.{'' if self._ticks_nothing else ' Nothing was ticked.'}"
+
+    @property
+    def _ticks_nothing(self) -> bool:
+        """In a small window, where it couldn't be seen."""
+        return self.panel.is_compact
 
     def forget(self, one: Listed) -> None:
         self._said.pop(one.id, None)
@@ -335,8 +345,10 @@ class Reading:
         self._go_on()
 
     def _is_on(self, one: Listed) -> bool:
-        """Then the lines at the bottom say it all."""
-        return self.panel.frame is self.frame and self.frame.here == one.id
+        """Then the lines at the bottom say it all, or its own page does."""
+        frame = self.panel.frame
+        return frame is self.frame and frame.here == one.id and not self.panel.is_compact or (
+            frame.kept.get("worktree") == one.id)
 
     def _shortly(self, one: Listed, advice: Advice) -> str:
         if advice.fix:
@@ -358,8 +370,9 @@ class Reading:
         self._asked.clear()
         if isinstance(error, Stopped):
             self.state = STOPPED
+            ticked = "" if self._ticks_nothing else ", and nothing was ticked"
             self.news = (f"The lead dev stopped before it was done: {error}. What it said so far "
-                         "is here, and nothing was ticked.")
+                         f"is here{ticked}.")
             return
         self.state = STOPPED if self._said else NOBODY
 
@@ -377,9 +390,11 @@ class Reading:
         """Ticked only now, so that nothing changes while the owner chooses."""
         self.state = DONE
         can = [one for one in self.listing.in_order if self._may_tick(one)]
-        self.listing.ticked.update(one.id for one in can)
         ticked = "It found none that can go as they are"
-        if can:
+        if can and self._ticks_nothing:
+            ticked = f"It thinks {len(can)} can go"
+        elif can:
+            self.listing.ticked.update(one.id for one in can)
             ticked = f"It ticked the {'one' if len(can) == 1 else len(can)} it thinks can go"
         fixes = len(self.to_fix)
         suggests = f", and suggests a fix for {fixes}" if fixes else ""
@@ -449,13 +464,14 @@ class Reading:
             for now, _words, said in done:
                 self.listing.there[now.id] = now
                 self._said[now.id] = said
-                if not said.by_itself and self._may_tick(now):
+                if not said.by_itself and not self._ticks_nothing and self._may_tick(now):
                     self.listing.ticked.add(now.id)
             self.panel.settle()
             if then and not failed:
                 then([now for now, _, _ in done])
             else:
-                self.panel.message = _what_was_fixed(done, failed, then is not None)
+                self.panel.message = _what_was_fixed(
+                    done, failed, then is not None, self._ticks_nothing)
 
         def explain(error: Exception) -> None:
             from ae import pages  # which has this one's page
@@ -478,7 +494,8 @@ class Reading:
 
 
 def _what_was_fixed(
-    done: list[tuple[Listed, Words, Said]], failed: list[tuple[Listed, str, bool]], to_delete: bool
+    done: list[tuple[Listed, Words, Said]], failed: list[tuple[Listed, str, bool]], to_delete: bool,
+    ticks_nothing: bool,
 ) -> str:
     said = []
     if len(done) == 1 and not failed:
@@ -487,7 +504,9 @@ def _what_was_fixed(
         said.append(f"Fixed {len(done)}.")
     unsure = [now for now, _, _ in done if now.found.kind == worktrees.UNSURE]
     sure = len(done) - len(unsure)
-    if done and done[0][2].by_itself:  # which ticks nothing
+    if done and ticks_nothing:  # and there it's always one, which is on its own page
+        said.append("ae can't tell if it's merged." if unsure else "It can go now.")
+    elif done and done[0][2].by_itself:  # which ticks nothing
         said.append("ae can't tell if it's merged. d deletes its folder." if unsure
                     else "It can go now: d deletes it.")
     else:
