@@ -14,7 +14,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
-from ae import settings, tools
+from ae import owner, projects, settings, tools
 from ae.settings import ProjectSettings, Settings, ToolSettings, save_project, save_settings
 from ae.tools import Limits, Start, claude
 
@@ -501,10 +501,70 @@ def test_a_lead_has_a_leads_limits(ae, held_to, monkeypatch):
     assert held_to == {"shop-lead": Limits(lead=True)}
 
 
-def test_a_quick_task_has_none(ae, held_to):
+@pytest.fixture
+def someone(monkeypatch):
+    """Who runs `ae`: whether at a real terminal, and as which agent."""
+
+    class Stream:
+        def __init__(self, real):
+            self.real = real
+
+        def isatty(self):
+            return self.real
+
+    # Looked at apart from the streams that `ae` prints to, which a test reads.
+    def become(terminal, agent=""):
+        monkeypatch.setenv("AE_AGENT", agent)
+        streams = (Stream(terminal), Stream(terminal))
+        monkeypatch.setattr(owner, "can_be_asked", lambda: owner.is_here(*streams))
+
+    monkeypatch.setattr(projects, "text", lambda *said, **more: Answer())
+    return become
+
+
+class Answer:
+    def unsafe_ask(self):
+        return "Tidy the header"
+
+
+def test_a_quick_task_that_the_owner_opens_has_none(ae, held_to, someone):
+    someone(terminal=True)
+
     assert ae("task", "tidy").exit_code == 0
 
     assert held_to == {"shop-tidy": None}
+
+
+@pytest.mark.parametrize(
+    ("terminal", "agent"),
+    [
+        (False, "shop-lead"),
+        (True, "shop-lead"),  # some AI tools give an agent a real one
+        (False, ""),  # it took AE_AGENT out, to pass for the owner
+    ],
+)
+@pytest.mark.parametrize("stays", [False, True])
+def test_a_quick_task_that_an_agent_opens_cannot_merge_or_push_to_main(
+    ae, held_to, someone, terminal, agent, stays
+):
+    """Or a lead, which may open one without a question, could have it merge."""
+    save_project("shop", ProjectSettings(local_main="main") if stays else ProjectSettings())
+    someone(terminal, agent)
+
+    assert ae("task", "tidy").exit_code == 0
+
+    assert held_to == {"shop-tidy": Limits(main="main", stays=stays)}
+
+
+def test_an_agent_that_opens_the_owners_quick_task_again_gives_it_limits(ae, held_to, someone):
+    someone(terminal=True)
+    ae("task", "tidy")
+    ae("close", "tidy")
+    someone(terminal=False, agent="shop-lead")
+
+    assert ae("open", "tidy").exit_code == 0
+
+    assert held_to == {"shop-tidy": Limits(main="main")}
 
 
 # Whether a company policy ignores them.

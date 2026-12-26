@@ -45,7 +45,7 @@ class Start:
     model: str = AUTO
     effort: str = AUTO
     permissions: str = "ask"
-    limits: Limits | None = None  # none for a quick task, which works with the owner
+    limits: Limits | None = None  # none for the owner's own quick task
     may_write: Path | None = None  # one file outside its folder, without asking the owner
 
     def __post_init__(self) -> None:
