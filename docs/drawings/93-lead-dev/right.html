@@ -11,7 +11,7 @@ window.work = {
   title: "Tidy up: ask a lead dev which can go, and accept its fixes",
   version: "v4",
   page: "../91-worktree-list/v4.html",
-  finished: "6322469",
+  finished: "d465e86",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
@@ -27,11 +27,11 @@ window.work = {
   // Anything else that isn't as signed off, one line each.
   others: [
     "f on files to commit also says that the repo's own commit checks don't run, and so do the page with all fixes and the choice after d. At 80 wide the line is shorter for it, and leaves out the branch's name. The signed-off version only said that nothing is pushed.",
-    "If ae has an agent there that's done, the line at the bottom says that it closes too. That came with #92.",
+    "If ae has an agent there that's done, the line at the bottom says that it closes too. At 80 wide that can take the place of why it isn't merged, as in the picture for example 7. That came with #92.",
     "If the lead dev's own window needs you, the page says \"the lead dev needs you\" and has a choice that goes there. The first time, Claude Code asks whether to trust the empty folder it works from. The signed-off version didn't show this.",
     "Leftovers are called \"its 2 files\", as ae writes the words itself. The signed-off version said \"its 2 screenshots\".",
-    "If a file changes after the lead dev has read a worktree, its advice for that one is dropped, and f does nothing with it.",
-    "ae suggests no fix if a new file may hold secrets, such as a key, if a merge isn't finished there, or on a branch that others start from.",
+    "If a file changes after the lead dev has read a worktree, its advice for that one is dropped, and f does nothing with it. If one changes during a fix, it isn't ticked or deleted, and ae says so.",
+    "ae suggests no fix if a file to commit may hold secrets, such as .env or a key, if a merge isn't finished there, or on a branch that others start from.",
     "One branch in two worktrees: the line at the bottom now says that the branch is kept. After #92 it promised that it goes.",
     "A list that just fits in the window no longer scrolls. After #92 it did, by one line.",
   ],
