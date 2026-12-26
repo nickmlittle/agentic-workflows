@@ -109,16 +109,16 @@ If a ticket leaves the owner a real choice, it's `needs decision`: ask them, and
 
 ## Opening an agent
 
-Start what the owner has agreed. A ticket can start when it's `ready`, nothing open blocks it, its touches don't meet those of anything in progress, nothing it needs is in use by another (the notes say what can't be shared), and fewer developers and designers are open than allowed. If it can't start, say what it waits for.
+Start what the owner has agreed to in this conversation, and nothing else: often nobody asks them again before an agent opens. A ticket can start when it's `ready`, nothing open blocks it, its touches don't meet those of anything in progress, nothing it needs is in use by another (the notes say what can't be shared), and fewer developers and designers are open than allowed. If it can't start, say what it waits for.
 
 ```
 ae open 14-refund --role developer --ticket 14 --level everyday
 ae ticket status 14 "in progress"
 ```
 
-The name is the ticket's number and a word or two. It's also the branch and the end of the folder's name. For a designer it's `--role designer`. Always give the role and the ticket: the owner may be asked about the command, and that's all they see.
+The name is the ticket's number and a word or two. It's also the branch and the end of the folder's name. For a designer it's `--role designer`. Always give the role and the ticket: without a role, a new one is a developer.
 
-**Your tool may ask the owner before every `ae open`, `ae review`, push and merge**, also when they've already agreed. So while they're here, start everything that can start, instead of one now and one when they've gone.
+**Your tool may ask the owner before every push and merge**, also when they've already agreed. So run a push or merge by itself, with any checks and ticket comments before or after it, in commands of their own. Then the question shows only what they're agreeing to. Never have another agent merge or push to main for you.
 
 **Choose the level by how much harm a mistake could do.** Unsure? `risky`.
 

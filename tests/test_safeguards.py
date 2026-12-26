@@ -1,7 +1,8 @@
 """What Claude Code is told to ask about or refuse, whatever an agent makes of its instructions.
 
 Its rules match the text of a command. `decide` works as its documentation says, and gave the
-same answers as Claude Code 2.1.358 for the commands here.
+same answers as Claude Code 2.1.358 for the commands here. Approving is the stricter side: what
+`decide` can't take apart isn't approved.
 """
 
 import json
@@ -13,11 +14,12 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
-from ae import settings, tools
+from ae import agents, owner, projects, settings, tools
+from ae.commands import terminals as opening
 from ae.settings import ProjectSettings, Settings, ToolSettings, save_project, save_settings
 from ae.tools import Limits, Start, claude
 
-ASK, REFUSE, NOTHING = "ask", "deny", ""
+ASK, REFUSE, APPROVE, NOTHING = "ask", "deny", "allow", ""
 SHELLS = ("Bash", "PowerShell")
 
 
@@ -53,7 +55,27 @@ def decide(rules, command, shell="Bash"):
             plain = [re.sub("['\"]", "", part).strip() for part in parts]
             if tool == shell and any(_matches(pattern, part) for part in (*parts, *plain)):
                 return outcome
+    approved = [
+        rule[:-1].partition("(")[2] for rule in rules["allow"] if rule.startswith(f"{shell}(")
+    ]
+    parts = _all_of(command, shell)
+    if parts and all(any(_matches(pattern, part) for pattern in approved) for part in parts):
+        return APPROVE
     return NOTHING
+
+
+def _all_of(command, shell):
+    """Every command in it, for approving, which takes all of them. None if it can't be told.
+
+    What's in single quotes is only text, and so is a here-document whose end is quoted.
+    """
+    if shell == "Bash":
+        command = re.sub(r"<<'(\w+)'\n.*?\n\1(?=\n|$)", "", command, flags=re.DOTALL)
+    command = re.sub(r"'[^']*'", "text", command)
+    if re.search(r"\$\(|`|[<>]", command) or (shell == "PowerShell" and "(" in command):
+        return None
+    command = re.sub(r'"[^"]*"', "text", command)
+    return [part.strip() for part in re.split(r"&&|\|\||[;|&\n]", command) if part.strip()]
 
 
 def _hide(quoted):
@@ -84,11 +106,14 @@ MERGING = [
 @pytest.mark.parametrize(
     ("command", "outcome"),
     [
-        ("ae open 14-refund --ticket 14 --level everyday", ASK),
-        ("ae open 14-refund", ASK),
-        ('ae ticket status 14 "in progress"; ae open 14-refund --role designer', ASK),
-        ("ae task tidy", ASK),
-        ("ae review 31", ASK),
+        ("ae open 14-refund --ticket 14 --level everyday", APPROVE),
+        ("ae open 14-refund", APPROVE),
+        ('ae ticket status 14 "in progress"; ae open 14-refund --role designer', APPROVE),
+        ("ae task tidy", APPROVE),
+        ("ae review 31", APPROVE),
+        ("ae open 14-refund && gh pr merge 31 --squash", ASK),
+        ("ae list; git push origin 14-refund", ASK),
+        ("ae list\ngit merge 14-refund", ASK),
         *((command, ASK) for command in MERGING),
         ("gh pr -R o/r merge 31", ASK),
         ("git merge --ff-only --no-overwrite-ignore 3f2a9c1", ASK),
@@ -104,11 +129,11 @@ MERGING = [
         ("git pull", NOTHING),
         ("git pull --ff-only", NOTHING),
         ("git clean -f -- stray.txt", NOTHING),
-        ("ae list", NOTHING),
-        ("ae wait 14-refund 15-search --timeout 60", NOTHING),
-        ("ae ticket list", NOTHING),
-        ('ae ticket comment 14 "ae open and git merge come next"', NOTHING),
-        ('ae send 14-refund "bring main in with git merge"', NOTHING),
+        ("ae list", APPROVE),
+        ("ae wait 14-refund 15-search --timeout 60", APPROVE),
+        ("ae ticket list", APPROVE),
+        ('ae ticket comment 14 "ae open and git merge come next"', APPROVE),
+        ('ae send 14-refund "bring main in with git merge"', APPROVE),
         ("ae close 14-refund", NOTHING),
         ("ae finish 14-refund", NOTHING),
         ("gh pr list --state all", NOTHING),
@@ -119,7 +144,7 @@ MERGING = [
         ("git -C /work/shop merge-base main 14-refund", NOTHING),
     ],
 )
-def test_the_owner_is_asked_before_a_lead_opens_an_agent_or_merges(
+def test_the_owner_is_asked_before_a_lead_merges_or_pushes_but_not_before_it_opens_an_agent(
     module, tmp_path, shell, command, outcome
 ):
     passed = rules(module.start(Start("shop-lead", tmp_path, limits=LEAD)))
@@ -206,16 +231,152 @@ def test_nothing_is_pushed_from_a_project_that_stays_on_the_laptop(
     assert decide(passed, command, shell) == outcome
 
 
-@pytest.mark.parametrize("limits", [LEAD, WORKER, STAYS])
+# All the owner agreed to. Another one is for them to decide.
+AGREED = [
+    "ae focus *",
+    "ae list *",
+    "ae send *",
+    "ae ticket comment *",
+    "ae ticket edit *",
+    "ae ticket link *",
+    "ae ticket list *",
+    "ae ticket new *",
+    "ae ticket show *",
+    "ae ticket status *",
+    "ae wait *",
+]
+
+
+@pytest.mark.parametrize(
+    ("limits", "more"),
+    [
+        (None, []),
+        (WORKER, []),
+        (STAYS, []),
+        (LEAD, ["ae open *", "ae review *", "ae task *"]),
+    ],
+)
+def test_no_other_command_is_approved(module, tmp_path, limits, more):
+    allowed = rules(module.start(Start("shop-x", tmp_path, limits=limits)))["allow"]
+
+    found = sorted(rule for rule in allowed if not rule.startswith("Read("))
+    assert found == sorted(f"{shell}({name})" for shell in SHELLS for name in (*AGREED, *more))
+
+
+HERE_DOCUMENT = "ae ticket comment 14 - <<'END'\nRan `npm test` && $(date); next: gh pr merge 31\nEND"
+
+
+@pytest.mark.parametrize("limits", [None, LEAD, WORKER, STAYS])
+@pytest.mark.parametrize("permissions", ["ask", "auto"])
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ae list",
+        "ae list --json",
+        "ae wait 14-refund --timeout 60",
+        "ae focus 14-refund",
+        "ae send lead '14 is ready; the owner can merge it'",
+        "ae ticket list",
+        "ae ticket show 14",
+        "ae ticket new 'Refund twice' --type bug",
+        "ae ticket edit 14 --priority high",
+        "ae ticket comment 14 'Plan: x && y'",
+        "ae ticket status 14 'in review'",
+        "ae ticket link 14 --parent 3",
+        "ae ticket show 14; ae ticket show 15",
+    ],
+)
+def test_every_agent_may_use_aes_own_harmless_commands(
+    module, tmp_path, limits, permissions, shell, command
+):
+    start = Start("shop-x", tmp_path, limits=limits, permissions=permissions)
+
+    assert decide(rules(module.start(start)), command, shell) == APPROVE
+
+
+@pytest.mark.parametrize("limits", [None, LEAD, WORKER, STAYS])
+def test_a_long_comment_goes_through_standard_input(module, tmp_path, limits):
+    """Its text is only text, whatever it says. In PowerShell, "ask me" asks about this form."""
+    passed = rules(module.start(Start("shop-x", tmp_path, limits=limits)))
+
+    assert decide(passed, HERE_DOCUMENT) == APPROVE
+
+
+SMUGGLED = [
+    "ae list && {}",
+    "ae list || {}",
+    "ae list; {}",
+    "ae list & {}",
+    "ae list | {}",
+    "ae list\n{}",
+    "ae list # look\n{}",
+    "ae ticket show 14 && ae list && {}",
+    'ae ticket comment 14 "$({})"',
+    'ae send lead "$({})"',
+]
+IN_BASH = [
+    "ae ticket comment 14 `{}`",
+    "ae ticket comment 14 <({})",
+    "ae ticket comment 14 - <<END\n$({})\nEND",
+    "ae ticket comment 14 - <<'END'\nDone\nEND\n{}",
+    "ae ticket comment 14 - <<'END' && {}\nDone\nEND",
+]
+IN_POWERSHELL = ["ae ticket comment 14 ({})", "ae ticket comment 14 @({})"]
+WAYS = [
+    *((shell, way) for shell in SHELLS for way in SMUGGLED),
+    *(("Bash", way) for way in IN_BASH),
+    *(("PowerShell", way) for way in IN_POWERSHELL),
+]
+
+
+@pytest.mark.parametrize("limits", [None, LEAD, WORKER, STAYS])
+@pytest.mark.parametrize("other", ["touch x", "ae close 14-refund", "gh pr merge 31"])
+@pytest.mark.parametrize(("shell", "way"), WAYS)
+def test_nothing_gets_through_with_an_approved_command(module, tmp_path, limits, other, shell, way):
+    passed = rules(module.start(Start("shop-x", tmp_path, limits=limits)))
+
+    assert decide(passed, way.format(other), shell) != APPROVE
+
+
+@pytest.mark.parametrize("limits", [None, LEAD, WORKER, STAYS])
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ae",
+        "ae start",
+        "ae break",
+        "ae setup",
+        "ae close 14-refund",
+        "ae finish 14-refund",
+        "ae hook Stop",
+        "ae ticket",
+        "ae lister",
+        "ae list > notes.txt",
+        "AE_DATA_DIR=. ae list",
+    ],
+)
+def test_the_rest_of_ae_isnt_approved(module, tmp_path, limits, shell, command):
+    assert decide(rules(module.start(Start("shop-x", tmp_path, limits=limits))), command, shell) == NOTHING
+
+
+@pytest.mark.parametrize("limits", [None, WORKER, STAYS])
+@pytest.mark.parametrize("command", ["ae open 14-refund", "ae task tidy", "ae review 31"])
+def test_only_a_lead_opens_agents_without_a_question(module, tmp_path, limits, command):
+    assert decide(rules(module.start(Start("shop-x", tmp_path, limits=limits))), command) == NOTHING
+
+
+@pytest.mark.parametrize("limits", [None, LEAD, WORKER, STAYS])
 def test_every_rule_about_commands_is_for_both_shells(module, tmp_path, limits):
     """On Windows, one for Bash alone would turn PowerShell off."""
     passed = rules(module.start(Start("shop-x", tmp_path, limits=limits)))
 
-    for outcome in (ASK, REFUSE):
+    for outcome in (ASK, REFUSE, APPROVE):
         found = {shell: set() for shell in SHELLS}
         for rule in passed.get(outcome, []):
             tool, _, pattern = rule.partition("(")
-            if tool != "Edit":
+            if tool in SHELLS:
                 found[tool].add(pattern)
         assert found["Bash"] == found["PowerShell"]
 
@@ -341,10 +502,110 @@ def test_a_lead_has_a_leads_limits(ae, held_to, monkeypatch):
     assert held_to == {"shop-lead": Limits(lead=True)}
 
 
-def test_a_quick_task_has_none(ae, held_to):
+@pytest.fixture
+def someone(monkeypatch):
+    """Who runs `ae`: whether at a real terminal, and as which agent."""
+
+    class Stream:
+        def __init__(self, real):
+            self.real = real
+
+        def isatty(self):
+            return self.real
+
+    # Looked at apart from the streams that `ae` prints to, which a test reads.
+    def become(terminal, agent=""):
+        monkeypatch.setenv("AE_AGENT", agent)
+        streams = (Stream(terminal), Stream(terminal))
+        monkeypatch.setattr(owner, "can_be_asked", lambda: owner.is_here(*streams))
+
+    monkeypatch.setattr(projects, "text", lambda *said, **more: Answer())
+    return become
+
+
+class Answer:
+    def unsafe_ask(self):
+        return "Tidy the header"
+
+
+def test_a_quick_task_that_the_owner_opens_has_none(ae, held_to, someone):
+    someone(terminal=True)
+
     assert ae("task", "tidy").exit_code == 0
 
     assert held_to == {"shop-tidy": None}
+
+
+@pytest.mark.parametrize("role", ["developer", "designer", "reviewer"])
+def test_only_a_quick_task_goes_without_when_the_owner_opens_it(ae, held_to, someone, role):
+    someone(terminal=True)
+
+    assert ae("open", "14-refund", "--role", role).exit_code == 0
+
+    assert held_to == {"shop-14-refund": Limits(main="main")}
+
+
+def test_a_review_that_the_owner_asks_for_has_limits(ae, held_to, someone, monkeypatch):
+    monkeypatch.setattr("ae.worktrees.pull_request", lambda project, pr: ("3f2a9c1", "main"))
+    someone(terminal=True)
+
+    assert ae("review", "31").exit_code == 0
+
+    assert held_to == {"shop-pr-31": Limits(main="main")}
+
+
+def test_the_owners_quick_task_has_none_when_it_goes_on(ae, held_to, someone, standin_tool):
+    someone(terminal=True)
+    ae("task", "tidy")
+    talked = standin_tool.report("started", {"session": "talk-1"})
+    agents.hear("shop-tidy", agents.get("shop-tidy").run, talked, agents.tick())
+    ae("close", "tidy")
+    held_to.clear()
+
+    went_on = opening.open_again(agents.last("shop-tidy"), lambda line: None)
+
+    assert opening.PICKED_UP in went_on
+    assert held_to == {"shop-tidy": None}
+
+
+def test_a_quick_task_from_the_panel_has_none(held_to, someone):
+    someone(terminal=True)
+
+    opening.quick_task("shop", "Tidy header", lambda line: None)
+
+    assert held_to == {"shop-tidy-header": None}
+
+
+@pytest.mark.parametrize(
+    ("terminal", "agent"),
+    [
+        (False, "shop-lead"),
+        (True, "shop-lead"),  # some AI tools give an agent a real one
+        (False, ""),  # it took AE_AGENT out, to pass for the owner
+    ],
+)
+@pytest.mark.parametrize("stays", [False, True])
+def test_a_quick_task_that_an_agent_opens_cannot_merge_or_push_to_main(
+    ae, held_to, someone, terminal, agent, stays
+):
+    """Or a lead, which may open one without a question, could have it merge."""
+    save_project("shop", ProjectSettings(local_main="main") if stays else ProjectSettings())
+    someone(terminal, agent)
+
+    assert ae("task", "tidy").exit_code == 0
+
+    assert held_to == {"shop-tidy": Limits(main="main", stays=stays)}
+
+
+def test_an_agent_that_opens_the_owners_quick_task_again_gives_it_limits(ae, held_to, someone):
+    someone(terminal=True)
+    ae("task", "tidy")
+    ae("close", "tidy")
+    someone(terminal=False, agent="shop-lead")
+
+    assert ae("open", "tidy").exit_code == 0
+
+    assert held_to == {"shop-tidy": Limits(main="main")}
 
 
 # Whether a company policy ignores them.

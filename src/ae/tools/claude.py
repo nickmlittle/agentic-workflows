@@ -52,9 +52,23 @@ MAY_ASK = (*STILL_AT_WORK, "teammate")
 # What isn't from the owner, though it comes in as if they had typed it.
 NOT_TYPED = ("<task-notification>", "<cross-session-message")
 
-# Rules about commands match their text, wherever they are in a longer one. A rule can't have an
-# exception, so a lead asks before every `ae open`: without a role that's a developer.
-OPENING = ("ae open *", "ae task *", "ae review *")
+# What every agent may run without asking: looking, waiting, tickets and messages. Each by name, as
+# `ae *` would let through what only the owner decides. A longer command needs every part approved.
+HARMLESS = (
+    "ae list *",
+    "ae wait *",
+    "ae focus *",
+    "ae send *",
+    "ae ticket list *",
+    "ae ticket show *",
+    "ae ticket new *",
+    "ae ticket edit *",
+    "ae ticket comment *",
+    "ae ticket status *",
+    "ae ticket link *",
+)
+OPENING = ("ae open *", "ae task *", "ae review *")  # a lead may too
+# Those that ask or refuse match a command's text, wherever it is in a longer one.
 MERGING = (
     "gh pr merge *",
     "gh api *pulls/*/merge",
@@ -124,7 +138,8 @@ class Claude(Tool):
     def _settings_file(self, start: Start) -> Path:
         """Passed with --settings, which adds to the owner's own settings and changes none.
 
-        Agents may read their instructions and the project's notes without asking the owner.
+        Agents may read their instructions and the project's notes, and run ae's own harmless
+        commands, without asking the owner.
         Each set of rules has a file of its own, as open agents read theirs again when it changes.
         """
         hooks = {}
@@ -134,9 +149,11 @@ class Claude(Tool):
             hooks[event] = [{**({"matcher": kinds} if kinds else {}), "hooks": [run]}]
         folders = (self.skill_folder / skill.NAME, config_dir() / "projects")
         limits = _limits(start.limits, start.folder) if start.limits else {}
-        writes = [f"Edit({_place(start.may_write)})"] if start.may_write else []
-        rules = {"allow": [*(_may_read(folder) for folder in folders), *writes], **limits}
-        own = {**limits, **({"allow": writes} if writes else {})}
+        extra = _commands(*OPENING) if start.limits and start.limits.lead else []
+        extra += [f"Edit({_place(start.may_write)})"] if start.may_write else []
+        everyone = [*(_may_read(folder) for folder in folders), *_commands(*HARMLESS)]
+        rules = {"allow": [*everyone, *extra], **limits}
+        own = {**limits, **({"allow": extra} if extra else {})}
         which = f"-{sha256(json.dumps(own).encode()).hexdigest()[:12]}" if own else ""
         path = data_dir() / f"claude-hooks{which}.json"
         text = json.dumps({"hooks": hooks, "permissions": rules}, indent=2, ensure_ascii=False) + "\n"
@@ -295,7 +312,7 @@ def _in_registry() -> list[dict[str, Any]]:
 def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
     """Claude Code's rules for them. Those that refuse count over any that allow."""
     if limits.lead:
-        ask = _commands(*OPENING, *MERGING, *ANY_MERGE, *ANY_PUSH)
+        ask = _commands(*MERGING, *ANY_MERGE, *ANY_PUSH)
         return {"ask": ask, "deny": [f"Edit({_inside(folder)})"]}
     if limits.stays:
         push = ("git push *", "git -* push", "git -* push *origin*", *TO_ALL)
