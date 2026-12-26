@@ -22,6 +22,7 @@ from ae.errors import AeError
 from ae.panel import Panel, in_words
 from ae.plain import plain
 from ae.status import DONE, NEEDS_YOU, READY, STOPPED, UNKNOWN
+from ae.terminals import NotEntered
 
 # How far it is. The first two can still be stopped.
 WAITING = "waiting"  # until the lead is done with what it's on
@@ -59,6 +60,7 @@ class Break:
         self.closed = False  # whether the last lead is, when it failed
         self.said = ""  # by the fresh lead
         self._handed_over = True  # unless the owner goes on without
+        self._refused = ""  # why it couldn't be closed after all
         self._over = over  # called where the panel's pages are drawn
         self._stop = threading.Event()
         self._changing = threading.Lock()
@@ -147,6 +149,8 @@ class Break:
                         "Carry on with it on the project's page, or start a fresh one.",
                     )
                 elif self.asked and not self._has_changed(lead, was):
+                    with suppress(Exception):  # the page goes by what the panel has seen of it
+                        self.panel.look()
                     self._goes_to(NOTHING)
                     return
                 elif times >= MOST_ASKED:
@@ -165,9 +169,9 @@ class Break:
                 lead = agents.get(lead.name)
 
     def _only_change(self) -> None:
-        if not self._change():
-            self.closed = False
-            raise AeError("Its lead was opened again meanwhile.", "Take the break again.")
+        if not self._change():  # it has begun something, or asks something, since the owner looked
+            self.closed, self._handed_over = False, True  # so trying again starts over
+            raise AeError(self._refused)
 
     def _has_handed_over(self, lead: Agent) -> bool:
         found = opening.handover_of(self.project, lead)
@@ -179,8 +183,15 @@ class Break:
 
     def _ask(self, lead: Agent) -> bool:
         """Whether it was asked. It isn't while the owner has half typed something there."""
+        if self._stop.is_set():
+            return False
         try:
             self.why_not = agents.ask_for_handover(lead.name, self.run, again=self.asked)
+        except NotEntered as error:
+            raise AeError(
+                "ae typed the request to its lead, but it wasn't entered.",
+                "Go to it and press enter. Then try again here.",
+            ) from error
         except AeError as error:
             self.why_not = plain(str(error)).rstrip(".")
         if self.why_not:
@@ -205,7 +216,8 @@ class Break:
             self.panel.post(lambda: None)
             opening.change_lead(
                 self.project, self._was_closed, go_there=False, handed_over=self._handed_over)
-        except opening.NotHandedOver:  # something came in just now
+        except opening.NotHandedOver as error:  # something came in just now
+            self._refused = str(error)
             self._goes_to(before)
             return False
         except AeError:

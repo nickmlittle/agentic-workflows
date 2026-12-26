@@ -472,6 +472,42 @@ def test_starting_an_agent_when_three_are_open_is_refused_with_who_is_open(
     assert "Close which one?" in here.text
 
 
+@pytest.mark.parametrize("size", [(38, 20), (80, 24)], ids=str)
+def test_a_start_that_fails_leaves_nothing_behind(shop, terminal, ready, monkeypatch, size):
+    ready("Choose a delivery day")
+    really, tree = terminal.open, shop.with_name("shop-1-choose-delivery")
+
+    def fail(_):
+        assert tree.exists()
+        raise AeError("cmux didn't answer.", "Is it open?")
+
+    monkeypatch.setattr(terminal, "open", fail)
+    here = Owner(size=size).choose("shop", "Start an agent on a ticket", "Choose a delivery day")
+    here.choose("Start a developer")
+    assert "cmux didn't answer. Is it open? Nothing was made. Try again." in flat(here)
+    assert not tree.exists() and agents.everyone() == []
+
+    monkeypatch.setattr(terminal, "open", really)
+    here.choose("Start a developer")
+    assert opened(terminal) == ["shop-1-choose-delivery"]
+
+
+def test_a_start_that_fails_never_takes_work_with_it(shop, terminal, ready, monkeypatch):
+    ready("Choose a delivery day")
+    tree = shop.with_name("shop-1-choose-delivery")
+
+    def fail(_):
+        (tree / "work.txt").write_text("x", encoding="utf-8")
+        raise AeError("cmux didn't answer.")
+
+    monkeypatch.setattr(terminal, "open", fail)
+    here = Owner().choose("shop", "Start an agent on a ticket", "Choose a delivery day")
+    here.choose("Start a developer")
+
+    assert (tree / "work.txt").exists()
+    assert "Its new worktree shop-1-choose-delivery is still there: Tidy up" in flat(here)
+
+
 def test_the_last_place_can_be_taken_while_the_owner_chooses(shop, terminal, ready):
     settings.save_settings(replace(settings.load_settings(), agents_at_once=1))
     ready("One"), ready("Two")

@@ -29,6 +29,10 @@ class Opening:
     launch: Launch
 
 
+class NotEntered(AeError):
+    """A message was typed, but is still in the agent's box. Typing it again would add to that."""
+
+
 @dataclass(frozen=True)
 class Anywhere:
     """Whether `ae` works from any terminal, for one that may only listen to what's started in it."""

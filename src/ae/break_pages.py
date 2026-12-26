@@ -12,6 +12,7 @@ from typing import Callable
 
 from ae import overview
 from ae.agents import LEAD, Agent
+from ae.commands import terminals as opening
 from ae.lead_break import (
     CLOSING,
     EARLY,
@@ -28,7 +29,7 @@ from ae.lead_break import (
 from ae.overview import Project
 from ae.panel import BACK, Frame, Make, Page, Panel, Row, Text, back, fits_a_phone, say
 from ae.plain import cut, plain, wrap
-from ae.status import NEEDS_YOU, STARTING, UNKNOWN, WORKING
+from ae.status import DONE, NEEDS_YOU, STARTING, UNKNOWN, WORKING
 
 GoTo = Callable[[Panel, Agent], None]
 FRESH = "A fresh lead carries on"
@@ -49,7 +50,12 @@ def _of(panel: Panel, folder: Path, lead: Agent | None) -> Break | None:
     job = of(panel).get(folder)
     if job is None or job.at not in NEEDS_OWNER:
         return job
-    if (lead and lead.run != job.run) or (lead is None and job.at == NOTHING):
+    is_over = lead.run != job.run if lead else job.at == NOTHING
+    if lead and job.at == NOTHING and not is_over:
+        # It has gone on since, or has written something down after all.
+        found = opening.handover_of(folder.name, lead)
+        is_over = lead.doing != DONE or bool(found and found.is_latest)
+    if is_over:
         del of(panel)[folder]
         return None
     return job

@@ -23,7 +23,7 @@ from ae import agents, files, owner, process
 from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import data_dir
-from ae.terminals import TYPES_WITHIN, Anywhere, Opening, ShutOut, Terminal
+from ae.terminals import TYPES_WITHIN, Anywhere, NotEntered, Opening, ShutOut, Terminal
 from ae.tools import Launch
 
 USUAL_PLACE = "/Applications/cmux.app/Contents/Resources/bin/cmux"
@@ -178,7 +178,7 @@ class Cmux(Terminal):
                     raise
                 continue
             if "not sent" in done.stderr:  # it calls this a warning
-                raise AeError("cmux typed the message, but didn't enter it.")
+                raise NotEntered("cmux typed the message, but didn't enter it.")
             return
 
     def focus(self, window: str) -> None:

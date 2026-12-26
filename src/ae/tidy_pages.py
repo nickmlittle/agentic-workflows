@@ -17,7 +17,7 @@ from ae.plain import both, column, cut, plain, width, wrap
 from ae.plain import count as _count
 from ae.plain import joined as _and
 from ae.status import NEEDS_YOU, STARTING, STOPPED, UNKNOWN
-from ae.tidy_lead import DONE, READING, Reading
+from ae.tidy_lead import READING, Reading
 from ae.tidy_lead import STOPPED as STOPPED_EARLY
 from ae.tidy_lead import as_a_part as _as_a_part
 from ae.tidy_lead import in_words_for
@@ -93,7 +93,8 @@ def _is_easy(one: Listed) -> bool:
 
 def _goes_whole(one: Listed) -> bool:
     """Its branch too, so there's nothing to say before it's deleted."""
-    return _is_easy(one) and (one.found.branch_goes or not one.found.state.branch)
+    whole = one.found.branch_goes or not one.found.state.branch
+    return _is_easy(one) and whole and not one.let_go
 
 
 def _env(one: Listed) -> str:
@@ -748,7 +749,9 @@ def one_worktree(panel: Panel, reading: Reading, which: str) -> Make:
         rows, suggests = _what_can_be_done(one, reading, wide, delete, visit)
         rows.append(back(panel, "Keep it"))
         blocks = _about_it(one, reading, wide, frame.kept, suggests)
-        lines = [line for block in _in_the_room(blocks, high - len(rows)) for line in (*block, Text())]
+        details = _details(one, frame.kept["differs"], wide)
+        lines = [line for block in _in_the_room(blocks, details, high - len(rows))
+                 for line in (*block, Text())]
         return Page(plain(one.name), [*lines, *rows], leave=panel.pop)
 
     return make
@@ -759,23 +762,25 @@ def _what_can_be_done(
     visit: Callable[[Listed], None],
 ) -> tuple[list[Row], str]:
     """The choices, and what the lead dev suggests if there's no room for it in one."""
-    rows, suggests, fix = [], "", reading.fix_of(one)
+    rows, asks, suggests, fix = [], [], "", reading.fix_of(one)
     if one.at_work:
         rows.append(Row(f"visit/{one.at_work[0]}", "Go to its agent", partial(visit, one)))
     elif fix:
         said = in_words_for(one, fix)
         words, sub = said.row[:1].upper() + said.row[1:], "Nothing is deleted by this"
         if fix.files == COMMIT:
-            sub = "No push, and no commit checks"
+            sub = "To its branch. Nothing is pushed"
         if width(plain(words)) > wide - 5:
             words, suggests = "Do what it suggests", said.row
         rows.append(Row(f"fix/{said.row}", words, partial(reading.fix, [one]), sub, sub=sub))
     elif not reading.advice(one) and one.id != reading.now and one.id not in reading.waiting:
         keep = f"Ask a lead dev how to keep {'it' if _how_many_lost(one) == 1 else 'them'}"
         words = keep if one.loses else "Ask a lead dev first"
-        rows.append(Row("ask", words, partial(reading.ask, one)))
+        asks = [Row("ask", words, partial(reading.ask, one))]
     if _cannot_go(one):
-        return rows, suggests
+        return [*rows, *asks], suggests
+    if one.loses:
+        rows, asks = [*rows, *asks], []
     lost, words = _and(_lost(one)), "Delete it"
     if one.found.state.files and _how_many_lost(one) == len(one.found.state.files):
         lost = f"the {_count(len(one.found.state.files), 'file')}"
@@ -787,7 +792,7 @@ def _what_can_be_done(
             words = "Delete it, and lose all of that"
     # Another id if it means something else now, or a number could be pressed on what was there.
     rows.append(Row(f"go/{lost if one.loses else ''}/{bool(one.at_work)}", words, partial(delete, one)))
-    return rows, suggests
+    return [*rows, *asks], suggests
 
 
 def _how_many_lost(one: Listed) -> int:
@@ -807,6 +812,9 @@ def _about_it(
         said = f'Lead dev: "{advice.long}"' if advice.long else (
             f"Lead dev: {advice.says}{f', {advice.why}' if advice.why else ''}.")
         said += f" It suggests: {suggests}." if suggests else ""
+        fix = reading.fix_of(one)
+        if fix and fix.files == COMMIT:
+            said += " The repo's own commit checks don't run."
     elif one.id == reading.now:
         said = "The lead dev is reading it..."
     elif one.id in reading.waiting:
@@ -818,52 +826,74 @@ def _about_it(
         who = "ae can't tell if someone is at work there."
     elif not one.at_work and any(doing != STOPPED for _, doing, _ in one.agents):
         who = "Its agent is done, and closes too."
-    state = one.found.state
-    lost = [Text(cut(f"  {plain(line)}", wide - 2)) for line in _each_lost(one, known["differs"], wide)]
+    state, lost, by_hand = one.found.state, [], []
     goes = say(_what_goes(one), wide)
     if _cannot_go(one):
-        lost, goes = [], [*say("ae can't delete it safely.", wide, bold=True), *say(_in_the_way(one), wide)]
+        goes = [*say("ae can't delete it safely.", wide, bold=True), *say(_in_the_way(one), wide)]
     elif one.at_work:
         is_ = {STARTING: "is just starting", NEEDS_YOU: "is waiting for you"}
         head = f"Its agent {is_.get(one.at_work[1], 'is still working')} there."
-        more = "Deleting it closes the agent, and loses what it hasn't committed."
-    elif one.let_go:
-        lost = []
-    if lost:
-        words, them = say("This would be lost:", wide), "it" if len(state.files) == 1 else "them"
-        if len(state.files) == _how_many_lost(one) and not one.at_work:
-            words = say(f"{_count(len(state.files), 'file')} would be lost, as no commit has {them}:", wide)
-        lost = [*words, *lost]
-        if known["missing"]:
-            lost += say(_copy_by_hand(one, known["missing"]), wide)
+        more = head
+        goes = say("Deleting it closes the agent, and loses what it hasn't committed. "
+                   f"{_what_goes(one)}", wide)
+    if _how_many_lost(one) and not _cannot_go(one) and not one.let_go:
+        them = "it" if len(state.files) == 1 else "them"
+        words = f"{_count(len(state.files), 'file')} would be lost, as no commit has {them}:"
+        if state.env or state.loose:  # each kind is named here, however little room there is
+            words = f"This would be lost: {_and(_lost(one))}."
+        lost = say(words, wide, bold=bool(state.env or state.loose))
+        by_hand = say(_copy_by_hand(one, known["missing"]), wide) if known["missing"] else []
     return {
         "where": say(f"In {one.project}, {_changed(one)[5:-1]}", wide), "head": say(head, wide, bold=True),
-        "more": say(more, wide) if more != head else [], "lost": lost, "goes": goes,
+        "more": say(more, wide) if more != head else [], "lost": lost, "by hand": by_hand, "goes": goes,
         "who": say(who, wide) if who else [], "said": say(said, wide) if said else [],
     }
 
 
-def _in_the_room(blocks: dict[str, list[Text]], room: int) -> list[list[Text]]:
-    """What matters least goes first. What would be lost and what happens then always stay."""
-    def lines() -> int:
-        return sum(map(len, blocks.values()))
+def _details(one: Listed, differs: dict[str, list[str]], wide: int) -> list[list[Text]]:
+    """The files that would be lost, each with its lines, and those that matter most first."""
+    if one.let_go or _cannot_go(one):
+        return []
+    state = one.found.state
+    words = [wrap(plain(_env_words(one, file, differs.get(file.name, []))), wide - 4)
+             for file in state.env]
+    words += [[cut(plain(f"{file.name}, {file.how}"), wide - 4)] for file in state.files]
+    return [[Text(f"  {line}") for line in lines] for lines in words]
 
-    def shorten(name: str, least: int) -> None:
+
+def _in_the_room(
+    blocks: dict[str, list[Text]], details: list[list[Text]], room: int
+) -> list[list[Text]]:
+    """What matters least goes first. What kinds would be lost always stays, and every choice."""
+    least = sum(map(len, details[:3])) + (len(details) > 3)  # of the files themselves
+
+    def over() -> int:
+        return least + sum(map(len, blocks.values())) - room
+
+    def shorten(name: str, most: int) -> None:
         there = blocks[name]
-        fit = max(least, len(there) - max(0, lines() - room))
+        fit = max(most, len(there) - max(0, over()))
         if fit < len(there):
-            left = len(there) - fit + 1
-            end = f"  and {left} more" if name == "lost" else "..."
-            blocks[name] = [*there[: fit - 1], Text(end)]
+            blocks[name] = [*there[: fit - 1], Text("...")]
 
     shorten("said", 4)
-    if lines() + len(blocks) > room and "closes the agent" not in str(blocks["more"]):
-        blocks["more"] = []  # rather than the lines between the others
-    for name in ("where", "more"):
-        if lines() > room and not (name == "more" and "closes the agent" in str(blocks[name])):
-            blocks[name] = []
+    if over() + sum(map(bool, blocks.values())) > 0:
+        blocks["more"] = []  # rather than the empty lines between the others
+    if over() > 0:
+        blocks["where"] = []
     shorten("said", 2)
-    shorten("lost", 3)
+    if over() > 0:
+        least = 0  # they're counted in the line above them
+    for name in ("said", "head", "who", "goes"):  # only in the smallest windows
+        if over() > 0:
+            blocks[name] = []
+    left, shown = room - sum(map(len, blocks.values())), []
+    whole = sum(map(len, details)) <= left
+    while details and len(shown) + len(details[0]) + (not whole) <= left:
+        shown += details.pop(0)
+    if details and shown:
+        shown.append(Text(f"  and {_count(len(details), 'more file')}"))
+    blocks["lost"] += shown
     return [block for block in blocks.values() if block]
 
 

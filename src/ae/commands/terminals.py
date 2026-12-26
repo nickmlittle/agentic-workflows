@@ -100,7 +100,7 @@ def change_lead(
     lead = agents.lead_of(project)
     if lead is None:
         raise AeError(f"{project} has no lead yet.", f"Open one with `ae start {project}`.")
-    check = _must_have_handed_over if handed_over else lambda lead: None
+    check = _must_have_handed_over if handed_over else _must_not_be_busy
     check(lead)
     _choices()[2].get_ready()  # or the last lead would be closed for nothing
     if lead.status != STOPPED:  # it is when a break got no further than closing it
@@ -112,6 +112,14 @@ def change_lead(
     except AeError as error:
         again = f"The last lead is closed, and its handover kept: run `ae break {project}` again."
         raise AeError(str(error), f"{error.next_step} {again}".strip()) from error
+
+
+def _must_not_be_busy(lead: agents.Agent) -> None:
+    """For when the owner goes on without a handover. One with an error may be closed like that."""
+    if lead.doing in (WORKING, STARTING):
+        raise NotHandedOver(f"{lead.name} is in the middle of something.", "Wait until it's done.")
+    if lead.doing == NEEDS_YOU and lead.status != NEEDS_YOU:
+        raise NotHandedOver(f"{lead.name} is asking you something.", "Answer it first.")
 
 
 def _must_have_handed_over(lead: agents.Agent) -> None:
@@ -356,16 +364,39 @@ def start_on_ticket(project: str, ticket: str, role: str, tell: worktrees.Tell) 
     )
     # As the lead chooses it: a design is always the harder kind of work.
     level = Level.risky if role == Role.designer.value else Level.everyday
-    agent, _ = _open(
-        project, name, tell, ticket=ticket, role=role, level=level.value, new=True, may_ask=False
-    )
+    try:
+        agent, _ = _open(
+            project, name, tell, ticket=ticket, role=role, level=level.value, new=True, may_ask=False
+        )
+    except AeError as error:
+        folder = worktrees.folder_of(project, name)
+        if not folder.exists():  # it got no further than that
+            raise
+        # What to do is in the one before: this one says that a command will use the worktree.
+        next_step = getattr(error.__cause__, "next_step", "")
+        left = _what_is_left(folder)
+        raise AeError(str(error), f"{next_step} {left}".strip()) from error
     lead = agents.lead_of(project)
     if lead and lead.status != STOPPED:
         said = (f"The owner started {agent.name} in ae's panel, a {role} for ticket {ticket}. Set "
                 "the ticket to in progress, and follow its work as if you had opened it.")
         with suppress(AeError):  # it's at work, and `ae list` has it
-            agents.send(lead.name, said, sender="ae")
+            agents.send(lead.name, said, sender=agents.ITSELF)
     return agent.name
+
+
+def _what_is_left(folder: Path) -> str:
+    """After a start that failed: the new worktree goes, if that's safe."""
+    def refuse(*_: object) -> None:
+        raise AeError("ae can't tell if it's empty.")
+
+    try:
+        if any(Path(agent.folder) == folder for agent in agents.everyone()):
+            raise AeError("An agent is there.")
+        worktrees.finish(worktrees.find(folder.name), lambda _: None, refuse, lambda: None)
+    except (AeError, OSError):
+        return f"Its new worktree {folder.name} is still there: Tidy up can delete it."
+    return "Nothing was made. Try again."
 
 
 def name_for(about: str, otherwise: str = "quick-task") -> str:

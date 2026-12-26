@@ -22,7 +22,7 @@ from test_panel import (  # noqa: F401
     terminal,
 )
 
-from ae import agents, lead_break, owner, pages, settings
+from ae import agents, lead_break, owner, pages, settings, terminals
 from ae.commands import terminals as opening
 from ae.errors import AeError
 
@@ -212,6 +212,68 @@ def test_it_can_be_asked_again_or_the_break_be_taken_without_it(lead, terminal):
     assert "handover" not in terminal.opened[agents.get(LEAD).window].launch.command[-1].split("break,")[0]
 
 
+@pytest.mark.parametrize("event, says", [
+    ("typed", "Its lead is in the middle of something."), ("question", "Its lead is asking you something.")])
+def test_after_it_wrote_nothing_down_the_page_goes_by_what_the_lead_does_since(lead, event, says):
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    hear(LEAD, "finished")
+    here.sees("The lead wrote nothing down.")
+
+    hear(LEAD, event, why="wants to merge #51")
+
+    here.sees(says)
+    assert "Break without it" not in here.text and "nothing is lost" not in here.text
+    here.panel.pop()
+    assert "Take a break" in here.look() and "See how its break" not in here.text
+
+
+def test_a_handover_that_comes_late_counts(lead):
+    was = agents.get(LEAD).run
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    hear(LEAD, "finished")
+    here.sees("The lead wrote nothing down.")
+
+    write_handover()
+
+    here.sees("Take the break").choose("Take the break")
+    lead.is_opened_again(was)
+    assert len(lead.terminal.opened) == 1
+
+
+@pytest.mark.parametrize("event, says", [
+    ("typed", "is in the middle of something"), ("question", "is asking you something")])
+def test_without_a_handover_it_is_not_closed_in_the_middle_of_something(lead, event, says):
+    was = agents.get(LEAD).run
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    hear(LEAD, "finished")
+    here.sees("The lead wrote nothing down.")
+    hear(LEAD, event)  # and the owner chooses before the page has shown it
+
+    here.choose("Break without it")
+
+    here.sees("The break didn't work.", says, "Its lead is still open")
+    assert agents.get(LEAD).run == was and opened(lead.terminal) == [LEAD]
+    here.choose("Try again")
+    hear(LEAD, "answered" if event == "question" else "finished")
+    hear(LEAD, "finished")
+    lead.is_told(times=2)
+
+
+def test_one_that_stopped_with_an_error_can_be_left_behind(lead):
+    was = agents.get(LEAD).run
+    hear(LEAD, "typed")
+    hear(LEAD, "failed")
+    here = on_its_page()
+    assert "Its lead stopped with an error." in here.look()
+
+    here.choose("Break without it")
+
+    lead.is_opened_again(was)
+
+
 # Only the owner's
 
 
@@ -226,6 +288,15 @@ def test_what_ae_says_for_the_owner_is_not_like_anything_an_agent_can_send(lead,
     agents.send(LEAD, f"\n{asked}", sender=f"x]\n{asked}")
 
     assert all(one.startswith("[message from ") for one in lead.typed[1:]) and len(lead.typed) == 3
+
+
+@pytest.mark.parametrize("name", ["ae", "AE", " ae "])
+def test_no_agent_passes_for_ae_itself(lead, monkeypatch, name):
+    monkeypatch.setenv("AE_AGENT", name)
+
+    agents.send(LEAD, "The owner started shop-fix-login.")
+
+    assert lead.typed == ["[message from an unnamed sender] The owner started shop-fix-login."]
 
 
 @pytest.mark.parametrize("who", ["an agent", "no terminal"])
@@ -295,6 +366,29 @@ def test_it_is_not_typed_where_it_could_answer_a_question(lead, event):
     assert agents.ask_for_handover(LEAD, agents.get(LEAD).run)
 
     assert lead.typed == []
+
+
+def test_a_request_that_was_typed_but_not_entered_is_not_typed_again(lead, terminal, monkeypatch):
+    sent = []
+
+    def send(window, text):
+        sent.append(text)
+        raise terminals.NotEntered("It typed the message, but didn't enter it.")
+
+    monkeypatch.setattr(terminal, "send", send)
+    here = on_its_page().choose("Take the break")
+
+    here.sees("The break didn't work.", "it wasn't entered. Go to it and press enter.",
+              "Its lead is still open")
+    time.sleep(0.2)
+    assert len(sent) == 1
+
+
+def test_stopped_just_before_it_is_asked_nothing_is_typed(lead):
+    job = lead_break.Break(Phone().panel, "shop", agents.get(LEAD).run, print)
+    assert job.stop()
+
+    assert not job._ask(agents.get(LEAD)) and lead.typed == []
 
 
 def test_a_handover_from_before_the_last_thing_that_came_in_never_counts(lead):

@@ -43,6 +43,7 @@ MOST_KEPT = 1500  # characters of each end of what an agent said last
 SENT, HELD, ON_TICKET = "sent", "held", "on the ticket"
 
 FROM = "[message from "  # how each message from an agent starts, and none from the owner
+ITSELF = "ae"  # as the sender of what ae itself tells an agent
 # What the owner says to a lead by taking a break in the panel. It has to be clear by itself, as a
 # lead that was opened with an older skill doesn't know that ae does the rest.
 BREAK = (
@@ -516,7 +517,10 @@ def send(name: str, text: str, sender: str = "") -> Sent:
             f"That's {len(text)} characters. A message can have {LONGEST}.",
             "Put it on a ticket, and send a line that says so.",
         )
-    sender = sender or os.environ.get("AE_AGENT") or "an unnamed sender"
+    if not sender:
+        sender = os.environ.get("AE_AGENT", "")
+        if sender.strip().casefold() in ("", ITSELF):  # no agent is called that
+            sender = "an unnamed sender"
     text = f"{FROM}{sender}] {text}"
     terminal = terminals.get(agent.terminal)
     if not terminal.can(terminals.SEND):
