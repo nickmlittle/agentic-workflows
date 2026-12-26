@@ -11,15 +11,15 @@ window.work = {
   title: "Tidy up: every worktree, and deleting them",
   version: "v4",
   page: "../91-worktree-list/v4.html",
-  finished: "b01ec35",
+  finished: "88f88bc",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
-    {"says": "A squash-merged worktree shows as merged, even in a repo ae never worked on. `d` deletes its folder and its branch, here and on GitHub.", "mark": "", "how": "a test, and in a real terminal", "note": ""},
-    {"says": "`d` on one that isn't merged deletes the folder, and the branch is still there.", "mark": "", "how": "a test, and in a real terminal", "note": ""},
+    {"says": "A squash-merged worktree shows as merged, even in a repo ae never worked on. `d` deletes its folder and its branch, here and on GitHub.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
+    {"says": "`d` on one that isn't merged deletes the folder, and the branch is still there.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
     {"says": "When `.env.local` is only in the worktree, the lead dev suggests copying it. `f` copies it to the main folder, then `d` deletes the worktree without a warning.", "mark": "", "how": "", "note": "This is another ticket's: the lead dev comes next, after #92."},
     {"says": "If that copy fails, nothing is deleted and it says so.", "mark": "", "how": "", "note": "This is another ticket's: the lead dev comes next, after #92."},
-    {"says": "Without GitHub, it says \"can't tell\" for any it can't be sure are merged.", "mark": "", "how": "a test, and in a real terminal", "note": ""},
+    {"says": "Without GitHub, it says \"can't tell\" for any it can't be sure are merged.", "mark": "same", "how": "a test, and in a real terminal", "note": ""},
     {"says": "`a` on one worktree gives advice on that one only, and ticks nothing.", "mark": "", "how": "", "note": "This is another ticket's: the lead dev comes next, after #92."},
     {"says": "`a` on a second one while the first is being read puts it next in line.", "mark": "", "how": "", "note": "This is another ticket's: the lead dev comes next, after #92."},
   ],
@@ -31,7 +31,7 @@ window.work = {
     "One that git can't delete safely, such as a locked one, says so in the list, and d says why. The signed-off version didn't show this.",
     "A repo that can't be looked at is named below the list, and a slow one while ae is still looking at it.",
     "Branches that others start from, such as develop, are kept even if all of it is on main.",
-    "A branch stays on GitHub if another pull request from it is still open, and d says so.",
+    "A branch stays on GitHub if a pull request from it or into it is still open, or if gh can't say, and d says so.",
     "In a project kept on this laptop, one that isn't on main here is under \"Can't tell if it's merged\".",
   ],
 
@@ -52,6 +52,7 @@ window.work = {
   noPictures: "",
 
   unchecked: [
+    "The fixes made after the second and last review: no reviewer has read those. The tests cover them, and the pictures, taken again since, came out the same.",
     "Nobody has used it on Windows by hand. The tests run there on GitHub.",
     "Nobody has used it with the real GitHub: gh was answered by a stand-in.",
   ],
