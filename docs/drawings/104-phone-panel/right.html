@@ -11,16 +11,16 @@ window.work = {
   title: "Use ae's panel from a phone, with a break in one choice",
   version: "v1",
   page: "../102-phone-panel/v1.html",
-  finished: "1cee370",
+  finished: "dc3181b",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
-    {"says": "At 45 by 20 and at 38 by 20, each of these pages fits and every choice can be made with a number.", "mark": "", "how": "a test for each page at both sizes, and in a real terminal", "note": "In the signed-off version, the longest message on the first page pushed 8 and 9 out of sight at 38 by 20. Here the message is shorter, and no message can do that."},
-    {"says": "A break takes one choice and a yes, with nothing typed. The fresh lead is there afterwards, and the page shows what it says and asks.", "mark": "", "how": "a test, in a real terminal, and once with a real Claude lead", "note": ""},
-    {"says": "If the lead is busy, the break waits. If it's asking you something, that has to be answered first.", "mark": "", "how": "a test each. Waiting for a busy lead also with a real one", "note": ""},
-    {"says": "If the lead writes no handover, it stays open and nothing is lost.", "mark": "", "how": "a test", "note": ""},
-    {"says": "Closing, deleting and taking a break ask first. Starting an agent when three are open is refused, with who is open.", "mark": "", "how": "a test each", "note": ""},
-    {"says": "At 80 by 24 the panel looks and works as it does today, with a break, closing the lead and starting an agent added to a project's page.", "mark": "", "how": "a test, and the tests from before", "note": "Closing an agent now asks first at this size too, as example 5 says."},
+    {"says": "At 45 by 20 and at 38 by 20, each of these pages fits and every choice can be made with a number.", "mark": "", "how": "a test for each page at both sizes, and in a real terminal", "note": "In the signed-off version, the longest message on the first page pushed 8 and 9 out of sight at 38 by 20. Here the message is shorter, and no message can do that. The last reviewer marked this the same. After that, the page that deletes the merged worktrees got a line about their agents (see example 5), which only a test has checked."},
+    {"says": "A break takes one choice and a yes, with nothing typed. The fresh lead is there afterwards, and the page shows what it says and asks.", "mark": "same", "how": "a test, in a real terminal, and once with a real Claude lead", "note": ""},
+    {"says": "If the lead is busy, the break waits. If it's asking you something, that has to be answered first.", "mark": "same", "how": "a test each. Waiting for a busy lead also with a real one", "note": ""},
+    {"says": "If the lead writes no handover, it stays open and nothing is lost.", "mark": "same", "how": "a test", "note": ""},
+    {"says": "Closing, deleting and taking a break ask first. Starting an agent when three are open is refused, with who is open.", "mark": "", "how": "a test each", "note": "The last reviewer marked this the same, but found that the page that deletes the merged worktrees didn't say that a finished agent there closes too. It says so now, and nobody but me has checked that."},
+    {"says": "At 80 by 24 the panel looks and works as it does today, with a break, closing the lead and starting an agent added to a project's page.", "mark": "same", "how": "a test, and the tests from before", "note": "Closing an agent now asks first at this size too, as example 5 says."},
   ],
 
   // Anything else that isn't as signed off, one line each.
@@ -34,6 +34,11 @@ window.work = {
     "In Tidy up the ages and the order are as they are today: \"6 weeks\" rather than \"42 days\", and an agent at work comes last in its group. Files also say if they're new or changed.",
     "A ticket that has an agent already, open or stopped, isn't in the list. Neither is an epic.",
     "If a worktree would lose a .env file or commits too, its page names each kind before the files, and the choice says \"lose all of that\". The signed-off version only had ordinary files.",
+    "The page that deletes the merged worktrees says \"All of it is merged\". The signed-off version said \"is on main\".",
+    "While the lead dev reads, the corner says \"lead dev: 2 of 7\". The signed-off version said \"a lead dev has read 2 of 7\".",
+    "A worktree's page can add \"ae can't tell if someone is at work there.\", as Tidy up does today.",
+    "During a break, no step is marked \"now\" until the request has reached the lead. The signed-off version marked the first one at once. I left it, as nothing is being written down before that.",
+    "If you stop a break just as the request is being typed, the lead may still write its handover. The page only says \"No break. The lead is still there.\" Nothing is closed or lost, and a later break uses that handover.",
     "A fix that commits files also says that the repo's own commit checks don't run, as Tidy up does today.",
   ],
 
