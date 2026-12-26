@@ -72,36 +72,31 @@ def github(gh):
     return GitHub(gh)
 
 
-@pytest.fixture(scope="session")
-def made_once(tmp_path_factory):
-    """Where `new_repo` keeps the repo that it copies, as starting git is slow on Windows."""
-    return tmp_path_factory.mktemp("made-once")
-
-
 @pytest.fixture
 def new_repo(home, git, terminal, monkeypatch, made_once):
     """Makes a repo with one commit. With `shared` it has an `origin`. ae has never worked on it."""
     monkeypatch.chdir(home)
-    alone, shares, its_origin = (made_once / name for name in ("alone", "shares", "origin.git"))
-    if not its_origin.exists():  # the last one made
+
+    def fill(folder):
+        alone, shares = folder / "alone", folder / "shares"
         alone.mkdir()
         git("init", "-b", "main", cwd=alone)
-        # Or git tidies up in the background, and its files come and go while they're copied.
-        git("config", "maintenance.auto", "false", cwd=alone)
         (alone / ".gitignore").write_text(".env*\nnode_modules\n", encoding="utf-8")
         git("add", ".", cwd=alone)
         git("commit", "-m", "First", cwd=alone)
         shutil.copytree(alone, shares)
         git("remote", "add", "origin", str(alone), cwd=shares)
         git("fetch", "--quiet", cwd=shares)
-        git("clone", "--quiet", "--bare", str(alone), str(its_origin), cwd=home)
+        git("clone", "--quiet", "--bare", str(alone), str(folder / "origin.git"), cwd=home)
+
+    made = made_once("tidy-up", fill)
 
     def run(name, shared=True):
         folder = home / "Projects" / name
-        shutil.copytree(shares if shared else alone, folder)
+        shutil.copytree(made / ("shares" if shared else "alone"), folder)
         if shared:
             origin = home / "github" / f"{name}.git"
-            shutil.copytree(its_origin, origin)
+            shutil.copytree(made / "origin.git", origin)
             git("config", "remote.origin.url", str(origin), cwd=folder)
         return folder
 
