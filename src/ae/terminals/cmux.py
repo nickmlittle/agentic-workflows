@@ -143,9 +143,11 @@ class Cmux(Terminal):
         if typed:
             raise AeError("The owner has half-typed something there.")
         # As a paste, so that a new line in it isn't taken as Enter. With the real Enter in the
-        # same write, so that nothing can be typed in between.
+        # same write, so that nothing can be typed in between. The space before that closes the
+        # tool's list of emoji or files, which would take the Enter after a word like `:80`. It
+        # also keeps a \ at the end from making the Enter a new line.
         text = no_pictures(text.replace(PASTE_ENDS, ""))
-        keys = f"{PASTE_BEGINS}{text}{PASTE_ENDS}\r".encode()
+        keys = f"{PASTE_BEGINS}{text} {PASTE_ENDS}\r".encode()
         write = ("write", "--bytes-base64", base64.b64encode(keys).decode())
         _ask("terminal", agent.terminal, *write, end=end)
 

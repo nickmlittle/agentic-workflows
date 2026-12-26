@@ -33,7 +33,9 @@ time.sleep(60)
 """
 RULE = "\u2500" * 80
 # On a line of its own, Claude Code takes in such a path a moment after the paste.
-AN_IMAGE = re.compile(r"""^\s*["']?(/|[A-Za-z]:\\).*\.(png|jpe?g|gif|webp)["']?\s*$""", re.I | re.M)
+AN_IMAGE = re.compile(r"""^[\s\ufeff]*["']?(/|\\\\|[A-Za-z]:\\).*\.(png|jpe?g|gif|webp)["']?[\s\ufeff]*$""", re.I | re.M)
+# Then Enter chooses from its list of emoji or files, or makes a new line.
+ENTER_IS_TAKEN = re.compile(r"""(^|\s):\w{2,}$|\\$|(^|\s)@("[^"]*"|\S*/)$""")
 SHIMS = "/x/share/cmux-tui/builds/{}/shims"
 
 
@@ -272,10 +274,10 @@ class StandInCmux:
             raise Refused("terminal.closed", f"terminal {terminal} is closed")
         assert keys.startswith("\x1b[200~") and keys.endswith("\x1b[201~\r")
         text = now["half"] + keys[len("\x1b[200~") : -len("\x1b[201~\r")]
-        if AN_IMAGE.search(text):  # so its Enter comes too early, and does nothing
+        if AN_IMAGE.search(text) or ENTER_IS_TAKEN.search(text):
             now["half"] = text
         else:
-            now["took"].append(text)
+            now["took"].append(text[:-1] if text.endswith(" ") else text)  # it leaves that out
             now["half"] = ""
         return self.changed()
 
@@ -639,7 +641,7 @@ def test_the_longest_message_arrives_whole(open_agent, module, app):
 @pytest.mark.parametrize(
     "path",
     ["/x/shot.png", "/x/a shot.JPEG", r"/x/a\ shot.jpg", "'/x/shot.gif'", '"/x/shot.webp"',
-     r"C:\x\shot.png", "/x/one.png /x/two.png"],
+     r"C:\x\shot.png", r"\\x\y\shot.png", "/x/one.png /x/two.png"],
 )
 def test_a_picture_on_a_line_of_its_own_does_not_leave_the_message_in_the_box(
     open_agent, module, app, path
@@ -647,12 +649,25 @@ def test_a_picture_on_a_line_of_its_own_does_not_leave_the_message_in_the_box(
     """What the owner typed next would be added to it."""
     window = open_agent()
 
-    module.send(window, f"{path}\nSee these:\n \t{path} \r\n{path}\rand docs/x.png")
+    module.send(window, f"{path}\nSee these:\n \t{path} \r\n\ufeff{path}\ufeff\rand docs/x.png")
 
     assert app.terminals[terminal_of(window)]["half"] == ""
     assert app.terminals[terminal_of(window)]["took"] == [
-        f"`{path}`\nSee these:\n \t`{path}` \r\n`{path}`\rand docs/x.png"
+        f"`{path}`\nSee these:\n \t`{path}` \r\n\ufeff`{path}`\ufeff\rand docs/x.png"
     ]
+
+
+@on_a_mac
+@pytest.mark.parametrize(
+    "end", ["The label is :done", "Use port\n:80", "It's in C:\\tea\\", "See @/x/", 'Look at @"/x/a shot.png"']
+)
+def test_how_a_message_ends_does_not_leave_it_in_the_box(open_agent, module, app, end):
+    window = open_agent()
+
+    module.send(window, end)
+
+    assert app.terminals[terminal_of(window)]["half"] == ""
+    assert app.terminals[terminal_of(window)]["took"] == [end]
 
 
 @on_a_mac

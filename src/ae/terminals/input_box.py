@@ -23,10 +23,11 @@ CODES = re.compile(
     r"\x1b[\]PX^_].*?(?:\x07|\x1b\\)|\x1b\[([0-?]*)[ -/]*([@-~])|\x1b[ -/]*[0-~]", re.DOTALL
 )
 
-# From the root, perhaps in quotes, with nothing else on its line.
+# From the root, perhaps in quotes, with nothing else on its line. U+FEFF can't be seen, and
+# counts as a space for the tool.
 _PICTURE = re.compile(
-    r"""((?:\A|[\r\n])[^\S\r\n]*)(["']?(?:/|[a-z]:\\)[^\r\n]*\.(?:png|jpe?g|gif|webp)["']?)"""
-    r"(?=[^\S\r\n]*(?:[\r\n]|\Z))", re.IGNORECASE
+    r"""((?:\A|[\r\n])(?:[^\S\r\n]|\ufeff)*)(["']?(?:/|\\\\|[a-z]:\\)[^\r\n]*\.(?:png|jpe?g|gif|webp)["']?)"""
+    r"(?=(?:[^\S\r\n]|\ufeff)*(?:[\r\n]|\Z))", re.IGNORECASE
 )
 
 
