@@ -885,3 +885,147 @@ def test_a_branch_in_two_folders_is_not_promised_to_go(new_repo, new_tree, squas
     assert "keeps the branch, as another folder has it too." in here.text
     press(here, "d")
     assert "Its branch is kept" in here.panel.message and "fix" in branches(git, repo)
+
+
+# What comes up while ae is at it
+
+
+@pytest.fixture
+def meanwhile(monkeypatch):
+    """Something happens just after ae's fix, before it has looked again."""
+
+    def run(happen):
+        really = worktrees.put_right
+
+        def put_right(found, fix):
+            looks = worktrees.look_again
+            monkeypatch.setattr(worktrees, "look_again", lambda found: (happen(), looks(found))[1])
+            try:
+                return really(found, fix)
+            finally:
+                monkeypatch.setattr(worktrees, "look_again", looks)
+
+        monkeypatch.setattr(worktrees, "put_right", put_right)
+
+    return run
+
+
+@pytest.mark.parametrize("name, answer", [
+    ("dark", {}),  # let go of its file
+    ("cards", {}),  # commit
+    ("units", {}),  # keep its .env
+    ("cards", {"files": "commit", "env": "let go"}),
+    ("units", {"files": "let go", "env": "keep"}),
+])
+@pytest.mark.parametrize("key", ["f", "d"])
+def test_a_file_saved_during_a_fix_is_never_deleted_unasked(shop, dev, meanwhile, name, answer, key):
+    tree = shop[name]
+    if "env" in answer and name == "cards":
+        (tree / ".env.local").write_text("KEY=1\n", encoding="utf-8")
+    if "files" in answer and name == "units":
+        (tree / "old.txt").write_text("x", encoding="utf-8")
+    dev.answers[name] = {**dev.answers[name], **answer}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to(name)
+    meanwhile(lambda: (tree / "precious.txt").write_text("x", encoding="utf-8"))
+
+    if key == "d" and name != "dark":
+        press(here, "d")
+        here.to(", then delete the folder").panel.enter()
+    else:
+        press(here, "f")
+
+    assert (tree / "precious.txt").exists()
+    assert f"shop {name} changed while ae was fixing it." in here.panel.message
+    here.panel.move(0)
+    row = next(row for row in here.rows() if f" {name} " in row)
+    assert row.startswith("[ ]") and "not committed" in row
+    press(here.to(name), "d")
+    assert "precious.txt, new" in here.text
+
+
+def test_two_with_the_same_env_file_can_both_go_after_one_fix(new_repo, new_tree, dev):
+    repo = new_repo("shop")
+    for name in ("one", "two"):
+        (new_tree(repo, name) / ".env.local").write_text("KEY=1\n", encoding="utf-8")
+        dev.answers[name] = COPY
+    here = tidy_up().choose("Ask a lead dev about all 2", "Fix the 2", "Do all 2")
+
+    assert here.panel.message == "Fixed 2. They can go now, and are ticked."
+    assert flat(here).count("[x]") == 2 and "can go: nothing is in the way now" in here.text
+
+
+# What it's kept from
+
+
+@pytest.mark.parametrize("name", [
+    ".envs/.production/.postgres", ".env/live", "app/.ENV.d/live", "keys/server.pem", "Secrets/a.txt"])
+def test_a_file_in_a_folder_for_secrets_is_one_too(shop, dev, git, name):
+    tree = shop["cards"]
+    (tree / name).parent.mkdir(parents=True)
+    (tree / name).write_text("PASSWORD=hush7\n", encoding="utf-8")
+    git("add", "-f", name, cwd=tree)
+    dev.answers["cards"] = {"says": "fix", "files": "commit"}
+    assert worktrees.holds_secrets(name)
+
+    here = press(tidy_up((120, 40)).to("cards"), "a")
+    assert "your call: ae can't fix this one" in here.text  # it isn't committed yet
+
+    git("commit", "-m", "Oops", cwd=tree)
+    press(here, "a")
+    assert "hush7" not in dev.facts["cards"] and "price.txt" in dev.facts["cards"]
+
+
+def test_a_change_in_an_env_file_that_git_follows_is_not_committed(shop, dev, git):
+    tree = shop["cards"]
+    (tree / ".env").write_text("KEY=1\n", encoding="utf-8")
+    git("add", "-f", ".env", cwd=tree)
+    git("commit", "-m", "Oops", cwd=tree)
+    (tree / ".env").write_text("KEY=hush8\n", encoding="utf-8")
+
+    here = press(tidy_up().to("cards"), "a")
+
+    assert "your call: ae can't fix this one" in here.text
+    assert "ae can't commit them: .env may hold secrets" in dev.facts["cards"]
+    (tree / ".env").unlink()  # taking it out puts no secret in
+    assert "fix: commit its 3 files" in press(here, "a").text
+
+
+def test_without_github_it_does_not_say_that_one_can_go(new_repo, new_tree, squash, github, dev):
+    squash(new_tree(new_repo("shop"), "fix", pushed=True), 41)
+    github.is_out_of_reach()
+    dev.answers["fix"] = {"says": "can go", "why": "merged in #41"}
+
+    here = tidy_up().choose("Ask a lead dev about it").to("fix")
+
+    assert "[ ] shop  fix  your call: can't tell if it's merged" in here.text
+    assert 'Lead dev: "Only GitHub can say whether it\'s merged. Look again later."' in here.text
+    github.is_back()
+    here.choose("Look again")
+    assert "Ask a lead dev about it" in here.text  # it can tell now
+
+
+def test_one_that_ae_cannot_tell_is_merged_is_never_ticked(new_repo, new_tree, dev):
+    save_project("shop", replace(LOCAL, local_main="main"))
+    new_tree(new_repo("shop"), "fix", pushed=True)
+    dev.answers["fix"] = {"says": "can go", "why": "redone since"}
+
+    here = tidy_up().choose("Ask a lead dev about it")
+
+    assert "[ ] shop  fix  can go: redone since" in here.text
+    assert "It found none that can go as they are." in flat(here)
+
+
+def test_what_was_left_to_read_by_a_panel_that_was_closed_is_gone(imports, dev):
+    left = settings.data_dir() / "lead-dev" / "ae" / "abc123.txt"
+    left.parent.mkdir(parents=True)
+    left.write_text("a diff", encoding="utf-8")
+
+    tidy_up().choose("Ask a lead dev about it")
+
+    assert not left.exists()
+
+
+@pytest.mark.parametrize("long", ["Only the {id} page.", "It ends with }.", 'It says {"a": 1}.'])
+def test_an_answer_may_have_brackets_in_its_text(imports, dev, long):
+    dev.answers["18-import"] = {**COPY, "long": long}
+    assert f'Lead dev: "{long}"' in tidy_up().choose("Ask a lead dev about it").to("18-import").text

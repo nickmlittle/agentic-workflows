@@ -83,13 +83,6 @@ def _changed(one: Listed) -> str:
     return f"Last changed {age}{'' if age in ('today', 'yesterday') else ' ago'}."
 
 
-def _is_out_of_reach(one: Listed) -> bool:
-    """GitHub was asked and didn't answer. Rather than a repo that's elsewhere, or kept here."""
-    found = one.found
-    asked = bool(found.around.base) and not found.around.only_here
-    return found.kind == UNSURE and asked and "known GitHub host" not in str(found.pulls)
-
-
 def _cannot_go(one: Listed) -> bool:
     return bool(one.found.state.stays)
 
@@ -221,7 +214,7 @@ def _more(one: Listed) -> str:
             why = f"Compared with this laptop's {plain(base.main)} only."
             # What git last heard. Without a copy that it knows of, there may still be one.
             return f"{why} {_copies(found)}" if found.on_origin else why
-        if _is_out_of_reach(one):
+        if one.is_out_of_reach:
             return f"GitHub can't be asked whether it's merged. {_copies(found)}"
         return f"It isn't on GitHub, so ae can't tell. {commits}."
     if home:
@@ -453,7 +446,7 @@ def _list(
     groups = [(words, [one for one in everyone if one.found.kind == kind]) for kind, words in GROUPS]
     groups = [(words, some) for words, some in groups if some]
     unsure = [one for one in everyone if one.found.kind == UNSURE]
-    cut_off = [one for one in unsure if _is_out_of_reach(one)]
+    cut_off = [one for one in unsure if one.is_out_of_reach]
 
     # Air between the groups only if it all still fits.
     lines = len(groups) + len(everyone) + len(acts) + len(beside)
@@ -530,7 +523,7 @@ def _acts(
         acts.append(Row("fixes", f"Fix the {len(fixes)} with something in the way",
                         lambda: panel.push(fix_several(panel, reading, fixes)),
                         "First shows what will happen to each"))
-    unsure = [one for one in listing.in_order if _is_out_of_reach(one)]
+    unsure = [one for one in listing.in_order if one.is_out_of_reach]
     if listing.done and (unsure or listing.problems):
         hint = "Looks once more"
         if unsure:

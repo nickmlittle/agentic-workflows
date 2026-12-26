@@ -375,9 +375,10 @@ class Reading:
 
     def _end(self) -> None:
         """Ticked only now, so that nothing changes while the owner chooses. Never one that would
-        lose something."""
+        lose something, or that ae can't tell is merged."""
         self.state = DONE
-        can = [one for one in self.listing.in_order if self._may_tick(one)]
+        can = [one for one in self.listing.in_order
+               if self._may_tick(one) and one.found.kind != worktrees.UNSURE]
         self.listing.ticked.update(one.id for one in can)
         ticked = "It found none that can go as they are"
         if can:
@@ -412,6 +413,16 @@ class Reading:
                 try:
                     now = tidying.put_right(one, said.advice.fix)
                 except tidying.NotPutRight as error:
+                    if error.is_needless(one):
+                        advice = Advice(CAN_GO, "nothing is in the way now", said.advice.after)
+                        by_itself = said.by_itself and len(todo) == 1
+                        words = replace(words, did="Nothing is in the way any more.")
+                        done.append((error.now, words, Said(advice, error.now, by_itself)))
+                        continue
+                    if error.was_done:
+                        self.panel.post(partial(self._still, error.now, said, None))
+                        failed.append((one, f"{named(one)} changed while ae was fixing it", False))
+                        continue
                     fix = said.advice.fix
                     if error.changed:
                         fix = None
@@ -457,6 +468,7 @@ class Reading:
             self._said[now.id] = replace(said, about=now, advice=replace(said.advice, fix=fix))
         else:
             self.forget(now)
+            self.listing.ticked.discard(now.id)  # it was ticked as something else
 
 
 def _what_was_fixed(

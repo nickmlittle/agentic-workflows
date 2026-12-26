@@ -68,6 +68,13 @@ class Listed:
     def loses(self) -> bool:
         return self.found.loses and not self.let_go or self.at_work is not None
 
+    @property
+    def is_out_of_reach(self) -> bool:
+        """GitHub was asked and didn't answer. Rather than a repo that's elsewhere, or kept here."""
+        found = self.found
+        asked = bool(found.around.base) and not found.around.only_here
+        return found.kind == worktrees.UNSURE and asked and "known GitHub host" not in str(found.pulls)
+
     def is_like(self, other: "Listed") -> bool:
         """Whether what was said about the one still holds for the other."""
         mine, others = self.found, other.found
@@ -103,23 +110,34 @@ def put_right(one: Listed, fix: worktrees.Fix) -> Listed:
     if any(doing in AT_WORK for _, doing, _ in _doing_in(one.found)):
         raise NotPutRight(_AtWork.WHY, look_again(one), changed=True)
     try:
-        now = worktrees.put_right(one.found, fix)
+        found = worktrees.put_right(one.found, fix)
     except (worktrees.Changed, worktrees.NotFixed) as error:
         now = Listed(error.now, _doing_in(error.now))
         changed = isinstance(error, worktrees.Changed)
         raise NotPutRight(f"{error} {error.next_step}".strip(), now, changed) from error
-    return Listed(now, _doing_in(now))
+    now = Listed(found, _doing_in(found))
+    if now.at_work or not worktrees.is_put_right(one.found, fix, found):
+        # Such as a file that was saved during it, which the owner hasn't seen.
+        raise NotPutRight("It changed meanwhile.", now, changed=True, was_done=True)
+    return now
 
 
 class NotPutRight(AeError):
     """It didn't work, and nothing is lost. `now` is how it is.
 
-    `changed` is whether it wasn't as the lead dev saw it, so that its advice no longer holds.
+    `changed` is whether it isn't as the lead dev saw it, so that its advice no longer holds, and
+    `was_done` whether that came only after the fix.
     """
 
-    def __init__(self, why: str, now: Listed, changed: bool) -> None:
+    def __init__(self, why: str, now: Listed, changed: bool, was_done: bool = False) -> None:
         super().__init__(why)
-        self.now, self.changed = now, changed
+        self.now, self.changed, self.was_done = now, changed, was_done
+
+    def is_needless(self, one: Listed) -> bool:
+        """Whether nothing is in the way any more, such as after the same fix for another one."""
+        mine, others = self.now.found, one.found
+        bare = [replace(found.state, files=(), env=()) for found in (mine, others)]
+        return self.changed and not self.now.loses and bare[0] == bare[1] and mine.kind == others.kind
 
 
 def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:

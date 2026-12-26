@@ -109,7 +109,7 @@ The panel needs a window of at least 80 by 20.
 **Not sure about one?** Press `a` on it, or choose "Ask a lead dev about all". A lead dev is an agent in a window of its own that reads the worktree and says in a line whether it can go. It ticks some only if you asked about all of them. If something is in the way it can suggest a fix, and `ae` does that once you press `f`:
 
 - **A `.env` file that's only there** is copied to the project's main folder. If that has another one of that name, yours goes beside it, as `.env.from-18-import`. `ae` never copies over a file, nor to where git would commit it.
-- **Files that aren't committed** are committed to the worktree's branch, which is then kept. Nothing is pushed. The repo's own commit checks don't run. `ae` won't commit a new file that by its name may hold secrets.
+- **Files that aren't committed** are committed to the worktree's branch, which is then kept. Nothing is pushed. The repo's own commit checks don't run. `ae` won't commit a file that by its name may hold secrets, such as `.env` or a key.
 - **Leftovers** may go with the folder. They stay until you delete it.
 
 The lead dev can only read. With Claude Code, it gets no tools to change or run anything, and can't open `.env` files, or keys and credentials that have a usual name. `ae` compares `.env` files itself, and tells it only the names of settings. A secret in an ordinary file, such as a password in the code, it can see. Claude Code itself enforces this, not your system. The first time, it may ask whether to trust the empty folder that the lead dev works from: the page says so, and takes you there. Its window stays open, also after you close the panel, until you close it or ask again from another panel.

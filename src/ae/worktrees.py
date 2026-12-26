@@ -402,8 +402,10 @@ COMMIT, KEEP, LET_GO = "commit", "keep", "let go"
 
 COMMITS_WITHIN = 60  # seconds, as the owner may have to approve a signature
 
-# Files that usually hold secrets, by name, whatever the capitals. The lead dev can't open
-# them, and ae never commits a new one.
+BESIDE = ".from-"  # and the task, in the name of a .env file kept beside the main folder's own
+
+# Files that usually hold secrets, by name, whatever the capitals, and folders of such a name. The
+# lead dev can't open them, and ae never commits one.
 SECRETS = (
     ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
     "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", "_netrc", ".npmrc",
@@ -437,11 +439,11 @@ class NotFixed(AeError):
 
 
 def holds_secrets(name: str) -> bool:
-    """As far as a file's name says."""
-    *folders, last = name.replace("\\", "/").lower().split("/")
-    if any(folder in SECRET_FOLDERS for folder in folders):
+    """As far as the names of a file and its folders say."""
+    parts = name.replace("\\", "/").lower().split("/")
+    if any(folder in SECRET_FOLDERS for folder in parts[:-1]):
         return True
-    return any(fnmatch.fnmatchcase(last, one) for one in SECRETS)
+    return any(fnmatch.fnmatchcase(part, one) for part in parts for one in SECRETS)
 
 
 def fix_for(found: Found, files: str, env: str) -> Fix | None:
@@ -476,7 +478,8 @@ def why_not_commit(found: Found) -> str:
         return "a merge or rebase isn't finished there"
     if any(file.how == "in conflict" for file in state.files):
         return "some are in conflict"
-    secret = next((one.name for one in state.files if one.how == "new" and holds_secrets(one.name)), "")
+    secret = next(
+        (one.name for one in state.files if one.how != "deleted" and holds_secrets(one.name)), "")
     return f"{secret} may hold secrets, and those don't belong in a commit" if secret else ""
 
 
@@ -502,6 +505,14 @@ def put_right(found: Found, fix: Fix) -> Found:
     except (AeError, OSError) as error:
         raise NotFixed(error, look_again(found)) from error
     return look_again(found)
+
+
+def is_put_right(found: Found, fix: Fix, now: Found) -> bool:
+    """Whether nothing is in the way after a fix but what was let go: exactly that, as it was."""
+    files = found.state.files if fix.files == LET_GO else ()
+    env = found.state.env if fix.env == LET_GO else ()
+    left = now.state
+    return (left.files, left.env, left.loose, left.stays) == (files, env, 0, "")
 
 
 def look_again(found: Found) -> Found:
@@ -540,7 +551,7 @@ def _is_ignored(folder: Path, name: str) -> bool:
 
 def _name_beside(tree: Worktree, name: str, branch: str) -> str:
     task = re.sub(r"[^\w.-]", "-", _folder_name(branch) or tree.folder.name)
-    names = (f"{name}.from-{task}{'' if number == 1 else f'-{number}'}" for number in count(1))
+    names = (f"{name}{BESIDE}{task}{'' if number == 1 else f'-{number}'}" for number in count(1))
     return next(one for one in names if not os.path.lexists(tree.main / one))
 
 
@@ -548,7 +559,7 @@ def _is_kept_beside(tree: Worktree, name: str) -> bool:
     """Whether the main folder has the same file under the name that `_name_beside` gives."""
     kept = tree.main / name
     with suppress(OSError):
-        for other in kept.parent.glob(f"{glob.escape(kept.name)}.from-*"):
+        for other in kept.parent.glob(f"{glob.escape(kept.name)}{BESIDE}*"):
             if not _why_not_same(tree.folder / name, other, tree):
                 return True
     return False
@@ -580,7 +591,7 @@ def _commit_all(found: Found) -> None:
         now = _names_changed(folder)
         if set(now) - expected:
             raise AeError("It changed meanwhile.", "Look at it again.")
-        if any(code[0] == "A" and holds_secrets(name) for name, code in now.items()):
+        if any(code[0] != "D" and holds_secrets(name) for name, code in now.items()):
             raise AeError("One of them may hold secrets, and those don't belong in a commit.")
         if not now:  # only line endings were different
             return
@@ -613,7 +624,7 @@ def describe(found: Found) -> str:
     usually holds secrets."""
     folder, base, tip = found.tree.folder, found.around.base, found.state.tip
     spared = [f":(exclude,glob,icase)**/{one}" for one in SECRETS]
-    spared += [f":(exclude,glob,icase)**/{one}/**" for one in SECRET_FOLDERS]
+    spared += [f":(exclude,glob,icase)**/{one}/**" for one in (*SECRETS, *SECRET_FOLDERS)]
     diff = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
     log = ("log", "--no-color", "--no-show-signature", "--format=%h %cs %s")
 
@@ -1692,6 +1703,8 @@ def _copy_env_files(tree: Worktree, tell: Tell) -> None:
     for name in ignored.split("\0"):
         source, copy = tree.main / name, tree.folder / name
         if not source.name.startswith(".env") or not source.is_file():
+            continue
+        if BESIDE in source.name:  # kept from another worktree
             continue
         if copy.exists() or not copy.parent.is_dir():
             continue

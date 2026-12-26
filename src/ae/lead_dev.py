@@ -76,6 +76,8 @@ class LeadDev:
         facts = _home() / f"{number}.txt"
         try:
             facts.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for left in facts.parent.glob("*.txt"):  # by a panel that was closed meanwhile
+                files.remove(left)
             files.write(facts, _facts(one, about))
             asked = tick()
             self._say(_question(one, number, facts))
@@ -271,9 +273,9 @@ def _in_the_way(one: Listed) -> list[str]:
 
 def _read(said: str, number: str) -> dict[str, Any]:
     """The answer to this question in what it said last. Empty if there's none."""
-    for line in reversed(re.findall(r"\{[^{}]*\}", said)):
+    for start in reversed([found.start() for found in re.finditer(r"\{", said)]):
         with suppress(ValueError):
-            answer = json.loads(line)
+            answer, _ = json.JSONDecoder().raw_decode(said, start)
             if isinstance(answer, dict) and answer.get("question") == number:
                 return answer
     return {}
@@ -305,4 +307,7 @@ def understood(answer: dict[str, Any], one: Listed) -> Advice:
         if fix:
             return Advice(FIX, long=long, fix=fix, after=sentence("after"))
         return Advice(YOUR_CALL, why or "ae can't fix this one", long)
+    if says in (CAN_GO, FIX) and one.is_out_of_reach:
+        return Advice(YOUR_CALL, "can't tell if it's merged",
+                      "Only GitHub can say whether it's merged. Look again later.")
     return Advice(CAN_GO if says == FIX else says, why, long)
