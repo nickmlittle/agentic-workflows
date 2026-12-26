@@ -118,7 +118,7 @@ ae ticket status 14 "in progress"
 
 The name is the ticket's number and a word or two. It's also the branch and the end of the folder's name. For a designer it's `--role designer`. Always give the role and the ticket: without a role, a new one is a developer.
 
-**Your tool may ask the owner before every push and merge**, also when they've already agreed.
+**Your tool may ask the owner before every push and merge**, also when they've already agreed. So run a push or merge by itself, with any checks and ticket comments before or after it, in commands of their own. Then the question shows only what they're agreeing to.
 
 **Choose the level by how much harm a mistake could do.** Unsure? `risky`.
 
