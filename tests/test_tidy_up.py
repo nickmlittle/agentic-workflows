@@ -83,16 +83,18 @@ def new_repo(home, git, terminal, monkeypatch, made_once):
     """Makes a repo with one commit. With `shared` it has an `origin`. ae has never worked on it."""
     monkeypatch.chdir(home)
     alone, shares, its_origin = (made_once / name for name in ("alone", "shares", "origin.git"))
-    if not alone.exists():
+    if not its_origin.exists():  # the last one made
         alone.mkdir()
         git("init", "-b", "main", cwd=alone)
+        # Or git tidies up in the background, and its files come and go while they're copied.
+        git("config", "maintenance.auto", "false", cwd=alone)
         (alone / ".gitignore").write_text(".env*\nnode_modules\n", encoding="utf-8")
         git("add", ".", cwd=alone)
         git("commit", "-m", "First", cwd=alone)
         shutil.copytree(alone, shares)
-        git("clone", "--quiet", "--bare", str(alone), str(its_origin), cwd=home)
-        git("remote", "add", "origin", str(its_origin), cwd=shares)
+        git("remote", "add", "origin", str(alone), cwd=shares)
         git("fetch", "--quiet", cwd=shares)
+        git("clone", "--quiet", "--bare", str(alone), str(its_origin), cwd=home)
 
     def run(name, shared=True):
         folder = home / "Projects" / name
@@ -993,6 +995,66 @@ def test_one_that_has_changed_since_the_look_stays(
     assert "merged as #7" not in row  # it's shown as it is now
 
 
+@pytest.mark.parametrize("on_a_branch", [True, False])
+def test_a_commit_made_during_the_last_look_is_kept(
+    new_repo, new_tree, github, git, commit, monkeypatch, on_a_branch
+):
+    """Going through all of a folder can take a while, and git then calls it clean."""
+    tree = new_tree(new_repo("shop"), "fix", commits=int(on_a_branch))
+    if not on_a_branch:
+        git("switch", "--detach", cwd=tree)
+    here = tidy_up().to("shop")
+    walks, really = [], worktrees._nothing_git_overlooks
+
+    def walk(folder):
+        really(folder)
+        walks.append(folder)
+        if len(walks) == 2:  # the first is before agents are closed
+            commit(folder, "late.txt")
+
+    monkeypatch.setattr(worktrees, "_nothing_git_overlooks", walk)
+    press(here, "d")
+
+    assert len(walks) > 1 and (tree / "late.txt").exists()
+    assert "it has changed since you looked" in flat(here)
+
+
+def _another_repos(tree, git, new_repo):
+    git("worktree", "add", "-b", "theirs", str(tree), cwd=new_repo("other"))
+
+
+def _an_ordinary_folder(tree, git, new_repo):
+    """In a worktree of the same repo, so git still answers."""
+    tree.mkdir()
+
+
+def _a_link_to_the_main_checkout(tree, git, new_repo):
+    if sys.platform == "win32":
+        pytest.skip("Links need permission on Windows")
+    tree.symlink_to(tree.parents[1] / "shop", target_is_directory=True)
+
+
+@pytest.mark.parametrize("put", [
+    _another_repos, _an_ordinary_folder, _a_link_to_the_main_checkout])
+def test_what_took_the_place_of_a_worktree_stays(
+    new_repo, new_tree, github, git, monkeypatch, put
+):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "outer") / "inner"
+    git("worktree", "add", "-b", "inner", str(tree), cwd=repo)
+    here = tidy_up().to("inner")
+    tree.rename(repo.with_name("moved"))
+    put(tree, git, new_repo)
+    if tree.is_dir() and not tree.is_symlink():
+        (tree / "mine.txt").write_text("x", encoding="utf-8")
+
+    press(here, "d")
+
+    assert tree.exists() and (repo / ".gitignore").exists() and "inner" in branches(git, repo)
+    assert not (put is _another_repos) or (tree / "mine.txt").exists()
+    assert "isn't a worktree of shop any more" in flat(here)
+
+
 @pytest.mark.parametrize("change", CHANGES)
 def test_what_an_agent_does_as_it_closes_is_kept(
     new_repo, new_tree, squash, git, commit, change, monkeypatch, terminal
@@ -1304,6 +1366,21 @@ def test_a_repo_inside_an_ordinary_folder_is_looked_at_too(new_repo, new_tree, g
     assert not tree.exists() and "fix" in branches(git, repo)
 
 
+def test_unusual_names_and_a_broken_file_hide_nothing(new_repo, new_tree, github, git, home):
+    repo = new_repo("shop")
+    new_tree(repo, "fix", commits=2)
+    git("worktree", "add", "-b", "one\u2028two", str(repo.with_name("shop-lines")), cwd=repo)
+    git("update-ref", "refs/heads/HEAD", "main", cwd=repo)
+    broken = home / "Projects" / "broken"
+    broken.mkdir()
+    (broken / ".git").write_text("gitdir: /no\0where/.git/worktrees/x\n", encoding="utf-8")
+
+    here = tidy_up((100, 30))
+
+    assert "2 worktrees in 1 project" in here.text and "any more" not in here.text
+    assert "fix" in under(here, "Not merged")
+
+
 @pytest.mark.parametrize("breaks", ["repo", "worktree", "bare"])
 def test_what_is_broken_is_named_and_does_not_hide_the_others(
     new_repo, new_tree, github, git, breaks
@@ -1455,11 +1532,16 @@ def test_thirty_worktrees_are_quick_to_look_at(thirty, github, monkeypatch):
 # Changes that git has set aside are in neither its status nor its stash
 
 
-@pytest.mark.parametrize("how", ["rebase", "merge", "stopped"])
+@pytest.mark.parametrize("how, format", [
+    ("rebase", "files"), ("merge", "files"), ("stopped", "files"), ("merge", "reftable")])
 def test_changes_set_aside_during_a_rebase_or_merge_are_not_lost(
-    new_repo, new_tree, github, commit, git, how
+    new_repo, new_tree, github, commit, git, how, format
 ):
     repo = new_repo("shop")
+    if format == "reftable":
+        migrate = ["git", "refs", "migrate", "--ref-format=reftable"]
+        if subprocess.run(migrate, cwd=repo, capture_output=True).returncode:
+            pytest.skip("This git can't keep branches that way")
     tree = new_tree(repo, "fix", commits=2)
     commit(repo, "other.txt" if how == "stopped" else "fix-0.txt")
     if how != "stopped":

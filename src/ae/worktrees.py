@@ -435,18 +435,24 @@ def _repos_here() -> tuple[list[Path], list[Path]]:
                 if kept.is_dir() and any(kept.iterdir()):
                     mains.setdefault(folder.resolve(), folder)
                 continue
-            # Its file says "gitdir: <repo>/.git/worktrees/<name>". git needn't be asked about
-            # a repo that's known by now: it lists its own worktrees.
-            says = (folder / ".git").read_text(encoding="utf-8", errors="replace").strip()
-            places = Path(folder, says[len("gitdir: ") :]).parents
-            if len(places) > 2 and places[0].name == "worktrees" and places[2].resolve() in mains:
-                continue
+            if _says_it_belongs_to(folder) in mains:
+                continue  # git lists all of that repo's, so it needn't be asked about this one
             main = main_of(folder)  # which may be somewhere else
             if main and _is_main_checkout(main):
                 mains.setdefault(main.resolve(), main)
             elif identity(folder):
                 bare.append(folder)
     return list(mains.values()), bare
+
+
+def _says_it_belongs_to(folder: Path) -> Path | None:
+    """The main checkout in a worktree's own file: "gitdir: <main>/.git/worktrees/<name>"."""
+    with suppress(OSError, ValueError, RuntimeError):  # it can hold anything
+        says = (folder / ".git").read_text(encoding="utf-8", errors="replace").strip()
+        places = Path(folder, says[len("gitdir: ") :]).parents
+        if len(places) > 2 and (places[1].name, places[0].name) == (".git", "worktrees"):
+            return places[2].resolve()
+    return None
 
 
 def _checkouts_in(top: Path, names: list[str], deep: int) -> Iterable[Path]:
@@ -576,11 +582,19 @@ def _pulls_of(main: Path, branch: str) -> tuple[Pull, ...] | str:
 
 
 def _state(tree: Worktree, around: Around) -> State:
+    # First, as it can take a while: a commit made meanwhile has to be seen below.
+    overlooked = None
+    if tree.folder.is_dir():
+        try:
+            _nothing_git_overlooks(tree.folder)
+        except AeError as error:
+            overlooked = error
     own, branch, tip = _where_it_is(tree)
     stays = ""
     try:
         _not_in_it_or_locked(tree, own)
-        _nothing_git_overlooks(tree.folder)
+        if overlooked:
+            raise overlooked
         _nothing_set_aside(tree, own)
     except AeError as error:
         stays = f"{error} {error.next_step}".strip()
@@ -607,8 +621,9 @@ def _where_it_is(tree: Worktree) -> tuple[Path, str, str]:
     """
     folder, wanted = tree.folder, ("--show-toplevel", "--git-dir", "--git-common-dir")
     if folder.is_dir():
-        asked = _ask(folder, "rev-parse", *wanted, "HEAD", "--symbolic-full-name", "HEAD")
-        lines = asked.stdout.splitlines()
+        sure = ("-c", "core.warnAmbiguousRefs=false")  # also if a branch is called HEAD
+        asked = _ask(folder, *sure, "rev-parse", *wanted, "HEAD", "--symbolic-full-name", "HEAD")
+        lines = asked.stdout.strip("\r\n").split("\n")  # a name may have other line separators
         if asked.returncode and _is_ours(tree):  # nothing is committed there yet, or it's broken
             raise AeError(f"git rev-parse failed in {folder}. {_why(asked)}")
         if not asked.returncode and len(lines) == 5:

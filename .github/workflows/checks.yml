@@ -62,6 +62,23 @@ jobs:
         if: matrix.part == 'the rest'
         run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
 
+  # main can't be merged into without a check of each of these names. It runs whatever happened
+  # to the parts, as GitHub lets a skipped check pass.
+  windows-tests-passed:
+    name: Tests (windows-latest, Python ${{ matrix.python }})
+    needs: windows-tests
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ["3.9", "3.13"]
+    env:
+      RESULT: ${{ needs.windows-tests.result }}
+    steps:
+      - name: Every part passed
+        run: test "$RESULT" = success
+
   install:
     name: Install (${{ matrix.os }}, ${{ matrix.where }})
     runs-on: ${{ matrix.os }}
