@@ -2,6 +2,7 @@
 
 import inspect
 import os
+import shutil
 import subprocess
 import sys
 import types
@@ -29,6 +30,13 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_EMAIL": "test@users.noreply.github.com",
     "GIT_CONFIG_NOSYSTEM": "1",
 }
+# Or git tidies up in the background after a commit. That's one more program to start, and its
+# files come and go while a repo is copied.
+NO_TIDYING = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "maintenance.auto",
+    "GIT_CONFIG_VALUE_0": "false",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +47,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "AE_REPO", "AE_AGENT", "AE_RUN"):
         monkeypatch.delenv(name, raising=False)
-    for name, value in GIT_IDENTITY.items():
+    for name, value in {**GIT_IDENTITY, **NO_TIDYING}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "gitconfig"))
     return home
@@ -95,15 +103,57 @@ def git():
     return run
 
 
+@pytest.fixture(scope="session")
+def made_once(tmp_path_factory):
+    """A folder that's filled the first time it's asked for. Starting git is slow on Windows, so
+    tests copy a repo from there instead of making it."""
+    made = {}
+
+    def get(name, fill=None):
+        if name not in made:
+            folder = tmp_path_factory.mktemp(name)
+            fill(folder)
+            made[name] = folder
+        return made[name]
+
+    return get
+
+
 @pytest.fixture
-def repo(home, git):
+def repo(home, git, made_once):
     """A real repo called `shop` in the projects folder, with one commit."""
+
+    def fill(folder):
+        git("init", "-b", "main", cwd=folder)
+        (folder / "readme.txt").write_text("hello\n", encoding="utf-8")
+        git("add", ".", cwd=folder)
+        git("commit", "-m", "First", cwd=folder)
+
     path = home / "Projects" / "shop"
-    path.mkdir(parents=True)
-    git("init", "-b", "main", cwd=path)
-    (path / "readme.txt").write_text("hello\n", encoding="utf-8")
-    git("add", ".", cwd=path)
-    git("commit", "-m", "First", cwd=path)
+    shutil.copytree(made_once("repo", fill), path)
+    return path
+
+
+@pytest.fixture
+def origin(home, repo, git, made_once):
+    """What `repo` was pushed to. It stands in for GitHub."""
+
+    def fill(folder):
+        bare, pushed = folder / "origin.git", folder / "repo"
+        shutil.copytree(made_once("repo"), pushed)  # not `repo`, which a test may have changed
+        git("init", "--bare", "-b", "main", str(bare), cwd=folder)
+        git("config", "receive.autogc", "false", cwd=bare)  # NO_TIDYING isn't passed on to it
+        git("remote", "add", "origin", str(bare), cwd=pushed)
+        git("push", "-u", "origin", "main", cwd=pushed)
+
+    made, path = made_once("pushed", fill), home / "origin.git"
+    shutil.copytree(made / "origin.git", path)
+    # What the push changed in the repo.
+    ours, pushed = repo / ".git", made / "repo" / ".git"
+    shutil.copy(pushed / "config", ours / "config")
+    for place in ("refs/remotes", "logs/refs/remotes"):
+        shutil.copytree(pushed / place, ours / place)
+    git("config", "remote.origin.url", str(path), cwd=repo)
     return path
 
 

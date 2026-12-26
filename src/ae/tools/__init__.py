@@ -27,7 +27,7 @@ ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS, READ_ONLY)
 class Limits:
     """What the tool itself asks the owner about or refuses, whatever the agent was told.
 
-    They catch slips, and aren't a sandbox. A lead asks before it opens an agent or merges, and
+    They catch slips, and aren't a sandbox. A lead asks before it merges or pushes, and
     can't edit files in its folder. Those who work for it can't merge or push to main.
     """
 
@@ -58,7 +58,7 @@ class Start:
     model: str = AUTO
     effort: str = AUTO
     permissions: str = "ask"
-    limits: Limits | None = None  # none for a quick task, which works with the owner
+    limits: Limits | None = None  # none for the owner's own quick task
     may_write: Path | None = None  # one file outside its folder, without asking the owner
     reads: Reads | None = None  # for one that only reads. `permissions` and `limits` don't count then
 

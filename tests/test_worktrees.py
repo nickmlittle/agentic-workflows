@@ -19,15 +19,6 @@ def said():
 
 
 @pytest.fixture
-def origin(home, repo, git):
-    path = home / "origin.git"
-    git("init", "--bare", "-b", "main", str(path), cwd=home)
-    git("remote", "add", "origin", str(path), cwd=repo)
-    git("push", "-u", "origin", "main", cwd=repo)
-    return path
-
-
-@pytest.fixture
 def colleague(home, origin, git):
     """Another clone, for what happens on GitHub while the laptop isn't looking."""
     path = home / "colleague"

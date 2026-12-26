@@ -215,16 +215,13 @@ def test_uncommitted_work_is_kept(worked, finish, shop, git):
 
 
 @pytest.fixture
-def origin(home, repo, git):
+def origin(home, origin, git):
     """It has newer work on main, and a branch with the name of the task."""
-    path, colleague = home / "origin.git", home / "colleague"
-    git("init", "--bare", "-b", "main", str(path), cwd=home)
-    git("remote", "add", "origin", str(path), cwd=repo)
-    git("push", "-u", "origin", "main", cwd=repo)
-    git("clone", str(path), str(colleague), cwd=home)
+    colleague = home / "colleague"
+    git("clone", str(origin), str(colleague), cwd=home)
     git("commit", "--allow-empty", "-m", "Theirs", cwd=colleague)
     git("push", "origin", "main", "main:fix-login", cwd=colleague)
-    return path
+    return origin
 
 
 @pytest.mark.parametrize("fetched", [False, True])

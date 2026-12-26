@@ -443,6 +443,10 @@ def _make_and_launch(
     tree = worktrees.make(project, name, tell)
     kept = settings.load_project(project)
     stays = bool(kept and kept.local_main)
+    # Only the owner's own quick task goes without limits. A lead may open one without a question,
+    # so it could otherwise have one merge. Taking AE_AGENT out isn't enough to pass for the owner.
+    # An agent that also makes itself a terminal, such as with `script`, isn't caught by this.
+    free = role == agents.TASK and owner.can_be_asked()
     start = tools.Start(
         name=tree.folder.name,
         folder=tree.folder,
@@ -450,7 +454,7 @@ def _make_and_launch(
         model=choice.model,
         effort=choice.effort,
         permissions=chosen.for_tool(tool.name).permissions,
-        limits=None if role == agents.TASK else tools.Limits(tree.main_branch, stays),
+        limits=None if free else tools.Limits(tree.main_branch, stays),
     )
     try:
         return agents.launch(

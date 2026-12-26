@@ -12,12 +12,8 @@ from ae.status import STOPPED
 
 
 @pytest.fixture
-def shop(home, repo, git, monkeypatch):
+def shop(repo, origin, monkeypatch):
     """The project, with an `origin`, as the folder you're in."""
-    origin = home / "origin.git"
-    git("init", "--bare", "-b", "main", str(origin), cwd=home)
-    git("remote", "add", "origin", str(origin), cwd=repo)
-    git("push", "-u", "origin", "main", cwd=repo)
     monkeypatch.chdir(repo)
     return repo
 
