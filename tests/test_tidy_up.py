@@ -876,6 +876,43 @@ def test_an_env_file_that_differs_says_in_which_settings_and_never_a_value(
     assert "hush" not in here.text.lower()
 
 
+def test_a_file_in_an_ignored_env_folder_asks_first_and_only_its_name_is_said(
+    new_repo, new_tree, squash
+):
+    """Not even the names of settings: it can be a key, whose lines may look like one."""
+    repo = new_repo("recipe-box")
+    tree = new_tree(repo, "18-import", pushed=True)
+    squash(tree, 23)
+    for folder, value in ((repo, "HUSH1=1"), (tree, "HUSH2=")):
+        (folder / ".envs").mkdir()
+        (folder / ".envs" / "production").write_text(f"{value}\n", encoding="utf-8")
+
+    here = tidy_up()
+    assert "! its .envs/production is different" in under(here, "Merged into main")
+    assert "Tick the merged" not in here.text
+    press(here.to("18-import"), "d")
+
+    assert ".envs/production, which differs from recipe-box's own" in here.text
+    assert "HUSH" not in here.text
+    here.choose("Keep it")
+    assert tree.exists()
+
+
+def test_it_stays_if_the_main_folders_env_file_changed_since_the_owner_looked(
+    new_repo, new_tree, github
+):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "fix")
+    for folder in (repo, tree):
+        (folder / ".env").write_text(f"KEY={folder.name}\n", encoding="utf-8")
+    here = press(tidy_up().to("fix"), "d")
+    (repo / ".env").write_text("KEY=\n", encoding="utf-8")
+
+    here.choose("Delete it, and lose .env")
+
+    assert (tree / ".env").exists() and "changed since you looked" in here.panel.message
+
+
 def test_commits_that_no_branch_keeps_ask_first(new_repo, new_tree, github, commit, git):
     repo = new_repo("shop")
     tree = new_tree(repo, "fix", commits=0)

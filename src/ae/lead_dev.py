@@ -254,13 +254,17 @@ def _in_the_way(one: Listed) -> list[str]:
             choices = []
         choices.append(f'"{LET_GO}" (they are lost with the folder)')
         said.append(f'Choices for "files": {" or ".join(choices)}.')
-    for file in state.env:
+    for file in state.env[:200]:
         differs = ""
         if file.how.startswith("differs"):
             names = [name or "other lines" for name in worktrees.settings_that_differ(found.tree, file.name)]
             differs = f", in: {', '.join(names)}" if names else ""
         said.append(f"A .env file: {plain(file.name)}, {plain(file.how)}{differs}.")
-    if state.env:
+    if len(state.env) > 200:
+        said.append(f"And {len(state.env) - 200} more .env files.")
+    if state.env and worktrees.cannot_compare(found):
+        said.append("ae can't compare them all, so it can't fix that.")
+    elif state.env:
         why_not = worktrees.why_not_keep(found)
         choices = [f'"{KEEP}" (ae copies them to the main folder, beside any that are there)']
         if why_not:
@@ -310,6 +314,8 @@ def understood(answer: dict[str, Any], one: Listed) -> Advice:
         fix = worktrees.fix_for(one.found, files_, env)
         if fix:
             return Advice(FIX, long=long, fix=fix, after=sentence("after"))
+        if env == KEEP and worktrees.folders_missing(one.found):
+            why = cut(plain(worktrees.why_not_keep(one.found)), SHORT)
         return Advice(YOUR_CALL, why or "ae can't fix this one", long)
     if says in (CAN_GO, FIX) and one.is_out_of_reach:
         return CANNOT_TELL
