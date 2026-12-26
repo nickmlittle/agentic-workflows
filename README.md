@@ -97,7 +97,14 @@ git signs each change with your name and email, and anyone you share the project
 
 The panel needs a window of at least 80 by 20.
 
-**Tidy up** only looks at worktrees where `ae` puts them, beside the project, in projects you've answered those questions for. It doesn't offer one that has work that isn't merged, or that may be in use: its agent is busy, or `ae` can't tell. Nor one with a `.env` file that git ignores and that isn't the same in the project's main folder: copy over what you need, or delete it. Other files git ignores are deleted with the worktree. Those that may go are ticked, and you choose. If GitHub can't say whether something was merged, it isn't ticked, and `ae` asks you to confirm before removing it.
+**Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, can't tell, not merged. It finds repos in the projects folder itself and up to three folders deeper. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The two lines at the bottom say what `d` would do.
+
+- **Merged:** the folder and its branch go, here and on GitHub. GitHub's stays if another pull request still needs it, or if `gh` can't say. A squash merge counts only if the branch's last commit is the one that was merged.
+- **Not merged, or a pull request is open:** the folder goes, and its branch is kept with its commits. Branches that others start from, such as `main`, `develop` and `release/2.1`, are always kept.
+- **Something would be lost that no branch keeps:** `ae` asks first, and says what. That's files that aren't committed, commits on no branch, or a `.env` file that git ignores and that isn't the same in the project's main folder. It never shows what's in a `.env` file. Other files git ignores are deleted with the folder. It also asks first if an agent is at work there. It only knows of agents it opened itself, and says when it can't tell.
+- **It can't be deleted safely,** such as a locked one, or one with submodules or another repo in it: `ae` says why, and leaves it.
+
+`ae` looks again just before it deletes one, and leaves it if anything has changed since you looked. To see what's merged it asks GitHub, with [`gh`](https://cli.github.com), and brings in the latest main branch. It only reads. If GitHub can't be reached, it says it can't tell. A project whose work stays on this laptop is compared with its own main branch: GitHub isn't asked, and a branch that's already there stays there.
 
 ## Commands
 
@@ -143,7 +150,7 @@ cmux only listens to programs started in it, so at first `ae` has to run in a te
 
 ### Worktrees from the old version
 
-`ae work`, `ae clean`, `ae ctx` and `ae old` are gone, and so is opening Warp. The worktrees they made, in `.claude/worktrees` in each repo, are still there and `ae` leaves them alone. List them with `git worktree list`, and remove one with `git worktree remove <folder>`.
+`ae work`, `ae clean`, `ae ctx` and `ae old` are gone, and so is opening Warp. The worktrees they made, in `.claude/worktrees` in each repo, are still there. Tidy up lists them with the others, and `ae` leaves them alone until you delete one there.
 
 ## Keeping a project's work on this laptop
 
@@ -153,7 +160,7 @@ If nothing may be pushed anywhere, run this once, with the name of the repo's fo
 ae setup shop
 ```
 
-Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, and `ae finish` and Tidy up remove a worktree only when its work is on that branch. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Claude Code also refuses the usual ways to push (see [What agents can't do by themselves](#what-agents-cant-do-by-themselves)), but that isn't watertight. If pushing must be impossible, remove the remote.
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, `ae finish` removes a worktree only when its work is on that branch, and Tidy up keeps the branch of any other. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Claude Code also refuses the usual ways to push (see [What agents can't do by themselves](#what-agents-cant-do-by-themselves)), but that isn't watertight. If pushing must be impossible, remove the remote.
 
 Run it again to change an answer, or use Setup in the panel. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 

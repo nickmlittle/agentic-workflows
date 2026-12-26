@@ -85,6 +85,11 @@ def make_projects(home):
         folder.mkdir(parents=True)
         for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "First"]):
             subprocess.run(["git", *args], cwd=folder, env=env, check=True)
+    # One that ae didn't make, with work that isn't merged.
+    tree = str(folder.with_name("old-maps-lamp-room"))
+    for args in (["worktree", "add", "-q", "-b", "lamp-room", tree],
+                 ["-C", tree, "commit", "-q", "--allow-empty", "-m", "Lamp room"]):
+        subprocess.run(["git", *args], cwd=folder, env=env, check=True)
     return env
 
 
@@ -107,13 +112,21 @@ class Owner:
 
     def choose(self, *path):
         for words in path:
-            for _ in range(20):
-                if f" » {words}" in self.terminal.text:
-                    break
-                self._press_and_look(DOWN)
-            else:
-                raise SystemExit(f"{self.terminal.text}\n\nThere's no {words!r}.")
+            self._move_until(lambda: f" » {words}" in self.terminal.text, words)
             self._press_and_look(ENTER)
+
+    def point_at(self, name):
+        """The row that has it, whatever it starts with."""
+        self._move_until(
+            lambda: any(line.startswith(" »") and name in line
+                        for line in self.terminal.text.splitlines()), name)
+
+    def _move_until(self, is_there, words):
+        for _ in range(20):
+            if is_there():
+                return
+            self._press_and_look(DOWN)
+        raise SystemExit(f"{self.terminal.text}\n\nThere's no {words!r}.")
 
     def _press_and_look(self, key):
         """Until the screen has changed and is still, or the next key would go by an old one."""
@@ -174,6 +187,28 @@ def try_keys():
         owner.show("120 by 40")
         terminal.resize(80, 24)
         owner.sees("Needs you", "Something else")
+
+        owner.choose("Something else", "Tidy up")
+        owner.sees("Nothing in it yet", "Not merged: its branch is kept", "d delete")
+        owner.show("Tidy up")
+        projects = Path(folder, "Projects")
+        owner.point_at("lamp-room")
+        owner.sees("d deletes the folder and keeps the branch with its 1 commit.")
+        owner.press("d")
+        owner.sees("Deleted old-maps lamp-room. Its branch is kept, with 1 commit.")
+        kept = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "lamp-room"],
+                              cwd=projects / "old-maps", stdout=subprocess.DEVNULL)
+        if (projects / "old-maps-lamp-room").exists() or kept.returncode:
+            raise SystemExit("The folder should be gone, and the branch still there.")
+        owner.point_at("refund-emails")
+        owner.sees("d asks first, as its agent is waiting for you.")
+        owner.press("d")
+        owner.sees("Delete harbor-shop refund-emails?", " » Keep it")
+        owner.show("Before an agent is closed")
+        owner.press(ENTER)
+        owner.sees("Nothing was deleted.")
+        if not (projects / "harbor-shop-refund-emails").exists():
+            raise SystemExit("It should have been kept.")
 
         owner.press(CLOSE)
         owner.sees("ae is closed. 3 agents are still running")
