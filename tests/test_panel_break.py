@@ -52,6 +52,14 @@ class Phone(Owner):
             time.sleep(0.01)
         return self
 
+    def until(self, is_so, seconds=10):
+        """For what a thread does after the page has changed."""
+        end = time.monotonic() + seconds
+        while not is_so():
+            assert time.monotonic() < end, f"It never came, with:\n{self.look()}"
+            time.sleep(0.01)
+        return self
+
     def never_sees(self, words, seconds=0.3):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
@@ -134,8 +142,7 @@ def test_a_break_takes_one_choice_and_a_yes_with_nothing_typed(lead, terminal, s
     assert terminal.focused == focused  # the owner wasn't taken anywhere
 
     here.choose("Go to it, and answer")
-    here.sees("Projects")
-    assert terminal.focused == now.window
+    here.sees("Projects").until(lambda: terminal.focused == now.window)
 
 
 def test_if_the_lead_is_busy_the_break_waits(lead):
@@ -159,9 +166,10 @@ def test_if_it_is_asking_the_owner_something_that_has_to_be_answered_first(lead,
     assert "Its lead is asking you something. It wants to merge #51" in here.look()
     assert "Take the break" not in here.text
 
-    here.choose("Go to it, and answer").look()
+    here.choose("Go to it, and answer")
 
-    assert terminal.focused == agents.get(LEAD).window and lead.typed == []
+    here.until(lambda: terminal.focused == agents.get(LEAD).window)
+    assert lead.typed == []
 
 
 def test_a_question_that_comes_up_during_the_break_has_to_be_answered_too(lead):
