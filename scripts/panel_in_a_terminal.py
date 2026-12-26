@@ -25,6 +25,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 UP, DOWN, ENTER, ESC, BACKSPACE, CLOSE = "\x1b[A", "\x1b[B", "\r", "\x1b", "\x7f", "\x03"
+CHANGES = "the-list-changes"  # a file, to ask for that and to hear what the press did
 
 
 def inside(first_time):
@@ -63,7 +64,34 @@ def inside(first_time):
     hear("harbor-shop-refund-emails", "question", why="wants to run npm test")
     answer_as_the_lead_dev(hear)
     take_breaks_as_the_lead(hear)
+    change_the_list_as_a_number_is_pressed(hear)
     app()
+
+
+def change_the_list_as_a_number_is_pressed(hear):
+    """Once, when the script has asked for it. It can happen by itself, but not at a set moment."""
+    from ae.panel import Panel
+
+    really, asked = Panel.choose, Path.home() / CHANGES
+    name = "harbor-shop-refund-emails"
+
+    def choose(self, number):
+        if not asked.exists():
+            really(self, number)
+            return
+        page = self.stack[-1]
+        if asked.read_text(encoding="utf-8") == "asked":
+            hear(name, "answered")  # so it's no longer listed first
+            self.look()
+            really(self, number)
+            asked.write_text("dropped" if self.stack[-1] is page else "opened", encoding="utf-8")
+            return
+        really(self, number)
+        if self.stack[-1] is not page:  # as it was, for what comes next
+            hear(name, "question", why="wants to run npm test")
+            asked.rename(asked.with_name(f"{CHANGES}-{asked.read_text(encoding='utf-8')}"))
+
+    Panel.choose = choose
 
 
 def answer_as_the_lead_dev(hear):
@@ -180,14 +208,48 @@ class Owner:
             self._press_and_look(ENTER)
 
     def press_number(self, words):
-        """The one that a choice has, once it has been there for a moment."""
+        """The one that a choice has, once the numbers have been there for a moment.
+
+        ae drops a number if the numbers came to mean something else just then, as when an agent
+        comes into the list. Only then it's pressed again, and never once another page is open.
+        """
         self.sees(words)
-        time.sleep(0.6)
-        for line in self.terminal.text.splitlines():
-            if words in line and line[3:4].isdigit():
-                self.press(line[3])
+        until = time.monotonic() + 15
+        before = self._numbered_once_still(until)
+
+        def was_dropped():
+            now = self._numbered()
+            return now[0] == before[0] and now != before and self._number_of(words)
+
+        while True:
+            number = self._number_of(words)
+            if not number:
+                raise SystemExit(f"{self.terminal.text}\n\nThere's no number for {words!r}.")
+            self.press(number)
+            self.terminal.watch(lambda: self._numbered() != before, 2)
+            if not was_dropped():
                 return
-        raise SystemExit(f"{self.terminal.text}\n\nThere's no number for {words!r}.")
+            now = self._numbered_once_still(until)
+            if not was_dropped():  # the page came after all
+                return
+            before = now
+
+    def _number_of(self, words):
+        return next((line[3] for line in self.terminal.text.splitlines()
+                     if words in line and line[3:4].isdigit()), None)
+
+    def _numbered(self):
+        """The page's title, and what each number on it is for, without how that's doing."""
+        lines = self.terminal.text.splitlines() or [""]
+        names = [re.split(r"\s{2,}", line[4:].strip())[0] for line in lines if line[3:4].isdigit()]
+        return re.split(r"\s{2,}", lines[0].strip())[0], names
+
+    def _numbered_once_still(self, until):
+        while time.monotonic() < until:
+            there = self._numbered()
+            if not self.terminal.watch(lambda: self._numbered() != there, 0.6):
+                return there
+        raise SystemExit(f"{self.terminal.text}\n\nThe numbers keep changing.")
 
     def point_at(self, name):
         """The row that has it, whatever it starts with."""
@@ -318,8 +380,11 @@ def use_as_on_a_phone(owner, folder):
         owner.sees("Start an agent on a ticket")
         owner.press_number("Back")
         owner.sees("Something else")
+    (folder / CHANGES).write_text("asked", encoding="utf-8")
     owner.press_number("tide-tables")
     owner.sees("Take a break")
+    if not (folder / f"{CHANGES}-dropped").exists():
+        raise SystemExit("A number should do nothing just as the numbers change.")
     owner.press_number("Take a break")
     owner.sees("1 Take the break", "0 Not now")
     owner.press_number("Take the break")

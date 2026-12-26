@@ -15,6 +15,7 @@ from prompt_toolkit.output import DummyOutput
 # Before `ae` is imported: on GitHub, Typer would colour what the tests read.
 os.environ["TERM"] = "dumb"
 
+from own_home import nobodys_home, own_threads  # noqa: F401
 from standins import StandInGh, StandInTerminal, StandInTool
 from typer.testing import CliRunner
 

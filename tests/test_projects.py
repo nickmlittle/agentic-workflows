@@ -457,9 +457,10 @@ def test_looking_for_tickets_gives_up_soon_and_without_a_word(monkeypatch, error
         raise error
 
     monkeypatch.setattr(process, "run", run)
+    monkeypatch.setattr(github.time, "monotonic", lambda: 100.0)  # or rounding may add a hair
 
     assert github.already_there(CODE) is None
-    assert len(waited) == 1 and 0 < waited[0] <= 4
+    assert waited == [4]
 
 
 def test_a_second_look_shares_the_time_of_the_first(monkeypatch):
