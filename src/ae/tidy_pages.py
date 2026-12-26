@@ -714,6 +714,8 @@ def delete_merged(panel: Panel, listing: Listing, reading: Reading, some: list[L
         one = len(some) == 1
         about = say(f"{'It is' if one else 'All of it is'} merged, so nothing is lost. "
                     f"{'Its folder and branch go' if one else 'Their folders and branches go'}.", wide)
+        who = _who_closes(some)
+        about += say(who, wide) if who else []
         names = [both(plain(each.project), plain(each.name), wide - 4) for each in some]
         names = _that_fit(names, max(2, high - len(about) - 4))
         words = "Delete it" if one else f"Delete these {len(some)}"
@@ -722,6 +724,21 @@ def delete_merged(panel: Panel, listing: Listing, reading: Reading, some: list[L
             Row("go", words, go), back(panel, "Back, and delete nothing")])
 
     return make
+
+
+def _who_closes(some: list[Listed]) -> str:
+    """Which agents go with those that nobody is at work in. Empty if there are none."""
+    doing = [doing for one in some for _, doing, _ in one.agents if doing != STOPPED]
+    if not doing:
+        return ""
+    if UNKNOWN in doing:
+        whose = "its agent is" if len(some) == 1 else "every agent there is"
+        return f"ae can't tell what {whose} doing, and closes {'it' if len(some) == 1 else 'them'} too."
+    if len(some) == 1:
+        return "Its agent is done, and closes too."
+    if len(doing) == 1:
+        return "One has an agent that is done, and closes too."
+    return f"{len(doing)} agents there are done, and close too."
 
 
 def one_worktree(panel: Panel, reading: Reading, which: str) -> Make:

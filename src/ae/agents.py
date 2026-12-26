@@ -519,7 +519,8 @@ def send(name: str, text: str, sender: str = "") -> Sent:
         )
     if not sender:
         sender = os.environ.get("AE_AGENT", "")
-        if sender.strip().casefold() in ("", ITSELF):  # no agent is called that
+        # No agent is called that, or has a name that would end the start of the message early.
+        if sender.strip().casefold() in ("", ITSELF) or re.search(r"[\[\]\r\n]", sender):
             sender = "an unnamed sender"
     text = f"{FROM}{sender}] {text}"
     terminal = terminals.get(agent.terminal)

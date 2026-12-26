@@ -43,6 +43,31 @@ def test_the_merged_ones_go_with_one_choice_and_a_yes(new_repo, new_tree, squash
     assert "Deleted 2 worktrees." in flat(fits(here))
 
 
+@SMALL
+@pytest.mark.parametrize("event, many, says", [
+    ("finished", 1, "Its agent is done, and closes too."),
+    ("finished", 2, "One has an agent that is done, and closes too."),
+    ("lost", 1, "ae can't tell what its agent is doing, and closes it too."),
+])
+def test_an_agent_that_closes_with_a_merged_one_is_named_first(
+    task, new_tree, squash, git, commit, size, event, many, says  # noqa: F811
+):
+    commit(task, "login.txt")
+    git("push", "-q", "-u", "origin", "HEAD", cwd=task)
+    squash(task, 5)
+    if many == 2:
+        squash(new_tree(task.with_name("shop"), "other", pushed=True), 6)
+    hear("shop-fix-login", "finished")
+    if event == "lost":
+        with agents.changing("shop-fix-login") as agent:
+            agent.status = "unknown"
+
+    here = fits(choose(tidy_up(size), "Delete the "))
+
+    assert says in flat(here)
+    assert agents.get("shop-fix-login").status != "stopped"
+
+
 def test_going_back_deletes_nothing(new_repo, new_tree, squash):  # noqa: F811
     tree = new_tree(new_repo("shop"), "one", pushed=True)
     squash(tree, 5)
