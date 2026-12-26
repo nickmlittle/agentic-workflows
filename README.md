@@ -101,14 +101,14 @@ The panel needs a window of at least 80 by 20.
 
 - **Merged:** the folder and its branch go, here and on GitHub. GitHub's stays if another pull request still needs it, or if `gh` can't say. A squash merge counts only if the branch's last commit is the one that was merged.
 - **Not merged, or a pull request is open:** the folder goes, and its branch is kept with its commits. Branches that others start from, such as `main`, `develop` and `release/2.1`, are always kept.
-- **Something would be lost that no branch keeps:** `ae` asks first, and says what. That's files that aren't committed, commits on no branch, or a `.env` file that git ignores and that isn't the same in the project's main folder. It never shows what's in a `.env` file. Other files git ignores are deleted with the folder. It also asks first if an agent is at work there. It only knows of agents it opened itself, and says when it can't tell.
+- **Something would be lost that no branch keeps:** `ae` asks first, and says what. That's files that aren't committed, commits on no branch, or a `.env` file that git ignores and that isn't the same in the project's main folder. Files in a folder such as `.envs` count too, but not a Python environment. It never shows what's in a `.env` file. Other files git ignores are deleted with the folder. It also asks first if an agent is at work there. It only knows of agents it opened itself, and says when it can't tell.
 - **It can't be deleted safely,** such as a locked one, or one with submodules or another repo in it: `ae` says why, and leaves it.
 
 `ae` looks again just before it deletes one, and leaves it if anything has changed since you looked. To see what's merged it asks GitHub, with [`gh`](https://cli.github.com), and brings in the latest main branch. It only reads. If GitHub can't be reached, it says it can't tell. A project whose work stays on this laptop is compared with its own main branch: GitHub isn't asked, and a branch that's already there stays there.
 
 **Not sure about one?** Press `a` on it, or choose "Ask a lead dev about all". A lead dev is an agent in a window of its own that reads the worktree and says in a line whether it can go. It ticks some only if you asked about all of them. If something is in the way it can suggest a fix, and `ae` does that once you press `f`:
 
-- **A `.env` file that's only there** is copied to the project's main folder. If that has another one of that name, yours goes beside it, as `.env.from-18-import`. `ae` never copies over a file, nor to where git would commit it.
+- **A `.env` file that's only there** is copied to the project's main folder. If that has another one of that name, yours goes beside it, as `.env.from-18-import`. `ae` never copies over a file, nor to where git would commit it. If the main folder doesn't have the folder it's in, you copy it by hand. If either file changes after the advice, the advice is dropped.
 - **Files that aren't committed** are committed to the worktree's branch, which is then kept. Nothing is pushed. The repo's own commit checks don't run. `ae` won't commit a file that by its name may hold secrets, such as `.env` or a key.
 - **Leftovers** may go with the folder. They stay until you delete it.
 

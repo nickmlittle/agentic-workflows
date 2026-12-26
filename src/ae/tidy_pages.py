@@ -640,6 +640,7 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
     # Read once, as a page is drawn again and again.
     differs = {file.name: worktrees.settings_that_differ(found.tree, file.name)
                for file in state.env if file.how.startswith("differs")}
+    missing = worktrees.folders_missing(found)
 
     def keep() -> None:
         panel.pop()
@@ -683,6 +684,10 @@ def delete_one(panel: Panel, listing: Listing, reading: Reading, one: Listed) ->
         else:
             out.append(Text("This would be lost:", True))
         after = [*say(_what_is_kept(one), wide), Text()]
+        if missing:
+            names = missing if len(missing) < 4 else [*missing[:2], f"{len(missing) - 2} more"]
+            after = [*say(plain(f"{one.project} has no folder {_and(names)}, so ae can't copy that "
+                                "there. To keep it, copy it by hand."), wide), *after]
         room = max(1, high - len(out) - len(after) - 3 - len(extra))
         out += [Text(cut(f"  {plain(line)}", wide - 2)) for line in _that_fit(lost, room)]
         out += [Text(), *after, Row("keep", "Keep it", keep, "Goes back to the list"), *extra]
