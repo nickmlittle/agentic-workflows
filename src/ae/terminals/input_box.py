@@ -1,4 +1,4 @@
-"""What's half-typed in an AI tool's input box, by what its terminal shows.
+"""What's half-typed in an AI tool's input box, by what its terminal shows, and what it can take.
 
 The box is the last lines between two rules, where the first begins with a prompt mark:
 
@@ -21,6 +21,12 @@ PASTES = "\x1b[?2004h"  # the tool takes a paste as one, whatever is in it
 # Titles and links, then keys and colours, then the other short codes.
 CODES = re.compile(
     r"\x1b[\]PX^_].*?(?:\x07|\x1b\\)|\x1b\[([0-?]*)[ -/]*([@-~])|\x1b[ -/]*[0-~]", re.DOTALL
+)
+
+# From the root, perhaps in quotes, with nothing else on its line.
+_PICTURE = re.compile(
+    r"""((?:\A|[\r\n])[^\S\r\n]*)(["']?(?:/|[a-z]:\\)[^\r\n]*\.(?:png|jpe?g|gif|webp)["']?)"""
+    r"(?=[^\S\r\n]*(?:[\r\n]|\Z))", re.IGNORECASE
 )
 
 
@@ -87,3 +93,13 @@ def _is_dim(codes: str, dim: bool) -> bool:
 def _is_rule(row: str) -> bool:
     row = row.strip()
     return row[:1] in tuple(RULE) and sum(letter in RULE for letter in row) >= SHORTEST_RULE
+
+
+def no_pictures(text: str) -> str:
+    """The text with each line that's only the path of a picture in backticks.
+
+    Claude Code attaches such a picture, and takes the paste in a moment later for that. An Enter
+    right behind it then does nothing, and the message stays in the box, where what the owner
+    types next is added to it.
+    """
+    return _PICTURE.sub(r"\1`\2`", text)

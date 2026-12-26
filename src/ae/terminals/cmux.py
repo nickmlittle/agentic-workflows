@@ -26,7 +26,7 @@ from ae.errors import AeError
 from ae.modules import Found, TooOld
 from ae.settings import data_dir
 from ae.terminals import TYPES_WITHIN, Opening, Terminal
-from ae.terminals.input_box import half_typed
+from ae.terminals.input_box import half_typed, no_pictures
 from ae.tools import Launch
 
 OLDEST = 2  # the first version with these commands
@@ -144,7 +144,8 @@ class Cmux(Terminal):
             raise AeError("The owner has half-typed something there.")
         # As a paste, so that a new line in it isn't taken as Enter. With the real Enter in the
         # same write, so that nothing can be typed in between.
-        keys = f"{PASTE_BEGINS}{text.replace(PASTE_ENDS, '')}{PASTE_ENDS}\r".encode()
+        text = no_pictures(text.replace(PASTE_ENDS, ""))
+        keys = f"{PASTE_BEGINS}{text}{PASTE_ENDS}\r".encode()
         write = ("write", "--bytes-base64", base64.b64encode(keys).decode())
         _ask("terminal", agent.terminal, *write, end=end)
 

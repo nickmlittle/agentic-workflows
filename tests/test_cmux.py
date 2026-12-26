@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -31,6 +32,8 @@ os.rename(os.environ["SAYS_TO"] + ".new", os.environ["SAYS_TO"])
 time.sleep(60)
 """
 RULE = "\u2500" * 80
+# On a line of its own, Claude Code takes in such a path a moment after the paste.
+AN_IMAGE = re.compile(r"""^\s*["']?(/|[A-Za-z]:\\).*\.(png|jpe?g|gif|webp)["']?\s*$""", re.I | re.M)
 SHIMS = "/x/share/cmux-tui/builds/{}/shims"
 
 
@@ -268,8 +271,12 @@ class StandInCmux:
         if self.tab_of(terminal) is None:
             raise Refused("terminal.closed", f"terminal {terminal} is closed")
         assert keys.startswith("\x1b[200~") and keys.endswith("\x1b[201~\r")
-        now["took"].append(now["half"] + keys[len("\x1b[200~") : -len("\x1b[201~\r")])
-        now["half"] = ""
+        text = now["half"] + keys[len("\x1b[200~") : -len("\x1b[201~\r")]
+        if AN_IMAGE.search(text):  # so its Enter comes too early, and does nothing
+            now["half"] = text
+        else:
+            now["took"].append(text)
+            now["half"] = ""
         return self.changed()
 
     # For the tests
@@ -626,6 +633,36 @@ def test_the_longest_message_arrives_whole(open_agent, module, app):
     module.send(window, "é" * agents.LONGEST)
 
     assert app.terminals[terminal_of(window)]["took"] == ["é" * agents.LONGEST]
+
+
+@on_a_mac
+@pytest.mark.parametrize(
+    "path",
+    ["/x/shot.png", "/x/a shot.JPEG", r"/x/a\ shot.jpg", "'/x/shot.gif'", '"/x/shot.webp"',
+     r"C:\x\shot.png", "/x/one.png /x/two.png"],
+)
+def test_a_picture_on_a_line_of_its_own_does_not_leave_the_message_in_the_box(
+    open_agent, module, app, path
+):
+    """What the owner typed next would be added to it."""
+    window = open_agent()
+
+    module.send(window, f"{path}\nSee these:\n \t{path} \r\n{path}\rand docs/x.png")
+
+    assert app.terminals[terminal_of(window)]["half"] == ""
+    assert app.terminals[terminal_of(window)]["took"] == [
+        f"`{path}`\nSee these:\n \t`{path}` \r\n`{path}`\rand docs/x.png"
+    ]
+
+
+@on_a_mac
+@pytest.mark.parametrize("line", ["Shot: /x/a.png", "- /x/a.png", "x/a.png", "/x/a.png is it", "/x/a.pdf"])
+def test_any_other_line_arrives_as_it_is(open_agent, module, app, line):
+    window = open_agent()
+
+    module.send(window, f"See:\n{line}")
+
+    assert app.terminals[terminal_of(window)]["took"] == [f"See:\n{line}"]
 
 
 @on_a_mac
