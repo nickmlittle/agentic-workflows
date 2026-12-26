@@ -21,7 +21,6 @@ from test_tidy_up import (  # noqa: F401
     commit,
     flat,
     github,
-    made_once,
     new_repo,
     new_tree,
     on_github,

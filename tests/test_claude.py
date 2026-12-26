@@ -114,6 +114,54 @@ def test_it_may_write_one_file_there_and_nothing_else(module, home, tmp_path):
     assert settings_passed(module.start(Start("shop-lead", tmp_path, may_write=place))) == passed
 
 
+@pytest.fixture
+def reads(module, tmp_path):
+    """Starts one that only reads, with whatever else is asked for."""
+
+    def run(**more):
+        what = tools.Reads(tmp_path / "Projects", (".env*", "*.pem"), (".aws",))
+        return module.start(Start("lead-dev", tmp_path, "Look", reads=what, **more))
+
+    return run
+
+
+def test_one_that_only_reads_has_nothing_to_change_or_run_anything_with(reads):
+    """Tried with Claude Code 2.1.358: these three are all the tools it then has."""
+    command = reads().command
+
+    assert command[command.index("--tools") + 1] == "Read,Grep,Glob"
+    assert command[command.index("--permission-mode") + 1] == "dontAsk"
+    # --tools says nothing about those of MCP servers. The owner's own settings could allow more,
+    # and add servers, hooks and skills. An empty word of its own would be lost on Windows.
+    assert "--strict-mcp-config" in command and "--setting-sources=" in command
+    assert "--disable-slash-commands" in command and "--mcp-config" not in command
+
+
+def test_it_may_open_the_projects_but_no_file_that_holds_secrets(reads, tmp_path):
+    passed = settings_passed(reads())
+
+    assert passed["permissions"] == {
+        "allow": [claude._may_read(tmp_path / "Projects")],
+        "deny": [  # a Mac opens .ENV as .env, and a rule tells them apart
+            "Read(//**/.[eE][nN][vV]*)", "Read(//**/*.[pP][eE][mM])", "Read(//**/.[aA][wW][sS]/**)",
+        ],
+    }
+    assert set(passed["hooks"]) == set(claude.EVENTS)  # or its answer wouldn't arrive
+
+
+@pytest.mark.parametrize("more", [
+    {"permissions": "auto"}, {"limits": tools.Limits(lead=True)}, {"limits": tools.Limits("main")}])
+def test_nothing_else_it_is_started_with_gives_it_more(reads, more):
+    assert reads(**more).command == reads().command
+
+
+def test_it_has_the_owners_model_all_the_same(module, reads, home):
+    put(home / ".claude" / "settings.json", model="sonnet")
+
+    assert reads().command[-4:] == ("--model", "sonnet", "--", "Look")
+    assert "opus" in reads(model="opus").command and "sonnet" not in reads(model="opus").command
+
+
 def settings_passed(launch):
     file = launch.command[launch.command.index("--settings") + 1]
     with open(file, encoding="utf-8") as text:

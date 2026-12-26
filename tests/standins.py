@@ -75,7 +75,7 @@ class StandInTool(tools.Tool):
             command += ["--model", start.model]
         if start.effort != AUTO:
             command += ["--effort", start.effort]
-        if start.permissions == "auto":
+        if start.permissions == "auto" and not start.reads:
             if not self.can(tools.AUTO_PERMISSIONS):
                 raise self.refuse(tools.AUTO_PERMISSIONS)
             command.append("--auto")

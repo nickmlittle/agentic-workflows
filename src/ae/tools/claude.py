@@ -19,7 +19,7 @@ from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import AUTO, config_dir, data_dir
 from ae.status import DONE, NEEDS_YOU, READY, STOPPED, WORKING
-from ae.tools import MAY_COME, NONE, OPEN, Launch, Limits, Report, Start, Tool
+from ae.tools import MAY_COME, NONE, OPEN, Launch, Limits, Reads, Report, Start, Tool
 
 # Where a company puts settings that nobody on the laptop can change.
 POLICY_FOLDER = Path(
@@ -88,6 +88,10 @@ PUSH = ("git push ", "git -* push *origin")
 TO_MAIN = [
     f"{start}{{0}}{end}" for start in ("* ", "*:", "*+", "*heads/") for end in ("", " *")
 ]
+# For one that only reads: no other tools, no MCP servers and no skills. Without the owner's and the
+# project's settings, as those could allow more or run something.
+ONLY_READS = ("--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources=",
+              "--disable-slash-commands")
 TO_ALL = [f"{git} push *{option}*" for git in ("git", "git -*") for option in ("--all", "--mirror")]
 
 
@@ -125,8 +129,14 @@ class Claude(Tool):
     def _launch(self, start: Start, conversation: list[str]) -> Launch:
         # "ask" is passed too, as Claude Code may otherwise start in auto mode.
         mode = {"ask": "default", "auto": "auto"}[start.permissions]
+        if start.reads:
+            mode = "dontAsk"  # which refuses whatever isn't allowed
         command = ["claude", *conversation, "--name", start.name, "--permission-mode", mode]
         command += ["--settings", str(self._settings_file(start))]
+        if start.reads:
+            command += ONLY_READS
+            if start.model == AUTO and not conversation:  # the owner's settings don't say it now
+                command += _model_of_a_new_one(start.folder)
         if start.model != AUTO:
             command += ["--model", start.model]
         if start.effort != AUTO:
@@ -154,6 +164,8 @@ class Claude(Tool):
         everyone = [*(_may_read(folder) for folder in folders), *_commands(*HARMLESS)]
         rules = {"allow": [*everyone, *extra], **limits}
         own = {**limits, **({"allow": extra} if extra else {})}
+        if start.reads:
+            rules = own = _only_reads(start.reads)
         which = f"-{sha256(json.dumps(own).encode()).hexdigest()[:12]}" if own else ""
         path = data_dir() / f"claude-hooks{which}.json"
         text = json.dumps({"hooks": hooks, "permissions": rules}, indent=2, ensure_ascii=False) + "\n"
@@ -321,6 +333,18 @@ def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
     names = dict.fromkeys(name for name in (limits.main, "main", "master") if name)
     to_main = [f"{push}{end.format(name)}" for push in PUSH for name in names for end in TO_MAIN]
     return {"deny": _commands(*MERGING, *to_main, *TO_ALL)}
+
+
+def _only_reads(reads: Reads) -> dict[str, list[str]]:
+    """Its rules for one that only reads. They hold for searching and for links too."""
+    never = [*reads.never, *(f"{name}/**" for name in reads.never_in)]
+    return {"allow": [_may_read(reads.folder)],
+            "deny": [f"Read(//**/{_any_case(name)})" for name in never]}
+
+
+def _any_case(name: str) -> str:
+    """A rule minds capitals, and the files of a Mac and Windows don't."""
+    return re.sub(r"[a-z]", lambda one: f"[{one[0]}{one[0].upper()}]", name.lower())
 
 
 def _commands(*patterns: str) -> list[str]:
