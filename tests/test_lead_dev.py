@@ -610,7 +610,8 @@ def test_a_copy_is_never_over_anything_even_if_it_came_just_now(imports, dev, mo
     ignored = worktrees._is_ignored
 
     def just_before(folder, name):
-        (repo / ".env.local").write_text("KEY=theirs\n", encoding="utf-8")
+        if not (repo / ".env.local").exists():
+            (repo / ".env.local").write_text("KEY=theirs\n", encoding="utf-8")
         return ignored(folder, name)
 
     monkeypatch.setattr(worktrees, "_is_ignored", just_before)
@@ -1241,3 +1242,114 @@ def test_a_second_worktree_of_the_branch_made_since_stops_the_commit(shop, dev, 
     "myapp-firebase-adminsdk-x1.json", "client-secret.json", "credential.json", "deploy_ed25519"])
 def test_more_usual_names_of_secret_files_are_known(name):
     assert worktrees.holds_secrets(name)
+
+
+# When the main folder's own .env changes after the advice
+
+
+@pytest.mark.parametrize("env", ["let go", "keep"])
+@pytest.mark.parametrize("whose", ["shop", "units"])
+def test_advice_on_an_env_file_is_dropped_if_either_has_changed(shop, dev, env, whose):
+    file = shop["units"].with_name("shop") / ".env" if whose == "shop" else shop["units"] / ".env"
+    dev.answers["units"] = {**dev.answers["units"], "env": env}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("units")
+    file.write_text("SAME=1\n", encoding="utf-8")
+
+    press(here, "f")
+
+    assert "It has changed since you looked" in here.panel.message.replace(": it", ": It")
+    assert "has another one now" not in here.panel.message and "try again" not in here.panel.message
+    assert "fix:" not in next(row for row in here.rows() if " units " in row)
+    assert not list(shop["units"].with_name("shop").glob(".env.from-*"))
+    press(here.to("units"), "d")
+    assert (shop["units"] / ".env").exists() and "would be lost" in flat(here)
+
+
+@pytest.mark.parametrize("look_again", [False, True])
+def test_one_let_go_stays_if_the_main_folders_own_changes_before_it_is_deleted(
+    shop, dev, look_again
+):
+    dev.answers["units"] = {**dev.answers["units"], "env": "let go"}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("units")
+    press(here, "f")
+    assert "can go" in next(row for row in here.rows() if " units " in row)
+    (shop["units"].with_name("shop") / ".env").write_text("SAME=1\n", encoding="utf-8")
+    if look_again:
+        here.panel.escape()
+        here.choose("Tidy up")
+        assert "can go" not in next(row for row in here.rows() if " units " in row)
+
+    press(here.to("units"), "d")
+
+    assert (shop["units"] / ".env").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_a_change_behind_a_link_counts_too(shop, dev, home):
+    main = shop["units"].with_name("shop") / ".env"
+    main.rename(home / "kept.env")
+    main.symlink_to(home / "kept.env")
+    dev.answers["units"] = {**dev.answers["units"], "env": "let go"}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("units")
+    (home / "kept.env").write_text("SAME=1\n", encoding="utf-8")
+
+    press(here, "f")
+
+    row = next(row for row in here.rows() if " units " in row)
+    assert "fix:" not in row and "can go" not in row
+
+
+def test_a_file_in_an_env_folder_is_copied_with_f_like_any_other(imports, dev):
+    (imports / ".env.local").unlink()
+    repo = imports.with_name("recipe-box")
+    for folder in (imports, repo):
+        (folder / ".envs").mkdir()
+    (imports / ".envs" / "production").write_text("HUSH=hush\n", encoding="utf-8")
+    dev.answers["18-import"] = COPY
+
+    here = press(tidy_up().to("18-import"), "a")
+    assert "! fix: copy .envs/production to recipe-box" in here.text
+    assert "A .env file: .envs/production, not in recipe-box." in dev.facts["18-import"]
+    press(here, "f")
+
+    assert (repo / ".envs" / "production").read_text(encoding="utf-8") == "HUSH=hush\n"
+    assert "Copied .envs/production to recipe-box." in here.panel.message
+    assert "hush" not in f"{here.text}{dev.facts}".lower()
+
+
+def test_a_copy_to_a_folder_that_is_not_there_is_not_suggested(imports, dev):
+    (imports / ".envs" / ".local").mkdir(parents=True)
+    for name in ("production", ".local/django"):
+        (imports / ".envs" / name).write_text("KEY=1\n", encoding="utf-8")
+    dev.answers["18-import"] = COPY
+
+    here = press(tidy_up().to("18-import"), "a")
+
+    assert "! your call: recipe-box has no folder .envs" in here.text
+    facts = dev.facts["18-import"]
+    assert "ae can't keep them: recipe-box has no folder .envs." in facts
+    assert 'Choices for "env": "let go"' in facts
+    press(here, "d")
+    assert ("recipe-box has no folder .envs, so ae can't copy that there. To keep it, copy it by "
+            "hand.") in flat(here)
+    assert ".envs/production, which recipe-box's own folder doesn't have" in here.text
+
+
+@pytest.mark.parametrize("env", ["let go", "keep"])
+def test_no_fix_for_an_env_file_that_cannot_be_compared(shop, dev, env, monkeypatch):
+    """Then nobody can say that it isn't needed. d still asks the owner."""
+    really = Path.read_bytes
+
+    def read_bytes(path):
+        if path.name == ".env":
+            raise PermissionError(13, "Permission denied", str(path))
+        return really(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    dev.answers["units"] = {**dev.answers["units"], "env": env}
+
+    here = press(tidy_up((100, 40)).to("units"), "a")
+
+    assert "your call: ae can't fix this one" in here.text
+    assert "ae can't compare them all" in dev.facts["units"]
+    assert 'Choices for "env"' not in dev.facts["units"]

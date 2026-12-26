@@ -202,11 +202,15 @@ SETTING = re.compile(r"(?:export\s+)?([A-Z][A-Z0-9_]{0,60})\s*=(.*)")
 
 @dataclass(frozen=True)
 class Unsaved:
-    """A file that goes with the folder. `mark` differs once it's written to again."""
+    """A file that goes with the folder. `mark` differs once it's written to again.
+
+    So does `main_mark`, for the main checkout's own .env file of that name.
+    """
 
     name: str
     how: str
-    mark: tuple[int, int] = (0, 0)
+    mark: tuple[int, ...] = (0, 0)
+    main_mark: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -457,6 +461,8 @@ def fix_for(found: Found, files: str, env: str) -> Fix | None:
         return None
     if state.env and not (env == LET_GO or env == KEEP and not why_not_keep(found)):
         return None
+    if cannot_compare(found):  # so nobody can say that it isn't needed
+        return None
     copies, beside = [], []
     for file in state.env if env == KEEP else ():
         if file.how.startswith("not in"):
@@ -492,7 +498,24 @@ def why_not_keep(found: Found) -> str:
     for file in found.state.env:
         if not file.how.startswith(("not in", "differs")):
             return f"{file.name} is {file.how}"
-    return ""
+    missing = folders_missing(found)
+    return f"{found.tree.main.name} has no folder {missing[0]}" if missing else ""
+
+
+def folders_missing(found: Found) -> list[str]:
+    """Those that the main folder would need before its .env files can be copied there, without
+    what's in them."""
+    missing = set()
+    for file in found.state.env:
+        parts = file.name.split("/")[:-1] if file.how.startswith("not in") else []
+        places = ("/".join(parts[:deep]) for deep in range(1, len(parts) + 1))
+        missing.add(next((one for one in places if not (found.tree.main / one).is_dir()), ""))
+    return sorted(missing - {""})
+
+
+def cannot_compare(found: Found) -> bool:
+    """Whether ae can't tell if one of its .env files is the same as the main folder's."""
+    return any(file.how.startswith("can't") for file in found.state.env)
 
 
 def put_right(found: Found, fix: Fix) -> Found:
@@ -678,7 +701,10 @@ def settings_that_differ(tree: Worktree, name: str) -> list[str]:
     """The names of those in a .env file that the main checkout's has otherwise. Never a value.
 
     Only names in capitals, as part of a long key could look like any other. "" is for the rest.
+    Nothing for a file of another name in a .env folder: a line of a key can look like a setting.
     """
+    if not _is_called_env(name.split("/")[-1]):
+        return []
     try:
         ours, theirs = (_env_settings(folder / name) for folder in (tree.folder, tree.main))
     except OSError:
@@ -894,7 +920,7 @@ def _state(tree: Worktree, around: Around) -> State:
         stays = f"{error} {error.next_step}".strip()
     files = _not_committed(tree.folder)
     env = tuple(
-        Unsaved(name, why, _mark(tree.folder / name))
+        Unsaved(name, why, _env_mark(tree.folder / name), _env_mark(tree.main / name))
         for name, why in _env_files_only_here(tree)
         if not _is_kept_beside(tree, name)
     )
@@ -979,6 +1005,14 @@ def _mark(file: Path) -> tuple[int, int]:
         seen = file.lstat()
         return seen.st_size, seen.st_mtime_ns
     return 0, 0
+
+
+def _env_mark(file: Path) -> tuple[int, ...]:
+    """Of the file itself if it's a link. And stricter, as another can be put there with its time."""
+    with suppress(OSError):
+        seen = file.stat()
+        return seen.st_size, seen.st_mtime_ns, seen.st_ctime_ns
+    return ()
 
 
 def _judge(
@@ -1190,13 +1224,18 @@ def _no_env_file_only_here(tree: Worktree) -> None:
 def _env_files_only_here(tree: Worktree) -> list[tuple[str, str]]:
     """Each ignored .env file that isn't the same in the main checkout, and in what way.
 
-    Never says what's in one. Other ignored files go with the folder.
+    Also any file in a folder of such a name, such as .envs. Never says what's in one. Other
+    ignored files go with the folder.
     """
     ignored = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-    lost = []
-    for name in _git(tree.folder, *ignored, "--", ":(glob,icase)**/.env*").split("\0"):
+    called_env = (":(glob,icase)**/.env*", ":(glob,icase)**/.env*/**")
+    lost, environments = [], {}
+    for name in _git(tree.folder, *ignored, "--", *called_env).split("\0"):
         file = tree.folder / name
-        if not name or _installed().intersection(name.split("/")):
+        *folders, last = name.split("/")
+        if not name or _installed().intersection((*folders, last)):
+            continue
+        if not _is_called_env(last) and _is_in_environment(tree.folder, folders, environments):
             continue
         if os.path.islink(file) and not os.path.exists(file):  # a link to nothing
             continue
@@ -1204,6 +1243,25 @@ def _env_files_only_here(tree: Worktree) -> list[tuple[str, str]]:
         if why:
             lost.append((name, why))
     return lost
+
+
+def _is_called_env(name: str) -> bool:
+    return name.lower().startswith(".env")
+
+
+def _is_in_environment(top: Path, folders: list[str], known: dict[Path, bool]) -> bool:
+    """Whether it came with a Python environment, which can be called .env too.
+
+    One has thousands of files, so what's `known` of a folder isn't looked up again.
+    """
+    place = top
+    for folder in folders:
+        place = place / folder
+        if place not in known:
+            known[place] = any((place / one).exists() for one in ("pyvenv.cfg", "conda-meta"))
+        if known[place]:
+            return True
+    return False
 
 
 def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
