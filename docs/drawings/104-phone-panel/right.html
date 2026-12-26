@@ -11,15 +11,15 @@ window.work = {
   title: "Use ae's panel from a phone, with a break in one choice",
   version: "v1",
   page: "../102-phone-panel/v1.html",
-  finished: "d61ba06",
+  finished: "f62077d",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
-    {"says": "At 45 by 20 and at 38 by 20, each of these pages fits and every choice can be made with a number.", "mark": "", "how": "a test for each page at both sizes, and in a real terminal", "note": "In the signed-off version, the longest message on the first page pushed 8 and 9 out of sight at 38 by 20. Here the message is shorter, and no message can do that. The last reviewer marked this the same. After that, the page that deletes the merged worktrees got a line about their agents (see example 5), which only a test has checked."},
+    {"says": "At 45 by 20 and at 38 by 20, each of these pages fits and every choice can be made with a number.", "mark": "same", "how": "a test for each page at both sizes, and in a real terminal", "note": "In the signed-off version, the longest message on the first page pushed 8 and 9 out of sight at 38 by 20. Here the message is shorter, and no message can do that."},
     {"says": "A break takes one choice and a yes, with nothing typed. The fresh lead is there afterwards, and the page shows what it says and asks.", "mark": "same", "how": "a test, in a real terminal, and once with a real Claude lead in cmux 2.0", "note": ""},
     {"says": "If the lead is busy, the break waits. If it's asking you something, that has to be answered first.", "mark": "same", "how": "a test each. Waiting for a busy lead also with a real one, before the reviews", "note": ""},
     {"says": "If the lead writes no handover, it stays open and nothing is lost.", "mark": "same", "how": "a test", "note": ""},
-    {"says": "Closing, deleting and taking a break ask first. Starting an agent when three are open is refused, with who is open.", "mark": "", "how": "a test each", "note": "The last reviewer marked this the same, but found that the page that deletes the merged worktrees didn't say that a finished agent there closes too. It says so now, and nobody but me has checked that."},
+    {"says": "Closing, deleting and taking a break ask first. Starting an agent when three are open is refused, with who is open.", "mark": "same", "how": "a test each", "note": "The page that deletes the merged worktrees also says which agents close with them. The signed-off version didn't."},
     {"says": "At 80 by 24 the panel looks and works as it does today, with a break, closing the lead and starting an agent added to a project's page.", "mark": "same", "how": "a test, and the tests from before", "note": "Closing an agent now asks first at this size too, as example 5 says."},
   ],
 
@@ -29,7 +29,7 @@ window.work = {
     "After a break it says \"It's called harbor-shop-lead, as before.\" The signed-off version also said that its workspace is in the same place, which ae can't know. If the fresh lead says a lot, this line makes room for that.",
     "After going to an agent it says \"The Mac shows harbor-shop-14-refund. On a phone, tap Workspaces, then that name.\" That's cmux's own name for it, and shorter.",
     "At 80 by 24, a project's page has no empty line above Back, as today. The signed-off version had one.",
-    "If you've half typed something to the lead, the break says so and waits. The signed-off version didn't show this. Tried in cmux 2.0 with a real lead: nothing was typed until the box was empty.",
+    "If you've half typed something to the lead, the break says so and waits. The signed-off version didn't show this. Tried in cmux 2.0 with a real lead: nothing was typed until the box was empty. Two exceptions. In VS Code ae can't see half-typed text, and only waits while you're using that window. And if the lead's handover is already up to date, ae types nothing and closes the lead, with whatever is in its box.",
     "If the lead stopped with an error, or its AI tool can't say what it's doing, the page before a break says that, and offers to go on without a handover.",
     "In Tidy up the ages and the order are as they are today: \"6 weeks\" rather than \"42 days\", and an agent at work comes last in its group. Files also say if they're new or changed.",
     "A ticket that has an agent already, open or stopped, isn't in the list. Neither is an epic.",
@@ -76,6 +76,7 @@ window.work = {
   unchecked: [
     "A real phone, with a terminal's phone app. These sizes were tried in a terminal on a Mac.",
     "A break in the cmux you have open. The one with a real lead ran in a cmux 2.0 session of its own, with its own folders.",
+    "What was fixed after the last review, which changes none of the pages: a break in cmux doesn't type its request again if cmux's answer got lost, and no agent passes for ae itself with a hidden character in its name. Each has a test.",
     "A real lead that writes no handover, or that asks something during a break. Those were tried with a stand-in.",
   ],
   open: [
