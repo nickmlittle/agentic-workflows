@@ -9,7 +9,6 @@ import os
 import re
 import stat
 import sys
-import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -564,7 +563,9 @@ def test_when_its_window_needs_the_owner_the_page_says_so_and_goes_there(
         here.panel.post = lambda change: (post(change), look())
 
     dev.instead = instead
-    monkeypatch.setattr(threading.Event, "wait", lambda self, timeout=None: here.panel.post(lambda: None))
+    # Only the lead dev's own. On Windows, Python itself waits for one as it reads what git says.
+    stop = here.panel.kept["lead dev"]._stop
+    monkeypatch.setattr(stop, "wait", lambda timeout=None: here.panel.post(lambda: None))
     go_on()
 
     assert "the lead dev needs you" in seen[0] and "The lead dev needs you first." in seen[0]
