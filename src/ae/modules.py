@@ -22,6 +22,14 @@ class Found:
     version: str = ""  # empty when it can't be told
 
 
+class TooOld(AeError):
+    """`find` found a version that `ae` can't work with."""
+
+    def __init__(self, message: str, next_step: str, version: str) -> None:
+        super().__init__(message, next_step)
+        self.version = version
+
+
 class Module(ABC):
     """A program on the laptop that `ae` works with."""
 
@@ -35,7 +43,10 @@ class Module(ABC):
 
     @abstractmethod
     def find(self) -> Found | None:
-        """Look for it on this laptop. Run it only with `timeout=process.QUICK`."""
+        """Look for it on this laptop. Run it only with `timeout=process.QUICK`.
+
+        Raise `TooOld` for a version that's too old to work with.
+        """
 
     def setup_question(self) -> str:
         """What to ask the owner before `set_up`. Empty when there is nothing to add."""

@@ -154,9 +154,9 @@ Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, af
 
 To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
 
-**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. A message waits while something is half-typed or a question is open there.
+**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. It needs cmux 2.0 or later. Just before `ae` types a message, it looks at what the agent's terminal shows. The message waits while you have something half-typed there, or while a question or a menu is open. If you begin to type at the very moment it does, the message can still be added to yours.
 
-cmux only listens to programs started in it, so at first `ae` has to run in a terminal in cmux. The first run, Setup, and `ae` itself when cmux refuses it, offer to **start ae from any terminal**. A yes puts cmux in its Automation mode, in cmux's own settings: every other app running as you on that Mac can then control cmux too, which includes reading its terminals and typing into them. `ae` never does this without your yes, `ae setup --defaults` leaves it as it is, and an agent can't say yes for you. Setup shows whether it's on, and turning it off puts back what was there before. If you already chose Automation mode, Password mode or Full open access in cmux, `ae` leaves that alone. It needs cmux 0.65 or later; in an older one, change Socket Control Mode in cmux's settings, under Automation. If cmux isn't running when an agent should open, `ae` opens it.
+`ae` can be started from any terminal, and opens cmux if it isn't running when an agent should open. If you have more than one cmux, agents open in the one that `ae` runs in. From another terminal, that's the first one that's new enough, starting with the `cmux` on your PATH. If you close an agent's workspace in cmux, cmux ends the agent about half a minute later, unless you reopen it.
 
 ### Worktrees from the old version
 
