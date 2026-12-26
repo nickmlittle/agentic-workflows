@@ -189,9 +189,9 @@ DEEP = 3  # how many ordinary folders a repo may be in, inside the projects fold
 
 # Branches that others start from. Fully merged, they'd look finished with.
 SHARED = re.compile(
-    r"main|master|trunk|develop|development|dev|next|staging|production|prod|qa|testing"
-    r"|alpha|beta|canary|nightly|gh-pages|stable([/-].*)?|releases?([/-]v?\d.*|/.*)?"
-    r"|v\d+(\.[\dx]+)*|\d+(\.[\dx]+)+",  # such as v2 and 1.x, but not 12, which may be a ticket
+    r"main|master|trunk|develop|development|dev|staging|production|prod|live|qa|uat|testing"
+    r"|integration|next(-(major|minor|release))?|(support|maintenance|maint|lts)([/-].*)?|alpha|beta|canary|nightly|gh-pages|stable([/-].*)?|releases?([/-]v?\d.*|/.*)?"
+    r"|v\d+(\.[\dx]+)*|\d+(\.[\dx]+)+(-(stable|dev|maint|lts))?",  # such as v2 and 1.x, but not 12, which may be a ticket
     re.IGNORECASE,
 )
 SETTING = re.compile(r"(?:export\s+)?([A-Z][A-Z0-9_]{0,60})\s*=(.*)")
@@ -263,7 +263,7 @@ class Found:
     only_here: int | None = 0  # commits that origin hasn't got either. None if that's not known.
     branch_goes: bool = False
     origin_goes: bool = False  # the branch on GitHub too
-    still_open: int = 0  # another pull request from it, which GitHub would close
+    origin_stays: str = ""  # why not, if it's for a pull request that GitHub might close
     keeps: str = ""  # why its branch is kept, if that isn't because of what's in it
 
     @property
@@ -532,7 +532,22 @@ def _look_at(tree: Worktree, around: Around) -> Found:
     elif state.branch and not around.base.local:
         with AT_ONCE:
             pulls = _pulls_of(tree.main, state.branch)
-    return _judge(tree, state, around, pulls)
+    found = _judge(tree, state, around, pulls)
+    if not found.origin_goes:
+        return found
+    with AT_ONCE:
+        stays = _is_gone_into(tree.main, state.branch)
+    return replace(found, origin_goes=not stays, origin_stays=stays)
+
+
+def _is_gone_into(main: Path, branch: str) -> str:
+    """The open pull request that goes into a branch, if there is one, as a reason to keep it."""
+    asked = ("--base", branch, "--state", "open", "--limit", "1", "--json", "number")
+    with suppress(AeError, ValueError, TypeError, KeyError):
+        done = process.run(["gh", "pr", "list", *asked], cwd=main, timeout=ANSWERS_WITHIN)
+        if not done.returncode:
+            return "".join(f"#{one['number']} goes into it" for one in json.loads(done.stdout)[:1])
+    return "gh can't answer"
 
 
 def _pulls_of(main: Path, branch: str) -> tuple[Pull, ...] | str:
@@ -562,6 +577,7 @@ def _state(tree: Worktree, around: Around) -> State:
     try:
         _not_in_it_or_locked(tree, own)
         _nothing_git_overlooks(tree.folder)
+        _nothing_set_aside(tree, own)
     except AeError as error:
         stays = f"{error} {error.next_step}".strip()
     branch, tip = _branch(tree.folder), _git(tree.folder, "rev-parse", "HEAD")
@@ -579,6 +595,17 @@ def _state(tree: Worktree, around: Around) -> State:
             times.append((own / name).stat().st_mtime)
     changed = max(times, default=0.0)
     return State(identity(tree.folder), branch, tip, files, env, loose, stays, changed)
+
+
+def _nothing_set_aside(tree: Worktree, own: Path) -> None:
+    """Refuse if git keeps changes for the end of a rebase or merge. No status or stash has them."""
+    kept = [own / "rebase-merge" / "autostash", own / "rebase-apply" / "autostash"]
+    ref = _ask(tree.folder, "rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH")
+    if any(one.exists() for one in kept) or not ref.returncode:
+        raise AeError(
+            f"{tree.folder.name} has changes that git set aside for a rebase or merge.",
+            "Finish that or abort it there first.",
+        )
 
 
 def _not_committed(folder: Path) -> tuple[Unsaved, ...]:
@@ -625,10 +652,16 @@ def _judge(
     theirs = base.branches.get(branch, "") if base and branch else ""
     commits = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}")) if base else 0
     only_here: int | None = commits
-    if theirs and _ask(main, "cat-file", "-e", f"{theirs}^{{commit}}").returncode:
+    if commits and base.branches:
+        # Under any name. Those that this laptop hasn't got are passed over.
+        there = "\n".join([tip, f"^{base.main_ref}", *(f"^{one}" for one in base.branches.values())])
+        asked = ["git", "rev-list", "--count", "--ignore-missing", "--stdin"]
+        counted = process.run(asked, cwd=main, text=f"{there}\n")
+        if counted.returncode:
+            raise AeError(f"git rev-list failed in {main}. {_why(counted)}")
+        only_here = int(counted.stdout)
+    if only_here and theirs and _ask(main, "cat-file", "-e", f"{theirs}^{{commit}}").returncode:
         only_here = None  # someone went on from it, or did it over
-    elif theirs:
-        only_here = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}", f"^{theirs}"))
 
     into_main = [one for one in known if base and one.state == "MERGED" and one.into == base.main]
     # A squash counts only if this very commit was merged. What came after it is on main nowhere.
@@ -649,14 +682,19 @@ def _judge(
 
     keeps = _why_keep(tree, branch, base)
     branch_goes = bool(branch) and kind in (MERGED, EMPTY) and not keeps
-    still_open = next((one.number for one in known if one.state == "OPEN" and not one.from_fork), 0)
+    # Those from a fork too, as origin may be the owner's own.
+    still_open = next((one.number for one in known if one.state == "OPEN"), 0)
+    origin_stays = f"#{still_open} is open" if still_open else ""
+    if isinstance(pulls, str) and around.answered and base and not base.local:
+        origin_stays = "gh can't answer"
     origin_goes = bool(
-        branch_goes and kind == MERGED and not still_open and theirs and around.answered and not base.local
+        branch_goes and kind == MERGED and not origin_stays
+        and theirs and around.answered and not base.local
         and (theirs in (tip, pull and pull.tip) or _contains(main, tip, theirs)
              or _contains(main, base.main_ref, theirs))
     )
     return Found(tree, state, around, pulls, kind, pull, commits, since, theirs, only_here,
-                 branch_goes, origin_goes, still_open, keeps)
+                 branch_goes, origin_goes, origin_stays, keeps)
 
 
 def _why_keep(tree: Worktree, branch: str, base: Base | None) -> str:
@@ -681,6 +719,9 @@ def _was_worked_on(main: Path, branch: str, tip: str, main_ref: str) -> bool:
     if branch:
         log = _ask(main, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}").stdout
         made = re.findall(r"^(\w+) (?:commit|cherry-pick|revert|am)\b", log, re.MULTILINE)
+        # Or remade, unless it was only brought up to date.
+        remade = re.findall(r"^(\w+) .*\brebase\b.* onto (\w+)$", log, re.MULTILINE)
+        made += [new for new, onto in remade if new != onto]
         # Not those that were taken back since, to start over.
         if tip in made or any(_contains(main, tip, one) for one in made[:50]):
             return True

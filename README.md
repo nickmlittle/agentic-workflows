@@ -99,7 +99,7 @@ The panel needs a window of at least 80 by 20.
 
 **Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, can't tell, not merged. It finds repos in the projects folder itself and up to three folders deeper. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The two lines at the bottom say what `d` would do.
 
-- **Merged:** the folder and its branch go, here and on GitHub. A squash merge counts only if the branch's last commit is the one that was merged.
+- **Merged:** the folder and its branch go, here and on GitHub. GitHub's stays if another pull request still needs it, or if `gh` can't say. A squash merge counts only if the branch's last commit is the one that was merged.
 - **Not merged, or a pull request is open:** the folder goes, and its branch is kept with its commits. Branches that others start from, such as `main`, `develop` and `release/2.1`, are always kept.
 - **Something would be lost that no branch keeps:** `ae` asks first, and says what. That's files that aren't committed, commits on no branch, or a `.env` file that git ignores and that isn't the same in the project's main folder. It never shows what's in a `.env` file. Other files git ignores are deleted with the folder. It also asks first if an agent is at work there. It only knows of agents it opened itself, and says when it can't tell.
 - **It can't be deleted safely,** such as a locked one, or one with submodules or another repo in it: `ae` says why, and leaves it.

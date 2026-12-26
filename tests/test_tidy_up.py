@@ -5,6 +5,7 @@ Real git throughout. `origin` is a folder that stands in for GitHub, and `gh` is
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -21,7 +22,7 @@ from ae.settings import ProjectSettings, save_project
 
 
 class GitHub:
-    """The pull requests `gh pr list --head` gives, for every repo."""
+    """The pull requests `gh pr list` gives, for every repo."""
 
     def __init__(self, gh):
         self.pulls, self.problem, self.asked = [], "", []
@@ -37,6 +38,10 @@ class GitHub:
 
     def _answer(self, args, _):
         asked = dict(zip(args, args[1:]))
+        if "--base" in asked:
+            assert asked["--state"] == "open"
+            return json.dumps([{"number": pull["number"]} for pull in self.pulls
+                               if pull["baseRefName"] == asked["--base"] and pull["state"] == "OPEN"])
         self.asked.append(asked["--head"])
         assert asked["--state"] == "all"
         return json.dumps([
@@ -314,6 +319,30 @@ def test_one_that_was_started_over_is_not_called_merged(new_repo, new_tree, gith
     assert "fix" in under(tidy_up(), "Nothing in it yet")
 
 
+def test_one_rebased_and_then_merged_is_merged(new_repo, new_tree, github, commit, git):
+    repo = new_repo("shop", shared=False)
+    tree = new_tree(repo, "fix", commits=2)
+    commit(repo, "other.txt")
+    git("rebase", "main", cwd=tree)
+    git("reflog", "expire", "--expire=all", "--all", cwd=repo)  # as if the commits were long ago
+    git("commit", "--amend", "--no-edit", "--reset-author", cwd=tree)
+    git("reflog", "expire", "--expire=all", "--all", cwd=repo)
+    commit(repo, "another.txt")
+    git("rebase", "main", cwd=tree)
+    git("merge", "--ff-only", "fix", cwd=repo)
+
+    assert "fix" in under(tidy_up(), "Merged into main")
+
+
+def test_one_only_brought_up_to_date_is_not_merged(new_repo, new_tree, github, commit, git):
+    repo = new_repo("shop", shared=False)
+    tree = new_tree(repo, "fix", commits=0)
+    commit(repo, "other.txt")
+    git("rebase", "main", cwd=tree)
+
+    assert "fix" in under(tidy_up(), "Nothing in it yet")
+
+
 def test_one_begun_without_a_commit_is_not_called_empty(new_repo, new_tree, github):
     (new_tree(new_repo("shop"), "fix", commits=0) / "notes.txt").write_text("x", encoding="utf-8")
 
@@ -330,8 +359,25 @@ def test_an_ordinary_merge_counts_without_github(new_repo, new_tree, github, git
     here = tidy_up()
 
     assert "fix" in under(here, "Merged into main")
-    press(here.to("fix"), "d")
-    assert not tree.exists() and on_github(git, repo) == ["main"]
+    assert "its branch here. GitHub's stays, as gh can't answer." in here.to("fix").text
+    press(here, "d")
+    assert not tree.exists() and branches(git, repo) == ["main"]
+    assert "fix" in on_github(git, repo)  # a pull request from it may still be open
+
+
+def test_a_merged_branch_stays_on_an_origin_that_is_not_github(new_repo, new_tree, github, git):
+    """ae can't ask there whether a request from it is still open."""
+    repo = new_repo("shop")
+    new_tree(repo, "fix", pushed=True)
+    git("push", "--quiet", "origin", "fix:main", cwd=repo)
+    github.is_out_of_reach("none of the git remotes configured for this repository point to a "
+                           "known GitHub host")
+
+    here = tidy_up().to("fix")
+    assert "its branch here. The one on origin stays." in here.text
+    press(here, "d")
+
+    assert branches(git, repo) == ["main"] and "fix" in on_github(git, repo)
 
 
 def test_offline_what_origin_had_before_counts_but_nothing_goes_there(
@@ -386,7 +432,8 @@ def test_a_repo_on_something_else_than_github_says_so(new_repo, new_tree, github
 
 
 @pytest.mark.parametrize("branch", [
-    "trunk", "develop", "release/2.1", "next", "1.x", "v2", "stable/2", "qa", "beta"])
+    "trunk", "develop", "release/2.1", "next", "1.x", "v2", "stable/2", "qa", "beta",
+    "next-major", "support/1.2", "2.0-stable", "uat"])
 def test_a_branch_others_start_from_is_never_deleted(new_repo, new_tree, github, git, branch):
     repo = new_repo("shop")
     tree = new_tree(repo, branch, pushed=True)
@@ -398,6 +445,19 @@ def test_a_branch_others_start_from_is_never_deleted(new_repo, new_tree, github,
 
     assert not tree.exists()
     assert branch in branches(git, repo) and branch in on_github(git, repo)
+
+
+def test_ticked_ones_say_first_that_a_branch_is_kept(new_repo, new_tree, github, git):
+    repo = new_repo("shop")
+    new_tree(repo, "develop", pushed=True)
+    git("push", "--quiet", "origin", "develop:main", cwd=repo)
+
+    here = tidy_up().choose("Tick the merged one")
+    assert "nothing is lost" not in here.text
+    here.choose("Delete the one ticked")
+
+    assert "Merged, but the folder goes and its branch is kept" in here.text
+    assert repo.with_name("shop-develop").exists()
 
 
 @pytest.mark.parametrize("shared", [True, False])
@@ -484,6 +544,35 @@ def test_a_branch_with_another_pull_request_open_stays_on_github(
 
     here = tidy_up().to("fix")
     assert "deletes the folder and its branch here. GitHub's stays, as #4 is open." in here.text
+    press(here, "d")
+
+    assert branches(git, repo) == ["main"] and "fix" in on_github(git, repo)
+
+
+def test_an_open_pull_request_counts_if_origin_is_the_owners_fork(
+    new_repo, new_tree, squash, github, git
+):
+    repo = new_repo("shop")
+    tip = squash(new_tree(repo, "fix", pushed=True), 4)
+    github.pulls[-1]["isCrossRepository"] = True
+    github.add(5, "fix", tip, state="OPEN", into="release/2", isCrossRepository=True)
+
+    here = tidy_up().to("fix")
+    assert "GitHub's stays, as #5 is open." in here.text
+    press(here, "d")
+
+    assert branches(git, repo) == ["main"] and "fix" in on_github(git, repo)
+
+
+def test_a_branch_that_a_pull_request_goes_into_stays_on_github(
+    new_repo, new_tree, squash, github, git
+):
+    repo = new_repo("shop")
+    squash(new_tree(repo, "fix", pushed=True), 4)
+    github.add(5, "fix-more", "0" * 40, state="OPEN", into="fix")
+
+    here = tidy_up().to("fix")
+    assert "GitHub's stays, as #5 goes into it." in here.text
     press(here, "d")
 
     assert branches(git, repo) == ["main"] and "fix" in on_github(git, repo)
@@ -644,6 +733,17 @@ def test_commits_of_a_colleague_on_top_do_not_make_it_only_here(
 
     assert "2 commits, and GitHub has others" in under(here, "Not merged")
     assert "only here" not in here.text and "no copy" not in here.text
+
+
+def test_a_copy_under_another_name_counts(new_repo, new_tree, github, git):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "fix", commits=2)
+    git("push", "--quiet", "origin", "fix:feature/fix", cwd=tree)
+
+    here = tidy_up((110, 24)).to("fix")
+
+    assert "2 commits, on GitHub too" in under(here, "Not merged")
+    assert "2 commits, and GitHub has a copy." in here.text
 
 
 def test_a_remote_called_something_else_is_not_looked_at_and_it_says_so(
@@ -1295,3 +1395,31 @@ def test_nothing_is_wider_or_higher_than_the_window(new_repo, new_tree, github, 
     here.choose("Delete the 12 ticked")
     fits()
     assert "even if the branch is kept" in here.text and "above" not in here.lines()[2]
+
+
+# Changes that git has set aside are in neither its status nor its stash
+
+
+@pytest.mark.parametrize("how", ["rebase", "merge", "stopped"])
+def test_changes_set_aside_during_a_rebase_or_merge_are_not_lost(
+    new_repo, new_tree, github, commit, git, how
+):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "fix", commits=2)
+    commit(repo, "other.txt" if how == "stopped" else "fix-0.txt")
+    if how != "stopped":
+        (repo / "fix-0.txt").write_text("another\n", encoding="utf-8")
+        git("commit", "-a", "--amend", "--no-edit", cwd=repo)
+    (tree / "fix-1.txt").write_text("hours of work\n", encoding="utf-8")
+    does = {"rebase": ["rebase", "--autostash", "main"], "merge": ["merge", "--autostash", "main"],
+            "stopped": ["rebase", "--autostash", "--exec", "exit 1", "main"]}[how]
+    assert subprocess.run(["git", *does], cwd=tree, capture_output=True).returncode
+    assert "fix-1.txt" not in git("status", "--porcelain", cwd=tree)
+
+    here = tidy_up().to("shop")
+    press(here, "d")
+
+    assert tree.exists()
+    assert "changes that git set aside" in here.panel.message
+    git("merge" if how == "merge" else "rebase", "--abort", cwd=tree)
+    assert (tree / "fix-1.txt").read_text(encoding="utf-8") == "hours of work\n"

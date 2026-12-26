@@ -106,6 +106,11 @@ def _is_easy(one: Listed) -> bool:
     return one.found.kind == MERGED and not one.loses and not _cannot_go(one)
 
 
+def _goes_whole(one: Listed) -> bool:
+    """Its branch too, so there's nothing to say before it's deleted."""
+    return _is_easy(one) and (one.found.branch_goes or not one.found.state.branch)
+
+
 def _env(one: Listed) -> str:
     env = one.found.state.env
     return plain(env[0].name) if len(env) == 1 else f"{len(env)} .env files"
@@ -285,9 +290,12 @@ def _what_d_does(one: Listed, wide: int, only: bool) -> str:
         says = [f"d deletes the folder and {branch}."]
         if found.origin_goes:
             says = [f"d deletes the folder and {branch}, here and on GitHub."]
-        elif found.on_origin and found.still_open:
+        elif found.on_origin and "known GitHub host" in str(found.pulls):
+            says = [f"d deletes the folder and {branch} here. The one on origin stays.",
+                    f"d deletes the folder and {branch} only here."]
+        elif found.on_origin and found.origin_stays:
             says = [f"d deletes the folder and {branch} here. GitHub's stays, as "
-                    f"#{found.still_open} is open.", f"d deletes the folder and {branch} only here."]
+                    f"{found.origin_stays}.", f"d deletes the folder and {branch} only here."]
         elif found.on_origin:
             says = [f"d deletes the folder and {branch} here. The one on GitHub stays.",
                     f"d deletes the folder and {branch} only here."]
@@ -451,7 +459,7 @@ def _acts(
     if chosen:
         words = f"Delete the {'one' if len(chosen) == 1 else len(chosen)} ticked"
         hint = "First shows which branches are kept, and what would be lost"
-        if all(_is_easy(one) for one in chosen):
+        if all(_goes_whole(one) for one in chosen):
             hint = "Folders and branches. All are merged, so nothing is lost"
         acts.append(Row("go", words, partial(_delete_ticked, panel, frame, listing), hint))
     elif easy:
@@ -459,7 +467,10 @@ def _acts(
         if len(easy) > 1:
             words = f"Tick the {len(easy)} merged ones with nothing to lose"
         tick = partial(listing.ticked.update, [one.id for one in easy])
-        acts.append(Row("go", words, tick, "Then enter again deletes them"))
+        then = "Then enter again deletes them"
+        if not all(_goes_whole(one) for one in easy):
+            then = "Then enter shows which branches are kept"
+        acts.append(Row("go", words, tick, then))
     unsure = [one for one in listing.in_order if _is_out_of_reach(one)]
     if listing.done and (unsure or listing.problems):
         hint = "Looks once more"
@@ -494,7 +505,7 @@ def _press_d(panel: Panel, frame: Frame, listing: Listing) -> None:
 
 def _delete_ticked(panel: Panel, frame: Frame, listing: Listing) -> None:
     chosen = listing.chosen
-    if all(_is_easy(one) for one in chosen):
+    if all(_goes_whole(one) for one in chosen):
         _delete(panel, listing, chosen)
     else:
         panel.push(delete_several(panel, listing, chosen))
