@@ -59,7 +59,8 @@ def test_each_worktree_has_a_page_that_says_what_would_happen(several, git, size
         "done": ("Merged as #7.", "Deleting it takes its folder and its branch"),
         "empty": ("Nothing in it yet.", "its empty branch"),
         "begun": ("Not merged.", "Its branch is kept, with 1 commit."),
-        "risky": ("Not merged.", "This would be lost:", "notes.txt, new", "Delete it, and lose"),
+        "risky": ("Not merged.", "1 file would be lost, as no commit has it:", "notes.txt, new",
+                  "Delete it, and lose the 1 file"),
     }.items():
         choose(here, f"shop {name}")
         fits(here)
@@ -76,11 +77,11 @@ def test_each_worktree_has_a_page_that_says_what_would_happen(several, git, size
 def test_one_that_would_lose_something_says_so_in_the_choice(several):  # noqa: F811
     here = choose(tidy_up((45, 20)), "shop risky")
     ids = set(numbers(here).values())
-    assert "Delete it, and lose 1 uncommitted file" in here.text
+    assert "Delete it, and lose the 1 file" in here.text
 
     choose(here, "Delete it, and lose")
 
-    assert not several["risky"].exists() and any("uncommitted" in one for one in ids)
+    assert not several["risky"].exists() and "go/the 1 file/False" in ids
 
 
 @SMALL
@@ -191,9 +192,9 @@ def test_many_with_long_names_fit_and_all_can_be_reached(new_repo, new_tree, git
         if "The first ones again" in here.text:
             break
         press(here, max(numbers(here)))
-    assert len(found) == 12
+    assert len(found) == 12, found
     choose(here, "The first ones again")
-    assert "The last 6" in here.text and "claude/" in here.text
+    assert "The next 5, of 7 more" in here.text and "claude/" in here.text
 
 
 def test_nothing_there_and_a_folder_it_cannot_look_at(home, terminal, new_repo, github):  # noqa: F811

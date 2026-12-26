@@ -557,7 +557,7 @@ class Panel:
         has_back = any(row.id == BACK for row in page.rows)
         if has_back and len(page.rows) == 1:
             return "0 back"
-        return f"1-9 choose  {'0 back' if has_back else '↑↓ and enter work too'}"
+        return f"1-9 choose   {'0 back' if has_back else '↑↓ and enter work too'}"
 
 
 def in_words(error: Exception) -> str:

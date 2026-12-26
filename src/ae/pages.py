@@ -343,7 +343,7 @@ def _to_project(panel: Panel, folder: Path, message: str = "") -> None:
 
 def _where_it_was_left(panel: Panel, frame: Frame, project: Project, wide: int) -> list:
     out, last = [], project.last_lead
-    said = overview.quote(last.said, 3 * (wide - 16)) if last else ""
+    said = overview.quote(last.said, 3 * (wide - (8 if panel.is_compact else 16))) if last else ""
     if said:
         out += [Text(f"Where you left it, {overview.day(project.used)}", True)]
         out += [*say(f"The lead said: {said}", wide), Text()]

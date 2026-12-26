@@ -680,14 +680,17 @@ def _short_list(
         if advice:
             sub = f"Lead dev: {sub}"
         elif not sub:
-            age = "" if one.at_work or _cannot_go(one) else f", {_age(one.found.state.changed)}"
-            sub = f"{_fact(one)}{age}"
+            sub, age = _fact(one), _age(one.found.state.changed)
+            ago = age if age in ("today", "yesterday") else f"{age} ago"
+            if not one.at_work and not _cannot_go(one):
+                tries = [f"{sub}, {ago}", f"{sub}, {age}"]
+                sub = next((line for line in tries if width(line) <= wide - 6), sub)
         go = partial(panel.push, one_worktree(panel, reading, one.id))
         name = both(plain(one.project), plain(one.name), wide - 5)
         return Row(one.id, name, go, sub, sub=plain(sub))
 
     beside = _shortly(listing, wide)
-    rows = paged(frame, [*map(row, everyone)], high - len(acts) - len(beside) - 1,
+    rows = paged(frame, [*map(row, everyone)], high - len(acts) - len(beside) - 3,
                  each=2, before=len(acts))
     right = _count(len(everyone), "worktree")
     if reading.needs_owner:
@@ -768,11 +771,14 @@ def _what_can_be_done(
             words, suggests = "Do what it suggests", said.row
         rows.append(Row(f"fix/{said.row}", words, partial(reading.fix, [one]), sub, sub=sub))
     elif not reading.advice(one) and one.id != reading.now and one.id not in reading.waiting:
-        words = "Ask a lead dev how to keep it" if one.loses else "Ask a lead dev first"
+        keep = f"Ask a lead dev how to keep {'it' if _how_many_lost(one) == 1 else 'them'}"
+        words = keep if one.loses else "Ask a lead dev first"
         rows.append(Row("ask", words, partial(reading.ask, one)))
     if _cannot_go(one):
         return rows, suggests
     lost, words = _and(_lost(one)), "Delete it"
+    if one.found.state.files and _how_many_lost(one) == len(one.found.state.files):
+        lost = f"the {_count(len(one.found.state.files), 'file')}"
     if one.at_work:
         words = "Close its agent, and delete it"
     elif one.loses:
@@ -782,6 +788,11 @@ def _what_can_be_done(
     # Another id if it means something else now, or a number could be pressed on what was there.
     rows.append(Row(f"go/{lost if one.loses else ''}/{bool(one.at_work)}", words, partial(delete, one)))
     return rows, suggests
+
+
+def _how_many_lost(one: Listed) -> int:
+    state = one.found.state
+    return len(state.files) + len(state.env) + state.loose
 
 
 def _about_it(
@@ -807,6 +818,7 @@ def _about_it(
         who = "ae can't tell if someone is at work there."
     elif not one.at_work and any(doing != STOPPED for _, doing, _ in one.agents):
         who = "Its agent is done, and closes too."
+    state = one.found.state
     lost = [Text(cut(f"  {plain(line)}", wide - 2)) for line in _each_lost(one, known["differs"], wide)]
     goes = say(_what_goes(one), wide)
     if _cannot_go(one):
@@ -818,7 +830,10 @@ def _about_it(
     elif one.let_go:
         lost = []
     if lost:
-        lost = [Text("This would be lost:", True), *lost]
+        words, them = say("This would be lost:", wide), "it" if len(state.files) == 1 else "them"
+        if len(state.files) == _how_many_lost(one) and not one.at_work:
+            words = say(f"{_count(len(state.files), 'file')} would be lost, as no commit has {them}:", wide)
+        lost = [*words, *lost]
         if known["missing"]:
             lost += say(_copy_by_hand(one, known["missing"]), wide)
     return {
@@ -842,6 +857,8 @@ def _in_the_room(blocks: dict[str, list[Text]], room: int) -> list[list[Text]]:
             blocks[name] = [*there[: fit - 1], Text(end)]
 
     shorten("said", 4)
+    if lines() + len(blocks) > room and "closes the agent" not in str(blocks["more"]):
+        blocks["more"] = []  # rather than the lines between the others
     for name in ("where", "more"):
         if lines() > room and not (name == "more" and "closes the agent" in str(blocks[name])):
             blocks[name] = []

@@ -214,6 +214,8 @@ def take_a_break(panel: Panel, folder: Path, go_to: GoTo) -> Make:
         # them, and the empty lines.
         room = max(2, high - 2 - (len(asks) + 2 if asks else 0) - 3 - len(after))
         says = [line for line in wrap(said, wide - 4) if line]
+        if len(says) > room:  # what it says matters more
+            room, after = room + len(after) + 1, []
         if len(says) > room:
             says = [*says[: room - 1], "..."]
         out: list = []
@@ -224,7 +226,8 @@ def take_a_break(panel: Panel, folder: Path, go_to: GoTo) -> Make:
             out = [*say("It's open, but ae can't tell what it says.", wide, bold=True), Text()]
         return Page(f"{name} has a fresh lead", [
             *out, Row("answer", "Go to it, and answer", partial(end, lead)),
-            Row(BACK, "Later. It's first on the list", end), Text(), *after], leave=end)
+            Row(BACK, "Later. It's first on the list", end), *([Text(), *after] if after else [])],
+            leave=end)
 
     def failed(job: Break, lead: Agent | None, wide: int) -> Page:
         head, kept = "The break didn't work.", ""
@@ -233,8 +236,7 @@ def take_a_break(panel: Panel, folder: Path, go_to: GoTo) -> Make:
             kept = "The last lead is closed, and what it wrote down is kept."
         elif lead:
             kept = "Its lead is still open, and nothing is lost."
-        lines = [*say(head, wide, bold=True), Text(), *say(job.problem, wide),
-                 *(say(kept, wide) if kept else []), Text()]
+        lines = [*say(head, wide, bold=True), Text(), *say(f"{job.problem} {kept}".strip(), wide), Text()]
         if not kept:  # there's nothing to try again with
             return Page(title, [*lines, Row(BACK, "Back", give_up)], leave=give_up)
         return Page(title, [*lines, Row("retry", "Try again", job.try_again),

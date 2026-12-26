@@ -216,7 +216,7 @@ def test_the_first_page_on_a_phone(showing, stopped_clock):
    8 Start on a repo I already have
    9 Something else
 
- 1-9 choose  ↑↓ and enter work too"""
+ 1-9 choose   ↑↓ and enter work too"""
 
 
 def test_more_than_fit_are_reached_with_numbers_too(showing):
@@ -231,6 +231,14 @@ def test_more_than_fit_are_reached_with_numbers_too(showing):
 
     assert "The first ones again" in here.text
     assert len(seen_names) == 9 and "harbor-shop-lead" in seen_names
+
+
+def test_what_the_fresh_lead_says_has_more_room_than_what_it_is_called(showing):
+    assert "as before" in flat(showing("over", (80, 24), FULL))
+    here = fits(showing("over", (38, 20), FULL))
+
+    lines = here.lines()
+    assert lines.index(" And asks you:") - lines.index(" It says:") > 7 and "as before" not in here.text
 
 
 # What a number does
