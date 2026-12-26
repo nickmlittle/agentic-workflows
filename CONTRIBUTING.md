@@ -12,6 +12,8 @@ uv run --isolated --python 3.9 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
+Starting git is slow on Windows. So there the tests run in parts, which `checks.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
+
 Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
 
 After changing the control panel, also press its keys in a real terminal: `uv run --with pyte python scripts/panel_in_a_terminal.py`. It has projects of its own.

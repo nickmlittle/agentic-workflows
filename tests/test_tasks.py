@@ -244,12 +244,8 @@ def test_nor_is_one_taken_from_another_project(ae, make_task, shop, cafe, termin
 
 
 @pytest.fixture
-def shared(shop, home, git, gh, monkeypatch):
+def shared(shop, origin, git, gh, monkeypatch):
     """shop with an `origin` that has pull request 45, from a colleague."""
-    origin = home / "origin.git"
-    git("init", "--bare", "-b", "main", str(origin), cwd=home)
-    git("remote", "add", "origin", str(origin), cwd=shop)
-    git("push", "-u", "origin", "main", cwd=shop)
     git("switch", "-c", "theirs", cwd=shop)
     git("commit", "--allow-empty", "-m", "Theirs", cwd=shop)
     commit = git("rev-parse", "HEAD", cwd=shop)
