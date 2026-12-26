@@ -7,12 +7,12 @@ anywhere else. Whatever happens along the way goes to `tell`, a line at a time.
 from __future__ import annotations
 
 import fnmatch
-import glob
 import json
 import os
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -582,14 +582,19 @@ def _name_beside(tree: Worktree, name: str, branch: str) -> str:
     return next(one for one in names if not os.path.lexists(tree.main / one))
 
 
-def _is_kept_beside(tree: Worktree, name: str) -> bool:
-    """Whether the main folder has the same file under the name that `_name_beside` gives."""
-    kept = tree.main / name
-    with suppress(OSError):
-        for other in kept.parent.glob(f"{glob.escape(kept.name)}{BESIDE}*"):
-            if not _why_not_same(tree.folder / name, other, tree):
-                return True
-    return False
+def _is_kept_beside(tree: Worktree, name: str, known: dict[Path, list[str]]) -> bool:
+    """Whether the main folder has the same file under the name that `_name_beside` gives.
+
+    `known` has the names of that kind in each folder, so that it's listed only once.
+    """
+    folder, last = (tree.main / name).parent, name.split("/")[-1]
+    if folder not in known:
+        known[folder] = []
+        with suppress(OSError):
+            known[folder] = [one for one in os.listdir(folder) if BESIDE in one]
+    start = os.path.normcase(f"{last}{BESIDE}")
+    return any(not _why_not_same(tree.folder / name, folder / other, tree)
+               for other in known[folder] if os.path.normcase(other).startswith(start))
 
 
 def must_know_who(found: Found) -> None:
@@ -919,10 +924,11 @@ def _state(tree: Worktree, around: Around) -> State:
     except AeError as error:
         stays = f"{error} {error.next_step}".strip()
     files = _not_committed(tree.folder)
+    beside: dict[Path, list[str]] = {}
     env = tuple(
         Unsaved(name, why, _env_mark(tree.folder / name), _env_mark(tree.main / name))
         for name, why in _env_files_only_here(tree)
-        if not _is_kept_beside(tree, name)
+        if not _is_kept_beside(tree, name, beside)
     )
     loose = 0
     if not branch:
@@ -1250,13 +1256,15 @@ def _is_called_env(name: str) -> bool:
 
 
 def _is_in_environment(top: Path, folders: list[str], known: dict[Path, bool]) -> bool:
-    """Whether it came with a Python environment, which can be called .env too.
+    """Whether it came with a Python environment that is called .env itself, or is in such a folder.
 
     One has thousands of files, so what's `known` of a folder isn't looked up again.
     """
-    place = top
+    place, in_env = top, False
     for folder in folders:
-        place = place / folder
+        place, in_env = place / folder, in_env or _is_called_env(folder)
+        if not in_env:
+            continue
         if place not in known:
             known[place] = any((place / one).exists() for one in ("pyvenv.cfg", "conda-meta"))
         if known[place]:
@@ -1267,7 +1275,13 @@ def _is_in_environment(top: Path, folders: list[str], known: dict[Path, bool]) -
 def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
     where = tree.main.name
     try:
-        if not kept.is_file():
+        if file.is_dir():  # git names a folder only if it's a link
+            return "" if _is_same_link(file, kept, tree) else "a link to a folder"
+        try:
+            is_file = stat.S_ISREG(kept.stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            is_file = False
+        if not is_file:
             return f"not in {where}"
         if any(os.path.samefile(tree.folder, place) for place in kept.resolve().parents):
             return f"only a link to it in {where}"
@@ -1276,6 +1290,19 @@ def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
     except OSError:
         return f"can't be compared with the one in {where}"
     return "" if ours == theirs else f"differs from the one in {where}"
+
+
+def _is_same_link(file: Path, kept: Path, tree: Worktree) -> bool:
+    """Whether a link to a folder can go: the main checkout has it too, and what it leads to stays
+    or is looked at by itself."""
+    if _is_called_env(file.name) or not (file.is_symlink() and kept.is_symlink() and kept.is_dir()):
+        return False
+    if os.readlink(file) != os.readlink(kept):
+        return False
+    top, target = tree.folder.resolve(), file.resolve()
+    if top not in (target, *target.parents):
+        return True
+    return any(_is_called_env(part) for part in target.relative_to(top).parts)
 
 
 def _installed() -> set[str]:

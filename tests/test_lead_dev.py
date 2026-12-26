@@ -1353,3 +1353,55 @@ def test_no_fix_for_an_env_file_that_cannot_be_compared(shop, dev, env, monkeypa
     assert "your call: ae can't fix this one" in here.text
     assert "ae can't compare them all" in dev.facts["units"]
     assert 'Choices for "env"' not in dev.facts["units"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows only knows when a file was made")
+def test_another_file_with_the_same_size_and_time_counts_as_a_change(shop, dev):
+    main = shop["units"].with_name("shop") / ".env"
+    dev.answers["units"] = {**dev.answers["units"], "env": "let go"}
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("units")
+    was = main.stat()
+    main.write_text("SAME=1\nUPLOADS=hush3\n", encoding="utf-8")
+    os.utime(main, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert (main.stat().st_size, main.stat().st_mtime_ns) == (was.st_size, was.st_mtime_ns)
+
+    press(here, "f")
+
+    assert "changed since you looked" in here.panel.message and (shop["units"] / ".env").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_a_copy_of_a_link_to_a_folder_is_not_suggested(imports, dev):
+    (imports / ".env.local").unlink()
+    (imports.with_name("recipe-box") / ".envs").mkdir()
+    (imports / ".envs").mkdir()
+    (imports / ".envs" / "current").symlink_to(imports.parent)
+    dev.answers["18-import"] = COPY
+
+    here = press(tidy_up().to("18-import"), "a")
+
+    assert "your call: ae can't fix this one" in here.text
+    assert "ae can't keep them: .envs/current is a link to a folder." in dev.facts["18-import"]
+    assert ".envs/current, a link to a folder" in press(here, "d").text
+
+
+def test_a_folder_with_very_many_env_files_is_listed_once_and_cut_short(shop, dev, monkeypatch):
+    repo, listed, really = shop["units"].with_name("shop"), [], os.listdir
+    for folder in (repo, shop["units"]):
+        (folder / ".envs").mkdir()
+        for number in range(250):
+            (folder / ".envs" / f"{number}").write_text(folder.name, encoding="utf-8")
+
+    def listdir(path="."):
+        listed.append(Path(path))
+        return really(path)
+
+    monkeypatch.setattr(worktrees.os, "listdir", listdir)
+    found = next(one for one in worktrees._worktrees_of(repo) if one.folder == shop["units"])
+    listed.clear()
+    state = worktrees._state(found, worktrees._around(repo))
+    assert len(state.env) == 251 and listed.count(repo / ".envs") == 1
+
+    press(tidy_up((100, 40)).to("units"), "a")
+    assert dev.facts["units"].count("A .env file:") == 200
+    assert "And 51 more .env files." in dev.facts["units"]

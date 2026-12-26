@@ -1056,6 +1056,68 @@ def test_what_is_beside_a_python_environment_is_kept(with_env_files, finish):
     assert ": .envs/production (not in shop), .envs/py313/.env (not in shop)." in str(refusal.value)
 
 
+@pytest.mark.parametrize("made_by", ["pyvenv.cfg", "conda-meta/history"])
+def test_an_env_folder_below_a_python_environment_is_kept(made_by, with_env_files, finish):
+    """Only one that is in the .env folder, or is it, is left out."""
+    ignore(with_env_files, "backend")
+    for name in (made_by, ".envs/production"):
+        file = with_env_files.folder / "backend" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("x", encoding="utf-8")
+
+    with pytest.raises(AeError, match=r": backend/\.envs/production \(not in shop\)\."):
+        finish(with_env_files)
+
+
+def with_a_link(tree, to, *names):
+    """In both folders, each with the same files in .envs and private, and a link in .envs."""
+    ignore(tree, "private")
+    for folder in (tree.folder, tree.main):
+        for name in names:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("KEY=1\n", encoding="utf-8")
+        (folder / ".envs" / "current").symlink_to(to)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+def test_a_link_to_a_folder_that_the_main_checkout_has_too_can_go(with_env_files, finish):
+    with_a_link(with_env_files, "v2", ".envs/v2/production")
+
+    finish(with_env_files)
+
+    assert not with_env_files.folder.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need permission on Windows")
+@pytest.mark.parametrize("why", ["only there", "elsewhere", "to what ae does not look at", "to it"])
+def test_another_link_to_a_folder_is_kept(why, with_env_files, finish):
+    to = "../private" if why == "to what ae does not look at" else "v2"
+    with_a_link(with_env_files, to, ".envs/v2/production", ".envs/v1/production", "private/x")
+    kept = with_env_files.main / ".envs" / "current"
+    if why != "to what ae does not look at":
+        kept.unlink()
+    if why == "elsewhere":
+        kept.symlink_to("v1")
+    if why == "to it":
+        kept.symlink_to(with_env_files.folder / ".envs" / "v2")
+
+    with pytest.raises(AeError, match=r": \.envs/current \(a link to a folder\)\."):
+        finish(with_env_files)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folders like this")
+def test_an_env_folder_that_cannot_be_opened_in_the_main_checkout(with_env_files, finish):
+    for folder in (with_env_files.folder, with_env_files.main):
+        (folder / ".envs").mkdir()
+        (folder / ".envs" / "production").write_text("KEY=1\n", encoding="utf-8")
+    (with_env_files.main / ".envs").chmod(0o000)
+    try:
+        with pytest.raises(AeError, match=r"\.envs/production \(can't be compared"):
+            finish(with_env_files)
+    finally:
+        (with_env_files.main / ".envs").chmod(0o755)
+
+
 def test_a_long_list_of_files_is_cut_short(pushed, tip, squash, finish):
     squash(tip)
     for number in range(500):

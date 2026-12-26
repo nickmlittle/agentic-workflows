@@ -254,12 +254,14 @@ def _in_the_way(one: Listed) -> list[str]:
             choices = []
         choices.append(f'"{LET_GO}" (they are lost with the folder)')
         said.append(f'Choices for "files": {" or ".join(choices)}.')
-    for file in state.env:
+    for file in state.env[:200]:
         differs = ""
         if file.how.startswith("differs"):
             names = [name or "other lines" for name in worktrees.settings_that_differ(found.tree, file.name)]
             differs = f", in: {', '.join(names)}" if names else ""
         said.append(f"A .env file: {plain(file.name)}, {plain(file.how)}{differs}.")
+    if len(state.env) > 200:
+        said.append(f"And {len(state.env) - 200} more .env files.")
     if state.env and worktrees.cannot_compare(found):
         said.append("ae can't compare them all, so it can't fix that.")
     elif state.env:
