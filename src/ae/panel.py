@@ -45,7 +45,7 @@ class Row:
     id: str  # the pointer stays on this, whatever moves around it
     text: str
     go: Callable[[], None]
-    hint: str = ""
+    hint: str | tuple[str, ...] = ""  # what's said about it at the bottom, a line each
 
 
 Line = Union[Text, Row]
@@ -62,6 +62,9 @@ class Page:
     narrows: bool = False  # typing narrows its list
     exact: bool = False  # `ask` gets the spaces inside what was typed too, as in a path
     leave: Callable[[], None] | None = None  # what esc does, if it's more than going back
+    # Letters that do something with the row the pointer is on: what, in a word, and how.
+    keys: dict[str, tuple[str, Callable[[], None]]] = field(default_factory=dict)
+    foot: int = 1  # how many lines there are at the bottom at least, so that the list stays put
 
     @property
     def rows(self) -> list[Row]:
@@ -111,6 +114,7 @@ class Panel:
         self.said = ""  # and how far that is
         self.closing = False  # once that's done
         self._moved_at = NEVER
+        self._pressed_at = NEVER
         self._found: dict[str, tuple[object, Any]] = {}  # name -> for which version, and what
         # Replaced by `run`.
         self.apart: Callable[..., None] = lambda work, looks=False: work()
@@ -166,7 +170,7 @@ class Panel:
     def move(self, step: int) -> None:
         page = self.page()
         self.message = ""
-        self._moved_at = NEVER
+        self._moved_at = self._pressed_at = NEVER
         if page.rows:
             self.frame.at = (self.frame.at + step) % len(page.rows)
             self.frame.here = page.rows[self.frame.at].id
@@ -209,6 +213,23 @@ class Panel:
         if self.page().narrows and not self.busy:
             self.frame.typed += plain(text).lower()
             self._start_over()
+
+    def press(self, letter: str) -> None:
+        """One that does something on this page, or else what's typed."""
+        page = self.page()
+        if letter not in page.keys:
+            self.type(letter)
+            return
+        # Held down, a key comes again and again, and would go on to the next row.
+        last, self._pressed_at = self._pressed_at, time.monotonic()
+        if self.busy or self._pressed_at - max(last, self._moved_at) < STEADY:
+            return
+        self.message = ""
+        self._try(page.keys[letter][1])
+
+    def settle(self) -> None:
+        """Something else may be under the pointer now, that the owner has yet to read."""
+        self._moved_at = time.monotonic()
 
     def erase(self) -> None:
         if self.page().narrows and not self.busy:
@@ -352,17 +373,21 @@ class Panel:
             said = plain(self.message)
         if not said:
             hint = "" if page.ask or not page.rows else page.rows[self.frame.at].hint
-            return [(cut(f" {plain(hint)}", room), 0)]
-        lines = wrap(said, room - 2)
-        if len(lines) > MOST_SAID:
-            lines = [*lines[: MOST_SAID - 1], "..."]
-        return [(f" {line}", len(line) + 1) for line in lines]
+            hints = (hint,) if isinstance(hint, str) else hint
+            foot = [(cut(f" {plain(one)}", room), 0) for one in hints]
+        else:
+            lines = wrap(said, room - 2)
+            if len(lines) > MOST_SAID:
+                lines = [*lines[: MOST_SAID - 1], "..."]
+            foot = [(f" {line}", len(line) + 1) for line in lines]
+        return [*foot, *[("", 0)] * (page.foot - len(foot))]
 
     def _keys(self, page: Page) -> str:
         if self.is_small:
             return f"enter {page.enter}" if page.rows else ""
         keys = [] if page.ask else ["↑↓ move"]
         keys.append(f"enter {page.enter}")
+        keys += [f"{letter} {what}" for letter, (what, _) in page.keys.items()]
         return "   ".join([*keys, *(["esc back"] if len(self.stack) > 1 else [])])
 
 

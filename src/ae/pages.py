@@ -11,11 +11,20 @@ from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from ae import agents, checks, overview, projects, settings, setup_pages, tickets, tools, worktrees
+from ae import (
+    agents,
+    checks,
+    overview,
+    projects,
+    settings,
+    setup_pages,
+    tickets,
+    tidy_pages,
+    tools,
+    worktrees,
+)
 from ae.agents import Agent
 from ae.commands import terminals as opening
-from ae.commands import worktrees as tidying
-from ae.commands.worktrees import Finished
 from ae.errors import AeError
 from ae.overview import Overview, Project
 from ae.panel import Frame, Make, Page, Panel, Row, Text, back, in_words, say
@@ -707,8 +716,8 @@ def something_else(panel: Panel) -> Make:
         return Page("Something else", [
             Row("quick", "Quick task", lambda: panel.push(which),
                 "One agent, without a ticket or a review"),
-            Row("tidy", "Tidy up", lambda: panel.push(tidy_up(panel)),
-                "Remove worktrees that are finished with"),
+            Row("tidy", "Tidy up", lambda: panel.push(tidy_pages.tidy_up(panel)),
+                "See every worktree, and delete those that can go"),
             Row("setup", "Setup", lambda: setup_pages.open_setup(panel, which_project),
                 "AI tool, terminal, defaults"),
             Row("close", "Close ae, and leave everyone running", panel.close,
@@ -728,107 +737,3 @@ def goodbye(panel: Panel) -> str:
     running = _count(there, "agent is", "agents are")
     return (f"ae is closed. {running} still running, while the laptop is awake. "
             "Type ae to come back.")
-
-
-# Tidying up
-
-
-def tidy_up(panel: Panel) -> Make:
-    def look() -> tuple:
-        here = [one.name for one in panel.seen.projects if one.here and one.taken_on]
-        try:
-            return tidying.look_for_finished(here, lambda line: None)
-        except Exception as error:  # printed, it would be over the panel
-            return [], [("ae", in_words(error))]
-
-    def keep(frame: Frame, found: tuple) -> None:
-        def change() -> None:
-            # Not those GitHub can't be sure of.
-            frame.kept.update(found=found, ticked={one.name for one in found[0] if not one.question})
-
-        panel.post(change)
-
-    def make(frame: Frame, wide: int, high: int) -> Page:
-        if "found" not in frame.kept:
-            if not frame.kept.get("looking"):
-                frame.kept["looking"] = True
-                panel.apart(lambda: keep(frame, look()), looks=True)
-        if "found" not in frame.kept:
-            return Page("Tidy up", [Text("Looking for worktrees that are finished with...")])
-        found = frame.kept["found"]
-        ready, left = found
-        ticked = frame.kept["ticked"]
-        out: list = []
-        if ready:
-            sure = all(not one.question for one in ready)
-            about = "These are merged, and nothing would be lost." if sure else "These may go."
-            out.append(Text(about, True))
-        for one in ready:
-            unsure = "   GitHub can't say whether it's merged" if one.question else ""
-            text = f"[{'x' if one.name in ticked else ' '}] {plain(one.name)}{unsure}"
-            out.append(Row(one.name, text, partial(ticked.symmetric_difference_update, {one.name}),
-                           "enter ticks it or not"))
-        chosen = [one for one in ready if one.name in ticked]
-        if ready:
-            words = f"Remove the {len(chosen)} ticked" if chosen else "Tick one first"
-            out += [Text(), Row("go", words, partial(_confirm, panel, chosen, chosen))]
-        else:
-            out += [Text("There's nothing to tidy up."), Text()]
-        out.append(back(panel))
-        if left:
-            out += [Text(), Text("These stay", True)]
-            out += say("To remove one anyway, run ae finish and its name in its project's folder. "
-                        "It refuses if git has something to lose.", wide)
-            out += _that_fit(left, wide, high - len(out))
-        return Page("Tidy up", out)
-
-    return make
-
-
-def _that_fit(left: list[tuple[str, str]], wide: int, room: int) -> list[Text]:
-    """Why each stays, as there's nothing to scroll with. Those at work last: that's no surprise."""
-    left = sorted(left, key=lambda one: one[1].startswith("its agent"))
-    each = [say(f"{name}: {why.splitlines()[0].rstrip(':')}", wide) for name, why in left]
-    if sum(map(len, each)) <= room:
-        return sum(each, [])
-    out: list[Text] = []
-    for at, lines in enumerate(each):
-        if len(out) + len(lines) >= room:
-            return [*out, Text(f"and {len(each) - at} more")]
-        out += lines
-    return out
-
-
-def _confirm(panel: Panel, chosen: list[Finished], unsure: list[Finished]) -> None:
-    """Ask about each that GitHub can't be sure of, then remove them all."""
-    unsure = [one for one in unsure if one.question]
-    if unsure:
-        panel.push(confirm_one(panel, unsure[0], lambda: _confirm(panel, chosen, unsure[1:])))
-    elif chosen:
-        _remove(panel, chosen)
-
-
-def confirm_one(panel: Panel, one: Finished, then: Callable[[], None]) -> Make:
-    def answer(typed: str) -> None:
-        if typed == one.answer:
-            then()
-        else:
-            panel.message = f"That isn't {one.answer}. Nothing was removed."
-
-    def make(frame: Frame, wide: int, high: int) -> Page:
-        out: list = []
-        for line in one.question.splitlines():
-            out += say(line, wide)
-        out += [Text(), Text(f"Type {one.answer} to remove it.", True), Text()]
-        return Page(f"Remove {one.name}?", out, ask=answer, enter="remove it")
-
-    return make
-
-
-def _remove(panel: Panel, chosen: list[Finished]) -> None:
-    def work(tell) -> str:
-        removed, problems = tidying.tidy(chosen, tell)
-        said = f"Removed {_count(removed, 'worktree')}." if removed else "Nothing was removed."
-        return " ".join([said, *problems])
-
-    panel.do("Tidying up.", work)

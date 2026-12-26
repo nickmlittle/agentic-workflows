@@ -530,6 +530,22 @@ def test_a_stopped_agent_can_be_opened_again_either_way(shop, terminal):
         assert ("--resume" in command) == resumed
 
 
+@pytest.fixture
+def make_task(shop, terminal, git):
+    """A quick task whose agent has finished its turn."""
+
+    def run(name):
+        opening.quick_task("shop", name, lambda line: None)
+        folder = shop.with_name(f"shop-{name}")
+        (folder / f"{name}.txt").write_text("x\n", encoding="utf-8")
+        git("add", ".", cwd=folder)
+        git("commit", "-m", name, cwd=folder)
+        hear(f"shop-{name}", "finished")
+        return folder
+
+    return run
+
+
 def test_the_pointer_is_on_the_first_choice_of_a_page_that_had_to_look_first(make_task):
     make_task("one")
     agents.close("shop-one")
@@ -541,11 +557,6 @@ def test_the_pointer_is_on_the_first_choice_of_a_page_that_had_to_look_first(mak
         while later:
             later.pop()()
 
-    here.choose("Something else", "Tidy up")
-    look()
-    assert here.here == "[x] shop-one"
-
-    here.panel.home()
     here.choose("shop")
     assert here.text
     later.pop()()
@@ -1104,217 +1115,6 @@ def test_it_never_closes_in_the_middle_of_something(shop):
     work.pop()()
 
     assert here.closed
-
-
-# Tidying up
-
-
-@pytest.fixture
-def make_task(shop, terminal, git):
-    """A quick task whose agent has finished its turn. Its work is on main if `merged`."""
-
-    def run(name, merged=True):
-        opening.quick_task("shop", name, lambda line: None)
-        folder = shop.with_name(f"shop-{name}")
-        (folder / f"{name}.txt").write_text("x\n", encoding="utf-8")
-        git("add", ".", cwd=folder)
-        git("commit", "-m", name, cwd=folder)
-        if merged:
-            git("merge", "--no-ff", "--no-edit", name, cwd=shop)
-        hear(f"shop-{name}", "finished")
-        return folder
-
-    return run
-
-
-def test_tidy_up_removes_only_what_is_ticked(make_task, terminal):
-    one, two = make_task("one"), make_task("two")
-    here = Owner().choose("Something else", "Tidy up")
-    assert "[x] shop-one" in here.text and "Remove the 2 ticked" in here.text
-
-    here.choose("shop-one", "Remove the 1 ticked")
-
-    assert one.is_dir() and not two.exists()
-    assert opened(terminal) == ["shop-one"]
-    assert "Removed 1 worktree." in here.text
-    assert [one.name for one in agents.everyone()] == ["shop-one"]
-
-
-def test_with_nothing_ticked_nothing_goes(make_task):
-    one = make_task("one")
-    here = Owner().choose("Something else", "Tidy up", "shop-one", "Tick one first")
-
-    assert one.is_dir() and "Tidy up" in here.text
-
-
-def test_a_long_list_of_what_stays_is_cut_with_those_at_work_last(shop, monkeypatch):
-    left = [("shop-busy", "its agent is working")]
-    left += [(f"shop-{number}", "has uncommitted changes") for number in range(20)]
-    monkeypatch.setattr(pages.tidying, "look_for_finished", lambda *_: ([], left))
-
-    here = Owner(size=(80, 20)).choose("Something else", "Tidy up")
-
-    assert "run ae finish" in here.text and "more below" not in here.text
-    assert "shop-0: has uncommitted" in here.text and "shop-busy" not in here.text
-    shown = here.text.count("has uncommitted changes")
-    assert f"and {21 - shown} more" in here.text
-    here.panel.size = (80, 60)
-    assert "shop-busy: its agent is working" in here.text and "more" not in here.text
-
-
-def test_what_stays_says_why(make_task, shop, terminal):
-    make_task("one", merged=False)
-    (make_task("two") / "notes.txt").write_text("x", encoding="utf-8")
-    (shop / ".git" / "info" / "exclude").write_text(".env\n", encoding="utf-8")
-    (make_task("three") / ".env").write_text("KEY=hush\n", encoding="utf-8")
-    make_task("four")
-    hear("shop-four", "asked")
-
-    text = " ".join(Owner(size=(120, 40)).choose("Something else", "Tidy up").text.split())
-
-    assert "There's nothing to tidy up." in text
-    assert "shop-one: one isn't merged into main" in text
-    assert "shop-two: has uncommitted" in text
-    assert "shop-three: has files that would be lost: .env (not in shop)" in text
-    assert "shop-four: its agent is working" in text
-    assert "hush" not in text
-
-
-def test_worktrees_ae_did_not_make_are_left_out(shop, new_repo, git):
-    """The old version's, one somewhere else, and one of a repo ae hasn't been used for."""
-    old = shop / ".claude" / "worktrees" / "shop-fix"
-    git("worktree", "add", str(old), "-b", "worktree-fix", cwd=shop)
-    git("worktree", "add", str(shop.with_name("elsewhere")), "-b", "elsewhere", cwd=shop)
-    git("worktree", "add", str(shop.with_name("old-maps-new")), "-b", "new", cwd=new_repo)
-
-    text = Owner().choose("Something else", "Tidy up").text
-
-    assert "There's nothing to tidy up." in text and "These stay" not in text
-
-
-def test_one_that_may_be_in_use_stays(shop, terminal, standin_tool, git):
-    """One that has only begun has no commits, so git would see nothing to lose."""
-    opening.quick_task("shop", "one", print)
-    hear("shop-one", "question")
-    standin_tool.reports_allowed = False  # such as when a policy turns reports off
-    opening.quick_task("shop", "two", print)
-    git("worktree", "add", str(shop.with_name("shop-mine")), "-b", "mine", cwd=shop)
-
-    text = Owner().choose("Something else", "Tidy up").text
-
-    assert "There's nothing to tidy up." in text
-    assert "shop-one: its agent" in text
-    assert "shop-two: ae can't tell what its agent is doing" in text
-    assert "shop-mine: ae has no agent there" in text
-
-
-@pytest.mark.parametrize("broken", ["settings", "main branch", "origin"])
-def test_a_project_with_a_problem_does_not_stop_the_others(
-    make_task, shop, new_repo, home, git, broken
-):
-    save_project("old-maps", LOCAL)
-    opening.quick_task("old-maps", "two", print)
-    hear("old-maps-two", "finished")
-    make_task("one")
-    if broken == "settings":
-        path = home / ".config" / "ae" / "projects" / "old-maps.json"
-        path.write_text("{oops", encoding="utf-8")
-    elif broken == "main branch":
-        save_project("old-maps", ProjectSettings(local_main="gone"))
-    else:
-        git("remote", "add", "origin", str(home / "gone"), cwd=new_repo)
-        save_project("old-maps", ProjectSettings())
-
-    here = Owner().choose("Something else", "Tidy up")
-    assert " old-maps: " in here.text
-    here.choose("Remove the 1 ticked")
-
-    assert not shop.with_name("shop-one").exists()
-
-
-def test_one_that_cannot_be_removed_does_not_stop_the_next(make_task, terminal, monkeypatch):
-    one, two = make_task("one"), make_task("two")
-    really_close = terminal.close
-
-    def close(window):
-        if terminal.opened[window].agent == "shop-one":
-            raise AeError("It won't close.")
-        really_close(window)
-
-    monkeypatch.setattr(terminal, "close", close)
-    here = Owner().choose("Something else", "Tidy up", "Remove the 2 ticked")
-
-    assert "Removed 1 worktree. It won't close." in " ".join(here.text.split())
-    assert one.is_dir() and not two.exists()
-
-
-def test_one_given_work_while_the_owner_chooses_stays(make_task, terminal):
-    one, two = make_task("one"), make_task("two")
-    here = Owner().choose("Something else", "Tidy up")
-    assert "Remove the 2 ticked" in here.text
-    hear("shop-one", "asked")
-
-    here.choose("Remove the 2 ticked")
-
-    assert one.is_dir() and not two.exists()
-    said = " ".join(here.text.split())
-    assert "Removed 1 worktree. shop-one stays: its agent is working." in said
-
-
-@pytest.fixture
-def unsure(make_task, shop, home, git, gh):
-    """A task with work that GitHub can't be asked about."""
-    origin = home / "origin.git"
-    git("clone", "--quiet", "--bare", str(shop), str(origin), cwd=home)
-    git("remote", "add", "origin", str(origin), cwd=shop)
-    save_project("shop", ProjectSettings(install_dependencies=False))
-    gh.when("pr", "list", code=1, stderr="not signed in")
-    folder = make_task("one", merged=False)
-    hear("shop-one", "finished")
-    return folder
-
-
-def test_one_github_cannot_be_sure_of_goes_only_once_its_branch_is_typed(unsure):
-    here = Owner().choose("Something else", "Tidy up")
-    assert "[ ] shop-one   GitHub can't say whether it's merged" in here.text
-    here.choose("shop-one", "Remove the 1 ticked")
-    assert "Type one to remove it." in here.text and "would lose them" in here.text
-
-    here.write("yes")
-    assert unsure.is_dir() and "Nothing was removed." in here.text
-    here.write("one")
-    assert not unsure.exists() and "Removed 1 worktree." in here.text
-
-
-def test_one_with_more_work_since_it_was_confirmed_stays(unsure, git):
-    here = Owner().choose("Something else", "Tidy up", "shop-one", "Remove the 1 ticked")
-    git("commit", "--allow-empty", "-m", "More", cwd=unsure)
-
-    here.write("one")
-
-    assert unsure.is_dir() and "has changed since you looked" in " ".join(here.text.split())
-
-
-def test_nothing_contacts_a_remote_for_a_project_that_stays_here(
-    make_task, shop, terminal, git, monkeypatch
-):
-    really_run, calls = process._execute, []
-
-    def execute(args, *rest, **options):
-        calls.append(args)
-        return really_run(args, *rest, **options)
-
-    monkeypatch.setattr(process, "_execute", execute)
-    git("remote", "add", "origin", "https://example.invalid/shop.git", cwd=shop)
-    here = Owner().choose("shop", "Open its lead").write("")
-    here.choose("shop", "Quick task").write("Fix login")
-    hear("shop-fix-login", "finished")
-    here.choose("Something else", "Tidy up", "Remove the 1 ticked")
-
-    assert not shop.with_name("shop-fix-login").exists()
-    asked = {word for args in calls for word in (args[0], *args[1:2])}
-    assert "worktree" in asked  # it was listening
-    assert not asked & {"gh", "fetch", "pull", "push", "ls-remote", "remote"}
 
 
 # In a terminal

@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
+import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from ae import process
 from ae.errors import AeError
@@ -143,36 +145,9 @@ def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[
     _delete_branch(tree.main, branch, tip, base.branches.get(branch), tell)
 
 
-def why_not_finished(tree: Worktree, base: Base, confirm: Confirm) -> str:
-    """Why `finish` would refuse. Empty if it wouldn't. `confirm` hears what it would ask."""
-    try:
-        _must_be_ours(tree)
-        branch, tip = _nothing_left_over(tree)
-        _must_be_merged(tree, branch, tip, base, confirm)
-    except AeError as error:
-        return str(error)
-    return ""
-
-
 def base_of(project: str) -> Base:
     main = main_checkout(project)
     return _on_this_laptop(Worktree(project, "", main, main)) or _fetch(main)
-
-
-def made_for(project: str) -> list[Worktree]:
-    """The project's worktrees that are where `make` puts them, and no others."""
-    main = main_checkout(project)
-    start, found = f"{project}-", []
-    for line in _git(main, "worktree", "list", "--porcelain").splitlines():
-        folder = Path(line[len("worktree ") :])
-        if not line.startswith("worktree ") or not folder.is_dir():
-            continue
-        if not os.path.samefile(folder.parent, main.parent) or not folder.name.startswith(start):
-            continue
-        tree = Worktree(project, folder.name[len(start) :], main, main.with_name(folder.name))
-        if _is_ours(tree):
-            found.append(tree)
-    return found
 
 
 def pull_request(project: str, number: int) -> tuple[str, str]:
@@ -201,18 +176,511 @@ def pull_request(project: str, number: int) -> tuple[str, str]:
     return commit, base
 
 
+# Every worktree in the projects folder, for the owner to delete from in the panel.
+# Only they get these looser rules: agents have `finish`.
+
+MERGED, EMPTY, OPEN, UNSURE, UNMERGED = "merged", "empty", "open", "unsure", "unmerged"
+
+ANSWERS_WITHIN = 15  # seconds, for origin and GitHub each
+FETCHES_WITHIN = 30
+LOOKS_WITHIN = 60  # for all of it. What's left then is named, but not listed.
+AT_ONCE = threading.BoundedSemaphore(8)  # questions to GitHub
+
+# Branches that others start from. Fully merged, they'd look finished with.
+SHARED = re.compile(
+    r"main|master|trunk|develop|development|dev|staging|stable|production|prod|gh-pages"
+    r"|releases?([/-]v?\d.*|/.*)?",
+    re.IGNORECASE,
+)
+SETTING = re.compile(r"(?:export\s+)?([A-Z][A-Z0-9_]{0,60})\s*=(.*)")
+
+
+@dataclass(frozen=True)
+class Unsaved:
+    """A file that goes with the folder. `mark` differs once it's written to again."""
+
+    name: str
+    how: str
+    mark: tuple[int, int] = (0, 0)
+
+
+@dataclass(frozen=True)
+class State:
+    """What's in a worktree, as this laptop can tell. The same twice: nothing has changed."""
+
+    identity: str
+    branch: str  # empty when none is checked out
+    tip: str
+    files: tuple[Unsaved, ...]  # not committed
+    env: tuple[Unsaved, ...]  # .env files that the main checkout hasn't got like that
+    loose: int  # commits that no branch keeps
+    stays: str  # why it can't be removed safely, and what to do about it
+    changed: float = field(compare=False)  # when, roughly
+
+
+@dataclass(frozen=True)
+class Pull:
+    number: int
+    tip: str
+    into: str
+    state: str
+    draft: bool
+    decision: str
+    from_fork: bool
+
+
+@dataclass(frozen=True)
+class Around:
+    """What a repo's worktrees are compared with."""
+
+    base: Base | None  # None if ae can't tell which branch is the main one
+    answered: bool = True  # whether origin could be asked, if there is one
+    shared: bool = False  # it has a remote
+    why: str = ""  # why it couldn't be asked, or there's no base
+
+
+@dataclass(frozen=True)
+class Found:
+    """A worktree in the list, and what deleting it would do."""
+
+    tree: Worktree
+    state: State
+    around: Around
+    pulls: tuple[Pull, ...] | str  # of its branch. Or why GitHub can't say.
+    kind: str
+    pull: Pull | None = None  # the one that matters
+    commits: int = 0  # that main hasn't got
+    since: int = 0  # of those, how many came after `pull` was merged
+    on_origin: str = ""  # the branch's last commit there, as far as is known
+    only_here: int = 0  # commits that origin hasn't got either
+    branch_goes: bool = False
+    origin_goes: bool = False  # the branch on GitHub too
+    keeps: str = ""  # why its branch is kept, if that isn't because of what's in it
+
+    @property
+    def loses(self) -> bool:
+        """Whether deleting it loses something that no branch keeps."""
+        return bool(self.state.files or self.state.env or self.state.loose)
+
+
+class InUse(AeError):
+    """A program is using its folder, so all of it is still there."""
+
+
+class Changed(AeError):
+    """It isn't as the owner saw it. `now` is how it is, for them to look at."""
+
+    def __init__(self, now: Found) -> None:
+        super().__init__("It has changed since you looked.", "Look at it again.")
+        self.now = now
+
+
+@dataclass(frozen=True)
+class News:
+    """How far looking is, and what has just been found."""
+
+    looked: int
+    total: int
+    waiting: tuple[str, ...]  # the repos that aren't done
+    found: Found | None = None
+    problem: tuple[str, str] | None = None  # what couldn't be looked at, and why
+
+
+def look_everywhere(tell: Callable[[News], None]) -> None:
+    """Every worktree in the projects folder, each as soon as it's known.
+
+    Each repo and each worktree has a thread of its own, so a slow or broken one doesn't hold up
+    the others.
+    """
+    answers: queue.Queue = queue.Queue()
+    under_way: dict[object, str] = {}  # what's being looked at -> its repo
+    looked = total = 0
+
+    def begin(step: str, about: object, repo: str, work: Callable[[], object]) -> None:
+        under_way[step, about] = repo
+
+        def run() -> None:
+            try:
+                answer = work()
+            except Exception as error:  # nobody would hear of it
+                answer = error
+            answers.put(((step, about), answer))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def say(found: Found | None = None, problem: tuple[str, str] | None = None) -> None:
+        tell(News(looked, total, tuple(sorted(set(under_way.values()))), found, problem))
+
+    mains, bare = _repos_here()
+    for main in mains:
+        begin("list", main, main.name, lambda main=main: _worktrees_of(main))
+    trees: dict[Path, list[Worktree]] = {}
+    for folder in bare:
+        say(problem=(folder.name, "its repo has no main folder, so ae can't tidy up there"))
+    say()
+    until = time.monotonic() + LOOKS_WITHIN
+    while under_way:
+        try:
+            key, answer = answers.get(timeout=max(0.0, until - time.monotonic()))
+        except queue.Empty:
+            break
+        (step, about), repo = key, under_way.pop(key)
+        if step == "tree":
+            looked += 1
+            name = about.folder.name
+            if isinstance(answer, Exception):
+                say(problem=(name, _in_short(answer, about.folder)))
+            else:
+                say(found=answer)
+        elif isinstance(answer, Exception):
+            say(problem=(repo, _in_short(answer, about)))
+        elif step == "list":
+            trees[about] = answer
+            total += len(answer)
+            if answer:
+                begin("around", about, repo, lambda main=about: _around(main))
+            say()
+        else:
+            for tree in trees[about]:
+                begin("tree", tree, repo, lambda tree=tree, around=answer: _look_at(tree, around))
+    slow, under_way = under_way, {}
+    for (_, about), repo in slow.items():
+        name = about.folder.name if isinstance(about, Worktree) else repo
+        say(problem=(name, f"no answer within {LOOKS_WITHIN} seconds"))
+
+
+def delete(
+    found: Found, tell: Tell, close_agents: Callable[[], None], at_work: bool = False
+) -> bool:
+    """Delete the folder, and its branch if that has nothing main hasn't. Whether the branch went.
+
+    The owner has seen what would be lost. So if anything has changed since, nothing goes. Only
+    if they know that an agent is `at_work` there may it have changed more files, or committed
+    to a branch that's kept.
+    """
+    _as_it_was(found, at_work)
+    close_agents()
+    _wait_until_unused(found.tree.folder)
+    now = _as_it_was(found, at_work)  # an agent can still write or commit as it closes
+    # git refuses if there are such files, so without --force it looks for new ones once more.
+    _remove(found.tree, tell, *(["--force"] if now.files else []))
+    if not found.branch_goes:
+        return False
+    said: list[str] = []
+    try:
+        theirs = found.on_origin if found.origin_goes else None
+        _delete_branch(found.tree.main, now.branch, now.tip, theirs, said.append)
+    except AeError as error:  # the folder is gone all the same
+        said.append(str(error))
+    went = f"Deleted the branch {now.branch}."
+    for line in said:
+        if line != went:
+            tell(line)
+    return went in said
+
+
+def settings_that_differ(tree: Worktree, name: str) -> list[str]:
+    """The names of those in a .env file that the main checkout's has otherwise. Never a value.
+
+    Only names in capitals, as part of a long key could look like any other. "" is for the rest.
+    """
+    try:
+        ours, theirs = (_env_settings(folder / name) for folder in (tree.folder, tree.main))
+    except OSError:
+        return []
+    return sorted(one for one in {*ours, *theirs} if ours.get(one) != theirs.get(one))
+
+
+def _env_settings(file: Path) -> dict[str, str]:
+    found, name, quote = {"": ""}, "", ""
+    for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+        if quote:  # it goes on until the quote is closed
+            found[name] += f"\n{line}"
+            quote = "" if quote in line else quote
+            continue
+        setting = SETTING.fullmatch(line.strip())
+        if setting:
+            name, value = setting[1], setting[2].strip()
+            found[name] = value
+            if value[:1] in ("'", '"') and value[0] not in value[1:]:
+                quote = value[0]
+        elif line.strip() and not line.strip().startswith("#"):
+            found[""] += f"{line.strip()}\n"
+    return found
+
+
+def _repos_here() -> tuple[list[Path], list[Path]]:
+    """The main checkout of every repo that may have worktrees in the projects folder.
+
+    And those worktrees whose repo has no main checkout.
+    """
+    folder, mains, bare = load_settings().projects_path, {}, []
+    for main in main_checkouts():
+        with suppress(OSError):
+            if any((main / ".git" / "worktrees").iterdir()):
+                mains.setdefault(main.resolve(), main)
+    names = sorted(os.listdir(folder)) if folder.is_dir() else []
+    for name in names:  # one here may belong to a repo that's somewhere else
+        with suppress(OSError, AeError):
+            if not (folder / name / ".git").is_file():
+                continue
+            main = main_of(folder / name)
+            if main and _is_main_checkout(main):
+                mains.setdefault(main.resolve(), main)
+            elif identity(folder / name):
+                bare.append(folder / name)
+    return list(mains.values()), bare
+
+
+def _worktrees_of(main: Path) -> list[Worktree]:
+    """Those in the projects folder, however deep, whose folder is still there."""
+    top, found = load_settings().projects_path, []
+    for line in _git(main, "worktree", "list", "--porcelain").splitlines():
+        folder = Path(line[len("worktree ") :])
+        if not line.startswith("worktree ") or not folder.is_dir():
+            continue
+        if os.path.samefile(folder, main):
+            continue
+        if any(os.path.samefile(place, top) for place in folder.parents):
+            found.append(Worktree(main.name, folder.name, main, folder))
+    return found
+
+
+def _around(main: Path) -> Around:
+    """Only reads, also from origin: of what's there, it brings in no more than the main branch."""
+    remotes = bool(_git(main, "remote"))
+    # Settings go by the name of a folder in the projects folder. If they can't be read, the
+    # work may have to stay here, so then nobody is asked, and nothing is pushed.
+    top = load_settings().projects_path
+    if top.is_dir() and os.path.samefile(main.parent, top):
+        try:
+            base = _on_this_laptop(Worktree(main.name, "", main, main))
+        except AeError as error:
+            return Around(None, False, remotes, str(error))
+        if base:
+            return Around(replace(base, branches=_known_on_origin(main)), True, remotes)
+    if _ask(main, "remote", "get-url", "origin").returncode:
+        name = _likely_main(_branches(main))
+        if not name:
+            return Around(None, True, remotes, "ae can't tell which branch is the main one.")
+        return Around(Base(name, f"refs/heads/{name}", {}, local=True), True, remotes)
+    try:
+        return Around(_origin_now(main), True, True)
+    except AeError as error:
+        known, head = _known_on_origin(main), _on_origin("HEAD")
+        name = _ask(main, "symbolic-ref", "--quiet", head).stdout.strip()[len(_on_origin("")) :]
+        name = name if name in known else _likely_main(known)
+        base = Base(name, _on_origin(name), known) if name else None
+        return Around(base, False, True, str(error))
+
+
+def _likely_main(branches: Iterable[str]) -> str:
+    return next((name for name in ("main", "master", "trunk") if name in branches), "")
+
+
+def _origin_now(main: Path) -> Base:
+    default, branches = _ask_origin(main, ANSWERS_WITHIN)
+    ref = _on_origin(default)
+    if _ask(main, "rev-parse", "--verify", "--quiet", ref).stdout.strip() != branches[default]:
+        quietly = ("--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules")
+        into = f"+refs/heads/{default}:{ref}"
+        _git(main, "fetch", *quietly, "origin", into, timeout=FETCHES_WITHIN)
+    return Base(default, ref, branches)
+
+
+def _known_on_origin(main: Path) -> dict[str, str]:
+    """The branches on origin and their last commits, as git here last heard."""
+    listed = _git(main, "for-each-ref", "--format=%(refname) %(objectname)", _on_origin(""))
+    found = dict(line[len(_on_origin("")) :].rsplit(" ", 1) for line in listed.splitlines())
+    found.pop("HEAD", None)
+    return found
+
+
+def _look_at(tree: Worktree, around: Around) -> Found:
+    state = _state(tree, around)
+    pulls: tuple[Pull, ...] | str = ()
+    if around.base is None:
+        pulls = around.why
+    elif state.branch and not around.base.local:
+        with AT_ONCE:
+            pulls = _pulls_of(tree.main, state.branch)
+    return _judge(tree, state, around, pulls)
+
+
+def _pulls_of(main: Path, branch: str) -> tuple[Pull, ...] | str:
+    """Every pull request from a branch, the newest first. Or why GitHub can't say."""
+    wanted = "number,headRefOid,baseRefName,state,isDraft,reviewDecision,isCrossRepository"
+    asked = ("--head", branch, "--state", "all", "--limit", "100", "--json", wanted)
+    try:
+        done = process.run(["gh", "pr", "list", *asked], cwd=main, timeout=ANSWERS_WITHIN)
+        if done.returncode:
+            return _why(done) or "gh failed."
+        return tuple(
+            Pull(one["number"], one["headRefOid"], one["baseRefName"], one["state"],
+                 one["isDraft"], one["reviewDecision"] or "", one["isCrossRepository"])
+            for one in json.loads(done.stdout)
+        )
+    except AeError as error:
+        return str(error)
+    except (ValueError, TypeError, KeyError):
+        return "gh gave an answer ae doesn't understand."
+
+
+def _state(tree: Worktree, around: Around) -> State:
+    own, _ = _git_folders(tree.folder) or (None, None)
+    if own is None or not _is_ours(tree):
+        raise AeError(f"{tree.folder} isn't a worktree of {tree.project} any more.")
+    stays = ""
+    try:
+        _not_in_it_or_locked(tree, own)
+        _nothing_git_overlooks(tree.folder)
+    except AeError as error:
+        stays = f"{error} {error.next_step}".strip()
+    branch, tip = _branch(tree.folder), _git(tree.folder, "rev-parse", "HEAD")
+    files = _not_committed(tree.folder)
+    env = tuple(
+        Unsaved(name, why, _mark(tree.folder / name)) for name, why in _env_files_only_here(tree)
+    )
+    loose = 0
+    if not branch:
+        kept = ["--branches", *([around.base.main_ref] if around.base else [])]
+        loose = int(_git(tree.folder, "rev-list", "--count", tip, "--not", *kept))
+    times = [one.mark[1] / 1e9 for one in files]
+    for name in ("HEAD", "logs/HEAD"):
+        with suppress(OSError):
+            times.append((own / name).stat().st_mtime)
+    changed = max(times, default=0.0)
+    return State(identity(tree.folder), branch, tip, files, env, loose, stays, changed)
+
+
+def _not_committed(folder: Path) -> tuple[Unsaved, ...]:
+    # Without its lock, which an agent at work there may need. And said outright, because the
+    # owner's git settings may hide some.
+    done = _ask(
+        folder, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all",
+        "--ignore-submodules=none",
+    )
+    if done.returncode:
+        raise AeError(f"git status failed in {folder}. {_why(done)}")
+    found, parts = [], iter(done.stdout.split("\0"))
+    for part in parts:
+        code, name = part[:2], part[3:]
+        if not name:
+            continue
+        if "R" in code or "C" in code:
+            next(parts, None)  # what it was called
+        if "U" in code or code in ("AA", "DD"):
+            how = "in conflict"
+        elif "D" in code:
+            how = "deleted"
+        elif code == "??" or "A" in code:
+            how = "new"
+        else:
+            how = "renamed" if "R" in code else "changed"
+        found.append(Unsaved(name, how, _mark(folder / name)))
+    return tuple(found)
+
+
+def _mark(file: Path) -> tuple[int, int]:
+    with suppress(OSError):
+        seen = file.lstat()
+        return seen.st_size, seen.st_mtime_ns
+    return 0, 0
+
+
+def _judge(
+    tree: Worktree, state: State, around: Around, pulls: tuple[Pull, ...] | str
+) -> Found:
+    """Whether it's merged, never on a guess, and so what deleting it would do."""
+    base, branch, tip, main = around.base, state.branch, state.tip, tree.main
+    known = () if isinstance(pulls, str) else pulls
+    theirs = base.branches.get(branch, "") if base and branch else ""
+    commits = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}")) if base else 0
+    only_here = commits
+    if theirs and not _ask(main, "cat-file", "-e", f"{theirs}^{{commit}}").returncode:
+        only_here = int(_git(main, "rev-list", "--count", tip, f"^{base.main_ref}", f"^{theirs}"))
+
+    into_main = [one for one in known if base and one.state == "MERGED" and one.into == base.main]
+    # A squash counts only if this very commit was merged. What came after it is on main nowhere.
+    pull = next((one for one in into_main if one.tip == tip), None)
+    since = 0
+    if pull or base and not commits:
+        done = pull or _was_worked_on(main, branch, tip, base.main_ref)
+        kind = MERGED if done else EMPTY
+    else:
+        pull = next((one for one in known if one.state == "OPEN" and not one.from_fork), None)
+        kind = OPEN if pull else UNSURE if isinstance(pulls, str) else UNMERGED
+        if not pull and into_main:
+            pull = into_main[0]
+            if _contains(main, tip, pull.tip):
+                since = int(_git(main, "rev-list", "--count", f"{pull.tip}..{tip}"))
+    if kind == EMPTY and state.files:
+        kind = UNMERGED  # something was begun
+
+    keeps = _why_keep(tree, branch, base)
+    branch_goes = bool(branch) and kind in (MERGED, EMPTY) and not keeps
+    origin_goes = bool(
+        branch_goes and kind == MERGED and theirs and around.answered and not base.local
+        and (theirs in (tip, pull and pull.tip) or _contains(main, tip, theirs)
+             or _contains(main, base.main_ref, theirs))
+    )
+    return Found(tree, state, around, pulls, kind, pull, commits, since, theirs, only_here,
+                 branch_goes, origin_goes, keeps)
+
+
+def _why_keep(tree: Worktree, branch: str, base: Base | None) -> str:
+    """Why a branch stays, whatever is merged. Empty if it needn't."""
+    if not branch:
+        return ""
+    if SHARED.fullmatch(branch) or base and branch.casefold() == base.main.casefold():
+        return "others start from it"
+    task = tree.folder.name[len(tree.project) + 1 :]
+    if tree.folder.name.startswith(f"{tree.project}-") and not _same_folder(branch, task):
+        # Not renamed but switched, perhaps to one that others share.
+        if any(_same_folder(other, task) for other in _branches(tree.main)):
+            return "it isn't this task's"
+    return ""
+
+
+def _was_worked_on(main: Path, branch: str, tip: str, main_ref: str) -> bool:
+    """For a commit that's on main: whether it got there from this branch, as far as git knows.
+
+    If not, someone may have just begun.
+    """
+    if branch:
+        log = _ask(main, "reflog", "show", "--format=%gs", f"refs/heads/{branch}").stdout
+        if re.search(r"^(commit|cherry-pick|revert|am)\b", log, re.MULTILINE):
+            return True
+    # One that main itself was at is where a branch starts. Any other was merged into it.
+    line = _git(main, "rev-list", "--first-parent", main_ref, "--not", f"{tip}^@")
+    return tip not in line.split()
+
+
+def _as_it_was(found: Found, at_work: bool) -> State:
+    now, then = _state(found.tree, found.around), found.state
+    if now != then:
+        same = replace(now, files=then.files) if at_work else now
+        if at_work and then.branch and not found.branch_goes:
+            same = replace(same, tip=then.tip)
+        if same != then:
+            raise Changed(_look_at(found.tree, found.around))
+    if now.stays:
+        raise AeError(now.stays)
+    return now
+
+
+def _in_short(error: Exception, folder: Path) -> str:
+    """Without the folder at its start, as that's beside it."""
+    said = str(error) if isinstance(error, (AeError, OSError)) else f"Something went wrong: {error}"
+    return said.replace(f"{folder} ", "").replace(f" in {folder}", "")
+
+
 def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
     """The branch and its last commit, once nothing outside it could be lost."""
     own, _ = _git_folders(tree.folder) or (None, None)
     if own is None:
         raise AeError(f"{tree.folder} isn't a worktree any more.")
-    here = Path.cwd()
-    if any(os.path.samefile(tree.folder, place) for place in (here, *here.parents)):
-        raise AeError(f"Can't remove {tree.folder} from in it.", f"Run this in {tree.main}.")
-    lock = own / "locked"
-    if lock.exists():
-        reason = lock.read_text(encoding="utf-8", errors="replace").strip()
-        raise AeError(f"{tree.folder} is locked. {reason}".strip(), "Unlock it with `git worktree unlock`.")
+    _not_in_it_or_locked(tree, own)
     # Said outright, because the owner's git settings may hide untracked files.
     changes = _git(
         tree.folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"
@@ -237,6 +705,16 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
             f"Switch it back with `git switch {left[0]}`.",
         )
     return branch, _git(tree.folder, "rev-parse", "HEAD")
+
+
+def _not_in_it_or_locked(tree: Worktree, own: Path) -> None:
+    here = Path.cwd()
+    if any(os.path.samefile(tree.folder, place) for place in (here, *here.parents)):
+        raise AeError(f"Can't remove {tree.folder} from in it.", f"Run this in {tree.main}.")
+    lock = own / "locked"
+    if lock.exists():
+        reason = lock.read_text(encoding="utf-8", errors="replace").strip()
+        raise AeError(f"{tree.folder} is locked. {reason}".strip(), "Unlock it with `git worktree unlock`.")
 
 
 def _nothing_git_overlooks(folder: Path) -> None:
@@ -268,7 +746,19 @@ def _nothing_git_overlooks(folder: Path) -> None:
 
 
 def _no_env_file_only_here(tree: Worktree) -> None:
-    """Refuse for an ignored .env file that isn't the same in the main checkout.
+    """Refuse for an ignored .env file that isn't the same in the main checkout."""
+    lost = [f"{name} ({why})" for name, why in _env_files_only_here(tree)]
+    if lost:
+        more = [f"and {len(lost) - 10} more"] if len(lost) > 10 else []
+        raise AeError(
+            f"{tree.folder} has files that would be lost: {', '.join([*lost[:10], *more])}.",
+            f"The owner decides: copy what's needed to {tree.main}, or delete it here. "
+            "An agent asks them first, and gives only the file's name, not what's in it.",
+        )
+
+
+def _env_files_only_here(tree: Worktree) -> list[tuple[str, str]]:
+    """Each ignored .env file that isn't the same in the main checkout, and in what way.
 
     Never says what's in one. Other ignored files go with the folder.
     """
@@ -282,15 +772,8 @@ def _no_env_file_only_here(tree: Worktree) -> None:
             continue
         why = _why_not_same(file, tree.main / name, tree)
         if why:
-            lost.append(f"{name} ({why})")
-    if lost:
-        # On one line, as Tidy up shows only the first.
-        more = [f"and {len(lost) - 10} more"] if len(lost) > 10 else []
-        raise AeError(
-            f"{tree.folder} has files that would be lost: {', '.join([*lost[:10], *more])}.",
-            f"The owner decides: copy what's needed to {tree.main}, or delete it here. "
-            "An agent asks them first, and gives only the file's name, not what's in it.",
-        )
+            lost.append((name, why))
+    return lost
 
 
 def _why_not_same(file: Path, kept: Path, tree: Worktree) -> str:
@@ -371,15 +854,15 @@ def _merged_tips(main: Path, branch: str, into: str) -> dict[str, int] | str:
         return "gh gave an answer ae doesn't understand."
 
 
-def _remove(tree: Worktree, tell: Tell) -> None:
+def _remove(tree: Worktree, tell: Tell, *how: str) -> None:
     own, _ = _git_folders(tree.folder) or (None, None)
     # git looks for changes once more itself, so it too must be told to see them all.
     show_all = ("-c", "status.showUntrackedFiles=normal")
-    removed = _ask(tree.main, *show_all, "worktree", "remove", str(tree.folder))
+    removed = _ask(tree.main, *show_all, "worktree", "remove", *how, str(tree.folder))
     if own is not None and own.exists():
         raise AeError(f"git wouldn't remove {tree.folder}. {_why(removed)}")
     if tree.folder.exists():
-        tell(f"Couldn't delete all of {tree.folder}. Its work is merged: delete what's left by hand.")
+        tell(f"Couldn't delete all of {tree.folder}. Git is done with it: delete what's left by hand.")
     else:
         tell(f"Removed {tree.folder}.")
 
@@ -393,7 +876,7 @@ def _wait_until_unused(folder: Path) -> None:
     try:
         _move(folder, aside)
     except OSError as error:
-        raise AeError(
+        raise InUse(
             f"Something is still using {folder}, so it and its branch are still there. {error}",
             "Close what's open in it, and run this again.",
         ) from error
@@ -739,8 +1222,15 @@ def _fetch(main: Path) -> Base:
             f"Or choose to keep its work on this laptop, with `ae setup {main.name}`.",
         )
     _git(main, "fetch", "--quiet", "--prune", "origin")
+    default, branches = _ask_origin(main)
+    return Base(default, _on_origin(default), branches)
+
+
+def _ask_origin(main: Path, timeout: float | None = None) -> tuple[str, dict[str, str]]:
+    """Its main branch, and each branch with its last commit."""
     default, branches = "", {}
-    for line in _git(main, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*").splitlines():
+    asked = ("ls-remote", "--symref", "origin", "HEAD", "refs/heads/*")
+    for line in _git(main, *asked, timeout=timeout).splitlines():
         value, _, ref = line.partition("\t")
         if value.startswith("ref: refs/heads/") and ref == "HEAD":
             default = value[len("ref: refs/heads/") :]
@@ -748,7 +1238,7 @@ def _fetch(main: Path) -> Base:
             branches[ref[len("refs/heads/") :]] = value
     if default not in branches:
         raise AeError(f"Can't tell which branch of {main.name} is the main one.")
-    return Base(default, _on_origin(default), branches)
+    return default, branches
 
 
 def _fast_forward(main: Path, base: Base, tell: Tell) -> None:
@@ -854,15 +1344,17 @@ def _branches(folder: Path) -> list[str]:
     return _git(folder, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").splitlines()
 
 
-def _git(folder: Path, *args: str) -> str:
-    done = _ask(folder, *args)
+def _git(folder: Path, *args: str, timeout: float | None = None) -> str:
+    done = _ask(folder, *args, timeout=timeout)
     if done.returncode:
         raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
     return done.stdout.strip("\r\n")  # a file's name may begin with a space
 
 
-def _ask(folder: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
-    return process.run(["git", *args], cwd=folder)
+def _ask(
+    folder: Path | None, *args: str, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    return process.run(["git", *args], cwd=folder, timeout=timeout)
 
 
 def _why(done: subprocess.CompletedProcess[str]) -> str:

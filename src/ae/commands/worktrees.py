@@ -3,15 +3,17 @@
 import json
 import os
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import typer
 
-from ae import agents, commands, owner, settings, worktrees
+from ae import agents, commands, owner, worktrees
 from ae.errors import AeError
 from ae.status import NEEDS_YOU, STARTING, UNKNOWN, WORKING
+
+AT_WORK = (STARTING, WORKING, NEEDS_YOU)
 
 
 def finish(name: str, as_json: bool = commands.JSON) -> None:
@@ -33,127 +35,129 @@ def finish(name: str, as_json: bool = commands.JSON) -> None:
 
 
 @dataclass(frozen=True)
-class Finished:
-    """A worktree that may go. `question` is what the owner must confirm first, by typing `answer`."""
+class Listed:
+    """A worktree in the panel's list, with the agents ae has there."""
 
-    tree: worktrees.Worktree
-    question: str = ""
-    answer: str = ""
+    found: worktrees.Found
+    agents: Tuple[Tuple[str, str, float], ...] = ()  # name, what it's doing, and since when
+
+    @property
+    def id(self) -> str:
+        return str(self.found.tree.folder)
+
+    @property
+    def project(self) -> str:
+        return self.found.tree.project
 
     @property
     def name(self) -> str:
-        return self.tree.folder.name
+        return self.found.state.branch or self.found.tree.folder.name
+
+    @property
+    def at_work(self) -> Optional[Tuple[str, str, float]]:
+        """The agent that isn't done there."""
+        return next((one for one in self.agents if one[1] in AT_WORK), None)
+
+    @property
+    def can_tell(self) -> bool:
+        """Whether ae knows that nobody is at work, or that someone is. It only knows of agents."""
+        return bool(self.agents) and all(doing != UNKNOWN for _, doing, _ in self.agents)
+
+    @property
+    def loses(self) -> bool:
+        return self.found.loses or self.at_work is not None
 
 
-def look_for_finished(
-    projects: Iterable[str], tell: worktrees.Tell
-) -> Tuple[List[Finished], List[Tuple[str, str]]]:
-    """The worktrees that may go, and the name of each other one with why it stays."""
-    ready, left = [], []
-    for project in projects:
-        try:
-            some_ready, some_left = _look_at(project, tell)
-        except (AeError, OSError) as error:  # it shouldn't stop the others
-            left.append((project, str(error)))
-            continue
-        ready += some_ready
-        left += some_left
-    return ready, left
+@dataclass
+class Deleted:
+    """What came of deleting some."""
+
+    gone: List[Tuple[Listed, bool]] = field(default_factory=list)  # and whether its branch went
+    stuck: List[Tuple[Listed, str]] = field(default_factory=list)  # as they are now, and why
+    notes: List[str] = field(default_factory=list)  # what else didn't go as it should
 
 
-def _look_at(
-    project: str, tell: worktrees.Tell
-) -> Tuple[List[Finished], List[Tuple[str, str]]]:
-    # In a project ae hasn't asked about, its work may have to stay here, so don't fetch.
-    trees = worktrees.made_for(project) if settings.load_project(project) else []
-    if not trees:
-        return [], []
-    tell(f"Looking at {project}...")
-    base = worktrees.base_of(project)
-    ready, left = [], []
-    for tree in trees:
-        asks: List[Tuple[str, str]] = []
-        try:
-            why = may_be_in_use(tree) or worktrees.why_not_finished(
-                tree, base, lambda question, answer: asks.append((question, answer))
-            )
-        except (AeError, OSError) as error:
-            why = str(error)
-        if why:
-            left.append((tree.folder.name, why.replace(f"{tree.folder} ", "")))
-        else:
-            ready.append(Finished(tree, *(asks[0] if asks else ())))
-    return ready, left
+def look_everywhere(tell: Callable[[worktrees.News, Optional[Listed]], None]) -> None:
+    """Every worktree in the projects folder, set up in ae or not, each as soon as it's known."""
+    worktrees.look_everywhere(
+        lambda news: tell(news, Listed(news.found, _doing_in(news.found)) if news.found else None)
+    )
 
 
-def tidy(chosen: Iterable[Finished], tell: worktrees.Tell) -> Tuple[int, List[str]]:
-    """Remove those, and give back how many went and what went wrong.
+def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
+    """Delete those, which the owner has seen, and knows what they'd lose with them.
 
-    The owner has confirmed what needed it: anything else that would have to be is refused.
+    Each is looked at again first. One that has changed stays, and so does one that can't go.
     """
-    removed, problems = 0, []
-    for one in chosen:
+    done = Deleted()
+    for number, one in enumerate(chosen, start=1):
+        tell(f"{number} of {len(chosen)}: {one.project} {one.name}")
+        closed: List[str] = []
 
-        def check() -> None:
-            """It may have been given work since the list was made."""
-            why = may_be_in_use(one.tree)
-            if why:
-                raise AeError(f"{one.name} stays: {why}.")
+        def close_agents(one: Listed = one, closed: List[str] = closed) -> None:
+            now = replace(one, agents=_doing_in(one.found))
 
-        def confirm(question: str, answer: str) -> None:
-            if (question, answer) != (one.question, one.answer):
-                raise AeError(f"{one.name} has changed since you looked, so it stays.")
+            def refuse(agent: agents.Agent) -> None:
+                if agent.doing in AT_WORK and not one.at_work:
+                    raise _AtWork(now)
 
-        def tell_or_keep(line: str) -> None:
-            worked = line.startswith(("Removed ", "Deleted "))
-            (tell if worked else problems.append)(line)
+            if now.at_work and not one.at_work:
+                raise _AtWork(now)
+            for name, _, _ in now.agents:
+                agents.close_unless(name, refuse)
+                closed.append(name)
 
-        tell(f"Removing {one.name}...")
         try:
-            check()
-            finish_tree(one.tree, tell_or_keep, check, confirm)
-            removed += 1
+            went = worktrees.delete(one.found, done.notes.append, close_agents, bool(one.at_work))
+        except _AtWork as error:
+            done.stuck.append((error.now, str(error)))
+        except worktrees.Changed as error:
+            now = Listed(error.now, _doing_in(error.now))
+            done.stuck.append((now, f"{error} {error.next_step}"))
         except (AeError, OSError) as error:
-            problems.append(f"{error} {getattr(error, 'next_step', '')}".strip())
-    return removed, problems
+            why = f"{error} {getattr(error, 'next_step', '')}".strip()
+            if isinstance(error, worktrees.InUse):
+                why = "A program is using its folder. Close what's open in it, and try again."
+            done.stuck.append((replace(one, agents=_doing_in(one.found)), why))
+        else:
+            done.gone.append((one, went))
+            for name in closed:  # or the next task of the same name would seem to be this one
+                agents.forget(name)
+    return done
 
 
-def finish_tree(
-    tree: worktrees.Worktree,
-    tell: worktrees.Tell,
-    check: Callable[[], None] = lambda: None,
-    confirm: Optional[worktrees.Confirm] = None,
-) -> None:
-    """`check` can still refuse just before the agent is closed, as getting there can take a while."""
+class _AtWork(AeError):
+    """An agent has begun there since the owner looked."""
+
+    def __init__(self, now: Listed) -> None:
+        super().__init__("An agent has begun there since you looked.")
+        self.now = now
+
+
+def _doing_in(found: worktrees.Found) -> Tuple[Tuple[str, str, float], ...]:
+    doing = []
+    for name in _agents_in(found.tree.folder):
+        try:
+            agent = agents.refresh(agents.get(name))
+            doing.append((name, agent.doing, agent.since))
+        except agents.NoAgent:  # tidied up just now
+            continue
+        except (AeError, OSError):
+            doing.append((name, UNKNOWN, 0.0))
+    return tuple(doing)
+
+
+def finish_tree(tree: worktrees.Worktree, tell: worktrees.Tell) -> None:
     closed: list[str] = []
 
     def close_agents() -> None:
-        check()
         for agent in _agents_in(tree.folder):
             agents.close(agent)
             closed.append(agent)
 
-    worktrees.finish(tree, tell, confirm or owner.confirm, close_agent=close_agents)
+    worktrees.finish(tree, tell, owner.confirm, close_agent=close_agents)
     for agent in closed:  # or the next task of the same name would seem to be this one
         agents.forget(agent)
-
-
-def may_be_in_use(tree: worktrees.Worktree) -> str:
-    """Why this shouldn't be offered to the owner. Empty if its agent is known to be idle.
-
-    git can't tell: a task that has only begun has no commits, so nothing to lose.
-    """
-    names = _agents_in(tree.folder)
-    if not names:
-        return "ae has no agent there, so it can't tell whether it's in use"
-    why = {
-        STARTING: "its agent is starting",
-        WORKING: "its agent is working",
-        NEEDS_YOU: "its agent needs you",
-        UNKNOWN: "ae can't tell what its agent is doing",
-    }
-    doing = [agents.refresh(agents.get(name)).doing for name in names]
-    return next((why[one] for one in doing if one in why), "")
 
 
 def _lead_called(name: str) -> str:

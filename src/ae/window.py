@@ -139,7 +139,7 @@ class Window:
         # Eager, or it waits a second for a key that might follow.
         keys.add("escape", eager=True)(lambda event: panel.escape())
         keys.add("backspace", filter=~asks)(lambda event: panel.erase())
-        keys.add(Keys.Any, filter=~asks)(lambda event: panel.type(event.data))
+        keys.add(Keys.Any, filter=~asks)(lambda event: panel.press(event.data))
         keys.add(Keys.BracketedPaste, filter=~asks)(lambda event: panel.type(event.data))
 
         # A new line in it must not count as enter, nor break the line it's typed on.
