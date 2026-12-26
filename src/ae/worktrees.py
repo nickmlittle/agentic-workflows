@@ -354,6 +354,8 @@ def delete(
 ) -> bool:
     """Delete the folder, and its branch if that has nothing main hasn't. Whether the branch went.
 
+    `tell` hears only what didn't go as it should.
+
     The owner has seen what would be lost. So if anything has changed since, nothing goes. Only
     if they know that an agent is `at_work` there may it have changed more files, or committed
     to a branch that's kept.
@@ -363,18 +365,17 @@ def delete(
     _wait_until_unused(found.tree.folder)
     now = _as_it_was(found, at_work)  # an agent can still write or commit as it closes
     # git refuses if there are such files, so without --force it looks for new ones once more.
-    _remove(found.tree, tell, *(["--force"] if now.files else []))
-    if not found.branch_goes:
-        return False
     said: list[str] = []
-    try:
-        theirs = found.on_origin if found.origin_goes else None
-        _delete_branch(found.tree.main, now.branch, now.tip, theirs, said.append)
-    except AeError as error:  # the folder is gone all the same
-        said.append(str(error))
+    _remove(found.tree, said.append, *(["--force"] if now.files else []))
+    if found.branch_goes:
+        try:
+            theirs = found.on_origin if found.origin_goes else None
+            _delete_branch(found.tree.main, now.branch, now.tip, theirs, said.append)
+        except AeError as error:  # the folder is gone all the same
+            said.append(str(error))
     went = f"Deleted the branch {now.branch}."
     for line in said:
-        if line != went:
+        if line not in (went, f"Removed {found.tree.folder}."):
             tell(line)
     return went in said
 

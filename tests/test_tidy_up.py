@@ -183,7 +183,7 @@ def test_example_1_a_squash_merged_worktree_shows_as_merged_even_in_a_repo_ae_ne
 
     assert not tree.exists()
     assert branches(git, repo) == on_github(git, repo) == ["main"]
-    assert "Deleted bird-log colour-picker and its branch." in here.text
+    assert here.panel.message == "Deleted bird-log colour-picker and its branch."
 
 
 def test_example_2_d_on_one_that_is_not_merged_deletes_the_folder_and_the_branch_is_still_there(
@@ -203,7 +203,8 @@ def test_example_2_d_on_one_that_is_not_merged_deletes_the_folder_and_the_branch
 
     assert not tree.exists()
     assert git("rev-parse", "11-teapot-zoom", cwd=repo) == tip
-    assert "Its branch is kept, with 2 commits." in flat(here)
+    said = "Deleted harbor-shop 11-teapot-zoom. Its branch is kept, with 2 commits."
+    assert here.panel.message == said
 
 
 def test_example_5_without_github_it_says_cant_tell_for_any_it_cant_be_sure_are_merged(
@@ -241,13 +242,15 @@ def test_commits_added_after_a_squash_merge_mean_it_is_not_merged(
     squash(tree, 19)
     tip = commit(tree, "typo.txt")
 
-    here = tidy_up()
+    here = tidy_up((100, 30))
 
     assert "1 commit since #19 merged" in under(here, "Not merged: its branch is kept")
     here.to("16-metric-units")
-    assert "#19 merged, but 1 commit was added after it." in here.text
+    assert "#19 merged, but 1 commit was added after it. Only here." in here.text
+    assert "keeps the branch with its 1 commit." in here.text
 
     press(here, "d")
+    assert here.panel.message.endswith("Its branch is kept, with 1 commit.")
     assert not tree.exists() and git("rev-parse", "16-metric-units", cwd=repo) == tip
     assert "16-metric-units" in on_github(git, repo)
 

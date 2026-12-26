@@ -120,13 +120,18 @@ def _agent_is(one: Listed) -> str:
     return {STARTING: "starting", NEEDS_YOU: "waiting for you"}.get(doing, "working")
 
 
+def _own(found: worktrees.Found) -> int:
+    """How many commits main hasn't got: after a squash, only those that came later."""
+    return found.since or found.commits
+
+
 def _where(found: worktrees.Found) -> str:
-    """Where its commits are besides here."""
+    """Where those are besides here."""
     if found.around.base and found.around.base.local:
         return "only here"
     if not found.only_here:
         return "on GitHub too"
-    return "only here" if found.only_here == found.commits else f"{found.only_here} only here"
+    return "only here" if found.only_here >= _own(found) else f"{found.only_here} only here"
 
 
 def _pull_words(pull: worktrees.Pull) -> str:
@@ -219,7 +224,9 @@ def _about(one: Listed, wide: int, whole: bool) -> str:
         return " ".join(filter(None, [name, _in_the_way(one)]))
     if one.at_work:
         minutes = int(max(0, agents.clock() - one.at_work[2]) // 60)
-        busy = f"Its agent has been {_agent_is(one)} for {_count(minutes, 'minute')}."
+        busy = f"Its agent is {_agent_is(one)}."
+        if minutes:
+            busy = f"Its agent has been {_agent_is(one)} for {_count(minutes, 'minute')}."
     elif state.files:
         busy = f"{_count(len(state.files), 'file')} not committed."
     who = short = ""
@@ -263,7 +270,7 @@ def _what_d_does(one: Listed, wide: int, only: bool) -> str:
     elif not state.branch:
         says = ["d deletes the folder. It has no branch of its own."]
     else:
-        with_it = f" with its {_count(found.commits, 'commit')}" if found.commits else ""
+        with_it = f" with its {_count(_own(found), 'commit')}" if found.commits else ""
         says = [f"d deletes the folder and keeps the branch{with_it}."]
         if found.keeps:
             says.insert(0, f"d deletes the folder and keeps the branch, as {found.keeps}.")
@@ -544,7 +551,7 @@ def _what_is_kept(one: Listed) -> str:
     if not found.commits:
         return f"The branch {plain(state.branch)} is kept, but it has none of this."
     many = len(state.files) + len(state.env) > 1 or one.at_work
-    return (f"The branch {plain(state.branch)} is kept with its {_count(found.commits, 'commit')}, "
+    return (f"The branch {plain(state.branch)} is kept with its {_count(_own(found), 'commit')}, "
             f"but {'these are' if many else 'this is'}n't in it.")
 
 
@@ -672,7 +679,7 @@ def _what_came_of(result: tidying.Deleted) -> str:
     kept = [one for one, went in gone if not went and one.found.state.branch]
     if len(gone) == 1:
         one, went = gone[0]
-        commits = one.found.commits
+        commits = _own(one.found)
         if went:
             empty = "empty " if one.found.kind == EMPTY else ""
             said.append(f"Deleted {_named(one)} and its {empty}branch.")
