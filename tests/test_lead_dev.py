@@ -1029,3 +1029,141 @@ def test_what_was_left_to_read_by_a_panel_that_was_closed_is_gone(imports, dev):
 def test_an_answer_may_have_brackets_in_its_text(imports, dev, long):
     dev.answers["18-import"] = {**COPY, "long": long}
     assert f'Lead dev: "{long}"' in tidy_up().choose("Ask a lead dev about it").to("18-import").text
+
+
+# From the second review
+
+
+def test_a_commit_runs_no_hook_from_gits_settings_either(shop, fix, git, home, monkeypatch):
+    """git runs those since 2.54, also with another hooks folder. An older one runs none anyway."""
+    tree, ran, seen, really = shop["cards"], home / "ran.txt", [], worktrees._ask
+    for name, event in (("share.it", "post-commit"), ("Check", "pre-commit"), ("x", "post-index-change")):
+        git("config", f"hook.{name}.event", event, cwd=tree)
+        git("config", f"hook.{name}.command", f'echo {name} >> "{ran.as_posix()}"', cwd=tree)
+
+    def ask(folder, *args, **more):
+        seen.append(args)
+        return really(folder, *args, **more)
+
+    monkeypatch.setattr(worktrees, "_ask", ask)
+    fix(tree, "commit")
+
+    assert not ran.exists()
+    assert git("status", "--porcelain", cwd=tree) == ""
+    changing = [args for args in seen if "add" in args or "commit" in args]
+    assert len(changing) == 2
+    for args in changing:
+        for name in ("share.it", "Check", "x"):
+            assert f"hook.{name}.enabled=false" in args
+
+
+def test_a_hook_that_cannot_be_switched_off_stops_the_commit(shop, fix, git):
+    """git takes what's before the first = for the setting's name."""
+    tree = shop["cards"]
+    git("config", "hook.a=b.event", "post-commit", cwd=tree)
+    git("config", "hook.a=b.command", "true", cwd=tree)
+    before = git("rev-parse", "HEAD", cwd=tree)
+
+    with pytest.raises(AeError, match="switch off"):
+        fix(tree, "commit")
+
+    assert git("rev-parse", "HEAD", cwd=tree) == before
+
+
+@pytest.mark.parametrize("name", [
+    "service_account.json", "gcp-service-account.json", "client_secret_123.apps.json",
+    "app.env.local", "prod.env.bak", "aws-credentials.csv", "credentials-live.yml",
+    "app-secrets.yaml", "sam_accessKeys.csv", "rootkey.csv", "deploy_rsa", "office.ovpn",
+    ".vault_pass", ".my.cnf", ".s3cfg"])
+def test_other_usual_names_of_secret_files_are_known(name):
+    assert worktrees.holds_secrets(name) and worktrees.holds_secrets(f"config/{name.upper()}")
+
+
+@pytest.mark.parametrize("name", [
+    "price.txt", "src/environment.ts", "src/env.py", "keys.md", "accounts.json", "secretary.txt",
+    "src/service.py", "package.json", "vite-env.d.ts"])
+def test_ordinary_files_are_not_taken_for_secrets(name):
+    assert not worktrees.holds_secrets(name)
+
+
+def test_without_github_a_fix_does_not_make_it_can_go(new_repo, new_tree, github, dev):
+    repo = new_repo("shop")
+    for name in ("one", "two"):
+        (new_tree(repo, name, pushed=True) / ".env.local").write_text("KEY=1\n", encoding="utf-8")
+        dev.answers[name] = COPY
+    github.is_out_of_reach()
+    here = tidy_up().choose("Ask a lead dev about all 2", "Fix the 2", "Do all 2")
+
+    assert here.panel.message == (
+        "Fixed 2. ae can't tell if they're merged, so they aren't ticked.")
+    assert "[x]" not in here.text and "can go" not in under(here, "Can't tell")
+    assert flat(here).count("your call: can't tell if it's merged") == 2
+
+
+def test_without_github_one_that_is_fixed_by_itself_says_so_too(new_repo, new_tree, github, dev):
+    tree = new_tree(new_repo("shop"), "one", pushed=True)
+    (tree / ".env.local").write_text("KEY=1\n", encoding="utf-8")
+    dev.answers["one"] = COPY
+    github.is_out_of_reach()
+
+    here = press(tidy_up().choose("Ask a lead dev about it").to("one"), "f")
+
+    assert here.panel.message == (
+        "Copied .env.local to shop. ae can't tell if it's merged, so it isn't ticked.")
+    press(here.to("one"), "d")
+    assert not tree.exists()  # nothing was in the way
+
+
+def test_a_branch_that_two_worktrees_have_is_not_committed_to(shop, dev, git):
+    """The other one would then show what was committed as deleted."""
+    tree = shop["cards"]
+    git("worktree", "add", "--force", tree.with_name("again"), "cards", cwd=tree)
+    dev.answers["cards"] = {"says": "fix", "files": "commit"}
+
+    here = press(tidy_up((120, 40)).to("shop  cards"), "a")
+
+    assert "your call: ae can't fix this one" in here.text
+    assert "another worktree has cards too" in dev.facts["cards"]
+
+
+def test_one_that_was_deleted_by_hand_is_not_said_to_be_there(imports, dev):
+    dev.answers["18-import"] = COPY
+    here = tidy_up().choose("Ask a lead dev about it").to("18-import")
+    worktrees.shutil.rmtree(imports)
+
+    press(here, "f")
+
+    assert "Couldn't copy .env.local" in here.panel.message
+    assert "Nothing was lost" not in here.panel.message
+    assert "try again" not in here.panel.message
+
+
+def test_what_was_done_is_said_too_if_it_changed_meanwhile(shop, dev, meanwhile):
+    tree = shop["cards"]
+    here = tidy_up((100, 40)).choose("Ask a lead dev about all 4").to("cards")
+    meanwhile(lambda: (tree / "late.txt").write_text("x", encoding="utf-8"))
+
+    press(here, "f")
+
+    assert here.panel.message == (
+        "Committed the 2 files to the branch cards. But shop cards changed while ae was fixing "
+        "it. Nothing was lost: it's still in shop cards.")
+
+
+def test_two_with_env_files_that_differ_can_both_be_kept(new_repo, new_tree, dev):
+    """The second one can't have the name any more, so ae first says what it would be called."""
+    repo = new_repo("shop")
+    for name in ("one", "two"):
+        (new_tree(repo, name) / ".env.local").write_text(f"KEY={name}\n", encoding="utf-8")
+        dev.answers[name] = COPY
+    here = tidy_up().choose("Ask a lead dev about all 2", "Fix the 2", "Do all 2")
+
+    assert "Fixed 1. It can go now, and is ticked." in here.panel.message
+    assert "Couldn't copy .env.local: shop has another one now." in here.panel.message
+    assert "You can try again." in here.panel.message
+    assert "! fix: keep its .env.local beside shop's" in here.text
+    here.to("fix: keep its")
+    press(here, "f")
+    kept = sorted(file.name for file in repo.glob(".env.local*"))
+    assert len(kept) == 2 and kept[1].startswith(".env.local.from-")
+    assert {(repo / one).read_text(encoding="utf-8") for one in kept} == {"KEY=one\n", "KEY=two\n"}

@@ -139,6 +139,14 @@ class NotPutRight(AeError):
         bare = [replace(found.state, files=(), env=()) for found in (mine, others)]
         return self.changed and not self.now.loses and bare[0] == bare[1] and mine.kind == others.kind
 
+    def only_main_has_changed(self, one: Listed) -> bool:
+        """Whether all is as it was there, and only the main folder has other .env files now."""
+        mine, others = self.now.found, one.found
+        same = [(replace(found.state, env=()), [(file.name, file.mark) for file in found.state.env])
+                for found in (mine, others)]
+        return (self.changed and not self.was_done and not self.now.at_work
+                and same[0] == same[1] and mine.kind == others.kind)
+
 
 def delete(chosen: Sequence[Listed], tell: worktrees.Tell) -> Deleted:
     """Delete those, which the owner has seen, and knows what they'd lose with them.

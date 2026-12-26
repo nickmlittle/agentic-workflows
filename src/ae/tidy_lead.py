@@ -16,7 +16,7 @@ from ae import agents, worktrees
 from ae.commands import worktrees as tidying
 from ae.commands.worktrees import Listed
 from ae.errors import AeError
-from ae.lead_dev import CAN_GO, YOUR_CALL, Advice, LeadDev, Stopped
+from ae.lead_dev import CAN_GO, CANNOT_TELL, YOUR_CALL, Advice, LeadDev, Stopped
 from ae.panel import Frame, Panel, in_words
 from ae.plain import joined, plain
 from ae.worktrees import COMMIT, LET_GO, Fix
@@ -374,11 +374,9 @@ class Reading:
             otherwise()
 
     def _end(self) -> None:
-        """Ticked only now, so that nothing changes while the owner chooses. Never one that would
-        lose something, or that ae can't tell is merged."""
+        """Ticked only now, so that nothing changes while the owner chooses."""
         self.state = DONE
-        can = [one for one in self.listing.in_order
-               if self._may_tick(one) and one.found.kind != worktrees.UNSURE]
+        can = [one for one in self.listing.in_order if self._may_tick(one)]
         self.listing.ticked.update(one.id for one in can)
         ticked = "It found none that can go as they are"
         if can:
@@ -389,8 +387,10 @@ class Reading:
                      "Nothing is changed or deleted until you do it.")
 
     def _may_tick(self, one: Listed) -> bool:
-        advice = self.advice(one)
-        return bool(advice) and advice.says == CAN_GO and not one.loses and not one.found.state.stays
+        """Never one that would lose something, or that ae can't tell is merged."""
+        advice, found = self.advice(one), one.found
+        return (bool(advice) and advice.says == CAN_GO and not one.loses
+                and not found.state.stays and found.kind != worktrees.UNSURE)
 
     # Its fixes, which ae does
 
@@ -403,6 +403,12 @@ class Reading:
         done: list[tuple[Listed, Words, Said]] = []  # as they are now
         failed: list[tuple[Listed, str, bool]] = []  # why, and whether it can be tried again
 
+        def add(now: Listed, words: Words, said: Said, why: str) -> None:
+            advice = Advice(CAN_GO, why, said.advice.after)
+            if now.is_out_of_reach:
+                advice = CANNOT_TELL
+            done.append((now, words, Said(advice, now, said.by_itself and len(todo) == 1)))
+
         def work(tell) -> str:
             for one, said, _ in todo:
                 if said.advice.fix.files == COMMIT:  # before anything is changed
@@ -414,29 +420,28 @@ class Reading:
                     now = tidying.put_right(one, said.advice.fix)
                 except tidying.NotPutRight as error:
                     if error.is_needless(one):
-                        advice = Advice(CAN_GO, "nothing is in the way now", said.advice.after)
-                        by_itself = said.by_itself and len(todo) == 1
                         words = replace(words, did="Nothing is in the way any more.")
-                        done.append((error.now, words, Said(advice, error.now, by_itself)))
+                        add(error.now, words, said, "nothing is in the way now")
                         continue
                     if error.was_done:
                         self.panel.post(partial(self._still, error.now, said, None))
-                        failed.append((one, f"{named(one)} changed while ae was fixing it", False))
+                        failed.append((one, f"{words.did} But {named(one)} changed while ae was "
+                                       "fixing it", False))
                         continue
-                    fix = said.advice.fix
-                    if error.changed:
+                    fix, why = said.advice.fix, as_a_part(str(error))
+                    by_main = error.only_main_has_changed(one)
+                    if by_main:  # such as by the fix for the one before
+                        why = f"{plain(one.project)} has another one now"
+                    if error.changed and not by_main:
                         fix = None
                     else:
                         fix = worktrees.fix_for(error.now.found, fix.files, fix.env)
                     self.panel.post(partial(self._still, error.now, said, fix))
-                    failed.append((one, f"{words.cannot}: {as_a_part(str(error))}", bool(fix)))
+                    failed.append((one, f"{words.cannot}: {why}", bool(fix)))
                 except (AeError, OSError) as error:
                     failed.append((one, f"{words.cannot}: {as_a_part(in_words(error))}", True))
                 else:
-                    now = replace(now, let_go=words.let_go)
-                    advice = Advice(CAN_GO, words.now, said.advice.after)
-                    by_itself = said.by_itself and len(todo) == 1
-                    done.append((now, words, Said(advice, now, by_itself)))
+                    add(replace(now, let_go=words.let_go), words, said, words.now)
             return ""
 
         def finish(_: str) -> None:
@@ -476,19 +481,29 @@ def _what_was_fixed(
 ) -> str:
     said = []
     if len(done) == 1 and not failed:
-        now, words, last = done[0]
-        said.append(words.did)
-        if now.loses:
-            said.append("Something else is in the way now. Look at it again.")
-        else:
-            said.append("It can go now: d deletes it." if last.by_itself
-                        else "It can go now, and is ticked.")
+        said.append(done[0][1].did)
     elif done:
-        can = "It can go now, and is" if len(done) == 1 else "They can go now, and are"
-        said.append(f"Fixed {len(done)}. {can} ticked.")
+        said.append(f"Fixed {len(done)}.")
+    unsure = [now for now, _, _ in done if now.found.kind == worktrees.UNSURE]
+    sure = len(done) - len(unsure)
+    if done and done[0][2].by_itself:  # which ticks nothing
+        said.append("ae can't tell if it's merged. d deletes its folder." if unsure
+                    else "It can go now: d deletes it.")
+    else:
+        if sure:
+            who = "It" if len(done) == 1 else str(sure) if unsure else "They"
+            said.append(f"{who} can go now, and {'is' if sure == 1 else 'are'} ticked.")
+        if unsure:
+            one_ = len(unsure) == 1
+            they = "it's" if one_ else "they're"
+            if sure:
+                they = f"the other {'one is' if one_ else f'{len(unsure)} are'}"
+            said.append(f"ae can't tell if {they} merged, so {'it isn' if one_ else 'they aren'}'t ticked.")
     for one, why, again in failed:
-        kept = ", which wasn't deleted" if to_delete else ""
-        said.append(f"{why.rstrip('.')}. Nothing was lost: it's still in {named(one)}{kept}."
-                    f"{' You can try again.' if again else ''}")
+        said.append(f"{why.rstrip('.')}.")
+        if one.found.tree.folder.exists():
+            kept = ", which wasn't deleted" if to_delete else ""
+            said.append(f"Nothing was lost: it's still in {named(one)}{kept}."
+                        f"{' You can try again.' if again else ''}")
     return " ".join(said)
 

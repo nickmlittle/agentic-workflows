@@ -2,6 +2,7 @@
 
 import shutil
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -213,3 +214,16 @@ def test_a_failed_start_gives_its_place_back(ae, opened, standin_terminal, monke
         assert "broken" in ae("open", "two").stderr
 
     opened("three")
+
+
+def test_the_lead_dev_of_tidy_up_takes_no_place(shop, opened, standin_terminal):
+    """It's on no ticket, and changes nothing."""
+    opened("login")
+    start = tools.Start("ae-lead-dev", shop.parent, "Hello")
+
+    agents.launch(tools.get("standin"), start, shop.parent, standin_terminal, agents.LEAD_DEV)
+    opened("header")  # the second of two
+    assert sorted(_open_now()) == ["ae-lead-dev", "shop-header", "shop-login"]
+
+    agents.launch(tools.get("standin"), replace(start, name="other-lead-dev"), shop.parent,
+                  standin_terminal, agents.LEAD_DEV)  # also when it's full

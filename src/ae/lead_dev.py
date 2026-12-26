@@ -281,6 +281,10 @@ def _read(said: str, number: str) -> dict[str, Any]:
     return {}
 
 
+CANNOT_TELL = Advice(YOUR_CALL, "can't tell if it's merged",
+                     "Only GitHub can say whether it's merged. Look again later.")
+
+
 def understood(answer: dict[str, Any], one: Listed) -> Advice:
     """Only text, and a fix that ae knows and can do here. What it says never counts over what
     ae sees itself."""
@@ -308,6 +312,5 @@ def understood(answer: dict[str, Any], one: Listed) -> Advice:
             return Advice(FIX, long=long, fix=fix, after=sentence("after"))
         return Advice(YOUR_CALL, why or "ae can't fix this one", long)
     if says in (CAN_GO, FIX) and one.is_out_of_reach:
-        return Advice(YOUR_CALL, "can't tell if it's merged",
-                      "Only GitHub can say whether it's merged. Look again later.")
+        return CANNOT_TELL
     return Advice(CAN_GO if says == FIX else says, why, long)

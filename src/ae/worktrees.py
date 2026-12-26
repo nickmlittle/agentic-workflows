@@ -407,12 +407,14 @@ BESIDE = ".from-"  # and the task, in the name of a .env file kept beside the ma
 # Files that usually hold secrets, by name, whatever the capitals, and folders of such a name. The
 # lead dev can't open them, and ae never commits one.
 SECRETS = (
-    ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
-    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", "_netrc", ".npmrc",
+    ".env*", "*.env", "*.env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
+    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_rsa", ".netrc", "_netrc", ".npmrc",
     ".yarnrc.yml", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials", ".dockercfg",
-    "credentials", "credentials.*", "*credentials*.json", "secret.*", "secrets.*", "*.secret",
-    "*.secrets", "service-account*.json", "*serviceaccount*.json", "kubeconfig*", "*.tfvars",
-    "*.tfvars.json", "*.tfstate*",
+    "credentials", "credentials.*", "*credentials*.json", "*credentials*.csv", "*credentials*.y*ml",
+    "secret.*", "secrets.*", "*.secret", "*.secrets", "*secrets*.json", "*secrets*.y*ml",
+    "*service-account*.json", "*service_account*.json", "*serviceaccount*.json",
+    "client_secret*.json", "*accesskeys*.csv", "rootkey*.csv", "kubeconfig*", "*.tfvars",
+    "*.tfvars.json", "*.tfstate*", "*.ovpn", ".vault*", ".my.cnf", ".s3cfg",
 )
 SECRET_FOLDERS = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
 
@@ -472,6 +474,8 @@ def why_not_commit(found: Found) -> str:
         return "no branch is checked out there"
     if found.keeps == START_FROM_IT:
         return f"others start from {state.branch}"
+    if state.branch in found.around.twice:  # and would seem to have undone it
+        return f"another worktree has {state.branch} too"
     own, _ = _git_folders(found.tree.folder) or (None, None)
     under_way = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
     if own is None or any((own / name).exists() for name in under_way):
@@ -580,15 +584,15 @@ def _commit_all(found: Found) -> None:
         raise AeError(f"Not committed, as {why}.")
     folder, (own, _, _) = found.tree.folder, _where_it_is(found.tree)
     _must_know_who(folder)
-    index, expected = own / "index", set(_names_changed(folder))
+    no_hooks = _without_hooks(folder, own)
+    index, expected = own / "index", set(_names_changed(folder, no_hooks))
     before = index.read_bytes() if index.exists() else None
     tip = _ask(folder, "rev-parse", "HEAD").stdout
-    no_hooks = ("-c", f"core.hooksPath={own / 'no-hooks'}")
     try:
         added = _ask(folder, *no_hooks, "add", "--all")
         if added.returncode:
             raise AeError(_why(added))
-        now = _names_changed(folder)
+        now = _names_changed(folder, no_hooks)
         if set(now) - expected:
             raise AeError("It changed meanwhile.", "Look at it again.")
         if any(code[0] != "D" and holds_secrets(name) for name, code in now.items()):
@@ -610,9 +614,27 @@ def _commit_all(found: Found) -> None:
         raise
 
 
-def _names_changed(folder: Path) -> dict[str, str]:
-    """Each file that isn't as in the last commit, and git's two letters for how."""
-    done = _ask(folder, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames",
+def _without_hooks(folder: Path, own: Path) -> tuple[str, ...]:
+    """What to give git so that it runs no hook: none from a folder, nor from its settings, which
+    can have some since git 2.54."""
+    off = ["-c", f"core.hooksPath={own / 'no-hooks'}"]
+    done = _ask(folder, "config", "-z", "--name-only", "--get-regexp", r"^hook\.")
+    if done.returncode not in (0, 1):  # 1 is none
+        raise AeError(f"Can't tell which hooks git has. {_why(done)}")
+    names = {key.split(".", 1)[1].rpartition(".")[0] for key in done.stdout.split("\0") if key}
+    for name in sorted(names - {""}):
+        if "=" in name:  # where git takes the setting's name to end
+            raise AeError(f"ae can't switch off git's hook {name}, and it might push.")
+        off += ["-c", f"hook.{name}.enabled=false"]
+    return tuple(off)
+
+
+def _names_changed(folder: Path, no_hooks: tuple[str, ...]) -> dict[str, str]:
+    """Each file that isn't as in the last commit, and git's two letters for how.
+
+    This too can run a hook, as git saves what it finds out about the files.
+    """
+    done = _ask(folder, *no_hooks, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames",
                 "--ignore-submodules=none")
     if done.returncode:
         raise AeError(f"git status failed in {folder}. {_why(done)}")
