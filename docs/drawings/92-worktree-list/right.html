@@ -11,7 +11,7 @@ window.work = {
   title: "Tidy up: every worktree, and deleting them",
   version: "v4",
   page: "../91-worktree-list/v4.html",
-  finished: "",
+  finished: "b01ec35",
 
   // mark: the reviewer's: "same", "different" or "missing". Empty: nobody has checked it.
   examples: [
@@ -31,6 +31,8 @@ window.work = {
     "One that git can't delete safely, such as a locked one, says so in the list, and d says why. The signed-off version didn't show this.",
     "A repo that can't be looked at is named below the list, and a slow one while ae is still looking at it.",
     "Branches that others start from, such as develop, are kept even if all of it is on main.",
+    "A branch stays on GitHub if another pull request from it is still open, and d says so.",
+    "In a project kept on this laptop, one that isn't on main here is under \"Can't tell if it's merged\".",
   ],
 
   // The same state in a window of the same size, with the same made-up worktrees.
