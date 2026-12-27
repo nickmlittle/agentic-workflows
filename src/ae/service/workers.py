@@ -328,11 +328,14 @@ class Worker:
 def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
     folder = job.folder.resolve()
     writes, keeps = _places(folder)
+    # Codex's sandbox on Windows runs programs from Codex's own folder, and nobody could try it without those.
+    remembers = () if WINDOWS and job.tool == "codex" else worker.REMEMBERS
     box = sessions.Sandbox(
-        writes=(*writes, temporary) if job.role == worker.BUILDER else (temporary,),
+        writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else (temporary,),
         # What a tool lets everyone write in, such as the folder it's in, has to be shut by name.
         keeps=keeps if job.role == worker.BUILDER else (folder, _git(folder, "--git-common-dir")),
-        hides=(*(Path.home() / place for place in worker.SIGN_INS), settings.config_dir(), settings.data_dir()),
+        hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
+               *env_files(folder)),
         hides_named=worker.ENV_FILES,
         # Not in its temporary folder, as tests make such files. On Windows that's in the home folder, and
         # Codex goes through all of these each time there.
@@ -345,6 +348,7 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         return worker.needs_no_yes(job.role, command, job.standing, lambda place: box.may_read(folder / place))
 
     never = worker.never(job.role, job.merges)
+    back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
@@ -352,14 +356,30 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env=_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
-        without=[name for name, value in os.environ.items()
-                 if worker.is_a_key(name, value) and not name.startswith("GIT_CONFIG_")],
+        without=[name for name in back if not worker.is_a_proxy(name)],
+        not_for_commands=[name for name in back if worker.is_a_proxy(name)],
     )
 
 
 def cache_of(folder: Path) -> Path:
     """What a worktree's setup, its builder and its checks share, so that they work offline. Use it with `caches`."""
     return _git(folder, "--git-dir") / "ae-cache"
+
+
+def _made(cache: Path) -> Path:
+    """It has to be there before the start, or whoever makes it could make it a link."""
+    if cache.is_symlink():
+        raise AeError(f"{cache} leads elsewhere, so no agent gets it.", "Look at who made it, and delete it.")
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
+
+
+def env_files(folder: Path) -> list[Path]:
+    """Those in a worktree that git doesn't keep. What's shut by its own place keeps the folders it's in where they
+    are too. By its name alone it could be read once one of those was moved to where the names aren't shut."""
+    listed = _told(folder, "ls-files", "--others", "-z", "--", *(f":(icase,glob)**/{name}" for name in worker.ENV_FILES))
+    # A package's own is no secret, and the package has to be able to go.
+    return [folder / name for name in listed.split("\0") if name and "node_modules" not in Path(name).parts]
 
 
 def caches(place: Path) -> dict[str, str]:
@@ -444,7 +464,11 @@ def _git(folder: Path, *what: str) -> Path:
 
 
 def _ask(folder: Path, *what: str) -> str:
+    return _told(folder, *what).strip()
+
+
+def _told(folder: Path, *what: str) -> str:
     done = process.run(["git", *what], folder, timeout=process.QUICK)
     if done.returncode:
         raise AeError(f"git can't tell about {folder}: {done.stderr.strip() or 'it said nothing'}")
-    return done.stdout.strip()
+    return done.stdout

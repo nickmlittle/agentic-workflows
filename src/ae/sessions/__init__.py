@@ -84,7 +84,8 @@ class Sandbox:
     about, or refused if it only reads.
     """
 
-    writes: Sequence[Path] = ()  # folders and files, and nowhere else
+    # Folders and files, and nowhere else. What's named here can't be moved or deleted itself.
+    writes: Sequence[Path] = ()
     keeps: Sequence[Path] = ()  # what stays as it is in there, also if it isn't there yet
     hides: Sequence[Path] = ()  # what it can't read
     hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything
@@ -158,6 +159,7 @@ class Start:
     env: Mapping[str, str] = field(default_factory=dict)  # over what ae itself has
     # Variables with a sign-in, which the agent's commands don't get. The tool may still need one for itself.
     without: Sequence[str] = ()
+    not_for_commands: Sequence[str] = ()  # nor these. The tool itself always gets them, such as a proxy to get out by
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:

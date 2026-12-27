@@ -26,11 +26,23 @@ SIGN_INS = (
     "Library/Keychains",  # a Mac's keychain, which looks things up in there
     ".npmrc", ".yarnrc.yml", ".pypirc", ".codex/auth.json", ".claude/.credentials.json",
 )
+# There too: what browsers, shells and AI tools remember. A browser keeps the key of ae's page too.
+REMEMBERS = (
+    "Library/Cookies", ".codex", ".claude", ".claude.json",
+    *(f"Library/{kind}/{name}" for kind in ("Application Support", "Caches") for name in (
+        "Google", "Chromium", "Firefox", "Microsoft Edge", "BraveSoftware", "Arc", "Vivaldi", "com.operasoftware.Opera",
+        "Claude", "Code", "1Password")),
+    "Library/Caches/com.apple.Safari",
+    "Library/Safari", "Library/WebKit", "Library/HTTPStorages", "Library/Containers", "Library/Group Containers",
+    ".zsh_history", ".zsh_sessions", ".bash_history", ".bash_sessions", ".python_history", ".node_repl_history",
+)
 # Not `.env.example`, which is there to be read.
-ENV_FILES = (".env", ".env.local", ".env.*.local", ".env.dev", ".env.development", ".env.test", ".env.staging",
-             ".env.prod", ".env.production")
+ENV_FILES = (".env", ".envrc", ".env.local", ".env.*.local", *(f".env.{name}" for name in (
+    "dev", "development", "test", "testing", "ci", "qa", "uat", "acc", "acceptance", "int", "integration", "preview",
+    "stage", "staging", "demo", "sandbox", "live", "prod", "production", "private", "secret", "secrets", "keys",
+    "bak", "backup", "old")))
 
-# Variables that hold one, by their name or by a password in an address. A proxy's is needed to get out.
+# Variables that hold one, by their name or by a password in an address.
 KEY_NAME = re.compile(
     r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|(?<![A-Z])PASS|SSHPASS|APIKEY|(?<!^OLD)(?<!^)PWD)$",
     re.IGNORECASE)
@@ -108,6 +120,8 @@ judge, as nobody else knows.
 - Wait for whatever you start before you report. It's ended when you are.
 - {network}
 - `.env` files, sign-ins and keys are shut for you, and so are the owner's add-ons. Do without.
+- If a command says a lot, keep only what you need of it, such as with `tail`, or send it to a file in your \
+temporary folder. What your tool puts aside for you, you can't read.
 - If something is refused, it's meant to be. Don't look for a way around it. If you can't do the work \
 without it, say so in your report.\
 """
@@ -161,7 +175,20 @@ def told(role: str, network: bool, merges: bool = False) -> str:
 
 def is_a_key(name: str, value: str) -> bool:
     """Whether this variable has a sign-in, as far as it shows."""
-    return bool(KEY_NAME.search(name) or WITH_PASSWORD.search(value)) and not name.lower().endswith("_proxy")
+    return bool(KEY_NAME.search(name) or WITH_PASSWORD.search(value)) and not is_a_proxy(name)
+
+
+def is_a_proxy(name: str) -> bool:
+    return name.lower().endswith("_proxy")
+
+
+def is_kept_back(name: str, value: str, network: bool) -> bool:
+    """Whether what runs for the work goes without this variable of the owner's.
+
+    A proxy is only for work with the network: one on this laptop would be a way out. git counts its own
+    variables, so those are replaced instead.
+    """
+    return is_a_key(name, value) and not name.startswith("GIT_CONFIG_") or is_a_proxy(name) and not network
 
 
 def needs_no_yes(

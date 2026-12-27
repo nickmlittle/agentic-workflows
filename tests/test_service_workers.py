@@ -317,6 +317,38 @@ def test_neither_reads_sign_ins_keys_or_what_ae_keeps(start, role, home, tree):
     assert box.may_read(box.writes[-1] / "a-test/.env")
 
 
+@pytest.mark.parametrize("name", [".envrc", ".env.uat", ".ENV.UAT", ".env.keys", ".env.uat.local"])
+def test_reads_no_env_file_by_any_of_its_usual_names(start, role, tree, name):
+    assert not start(role).limits.sandbox.may_read(tree / "deep" / name)
+
+
+def test_an_env_file_is_shut_by_its_own_place_too(start, tree):
+    """The tools then keep the folders it's in where they are. In its temporary folder the names aren't shut."""
+    (tree / ".gitignore").write_text(".env*\n", encoding="utf-8")
+    for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat", "node_modules/a/.env", "in/.env.test", "in/.env.example"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text("A=made-up", encoding="utf-8")
+    subprocess.run(["git", "add", "-f", "in/.env.test"], cwd=tree, check=True)
+    hides = [path for path in start().limits.sandbox.hides if tree.resolve() in path.parents]
+    # A package's own can go with its folder, and what git has can be read there anyway.
+    assert sorted(hides) == sorted(tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat"))
+
+
+@pytest.mark.parametrize("place", [
+    "Library/Application Support/Google/Chrome/Default/History", "Library/Caches/Google/Chrome/x", "Library/Safari/History.db",
+    ".zsh_history", ".zsh_sessions/x", ".bash_history", ".claude/projects/a/b.jsonl", ".claude.json", ".codex/sessions/x"])
+def test_neither_reads_what_browsers_shells_and_ai_tools_keep(start, role, home, place):
+    assert not start(role).limits.sandbox.may_read(home / place)
+
+
+def test_codex_on_windows_keeps_what_it_needs_of_its_own_folder(monkeypatch, tree, home, tmp_path):
+    """Its sandbox there runs programs from it. Nobody could try yet what happens if that's shut."""
+    monkeypatch.setattr(workers, "WINDOWS", True)
+    for tool in sessions.NAMES:
+        box = workers._start(workers.Job("reviewer", "a", tree, "x", tool), tmp_path, None).limits.sandbox
+        assert box.may_read(home / ".codex/x") == (tool == "codex") and not box.may_read(home / ".codex/auth.json")
+
+
 def test_only_works_in_a_worktree_on_a_branch(start, tree):
     subprocess.run(["git", "switch", "-q", "--detach"], cwd=tree, check=True)
     with pytest.raises(AeError, match="on a branch"):
@@ -414,6 +446,28 @@ def test_a_builder_shares_a_cache_with_the_checks_and_a_reviewer_does_not(start,
     assert not reviewer.limits.sandbox.may_change(cache / "uv/x")
     assert reviewer.limits.sandbox.may_change(Path(reviewer.env["UV_CACHE_DIR"]) / "x")
     assert builder.limits.sandbox.localhost and not reviewer.limits.sandbox.localhost
+
+
+def test_the_cache_is_there_and_named_by_itself(start, tree):
+    """Neither tool lets it be moved, deleted or replaced then, while what's in it can change."""
+    cache = workers.cache_of(tree)
+    assert cache in start().limits.sandbox.writes and cache.is_dir()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs more rights there")
+def test_a_cache_that_leads_elsewhere_is_not_used(start, tree, tmp_path):
+    workers.cache_of(tree).symlink_to(tmp_path)
+    with pytest.raises(AeError, match="leads elsewhere"):
+        start()
+    assert start("reviewer")
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_the_owners_proxy_is_for_the_tool_and_not_for_what_it_runs(start, role, monkeypatch, network):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    started = start(role, network=network)
+    assert ("HTTPS_PROXY" in started.not_for_commands) == (not network)
+    assert "HTTPS_PROXY" not in started.without
 
 
 def test_network_only_if_the_work_says_so(start, role):

@@ -131,6 +131,19 @@ def test_knows_a_key_by_its_name_or_a_password_in_it(name, value, is_one):
     assert worker.is_a_key(name, value) == is_one
 
 
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "http_proxy", "ALL_PROXY", "npm_config_https_proxy"])
+def test_the_owners_proxy_is_only_for_work_with_the_network(name):
+    """One on this laptop would be a way out."""
+    assert worker.is_kept_back(name, "http://127.0.0.1:3128", network=False)
+    assert not worker.is_kept_back(name, "http://127.0.0.1:3128", network=True)
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_a_key_is_kept_back_with_the_network_too(network):
+    assert worker.is_kept_back("SHOP_TOKEN", "x", network) and not worker.is_kept_back("PATH", "/bin", network)
+    assert not worker.is_kept_back("GIT_CONFIG_KEY_0", "x", network)  # git counts these, so they're replaced
+
+
 def test_what_cannot_be_read_is_asked_about():
     def may_read(place):
         return not place.endswith(".env")

@@ -117,6 +117,14 @@ class TestClaude(SessionContract):
         monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
         assert env() == {"SHOP_TOKEN": "", "A": "1"}  # or it couldn't sign in
 
+    @pytest.mark.parametrize("keys", [(), ("SHOP_TOKEN",)])
+    def test_only_the_tool_itself_gets_the_owners_proxy(self, open, box, keys):
+        """Its sandbox gives commands a proxy of its own in place of the usual ones. So only others are taken away."""
+        _, settings = self.sandbox(open(
+            limits=sessions.Limits(sandbox=box), without=keys,
+            not_for_commands=("HTTPS_PROXY", "no_proxy", "npm_config_https_proxy")))
+        assert settings["env"] == {"npm_config_https_proxy": "", **dict.fromkeys(keys, "")}
+
     def test_it_can_still_sign_in_as_its_settings_say(self, open, home):
         self.owners(home, env={"CLAUDE_CODE_USE_BEDROCK": "1"}, apiKeyHelper="echo $SHOP_LLM_KEY")
         args = json.loads(open(without=("AWS_SECRET_ACCESS_KEY", "SHOP_LLM_KEY", "SHOP_TOKEN")).hears("args"))
@@ -287,6 +295,7 @@ class TestCodex(SessionContract):
         agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)), env={"GH_TOKEN": "none"},
                      without=("SHOP_TOKEN",))
         settings = json.loads(agent.hears("settings"))
+        settings["config"]["permissions"][settings["config"]["default_permissions"]]["filesystem"].pop("/dev/ttys*", None)
         assert "sandbox" not in settings and settings["approvalPolicy"] == "never"
         config = settings["config"]
         assert config["shell_environment_policy"] == {
@@ -298,6 +307,31 @@ class TestCodex(SessionContract):
             str(folder.resolve()): "write", str((tmp_path / "temporary").resolve()): "write",
             str((folder / ".git").resolve()): "read", str((tmp_path / "temporary/kept").resolve()): "read",
             str((tmp_path / "keys").resolve()): "deny", f"{folder.resolve().as_posix()}/**/.env": "deny"}
+
+    def test_only_the_tool_itself_gets_the_owners_proxy(self, open, box, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+        agent = open(limits=sessions.Limits(sandbox=box), without=("SHOP_TOKEN",), not_for_commands=("HTTPS_PROXY",))
+        config = json.loads(agent.hears("settings"))["config"]
+        assert config["shell_environment_policy"]["exclude"] == ["SHOP_TOKEN", "HTTPS_PROXY"]
+        assert codex._without(agent.session._start) == {"SHOP_TOKEN": ""}  # what it's started without itself
+
+    @pytest.mark.parametrize("mac", [False, True])
+    def test_shuts_open_terminals_on_a_mac(self, open, box, monkeypatch, mac):
+        monkeypatch.setattr(codex, "MAC", mac)
+        config = json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]
+        files = config["permissions"][config["default_permissions"]]["filesystem"]
+        assert files.get("/dev/ttys*") == ("deny" if mac else None)
+
+    def test_can_still_run_itself_from_a_folder_that_is_shut(self, box, tmp_path):
+        """Its own tools for files are the same program, in the sandbox."""
+        start = sessions.Start("a", box.writes[0], limits=sessions.Limits(sandbox=box))
+        inside, beside = tmp_path / "keys/packages/1/codex", tmp_path / "bin/codex"
+
+        def files(program):
+            profile = codex._profile(start, "x", program)
+            return profile["permissions"]["x"]["filesystem"]
+
+        assert files(inside) == {**files(beside), str((tmp_path / "keys/packages").resolve()): "read"}
 
     def test_opens_the_network_only_if_told(self, open, box):
         config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, network=True))).hears("settings"))["config"]
