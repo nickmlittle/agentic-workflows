@@ -13,7 +13,7 @@ from session_contract import Listener, ProgramContract, soon
 
 from ae import process, sessions
 from ae.service import workers
-from ae.sessions import program
+from ae.sessions import codex, program  # noqa: F401, as some tests change `sessions.codex`
 
 STANDIN = Path(__file__).with_name("standin_sessions.py")
 WINDOWS = sys.platform == "win32"
@@ -212,7 +212,13 @@ def test_an_ae_that_crashes_leaves_nothing_running(standin, tmp_path, name):
 
 
 @pytest.mark.skipif(not program.READS_LATE, reason="only Python 3.10 on Windows can crash over this")
-def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path):
+@pytest.mark.parametrize("first, theirs", [
+    ("", ["of a session", "reads", "stops", "waits"]),
+    ("sessions.stop_all()", ["of a session", "reads", "stops", "waits"]),  # as `ae app` does
+    ("one.stop()", ["of a session", "reads", "waits"]),
+    ("one._close_input(); one._gone.wait()", ["reads", "waits"]),  # it ended by itself
+])
+def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path, first, theirs):
     """Windows calls `Sleep` here as each one leaves, which is after Python has joined it."""
     code = (
         "import atexit, ctypes, sys, threading; from ctypes import c_void_p; from pathlib import Path\n"
@@ -222,24 +228,27 @@ def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path):
         "kernel.FlsAlloc.argtypes, kernel.FlsSetValue.argtypes = (c_void_p,), (ctypes.c_uint32, c_void_p)\n"
         "slot = kernel.FlsAlloc(ctypes.cast(kernel.Sleep, c_void_p))\n"
         "def leaves_slowly(who):\n"
+        "    if threading.current_thread() is threading.main_thread(): return\n"
         "    kernel.FlsSetValue(slot, 150)\n"
         "    threads[who] = kernel.OpenThread(0x100000, False, threading.get_native_id())\n"
         "def say(): print(sorted((who, kernel.WaitForSingleObject(one, 0)) for who, one in threads.items()))\n"
         "atexit.register(say)\n"  # before ae's own, so it's called after that
-        "from ae.sessions import program\n"
+        "from ae import sessions; from ae.sessions import program\n"
         "class Slow(program.Program):\n"
         "    def stop(self): leaves_slowly('stops'); super().stop()\n"
         "up = threading.Event()\n"
         "def heard(line): leaves_slowly('reads'); up.set()\n"
         "waits = 'import sys; print(1, flush=True); sys.stdin.read()'\n"
         "one = Slow([sys.executable, '-c', waits], Path.cwd(), 'a', heard, lambda code: leaves_slowly('waits'))\n"
-        "def other(): leaves_slowly('of a session'); one._gone.wait()\n"
-        "threading.Thread(target=other, daemon=True).start()\n"
-        "up.wait()\n"
+        "ready = threading.Event()\n"
+        "def other(): leaves_slowly('of a session'); ready.set(); one._gone.wait()\n"
+        "if 'of a session' in sys.argv: threading.Thread(target=other, daemon=True).start(); ready.wait()\n"
+        f"up.wait()\n{first}\n"
     )
-    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    done = subprocess.run([sys.executable, "-c", code, *theirs], cwd=tmp_path, capture_output=True, text=True,
+                          timeout=30)
     assert done.returncode == 0 and not done.stderr, done.stderr
-    assert done.stdout.strip() == str([(who, 0) for who in ("of a session", "reads", "stops", "waits")])
+    assert done.stdout.strip() == str([(who, 0) for who in theirs])
 
 
 @pytest.mark.skipif(WINDOWS, reason="Windows has no such groups")

@@ -113,8 +113,10 @@ class Program:
             threading.Thread(target=self._read, args=(stream, tell), daemon=True)
             for stream, tell in streams if stream
         ]
-        for thread in (*self._readers, threading.Thread(target=self._wait, daemon=True)):
+        threads = (*self._readers, threading.Thread(target=self._wait, daemon=True))
+        for thread in threads:
             thread.start()
+        _leaving.extend(threads)
         _running.add(self)
 
     def write(self, line: str) -> None:
@@ -131,6 +133,7 @@ class Program:
 
     def stop(self) -> None:
         """Returns once everything has gone, or can't be ended."""
+        _note_threads()
         with self._stop_lock:
             if not self._gone.is_set():
                 self._known |= self._family.members()  # while they can still be told by their parent
@@ -174,10 +177,16 @@ class Program:
 
 
 _running: set[Program] = set()
+_leaving: collections.deque[threading.Thread] = collections.deque(maxlen=500)  # what `_ae_ends` waits for
 
 
-def stop_all() -> list[threading.Thread]:
-    """Returns the threads that did it, which have ended for Python."""
+def _note_threads() -> None:
+    """Before they're told to end, as Python forgets them a moment too soon."""
+    _leaving.extend(thread for thread in threading.enumerate() if thread is not threading.main_thread())
+
+
+def stop_all() -> None:
+    _note_threads()
     threads = [threading.Thread(target=one.stop) for one in list(_running)]
     for thread in threads:
         with contextlib.suppress(RuntimeError):  # too late for a thread
@@ -187,16 +196,14 @@ def stop_all() -> list[threading.Thread]:
     for thread in threads:
         with contextlib.suppress(RuntimeError):
             thread.join()
-    return threads
 
 
 @atexit.register
 def _ae_ends() -> None:
     """Agents don't outlive the program that listens to them."""
-    others = [thread for thread in threading.enumerate() if thread is not threading.current_thread()]
-    others += stop_all()
+    stop_all()
     if READS_LATE:
-        _until_gone(others)
+        _until_gone(sorted(_leaving, key=threading.Thread.is_alive))  # first those that have ended for Python
 
 
 def end_leftovers() -> None:
