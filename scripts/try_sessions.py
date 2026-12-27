@@ -66,7 +66,7 @@ def set_up(options) -> int:
         print("There's no uv here. Say where it is with --uv.")
         return 1
     own = Path(folder, "try-sessions") if folder else Path(tempfile.mkdtemp(prefix="ae-try-"))
-    env = {**os.environ, "UV_NO_CONFIG": "1"}
+    env = dict(os.environ)
     env.pop("VIRTUAL_ENV", None)
     if folder:
         env.update(UV_CACHE_DIR=str(Path(folder, "cache")), UV_PYTHON_INSTALL_DIR=str(Path(folder, "python")))
