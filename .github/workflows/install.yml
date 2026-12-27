@@ -1,8 +1,13 @@
 name: Install
 
-# The real installers, on both systems. Other workflows call it.
+# The real installers. Other workflows call it.
 on:
   workflow_call:
+    inputs:
+      macs:
+        description: On Macs too, and not only on Windows
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.macs && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
         where: [usual places, a folder]
     steps:
       - name: Get the code

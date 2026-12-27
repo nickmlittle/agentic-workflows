@@ -64,7 +64,8 @@ jobs:
           TESTS: ${{ steps.tests.outputs.took }}
         run: python3 scripts/checks/times.py report.xml
 
-  # The next four only when the change needs them. If Checks failed, they don't start.
+  # The next three only when the change needs them. If Checks failed, they don't start. None is
+  # on a Mac, as GitHub's can be a long wait: the owner's own stands in for them.
   windows:
     name: Windows
     needs: checks
@@ -79,28 +80,7 @@ jobs:
       - name: Get uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
-          enable-cache: false
-      - name: Get what the tests need
-        run: uv sync
-      - name: Tests
-        run: uv run --no-sync pytest -m "not old and not git" --durations=15
-
-  mac:
-    name: Mac
-    needs: checks
-    if: contains(fromJSON(needs.checks.outputs.needed), 'mac')
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - name: Get the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Get uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.13"
+          python-version: "3.10"
           enable-cache: false
       - name: Get what the tests need
         run: uv sync
@@ -113,6 +93,7 @@ jobs:
     if: contains(fromJSON(needs.checks.outputs.needed), 'install')
     uses: ./.github/workflows/install.yml
 
+  # Only the tests that Checks and Windows leave out, as those run as well.
   everything:
     name: Everything
     needs: checks
@@ -125,7 +106,7 @@ jobs:
   # count once the pull request goes to main, where it may need more.
   ready:
     name: ${{ github.base_ref == 'main' && 'Ready to merge' || 'Ready, but not for main' }}
-    needs: [checks, windows, mac, install, everything]
+    needs: [checks, windows, install, everything]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3

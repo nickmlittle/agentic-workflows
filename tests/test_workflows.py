@@ -3,6 +3,7 @@
 import ast
 import re
 import runpy
+from itertools import combinations
 from pathlib import Path
 
 import conftest
@@ -113,11 +114,91 @@ def test_what_others_wrote_is_pinned_and_gets_no_password(path):
     assert "pull_request_target" not in text and "secrets" not in text and ": write" not in text
 
 
-@pytest.mark.parametrize("job", ["windows", "mac"])
-def test_what_checks_leaves_out_runs_on_the_other_systems(job):
-    """So a change to a slow test can count on these: see `by_its_marks`."""
-    assert re.findall(r'pytest .*-m "(.+?)"', CHECKS["checks"]) == ["not old and not slow"]
-    assert re.findall(r'pytest .*-m "(.+?)"', CHECKS[job]) == ["not old and not git"]
+EVERYTHING = jobs(FOLDER / "everything.yml")
+A_PULL_REQUEST = "github.event_name == 'pull_request'"
+
+
+def selected(job):
+    """What the job's tests are chosen by: on a pull request, and otherwise."""
+    (options,) = re.findall(r"pytest (.*)$", job, re.M)
+    chosen = re.search(r"\$\{\{ " + re.escape(A_PULL_REQUEST) + r" && '(.*?)' \|\| '(.*?)' \}\}", options)
+    pull_request, otherwise = chosen.groups() if chosen else (options, options)
+    return [re.search('-m "(.+?)"', one)[1] if one else "" for one in (pull_request, otherwise)]
+
+
+def takes(expression, marks):
+    """Whether pytest runs a test with these marks."""
+    names = {name: name in marks for name in ("old", "git", "slow", "timing")}
+    return not expression or eval(expression, {}, names)
+
+
+EVERY_MIX = [set(mix) for size in range(5) for mix in combinations(("old", "git", "slow", "timing"), size)]
+
+
+def test_a_pull_request_that_needs_everything_runs_each_test_once():
+    """`Checks` and `Windows` run then too, so `everything` has only what they leave out."""
+    on_linux = selected(CHECKS["checks"])[0], selected(EVERYTHING["linux"])[0]
+    on_windows = selected(CHECKS["windows"])[0], selected(EVERYTHING["windows-tests"])[0]
+    for marks in EVERY_MIX:
+        assert sum(takes(one, marks) for one in on_windows) == 1, marks
+        # The terminal ae never ran on Linux.
+        assert sum(takes(one, marks) for one in on_linux) == ("old" not in marks), marks
+
+
+def test_without_a_pull_request_everything_leaves_out_no_test():
+    for marks in EVERY_MIX:
+        assert takes(selected(EVERYTHING["linux"])[1], marks) == ("old" not in marks)
+        assert takes(selected(EVERYTHING["windows-tests"])[1], marks)
+    assert re.findall(r"pytest (.*)$", EVERYTHING["mac"], re.M) == ["--durations=15"]
+    for name in ("linux", "windows-tests", "install", "vscode"):
+        assert "\n    if:" not in EVERYTHING[name]
+
+
+def test_the_slow_tests_run_on_windows_whenever_it_is_needed():
+    """So a change to a slow test can count on it: see `by_its_marks`."""
+    assert takes(selected(CHECKS["windows"])[0], {"slow"})
+
+
+# Macs and the newest Python: each night and before a release only.
+
+
+def test_a_mac_is_only_used_when_asked_for():
+    """GitHub's can be a long wait. Before merging, the owner's own Mac stands in for them."""
+    with_macs = {
+        (path.stem, name) for path in WORKFLOWS for name, job in jobs(path).items() if "macos" in job
+    }
+    assert with_macs == {
+        ("everything", "mac"), ("everything", "timing"), ("install", "install"), ("release", "upgrade")
+    }
+    for name in ("mac", "timing"):
+        assert "\n    if: inputs.thorough\n" in EVERYTHING[name]
+    install = jobs(FOLDER / "install.yml")["install"]
+    systems = """${{ fromJSON(inputs.macs && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}"""
+    assert f"\n        os: {systems}\n" in install and install.count("macos") == 1
+    assert "\n      macs: ${{ inputs.thorough == true }}\n" in EVERYTHING["install"]
+
+
+def test_there_is_one_python_unless_more_is_asked_for():
+    both = """${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}"""
+    for name in ("linux", "mac", "windows-tests"):
+        assert f"\n        python: {both}\n" in EVERYTHING[name]
+    for name, step in EVERY_STEP:
+        if name == "Get uv":
+            (version,) = re.findall(r"python-version: (.+?)(?: #.*)?$", step, re.M)
+            assert version in ('"3.10"', "${{ matrix.python }}")
+
+
+def test_only_a_night_a_release_or_someone_by_hand_asks_for_more():
+    asks = {path.stem for path in WORKFLOWS if "thorough: true" in path.read_text(encoding="utf-8")}
+    assert asks == {"nightly", "release"}
+    text = (FOLDER / "everything.yml").read_text(encoding="utf-8")
+    assert text.count("\n        default: false\n") == 2  # called by a workflow, and by hand
+    assert "\n        default: false\n" in (FOLDER / "install.yml").read_text(encoding="utf-8")
+
+
+def test_a_night_says_that_it_was_one():
+    """GitHub puts no cross on a commit for it, so it has to stand out among main's runs."""
+    assert "\nrun-name: The night's run " in (FOLDER / "nightly.yml").read_text(encoding="utf-8")
 
 
 def test_only_a_real_mark_keeps_a_file_from_being_loaded():
@@ -133,18 +214,5 @@ def test_only_a_real_mark_keeps_a_file_from_being_loaded():
 
 def test_the_privacy_check_after_merging_is_not_for_a_tag():
     """A new tag has no commit before it to start from."""
-    job = jobs(FOLDER / "everything.yml")["privacy"]
+    job = EVERYTHING["privacy"]
     assert "\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in job
-
-
-def test_everything_leaves_out_no_test():
-    """Linux leaves out the terminal ae's, which never ran there. The others take every test."""
-    everything = jobs(FOLDER / "everything.yml")
-    runs = {name: re.findall(r"pytest (.*)$", job, re.M) for name, job in everything.items()}
-    assert all("not old" in run for run in runs["linux"]) and runs["linux"]
-    assert runs["mac"] == ["--durations=15"]
-    assert runs["windows-tests"] == ["--durations=15 ${{ matrix.files }}"]
-    for name in ("linux", "mac", "windows-tests", "install", "vscode"):
-        assert "\n    if:" not in everything[name]
-        if name not in ("install", "vscode"):
-            assert '        python: ["3.10", "3.13"]\n' in everything[name]
