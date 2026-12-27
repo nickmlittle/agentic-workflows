@@ -57,6 +57,8 @@ TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 
 LANDS = ("laptop", "github")
 TRIES = 3
+# Not every end counts as a try, such as a limit. But no stage begins more often than this without the owner.
+STARTS = 10
 
 
 # The stages, as data.
@@ -344,7 +346,7 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         "reviewed": reviewed,
         "main": came_in, "rounds": work.reviews,
         # So that an answer counts once, also if nothing came of it.
-        "firsts": sum("wanted" in one["plan"]["given"] for one in work.stages),
+        "firsts": len(_firsts(work)),
         "findings": [
             one["id"] for one in work.findings
             if one["stage"] in mine and one["weight"] in MATTERS and one["state"] != FIXED
@@ -356,6 +358,22 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         # What an agent put right by itself since the last review, as main had moved on.
         "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
     }
+
+
+def _firsts(work: Work) -> list[Row]:
+    """The stages for what the owner wanted before the merge."""
+    return [one for one in work.stages if "wanted" in one["plan"]["given"]]
+
+
+def _what_came_of_first(work: Work) -> str:
+    """In the builder's words, if that was the last that someone did."""
+    before = [one for one in work.stages if one["plan"]["role"] != AE][-1:]
+    if not before or before[0] not in _firsts(work) or before[0]["state"] != DONE:
+        return ""
+    said = [report.get("summary") for stage, report in _reports(work) if stage["id"] == before[0]["id"]]
+    tries = [one for one in work.attempts if one["stage"] == before[0]["id"]]
+    changed = "" if tries and tries[0]["sha"] != before[0]["sha"] else " It changed nothing."
+    return f"You wanted something else first.{changed}" + (f" The builder says: {said[0].strip()}" if said and _says(said[0]) else "")
 
 
 def _repaired(work: Work) -> list[Row]:
@@ -434,6 +452,7 @@ def question(work: Work, kind: str) -> str:
         count = len(now["findings"])
         said.append("1 finding wasn't fixed." if count == 1 else f"{count} findings weren't fixed.")
     said += [f"The {name} was skipped." for name in now["skipped"]]
+    said += [one for one in [_what_came_of_first(work)] if one]
     if now["unchecked"]:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
@@ -617,6 +636,9 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         if len(_failures(work)) >= stage["plan"]["tries"]:
             what = last["why"] or why_not_finish(work, stage["name"], work.sha)
             return f"It failed {len(_failures(work))} times. {what}".strip()
+        began = sum(one["number"] > stage["tried_from"] for one in work.tried)
+        if last["role"] != AE and began >= STARTS:
+            return f"It has begun {began} times and isn't done. {last['why']}".strip()
     if not is_commit(sha) or sha != work.sha:
         return "That isn't the commit that's there."
     if nothing_to_fix(work):

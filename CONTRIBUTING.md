@@ -114,7 +114,7 @@ An AI tool in `sessions/` subclasses `SessionContract` and `ProgramContract` fro
 
 After changing what a worker may do, or how its sandbox is set up, also run `uv run --no-project python scripts/try_worker.py`. It has each real tool try all that a builder and a reviewer can't do, in a made-up project. With `--stop` it stops one in the middle, and with `--as-on-windows` it shows what Claude Code asks where it has no sandbox. It takes a little of your allowance too.
 
-After changing how a piece of work goes on, also run `AE_EVERY_MOMENT=1 uv run pytest tests/test_service_engine_killed.py`, which ends `ae` at every moment there is and takes about three minutes, and `AE_SEEDS=200 uv run pytest tests/test_service_engine_random.py`. Then run `uv run python scripts/try_work.py`: a real Claude Code builds something small there and a real Codex reviews it, in a made-up project. With `--yes --model haiku` it answers itself and takes the least.
+After changing how a piece of work goes on, also run `AE_EVERY_MOMENT=1 uv run pytest tests/test_service_engine_killed.py`, which ends `ae` at every moment there is and takes about six minutes, and `AE_SEEDS=200 uv run pytest tests/test_service_engine_random.py`. Then run `uv run python scripts/try_work.py`: a real Claude Code builds something small there and a real Codex reviews it, in a made-up project. With `--yes --model haiku` it answers itself and takes the least.
 
 To see the page with a real lead, run `uv run --no-project python scripts/try_lead.py`. It has made-up projects, and data of its own.
 

@@ -671,7 +671,8 @@ class Agent:
         works = self._works
         state, how, why = going.how_it_ended(outcome.how, outcome.why, self.role, outcome.report, self._stopped)
         if how == workflow.LIMIT:
-            works._ready_at[self.task] = outcome.until or works.clock() + LIMIT_AGAIN
+            now = works.clock()
+            works._ready_at[self.task] = outcome.until if outcome.until > now else now + LIMIT_AGAIN
         now = self._store.ended(self.attempt, state, how, why, dict(outcome.report))
         if now["state"] != workflow.FAILED:
             return

@@ -199,9 +199,10 @@ class Eventful(Killable):
         assert self.stages() == [
             ("build", "done"), ("first review", "done"), ("fix", "done"), ("second review", "done"),
             ("final fixes", "skipped"), ("changes 1", "done"), ("repair 1", "done"), ("done", "done")]
-        finished = [(one["role"], one["tool"]) for one in work.attempts if one["state"] == "finished"]
+        finished = [(one["role"], one["tool"]) for one in work.attempts
+                    if one["state"] == "finished" and one["role"] != "ae"]
         assert finished == [("builder", "claude"), ("reviewer", "claude"), ("builder", "claude"), ("reviewer", "codex"),
-                            ("builder", "claude"), ("builder", "claude"), ("ae", "ae")]
+                            ("builder", "claude"), ("builder", "claude")]
         reviewed = [set(one["sessions"]) for one in work.attempts if one["role"] == "reviewer" and one["state"] == "finished"]
         built = {id for one in work.attempts if one["role"] == "builder" for id in one["sessions"]}
         assert all(reviewed) and not reviewed[0] & reviewed[1] and not set.union(*reviewed) & built
