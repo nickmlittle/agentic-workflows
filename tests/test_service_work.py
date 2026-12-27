@@ -295,7 +295,7 @@ def test_only_the_approved_commit_is_merged(store, task):
         store.ask_about(task, "merge")  # nothing checked that one
     store.saw(task, "checks", THREE, True, {"command": "make check"})
     second = store.ask_about(task, "merge")
-    assert [one["id"] for one in second["options"]] == ["unreviewed", "round", "no"]
+    assert [one["id"] for one in second["options"]] == ["unreviewed", "first", "round", "no"]
     store.answer(second["id"], ["unreviewed"], "But rename it first.")
     with pytest.raises(AeError):
         store.start(task, THREE)
@@ -570,9 +570,9 @@ def test_work_that_no_longer_fits_main_goes_on_after_a_repair(store, task):
     store.saw(task, "main", THREE, True, {"from": TWO, "main": BASE})
     world.sha = THREE
     store.saw(task, "checks", THREE, False, {"command": "make check"})
-    store.answer(store.ask_about(task, "merge")["id"], ["round"])
+    world.merge = "unreviewed"
     world.go(store, task)
-    assert [name for name, _ in stages(store, task)][5:] == ["repair 3", "review 3", "fixes 3", "done"]
+    assert [name for name, _ in stages(store, task)][5:] == ["repair 1", "done"]
     assert (store.work(task).task["state"], world.main) == ("done", world.sha)
 
 
@@ -646,12 +646,13 @@ def test_proposing_it_again_after_it_was_changed_gives_what_it_is_now(store, cha
 
 
 def test_a_workers_talk_is_its_own_and_not_the_leads(store, chat, task):
-    World().go(store, task, until="first review")
-    builder = store.work(task).attempts[0]
+    approve(store, task)
+    builder = store.start(task, BASE)
     talk = store.talk_of(builder["id"])["id"]
+    session = store.begin_session(talk, "claude")["id"]
+    store.record(session, {"kind": "said", "id": "m", "text": "Done."})
     store.say(talk, "Mind the hinge.", "1")
     asks = {"kind": "asks", "id": "q1", "about": "permission", "what": "run", "text": "make gate", "detail": ""}
-    session = store.last_session(talk)["id"]
     store.record(session, asks)
     assert [(one["by"], one["kind"], one["text"]) for one in store.conversation(talk)["entries"]] == [
         ("worker", "message", "Done."), ("owner", "message", "Mind the hinge."), ("worker", "question", "")]
@@ -906,11 +907,16 @@ def anything(random, store, task, world):
         if asked:
             choice = random.choice([one["id"] for one in asked[0]["options"]] + ["yes", "unreviewed"])
             if choice in [one["id"] for one in asked[0]["options"]]:
-                store.answer(asked[0]["id"], [choice], random.choice(["", "", "", "But not today."]))
+                words = "Paint it." if choice == "first" else random.choice(["", "", "", "But not today."])
+                store.answer(asked[0]["id"], [choice], words)
+                if choice.startswith("use "):
+                    with suppress(AeError):  # another answer, or main, was faster
+                        store.swap(task, asked[0]["id"])
         else:
             more = {**AGREED, "more": random.random()}
             does = [lambda: store.carry_on(task), lambda: store.change(task, agreed=more)]
-            does += [lambda kind=kind: store.ask_about(task, kind) for kind in ("work", "skip", "merge")
+            ways = [{"tool": name, "model": "auto", "effort": "auto", "not_held": ""} for name in rules.TOOLS]
+            does += [lambda kind=kind: store.ask_about(task, kind, ways=ways) for kind in ("work", "skip", "merge", "held")
                      if not rules.why_not_ask(work, kind)]
             does.append(lambda: world.commit(store, task, last, random) if work.task["base"] else None)
             random.choice(does)()

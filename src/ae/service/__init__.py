@@ -61,6 +61,40 @@ class Runner:
         """Try a part of what the owner approved once more. It failed before."""
         raise AeError("No agent works here.")
 
+    # For one piece of work, by its id. What the owner does to its worker's conversation is above.
+
+    def hold(self, task: str) -> None:
+        """Stop what goes on in it. Nothing new begins until the owner lets it carry on."""
+        raise AeError("No agent works here.")
+
+    def carry_on(self, task: str) -> None:
+        raise AeError("No agent works here.")
+
+    def drop(self, task: str, why: str = "") -> None:
+        """It won't be done. Its worktree and its branch stay."""
+        raise AeError("No agent works here.")
+
+    def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> None:
+        """Another AI tool or model for the `builder`, the `reviewer`, or the `first review` or `second
+        review` alone. The owner is asked to approve it again."""
+        raise AeError("No agent works here.")
+
+    def network(self, task: str, on: bool) -> None:
+        """Whether work that hasn't begun may use the network. The owner is asked to approve it again."""
+        raise AeError("No agent works here.")
+
+    def tools(self) -> list[dict[str, Any]]:
+        """The AI tools, whether each is there, and what doesn't hold a worker of it on this laptop."""
+        return []
+
+    def files(self, task: str, stage: str = "", since: str = "") -> dict[str, Any]:
+        """What changed at one of its stages, after a commit that was to be merged, or in all of it."""
+        raise AeError("No agent works here.")
+
+    def doing(self, task: str) -> str:
+        """What ae itself does in it right now, such as running the checks. Empty if nothing."""
+        return ""
+
     def close(self) -> None:
         """End every agent. What they still say can be saved until this is done, and not after.
 

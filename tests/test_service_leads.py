@@ -865,3 +865,50 @@ def test_any_other_folder_is_only_on_the_page(home, repo, tmp_path):
     (tmp_path / "elsewhere").mkdir()
     for folders in ([], [str(tmp_path / "elsewhere")], [str(repo / "gone")]):
         assert in_terminal(folders) == ""
+
+
+# A worker's conversation is none of a lead's
+
+
+@pytest.fixture
+def worker_talk(bench, chat):
+    """The conversation with an agent that builds, and its session."""
+    agents = {role: {"tool": "claude", "model": "auto", "effort": "auto"} for role in ("builder", "reviewer")}
+    agreed = {"what": "The gate shuts.", "right": ["It shuts."], "checks": "", "repo": "garden", "into": "main",
+              "lands": "laptop"}
+    store = bench.store
+    task = store.propose(chat, ticket="14", title="The gate", agreed=agreed, agents=agents)["id"]
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    store.placed(task, "/garden-14", "14-the-gate", "a" * 40)
+    talk = store.talk_of(store.start(task, "a" * 40)["id"])["id"]
+    session = store.begin_session(talk, "claude")["id"]
+    store.record(session, {"kind": "began", "session": "its-own"})
+    return talk, session
+
+
+def test_the_answer_to_a_workers_question_starts_no_lead_in_its_conversation(bench, worker_talk):
+    talk, session = worker_talk
+    bench.store.record(session, {"kind": "asks", "id": "q1", "about": "choice", "text": "Which colour?"})
+    asked = bench.question("question")
+    answered = bench.store.answer(asked["id"], None, "Green")
+    with pytest.raises(AeError, match="with a worker"):
+        bench.leads.answered(answered)
+    assert not bench.tool.opened and not bench.leads._leads
+    assert bench.store.untold(talk) == [answered]
+
+
+@pytest.mark.parametrize("what", ["said", "opened", "stop", "again", "fresh"])
+def test_nothing_that_is_meant_for_a_worker_reaches_a_lead(bench, worker_talk, what):
+    talk, _ = worker_talk
+    bench.store.say(talk, "Paint it green.", "")
+    with pytest.raises(AeError, match="with a worker"):
+        getattr(bench.leads, what)(talk)
+    assert not bench.tool.opened and not bench.leads._leads
+    assert [one["text"] for one in bench.store.waiting(talk)] == ["Paint it green."]
+
+
+def test_after_a_restart_no_lead_goes_on_in_a_workers_conversation(bench, chat, worker_talk):
+    talk, _ = worker_talk
+    bench.store.say(talk, "Paint it green.", "")
+    bench.restart()
+    assert list(bench.leads._leads) == [chat]  # which has yet to hear that the work was approved

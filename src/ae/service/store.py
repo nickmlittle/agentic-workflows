@@ -42,7 +42,7 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "rev",
     ),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
@@ -79,9 +79,10 @@ A_LEADS = {
 WORKERS = {
     "worker_conversations": "conversations", "worker_sessions": "sessions", "worker_entries": "entries",
 }
+UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions",
+    "sessions", "said",
 }
 
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
@@ -153,14 +154,17 @@ class Store:
     def say(self, conversation: str, text: str, once: str) -> Row:
         """The owner's message. It waits until a session has it: see `given`.
 
-        It never answers a decision, whatever it says.
+        It never answers a decision, whatever it says. A worker can be told more until its stage is
+        over, also when it was stopped: whoever goes on with it is told then.
         """
         if not text.strip():
             raise AeError("There's nothing in that message.")
         with self._change():
-            self._one("conversation", conversation)
+            attempt = self._one("conversation", conversation)["attempt"]
             before = self._said_once("entry", once)
             if before is None:
+                if attempt and not self._can_be_told(attempt):
+                    raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 return self._add_entry(
                     conversation, "message", "owner", text, state="waiting", once=once or None
                 )
@@ -171,6 +175,11 @@ class Store:
     def conversation_of(self, entry: str) -> str:
         with self._reading():
             return self._one("entry", entry)["conversation"]
+
+    def attempt_of(self, conversation: str) -> str | None:
+        """The attempt whose agent this is the conversation with. None if it's the lead's."""
+        with self._reading():
+            return self._one("conversation", conversation)["attempt"]
 
     def waiting(self, conversation: str) -> list[Row]:
         """The owner's messages that no session has yet, in order."""
@@ -260,7 +269,10 @@ class Store:
     # Sessions.
 
     def begin_session(self, conversation: str, tool: str, briefing: str = "") -> Row:
-        """A new agent. If there was one before, the conversation says that this one took over."""
+        """A new agent. If there was one before, the conversation says that this one took over.
+
+        A worker's conversation begins with what it's asked.
+        """
         with self._change():
             earlier = self._all("session", "conversation = ?", conversation)
             self._one("conversation", conversation)
@@ -270,6 +282,8 @@ class Store:
             )
             if earlier:
                 self._note(conversation, made["id"], "", {"how": "fresh", "told": briefing})
+            elif briefing and self._agent_of(conversation) == "worker":
+                self._note(conversation, made["id"], briefing, {"how": "asked"})
             return made
 
     def forget(self, session: str) -> bool:
@@ -407,7 +421,8 @@ class Store:
                 project=project, task=task, replaces=replaces, replaces_why=replaces_why,
                 conversation=conversation, session=session, ask=ask, kind=kind,
                 question=question, about=about or {}, options=[
-                    {"id": o["id"], "label": o["label"], "detail": o.get("detail") or ""}
+                    {"id": o["id"], "label": o["label"], "detail": o.get("detail") or "",
+                     **({"agent": o["agent"]} if "agent" in o else {})}
                     for o in options
                 ],
                 many=many, pick=list(pick), pick_why=pick_why, state="open", why="",
@@ -590,7 +605,12 @@ class Store:
             agreed = before["agreed"] if agreed is None else agreed
             stages = before["workflow"] if agents is None else workflow.plan(agents)
             _must_describe(before["ticket"], title, agreed)
-            if (title, agreed, stages) == (before["title"], before["agreed"], before["workflow"]):
+            # The owner may have chosen another AI tool for some of it since. Only what's left can change.
+            same = agents is None or all(
+                workflow.agent_of(one, stages).items() <= one["plan"].items() for one in work.stages
+                if one["plan"]["role"] != workflow.AE and one["state"] in (workflow.WAITING, workflow.GOING)
+            )
+            if same and (title, agreed, stages) == (before["title"], before["agreed"], before["workflow"]):
                 return before
             _refuse(workflow.why_not_change(work))
             version = before["version"] + 1
@@ -598,7 +618,8 @@ class Store:
                 "task", task, title=title, agreed=agreed, workflow=stages, version=version,
                 state=workflow.PROPOSED, held="",
             )
-            if agreed != before["agreed"]:
+            open_now = {**before["agreed"], "network": workflow.may_use_network(work)}
+            if not (workflow.same_work(agreed, before["agreed"]) or workflow.same_work(agreed, open_now)):
                 why = "What was agreed changed."
                 for one in work.stages:
                     if one["state"] in (workflow.WAITING, workflow.GOING):
@@ -608,28 +629,43 @@ class Store:
                     self._put("finding", one["id"], state=workflow.LEFT, came=why)
                 self._lay_out(after)
             else:
-                agent = {one["role"]: {name: one[name] for name in ("tool", "model", "effort")} for one in stages}
                 for one in work.stages:
                     plan, over = one["plan"], one["state"] in (workflow.DONE, workflow.SKIPPED)
                     tried = [each["number"] for each in work.attempts if each["stage"] == one["id"]]
                     self._put(
                         "stage", one["id"], version=version, tried_from=max(tried, default=0),
-                        plan=plan if over else {**plan, **agent[plan["role"]]},
+                        plan=plan if over or agents is None else {**plan, **workflow.agent_of(one, stages)},
                     )
             self._close_questions(task)
             return after
 
-    def ask_about(self, task: str, kind: str, pick: Sequence[str] = (), pick_why: str = "") -> Row:
+    def swap(self, task: str, decision: str) -> None:
+        """Another AI tool, as the owner chose on that question. It's their yes to that, and to nothing else."""
+        with self._change():
+            work, asked = self._work(task), self._one("decision", decision)
+            _refuse(asked["task"] != task and "That's about other work.")
+            _refuse(workflow.why_not_swap(work, asked))
+            for stage, plan in workflow.swapped(work, asked).items():
+                tried = [one["number"] for one in work.attempts if one["stage"] == stage]
+                self._put("stage", stage, plan=plan, tried_from=max(tried, default=0))
+            self._put("task", task, held="")
+
+    def ask_about(
+        self, task: str, kind: str, pick: Sequence[str] = (), pick_why: str = "", ways: Sequence[Row] = (),
+        also: str = "",
+    ) -> Row:
         """Ask the owner to approve the work, to skip its next stage or to merge it.
 
         What exactly they're asked about comes from the records, and their yes is only for that.
+        `ways` are the AI tools that could go on with work that waits: see `workflow.options`. `also` is
+        something that the owner should know with it.
         """
         with self._change():
             work = self._work(task)
             _refuse(workflow.why_not_ask(work, kind))
             return self.ask(
-                work.task["conversation"], workflow.question(work, kind), kind=kind, task=task,
-                about=workflow.about(work, kind), options=workflow.options(work, kind), pick=pick,
+                work.task["conversation"], f"{workflow.question(work, kind)} {also}".strip(), kind=kind, task=task,
+                about=workflow.about(work, kind), options=workflow.options(work, kind, ways), pick=pick,
                 pick_why=pick_why,
             )
 
@@ -664,7 +700,7 @@ class Store:
             attempt = self._add(
                 "attempt", task=task, stage=stage["id"], number=len(work.tried) + 1, role=plan["role"],
                 tool=plan["tool"], model=plan["model"], effort=plan["effort"], sha=sha,
-                state=workflow.GOING, how="", why="", said="", sessions=before, began=now,
+                state=workflow.GOING, how="", why="", said={}, sessions=before, began=now,
             )
             if plan["role"] != workflow.AE:
                 self._add(
@@ -684,10 +720,11 @@ class Store:
                 raise AeError("No agent did that.")
             return found[0]
 
-    def ended(self, attempt: str, state: str, how: str = "", why: str = "", said: str = "") -> Row:
+    def ended(self, attempt: str, state: str, how: str = "", why: str = "", said: Any = None) -> Row:
         """An agent stopped, or the merge did. The first time counts: what comes later changes nothing.
 
-        `said` is what the agent says it did. It's for people to read, and finishes no stage.
+        `said` is what the agent says it did. It's for people to read, and finishes no stage. If the
+        owner said something that it never heard, it isn't finished either.
         """
         if state not in workflow.ENDS:
             raise AeError(f"An attempt doesn't end as {state!r}.")
@@ -695,7 +732,10 @@ class Store:
             found = self._one("attempt", attempt)
             if found["state"] != workflow.GOING:
                 return found
-            return self._put("attempt", attempt, state=state, how=how, why=why, said=said, ended=_now())
+            if (state == workflow.FINISHED or how == workflow.UNFINISHED) and self._not_heard(attempt):
+                state, how = workflow.STOPPED, workflow.TOLD_MORE
+                why = "You said something that it hadn't heard yet."
+            return self._put("attempt", attempt, state=state, how=how, why=why, said=said or {}, ended=_now())
 
     def saw(
         self, task: str, kind: str, sha: str, passed: bool, data: Row | None = None,
@@ -774,11 +814,12 @@ class Store:
             return skipped
 
     def another_round(self, task: str) -> list[Row]:
-        """One more review and its fixes, as the owner chose when asked about the merge."""
+        """What comes before the merge now: as the owner chose when asked, or a repair as main moved on."""
         with self._change():
             work = self._work(task)
-            _refuse(workflow.why_not_round(work))
-            asked, last = self._last_asked(work, decisions.MERGE), work.stages[-1]
+            by_itself = not workflow.why_not_repair(work)
+            _refuse("" if by_itself else workflow.why_not_round(work))
+            asked, last = None if by_itself else self._last_asked(work, decisions.MERGE), work.stages[-1]
             new = workflow.another_round(work)
             self._put("stage", last["id"], place=last["place"] + len(new))
             return [
@@ -792,7 +833,9 @@ class Store:
             raise AeError("Say why it's held.")
         with self._change():
             _refuse_if_over(self._work(task))
-            return self._put("task", task, held=why)
+            held = self._put("task", task, held=why)
+            self._close_questions(task)
+            return held
 
     def carry_on(self, task: str) -> Row:
         """The owner lets it go on, also a stage that failed too often. Never for an agent."""
@@ -801,7 +844,9 @@ class Store:
             _refuse_if_over(work)
             if work.last:
                 self._put("stage", work.stage["id"], tried_from=work.last["number"])
-            return self._put("task", task, held="") if work.task["held"] else work.task
+            on = self._put("task", task, held="") if work.task["held"] else work.task
+            self._close_questions(task)
+            return on
 
     def drop(self, task: str, why: str) -> Row:
         """It won't be done. Its records and its worktree stay."""
@@ -819,9 +864,35 @@ class Store:
         with self._reading():
             return self._work(task)
 
-    def tasks(self, project: str) -> list[Row]:
+    def attempt(self, id: str) -> Row:
         with self._reading():
-            return self._all("task", "project = ?", project)
+            return self._one("attempt", id)
+
+    def tasks(self, project: str | None = None) -> list[Row]:
+        """A project's, or everyone's."""
+        with self._reading():
+            return self._all("task", "project = ?", project) if project else self._all("task")
+
+    def after(self, task: str, *, tidied: str | None = None, ticket_is: str | None = None) -> Row:
+        """What ae did around the work itself, so that it isn't done again."""
+        done = {name: value for name, value in (("tidied", tidied), ("ticket_is", ticket_is)) if value is not None}
+        with self._change():
+            self._one("task", task)
+            return self._put("task", task, **done)
+
+    def talks(self, task: str) -> list[Row]:
+        """The conversations with its agents, in the order they began."""
+        with self._reading():
+            self._one("task", task)
+            return self._all("conversation", "attempt IN (SELECT id FROM attempt WHERE task = ?)", task)
+
+    def has_worked(self, attempt: str) -> bool:
+        """Whether its agent has said or done anything, so that there's something to go on with."""
+        with self._reading():
+            return bool(self._all(
+                "entry", "by = 'worker' AND conversation = (SELECT id FROM conversation WHERE attempt = ?)", attempt,
+                order="rowid LIMIT 1",
+            ))
 
     # For a page.
 
@@ -835,6 +906,10 @@ class Store:
                 "sessions": self._all("session", A_LEADS["session"]),
                 "decisions": self._all("decision", "state = 'open'"),
                 "tasks": self._all("task"),
+                # Of work that isn't over, so that a page knows whose question it is.
+                "attempts": self._all("attempt", UNDER_WAY),
+                "worker_conversations": self._all(
+                    "conversation", f"attempt IN (SELECT id FROM attempt WHERE {UNDER_WAY})"),
             }
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict[str, Any]:
@@ -961,6 +1036,17 @@ class Store:
         self._db.execute(statement.format(", ".join(values), marks), (*kept, id))
         self._touched = True
 
+    def _can_be_told(self, attempt: str) -> bool:
+        found = self._one("attempt", attempt)
+        if found["state"] in (workflow.GOING, workflow.FINISHED):
+            return found["state"] == workflow.GOING
+        work = self._work(found["task"])
+        return bool(work.last) and work.last["id"] == attempt and work.task["state"] == workflow.GOING
+
+    def _not_heard(self, attempt: str) -> bool:
+        return bool(self._all(
+            "entry", "state = 'waiting' AND conversation = (SELECT id FROM conversation WHERE attempt = ?)", attempt))
+
     def _agent_of(self, conversation: str) -> str:
         return "worker" if self._one("conversation", conversation)["attempt"] else "lead"
 
@@ -1001,7 +1087,7 @@ class Store:
         work = self._work(task)
         _refuse(workflow.why_not_evidence(work, kind, attempt, sha, data, passed))
         seen = self._add(
-            "evidence", task=task, stage=work.stage["id"], attempt=attempt, kind=kind, sha=sha,
+            "evidence", task=task, stage=(work.stage or work.stages[-1])["id"], attempt=attempt, kind=kind, sha=sha,
             passed=passed, data=data, made=_now(),
         )
         self._close_questions(task)
@@ -1189,3 +1275,5 @@ def _must_fit(asked: Row, choices: list[str] | None, words: str) -> None:
         raise AeError("That isn't one of the options.")
     if len(choices) != 1 and not asked["many"]:
         raise AeError("Choose one.")
+    if (asked["kind"], choices) == (decisions.MERGE, [decisions.FIRST]) and not words.strip():
+        raise AeError("Write what you want first.")

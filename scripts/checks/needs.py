@@ -34,7 +34,7 @@ RULES = [
         (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
     (("scripts/try_sessions.py", "scripts/try_lead.py"), (WINDOWS, INSTALL), "tried where ae is installed"),
-    (("scripts/try_worker.py",), (), "tried by hand, with the real AI tools"),
+    (("scripts/try_worker.py", "scripts/try_work.py"), (), "tried by hand, with the real AI tools"),
     (
         (
             "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
@@ -87,7 +87,8 @@ RULES = [
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
     (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
-    (("tests/standin_sessions.py", "tests/simulated_leads.py", "tests/fake_github.py"), (), "for tests"),
+    (("tests/standin_sessions.py", "tests/simulated_leads.py", "tests/simulated_work.py",
+      "tests/fake_github.py"), (), "for tests"),
 ]
 
 # In the changed lines of code. `(?<!a)b` is a b, but not after an a, and `b(?!c)` not before a c.

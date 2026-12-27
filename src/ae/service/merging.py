@@ -36,6 +36,7 @@ LAPTOP, GITHUB = workflow.LANDS
 MARK = "ae-task"  # in the worktree's own git folder: which piece of work it was made for
 LONGEST_NAME = 40
 NAMED = 20  # files, in what's kept
+MOST_LEFT = 100  # files that the owner can be asked about, by name
 
 # Seconds, for GitHub.
 ASKS_EVERY = 15.0
@@ -145,7 +146,7 @@ class Merging:
             _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
             self.tell(f"Running the checks: {command}")
             ran = checks.run(
-                command, tree.folder, workers.cache_of(tree.folder), network=work.task["agreed"].get("network") is True,
+                command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
                 stop=self.stop,
             )
             after, left = self._there(tree)
@@ -226,9 +227,52 @@ class Merging:
                 worktrees._nothing_git_overlooks(tree.folder)
                 worktrees.finish(tree, self.tell, _nobody_to_ask, lambda: None, base)
                 return
-            tip = _tip(main, f"refs/heads/{tree.name}")
-            if tip and tip == work.stages[-1]["sha"]:  # stopped half-way
-                worktrees._delete_branch(main, tree.name, tip, base.branches.get(tree.name), self.tell)
+            self._delete_what_is_left(work, tree, base)
+
+    def _delete_what_is_left(self, work: workflow.Work, tree: Worktree, base: Base) -> None:
+        """Its branch, if ae was stopped after the folder went."""
+        tip = _tip(tree.main, f"refs/heads/{tree.name}")
+        if tip and tip == work.stages[-1]["sha"]:
+            worktrees._delete_branch(tree.main, tree.name, tip, base.branches.get(tree.name), self.tell)
+
+    def leftover(self, task: str) -> list[dict[str, Any]]:
+        """The files that keep a merged worktree from being removed, each with a mark that differs once
+        it's written to. Empty if there are none, too many to name, or something else is in the way."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            tree = self._tree(work, there=False)
+            return self._leftover(work, tree) if tree.folder.exists() else []
+
+    def _leftover(self, work: workflow.Work, tree: Worktree) -> list[dict[str, Any]]:
+        worktrees._must_be_ours(tree)
+        worktrees._nothing_git_overlooks(tree.folder)
+        now = worktrees._state(tree, worktrees.Around(None))
+        if now.stays or now.branch != tree.name or now.tip != work.stages[-1]["sha"]:
+            return []
+        files = [{"name": one.name, "how": one.how, "mark": [*one.mark, *one.main_mark]} for one in (*now.files, *now.env)]
+        return files if len(files) <= MOST_LEFT else []
+
+    def delete(self, task: str, files: list[Row]) -> bool:
+        """Remove a merged worktree with exactly these files in it, as the owner chose. If it's not what
+        they were told, nothing goes, and it says so."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            if work.task["state"] != workflow.DONE:
+                raise AeError("That work isn't merged yet, so its worktree stays.")
+            tree = self._tree(work, there=False)
+            base, tip = self._base(work.task, tree.main), work.stages[-1]["sha"]
+            if not tree.folder.exists():
+                self._delete_what_is_left(work, tree, base)
+                return True
+            if not files or self._leftover(work, tree) != files:
+                return False
+            worktrees._must_be_merged(tree, tree.name, tip, base, _nobody_to_ask)
+            worktrees._wait_until_unused(tree.folder)
+            if self._leftover(work, tree) != files:  # an agent can still write as it ends
+                return False
+            worktrees._remove(tree, self.tell, "--force")
+            worktrees._delete_branch(tree.main, tree.name, tip, base.branches.get(tree.name), self.tell)
+            return True
 
     # Where it is.
 

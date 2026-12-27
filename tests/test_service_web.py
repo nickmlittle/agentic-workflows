@@ -12,6 +12,7 @@ import time
 from urllib.parse import urlsplit
 
 import pytest
+from simulated_work import AGENTS, AGREED
 
 from ae import service, settings
 from ae.errors import AeError
@@ -52,6 +53,30 @@ class StandIn(service.Runner):
 
     def retry(self, decision, part):
         self._note("retry", decision, part)
+
+    def hold(self, task):
+        self._note("hold", task)
+
+    def carry_on(self, task):
+        self._note("carry_on", task)
+
+    def drop(self, task, why=""):
+        self._note("drop", task, why)
+
+    def use(self, task, role, tool, model="", effort=""):
+        self._note("use", task, role, tool, model, effort)
+
+    def network(self, task, on):
+        self._note("network", task, on)
+
+    def tools(self):
+        return [{"name": "claude"}]
+
+    def files(self, task, stage="", since=""):
+        return {"files": [], "stage": stage}
+
+    def doing(self, task):
+        return "Running the checks."
 
     def close(self):
         # Its agents' last words can still be saved.
@@ -130,6 +155,11 @@ def raw(served, text):
             got += more
 
 
+def propose(served, chat):
+    return served.store.propose(
+        chat, ticket="7", title="The gate", agreed=AGREED, agents=AGENTS)["id"]
+
+
 EVERY_REQUEST = [
     ("GET", "state", None),
     ("GET", "conversation?id={chat}", None),
@@ -145,6 +175,14 @@ EVERY_REQUEST = [
     ("POST", "again", {"conversation": "{chat}"}),
     ("POST", "fresh", {"conversation": "{chat}"}),
     ("POST", "retry", {"decision": "{decision}", "part": "1"}),
+    ("GET", "work?id={task}", None),
+    ("GET", "tools", None),
+    ("GET", "files?task={task}", None),
+    ("POST", "hold", {"task": "{task}"}),
+    ("POST", "carry_on", {"task": "{task}"}),
+    ("POST", "drop", {"task": "{task}"}),
+    ("POST", "network", {"task": "{task}", "on": True}),
+    ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
 ]
 
 
@@ -152,7 +190,7 @@ EVERY_REQUEST = [
 def request_of(request, served, chat):
     """Each request there is, as (path, body, headers) that would work."""
     decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
-    given = {"{chat}": chat, "{decision}": decision, "{entry}": entry}
+    given = {"{chat}": chat, "{decision}": decision, "{entry}": entry, "{task}": propose(served, chat)}
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)
@@ -854,3 +892,26 @@ def test_what_was_seen_is_kept(served, chat):
     api(served, "say", {"conversation": chat, "text": "Beans", "once": "1"})
     assert api(served, "seen", {"conversation": chat, "place": 1})[0] == 200
     assert api(served, "state")[1]["conversations"][0]["seen"] == 1
+
+
+# A piece of work.
+
+
+def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
+    task = propose(served, chat)
+    status, told = api(served, f"work?id={task}")
+    assert status == 200 and told["work"]["task"]["title"] == "The gate"
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions"}
+    assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
+    assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
+    assert api(served, "work?id=nothing")[0] == 400
+
+
+def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
+    api(served, "hold", {"task": "t"})
+    api(served, "carry_on", {"task": "t"})
+    api(served, "drop", {"task": "t", "why": "No need."})
+    api(served, "use", {"task": "t", "role": "reviewer", "tool": "claude", "model": "small"})
+    assert served.runner.told[-4:] == [("hold", "t"), ("carry_on", "t"), ("drop", "t", "No need."),
+                                       ("use", "t", "reviewer", "claude", "small", "")]
+    assert api(served, "tools")[1]["tools"] == [{"name": "claude"}]

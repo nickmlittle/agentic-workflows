@@ -23,7 +23,7 @@ from ae.sessions import claude, codex, program
 
 BUILT = {"summary": "Beans count once", "finished": True, "unchecked": []}
 REVIEWED = {"summary": "Fine", "findings": [], "unchecked": []}
-WHOLE = {"builder": {**BUILT, "left": [], "answers": []}, "reviewer": REVIEWED}
+WHOLE = {"builder": {**BUILT, "seen": "", "left": [], "answers": []}, "reviewer": {**REVIEWED, "seen": ""}}
 
 
 @pytest.fixture(params=sessions.NAMES)

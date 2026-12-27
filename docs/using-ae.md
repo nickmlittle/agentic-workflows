@@ -223,9 +223,27 @@ An agent gets its rules when it's opened. After an upgrade, or after changing wh
 
 A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 
+### How a piece of work goes on
+
+This is a part of [where `ae` is going](../PRODUCT.md). It works, but the page can't show it yet, so the lead doesn't offer it.
+
+Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree and runs the checks itself after each stage, and asks you before it merges.
+
+- **One piece of work at a time,** over all your projects. Another that you approved waits until the first is merged or stopped, also while the first waits for you.
+- **It asks when it can't go on:** an agent failed three times or says that it isn't finished, the AI tool is missing or signed out, or something is in the way of the merge. You can have it carry on, use the other AI tool, skip a review, or stop the work.
+- **It never changes the AI tool by itself.** If you choose the other one when it asks, that's your yes to exactly that: for one review, or for all the building from then on. If a usage limit is reached, it waits and goes on with the same tool, unless you choose the other.
+- **If main moved on and the work no longer fits,** a builder repairs it by itself, at most twice in a row. Your earlier yes doesn't count for the result: you're asked again, and told that nobody reviewed the repair.
+- **You can want something else first** when you're asked about the merge. Someone builds that, and you're asked again.
+- **If an agent needs the network,** you can open it for this whole piece of work. It can't be opened for one command.
+- **You can talk to the agent that's at work,** stop it, and let it carry on. What you say as it ends isn't lost: whoever is next hears it.
+- **Stopping the work keeps its worktree and its branch.** After a merge both go. If there are files in it that nobody committed, you choose: keep the folder, or delete it with exactly those files.
+- **The ticket follows:** `in progress` when the work starts, `in review` when you're asked about the merge, and `done` once it's merged. If the ticket can't be changed, the work goes on, and `ae` tries again later.
+
+If `ae` is ended in the middle, start it again. It ends what its agents left running, looks at the worktree, and goes on where it was. If that happened just as it made a worktree, a second one can be left over, with nothing in it.
+
 ### What holds an agent that `ae` runs for one piece of work
 
-This is a part of [where `ae` is going](../PRODUCT.md). Nothing starts these agents yet. A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
+A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
 
 What makes sure of that depends on the AI tool and the laptop:
 
@@ -259,7 +277,7 @@ A project's tests may need what's shut, such as looking at other programs. Insta
 
 ### What holds a project's checks
 
-This too is a part of [where `ae` is going](../PRODUCT.md), and nothing starts it yet. `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
+`ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
 
 **On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files with the usual names, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
 
@@ -283,7 +301,7 @@ When something new comes onto main with a new package, `ae` gets that ready in a
 ### How finished work lands
 
 - `ae` merges the commit you said yes to, by its number. Anything that's committed later stays out, and if it's there before the merge begins, you're asked again.
-- If main moved on, `ae` brings that in, runs the checks again and asks again. If it can't without a conflict, it changes nothing and says so.
+- If main moved on, `ae` brings that in, runs the checks again and asks again. If that conflicts, or the checks fail with it, a builder repairs it first.
 - Work that stays on this laptop is never pushed, and nothing is asked of `origin`.
 - git refuses to touch a file of yours that isn't committed. If one is in the way, nothing is merged, and `ae` says which.
 - On GitHub it opens one pull request, waits for its checks and squashes it. If GitHub has no machine for a check in 20 minutes, or never begins one that the repo has for each pull request, it says that and stops waiting. If Actions is switched off for the repo, merge it by hand.

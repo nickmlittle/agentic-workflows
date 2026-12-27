@@ -29,12 +29,12 @@ class Made:
 
     def __init__(self, agreed=AGREED, approved=True):
         self.task = {
-            "id": "t", "ticket": "14", "title": "The gate", "agreed": dict(agreed), "workflow": rules.plan(AGENTS),
-            "version": 1, "state": rules.PROPOSED, "held": "", "base": BASE, "worktree": "w", "branch": "b",
+            "id": "t", "ticket": "14", "title": "The gate", "agreed": copy.deepcopy(agreed), "workflow": rules.plan(AGENTS),
+            "version": 1, "state": rules.PROPOSED, "held": "", "base": BASE, "worktree": "w", "branch": "b", "tidied": "",
         }
         self.stages = [
             {"id": plan["name"], "name": plan["name"], "plan": plan, "place": place, "state": rules.WAITING,
-             "sha": None, "skipped_by": None, "added_by": None, "tried_from": 0}
+             "sha": None, "skipped_by": None, "added_by": None, "tried_from": 0, "version": 1}
             for place, plan in enumerate(self.task["workflow"], 1)
         ]
         self.attempts, self.evidence, self.findings, self.decisions = [], [], [], []
@@ -681,7 +681,7 @@ def test_work_with_loose_ends_is_not_merged():
 def test_a_plain_yes_does_not_merge_what_nobody_reviewed():
     made = Made().to_the_merge(last=THREE)
     assert rules.about(made.work, "merge")["reviewed"] == TWO
-    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "round", "no"]
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "first", "round", "no"]
     decision = made.answered("merge", ["yes"])
     refused(rules.why_not_start(made.work, THREE), "review")
     decision["choices"] = ["unreviewed"]
@@ -714,7 +714,7 @@ def test_anything_more_than_main_coming_in_was_not_reviewed(breaks):
     breaks(made)
     made.saw("look", THREE)
     made.checked()
-    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "round", "no"]
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "first", "round", "no"]
     made.answered("merge", ["yes"])
     refused(rules.why_not_start(made.work, THREE), "review")
 
@@ -961,7 +961,7 @@ def test_a_merge_that_keeps_failing_says_that_and_not_what_was_answered():
         made.began()
         made.ended("failed")
         made.saw("merged", passed=False)
-    assert rules.next_step(made.work) == rules.Step("owner", "done", "It failed 3 times.")
+    assert rules.next_step(made.work) == rules.Step("owner", "done", "It failed 3 times. It isn't merged.")
 
 
 # What the first review of this found.
@@ -1024,7 +1024,8 @@ def broken(how):
 @pytest.mark.parametrize("how, says", [("checks", "checks fail"), ("conflict", "conflict")])
 def test_what_no_longer_fits_main_can_be_repaired_and_is_reviewed_again(how, says):
     made = broken(how)
-    assert made.next == ("ask", "done")
+    made.stages[2]["plan"] = {**made.stages[2]["plan"], "repairs": {"main": commit(8), "answers": 0, "why": "", "files": []}}
+    assert made.next == ("ask", "done")  # as that was tried
     assert says in rules.question(made.work, "merge")
     assert [one["id"] for one in rules.options(made.work, "merge")] == ["round", "no"]
     for choice in ("yes", "unreviewed"):
@@ -1035,11 +1036,11 @@ def test_what_no_longer_fits_main_can_be_repaired_and_is_reviewed_again(how, say
     assert made.next == ("round", "done")
     new = rules.another_round(made.work)
     assert [(one["name"], one["role"]) for one in new] == [
-        ("repair 3", "builder"), ("review 3", "reviewer"), ("fixes 3", "builder")]
+        ("repair 1", "builder"), ("review 3", "reviewer"), ("fixes 3", "builder")]
     done = made.stages.pop()
     made.stages += [{**made.stages[1], "id": one["name"], "name": one["name"], "plan": one, "state": "waiting",
                      "sha": None, "added_by": made.decisions[-1]["id"]} for one in new] + [done]
-    assert made.next == ("start", "repair 3")
+    assert made.next == ("start", "repair 1")
     assert rules.given(made.work)["words"] == ["Keep the hinge."]
     assert rules.given(made.work).get("main") == (commit(8) if how == "conflict" else None)
     assert rules.why_not_ask(made.work, "skip") == ""  # or it could be stuck here for good
@@ -1048,6 +1049,68 @@ def test_what_no_longer_fits_main_can_be_repaired_and_is_reviewed_again(how, say
     made.reviews()
     made.over(state="skipped")
     assert "yes" in [one["id"] for one in rules.options(made.work, "merge")]
+
+
+def comes_before_the_merge(made):
+    """Whatever ae adds there, done as it should be."""
+    new, done = rules.another_round(made.work), made.stages.pop()
+    made.stages += [{**made.stages[1], "id": one["name"], "name": one["name"], "plan": one, "state": "waiting",
+                     "sha": None, "place": done["place"] + place, "added_by": None} for place, one in enumerate(new)]
+    made.stages.append({**done, "place": done["place"] + len(new)})
+    return [one["name"] for one in new]
+
+
+def main_moves(made, how, main):
+    if how == "checks":
+        made.saw("main", commit(main + 100), main=commit(main), **{"from": made.work.sha})
+        made.checked(passed=False)
+    else:
+        made.saw("main", passed=False, main=commit(main), files=["gate.py"], **{"from": made.work.sha})
+
+
+@pytest.mark.parametrize("how, says", [("checks", "the checks failed with it"), ("conflict", "gate.py clashed with it")])
+def test_a_repair_after_main_moved_on_starts_by_itself_twice_in_a_row(how, says):
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    main_moves(made, how, 8)
+    assert made.next == ("round", "done")
+    assert comes_before_the_merge(made) == ["repair 1"]
+    made.builds(commit(5))
+    assert made.next == ("ask", "done") and rules.why_not_start(made.work, commit(5))  # the old yes is for another
+    asked = rules.question(made.work, "merge")
+    assert says in asked and "An agent repaired that." in asked and "Nobody reviewed the last changes." in asked
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "first", "round", "no"]
+    main_moves(made, how, 9)
+    assert made.next == ("round", "done") and comes_before_the_merge(made) == ["repair 2"]
+    made.builds(commit(6))
+    main_moves(made, how, 10)
+    assert made.next == ("ask", "done")
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["round", "no"]
+
+
+def test_after_an_answer_a_repair_starts_by_itself_again_but_never_twice_for_the_same_main():
+    made = Made().to_the_merge()
+    for main in (8, 9):
+        main_moves(made, "conflict", main)
+        comes_before_the_merge(made)
+        made.builds(commit(main + 20))
+    made.answered("merge", ["unreviewed"])
+    assert made.next == ("start", "done")
+    main_moves(made, "conflict", 10)
+    assert made.next == ("round", "done")
+    comes_before_the_merge(made)
+    made.over(state="skipped")
+    assert made.next == ("ask", "done")
+
+
+def test_nothing_is_repaired_by_itself_while_it_is_held_or_when_main_is_not_the_reason():
+    made = broken("conflict")
+    made.task["held"] = "You stopped it."
+    assert made.next == ("owner", "done")
+    made = Made().to_the_merge()
+    made.saw("look", THREE)
+    made.checked(passed=False)
+    assert made.next == ("ask", "done")
 
 
 def test_a_conflict_says_nothing_about_what_is_in_the_worktree():
@@ -1127,27 +1190,27 @@ def test_a_repair_that_leaves_the_conflict_is_not_finished():
     made = repairing("conflict")
     made.saw("look", TWO)
     made.checked()
-    refused(rules.why_not_finish(made.work, "repair 3", TWO), "conflict")
-    assert made.next == ("start", "repair 3")
+    refused(rules.why_not_finish(made.work, "repair 1", TWO), "conflict")
+    assert made.next == ("start", "repair 1")
     made.saw("look", THREE)
     made.checked()
-    assert rules.why_not_finish(made.work, "repair 3", THREE) == ""
+    assert rules.why_not_finish(made.work, "repair 1", THREE) == ""
 
 
 def test_a_repair_with_failing_checks_is_not_finished():
     made = repairing("checks")
     made.saw("look", commit(5))
     made.checked(passed=False)
-    refused(rules.why_not_finish(made.work, "repair 3", commit(5)), "checks")
+    refused(rules.why_not_finish(made.work, "repair 1", commit(5)), "checks")
 
 
 def test_the_checks_run_again_after_each_try_also_for_the_same_commit():
     """They may have failed for something that's over, such as a full disk."""
     made = repairing("checks")
     made.saw("look", THREE)
-    assert made.next == ("check", "repair 3")
+    assert made.next == ("check", "repair 1")
     made.checked()
-    assert made.next == ("finish", "repair 3")
+    assert made.next == ("finish", "repair 1")
 
 
 def test_nothing_is_finished_while_a_change_waits_for_a_yes_unless_it_is_merged():

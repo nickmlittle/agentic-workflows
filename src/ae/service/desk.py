@@ -6,12 +6,14 @@ These run in the service. So a lead never has the page's key, or a way to answer
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Mapping
 
-from ae import settings, tickets
+from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, lead
+from ae.rules import backlog, decisions, going, lead, workflow
 from ae.sessions import Tool
+from ae.service.known import with_folders
 from ae.service.store import Store
 
 Row = dict[str, Any]
@@ -47,8 +49,9 @@ def as_row(ticket: tickets.Ticket) -> Row:
 
 
 class Desk:
-    def __init__(self, store: Store, project: Row, conversation: str) -> None:
-        self._store, self._project, self._conversation = store, project, conversation
+    def __init__(self, store: Store, project: Row, conversation: str, works: Any = None) -> None:
+        """`works` is what keeps pieces of work moving, if the lead may propose one."""
+        self._store, self._project, self._conversation, self._works = store, project, conversation, works
 
     def tools(self) -> tuple[Tool, ...]:
         return (
@@ -89,6 +92,45 @@ class Desk:
                          **FIELDS,
                      }, "kind", "why")},
                  }, "name", "changes"), self._propose, "proposes", "name"),
+            *(self._for_work() if self._works else ()),
+        )
+
+    def _for_work(self) -> tuple[Tool, ...]:
+        agent = _object({"tool": {"type": "string", "enum": list(workflow.TOOLS)}, "model": TEXT, "effort": TEXT})
+        return (
+            Tool("work", "How work that's proposed, going or finished is doing, one line each. Or give the id of one "
+                 "for all of it: its stages, what was found, what ae checked and what nobody did.",
+                 _object({"work": TEXT}), self._work, "work", "work"),
+            Tool("propose_work", "Propose to have one ticket built. The owner approves exactly this. Then ae has it "
+                 "built, reviewed twice by agents that are new to it, checked, and merged once the owner says so. "
+                 "Leave out what you don't know: ae fills in what the project's settings say, and tells you.",
+                 _object({
+                     "ticket": {"type": "string", "description": "Its id"},
+                     "title": {"type": "string", "description": "The ticket's own, if you leave it out"},
+                     "what": {"type": "string", "description": "What they'll have once it's done, one line each. The agents "
+                              "get this and not the ticket, so put in all that they need"},
+                     "not": {"type": "array", "items": TEXT,
+                             "description": "What someone could expect of it and that isn't part of it, if anything"},
+                     "know": {"type": "string", "description": "The one thing that the owner should know before they "
+                              "say yes, if there is one. The agents don't get it"},
+                     "changed": {"type": "string", "description": "When you propose it again: what's different now, in "
+                                 "one sentence"},
+                     "right": {"type": "array", "items": TEXT,
+                               "description": "How anyone can see that it's right, one thing each"},
+                     "checks": {"type": "string", "description": "The one command that checks the project"},
+                     "setup": {"type": "string", "description": "The one command that gets a fresh copy ready, such as "
+                               "`npm ci`. Empty for none"},
+                     "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
+                     "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
+                     "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
+                     "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
+                               "Whether it stays on this laptop, or goes to GitHub as a pull request"},
+                     "builder": {**agent, "description": "The AI tool that builds, if the owner wants another"},
+                     "reviewer": {**agent, "description": "And the one that reviews"},
+                     "second_reviewer": {**agent, "description": "And the one for the second review, if it's another"},
+                     "work": {"type": "string", "description": "To change a piece of work: its id, and what changes. "
+                              "An agent that's at it is stopped, and the owner is asked again"},
+                 }), self._propose_work, "proposes", "title"),
         )
 
     def _look_up(self, given: Given) -> str:
@@ -163,11 +205,195 @@ class Desk:
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
 
+    # Work
+
+    def _work(self, given: Given) -> str:
+        if given.get("work"):
+            work = self._store.work(self._its_work(given["work"]))
+            return going.described(work, _has_turn(self._store, work.task["id"]))[:LONGEST]
+        return "\n".join(in_lines(self._store, self._project["id"]))[:LONGEST] or "There's no work yet."
+
+    def _propose_work(self, given: Given) -> str:
+        given = {name: value for name, value in given.items() if value is not None}
+        if given.get("work"):
+            return self._change_work(self._its_work(given["work"]), given)
+        id = str(given.get("ticket") or "").strip().lstrip("#")
+        if not id:
+            raise AeError("Say which ticket the work is for.")
+        ticket = tickets_of(self._project).show(id)
+        for one in self._store.tasks(self._project["id"]):
+            if one["ticket"] == ticket.id and one["state"] in (workflow.PROPOSED, workflow.GOING):
+                raise AeError(f"Ticket {ticket.id} has work already: {lead.short(one['id'])}.",
+                              "To change that, give its id as `work`.")
+        agreed = self._agreed(given, {})
+        builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
+        reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
+        second = given.get("second_reviewer")
+        first_review, second_review = workflow.REVIEWS
+        made = self._store.propose(
+            self._conversation, ticket=ticket.id, title=_line(given.get("title") or ticket.title), agreed=agreed,
+            agents={
+                workflow.BUILDER: builder, first_review: reviewer,
+                second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
+            },
+        )
+        self._store.ask_about(made["id"], decisions.WORK)
+        self._works.wake()
+        return self._proposed(made)
+
+    def _change_work(self, task: str, given: Given) -> str:
+        work = self._store.work(task)
+        before = {**work.task, "agreed": {**work.task["agreed"], "network": workflow.may_use_network(work)}}
+        now, reviewer = workflow.agents_now(work), given.get("reviewer")
+        first_review, second_review = workflow.REVIEWS
+        wanted = {workflow.BUILDER: given.get("builder"), first_review: reviewer,
+                  second_review: given.get("second_reviewer") or reviewer}
+        agents = {whose: self._instead(now[whose], one, whose) if isinstance(one, Mapping) else now[whose]
+                  for whose, one in wanted.items()}
+        if agents == now:
+            agents = None
+        asked, title = self._asked_to_start(task), _line(given.get("title") or before["title"])
+        agreed = self._agreed(given, before["agreed"])
+        if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
+            agreed.pop("changed", None)  # that was about the time before
+        made = self._works.change(task, title=title, agreed=agreed, agents=agents)
+        if made == before and self._asked_to_start(task) == asked:
+            return "That's how it is already, so nothing changed."
+        return self._proposed(made)
+
+    def _instead(self, now: Mapping[str, str], wanted: Given, whose: str) -> dict[str, str]:
+        """What isn't said stays, unless it's another AI tool, whose models are others."""
+        same = wanted.get("tool", now["tool"]) == now["tool"]
+        role = workflow.BUILDER if whose == workflow.BUILDER else workflow.REVIEWER
+        return self._agent({**now, **wanted} if same else wanted, role, now["tool"])
+
+    def _asked_to_start(self, task: str) -> list[str]:
+        return [one["id"] for one in self._store.work(task).decisions if one["kind"] == decisions.WORK]
+
+    def _proposed(self, made: Row) -> str:
+        agreed = made["agreed"]
+        by = {one["name"]: f"{workflow.TOOLS[one['tool']]} ({one['model']}, {one['effort']})"
+              for one in made["workflow"] if one["role"] != workflow.AE}
+        reviewers = " and then ".join(dict.fromkeys(by[name] for name in workflow.REVIEWS))
+        where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
+        checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
+            "checked by nothing, as neither you nor the project's settings name a command")
+        return (
+            f"The owner is asked to approve it as {lead.short(made['id'])}: built by {by['build']}, reviewed by "
+            f"{reviewers}, {checks}. It goes into {agreed['into']} and {where}. Nothing has begun. The answer "
+            "comes as a message. End your turn now."
+        )
+
+    def _its_work(self, id: Any) -> str:
+        found = [one["id"] for one in self._store.tasks(self._project["id"])
+                 if len(str(id)) >= 8 and one["id"].startswith(str(id))]
+        if len(found) != 1:
+            raise AeError(f"There's no work {id}.", "Use the id that's in front of it.")
+        return found[0]
+
+    def _agreed(self, given: Given, before: Row) -> Row:
+        """What the owner is asked to approve. What isn't given stays, or is as the project's settings say."""
+        takes = ("what", "right", "not", "know", "changed", "checks", "setup", "network", "into", "lands")
+        agreed = {**before, **{name: given[name] for name in takes if name in given}}
+        main = self._repo(str(given.get("repo") or before.get("repo") or ""))
+        chosen = settings.load_project(main.name)
+        into, lands = _where_it_lands(main, chosen, str(agreed.get("into") or ""), str(agreed.get("lands") or ""))
+        agreed.setdefault("checks", chosen.check_command if chosen else "")
+        agreed.setdefault("setup", _setup_of(main) if not chosen or chosen.install_dependencies else "")
+        agreed.setdefault("network", False)
+        for name in ("checks", "setup"):
+            agreed[name] = str(agreed[name]).strip()
+        if type(agreed["network"]) is not bool:
+            raise AeError("Say whether the agents need the network with true or false.")
+        same_name = [one for one in self._repos() if one.name == main.name]
+        return {**agreed, "repo": main.name if len(same_name) == 1 else str(main), "into": into, "lands": lands}
+
+    def _repos(self) -> list[Path]:
+        folders = with_folders([self._project])[0][0]["folders"]
+        return [Path(one["path"]) for one in folders if one["repository"]]
+
+    def _repo(self, wanted: str) -> Path:
+        repos = self._repos()
+        found = [one for one in repos if wanted in ("", str(one), one.name)]
+        if len(found) == 1:
+            return found[0]
+        if not repos:
+            raise AeError("This project has no folder with a git repository, so nothing can be built in it.")
+        raise AeError(f"Say which repo: {', '.join(str(one) for one in repos)}.")
+
+    def _agent(self, given: Any, role: str, usual: str) -> dict[str, str]:
+        given = given if isinstance(given, Mapping) else {}
+        name = str(given.get("tool") or usual)
+        if name not in workflow.TOOLS:
+            raise AeError(f"ae has no AI tool called {name}.")
+        tool = self._works.tool(name)
+        if tool.find() is None:
+            raise AeError(f"{tool.label} isn't on this laptop, so it can't be the {role}.",
+                          "Ask the owner which one they want, and don't choose for them.")
+        its = usual_choice(name, role)
+        return {"tool": name, "model": str(given.get("model") or its.model),
+                "effort": str(given.get("effort") or its.effort)}
+
     def _found(self, id: Any, made: list[Row]) -> Row:
         found = [one for one in made if len(str(id)) >= 8 and one["id"].startswith(str(id))]
         if len(found) != 1:
             raise AeError(f"There's no decision {id}.", "Use the id that's in front of it.")
         return found[0]
+
+
+def in_lines(store: Store, project: str) -> list[str]:
+    """How each piece of the project's work is doing."""
+    rows = store.tasks(project)
+    return [going.in_a_line(store.work(one["id"]), _has_turn(store, one["id"])) for one in rows]
+
+
+def _has_turn(store: Store, task: str) -> bool:
+    over = (workflow.DONE, workflow.DROPPED)
+    now = going.turn(store.work(one["id"]) for one in store.tasks() if one["state"] not in over)
+    return now is None or now.task["id"] == task
+
+
+def usual_choice(tool: str, role: str) -> settings.Choice:
+    """The model and effort that the owner's settings have for this."""
+    chosen = settings.load_settings().for_tool(tool)
+    return chosen.reviews if role == workflow.REVIEWER else chosen.everyday
+
+
+def _usual_tool() -> str:
+    chosen = settings.load_settings().tool
+    return chosen if chosen in workflow.TOOLS else "claude"
+
+
+def _reviews_with(tool: Any, builder: str) -> str:
+    """Codex if it's there, as another tool than the one that built it sees other things."""
+    return "codex" if tool("codex").find() else builder
+
+
+def _line(text: Any) -> str:
+    return " ".join(str(text).split())
+
+
+def _where_it_lands(main: Path, chosen: settings.ProjectSettings | None, into: str, lands: str) -> tuple[str, str]:
+    """Which branch, and whether it leaves the laptop. The project's settings say so, or the owner has to."""
+    stays = chosen.local_main if chosen else ""
+    has_origin = not worktrees._ask(main, "remote", "get-url", "origin").returncode
+    if lands == "github" and (stays or not has_origin):
+        raise AeError("This project's settings say that its work stays on this laptop." if stays else
+                      f"{main.name} has no remote called origin, so its work can't go to GitHub.")
+    if not lands and has_origin and not chosen:
+        raise AeError("Nobody has said whether this project's work may leave the laptop.",
+                      "Ask the owner, and give their answer as `lands`.")
+    lands = lands or ("laptop" if stays or not has_origin else "github")
+    if into:
+        return into, lands
+    return (stays or worktrees._branch(main) if lands == "laptop" else worktrees._ask_origin(main)[0]), lands
+
+
+def _setup_of(main: Path) -> str:
+    """The command that installs what the project needs, by the files that say so."""
+    found = [next((" ".join(command) for file, _, command in kind if (main / file).is_file()), "")
+             for kind in worktrees.INSTALLS]
+    return " && ".join(filter(None, found))
 
 
 def known_tickets(store: tickets.Store, named: set[str]) -> dict[str, Row]:

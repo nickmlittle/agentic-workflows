@@ -15,12 +15,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import decisions
-from ae.rules.decisions import MERGE, NO, SKIP, WORK, YES
+from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKIP, WORK, YES
 
 Row = Mapping[str, Any]
 
 BUILDER, REVIEWER, AE = "builder", "reviewer", "ae"
 AGENTS = (BUILDER, REVIEWER)
+REVIEWS = ("first review", "second review")  # each can have an AI tool of its own
 
 # How a piece of work is
 PROPOSED, GOING, DONE, DROPPED = "proposed", "going", "done", "dropped"
@@ -31,10 +32,16 @@ FINISHED, FAILED, STOPPED, LOST = "finished", "failed", "stopped", "lost"
 ENDS = (FINISHED, FAILED, STOPPED)
 LIMIT, SIGNED_OUT, NOT_NEW = "limit", "signed out", "not new"
 NOT_ITS_FAULT = (LIMIT, SIGNED_OUT)
+UNFINISHED = "unfinished"  # the builder itself says so
+TOLD_MORE = "told more"  # the owner said something that it hadn't heard yet
 
 # What ae saw: the worktree, that only main came into it, what the agreed checks gave, that a
 # reviewer's or a builder's answer could be read, and whether main has the commit.
 LOOK, MAIN, CHECKS, REVIEW, ANSWERS, MERGED = "look", "main", "checks", "review", "answers", "merged"
+NAMED = 5  # files, in a question
+TIDIED = ("yes", "kept")  # nothing more to do about its worktree
+TOLD = ("know", "changed")  # what a proposal tells the owner. Nothing is built from it.
+REPAIRS = 2  # in a row, before the owner is asked
 
 # How much a finding matters, and what came of it. `FIXED` is the builder's word for it: only a
 # review after that has looked.
@@ -44,6 +51,9 @@ OPEN, FIXED, LEFT = "open", "fixed", "left"
 
 # What the owner can choose, besides yes and no
 CHANGE, UNREVIEWED, ROUND = "change", "unreviewed", "round"
+# And when it can't go on. `USE` comes before the name of an AI tool.
+AGAIN, NETWORK, USE, DROP = "again", "network", "use ", "drop"
+TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 
 LANDS = ("laptop", "github")
 TRIES = 3
@@ -69,36 +79,117 @@ def _fix(name: str) -> dict[str, Any]:
 
 
 def plan(agents: Mapping[str, Mapping[str, str]]) -> list[dict[str, Any]]:
-    """The stages, with the AI tool, model and effort of each role in `agents`.
+    """The stages, with the AI tool, model and effort of the builder, and of the reviewer or each review.
 
     That's all there is to choose. So nobody, a lead included, can propose work without a review.
     """
-    if set(agents) != set(AGENTS):
+    if BUILDER not in agents or set(agents) - {BUILDER} not in ({REVIEWER}, set(REVIEWS)):
         raise AeError(f"Say which AI tool and model it is for each of these: {', '.join(AGENTS)}.")
+    first, second = REVIEWS
     stages = [
-        _build("build"), _review("first review"), _fix("fix"), _review("second review"), _fix("final fixes"),
+        _build("build"), _review(first), _fix("fix"), _review(second), _fix("final fixes"),
         _stage("done", AE, ["approval"], ["merged"]),
     ]
     return [_with_agent(one, agents) for one in stages]
 
 
 def another_round(work: Work) -> list[dict[str, Any]]:
-    """The stages of one more review, by the same AI tools. What can't be merged is repaired first."""
-    agents = {one["role"]: one for one in work.task["workflow"]}
+    """The stages that come before the merge now, by the same AI tools. If main moved on, a repair.
+    Otherwise what the owner chose: one more review, with a repair before it if it can't be merged, or
+    what they want first."""
+    agents = {**{one["role"]: one for one in work.task["workflow"]}, BUILDER: agents_now(work)[BUILDER]}
+    if not why_not_repair(work):
+        return [_with_agent({**_repair(work), "repairs": {
+            "main": work.seen(MAIN)["data"]["main"], "why": _why_not_fit(work),
+            "files": list(work.seen(MAIN)["data"].get("files") or ()), "answers": _answers_to_merge(work),
+        }}, agents)]
+    if _chose(work, MERGE) == FIRST:
+        number = 1 + sum("wanted" in one["plan"]["given"] for one in work.stages)
+        return [_with_agent(_stage(f"changes {number}", BUILDER, ["agreed", "wanted"], ["clean", "checks"]), agents)]
     number = work.reviews + 1
     stages = [_review(f"review {number}"), _fix(f"fixes {number}")]
     if _why_not_fit(work):
-        stages.insert(0, _stage(f"repair {number}", BUILDER, ["agreed", "main"], ["clean", "checks", "fits"]))
+        stages.insert(0, _repair(work))
     return [_with_agent(one, agents) for one in stages]
+
+
+def _repair(work: Work) -> dict[str, Any]:
+    number = 1 + sum("fits" in one["plan"]["shows"] for one in work.stages)
+    return _stage(f"repair {number}", BUILDER, ["agreed", "main"], ["clean", "checks", "fits"])
+
+
+def _answers_to_merge(work: Work) -> int:
+    return sum(one["kind"] == MERGE and one["state"] == "answered" for one in work.decisions)
+
+
+def why_not_repair(work: Work) -> str:
+    """Why ae doesn't have it repaired by itself. It does once for each new state of main, and twice
+    in a row at most: then the owner says how it goes on."""
+    why = _why_not_now(work) or work.task["held"]
+    if why:
+        return why
+    if work.stage["plan"]["role"] != AE:
+        return "It isn't ready to be merged."
+    why = _why_not_looked_at(work) or _loose(work)
+    if why:
+        return why
+    main = work.seen(MAIN)
+    if not main or main["sha"] != work.sha or not _why_not_fit(work):
+        return "It isn't main that's in the way."
+    before = [one["plan"]["repairs"] for one in work.stages if one["plan"].get("repairs")]
+    if any(one["main"] == main["data"]["main"] for one in before):
+        return "It was repaired for what's on main now already."
+    if sum(one["answers"] == _answers_to_merge(work) for one in before) >= REPAIRS:
+        return "It was repaired twice in a row, and main moved on again."
+    return ""
 
 
 def _with_agent(stage: dict[str, Any], agents: Mapping[str, Mapping[str, str]]) -> dict[str, Any]:
     if stage["role"] == AE:
         return {**stage, "tool": AE, "model": "", "effort": ""}
-    chosen = {name: agents[stage["role"]].get(name) for name in ("tool", "model", "effort")}
+    agent = agents.get(stage["name"]) or agents[stage["role"]]
+    chosen = {name: agent.get(name) for name in ("tool", "model", "effort")}
     if not all(isinstance(value, str) and value.strip() for value in chosen.values()):
         raise AeError(f"Say which AI tool, model and effort the {stage['role']} has.")
     return {**stage, **chosen}
+
+
+def agents_now(work: Work) -> dict[str, dict[str, str]]:
+    """Who builds and who does each review, as it is now. The owner may have chosen another since."""
+    building = [one["plan"] for one in work.stages if one["plan"]["role"] == BUILDER]
+    reviews = {one["name"]: one["plan"] for one in work.stages if one["name"] in REVIEWS}
+    return {
+        whose: {name: plan[name] for name in ("tool", "model", "effort")}
+        for whose, plan in {BUILDER: building[-1], **reviews}.items()
+    }
+
+
+def agent_of(stage: Row, stages: Sequence[Row]) -> dict[str, str]:
+    """Who does it, by the stages that were agreed. One that was added has the last of its role."""
+    named = [one for one in stages if one["name"] == stage["name"]]
+    plan = (named or [one for one in stages if one["role"] == stage["plan"]["role"]])[-1]
+    return {name: plan[name] for name in ("tool", "model", "effort")}
+
+
+def why_not_swap(work: Work, asked: Row) -> str:
+    """Why this answer doesn't give a stage another AI tool. It's the owner's yes to exactly that, so
+    it only counts while all is as it was when they were asked."""
+    chose = asked["choices"] or []
+    if asked["kind"] != HELD or asked["state"] != "answered" or len(chose) != 1 or not chose[0].startswith(USE):
+        return "You haven't chosen another AI tool."
+    if asked["about"] != about(work, HELD):
+        return "The work changed after you chose that."
+    return _why_not_now(work) or _why_not_looked_at(work)
+
+
+def swapped(work: Work, asked: Row) -> dict[str, dict[str, Any]]:
+    """The plans that this answer changes, by their stage: one review, or all building that's left.
+    What was agreed stays as it is, and so does every other stage."""
+    (agent,) = [one["agent"] for one in asked["options"] if [one["id"]] == asked["choices"]]
+    now = work.stage
+    left = [now] if now["plan"]["role"] == REVIEWER else [
+        one for one in work.stages if one["plan"]["role"] == BUILDER and one["state"] in (WAITING, GOING)]
+    return {one["id"]: {**one["plan"], **agent, "chosen": asked["id"]} for one in left}
 
 
 def why_not_agreed(agreed: Row) -> str:
@@ -112,9 +203,19 @@ def why_not_agreed(agreed: Row) -> str:
         return "Give the command that checks it. If there is none, leave it empty."
     if not _says(agreed.get("repo")) or not _says(agreed.get("into")):
         return "Say which repo it's in, and which branch it goes into."
+    if not all(isinstance(agreed.get(name, ""), str) for name in TOLD):
+        return "Say what's worth knowing, and what changed, as text."
+    if not isinstance(agreed.get("not", []), list) or not all(_says(one) for one in agreed.get("not", [])):
+        return "Say what isn't part of it as a list."
     if agreed.get("lands") not in LANDS:
         return f"Say where it lands: {' or '.join(LANDS)}."
     return ""
+
+
+def same_work(one: Row, other: Row, but: Sequence[str] = ()) -> bool:
+    """Whether the same is built, whatever the owner is told with it."""
+    left_out = (*TOLD, *but)
+    return all(one.get(name) == other.get(name) for name in {*one, *other} if name not in left_out)
 
 
 def why_not_found(findings: Sequence[Row], ready: bool) -> str:
@@ -221,6 +322,14 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         return {**this, **{name: task[name] for name in ("ticket", "title", "agreed", "workflow")}}
     if kind == SKIP:
         return {**this, "stage": work.stage["name"] if work.stage else None, "sha": work.sha}
+    if kind == HELD:
+        return {
+            **this, "stage": work.stage["name"] if work.stage else None, "why": why_it_waits(work),
+            "agreed": task["agreed"],
+        }
+    if kind == FOLDER:
+        left = work.look["data"].get("files") if work.look else None  # only a look after the merge has them
+        return {**this, "sha": work.sha, "folder": task["worktree"], "files": left or []}
     reviewed, _, came_in = _reviewed(work)
     mine = {one["id"] for one in work.stages}
     return {
@@ -232,7 +341,43 @@ def about(work: Work, kind: str) -> dict[str, Any]:
             if one["stage"] in mine and one["weight"] in MATTERS and one["state"] != FIXED
         ],
         "skipped": [one["name"] for one in work.stages if one["state"] == SKIPPED and one["skipped_by"]],
+        # The agents' own word, each with its stage. ae can't tell what else they left out.
+        "unchecked": unchecked(work),
+        "seen": seen_on_screen(work),
+        # What an agent put right by itself since the last review, as main had moved on.
+        "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
     }
+
+
+def _repaired(work: Work) -> list[Row]:
+    found: list[Row] = []
+    for one in work.stages:
+        if one["state"] == DONE and "review" in one["plan"]["shows"]:
+            found = []
+        elif one["state"] == DONE and one["plan"].get("repairs"):
+            found.append(one["plan"]["repairs"])
+    return found
+
+
+def unchecked(work: Work) -> list[dict[str, str]]:
+    """What the agents say they didn't try or couldn't judge, from the last report of each stage."""
+    return [{"stage": stage["name"], "text": text}
+            for stage, report in _reports(work) for text in report.get("unchecked") or ()]
+
+
+def seen_on_screen(work: Work) -> list[dict[str, str]]:
+    """What the agents say they looked at on a screen. Not from before what was agreed changed."""
+    return [{"stage": stage["name"], "text": report["seen"]} for stage, report in _reports(work)
+            if _says(report.get("seen")) and stage["version"] == work.task["version"]]
+
+
+def _reports(work: Work) -> list[tuple[Row, Row]]:
+    found = []
+    for stage in work.stages:
+        said = [one["said"] for one in work.attempts if one["stage"] == stage["id"] and one["state"] == FINISHED]
+        report = said[-1] if said and isinstance(said[-1], Mapping) else {}
+        found.append((stage, report))
+    return found
 
 
 def _reviewed(work: Work) -> tuple[str | None, bool, list[str]]:
@@ -255,10 +400,21 @@ def question(work: Work, kind: str) -> str:
         return f"Start this work: {title}?"
     if kind == SKIP:
         return f"Skip the {work.stage['name']} of {title}?"
+    if kind == HELD:
+        why = why_it_waits(work).strip()
+        return f"{title} waits for you. {why}{'' if why.endswith(('.', '!', '?')) else '.'} What should happen?"
+    if kind == FOLDER:
+        names = [one["name"] for one in about(work, FOLDER)["files"]]
+        more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+        return (f"{title} is merged. Its folder still has {', '.join(names[:NAMED])}{more}, which "
+                f"{'was' if len(names) == 1 else 'were'} never committed. What should happen to it?")
     now = about(work, MERGE)
     said = [f"Merge {title}, as it is in commit {work.sha[:12]}?"]
     if not now["fits"]:
         said = [f"{title} can't be merged as it is. {_why_not_fit(work)} Have it repaired, and reviewed again?"]
+    for one in now["repaired"]:
+        clashed = f"{', '.join(one['files'])} clashed with it" if one["files"] else "the checks failed with it"
+        said.append(f"Main had moved on, and {clashed}. An agent repaired that.")
     if not now["checked"]:
         said.append("The project has no checks, so ae checked nothing.")
     if not _reviewed(work)[1]:
@@ -269,18 +425,77 @@ def question(work: Work, kind: str) -> str:
         count = len(now["findings"])
         said.append("1 finding wasn't fixed." if count == 1 else f"{count} findings weren't fixed.")
     said += [f"The {name} was skipped." for name in now["skipped"]]
+    if now["unchecked"]:
+        count = len(now["unchecked"])
+        said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
     return " ".join(said)
 
 
-def options(work: Work, kind: str) -> list[dict[str, str]]:
+def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, Any]]:
+    """`ways` are the AI tools there are on this laptop: each with its model and effort, and what
+    doesn't hold it."""
     no = {"id": NO, "label": "No"}
     if kind == WORK:
         return [{"id": YES, "label": "Yes, start it"}, {"id": CHANGE, "label": "Change something first"}, no]
     if kind == SKIP:
         return [{"id": YES, "label": "Yes, skip it"}, no]
+    if kind == HELD:
+        return _ways_on(work, ways)
+    if kind == FOLDER:
+        count = len(about(work, FOLDER)["files"])
+        return [
+            {"id": KEEP, "label": "Keep the folder", "detail": "And its branch. ae leaves both alone from now on."},
+            {"id": DELETE, "label": f"Delete the folder, with {'the file' if count == 1 else f'the {count} files'}",
+             "detail": "They can't be got back. If there's anything else in it by then, you're asked again."},
+        ]
     if _why_not_fit(work):
         return [{"id": ROUND, "label": "Repair it, then another review"}, no]
-    return [_merges(work), {"id": ROUND, "label": "Another review first"}, no]
+    first = {"id": FIRST, "label": "I want something else first", "detail":
+             "Write what. Someone builds that, nothing is merged, and you're asked again."}
+    return [_merges(work), first, {"id": ROUND, "label": "Another review first"}, no]
+
+
+def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
+    """What the owner can choose when it can't go on by itself."""
+    plan = work.stage["plan"]
+    found = [{"id": AGAIN, "label": "Ask me again" if to_ask_again(work) else "Carry on"}]
+    if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
+        found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
+                      "The whole piece of work, from now on. The agent goes on where it was."})
+    if plan["role"] in AGENTS and approved(work):
+        found += [_another(work, one) for one in ways if one["tool"] != plan["tool"]]
+    if not why_not_about(work, SKIP):
+        found.append({"id": SKIP, "label": f"Skip the {work.stage['name']}", "detail": "You're asked once more."})
+    return [*found, {"id": DROP, "label": "Stop this work", "detail": "Its worktree and its branch stay."}]
+
+
+def _another(work: Work, way: Row) -> dict[str, Any]:
+    """Another AI tool. Choosing it is the yes to it, so this says all that it changes."""
+    label = TOOLS[way["tool"]]
+    reviews = work.stage["plan"]["role"] == REVIEWER
+    what = (f"does the {work.stage['name']}, and only that one" if reviews
+            else "does all the building and fixing from now on")
+    return {
+        "id": f"{USE}{way['tool']}", "label": f"Have {label} {'do this review' if reviews else 'build'}",
+        "detail": f"{label} ({way['model']}, {way['effort']}) {what}. Nothing else changes. {way['not_held']}".strip(),
+        "agent": {name: way[name] for name in ("tool", "model", "effort")},
+    }
+
+
+def _went_wrong(work: Work) -> bool:
+    """The last try at this stage, or the checks after it. It could be for want of the network."""
+    last, ran = work.last, work.seen(CHECKS, sha=work.sha)
+    failed = last and last["state"] == FAILED and last["how"] not in NOT_ITS_FAULT
+    return bool(failed or (last and ran and not ran["passed"]))
+
+
+def may_use_network(work: Work) -> bool:
+    """Whether the owner let this work use it: when they approved it, or later when it was needed."""
+    agreed = work.task["agreed"]
+    return agreed.get("network") is True or any(
+        one["kind"] == HELD and one["choices"] == [NETWORK] and same_work(one["about"]["agreed"], agreed)
+        for one in work.decisions
+    )
 
 
 def _merges(work: Work) -> dict[str, str]:
@@ -302,9 +517,14 @@ def _chose(work: Work, kind: str) -> str:
     if not asked or asked["state"] != "answered" or len(asked["choices"] or ()) != 1:
         return ""
     # "Yes, but change the title first" mustn't merge or skip anything.
-    if kind in decisions.AES_OWN and asked["choices"][0] in (YES, UNREVIEWED) and _says(asked["words"]):
+    if kind in decisions.AES_OWN and asked["choices"][0] in (YES, UNREVIEWED, DELETE) and _says(asked["words"]):
         return ""
     return asked["choices"][0]
+
+
+def what_of_folder(work: Work) -> str:
+    """What the owner chose for the folder of merged work, with exactly these files in it."""
+    return _chose(work, FOLDER)
 
 
 def approved(work: Work) -> bool:
@@ -326,13 +546,19 @@ def why_not_about(work: Work, kind: str) -> str:
         return "It was approved already." if approved(work) else ""
     if kind not in decisions.AES_OWN:
         return f"There's no such question: {kind}."
+    if kind == HELD:
+        return "" if why_it_waits(work) else "It doesn't wait for you."
+    if kind == FOLDER:
+        waits = work.task["state"] == DONE and work.task["tidied"] not in TIDIED and about(work, FOLDER)["files"]
+        return "" if waits and not what_of_folder(work) else "Nothing is left of it to ask about."
     why = _why_not_now(work)
     if why:
         return why
     if kind == SKIP:
         shows = work.stage["plan"]["shows"]
         built = "changed" in shows and work.sha != work.task["base"]  # before what was agreed changed
-        if not built and not {"review", "answered", "fits"} & set(shows):
+        wanted = "wanted" in work.stage["plan"]["given"]  # the owner can have enough of what they wanted
+        if not built and not wanted and not {"review", "answered", "fits"} & set(shows):
             return f"You can't skip this stage: {work.stage['name']}."
         return _why_not_looked_at(work) or (
             "It was approved already." if _chose(work, SKIP) == YES else "")
@@ -378,7 +604,8 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         if _unknown(work):
             return "What came of the last try isn't known yet: check that first."
         if len(_failures(work)) >= stage["plan"]["tries"]:
-            return f"It failed {len(_failures(work))} times."
+            what = last["why"] or why_not_finish(work, stage["name"], work.sha)
+            return f"It failed {len(_failures(work))} times. {what}".strip()
     if not is_commit(sha) or sha != work.sha:
         return "That isn't the commit that's there."
     if nothing_to_fix(work):
@@ -480,7 +707,7 @@ def _clean(work: Work, last: Row, sha: str) -> str:
     look = work.look
     if not look or look["attempt"] != last["id"] or look["sha"] != sha:
         return "ae hasn't seen that commit there."
-    return "" if look["passed"] else "There are changes that aren't committed."
+    return "" if look["passed"] else _not_committed(work)
 
 
 def _changed(work: Work, last: Row, sha: str) -> str:
@@ -550,7 +777,7 @@ def why_not_skip(work: Work, name: str) -> str:
 
 def why_not_round(work: Work) -> str:
     """Why there's no other review. Two are the most, unless the owner asks for one more."""
-    if _why_not_now(work) or work.stage["plan"]["role"] != AE or _chose(work, MERGE) != ROUND:
+    if _why_not_now(work) or work.stage["plan"]["role"] != AE or _chose(work, MERGE) not in (ROUND, FIRST):
         return "Another review is for you to decide."
     return _why_not_looked_at(work)
 
@@ -587,6 +814,8 @@ def why_not_evidence(
 ) -> str:
     """Why what ae saw can't be used: it's late, or for something that isn't there."""
     stage, last = work.stage, work.last
+    if kind == LOOK and work.task["state"] == DONE:
+        return "" if sha == work.sha and "files" in data else "That isn't the commit that was merged."
     if work.task["state"] in (DONE, DROPPED) or not stage or not work.task["base"]:
         return "There's no work going for that."
     if work.going:
@@ -616,7 +845,13 @@ def why_not_evidence(
 
 
 def _loose(work: Work) -> str:
-    return "There are changes that aren't committed." if work.look and not work.look["passed"] else ""
+    return _not_committed(work) if work.look and not work.look["passed"] else ""
+
+
+def _not_committed(work: Work) -> str:
+    """With which files and where, as sometimes only the owner can put that right."""
+    where = f" in {work.task['worktree']}" if work.task["worktree"] else ""
+    return f"There are changes that aren't committed{where}. {work.look['data'].get('why') or ''}".strip()
 
 
 # What an agent is given.
@@ -628,17 +863,23 @@ def given(work: Work) -> dict[str, Any]:
     `words` are what the owner added to a yes. They're part of what was agreed, for reviewers too.
     `before` is why the last try at this stage wasn't enough, and `checks` what they gave if they fail.
     """
-    agreed = work.task["agreed"]
+    agreed, own = work.task["agreed"], work.stage["added_by"]
+    before = {one["added_by"] for one in work.stages if one["place"] <= work.stage["place"]}
+    wanted = "wanted" in work.stage["plan"]["given"]
     has: dict[str, Any] = {
         "agreed": agreed,
         "words": [
             one["words"] for one in work.decisions
             if _says(one["words"]) and (
-                (one["kind"] == WORK and one["choices"] == [YES] and one["about"]["agreed"] == agreed)
-                or one["id"] == work.stage["added_by"]
+                (one["kind"] == WORK and one["choices"] == [YES] and same_work(one["about"]["agreed"], agreed))
+                or (one["kind"] == HELD and one["choices"][0].startswith((AGAIN, NETWORK, USE))
+                    and same_work(one["about"]["agreed"], agreed, ["network"]))
+                or (one["id"] in before and not (wanted and one["id"] == own))
             )
         ],
     }
+    if wanted:
+        has["wanted"] = next(one["words"] for one in work.decisions if one["id"] == own)
     if "commit" in work.stage["plan"]["given"]:
         has["commit"] = work.sha
     if "findings" in work.stage["plan"]["given"]:
@@ -682,6 +923,8 @@ def next_step(work: Work) -> Step:
     if not task["base"]:
         return Step(OWNER, None, task["held"]) if task["held"] else Step(PLACE)
     unknown = _unknown(work)
+    if unknown == CHECK and task["held"]:
+        return Step(OWNER, name, task["held"])
     if unknown:
         return Step(unknown, name)
     if last and not why_not_finish(work, name, work.sha):
@@ -695,9 +938,43 @@ def next_step(work: Work) -> Step:
     why = why_not_start(work, work.sha)
     if not why:
         return Step(START, name)
+    if not why_not_repair(work):
+        return Step(ADD_ROUND, name)
     if stage["plan"]["role"] == AE and not _loose(work) and (_why_not_fit(work) or why == _why_not_merge(work)):
         return _ask(work, MERGE, name)
     return Step(OWNER, name, why)
+
+
+def why_it_waits(work: Work) -> str:
+    """Why it can't go on until the owner says how. Empty if it can, or if another question is open."""
+    now, held = next_step(work), work.task["held"]
+    if any(_is_open(work, kind) for kind in (WORK, SKIP, MERGE)):
+        return ""
+    if now.do == LOOK_AT_IT:
+        return held  # ae tried, and couldn't
+    if at_limit(work) and now.do == START:
+        return work.last["why"] or "The AI tool's usage limit is reached."
+    if now.do != OWNER or not (work.task["base"] or held):  # one that's only proposed is the lead's to change
+        return ""
+    return now.why
+
+
+def at_limit(work: Work) -> bool:
+    """Whether the AI tool that has to go on is the one that reached its limit."""
+    return bool(work.last) and work.last["how"] == LIMIT and work.last["tool"] == work.stage["plan"]["tool"]
+
+
+def to_ask_again(work: Work) -> str:
+    """The question that the owner answered with anything but a yes, if that's all that's in the way."""
+    kind = MERGE if approved(work) else WORK
+    asked = _asked(work, kind)
+    waits = work.task["base"] and not work.task["held"] and next_step(work).do == OWNER
+    return kind if waits and asked and asked["state"] == "answered" and not why_not_ask(work, kind) else ""
+
+
+def _is_open(work: Work, kind: str) -> bool:
+    asked = _asked(work, kind)
+    return bool(asked) and asked["state"] == "open"
 
 
 def _unknown(work: Work) -> str:

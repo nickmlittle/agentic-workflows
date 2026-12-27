@@ -69,11 +69,14 @@ TEXT = {"type": "string"}
 UNCHECKED = {"type": "array", "items": TEXT, "description":
              "What you didn't try or couldn't judge, each in one sentence. The owner sees these under “Nobody "
              "checked”. Empty only if there's nothing"}
+SEEN = {"type": "string", "description": "Only if you looked at it on a screen, as someone who uses it would: what you "
+        "looked at. Leave it out if you didn't"}
 REPORTS = {
     BUILDER: {
         "summary": {"type": "string", "description": "What you changed and why, in a few sentences"},
         "finished": {"type": "boolean", "description": "Whether all that was asked is done and committed"},
         "unchecked": UNCHECKED,
+        "seen": SEEN,
         "left": {"type": "array", "items": TEXT, "description": "What isn't done, or what someone should know"},
         "answers": {"type": "array", "description": "One for each finding you were given, if you were", "items": {
             "type": "object", "required": ["finding", "state", "came"], "properties": {
@@ -84,6 +87,7 @@ REPORTS = {
     REVIEWER: {
         "summary": {"type": "string", "description": "What you looked at, and what you think of it"},
         "unchecked": UNCHECKED,
+        "seen": SEEN,
         "findings": {"type": "array", "description": "Empty if there are none", "items": {
             "type": "object", "required": ["weight", "place", "text"], "properties": {
                 "weight": {"type": "string", "enum": [MUST, SHOULD, NOTE]},

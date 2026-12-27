@@ -738,8 +738,9 @@ def test_a_conflict_changes_nothing_and_offers_a_repair(here, git, repo, commit,
     seen = here.work.seen("main")
     assert (seen["passed"], seen["data"]) == (False, {"from": sha, "main": new, "files": ["gate.txt"]})
     assert here.merging.catch_up(here.task) is None and here.work.seen("main") == seen  # not once more
-    here.step()
-    assert [one["id"] for one in here.work.decisions[-1]["options"]] == ["round", "no"]
+    assert workflow.next_step(here.work).do == workflow.ADD_ROUND
+    (repair,) = workflow.another_round(here.work)
+    assert (repair["name"], repair["repairs"]["files"]) == ("repair 1", ["gate.txt"])
 
 
 def test_main_that_lost_what_the_work_began_from_is_for_the_owner(here, git, repo, commit):
