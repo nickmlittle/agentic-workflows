@@ -1,30 +1,24 @@
 // The page: draws what ae keeps, and passes on what the owner says and chooses.
 
 import * as api from './api.js';
+import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, shortDay, small, spin, turned, ui } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
+import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
+import * as work from './work.js';
 
-const $ = (id) => document.getElementById(id);
-const small = matchMedia('(max-width: 699px)');
 const FIRST = 100; // entries of each conversation
 const JUST_SHOWN = 400; // ms, in which a click was meant for what was there before
 
 /* What ae told us, by id */
-const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map() };
+const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map(), tasks: new Map(), attempts: new Map(), worker_conversations: new Map() };
 const talks = new Map(); // conversation -> { entries: Map, earlier, more }
 let rev = 0, problem = '';
-
-/* What only this page knows */
-const ui = { view: '', stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: '' };
-const DRAFTS = 'ae-drafts';
-let drafts = {};
-try { drafts = JSON.parse(localStorage.getItem(DRAFTS)) || {}; } catch { /* a private window: it forgets */ }
 
 /* ---- what's there ---- */
 const chats = () => [...kept.conversations.values()];
 const entriesOf = (id) => [...(talks.get(id)?.entries.values() || [])].sort((a, b) => a.place - b.place);
 const sessionOf = (id) => [...kept.sessions.values()].findLast((one) => one.conversation === id);
-const homeless = (path) => path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Z]:\\Users\\[^\\]+(?=\\|$)/i, '~');
 
 /** All about one conversation, worked out once for each time the page is drawn. */
 function look(id) {
@@ -39,33 +33,37 @@ function look(id) {
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
-  p.s = rules.standing({ entries, list, session: ui.down ? null : session, seen: chat.seen, here: ui.view === id, folder });
+  p.s = rules.standing({ entries, list, session: ui.down ? null : session, seen: chat.seen, here: ui.view === id, folder, work: work.standing(id) });
   return p;
 }
 
+const keep = (name, one) => { const had = kept[name].get(one.id); if (!had || !(had.rev > one.rev)) kept[name].set(one.id, one); };
 function merge(changes) {
   rev = changes.rev;
-  for (const name of ['projects', 'conversations', 'sessions', 'decisions']) for (const one of changes[name]) kept[name].set(one.id, one);
+  for (const name of Object.keys(kept)) for (const one of changes[name] || []) keep(name, one);
   for (const one of changes.entries || []) {
     if (!talks.has(one.conversation)) talks.set(one.conversation, { entries: new Map(), earlier: 0, more: false });
     talks.get(one.conversation).entries.set(one.id, one);
   }
+  // What a worker says is only kept once someone looks at it. Then all of it is fetched.
+  for (const one of changes.worker_entries || []) talks.get(one.conversation)?.entries.set(one.id, one);
 }
 
 async function load() {
   const state = await api.get('state');
   for (const all of Object.values(kept)) all.clear();
-  talks.clear();
+  talks.clear(); work.clear();
   merge(state);
   problem = state.problem;
-  await Promise.all(chats().map((one) => fetchPart(one.id)));
+  await Promise.all([...chats().map((one) => fetchPart(one.id)), work.load()]);
   if (!kept.projects.size) await findFolders();
 }
 async function fetchPart(id, before) {
-  const part = await api.get('conversation', { id, most: FIRST, ...(before && { before }) });
-  const talk = talks.get(id) || { entries: new Map() };
+  const talk = talks.get(id) || { entries: new Map(), earlier: 0, more: false };
+  talks.set(id, talk); // before it's asked for, so that nothing that's said meanwhile is lost
+  const part = await api.get('conversation', { id, most: FIRST, ...(before && { before }) }).catch((error) => { if (!talk.entries.size) talks.delete(id); throw error; });
   for (const one of part.entries) if (!talk.entries.has(one.id)) talk.entries.set(one.id, one);
-  for (const one of part.decisions) if (!kept.decisions.has(one.id) || kept.decisions.get(one.id).rev < one.rev) kept.decisions.set(one.id, one);
+  for (const one of part.decisions) keep('decisions', one);
   talks.set(id, Object.assign(talk, { earlier: part.earlier, more: part.more }));
 }
 
@@ -75,10 +73,10 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!kept.conversations.has(ui.view)) go(fromAddress(), true); else changed(true); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!ui.view && !ui.desk) toAddress(); else if (ui.desk && !work.fits(ui.desk)) go('', true); else changed(true); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== before) { announce(changes); merge(changes); changed(); }
+      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
     } catch (error) {
       if (mine !== round) return;
       ui.ready = false;
@@ -88,8 +86,9 @@ async function listen() {
     }
   }
 }
+const announced = new Set();
 function announce(changes) {
-  for (const one of changes.decisions) if (one.state === 'open' && !kept.decisions.has(one.id) && one.conversation === ui.view) say(`The lead asks: ${rules.heading(one)}`);
+  for (const one of changes.decisions) if (one.state === 'open' && !announced.has(one.id)) { announced.add(one.id); const it = work.waiting().find((each) => each.decision.id === one.id); if (one.conversation === ui.view && !ABOUT_WORK.includes(one.kind)) say(`The lead asks: ${rules.heading(one)}`); else if (it) say(`Needs you: ${work.headOf(it)}`); }
   for (const one of changes.sessions) if (one.conversation === ui.view && one.state === 'ready' && kept.sessions.get(one.id)?.state === 'working') say('The lead has answered.');
 }
 const say = (words) => { $('tell').textContent = words; };
@@ -124,11 +123,15 @@ async function send(words) {
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
-function answer(decision, choices, words = '') {
-  if (Date.now() - (ui.shown.get(decision.id) || 0) < JUST_SHOWN) return;
+async function answer(decision, choices, words = '') {
+  if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < JUST_SHOWN) return;
   ui.stuck = true;
-  tell('answer', { decision: decision.id, ...(choices && { choices }), words }).then((done) => { if (done) { kept.decisions.set(decision.id, done.decision); ui.own = ''; changed(); } });
-  toBox();
+  const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
+  if (!done) return; // what they wrote stays
+  keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
+  if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
+  changed();
+  if (ui.desk) $('view').focus({ preventScroll: true }); else toBox();
 }
 async function again() {
   if (ui.trying) return;
@@ -160,22 +163,46 @@ async function addProject(name, folder) {
 }
 async function findFolders() { try { ui.folders = (await api.get('folders')).folders; } catch { ui.folders = []; } }
 
-/* ---- going to a project ---- */
-const fromAddress = () => { const id = decodeURIComponent(location.hash.slice(1)); return kept.conversations.has(id) ? id : ''; };
+/* ---- going to a project, to its work or to what waits ---- */
+const parts = () => location.hash.slice(1).split('/').map((one) => { try { return decodeURIComponent(one); } catch { return ''; } });
+const addressOf = () => (ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
+async function toAddress() {
+  const [what, one, stage] = parts();
+  if (what === 'inbox') return goDesk({ what, item: one || '' }, true);
+  if (what === 'work' && one) {
+    const desk = { what, task: one, stage: stage || '' };
+    if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
+    if (work.fits(desk)) return goDesk(desk, true);
+  }
+  return go(kept.conversations.has(what) ? what : '', true);
+}
+const noteAddress = (stay) => { if (location.hash.slice(1) !== addressOf()) history[stay ? 'replaceState' : 'pushState'](null, '', addressOf() ? `#${addressOf()}` : location.pathname); };
+/** Opens the work or the inbox. */
+function goDesk(desk, stay) {
+  const same = ui.desk?.what === desk.what && ui.desk.task === desk.task;
+  if (!same || desk.what !== 'inbox') ui.visit.clear();
+  ui.view = ''; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
+  work.settle(ui.desk);
+  if (!same) ui.opened = new Set();
+  changed(true);
+  noteAddress(stay);
+  if (!same || small.matches) $('deskname').focus({ preventScroll: true }); else $('list').querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+}
 function go(id, stay) {
-  ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = ''; ui.own = '';
+  ui.desk = null; ui.visit.clear();
+  ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = '';
   if (id) {
     const { seen } = kept.conversations.get(id), entries = entriesOf(id);
     ui.news = seen ? entries.find((one) => one.place > seen && rules.isNews(one))?.place || 0 : 0;
     if (!ui.down) tell('opened', { conversation: id });
   }
-  if (!stay && fromAddress() !== id) history.pushState(null, '', id ? `#${id}` : location.pathname);
+  noteAddress(stay);
   changed(true);
   if (!id) return;
   $('say').value = drafts[id] || ''; grow();
   (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
 }
-addEventListener('popstate', () => { const id = fromAddress(); if (id !== ui.view) go(id, true); });
+addEventListener('popstate', () => { if (location.hash.slice(1) !== addressOf()) toAddress(); });
 
 /** What's really on the screen has been seen. ae keeps how far. */
 function noteSeen() {
@@ -186,32 +213,7 @@ function noteSeen() {
 }
 
 /* ---- drawing. Whatever an agent wrote goes in as text, never as HTML ---- */
-function h(tag, props = {}, ...inside) {
-  const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('on')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
-  }
-  el.append(...inside.flat(9).filter((one) => one || one === 0));
-  return el;
-}
-const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
-const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
-const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
-const inline = (parts) => parts.map((one) => (one.code ? h('code', {}, one.code) : one.bold ? h('strong', {}, one.bold) : one.text));
-const prose = (text) => h('div', { class: 'prose' }, rules.prose(text).map((part) => (part.list ? h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
-const DAY = 86400000;
-const midnight = (when) => new Date(when).setHours(0, 0, 0, 0);
-const day = (when) => { const gone = Math.round((midnight(Date.now()) - midnight(when)) / DAY); return gone < 1 ? 'Today' : gone === 1 ? 'Yesterday' : new Date(when).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }); };
-const shortDay = (when) => (day(when) === 'Today' ? clock(when) : day(when) === 'Yesterday' ? 'Yesterday' : new Date(when).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''));
-const clock = (when) => new Date(when).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const until = (trouble) => (trouble?.until ? clock(trouble.until * 1000) : '');
-
-/** A line that opens for more, and stays open when it's drawn again. */
-function opens(key, head, words, inside) {
-  const el = h('details', { open: ui.opened.has(key) }, h('summary', { 'data-f': key }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
-  el.ontoggle = () => { if (el.open) ui.opened.add(key); else ui.opened.delete(key); if (el.isConnected) measure(); };
-  return el;
-}
 
 const NOTES = { interrupted: ['-', 'You stopped it.'], failed: ['!', 'Claude Code stopped before it had answered. What you wrote is kept.'], 'ae stopped': ['!', 'Cut off when ae stopped. What you wrote is kept.'], ended: ['!', 'Claude Code closed before it had answered. What you wrote is kept.'], limit: ['-', 'Cut off by the usage limit. It carries on from here afterwards.'] };
 const DRAW = {
@@ -221,8 +223,8 @@ const DRAW = {
   empty: (it) => h('div', {}, banner(), h('div', { class: 'prose' }, h('p', {}, it.text))),
   me: (it) => h('div', { class: 'said me', title: clock(it.at) }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text)),
   lead: (it) => h('div', { class: 'said', title: clock(it.at) }, h('span'), prose(it.text)),
-  act(it) {
-    const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : '✓');
+  act(it, p, its) {
+    const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : '✓'); // ✓ at a piece of work is for what ae checked
     if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
     const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
     return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out))))))));
@@ -235,12 +237,15 @@ const DRAW = {
   kept: ({ id, decision }) => marked('✓', '', opens(id, `Written down: ${decision.question}`, 'Show', h('div', { class: 'did' }, h('p', {}, 'You said, without being asked:'), h('pre', {}, decision.words)))),
   ask: drawAsk,
   set: drawSet,
+  work: (it) => work.drawProposed(it),
 };
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
 
-function drawAsk(it, p) {
-  const { decision } = it, { kind, about } = decision, head = rules.heading(decision), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : p.folder;
-  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : `It runs in ${folder || `the folder ae keeps for ${p.name}`}, as you. It can read and change files there.`;
+/** `its` says whose question it is, if it's not the lead's: { who, folder, offline }. */
+function drawAsk(it, p, its = {}) {
+  const { decision } = it, { kind, about } = decision, head = rules.heading(decision, its.who), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : its.folder ?? p?.folder ?? '';
+  if (!ui.shown.has(decision.id)) ui.shown.set(decision.id, Date.now());
+  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? 'It writes in' : 'It runs in'} ${folder}, as you.${its.offline && about.what !== 'edit' ? ' The network is off for this work.' : ''}` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : `It runs in ${folder || `the folder ae keeps for ${p.name}`}, as you. It can read and change files there.`;
   const exact = kind === 'trust' ? folder : kind === 'permission' ? rules.inPlace(decision.question) : '';
   const replaced = decision.replaces && kept.decisions.get(decision.replaces);
   const before = decision.replaces && h('p', { class: 'muted' }, replaced ? `Now it's: ${replaced.question} ${rules.answered(replaced)}. ` : 'This would change something you decided before. ', `Why change it: ${decision.replaces_why}`);
@@ -252,12 +257,12 @@ function drawAsk(it, p) {
     return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
   const writes = about.what === 'edit', line = (one) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, one.replace(/^[-+]/, '') || ' ');
-  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, no: kind === 'permission' && (about.what === 'edit' ? 'It stays in this conversation.' : 'It carries on without.') };
+  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, no: kind === 'permission' && (about.what === 'edit' && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
   const detail = (one) => (decision.kind === 'question' ? one.detail : small_[one.id]);
   const label = (one) => (kind === 'permission' ? { yes: about.what === 'edit' ? 'Yes, write it' : 'Yes, this once' }[one.id] || one.label : one.label);
   const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
-    kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(ui.own === decision.id), onclick: () => { ui.own = ui.own === decision.id ? '' : decision.id; ui.typed = ''; changed(); tail()?.querySelector('.field input')?.focus(); } }, h('span', {}, 'Something else')));
-  const words = kind === 'question' && !decision.replaces && (ui.own === decision.id || !decision.options.length) && field('Your answer', 'Answer', (text) => { if (!text) return 'There\'s no answer in that.'; answer(decision, null, text); return ''; });
+    kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(turned(decision.id)), onclick: () => { ui.own[decision.id] = !turned(decision.id); changed(); document.querySelector(`[data-f="${askKey(decision.id)}words"]`)?.focus(); } }, h('span', {}, 'Something else')));
+  const words = kind === 'question' && !decision.replaces && (turned(decision.id) || !decision.options.length) && ownWords(askKey(decision.id), 'Your answer', 'Answer', (text) => answer(decision, null, text), true);
   return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, about.detail), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
@@ -292,7 +297,7 @@ function field(label, name, take) {
 
 /* What's in the way. [mark, heading, words, button] */
 const WRONG = {
-  down: () => ['bad', 'ae isn\'t running', ['What you see is saved, and so is what you write. To start it again, type ', h('code', {}, 'ae app'), ' in a terminal. This page carries on by itself once it\'s back.'], 'Try again'],
+  down: () => ['bad', 'ae isn\'t running', [`What you see is saved, and so is what you write. ${work.goingOn() ? 'The work stopped with it, and its files are kept. ' : ''}To start it again, type `, h('code', {}, 'ae app'), ' in a terminal. This page carries on by itself once it\'s back.'], 'Try again'],
   locked: () => ['bad', 'ae was started again', ['This page is from before that. Type ', h('code', {}, 'ae app'), ' in a terminal. It opens a new page, and this one carries on too.'], 'Try again'],
   missing: () => ['bad', 'Claude Code isn\'t on this laptop', ['The lead needs it to answer. Install it from claude.com/claude-code, then check again. What was said before is all here.'], 'Check again'],
   'signed out': () => ['bad', 'Claude Code is signed out', ['Type ', h('code', {}, 'claude'), ' in a terminal and sign in there. ae never sees your password.'], 'Check again'],
@@ -306,26 +311,20 @@ function wrong(how) {
   return h('section', { class: 'wrong' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, cls ? '!' : '-'), h('div', {}, h('h3', {}, head), h('p', {}, words), button(ui.trying ? 'Trying...' : press, again, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'again' })));
 }
 
-let sigs = {};
-const fresher = (key, what) => { const sig = JSON.stringify(what); if (sigs[key] === sig) return false; sigs[key] = sig; return true; };
-/** Draws again without losing where the keyboard is. */
-function redraw(box, ...inside) {
-  const f = box.contains(document.activeElement) && document.activeElement.dataset.f;
-  box.replaceChildren(...inside.flat(9).filter(Boolean));
-  if (f) box.querySelector(`[data-f="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
-}
-
 function drawPlaces(all) {
-  const you = all.filter((p) => p.s.you).length, others = all.filter((p) => p.s.you && p.id !== ui.view).length;
+  const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view || (one.one && one.decision.kind !== 'work')).length;
   document.title = you ? `ae (${you})` : 'ae';
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how));
-  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem])) return;
-  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet', ...(you ? [' · ', h('b', {}, `${you} need${you === 1 ? 's' : ''} you`)] : []));
+  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose()])) return;
+  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet');
+  $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you'; $('tray').setAttribute('aria-current', ui.desk?.what === 'inbox' ? 'page' : 'false');
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< Projects';
   $('back').classList.toggle('you', others > 0);
-  const state = (p) => { const { s } = p; return h('span', { class: `state ${s.you ? 'you' : s.fresh ? 'fresh' : ''}` }, s.work && [spin(), ' '], s.you && '● ', s.you ? 'Needs you' : s.work || (s.fresh ? `${s.fresh} new` : s.at ? shortDay(s.at) : 'Nothing said yet'), drafts[p.id] && p.id !== ui.view && ' · draft'); };
-  redraw($('places').firstElementChild, banner(), how && wrong(how), problem && h('p', { class: 'muted' }, problem), all.length > 0 && h('h2', {}, 'Talk to a lead'),
-    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === ui.view && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), h('span', { class: `last ${p.s.you ? 'wants' : ''}` }, p.s.about))))),
+  const state = (p) => { const { s } = p; return h('span', { class: `state ${s.you ? 'you' : s.fresh ? 'fresh' : ''}` }, s.work && [spin(), ' '], s.you && '● ', s.you ? 'Needs you' : s.work || (s.fresh ? `${s.fresh} new` : s.still ? s.still : s.at ? shortDay(s.at) : 'Nothing said yet'), drafts[p.id] && p.id !== ui.view && ' · draft'); };
+  redraw($('places').firstElementChild, banner(), how && wrong(how), problem && h('p', { class: 'muted' }, problem),
+    you > 0 && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, waits.map((one) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': `w${one.key}`, onclick: () => goDesk({ what: 'inbox', item: one.key }) }, h('span', { class: 'n you', 'aria-hidden': 'true' }, '●'), h('span', { class: 'name' }, work.headOf(one)), h('span', { class: 'state' }, one.name, work.hasDraft(one) && ' · draft'), h('span', { class: 'last' }, work.aboutOf(one))))))),
+    all.length > 0 && h('h2', {}, 'Talk to a lead'),
+    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === (ui.view || work.whose()) && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), h('span', { class: 'last' }, p.s.about))))),
     ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
 }
 function drawAdd(some) {
@@ -363,7 +362,7 @@ function drawLog(p, all) {
   let grew = all, before = null;
   for (const [key, one] of drawn) if (!keep.has(key)) { one.el.remove(); drawn.delete(key); grew = true; }
   for (const it of list) {
-    const ask = it.decision?.state === 'open', sig = JSON.stringify([it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && ui.own, ask && [...ticks(it.decision)]]), had = drawn.get(it.id);
+    const ask = it.decision?.state === 'open', sig = JSON.stringify([it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision)]), had = drawn.get(it.id);
     if (ask && !ui.shown.has(it.decision.id)) ui.shown.set(it.decision.id, Date.now());
     if (!had) {
       const el = h('li', { class: it.k === 'day' ? 'day' : null }, it.k === 'day' ? it.text : DRAW[it.k](it, p));
@@ -380,12 +379,6 @@ function drawLog(p, all) {
     before = had.el;
   }
   if (grew) place();
-}
-/** While words come in, only the last part changes, so what's selected above it stays selected. */
-function patch(old, fresh) {
-  const a = [...old.children], b = [...fresh.children];
-  b.forEach((el, i) => { if (!a[i]) old.append(el); else if (!a[i].isEqualNode(el)) a[i].replaceWith(el); });
-  a.slice(b.length).forEach((el) => el.remove());
 }
 let current = null; // the project on screen, as last drawn
 const tail = () => (current?.asks ? drawn.get(current.asks.id)?.el : null);
@@ -409,6 +402,8 @@ function measure() {
 }
 scroll.addEventListener('scroll', measure, { passive: true });
 $('latest').onclick = () => { ui.stuck = true; ui.placed = ''; ui.news = 0; const el = tail(); scroll.scrollTop = el ? el.offsetTop - 14 : scroll.scrollHeight; measure(); toBox(); };
+/** More of what a worker did, from before what's shown. */
+async function earlierOf(id) { try { await fetchPart(id, Math.min(...[...talks.get(id).entries.values()].map((one) => one.place))); changed(); } catch { /* ae isn't running, and the page says so */ } }
 async function earlier(whole) {
   const id = ui.view, talk = talks.get(id), from = scroll.scrollHeight - scroll.scrollTop;
   try { do await fetchPart(id, Math.min(...[...talk.entries.values()].map((one) => one.place))); while (whole && talk.more && ui.view === id); } catch { return; }
@@ -446,18 +441,18 @@ function hint(words) { ui.hint = words; }
 function changed(all) {
   const every = chats().map((one) => look(one.id));
   current = every.find((p) => p.id === ui.view) || null;
-  $('app').dataset.view = current ? 'talk' : 'home';
-  $('talk').hidden = !current;
+  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : 'home';
+  $('talk').hidden = !current; $('desk').hidden = !ui.desk;
   drawPlaces(every);
-  if (current) { drawDock(current); drawLog(current, all); noteSeen(); }
+  if (ui.desk) work.drawDesk(all);
+  if (current) { work.drawStrip(current.id); drawDock(current); drawLog(current, all); noteSeen(); }
 }
 
 /* ---- the box and the keys ---- */
 const box = $('say');
 const grow = () => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; if (ui.stuck) place(); };
 function typed() {
-  if (box.value) drafts[ui.view] = box.value; else delete drafts[ui.view];
-  try { localStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch { /* a private window */ }
+  draft(ui.view, box.value);
   grow();
 }
 const toBox = () => { if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
@@ -468,20 +463,21 @@ $('line').onsubmit = async (e) => {
   hint('');
   box.value = ''; typed();
   if (!await send(words)) { // it stays in the box, also if they went elsewhere meanwhile
-    if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; typed(); } else drafts[id] = words;
+    if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
   }
   changed();
 };
 const stop = () => { tell('stop', { conversation: ui.view }); toBox(); };
 $('stop').onclick = stop;
-const choices = () => [...(tail()?.querySelectorAll('.choices button, .changes input, .field input, .do button:not(:disabled)') || [])];
+const choices = () => [...(tail()?.querySelectorAll('.choices button, .changes input, .field input, .field textarea, select, .do button:not(:disabled)') || [])];
 box.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } else if (e.key === 'ArrowUp' && !box.value && choices().length) { e.preventDefault(); choices().at(-1).focus(); }
 };
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-  const el = document.activeElement, inBox = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (ui.desk) { work.deskKey(e); return; }
+  const el = document.activeElement, inBox = /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!current) {
     if (inBox) { if (e.key === 'Escape') { ui.other = ''; changed(); } return; }
     const list = [...$('places').querySelectorAll('button:not(:disabled)')], nth = /^[1-9]$/.test(e.key) && chats()[e.key - 1];
@@ -495,10 +491,13 @@ document.addEventListener('keydown', (e) => {
 });
 $('home').onclick = () => go('');
 $('back').onclick = () => go('');
-small.addEventListener('change', () => { sigs = {}; changed(); });
+small.addEventListener('change', () => { forget(); changed(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) changed(); });
 new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scroll);
 
+after.toggled = () => { if (current) measure(); };
+work.begin({ kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();
 api.unlock().catch(() => {}).then(listen);

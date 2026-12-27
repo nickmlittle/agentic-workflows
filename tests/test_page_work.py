@@ -1,0 +1,313 @@
+"""What the page makes of a piece of work: how its stages stand, what waits for the owner, and what
+each question says. Run with Node where that's installed."""
+
+import pytest
+from test_page_rules import NODE, js
+
+from ae.rules import workflow
+from ae.service import work as engine
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+SHA, OLDER, MAIN = "a41c0de" + "0" * 33, "3f2a9c1" + "0" * 33, "c90e1d2" + "0" * 33
+AGENTS = {"builder": {"tool": "claude", "model": "opus", "effort": "auto"},
+          "reviewer": {"tool": "codex", "model": "auto", "effort": "auto"}}
+AGREED = {"what": "- A tick box", "right": ["It prints"], "checks": "make check", "repo": "shop", "into": "main",
+          "lands": "github"}
+TOOLS = [{"name": "claude", "label": "Claude Code", "there": True, "install": "", "not_held": ""},
+         {"name": "codex", "label": "Codex", "there": True, "install": "", "not_held": ""}]
+
+
+def r(expression, **given):
+    """Like `js`, with the rules of this page as `w`."""
+    from test_page_rules import RULES
+
+    return js(f"await (async () => {{ const w = await import({RULES.with_name('work-rules.js').as_uri()!r}); "
+              f"return {expression}; }})()", **given)
+
+
+def attempt(stage, number=1, state="finished", **more):
+    role = "reviewer" if "review" in stage else "ae" if stage == "done" else "builder"
+    return {"id": f"{stage}-{number}", "stage": stage, "number": number, "role": role, "state": state, "how": "",
+            "why": "", "tool": AGENTS.get(role, {"tool": "ae"})["tool"], "model": "auto", "sha": OLDER, "said": {},
+            "began": "2026-03-01T10:00:00Z", "ended": "2026-03-01T10:14:00Z", **more}
+
+
+def saw(kind, stage, number=1, passed=True, sha=SHA, **data):
+    return {"id": f"{kind}-{stage}-{number}", "kind": kind, "stage": stage, "attempt": f"{stage}-{number}",
+            "passed": passed, "sha": sha, "data": data, "made": "2026-03-01T10:15:00Z"}
+
+
+def finding(stage, number=1, weight="must fix", state="open", came="", settled_by=None):
+    return {"id": f"f-{stage}-{number}", "stage": stage, "weight": weight, "text": f"Thing {number}", "place": "a.js:1",
+            "fix": "", "state": state, "came": came, "settled_by": settled_by}
+
+
+def question(kind, state="open", choices=None, words="", **about):
+    return {"id": f"q-{kind}-{state}", "kind": kind, "state": state, "choices": choices, "words": words, "about": about,
+            "question": "?", "task": "t", "conversation": "lead", "options": [], "asked": "2026-03-01T10:20:00Z",
+            "answered": None, "why": ""}
+
+
+def work(now, attempts=(), evidence=(), findings=(), decisions=(), do="running", waits="", skipped=(), more=(), **task):
+    """A piece of work that's at the stage `now`. Those before it are done."""
+    plan = [*workflow.plan(AGENTS)]
+    plan[-1:-1] = [{**plan[1 if "review" in name else 2], "name": name} for name in more]
+    names = [one["name"] for one in plan]
+    at = names.index(now) if now in names else len(names)
+    stages = [{"id": one["name"], "name": one["name"], "plan": one, "why": "", "skipped_by": None, "sha": SHA,
+               "state": "skipped" if one["name"] in skipped else "done" if place < at else "waiting",
+               "began": "2026-03-01T10:00:00Z", "ended": "2026-03-01T10:14:00Z"} for place, one in enumerate(plan)]
+    agreed = task.pop("agreed", AGREED)
+    return {
+        "task": {"id": "t", "title": "No plastic", "ticket": "31", "agreed": agreed, "workflow": plan, "version": 1,
+                 "state": "going", "held": "", "base": OLDER, "tidied": "", "conversation": "lead", "branch": "31-x",
+                 "worktree": "/x", "ticket_is": "", **task},
+        "stages": stages, "attempts": list(attempts), "evidence": list(evidence), "findings": list(findings),
+        "decisions": list(decisions), "next": {"do": do, "stage": now, "why": ""}, "waits": waits, "doing": "",
+    }
+
+
+def stands(this, stage, **more):
+    found = r("w.stands(one, one.stages.find((s) => s.name === stage), more)", one=this, stage=stage, more=more)
+    return found["how"], found["words"]
+
+
+# How a stage stands
+
+
+def test_a_tick_is_only_for_what_ae_checked_itself():
+    ran = saw("checks", "build", command="make check", said="...\n214 passed in 3.2s\n")
+    this = work("first review", [attempt("build"), attempt("first review", state="going")], [ran])
+    assert stands(this, "build") == ("done", "ae ran the checks: 214 passed")
+    assert stands(this, "first review") == ("going", "Going on now")
+    assert stands(this, "fix") == ("waiting", "Only if there's something to fix")
+    assert stands(this, "second review") == ("waiting", "After fix")
+    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    without = work("first review", [attempt("build")], agreed={**AGREED, "checks": ""})
+    assert stands(without, "build") == ("unsure", "ae checked nothing: there are no checks")
+
+
+@pytest.mark.parametrize("said, passed, words", [
+    ("== 2 failed, 212 passed in 9.1s ==", False, "2 failed, 212 passed"), ("fine", True, "passed"),
+    ("boom", False, "failed"), ("999 passed", False, "failed"), ("1 failed", True, "passed"), ("", True, "passed"),
+    ("3 passed, 0 failed", True, "3 passed"),
+])
+def test_what_the_checks_gave_goes_by_how_they_ended_and_not_by_what_they_say(said, passed, words):
+    assert r("w.gave(e)", e=saw("checks", "build", passed=passed, said=said)) == words
+
+
+def test_what_a_review_and_a_fix_came_to():
+    found = [finding("first review", 1, state="fixed", settled_by="fix-1"),
+             finding("first review", 2, "should fix", "left", "Not part of it", "fix-1"), finding("first review", 3, "note")]
+    this = work("done", [attempt("build"), attempt("first review"), attempt("fix"), attempt("second review")],
+                [saw("checks", "fix", said="218 passed")], found, skipped=["final fixes"])
+    assert stands(this, "first review")[1] == "Found 3 things. 1 must be fixed"
+    assert stands(this, "fix")[1] == "1 fixed, 1 left. ae ran the checks: 218 passed"
+    assert len(r("w.findingsOf(one, one.stages[2])", one=this)) == 3  # the small one too, or it looks as if it got lost
+    assert stands(this, "second review")[1] == "Found nothing to fix"
+    assert stands(this, "final fixes") == ("skipped", "Skipped. The second review found nothing to fix")
+
+
+def test_what_waits_for_the_owner_and_what_only_waits():
+    """Their own stop, their own no and a limit ask nothing new. They wait at the stage, and aren't counted."""
+    mine = question("held", why=engine.YOU_STOPPED_IT)
+    stopped = work("build", [attempt("build", state="stopped")], decisions=[mine], held=engine.YOU_STOPPED_IT, do="owner")
+    limit = question("held", why="Reached")
+    at_limit = work("build", [attempt("build", state="failed", how="limit")], decisions=[limit], do="start", waits="Reached")
+    no = question("held", why="You said: No")
+    refused = work("done", [], decisions=[question("merge", "answered", ["no"], sha=SHA), no], do="owner")
+    out = question("held", why="Sign in")
+    signed_out = work("first review", [attempt("first review", state="failed", how="signed out")], decisions=[out],
+                      held="Sign in", do="owner")
+    for this, asked, how, quiet in ((stopped, mine, "stopped", True), (at_limit, limit, "limit", True),
+                                    (refused, no, "refused", True), (signed_out, out, "signed out", False)):
+        assert r("[w.whyHeld(d, one), w.quiet(d, one)]", d=asked, one=this) == [how, quiet]
+        assert stands(this, this["next"]["stage"], question=asked)[0] == ("asks" if not quiet else how)
+    assert r("w.STOPPED_BY_YOU") == engine.YOU_STOPPED_IT
+
+
+def test_nothing_goes_on_while_ae_is_not_running():
+    this = work("build", [attempt("build", state="going")])
+    assert stands(this, "build", down=True) == ("cut", "Stopped, as ae isn't running")
+
+
+# The questions
+
+
+def merge(**more):
+    usual = {"sha": SHA, "checked": True, "fits": True, "reviewed": SHA, "main": [], "rounds": 2, "findings": [],
+             "skipped": [], "unchecked": []}
+    options = more.pop("options", ["yes", "round", "no"])
+    return {**question("merge", **{**usual, **more}), "options": [{"id": one, "label": one, "detail": ""} for one in options]}
+
+
+def the_merge(asked, before=(), **more):
+    this = work("done", [attempt("build"), attempt("second review")], [saw("checks", "fix", command="make check", said="218 passed")],
+                decisions=[*before, asked], **more)
+    return r("w.mergeAsks(d, one)", d=asked, one=this)
+
+
+def test_the_merge_question_names_one_commit_and_keeps_apart_who_says_what():
+    """3. The merge question names one commit, and keeps apart what ae checked, what the agents say and what nobody
+    checked. If the last changes weren't reviewed, there's no plain yes."""
+    asks = the_merge(merge(unchecked=[{"stage": "build", "text": "A real payment."}]))
+    assert asks["sha"] == "a41c0de" and asks["plain"]
+    assert [one["text"] for one in asks["checked"]] == [
+        "make check", "It goes into main without conflicts", "The last review was of this commit"]
+    assert asks["nobody"] == [{"head": "How it looks.", "text": "Nobody has seen it on a screen."},
+                              {"head": "", "text": "A real payment.", "by": "the builder"}]
+
+    asks = the_merge(merge(reviewed=OLDER, options=["unreviewed", "round", "no"]))
+    assert not asks["plain"]
+    assert asks["nobody"][0] == {"head": "The last changes.", "text": "No reviewer has read what came after 3f2a9c1."}
+    assert [one["id"] for one in asks["options"]] == ["unreviewed", "round", "no"]
+    assert "though nobody reviewed the last changes" in asks["options"][0]["label"]
+    assert "a41c0de" in asks["options"][0]["label"]
+
+
+def test_what_nobody_checked_is_said_once_however_many_agents_say_it():
+    same = [{"stage": stage, "text": "A real payment."} for stage in ("build", "fix", "second review")]
+    assert [one["text"] for one in the_merge(merge(unchecked=same))["nobody"]].count("A real payment.") == 1
+
+
+def test_checks_that_are_not_on_record_for_this_commit_are_no_pass():
+    this = work("done", [attempt("build")], [saw("checks", "build", sha=OLDER, command="make check", said="9 passed")])
+    asks = r("w.mergeAsks(d, one)", d=merge(), one=this)
+    assert asks["nobody"][0]["head"] == "Whether it works." and "make check" not in [one["text"] for one in asks["checked"]]
+
+
+def test_without_checks_nothing_looks_like_a_pass():
+    asks = the_merge(merge(checked=False), agreed={**AGREED, "checks": ""})
+    assert asks["nobody"][0]["head"] == "Whether it works."
+    assert not any(one["mark"] == "✓" for one in asks["checked"])
+
+
+def test_a_yes_that_was_not_used_is_told_with_what_is_different():
+    before = [question("merge", "answered", ["yes"], sha=OLDER)]
+    asks = the_merge(merge(main=[MAIN], reviewed=OLDER), before)
+    assert asks["before"] == "3f2a9c1" and asks["plain"] and "none of the work itself is different" in asks["since"]
+    assert the_merge(merge(), [question("merge", "answered", ["yes"], sha=SHA)])["before"] == ""
+    assert the_merge(merge(), [question("merge", "answered", ["no"], sha=OLDER)])["before"] == ""
+
+
+def test_a_repair_says_what_clashed_and_that_nobody_reviewed_it():
+    before = [question("merge", "answered", ["yes"], sha=OLDER)]
+    repaired = [{"main": MAIN, "why": "There's a conflict with what's new on main.", "files": ["src/mail/order.js"]}]
+    asks = the_merge(merge(reviewed=OLDER, repaired=repaired, options=["unreviewed", "first", "round", "no"]), before)
+    assert not asks["plain"] and asks["before"] == "3f2a9c1" and asks["nobody"][0]["head"] == "The last changes."
+    assert "changed the same lines as this work in src/mail/order.js" in asks["since"]
+    asks = the_merge(merge(reviewed=OLDER, repaired=[{**repaired[0], "files": []}], options=["unreviewed", "round", "no"]))
+    assert "checks failed" in asks["since"] and asks["before"] == ""
+
+
+def test_what_an_agent_saw_on_a_screen_is_its_word():
+    asks = the_merge(merge(seen=[{"stage": "build", "text": "The tick box, wide and narrow."}]))
+    assert not any("screen" in one["text"] for one in asks["nobody"])
+    assert asks["says"] == [{"by": "The builder", "text": "The tick box, wide and narrow."}]
+    assert not any("tick box" in one["text"] for one in asks["checked"])
+
+
+def test_what_the_owner_said_last_and_nobody_heard_is_in_the_question():
+    asked = {**merge(), "question": "Merge it? No agent heard what you said last: \u201cAlso the email\u201d"}
+    assert the_merge(asked)["unheard"] == "No agent heard what you said last: \u201cAlso the email\u201d"
+    assert the_merge(merge())["unheard"] == ""
+
+
+def test_the_folder_that_is_still_there_is_shown_at_the_end_and_not_counted():
+    asked = {**question("folder", folder="/x", files=[{"name": "notes.txt", "how": "new"}])}
+    this = work("", state="done", tidied="notes.txt was never committed", decisions=[asked])
+    assert r("w.quiet(d, one)", d=asked, one=this)
+    assert r("w.headOf(d, one)", d=asked, one=this) == "Its folder is still there"
+
+
+def test_the_same_question_goes_on_when_only_who_does_it_changes():
+    """So what the owner picks on it doesn't move it, or lose what they were writing."""
+    asked = {**question("work", "withdrawn", title="No plastic", agreed=AGREED, workflow=[1]), "id": "one"}
+    again = {**question("work", title="No plastic", agreed={**AGREED, "network": True}, workflow=[2]), "id": "two"}
+    other = {**question("work", title="No plastic", agreed={**AGREED, "what": "Less"}, workflow=[2]), "id": "three"}
+    entries = [{"id": f"e{place}", "place": place, "kind": "question", "by": "lead", "text": "", "state": "done",
+                "decision": id, "session": None, "data": {}, "made": "2026-03-01T10:00:00Z"}
+               for place, id in enumerate(("one", "two", "three"), 1)]
+
+    def drawn(*made):
+        known = [[one["id"], one] for one in made]
+        items = js("r.items(e, new Map(d))", e=entries[:len(made)], d=known)
+        return [(one["id"], one["k"], one["decision"]["id"]) for one in items]
+
+    assert drawn(asked, again) == [("e1", "work", "two")]
+    assert drawn(asked, {**again, "state": "withdrawn"}, other) == [("e1", "work", "two"), ("e3", "work", "three")]
+    assert r("[a, b, c].map(w.keyOf)", a=asked, b=again, c=merge()) == ["work-t", "work-t", "q-merge-open"]
+
+
+# What went on in it
+
+
+def test_a_stage_that_was_cut_off_says_what_happened_and_goes_on():
+    """5. ae is stopped in the middle of a stage and started again: the page says what happened, and the work goes on."""
+    this = work("build", [attempt("build", 1, "lost", why="ae stopped."), attempt("build", 2, "going")],
+                [saw("look", "build", 1, False, why="Not committed: a.js, b.js.")])
+    said = {"build-1": [{"id": "e1", "place": 1, "kind": "message", "by": "worker", "text": "I'm on it.", "state": "cut off",
+                         "decision": None, "session": "s", "data": {}, "made": "2026-03-01T10:00:00Z"},
+                        {"id": "e2", "place": 2, "kind": "note", "by": "ae", "text": "", "state": "done", "decision": None,
+                         "session": "s", "data": {"how": "ae stopped"}, "made": "2026-03-01T10:00:09Z"}], "build-2": []}
+    log = r("w.log(one, one.stages[0], (a) => said[a.id], new Map())", one=this, said=said)
+    told = [(one["k"], one.get("text"), one.get("bad", False)) for one in log if not one["id"].startswith("thinking")]
+    assert told == [
+        ("lead", "I'm on it.", False), ("said", "Cut off when ae stopped.", True),
+        ("said", "ae looked first. Not committed: a.js, b.js. The builder goes on from there, and nothing is done twice.",
+         False)]
+    assert stands(this, "build")[0] == "going"
+
+
+def test_checks_that_fail_are_told_as_what_ae_saw():
+    this = work("build", [attempt("build", 1), attempt("build", 2, "going")],
+                [saw("look", "build", 1), saw("checks", "build", 1, False, command="make check", said="2 failed, 212 passed")])
+    log = r("w.log(one, one.stages[0], () => [], new Map())", one=this)
+    assert log[0]["text"] == "ae ran make check itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
+    assert r("w.failures(one, one.stages[0]).map((f) => f.words)", one=this) == ["2 failed, 212 passed"]
+
+
+def test_the_line_above_the_conversation():
+    """2. While work goes on, the talk with the lead isn't interrupted: the work is one line at the top."""
+    going = work("build", [attempt("build", state="going")])
+
+    def line(one, **more):
+        return r("w.line(one, more)?.words ?? null", one=one, more=more)
+
+    assert line(going).startswith("Building, since ")
+    asked = merge()
+    waits = work("done", decisions=[asked], do="owner")
+    assert line(waits, question=asked) == 'Merge "No plastic"?'
+    assert line(work("", state="done", tidied="yes")) == "Merged and tidied up"
+    assert line(work("", state="done", tidied="yes"), seen=True) is None
+    assert line(work("", state="done", tidied="notes.txt is still there"), seen=True) == "Merged. One thing isn't tidied up"
+    assert line(work("build", state="dropped")) is None
+    assert line(work("build", state="proposed", base="")) is None
+
+
+def test_names_of_the_stages_that_are_added():
+    assert r("['first review', 'review 3', 'fixes 3', 'repair 1', 'repair 2', 'changes 1', 'review 4'].map(w.nameOf)") == [
+        "First review", "Third review", "Fixes after it", "Repair", "Second repair", "What you wanted first", "Fourth review"]
+
+
+@pytest.mark.parametrize("how, tries, head", [
+    ("signed out", [attempt("first review", state="failed", how="signed out")],
+     "Codex is signed out, so the first review can't start"),
+    ("failed", [attempt("first review", number) for number in (1, 2, 3)], "The first review failed three times. What now?"),
+])
+def test_what_it_asks_when_it_cannot_go_on(how, tries, head):
+    asked = {**question("held", why="It failed 3 times." if how == "failed" else "Sign in"),
+             "options": [{"id": one, "label": one, "detail": "All that it changes."} for one in ("again", "use claude", "skip", "drop", "later")]}
+    this = work("first review", tries, decisions=[asked], do="owner", held="" if how == "failed" else "Sign in")
+    asks = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)
+    assert asks["head"] == head
+    # The engine may offer more by then. Whatever it is, the owner sees it.
+    assert {one["id"] for one in asks["options"]} == {"again", "use claude", "drop", "later"}
+    # The press is the yes, so it says all that the engine says it changes.
+    detail = next(one["detail"] for one in asks["options"] if one["id"] == "use claude")
+    assert detail.startswith("All that it changes.") and "same kind of AI as the builder" in detail
+    assert asks["note"] == ("" if how == "failed" else "The build is finished. Nothing is lost while it waits.")
+    this["evidence"] = [saw("checks", "build")]
+    if how == "signed out":
+        assert r("w.heldAsks(d, one, tools).note", d=asked, one=this, tools=TOOLS).startswith("The build is finished and checked.")

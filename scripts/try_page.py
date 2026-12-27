@@ -1,0 +1,675 @@
+"""Tries the page for a piece of work, with made-up projects and made-up agents.
+
+    uv run python scripts/try_page.py [STATE] [--list]
+
+It opens the page in your browser. No AI tool runs, so it costs no allowance and needs no network.
+The rest is real: the service, git, the checks and the merge. Your own projects, settings and
+tickets aren't read or changed, and the ae that's installed stays as it is.
+
+Each start begins anew, in the state you name: `--list` tells which there are. From there on the
+work goes on by itself, at about the pace you can read. Write to the lead: "build the plastic one",
+"leave out the email", "how is it going?".
+
+Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delete.
+
+    --list         The states it can begin in
+    --again        Goes on with what the last run left, as when ae was stopped in the middle
+    --still        Agents wait where they are in that state, for looking at it closely
+    --folder DIR   Where to keep it all
+    --port N       Another port than 8243
+    --no-browser   Only says where the page is
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import webbrowser
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO / "src"), str(REPO / "tests")]
+
+from simulated_leads import Simulated, SimulatedSession  # noqa: E402
+
+from ae import sessions, settings, tickets  # noqa: E402
+from ae.errors import AeError  # noqa: E402
+
+PORT = 8243  # not ae's own
+PATIENCE = 90  # seconds, to get to the state
+OWN = ("data", "settings", "projects", "home")  # only what this makes
+
+STATES = {
+    "start": "A normal day: approve the work, then go on talking to the lead",
+    "none": 'No work yet. Write "build the plastic one"',
+    "propose": 'The lead proposes something. Change who reviews, or write "leave out the email"',
+    "talking": "Talking while it's built",
+    "build": "The builder at work. Tell it something, stop it, carry on",
+    "first": "The first review, with findings as it reports",
+    "fix": "Fixing what was found",
+    "merge": "Approve the merge",
+    "merged": "Merged and tidied up",
+    "untidy": "Merged, but not all tidied up",
+    "inbox": "Several things need you, in three projects",
+    "fails": "The checks failed, and it went back to the builder",
+    "fails3": "The checks failed three times",
+    "serious": "The second review found something serious",
+    "unread": "Nobody reviewed the last changes, so there's no plain yes",
+    "moved": "Only main came in after your yes",
+    "clash": "The work itself changed after your yes",
+    "nochecks": "A project without checks",
+    "asks": "The builder asks for something",
+    "limit": "A usage limit is reached",
+    "out": "Codex is signed out",
+    "missing": "Codex isn't on this laptop",
+    "loose": "Claude Code can't be held in its folder",
+    "down": "ae stops in the middle, some seconds after the page is there. Start it again with --again",
+    "again": "ae was stopped in the middle, and has just been started again",
+    "stopped": "You stopped the builder",
+}
+
+# ---- The made-up shop
+
+LIST = """export function packingList(order) {
+  const lines = order.items.map((one) => `${one.count} x ${one.name}`);
+  return [order.number, ...lines].join('\\n');
+}
+"""
+CHECKOUT = """export function checkout(form, order) {
+  order.address = form.address;
+  order.note = form.note;
+  return order;
+}
+"""
+MAIL = """export function orderMail(order) {
+  const lines = [];
+  lines.push(`Thank you, ${order.name}.`);
+  lines.push('It leaves tomorrow.');
+  return lines.join('\\n');
+}
+"""
+CHECK = '''"""Stands in for the shop's tests: it looks at what's in the files."""
+import pathlib, sys
+
+here = pathlib.Path(__file__).parent
+wrong = [name for name, text in (
+    ("an order without it is as before", "NO PLASTIC') // always"),
+    ("orders from last year can be printed", "order.wishes.noPlastic)"),
+) if text in (here / "src/packing/list.js").read_text()]
+count = sum(path.read_text().count("test(") for path in (here / "tests").glob("*.js"))
+for one in wrong:
+    print("\\u2717", one)
+if wrong:
+    print("    TypeError: Cannot read properties of undefined\\n")
+print(f"{count - len(wrong)} passed, {len(wrong)} failed")
+sys.exit(bool(wrong))
+'''
+SHOP = {
+    "README.md": "# Harbor shop\n\nWhat's in the shop, the checkout and the packing list.\n",
+    "check.py": CHECK,
+    "src/shop/checkout.js": CHECKOUT, "src/packing/list.js": LIST, "src/mail/order.js": MAIL,
+    "tests/shop.test.js": "".join(f"test('{number}');\n" for number in range(1, 211)),
+}
+TICK = CHECKOUT.replace("  return order;", "  // Off at first, and kept with the order.\n  order.wishes = { noPlastic: "
+                        "form.noPlastic === true };\n  return order;")
+GOOD = LIST.replace("  return [", "  if (order.wishes?.noPlastic) lines.unshift('NO PLASTIC');\n  return [")
+BAD = GOOD.replace("wishes?.", "wishes.")
+WORSE = BAD.replace("'NO PLASTIC');", "'NO PLASTIC') // always")
+MAILED = MAIL.replace("tomorrow.');\n", "tomorrow.');\n  if (order.wishes?.noPlastic) lines.push('You asked for no plastic.');\n")
+SPLIT = "export function secondList(order) {\n  return order.wishes?.noPlastic ? 'NO PLASTIC' : '';\n}\n"
+OLDER = {"weight": "must fix", "place": "src/packing/list.js:3", "text": "An order from before the change can't be printed. The packing list reads the "
+         "choice from the order. Older orders don't have one, so the page stops with an error."}
+FOUND = [
+    OLDER,
+    {"weight": "should fix", "place": "src/shop/checkout.js:5", "text": "The tick is lost if the payment fails. Someone who pays again has to tick it "
+     "again, and won't notice.", "fix": "Keep it with the address, which stays."},
+    {"weight": "note", "place": "src/shop/checkout.css:40", "text": "The label is a little smaller than the others. 13 pixels, and the rest has 15."},
+]
+SERIOUS = [{"weight": "must fix", "place": "src/packing/split.js:27", "text": "An order in two boxes says it on the first box only. The second packing "
+            "list is made somewhere else, and that place doesn't know about the choice.", "fix": "Let both read it from the order."}]
+WORK = {
+    "ticket": "1", "title": "No plastic, please", "checks": "python3 check.py" if os.name != "nt" else "python check.py", "lands": "laptop",
+    "what": "- A tick box at the checkout, \"No plastic, please\". It's off at first.\n- The packing list says **NO PLASTIC** at the top, so that whoever "
+            "packs can't miss it.\n- The order email repeats it, so that the buyer knows it was seen.",
+    "right": ["Order with it ticked: the packing list says so at the top.", "Order without it: nothing is different anywhere.",
+              "Open an order from before the change: it still prints."],
+}
+MORE = {  # shown once the engine keeps them
+    "know": "The parcel firm's own boxes can still have plastic in them. You may get an email about that.",
+    "not": ["Remembering the choice for the next order.", "Counting how many people tick it."],
+}
+COMMAND = "npx playwright install chromium"
+ALWAYS_OUT = {"unchecked": ["A real payment. The tests use a pretend one."]}
+
+
+def reads(about: str, what: str = "read", out: str = "", ms: int = 1500) -> tuple:
+    return ("act", what, about, out, ms)
+
+
+class World:
+    """What the made-up agents do, and how fast."""
+
+    def __init__(self, state: str, still: bool) -> None:
+        self.state, self.still = state, still
+        self.store = self.runner = None
+        self.fast, self.held, self.over = True, threading.Event(), threading.Event()
+        self.fails = {"fails": 1, "fails3": 3}.get(state, 0)
+        self.serious = state in ("serious", "unread", "inbox")
+        self.once: set[str] = set()
+        self.tools = {name: Made(self, name, label) for name, label in (("claude", "Claude Code"), ("codex", "Codex"))}
+        if state == "loose":
+            self.tools["claude"].no_sandbox = lambda: "This system has no sandbox for Claude Code."
+
+    def pause(self, ms: int) -> None:
+        if not self.fast:
+            self.over.wait(ms / 1000)
+
+    def arrived(self) -> None:
+        """This is the state that was asked for."""
+        self.fast = False
+        self.held.set()
+
+    def stage_of(self, session: SimulatedSession) -> tuple[str, dict]:
+        for task in self.store.tasks():
+            work = self.store.work(task["id"])
+            if work.going and Path(task["worktree"]) == session.start.folder:
+                return work.stage["name"], {"work": work, "tries": len(work.tried), "answer": len(work.to_answer)}
+        return "", {}
+
+    def steps(self, stage: str, how: dict, text: str) -> list[tuple]:
+        """What an agent does at a stage. It begins there again if it was cut off."""
+        ran = 'python3 check.py'
+        if stage == "build":
+            tries = sum(one["kind"] == "checks" and not one["passed"] for one in how["work"].evidence)
+            if tries:
+                self.fails -= 1
+                return [reads("what ae's own run of the checks said"), reads("src/packing/list.js"),
+                        ("write", "src/packing/list.js", (BAD if self.fails else GOOD)), ("commit", "Older orders have no wishes"),
+                        ("report", {"summary": "The packing list no longer breaks on it. Everything passes now."})]
+            return [
+                reads("src/shop/checkout.js"), reads("src/packing/list.js"),
+                ("say", "The choice belongs to the order, so I'll keep it there. The packing list and the email can then both read it."),
+                ("write", "src/shop/checkout.js", TICK),
+                *([("ask", COMMAND, "It wants to look at the tick box in a real browser before it hands over.")] if self.state == "asks" else []),
+                ("write", "src/packing/list.js", WORSE if self.fails else GOOD), ("write", "src/mail/order.js", MAILED),
+                ("write", "tests/plastic.test.js", "".join(f"test('no plastic {one}');\n" for one in range(1, 5))),
+                reads(ran, "run", "214 passed, 0 failed"), ("commit", "A tick box for no plastic"),
+                ("report", {"summary": "The checkout has the tick box, the packing list says **NO PLASTIC** at the top, and the order email repeats it. "
+                            "Everything passes.", **ALWAYS_OUT}),
+            ]
+        if stage.startswith(("fix", "final", "repair", "changes")):
+            names = "final" if stage != "fix" else "fix"
+            settled = [{"finding": str(number), "state": "left" if stage == "fix" and number == 2 else "fixed",
+                        "came": "The address is lost there too, and always was. That needs a ticket of its own." if stage == "fix" and number == 2
+                        else "Both lists read it from the order now." if stage != "fix" else "It reads the choice only if the order has one."}
+                       for number in range(1, how["answer"] + 1)]
+            merged = [("merge",)] if stage.startswith("repair") or "main has moved" in text else []
+            return [
+                reads("what the review found" if how["answer"] else "what's asked"), *merged, reads("src/packing/list.js"),
+                ("write", f"src/packing/{'split' if names == 'final' else 'older'}.js", SPLIT if names == "final" else "export const wishes = "
+                 "(order) => order.wishes ?? {};\n"),
+                ("write", f"tests/{names}.test.js", "".join(f"test('{names} {one}');\n" for one in range(1, 5 if names == "fix" else 2))),
+                reads(ran, "run", "0 failed"), ("commit", "What the review found" if how["answer"] else "What was asked first"),
+                ("report", {"summary": "Done, each with a test. Everything passes.", "answers": settled, **ALWAYS_OUT}),
+            ]
+        found = {"first review": FOUND, "second review": SERIOUS if self.serious else []}.get(stage, [])
+        return [
+            reads("git diff main...HEAD", "run"), reads("src/packing/list.js"), reads("wishes", "search"),
+            ("say", "It does what was asked. I'm going through the older orders now."), reads("src/shop/checkout.js"),
+            ("report", {"summary": "I read everything that changed, and where it's used. " + ("What I found is on the list." if found else
+                        "It does what was agreed, and I found nothing to fix."), "findings": found}),
+        ]
+
+    def answer(self, session: SimulatedSession, text: str) -> None:
+        if session.turning:
+            session.heard.append(text)
+            return
+        session.turning = True
+        threading.Thread(target=self._turn, args=(session, text), daemon=True).start()
+
+    def _turn(self, session: SimulatedSession, text: str) -> None:
+        session.cut = False
+        try:
+            if any(one.name == "report" for one in session.start.tools):
+                self._works(session, text)
+            else:
+                self._leads(session, text)
+        except (AeError, sessions.Over, OSError, subprocess.CalledProcessError) as error:
+            if not session.cut:
+                session.ends(sessions.FAILED, str(error))
+        except Exception:
+            traceback.print_exc()
+            session.ends(sessions.FAILED, "The made-up agent broke. The terminal says why.")
+        finally:
+            session.turning = False
+
+    def _works(self, session: SimulatedSession, text: str) -> None:
+        stage, how = self.stage_of(session)
+        if not stage:
+            return
+        if self.state == "out" and stage == "first review" and session.tool.name == "codex" and "out" not in self.once:
+            self.once.add("out")
+            return session.ends(sessions.SIGNED_OUT, "Not signed in.")
+        steps = self.steps(stage, how, text)
+        for number, step in enumerate(steps, 1):
+            if session.cut:
+                return
+            self._where(session, stage, number)
+            if session.cut:
+                return
+            for more in session.heard[:]:
+                session.heard.remove(more)
+                self._says(session, "I'm in the middle of it, and it's all within what you agreed." if more.strip().endswith("?")
+                           else "I'll take that in now.")
+            if self._does(session, step) is False:
+                return
+
+    def _where(self, session: SimulatedSession, stage: str, number: int) -> None:
+        """Whether this is the moment that was asked for."""
+        want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
+                "first": ("first review", 5), "fix": ("fix", 4), "fails": ("build", 2), "limit": ("fix", 4),
+                "serious": ("final fixes", 3)}.get(self.state)
+        if want != (stage, number) or self.state in self.once:
+            return
+        tried = [one for one in self.store.tasks() for one in self.store.work(one["id"]).evidence if one["kind"] == "checks"]
+        if self.state == "fails" and not tried:
+            return
+        self.once.add(self.state)
+        if self.state == "limit":
+            session.ends(sessions.LIMIT, "The usage limit is reached.", int(time.time()) // 3600 * 3600 + 2 * 3600)
+            session.cut = True
+        self.arrived()
+        while self.still and not session.cut and not self.over.wait(0.1):
+            pass
+
+    def _does(self, session: SimulatedSession, step: tuple) -> bool | None:
+        kind, *given = step
+        folder = session.start.folder
+        session.number += 1
+        id = f"{session.id}-{session.number}"
+        if kind == "act":
+            what, about, out, ms = given
+            session._doing(id, what, about)
+            self.pause(ms)
+            session._did(id, True, out)
+        elif kind == "say":
+            self._says(session, given[0], ends=False)
+        elif kind == "write":
+            name, text = given
+            session._doing(id, "edit", name)
+            self.pause(1800)
+            if session.cut:
+                return False
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+            session._did(id, True)
+        elif kind == "commit":
+            session._doing(id, "run", f'git commit -am "{given[0]}"')
+            git(folder, "add", "-A")
+            if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=folder).returncode:
+                git(folder, "commit", "-qm", given[0])
+            session._did(id, True)
+        elif kind == "merge":
+            session._doing(id, "run", "git merge main")
+            done = subprocess.run(["git", "merge", "main"], cwd=folder, capture_output=True, text=True)
+            session._did(id, True, done.stdout)
+            if done.returncode:
+                (folder / "src/mail/order.js").write_text(
+                    MAILED.replace("'It leaves tomorrow.'", "words[order.language].leaves"), encoding="utf-8")
+                git(folder, "add", "-A")
+                git(folder, "commit", "-qm", "Bring main in")
+        elif kind == "ask":
+            command, _why = given
+            session.number += 1
+            session._ask(sessions.Asks(f"{session.id}-q{session.number}", sessions.PERMISSION, sessions.RUN, command, _why))
+            before = len(session.answered)
+            while len(session.answered) == before:
+                if session.cut or self.over.wait(0.05):
+                    return False
+            if session.answered[-1][1]:
+                self._does(session, reads(command, "run", "chromium is installed"))
+        elif kind == "report":
+            report = {"unchecked": [], **given[0]}
+            if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
+                report["finished"] = True
+            worked, told = session.uses("report", **report)
+            if not worked:
+                raise AeError(told)
+            self._says(session, report["summary"])
+        return None
+
+    def _says(self, session: SimulatedSession, text: str, ends: bool = True) -> None:
+        """In pieces, as a real one does. Its last words also end the turn."""
+        session.number += 1
+        id = f"{session.id}-m{session.number}"
+        if not self.fast:
+            for at in range(0, len(text), 12):
+                if session.cut:
+                    return
+                session._saying(id, text[at:at + 12])
+                self.over.wait(0.1)
+        if session.cut:
+            return
+        session._said(id, text)
+        if ends and any(one.name == "report" for one in session.start.tools) is False:
+            session.ends()
+        elif ends and text and session.reported:
+            session.ends()
+
+    # The lead
+
+    def _leads(self, session: SimulatedSession, text: str) -> None:
+        said, project = text.lower(), session.start.folder.name
+        if self.state == "limit" and project == "harbor-shop" and "limit" in self.once and "ready" not in said:
+            return session.ends(sessions.LIMIT, "The usage limit is reached.", int(time.time()) // 3600 * 3600 + 2 * 3600)
+        session.number += 1
+        id = f"{session.id}-{session.number}"
+        if "check every harbour" in said:
+            return self._does_and_says(session, ("ask", "python -m tides.check --harbour all", "To see whether all have their times."), "They all do.")
+        if "side by side" in said:
+            return self._does_and_says(session, ("ask", "python compare.py prices.csv", "To put the three prices in one table."), "It's in the notes.")
+        if project == "harbor-shop" and ("build" in said or "leave out" in said or "ready to start" in said):
+            tasks = [one for one in self.store.tasks() if one["state"] == "proposed"]
+            session._doing(id, "tickets", "1")
+            self.pause(900)
+            session._did(id, True)
+            given = {**WORK, "checks": "" if self.state == "nochecks" else WORK["checks"]}
+            if "leave out" in said and tasks:
+                given = {"work": tasks[-1]["id"], "what": "\n".join(WORK["what"].split("\n")[:2])}
+                extra = {"changed": "The order email is left out.", "not": ["The order email.", *MORE["not"]]}
+            else:
+                extra = MORE
+                if self.state in ("missing", "loose"):
+                    given["reviewer"] = {"tool": "codex"}
+            known = next(one for one in session.start.tools if one.name == "propose_work").takes["properties"]
+            given.update({name: value for name, value in extra.items() if name in known})
+            worked, told = session.uses("propose_work", **given)
+            return self._says(session, ("**It's small, and it can start now.** This is what I'd have built." if "work" not in given else
+                                        "**The email is out.** The rest is as it was.") if worked else told)
+        if "going" in said:
+            session._doing(id, "work", "")
+            session._did(id, True)
+            return self._says(session, "**It goes on.** The line at the top says where it is.")
+        self._says(session, "**Faster checkout, ticket 2.** It's written up, and it doesn't touch the same files." if "ready" in said
+                   else "**All right.** I'll keep that in mind.")
+
+    def _does_and_says(self, session: SimulatedSession, step: tuple, text: str) -> None:
+        if self._does(session, step) is not False:
+            self._says(session, text)
+
+
+class Made(Simulated):
+    """An AI tool that isn't one."""
+
+    def __init__(self, world: World, name: str, label: str) -> None:
+        super().__init__()
+        self.world, self.name, self.label, self.number = world, name, label, 0
+        self.how_to_install = {"codex": "Install it from openai.com/codex.", "claude": "Install it from claude.com/claude-code."}[name]
+        self.no_sandbox = lambda: ""
+        self.answer = world.answer
+
+    def _open(self, start: sessions.Start, session: str) -> SimulatedSession:
+        self.number += 1
+        opened = MadeSession(self, start, session or f"{self.name}-{os.getpid()}-{self.number}", bool(session))
+        self.opened.append(opened)
+        return opened
+
+
+class MadeSession(SimulatedSession):
+    def __init__(self, *given) -> None:
+        self.turning, self.cut, self.heard = False, False, []
+        super().__init__(*given)
+        self.label = self.tool.label
+
+    @property
+    def reported(self) -> bool:
+        return True
+
+    def _interrupt(self) -> None:
+        self.cut = True
+        super()._interrupt()
+
+    def stop(self) -> None:
+        self.cut = True
+        super().stop()
+
+
+# ---- Getting to a state
+
+def git(folder: Path, *words: str) -> str:
+    return subprocess.run(["git", *words], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def make_projects(own: Path) -> None:
+    from ae.settings import Choice, ProjectSettings, Settings, ToolSettings, save_project, save_settings
+
+    save_settings(Settings(tool="claude", projects_folder=str(own / "projects"), tools={
+        "claude": ToolSettings(everyday=Choice("opus", "auto"), reviews=Choice("opus", "auto"))}))
+    for name, files in (("harbor-shop", SHOP), ("tide-tables", {"README.md": "# Tide tables\n"}), ("recipe-box", {"README.md": "# Recipes\n"})):
+        folder = own / "projects" / name
+        for path, text in files.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(text, encoding="utf-8")
+        for words in (("init", "-qb", "main"), ("config", "user.name", "Someone"),
+                      ("config", "user.email", "someone@users.noreply.github.com"), ("add", "."), ("commit", "-qm", "Begin")):
+            git(folder, *words)
+        save_project(name, ProjectSettings(local_main="main"))
+    store = tickets.open_store("harbor-shop", ProjectSettings(local_main="main"))
+    store.new(tickets.Draft("No plastic, please", text="People ask for it by email."))
+    store.new(tickets.Draft("Faster checkout", text="It takes four pages."))
+
+
+TALKS = {
+    "harbor-shop": [("What do people ask for most?", "**Less plastic.** Eleven asked by email this month. It's ticket 1, and it's small.")],
+    "tide-tables": [("Favourites should be at the top, in the order I added them.", "**That's ticket 1.** I wrote down the order too.")],
+    "recipe-box": [("Round the grams, nobody weighs 237 of anything.", "**To the nearest 5, then.** Below 20 it stays exact.")],
+    "house-move": [("Third price is in: Quayside, $860, on a Tuesday.", "**That's the lowest so far.** They asked about the stairs.")],
+}
+
+
+def make_talks(store) -> None:
+    """What was said before, and a yes to each folder."""
+    from ae.rules import decisions
+
+    store.know(["harbor-shop", "tide-tables", "recipe-box"])
+    store.make_project("house-move", [])
+    state = store.state()
+    for project in state["projects"]:
+        talk = next(one["id"] for one in state["conversations"] if one["project"] == project["id"])
+        if project["settings"]:
+            folder = Path(settings.load_settings().projects_folder) / project["settings"]
+            asked = store.ask(talk, "Do you trust this folder?", kind=decisions.TRUST, about={"folders": [str(folder)]},
+                              options=[{"id": decisions.YES, "label": "Yes, I trust it"}, {"id": decisions.NO, "label": "No"}])
+            store.answer(asked["id"], [decisions.YES])
+            store.told(asked["id"])
+        for number, (words, back) in enumerate(TALKS[project["name"]]):
+            entry = store.say(talk, words, f"{talk}-{number}")
+            row = store.begin_session(talk, "claude")["id"]
+            store.given(entry["id"], row)
+            for event in ({"kind": "began", "session": f"before-{talk}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
+                store.record(row, event)
+        store.see(talk, store.conversation(talk)["entries"][-1]["place"])
+
+
+class Drives:
+    """Does what the owner would, up to the state that was asked for."""
+
+    def __init__(self, running, world: World, own: Path) -> None:
+        self.store, self.runner, self.world, self.own = running.store, running.runner, world, own
+        world.store, world.runner = running.store, running.runner
+
+    def talk(self, project: str) -> str:
+        state = self.store.state()
+        found = next(one for one in state["projects"] if one["name"] == project)
+        return next(one["id"] for one in state["conversations"] if one["project"] == found["id"])
+
+    def says(self, project: str, text: str) -> None:
+        talk = self.talk(project)
+        self.store.say(talk, text, f"{time.time()}")
+        self.runner.said(talk)
+
+    def until(self, true, what: str):
+        end = time.monotonic() + PATIENCE
+        while not (found := true()):
+            if time.monotonic() > end:
+                raise SystemExit(f"It never got to this: {what}. At: {[(one['kind'], one['question']) for one in self.open()]}")
+            time.sleep(0.03)
+        return found
+
+    def open(self, *kinds: str) -> list[dict]:
+        return [one for one in self.store.state()["decisions"] if one["state"] == "open" and (not kinds or one["kind"] in kinds)]
+
+    def question(self, kind: str) -> dict:
+        return self.until(lambda: self.open(kind), f"a question about {kind}")[0]
+
+    def answer(self, kind: str, *choices: str, words: str = "") -> None:
+        self.runner.answered(self.store.answer(self.question(kind)["id"], list(choices), words))
+
+    def tasks(self) -> list[dict]:
+        return self.store.tasks()
+
+    def main_moves(self, clash: bool) -> None:
+        shop = self.own / "projects" / "harbor-shop"
+        if clash:
+            mail = shop / "src/mail/order.js"
+            mail.write_text(MAIL.replace("lines.push('It leaves tomorrow.');", "lines.push(words[order.language].leaves);"), encoding="utf-8")
+        else:
+            (shop / "src/mail/words.js").write_text("export const words = {};\n", encoding="utf-8")
+        git(shop, "add", "-A")
+        git(shop, "commit", "-qm", "Order email in the buyer's language")
+
+    def goes_to(self, state: str) -> None:
+        if state in ("start", "inbox"):
+            self.says("tide-tables", "Check every harbour, please.")
+            self.says("house-move", "Put the three prices side by side.")
+            self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
+        if state == "none":
+            return self.world.arrived()
+        self.says("harbor-shop", "Is the plastic one ready to start?")
+        self.question("work")
+        if state == "missing":  # since it was proposed
+            self.world.tools["codex"].there = False
+        if state in ("start", "propose", "missing", "loose"):
+            return self.world.arrived()
+        self.answer("work", "yes")
+        if state == "asks":
+            self.question("permission")
+        elif state in ("fails3", "out"):
+            self.question("held")
+        elif state in ("merge", "inbox", "unread", "nochecks"):
+            self.question("merge")
+        elif state in ("moved", "clash"):
+            first = self.question("merge")
+            self.main_moves(state == "clash")
+            self.answer("merge", "yes")
+            self.until(lambda: any(one["id"] != first["id"] for one in self.open("merge", "held")), "another question")
+        elif state in ("merged", "untidy"):
+            if state == "untidy":  # someone puts it there right after the merge
+                merging = self.runner.works.merging
+                really = merging.tidy
+
+                def tidy(task: str) -> None:
+                    folder = Path(self.store.work(task).task["worktree"])
+                    if folder.exists() and "untidy" not in self.world.once:
+                        self.world.once.add("untidy")
+                        (folder / "notes.txt").write_text("Ask about the boxes.\n", encoding="utf-8")
+                    really(task)
+
+                merging.tidy = tidy
+            self.answer("merge", "yes")
+            self.until(lambda: self.tasks()[0]["tidied"], "it's tidied up")
+        else:
+            if not self.world.held.wait(PATIENCE):
+                raise SystemExit("It never got there.")
+            if state == "talking":
+                self.world.fast = True
+                self.says("harbor-shop", "What else is ready?")
+                time.sleep(0.6)
+            elif state == "stopped":
+                self.runner.hold(self.tasks()[0]["id"])
+                self.question("held")
+            elif state == "limit":
+                self.question("held")
+                self.says("harbor-shop", "What else could we do about waste?")
+        self.world.arrived()
+
+
+def main(argv: list[str] | None = None) -> int:
+    asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    asked.add_argument("state", nargs="?", default="start", choices=STATES, metavar="STATE")
+    asked.add_argument("--list", action="store_true")
+    asked.add_argument("--again", action="store_true")
+    asked.add_argument("--still", action="store_true")
+    asked.add_argument("--no-browser", action="store_true")
+    asked.add_argument("--port", type=int, default=PORT)
+    asked.add_argument("--folder", default=str(Path(tempfile.gettempdir(), "ae-try-page")))
+    given = asked.parse_args(argv)
+    if given.list:
+        print(*(f"{name:<10} {words}" for name, words in STATES.items()), sep="\n")
+        return 0
+    own = Path(given.folder).resolve()
+    if given.again and not (own / "data" / "service" / "ae.db").exists():
+        asked.error(f"nothing was begun in {own}, so there's nothing to go on with")
+    for name in () if given.again else OWN:
+        shutil.rmtree(own / name, ignore_errors=True)
+    # Never the owner's own, whatever this was started with.
+    os.environ.update(AE_CONFIG_DIR=str(own / "settings"), AE_DATA_DIR=str(own / "data"))
+    os.environ.pop("AE_AGENT", None)
+
+    from ae import service
+    from ae.service import work
+    from ae.service.store import Store
+
+    work.OFFERED = True  # only here: it's off in ae itself
+    if not given.again:
+        make_projects(own)
+        (own / "data" / "service").mkdir(parents=True, exist_ok=True)
+        store = Store(own / "data" / "service" / "ae.db")
+        make_talks(store)
+        store.close()
+    page, world = Path(service.__file__).with_name("page"), World(given.state, given.still)
+
+    def starts():
+        return service.start(page, lambda store: work.Team(store, world.tools.__getitem__), given.port)
+
+    running = starts()
+    try:
+        if given.again:
+            world.store, world.runner = running.store, running.runner
+            world.arrived()
+        else:
+            Drives(running, world, own).goes_to(given.state)
+        if given.state == "again":
+            running.close()
+            world.still = given.still
+            running = starts()
+            world.store, world.runner = running.store, running.runner
+        print(f"{'It goes on where it was' if given.again else STATES[given.state]}.\nIt's all in {own}, which you can delete afterwards.", flush=True)
+        if given.no_browser:
+            print(running.one_time_url(), flush=True)
+        else:
+            webbrowser.open(running.one_time_url())
+        print("Press Ctrl-C to stop.", flush=True)
+        if given.state == "down" and not given.again:
+            time.sleep(12)
+            print("ae has stopped now. Start it again with --again, and the page goes on by itself.", flush=True)
+            return 0
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nStopping.")
+    finally:
+        world.over.set()
+        running.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
