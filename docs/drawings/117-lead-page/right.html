@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "Talk to a project's lead in the browser",
+  "version": "v1",
+  "page": "../114-lead-page/v1.html",
+  "finished": "1670926",
+  "examples": [
+    {
+      "says": "An available project shows its saved history and takes a message within five seconds, on Mac and Windows.",
+      "mark": "",
+      "how": "a test, and the real page on the Mac",
+      "note": "Tried by hand on the Mac only. On Windows only GitHub's tests have run it."
+    },
+    {
+      "says": "ae is stopped in the middle of an answer and started again: nothing is lost and the conversation goes on.",
+      "mark": "",
+      "how": "a test, and once with the real Claude Code, with ae killed",
+      "note": ""
+    },
+    {
+      "says": "A fresh lead says from the records where things stand, and says so when something isn't recorded.",
+      "mark": "",
+      "how": "tests of what it's told, and three runs with the real Claude Code: 18 of 18 answers right",
+      "note": ""
+    },
+    {
+      "says": "Claude Code and Codex pass the same tests.",
+      "mark": "",
+      "how": "the same tests for both, and 10 of 10 steps with each real one",
+      "note": "The page was tried by hand with Claude Code. Codex was only tried through those tests and the test of its limits."
+    },
+    {
+      "says": "A project without a repository works.",
+      "mark": "",
+      "how": "a test, and once with the real Claude Code, which wrote a note there after a yes",
+      "note": ""
+    },
+    {
+      "says": "The backlog changes only after the owner approved that named set.",
+      "mark": "",
+      "how": "tests: only what was ticked is made, once each, also if ae is killed meanwhile",
+      "note": ""
+    },
+    {
+      "says": "ae in the terminal works as before.",
+      "mark": "",
+      "how": "all the tests it had before",
+      "note": ""
+    },
+    {
+      "says": "A typed \"yes\" never approves anything. Only the question's own choices do.",
+      "mark": "",
+      "how": "a test, and by script in a browser",
+      "note": ""
+    },
+    {
+      "says": "What you were writing is still there after going to another project, or closing the page and opening it again.",
+      "mark": "",
+      "how": "by script in a browser",
+      "note": "It's kept in that browser."
+    },
+    {
+      "says": "What you send while the lead works waits above the box, and can be taken back.",
+      "mark": "",
+      "how": "a test, and by script in a browser",
+      "note": ""
+    },
+    {
+      "says": "At the usage limit messages wait and go by themselves. If ae isn't running, or Claude Code is missing or signed out, they stay in the box.",
+      "mark": "",
+      "how": "a test each, and by script in a browser",
+      "note": "The limit itself was simulated."
+    }
+  ],
+  "others": [
+    "The owner changed the letters after signing off: the system's font for everything that's read, and a terminal font only for code, commands and the name. So lines break elsewhere than in the signed-off pictures.",
+    "The lead writes so that it can be scanned, also as the owner chose afterwards. The pictures have the signed-off version's own words.",
+    "The page says `ae app`, the command that opens it. The signed-off version said `ae`, which is still the panel.",
+    "\"Carry on\" sends \"Carry on where you stopped.\", and the rest comes as a new message under it.",
+    "Under a command it says \"It can read and change files there\". The signed-off version said \"The tests can\", but ae doesn't know what a command is.",
+    "When the lead wants to write a file, the page shows the file and what goes in it, but no reason. The tools don't give one.",
+    "If the tool ended before it had answered, the page says \"stopped\". The signed-off version said \"closed\", which isn't always so.",
+    "If a project's folder is too long for the top line, its middle is left out. The project's name is always whole."
+  ],
+  "pictures": [
+    {
+      "state": "Your projects",
+      "size": "1280 by 800",
+      "signedOff": "start-1280x800-signed-off.png",
+      "finished": "start-1280x800-finished.png"
+    },
+    {
+      "state": "Your projects",
+      "size": "390 by 844",
+      "signedOff": "start-390x844-signed-off.png",
+      "finished": "start-390x844-finished.png"
+    },
+    {
+      "state": "Nothing yet",
+      "size": "1280 by 800",
+      "signedOff": "none-1280x800-signed-off.png",
+      "finished": "none-1280x800-finished.png"
+    },
+    {
+      "state": "Nothing yet",
+      "size": "390 by 844",
+      "signedOff": "none-390x844-signed-off.png",
+      "finished": "none-390x844-finished.png"
+    },
+    {
+      "state": "A project nobody has talked in: may the lead read this folder?",
+      "size": "1280 by 800",
+      "signedOff": "new-1280x800-signed-off.png",
+      "finished": "new-1280x800-finished.png"
+    },
+    {
+      "state": "A project nobody has talked in: may the lead read this folder?",
+      "size": "390 by 844",
+      "signedOff": "new-390x844-signed-off.png",
+      "finished": "new-390x844-finished.png"
+    },
+    {
+      "state": "Loading",
+      "size": "1280 by 800",
+      "signedOff": "loading-1280x800-signed-off.png",
+      "finished": "loading-1280x800-finished.png"
+    },
+    {
+      "state": "Loading",
+      "size": "390 by 844",
+      "signedOff": "loading-390x844-signed-off.png",
+      "finished": "loading-390x844-finished.png"
+    },
+    {
+      "state": "The lead is working",
+      "size": "1280 by 800",
+      "signedOff": "working-1280x800-signed-off.png",
+      "finished": "working-1280x800-finished.png"
+    },
+    {
+      "state": "The lead is working",
+      "size": "390 by 844",
+      "signedOff": "working-390x844-signed-off.png",
+      "finished": "working-390x844-finished.png"
+    },
+    {
+      "state": "May it do this",
+      "size": "1280 by 800",
+      "signedOff": "ask-1280x800-signed-off.png",
+      "finished": "ask-1280x800-finished.png"
+    },
+    {
+      "state": "May it do this",
+      "size": "390 by 844",
+      "signedOff": "ask-390x844-signed-off.png",
+      "finished": "ask-390x844-finished.png"
+    },
+    {
+      "state": "No repository",
+      "size": "1280 by 800",
+      "signedOff": "norepo-1280x800-signed-off.png",
+      "finished": "norepo-1280x800-finished.png"
+    },
+    {
+      "state": "No repository",
+      "size": "390 by 844",
+      "signedOff": "norepo-390x844-signed-off.png",
+      "finished": "norepo-390x844-finished.png"
+    },
+    {
+      "state": "A set of ticket changes",
+      "size": "1280 by 800",
+      "signedOff": "refine-1280x800-signed-off.png",
+      "finished": "refine-1280x800-finished.png"
+    },
+    {
+      "state": "A set of ticket changes",
+      "size": "390 by 844",
+      "signedOff": "refine-390x844-signed-off.png",
+      "finished": "refine-390x844-finished.png"
+    },
+    {
+      "state": "One of them wasn't made",
+      "size": "1280 by 800",
+      "signedOff": "partly-1280x800-signed-off.png",
+      "finished": "partly-1280x800-finished.png"
+    },
+    {
+      "state": "One of them wasn't made",
+      "size": "390 by 844",
+      "signedOff": "partly-390x844-signed-off.png",
+      "finished": "partly-390x844-finished.png"
+    },
+    {
+      "state": "You stopped it",
+      "size": "1280 by 800",
+      "signedOff": "stopped-1280x800-signed-off.png",
+      "finished": "stopped-1280x800-finished.png"
+    },
+    {
+      "state": "You stopped it",
+      "size": "390 by 844",
+      "signedOff": "stopped-390x844-signed-off.png",
+      "finished": "stopped-390x844-finished.png"
+    },
+    {
+      "state": "An answer that failed",
+      "size": "1280 by 800",
+      "signedOff": "failed-1280x800-signed-off.png",
+      "finished": "failed-1280x800-finished.png"
+    },
+    {
+      "state": "An answer that failed",
+      "size": "390 by 844",
+      "signedOff": "failed-390x844-signed-off.png",
+      "finished": "failed-390x844-finished.png"
+    },
+    {
+      "state": "A fresh lead",
+      "size": "1280 by 800",
+      "signedOff": "fresh-1280x800-signed-off.png",
+      "finished": "fresh-1280x800-finished.png"
+    },
+    {
+      "state": "A fresh lead",
+      "size": "390 by 844",
+      "signedOff": "fresh-390x844-signed-off.png",
+      "finished": "fresh-390x844-finished.png"
+    },
+    {
+      "state": "ae isn't running",
+      "size": "1280 by 800",
+      "signedOff": "down-1280x800-signed-off.png",
+      "finished": "down-1280x800-finished.png"
+    },
+    {
+      "state": "ae isn't running",
+      "size": "390 by 844",
+      "signedOff": "down-390x844-signed-off.png",
+      "finished": "down-390x844-finished.png"
+    },
+    {
+      "state": "Claude Code isn't installed",
+      "size": "1280 by 800",
+      "signedOff": "missing-1280x800-signed-off.png",
+      "finished": "missing-1280x800-finished.png"
+    },
+    {
+      "state": "Claude Code isn't installed",
+      "size": "390 by 844",
+      "signedOff": "missing-390x844-signed-off.png",
+      "finished": "missing-390x844-finished.png"
+    },
+    {
+      "state": "Signed out",
+      "size": "1280 by 800",
+      "signedOff": "out-1280x800-signed-off.png",
+      "finished": "out-1280x800-finished.png"
+    },
+    {
+      "state": "Signed out",
+      "size": "390 by 844",
+      "signedOff": "out-390x844-signed-off.png",
+      "finished": "out-390x844-finished.png"
+    },
+    {
+      "state": "Usage limit reached",
+      "size": "1280 by 800",
+      "signedOff": "limit-1280x800-signed-off.png",
+      "finished": "limit-1280x800-finished.png"
+    },
+    {
+      "state": "Usage limit reached",
+      "size": "390 by 844",
+      "signedOff": "limit-390x844-signed-off.png",
+      "finished": "limit-390x844-finished.png"
+    },
+    {
+      "state": "A very long conversation",
+      "size": "1280 by 800",
+      "signedOff": "long-1280x800-signed-off.png",
+      "finished": "long-1280x800-finished.png"
+    },
+    {
+      "state": "A very long conversation",
+      "size": "390 by 844",
+      "signedOff": "long-390x844-signed-off.png",
+      "finished": "long-390x844-finished.png"
+    }
+  ],
+  "unchecked": [
+    "The page on Windows, by hand.",
+    "Safari, Firefox and a real phone.",
+    "A real usage limit, and really being signed out.",
+    "The page by hand with Codex as the lead."
+  ],
+  "open": [
+    "Run `uv run --no-project python scripts/try_lead.py` in the repo. It uses made-up projects of its own, and your own Claude Code.",
+    "Press Ctrl-C there to stop it."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>
