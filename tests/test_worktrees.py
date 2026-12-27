@@ -12,7 +12,7 @@ from ae import process, worktrees
 from ae.errors import AeError
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
-pytestmark = pytest.mark.system
+pytestmark = pytest.mark.git
 
 
 @pytest.fixture

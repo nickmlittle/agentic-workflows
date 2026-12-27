@@ -84,7 +84,7 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "system and not old" --durations=15
+        run: uv run --no-sync pytest -m "not old and not git" --durations=15
 
   mac:
     name: Mac
@@ -105,7 +105,7 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "system and not old" --durations=15
+        run: uv run --no-sync pytest -m "not old and not git" --durations=15
 
   install:
     name: Install

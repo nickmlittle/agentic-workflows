@@ -7,8 +7,6 @@ import pytest
 from ae import process
 from ae.errors import AeError
 
-pytestmark = pytest.mark.system
-
 
 def test_gives_back_what_the_program_said_in_any_language():
     code = "import sys; sys.stdout.buffer.write('é—✓'.encode()); sys.exit(3)"

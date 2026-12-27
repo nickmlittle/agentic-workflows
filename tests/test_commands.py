@@ -7,8 +7,6 @@ import pytest
 
 from ae.errors import AeError
 
-pytestmark = pytest.mark.system
-
 
 def test_help_lists_every_command_in_the_design(ae):
     result = ae("help")

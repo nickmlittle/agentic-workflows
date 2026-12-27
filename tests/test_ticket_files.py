@@ -8,8 +8,6 @@ from ae import settings, tickets
 from ae.errors import AeError
 from ae.settings import ProjectSettings
 
-pytestmark = pytest.mark.system
-
 
 @pytest.fixture
 def store():

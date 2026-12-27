@@ -58,9 +58,10 @@ def test_a_file_with_no_rule_says_so():
     ("text", "needed"),
     [
         ("def test_a(): pass", set()),
-        ("pytestmark = pytest.mark.system", {"windows"}),
+        ("@pytest.mark.slow", {"windows"}),
+        ("pytestmark = pytest.mark.git", {"everything"}),
         ("@pytest.mark.skipif(True, reason='x')", {"windows"}),
-        ("pytestmark = [pytest.mark.system, pytest.mark.old]", {"everything"}),
+        ("pytestmark = [pytest.mark.slow, pytest.mark.old]", {"everything"}),
     ],
 )
 def test_a_test_file_goes_by_its_marks(text, needed):

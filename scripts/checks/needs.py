@@ -120,8 +120,10 @@ def by_its_marks(name, text):
         return None
     if re.search(r"\bmark\.old\b", text):
         return (EVERYTHING,), "tests of the terminal ae"
-    if re.search(r"\bmark\.(system|skipif)\b", text):
-        return (WINDOWS,), "tests that differ between systems"
+    if re.search(r"\bmark\.git\b", text):
+        return (EVERYTHING,), "tests with real git, which only that runs on Windows"
+    if re.search(r"\bmark\.(skipif|slow)\b", text):
+        return (WINDOWS,), "tests that Linux leaves out"
     return (), "tests"
 
 
