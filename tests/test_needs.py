@@ -1,5 +1,6 @@
 """What a pull request has to pass, by what it changes (`scripts/checks/needs.py`)."""
 
+import ast
 import json
 import os
 import runpy
@@ -11,20 +12,36 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "checks" / "needs.py"
+sys.path.insert(0, str(SCRIPT.parent))  # it imports what is beside it
 needs = runpy.run_path(str(SCRIPT))
-look, rule_for, by_its_marks = needs["look"], needs["rule_for"], needs["by_its_marks"]
+look, rule_for, is_a_test_file = needs["look"], needs["rule_for"], needs["is_a_test_file"]
+
+
+def new(text):
+    """A file as `look` wants it, with every line changed."""
+    return text, range(1, text.count("\n") + 2)
+
+
+def needed(name, text):
+    return look(name, new(text))[0]
+
+
+def needed_for(line):
+    """By its words alone, in a file that needs nothing more by itself. As code, so a line that
+    opens a block gets one."""
+    return needed("src/ae/errors.py", f"x = 1\n{line}{' pass' if line.endswith(':') else ''}\n")
 
 
 def test_every_file_has_a_rule(git):
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=REPO).split("\0")
     names = [name for name in names if name and (REPO / name).is_file()]
     assert len(names) > 100
-    without = [name for name in names if not (rule_for(name) or by_its_marks(name, ""))]
+    without = [name for name in names if not (rule_for(name) or is_a_test_file(name))]
     assert without == [], "Add these to RULES in scripts/checks/needs.py"
 
 
 @pytest.mark.parametrize(
-    ("name", "needed"),
+    ("name", "wanted"),
     [
         ("docs/drawings/1/v1.html", set()),
         ("README.md", set()),
@@ -32,9 +49,18 @@ def test_every_file_has_a_rule(git):
         ("src/ae/errors.py", set()),
         ("src/ae/service/known.py", set()),
         ("src/ae/service/web.py", {"windows"}),
-        ("src/ae/sessions/codex.py", {"windows"}),
+        ("src/ae/service/schema.py", {"windows"}),
+        ("src/ae/service/__init__.py", {"windows"}),
+        ("src/ae/service/something_new.py", {"windows"}),
+        ("src/ae/service/store.py", set()),  # these go by their words
+        ("src/ae/sessions/__init__.py", set()),
+        ("src/ae/sessions/claude.py", set()),
+        ("src/ae/sessions/codex.py", set()),
+        ("src/ae/sessions/something_new.py", {"windows"}),
         ("src/ae/sessions/program.py", {"windows"}),
         ("src/ae/process.py", {"windows"}),
+        ("tests/test_session_programs.py", {"windows"}),
+        ("tests/session_contract.py", set()),
         ("install.sh", {"windows", "install"}),
         ("pyproject.toml", {"windows", "install"}),
         ("src/ae/worktrees.py", {"everything"}),
@@ -47,28 +73,119 @@ def test_every_file_has_a_rule(git):
         ("tests/something_new.py", {"everything"}),
     ],
 )
-def test_what_a_file_needs(name, needed):
-    assert look(name, "", ["x = 1"])[0] == needed
+def test_what_a_file_needs(name, wanted):
+    assert needed(name, "x = 1") == wanted
 
 
-def test_a_file_with_no_rule_says_so():
-    assert look("something.new", "", [])[1] == "no rule names it"
+# What may be in `src/ae/rules/`, where nothing needs more than the fast check.
+PLAIN = {
+    "__future__", "abc", "ae.errors", "ae.rules", "collections", "collections.abc", "dataclasses", "enum",
+    "functools", "itertools", "json", "math", "operator", "re", "string", "types", "typing",
+}
+OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "__import__"}
+
+
+def from_outside(text):
+    """What a file of rules has that isn't plain code. The time and a place are handed to it."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found |= {one.name for one in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found |= {f"ae.{one.name}" for one in node.names} if node.module == "ae" else {node.module}
+        elif isinstance(node, ast.ImportFrom) and node.level > 1:
+            found.add("." * node.level + (node.module or ""))
+        elif isinstance(node, ast.Name) and node.id in OUTSIDE:
+            found.add(node.id)
+    return {name for name in found if name not in PLAIN and not name.startswith("ae.rules.")}
+
+
+def test_the_new_engines_rules_have_nothing_from_outside():
+    rules = sorted((REPO / "src" / "ae" / "rules").rglob("*.py"))
+    found = {file.name: from_outside(file.read_text(encoding="utf-8")) for file in rules}
+    assert {name: some for name, some in found.items() if some} == {}
 
 
 @pytest.mark.parametrize(
-    ("text", "needed"),
+    ("text", "found"),
     [
-        ("def test_a(): pass", set()),
-        ("@pytest.mark.slow", {"windows"}),
-        ('[pytest.mark.slow, pytest.mark.skipif(sys.platform == "win32")]', {"everything"}),
-        ('pytestmark = pytest.mark.skipif(sys.platform == "linux")', {"windows"}),
-        ("pytestmark = pytest.mark.git", {"everything"}),
-        ("@pytest.mark.skipif(True, reason='x')", {"windows"}),
-        ("pytestmark = [pytest.mark.slow, pytest.mark.old]", {"everything"}),
+        ("import re\nfrom ae import errors\nfrom ae.rules.stages import after\nfrom . import stages", set()),
+        ("import os.path", {"os.path"}),
+        ("def a():\n    from pathlib import Path", {"pathlib"}),
+        ("from ae import process, rules", {"ae.process"}),
+        ("from ae.service import store", {"ae.service"}),
+        ("from .. import settings", {".."}),
+        ("import datetime, time", {"datetime", "time"}),
+        ("open(name)", {"open"}),
     ],
 )
-def test_a_test_file_goes_by_its_marks(text, needed):
-    assert look("tests/test_new.py", text, [])[0] == needed
+def test_knows_what_comes_from_outside(text, found):
+    assert from_outside(text) == found
+
+
+def test_a_rule_needs_only_the_fast_check():
+    assert needed("src/ae/rules/stages.py", "after = {'build': 'review'}") == set()
+
+
+def test_a_file_with_no_rule_says_so():
+    assert look("something.new", new(""))[1] == "no rule names it"
+
+
+TEST = "def test_a():\n    assert 1\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "wanted"),
+    [
+        (TEST, set()),
+        (f"@pytest.mark.slow\n{TEST}", {"windows"}),
+        (f'pytestmark = [pytest.mark.slow, pytest.mark.skipif(OLD == "3")]\n{TEST}', {"everything"}),
+        (f'pytestmark = pytest.mark.skipif(OLD == "3")\n{TEST}', {"windows"}),
+        (f"pytestmark = pytest.mark.git\n{TEST}", {"everything"}),
+        (f"@pytest.mark.skipif(True, reason='x')\n{TEST}", {"windows"}),
+        (f"pytestmark = [pytest.mark.slow, pytest.mark.old]\n{TEST}", {"everything"}),
+        (f"class TestIt:\n    pytestmark = pytest.mark.slow\n    {TEST}".replace("\n    assert", "\n        assert"),
+         {"windows"}),
+        (f"long = pytest.mark.slow\n@long\n{TEST}", {"windows"}),
+        ("@pytest.mark.parametrize('a', [1, pytest.param(2, marks=pytest.mark.slow)])\n"
+         "def test_a(a):\n    assert a\n", {"windows"}),
+        ("@pytest.mark.slow\ndef test_a(:", {"windows"}),  # not Python that can be read
+    ],
+)
+def test_a_test_file_goes_by_its_marks(text, wanted):
+    assert needed("tests/test_new.py", text) == wanted
+
+
+MARKED = """\
+import pytest
+
+@pytest.fixture
+def shop():
+    return 1
+
+@pytest.mark.slow
+def test_long(shop):
+    assert shop
+
+def test_short(shop):
+    assert shop == 1
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "wanted"),
+    [
+        ("    assert shop == 1", set()),
+        ("import pytest", set()),
+        ("", set()),
+        ("    assert shop", {"windows"}),
+        ("@pytest.mark.slow", {"windows"}),
+        ("    return 1", {"windows"}),  # the marked one uses it too
+    ],
+)
+def test_a_changed_test_goes_by_its_own_marks_and_what_they_share_by_all(line, wanted):
+    number = MARKED.split("\n").index(line) + 1
+    assert look("tests/test_new.py", (MARKED, [number]))[0] == wanted
 
 
 @pytest.mark.parametrize(
@@ -86,29 +203,126 @@ def test_a_test_file_goes_by_its_marks(text, needed):
         "os.killpg(group, 9)", "Popen(args, start_new_session=True)", "os.setsid()",
         'if sys.platform == "darwin":', "program.kill()",
         'print("\\u2713")', "git('worktree', 'add')", "ThreadingHTTPServer(('127.0.0.1', 0))",
+        # What the files that go by their words do
+        "self._program.stop()", "Program(command, folder)", "asyncio.run(talk())", "self._loop.close()",
+        "loop.call_soon_threadsafe(tell)", "command += ['--model', model]", "return _command(path)",
+        "self._changed.wait(1)", "self._changed.notify_all()", "file.close()", "db.execute('COMMIT')",
+        "db.execute('BEGIN IMMEDIATE')", "db.execute('PRAGMA journal_mode = WAL')", "import pwd",
+        "name = Path(command).name", "told = str(start.folder)",
     ],
 )
 def test_words_that_differ_between_systems_need_windows(line):
-    assert "windows" in look("src/ae/errors.py", "", ["x = 1", line])[0]
+    assert needed_for(line) == {"windows"}
+
+
+# (what the word is still for, what it no longer takes for that)
+@pytest.mark.parametrize(
+    ("still", "no_more"),
+    [
+        (["open(path)", "io.open(name, 'rb')", "open(\n    path,\n)"], ["agent = open()"]),
+        (["files.lock(path)", "self._lock_file()", "msvcrt.locking(1, 2, 3)", "threading.Lock()",
+          "fcntl.flock(file, 2)", "self._locks.held"],
+         ["with self._lock:"]),
+        (["threading.Thread(target=run)", "patch('threading.Event')", "asyncio.to_thread(stop)",
+          "thread.start()", "for one in threads:", "asyncio.run_coroutine_threadsafe(a, b)"],
+         ["ask('thread/start')", "told = begun['thread']['id']", "dict(threadId=1)", "given.get('threadId')"]),
+        (["HTTPServer(at, Handler)", "self.server.closed", "server_close()", "class Server:",
+          "serve_forever()", "ThreadingTCPServer(at)"],
+         ["method == 'mcpServer/elicitation/request'", "given['serverName']", "tell('serverRequest/resolved')"]),
+        (["import http.client", "at = f'http://{host}/'", "at = 'http://localhost'",
+          "at = 'http://127.0.0.1:1'", "said = 'GET / HTTP/1.1'"],
+         ["how = 'See https://shop.example/docs'"]),
+        (["said = '\\N{BULLET}'", "said = '\\u2713'", "said = '\\U0001f331'", "said = '\\xe9'", "'\\ud800'"],
+         ["said = '\\nEverything worked'", "said = f'\\n{name}'"]),
+    ],
+)
+def test_a_narrowed_word_still_finds_what_it_is_for(still, no_more):
+    assert [line for line in still if needed_for(line) != {"windows"}] == []
+    assert [line for line in no_more if needed_for(line)] == []
 
 
 @pytest.mark.parametrize("line", ["said.replace('a', 'b')", "# a significant block", "clock = signed"])
 def test_words_that_only_look_alike_need_nothing_more(line):
-    assert look("src/ae/errors.py", "", [line])[0] == set()
+    assert needed_for(line) == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\n\nx = 1  # Windows waits for the lock, as os.replace does — see socket",
+        '"""A server for a signal, on Windows."""',
+        'def a():\n    """Sets os.environ\n\n    with chmod, on macOS.\n    """',
+        'raise AeError("There is no server on this port.", "Start a thread.")',
+        'raise AeError(f"There is no worktree {name}.") from error',
+        'one.set_exception(AeError("The program was killed: a signal"))',
+        'assert x, "the server is there"',
+        "def test_a_server_with_a_lock_on_windows():\n    assert x",
+    ],
+)
+def test_words_that_do_nothing_need_nothing_more(text):
+    assert needed("src/ae/errors.py", text) == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "#!/usr/bin/env python3",  # which a system goes by
+        "# -*- coding: latin-1 -*-",
+        'raise AeError("Can\'t — sorry")',  # it's printed
+        'raise AeError("Can\'t \\u2014 sorry")',
+        'def new():\n    """Start — help shows this."""',
+        'raise AeError(f"There is no {os.environ[name]}.")',
+        'raise AeError("There is no " + sys.platform)',
+        "x = 1\nprint('a server')",  # any other text may do something
+        'code = "import signal, time"',
+        "os.environ[",  # not Python that can be read, so by its lines
+        "# os.environ [\n(",
+    ],
+)
+def test_words_that_may_do_something_still_count(text):
+    assert needed("src/ae/errors.py", text) == {"windows"}
+
+
+CALL = """\
+said = subprocess.run(
+    [
+        "tool",
+        name,
+    ],
+)
+path.write(
+    text,
+    encoding=(
+        chosen
+    ),
+)
+plain(
+    name,
+)
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "wanted"),
+    [("        name,", {"windows"}), ("        chosen", {"windows"}), ("    text,", set()), ("    name,", set())],
+)
+def test_a_line_counts_as_part_of_what_it_is_passed_to(line, wanted):
+    number = CALL.split("\n").index(line) + 1
+    assert look("src/ae/errors.py", (CALL, [number]))[0] == wanted
 
 
 def test_words_in_what_agents_read_need_nothing_more():
-    assert look("src/ae/skill/ae-lead/SKILL.md", "", ["Each task has a worktree"])[0] == set()
+    assert needed("src/ae/skill/ae-lead/SKILL.md", "Each task has a worktree") == set()
 
 
 def test_the_installers_own_tests_need_windows():
     """Linux skips all of them. Those of the Mac's script run on the owner's."""
     text = (REPO / "tests" / "test_install.py").read_text(encoding="utf-8")
-    assert look("tests/test_install.py", text, [])[0] == {"windows"}
+    assert needed("tests/test_install.py", text) == {"windows"}
 
 
 def test_words_in_a_document_need_nothing():
-    assert look("README.md", "", ["Set os.environ, and chmod it on macOS"])[0] == set()
+    assert needed("README.md", "Set os.environ, and chmod it on macOS") == set()
 
 
 # With a repo of its own, as GitHub makes it: main, with the pull request merged into it.

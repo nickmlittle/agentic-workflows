@@ -8,7 +8,8 @@ and `ready.py` goes by that. If it can't tell what changed it fails, and then no
 
 A file goes by the first rule here that names it. What no rule names needs everything, and
 `tests/test_needs.py` fails until it has one. Then the changed lines are read for words that
-differ between systems. That's meant to find too much rather than too little.
+differ between systems. That's meant to find too much rather than too little. In Python only what
+runs is read, not comments and the like: see `reading.py`.
 """
 
 import json
@@ -17,6 +18,8 @@ import re
 import subprocess
 import sys
 from fnmatch import fnmatchcase
+
+from reading import marks_of, what_runs
 
 # The jobs in checks.yml. `checks` is always needed. `everything` is everything.yml, with the tests
 # that `checks` and `windows` leave out. None is on a Mac: the owner's own stands in for GitHub's.
@@ -34,9 +37,21 @@ RULES = [
         (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
     (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
-    (("src/ae/process.py", "tests/test_process.py"), (WINDOWS,), "starting and stopping programs"),
+    (
+        ("src/ae/process.py", "tests/test_process.py", "tests/test_session_programs.py"),
+        (WINDOWS,), "starting and stopping programs",
+    ),
+    # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
+    (("src/ae/rules/*",), (), "the new engine's rules"),
+    # Of the new engine, these go by their words. What they do outside is in the files after them.
+    (
+        (
+            "src/ae/sessions/__init__.py", "src/ae/sessions/claude.py", "src/ae/sessions/codex.py",
+            "src/ae/service/known.py", "src/ae/service/store.py",
+        ),
+        (), "the new engine",
+    ),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
-    (("src/ae/service/known.py",), (), "the new engine"),
     (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
     (("src/ae/files.py", "src/ae/tickets/files.py"), (WINDOWS,), "files and locks"),
     (("src/ae/clock.py",), (WINDOWS,), "time"),
@@ -78,28 +93,43 @@ RULES = [
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
     (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
-    (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
+    (
+        ("tests/standin_sessions.py", "tests/session_contract.py", "tests/fake_github.py"),
+        (), "for tests",
+    ),
 ]
 
-# In the changed lines of code.
+# In the changed lines of code. `(?<!a)b` is a b, but not after an a, and `b(?!c)` not before a c.
 WORDS = [
     (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|shlex"
-     r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("),
-    (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown|thread"),
+     r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("
+     r"|_program\b|\bProgram\(|_command\(|\bcommand \+?="),
+    # Not "thread/start" and threadId: Codex calls a conversation that.
+    (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown"
+     r"|threading|(?<![\"'])thread(?!Id)|asyncio|_loop\b|call_soon|\.wait(?:_for)?\(|\bnotify"),
     (
         WINDOWS, "files and locks",
-        r"\bos\.|(?<![bc])lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
-        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree"
+        # Not `with self._lock:`, which is for threads. Making one is found as threading.
+        r"\bos\.|(?<![bc])(?!(?<=self\._)lock\b)lock"
+        # Not `open()`: a file has a name.
+        r"|open\((?!\))|\.close\(|shutil|tempfile|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|worktree"
+        r"|sqlite|\b(?-i:BEGIN|COMMIT|ROLLBACK|PRAGMA)\b"
         r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|touch\(|is_absolute|relative_to|samefile"
-        r"|\.replace\([^,]*\)",  # with one, a path's
+        r"|\.replace\([^,]*\)"  # with one, a path's
+        r"|Path\(|\bstr\([\w.]*(?:path|folder)\)",  # Windows writes them in another way
     ),
     (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
     (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
-    (WINDOWS, "text encoding", r"encod|decod|locale|\\r|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
+    # Not `\n` before a letter: only a capital N names a character.
+    (WINDOWS, "text encoding", r"encod|decod|\bcoding|locale|\\r|unicode|utf|ascii|codec"
+     r"|\\(?-i:[uUxN])[0-9a-f{]|[^\x00-\x7f]"),
     (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz"),
-    (WINDOWS, "networking", r"socket|http|server|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
+    # Not a link to another site, nor Codex's "mcpServer/...", serverName and serverRequest.
+    (WINDOWS, "networking", r"socket|http(?!s?://[a-z])|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib"
+     r"|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
-     r"|fcntl|termios|\bpty\b|isatty"),
+     r"|fcntl|termios|\bpty\b|isatty|import (?:pwd|grp|resource)\b"),
 ]
 WORDS = [(job, about, re.compile(words, re.IGNORECASE)) for job, about, words in WORDS]
 
@@ -112,15 +142,17 @@ def rule_for(name):
     return None
 
 
-def by_its_marks(name, text):
-    """The same for a test file, by where its tests run."""
-    if not re.fullmatch(r"tests/test_\w+\.py", name):
-        return None
-    if re.search(r"\bmark\.old\b", text):
+def is_a_test_file(name):
+    return bool(re.fullmatch(r"tests/test_\w+\.py", name))
+
+
+def by_its_marks(marks):
+    """What a test needs and why, by where it runs."""
+    if re.search(r"\bmark\.old\b", marks):
         return (EVERYTHING,), "tests of the terminal ae"
-    if re.search(r"\bmark\.git\b", text):
+    if re.search(r"\bmark\.git\b", marks):
         return (EVERYTHING,), "tests with real git, which only that runs on Windows"
-    skips, slow = re.search(r"\bmark\.skipif\b", text), re.search(r"\bmark\.slow\b", text)
+    skips, slow = re.search(r"\bmark\.skipif\b", marks), re.search(r"\bmark\.slow\b", marks)
     if skips and slow:  # only that runs the slow ones on Linux
         return (EVERYTHING,), "tests that Linux leaves out, and maybe Windows too"
     if skips or slow:
@@ -128,12 +160,36 @@ def by_its_marks(name, text):
     return (), "tests"
 
 
-def look(name, text, lines):
-    """What one changed file needs, and why. `text` is all of it, `lines` what changed in it."""
-    needs, why = rule_for(name) or by_its_marks(name, text) or ((EVERYTHING,), NO_RULE)
-    needs, whys = set(needs), [why]
+def look(name, *versions):
+    """What one changed file needs, and why.
+
+    `versions` has it before and after, or one of them if it's new or gone: all its text, and the
+    numbers of the lines that changed.
+    """
+    lines, marks = [], set()
+    for text, numbers in versions:
+        read = text.split("\n")
+        try:
+            if name.endswith(".py"):
+                read = what_runs(text)
+            if is_a_test_file(name):
+                # An `import` has no marks, and what it's for has words.
+                marks |= marks_of(text, [
+                    number for number in numbers if not re.match(r"\s*(import |from |$)", read[number - 1])
+                ])
+        except (SyntaxError, ValueError):
+            marks.add(text)
+        lines += [read[number - 1] for number in numbers]
+    rule = rule_for(name)
+    if rule:
+        found = [rule]
+    elif is_a_test_file(name):
+        found = sorted({by_its_marks(some) for some in marks}) or [((), "tests")]
+    else:
+        found = [((EVERYTHING,), NO_RULE)]
+    needs, whys = {job for jobs, _ in found for job in jobs}, [why for _, why in found]
     # What agents read is tested, but its words say nothing of how ae itself works.
-    in_code = why != DOCUMENT and not fnmatchcase(name, "src/ae/skill/*.md")
+    in_code = DOCUMENT not in whys and not fnmatchcase(name, "src/ae/skill/*.md")
     if in_code and EVERYTHING not in needs:
         for job, about, words in WORDS:
             if job not in needs and any(words.search(line) for line in lines):
@@ -158,21 +214,27 @@ def merged():
 
 
 def changes(before, after):
-    """Each changed file, with all its text and the lines that changed. A renamed one is two."""
+    """Each changed file, with its versions as `look` wants them. A renamed one is two files."""
     plain = ("--no-renames", "--no-ext-diff", "--no-textconv")
     names = git("diff", *plain, "--name-only", "-z", before, after).split("\0")
     for name in filter(None, names):
-        there = any(git("ls-tree", "--name-only", "-z", after, "--", f":(literal,top){name}"))
-        text = git("show", f"{after if there else before}:{name}")
-        diff = git("diff", *plain, "--text", "-U0", before, after, "--", f":(literal,top){name}")
-        # After the first `@@`, as before that come the names of the file.
-        lines = diff.partition("\n@@")[2].splitlines()[1:]
-        yield name, text, [line[1:] for line in lines if line[:1] in ("+", "-")]
+        here = f":(literal,top){name}"
+        diff = git("diff", *plain, "--text", "-U0", before, after, "--", here)
+        parts = re.findall(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M)
+        versions = []
+        for commit, at in ((before, 0), (after, 2)):
+            if git("ls-tree", "--name-only", "-z", commit, "--", here):
+                numbers = [
+                    number for part in parts
+                    for number in range(int(part[at]), int(part[at]) + int(part[at + 1] or 1))
+                ]
+                versions.append((git("show", f"{commit}:{name}"), numbers))
+        yield name, versions
 
 
 def main(args):
     before, after = (git("merge-base", args[0], "HEAD").strip(), "HEAD") if args else merged()
-    looked = [(name, *look(name, text, lines)) for name, text, lines in changes(before, after)]
+    looked = [(name, *look(name, *versions)) for name, versions in changes(before, after)]
     if not looked:
         raise SystemExit("Can't tell what changed: there's no difference with main.")
     needs = {"checks"}.union(*(some for _, some, _ in looked))

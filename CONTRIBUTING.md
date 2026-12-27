@@ -11,7 +11,7 @@ uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`.
+Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`. In Python, comments, what a function is for, what an error says and a test's name don't count. What a changed line is passed to does. A changed test goes by its own marks, and a fixture by all in its file.
 
 | When | What runs |
 | --- | --- |
@@ -38,8 +38,8 @@ A pull request into another branch gets `Ready, but not for main` instead. Once 
 ### Tests for the new engine
 
 - **The budget** on GitHub is 20 seconds for the tests in `Checks` and 30 for the whole job, without the wait for a machine. The job's summary has both, and the slowest tests.
-- **Rules apart from the outside.** Stages, decisions and permissions are plain code, tested without a process, the network or a real wait. Hand the time in, and never sleep.
-- **Simulate the AI tools in the same process** for nearly everything. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed.
+- **Rules apart from the outside.** Stages, decisions and permissions are plain code in `src/ae/rules/`, tested without a process, the network or a real wait. Hand the time in, and never sleep. A change there needs only `Checks`, so a test refuses an import from outside, such as `os` or `ae.settings`.
+- **Simulate the AI tools in the same process** for nearly everything, as `tests/test_sessions.py` does. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed. Those are in `tests/test_session_programs.py`.
 - **The real Claude Code and Codex never run on GitHub,** as they need the owner's sign-in.
 
 A test without a mark runs in `Checks`. The marks:
@@ -108,6 +108,6 @@ Report something after the start once the message an agent was opened with has g
 
 The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
 
-An AI tool in `sessions/` subclasses `SessionContract`, with a stand-in in `tests/standin_sessions.py` that speaks its protocol. Both tools have to pass the same tests, so what one can't do isn't in the interface. After changing one, or the version of `claude-agent-sdk`, also run `uv run --no-project python scripts/try_sessions.py`. It has a short real conversation with each, which takes a little of your allowance.
+An AI tool in `sessions/` subclasses `SessionContract` and `ProgramContract` from `tests/session_contract.py`, with a stand-in in `tests/standin_sessions.py` that speaks its protocol. The first has it in the test's own process, the second as a program. Both tools have to pass the same tests, so what one can't do isn't in the interface. After changing one, or the version of `claude-agent-sdk`, also run `uv run --no-project python scripts/try_sessions.py`. It has a short real conversation with each, which takes a little of your allowance.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder. `tests/own_home.py` fails one that would use your real ae folders, or that ends while a thread it started is still at work: end that thread in the test or its fixture.
