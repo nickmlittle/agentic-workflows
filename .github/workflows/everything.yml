@@ -1,22 +1,28 @@
 name: Everything
 
-# Every test, the terminal ae's too, on both systems and both Pythons. After merging, by hand, and
-# whenever another workflow calls it: each night, for a release, or for a change that needs it.
+# Every test, the terminal ae's too, once on Linux and once on Windows. After merging, by hand, and
+# whenever another workflow calls it: each night, for a release, or for a change that needs it. For
+# a change, `Checks` and `Windows` run too, so then it has only the tests that they leave out.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      thorough:
+        description: Also on Macs and the newest Python, and the timing tests several times over
+        type: boolean
+        default: false
   workflow_call:
     inputs:
-      again:
-        description: Also run the tests that depend on timing several times over
+      thorough: # each night and for a release
+        description: Also on Macs and the newest Python, and the timing tests several times over
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-# The oldest supported Python and a recent one. Runs on main are never cancelled.
+# On the oldest Python that the new engine runs on. Runs on main are never cancelled.
 jobs:
   linux:
     name: Tests (Linux, Python ${{ matrix.python }})
@@ -25,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        python: ${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}
     steps:
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,16 +45,18 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "not old" --durations=15 # the terminal ae never ran on Linux
+        # The terminal ae never ran on Linux.
+        run: uv run --no-sync pytest --durations=15 ${{ github.event_name == 'pull_request' && '-m "slow and not old"' || '-m "not old"' }}
 
   mac:
     name: Tests (macOS, Python ${{ matrix.python }})
+    if: inputs.thorough
     runs-on: macos-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        python: ${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}
     steps:
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        python: ${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}
         part: [worktrees, tidying up, lead dev, control panel, the rest]
         include:
           - part: worktrees
@@ -104,14 +112,14 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest --durations=15 ${{ matrix.files }}
+        run: uv run --no-sync pytest --durations=15 ${{ github.event_name == 'pull_request' && '-m "old or git"' || '' }} ${{ matrix.files }}
       - name: Press keys in the control panel
         if: matrix.part == 'control panel'
         run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
 
   timing:
     name: Timing (${{ matrix.os }})
-    if: inputs.again
+    if: inputs.thorough
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -128,7 +136,7 @@ jobs:
       - name: Get uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
+          python-version: "3.10"
           enable-cache: false
       - name: Get what the tests need
         run: uv sync
@@ -139,6 +147,8 @@ jobs:
   install:
     name: Install
     uses: ./.github/workflows/install.yml
+    with:
+      macs: ${{ inputs.thorough == true }}
 
   vscode:
     name: The real VS Code (Windows)
@@ -152,7 +162,7 @@ jobs:
       - name: Get uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
+          python-version: "3.10"
           enable-cache: false
       - name: Get what the tests need
         run: uv sync

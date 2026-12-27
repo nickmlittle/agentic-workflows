@@ -1,6 +1,8 @@
 name: Nightly
+run-name: The night's run of every test
 
-# Everything, and the tests that depend on timing several times over. Only if main changed.
+# Everything, also on Macs and the newest Python, and the tests that depend on timing several times
+# over. Only if main changed. GitHub puts no cross on a commit for it: CONTRIBUTING.md says how to look.
 on:
   schedule:
     - cron: "17 2 * * *" # not on the hour, when GitHub is busiest
@@ -34,4 +36,4 @@ jobs:
     if: ${{ !cancelled() && needs.changed.outputs.last != github.sha }}
     uses: ./.github/workflows/everything.yml
     with:
-      again: true
+      thorough: true

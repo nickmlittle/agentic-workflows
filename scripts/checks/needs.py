@@ -18,28 +18,23 @@ import subprocess
 import sys
 from fnmatch import fnmatchcase
 
-# The jobs in checks.yml. `checks` is always needed. `everything` is all of everything.yml.
-WINDOWS, MAC, INSTALL, EVERYTHING = "windows", "mac", "install", "everything"
-JOBS = ("checks", WINDOWS, MAC, INSTALL, EVERYTHING)
+# The jobs in checks.yml. `checks` is always needed. `everything` is everything.yml, with the tests
+# that `checks` and `windows` leave out. None is on a Mac: the owner's own stands in for GitHub's.
+WINDOWS, INSTALL, EVERYTHING = "windows", "install", "everything"
+JOBS = ("checks", WINDOWS, INSTALL, EVERYTHING)
 DOCUMENT = "a document"
 NO_RULE = "no rule names it"
 
 # (files, what they need besides `checks`, why). `*` also matches folders inside folders.
 RULES = [
     (("docs/*", "README.md", "CONTRIBUTING.md", "PRODUCT.md"), (), DOCUMENT),
-    # The three jobs in checks.yml too, so that a change to them is tried.
-    ((".github/*", "scripts/checks/*"), (WINDOWS, MAC, EVERYTHING), "decides what is checked"),
-    # A Mac has an installer of its own, and its own Pythons for it to find.
+    ((".github/*", "scripts/checks/*"), (EVERYTHING,), "decides what is checked"),
     (
         ("install.sh", "install.ps1", "bin/ae", "pyproject.toml", ".gitignore"),
-        (WINDOWS, MAC, INSTALL), "installing, or what gets installed",
+        (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
     (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
-    # A Mac ends a program and what that started in its own way.
-    (
-        ("src/ae/process.py", "src/ae/sessions/program.py", "tests/test_process.py"),
-        (WINDOWS, MAC), "starting and stopping programs",
-    ),
+    (("src/ae/process.py", "tests/test_process.py"), (WINDOWS,), "starting and stopping programs"),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
     (("src/ae/service/known.py",), (), "the new engine"),
     (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
@@ -89,7 +84,7 @@ RULES = [
 # In the changed lines of code.
 WORDS = [
     (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|shlex"
-     r"|[\"']git[\"']|\b_?git\("),
+     r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("),
     (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown|thread"),
     (
         WINDOWS, "files and locks",
@@ -105,12 +100,6 @@ WORDS = [
     (WINDOWS, "networking", r"socket|http|server|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
      r"|fcntl|termios|\bpty\b|isatty"),
-    (
-        MAC, "ending programs on a Mac",
-        r"popen|os\.kill|killpg|setsid|getpgid|setpgid|start_new_session|\bSIG(?:KILL|TERM|INT|HUP)\b"
-        r"|\.terminate\(|\.kill\(",
-    ),
-    (MAC, "what only a Mac does", r"darwin|macos|osascript|launchctl|/Library/"),
 ]
 WORDS = [(job, about, re.compile(words, re.IGNORECASE)) for job, about, words in WORDS]
 
@@ -132,9 +121,8 @@ def by_its_marks(name, text):
     if re.search(r"\bmark\.git\b", text):
         return (EVERYTHING,), "tests with real git, which only that runs on Windows"
     skips, slow = re.search(r"\bmark\.skipif\b", text), re.search(r"\bmark\.slow\b", text)
-    # Some of these may run on neither Linux nor Windows.
-    if skips and (slow or re.search(r"[\"']linux[\"']", text)):
-        return (WINDOWS, MAC), "tests that Linux leaves out, and maybe Windows too"
+    if skips and slow:  # only that runs the slow ones on Linux
+        return (EVERYTHING,), "tests that Linux leaves out, and maybe Windows too"
     if skips or slow:
         return (WINDOWS,), "tests that Linux leaves out"
     return (), "tests"
@@ -189,6 +177,7 @@ def main(args):
         raise SystemExit("Can't tell what changed: there's no difference with main.")
     needs = {"checks"}.union(*(some for _, some, _ in looked))
     if EVERYTHING in needs:
+        needs.add(WINDOWS)  # `everything` leaves out what that runs
         needs.discard(INSTALL)  # it's part of it
     documents = all(why == DOCUMENT for _, _, why in looked)
     told = {

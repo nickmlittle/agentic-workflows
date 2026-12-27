@@ -7,7 +7,6 @@ The design is in `docs/superpowers/specs/2026-12-24-ae-design.md`.
 Run these before pushing. They are all the tests, also the ones GitHub leaves for later:
 
 ```sh
-uv run pytest
 uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
@@ -18,11 +17,17 @@ Main asks for one check on GitHub, `Ready to merge`. It passes once every job th
 | --- | --- |
 | Every pull request | `Checks`, on Linux: the privacy check, then the tests. For documents only, just the privacy check |
 | It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too, with the same tests and the slow ones, but not those marked `git` |
-| It touches installing, starting and stopping programs, or what only a Mac does | `Mac` too, with the same tests. For installing, the real installers on both |
-| It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Everything` |
-| After merging | `Everything`: all tests on both systems and both Pythons, the installers and the real VS Code |
-| Each night, if main changed | The same, and the tests marked `timing` five times over |
-| A tag such as `v1.2` | The same, and an upgrade from the release before |
+| It touches installing | `Windows`, and the real installer there |
+| It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Windows`, and `Everything`: the tests that `Checks` and `Windows` leave out, the installer and the real VS Code |
+| After merging | `Everything`: all tests on Linux and Windows, the installer and the real VS Code there |
+| Each night, if main changed | The same, on Macs and the newest Python too, and the tests marked `timing` five times over |
+| A tag such as `v1.2` | The same as at night, and an upgrade from the release before |
+
+Each test runs once on each system, on Python 3.10, the oldest that the new engine runs on. Only a night and a release also use the newest.
+
+**No pull request waits for a Mac,** as GitHub's can take long to come. The full tests on the owner's Mac, on the exact commit that merges and with the latest main in it, stand in for them. That's a habit and not enforced: GitHub can't tell whether it was done, so whoever asks for the merge makes sure of it. Those tests try the Mac's installer with a stand-in for `uv`. The real one runs at night.
+
+**A night that failed** puts no cross on main. To see how the last one went: `gh run list --workflow Nightly --limit 1`. To try all of it again, or before a night: `gh workflow run everything.yml -f thorough=true`.
 
 To see what your change needs, once it's committed: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
 
@@ -41,8 +46,8 @@ A test without a mark runs in `Checks`. The marks:
 
 | Mark | For |
 | --- | --- |
-| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but runs on Windows and a Mac. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
-| `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on the other systems only in `Everything` |
+| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but `Windows` runs it. One that guards against lost work or a wrong approval stays in `Checks`, however slow, and so does one that Windows skips |
+| `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on Windows only in `Everything` |
 | `timing` | What depends on how fast things go |
 | `old` | What only protects the terminal ae. Not for new tests |
 

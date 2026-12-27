@@ -17,7 +17,6 @@ import time
 NAMES = {
     "checks": "Checks",
     "windows": "Windows",
-    "mac": "Mac",
     "install": "Install",
     "everything": "Everything",
 }

@@ -41,14 +41,14 @@ def kinds(results, *jobs, notes=()):
 
 
 @pytest.mark.parametrize(
-    "needed", [("checks",), ("checks", "windows"), ("checks", "windows", "mac", "everything")]
+    "needed", [("checks",), ("checks", "windows"), ("checks", "windows", "everything")]
 )
 def test_ready_when_all_that_is_needed_passed(needed):
     assert add_up(results(needed)) == ([], [])
 
 
 @pytest.mark.parametrize("how", ["failure", "cancelled", "skipped", "", "something new"])
-@pytest.mark.parametrize("name", ["windows", "mac", "install", "everything"])
+@pytest.mark.parametrize("name", ["windows", "install", "everything"])
 def test_not_ready_when_something_needed_did_not_pass(name, how):
     assert kinds(results(("checks", name), **{name: how})) == [(REGRESSION, ready["NAMES"][name])]
 
@@ -113,20 +113,20 @@ def test_unless_this_change_may_have_caused_it(told):
 
 
 def test_no_machine_is_githubs_trouble():
-    came_to = results(("checks", "mac"), mac="cancelled")
-    assert kinds(came_to, job("Mac", "cancelled")) == [(TROUBLE, "Mac")]
+    came_to = results(("checks", "windows"), windows="cancelled")
+    assert kinds(came_to, job("Windows", "cancelled")) == [(TROUBLE, "Windows")]
     note = "The job was not acquired by Runner of type hosted even after multiple attempts"
-    came_to = results(("checks", "mac"), mac="failure")
-    assert kinds(came_to, job("Mac"), notes=[note]) == [(TROUBLE, "Mac")]
+    came_to = results(("checks", "windows"), windows="failure")
+    assert kinds(came_to, job("Windows"), notes=[note]) == [(TROUBLE, "Windows")]
 
 
 def test_a_job_that_was_cut_off_is_githubs_trouble():
-    came_to = results(("checks", "mac"), mac="cancelled")
-    cut = job("Mac", "cancelled", Set_up_job="success", Tests="cancelled")
-    assert kinds(came_to, cut) == [(TROUBLE, "Mac")]
+    came_to = results(("checks", "windows"), windows="cancelled")
+    cut = job("Windows", "cancelled", Set_up_job="success", Tests="cancelled")
+    assert kinds(came_to, cut) == [(TROUBLE, "Windows")]
     note = "The hosted runner lost communication with the server."
-    came_to = results(("checks", "mac"), mac="failure")
-    assert kinds(came_to, job("Mac", Set_up_job="success"), notes=[note]) == [(TROUBLE, "Mac")]
+    came_to = results(("checks", "windows"), windows="failure")
+    assert kinds(came_to, job("Windows", Set_up_job="success"), notes=[note]) == [(TROUBLE, "Windows")]
 
 
 NO_TIME = ["The job has exceeded the maximum execution time of 3m0s"]
@@ -139,8 +139,8 @@ def test_one_stopped_at_its_limit_may_hang_so_it_is_not_githubs_trouble():
 
 
 def test_one_that_was_cut_off_may_hang_too_if_github_does_not_say_why():
-    came_to = results(("checks", "mac"), mac="cancelled")
-    cut = job("Mac", "cancelled", Set_up_job="success", Tests="cancelled")
+    came_to = results(("checks", "windows"), windows="cancelled")
+    cut = job("Windows", "cancelled", Set_up_job="success", Tests="cancelled")
     ((kind, _, what),) = ready["add_up"](came_to, [cut], lambda job: None)[0]
     assert kind == REGRESSION and "didn't say why" in what
 
@@ -151,30 +151,30 @@ def test_but_it_is_if_no_test_had_begun():
 
 
 def test_a_failed_test_counts_over_a_machine_that_was_lost():
-    failed = job("Mac", Tests="failure")
+    failed = job("Windows", Tests="failure")
     note = "The hosted runner lost communication with the server."
-    assert kinds(results(("checks", "mac"), mac="failure"), failed, notes=[note]) == [(REGRESSION, "Mac")]
+    assert kinds(results(("checks", "windows"), windows="failure"), failed, notes=[note]) == [(REGRESSION, "Windows")]
 
 
 def test_if_it_cannot_tell_it_is_a_regression():
-    came_to = results(("checks", "mac"), mac="failure")
-    assert kinds(came_to, job("Mac", Set_up_job="success")) == [(REGRESSION, "Mac")]
-    assert kinds(came_to) == [(REGRESSION, "Mac")]  # GitHub said nothing of it
-    assert kinds(came_to, job("Checks", Get_uv="failure")) == [(REGRESSION, "Mac")]
+    came_to = results(("checks", "windows"), windows="failure")
+    assert kinds(came_to, job("Windows", Set_up_job="success")) == [(REGRESSION, "Windows")]
+    assert kinds(came_to) == [(REGRESSION, "Windows")]  # GitHub said nothing of it
+    assert kinds(came_to, job("Checks", Get_uv="failure")) == [(REGRESSION, "Windows")]
 
 
 def test_each_part_of_everything_is_named():
     came_to = results(("checks", "everything"), everything="failure")
     jobs = (
-        job("Everything / Tests (macOS, Python 3.13)", "cancelled"),
-        job("Everything / Tests (Linux, Python 3.13)", Tests="failure"),
-        job("Everything / Tests (Linux, Python 3.10)", "success"),
+        job("Everything / Tests (Windows, Python 3.10, the rest)", "cancelled"),
+        job("Everything / Tests (Linux, Python 3.10)", Tests="failure"),
+        job("Everything / Tests (Windows, Python 3.10, lead dev)", "success"),
         job("Ready to merge", None),
         job("Ready, but not for main", None),
     )
     assert kinds(came_to, *jobs) == [
-        (TROUBLE, "Everything / Tests (macOS, Python 3.13)"),
-        (REGRESSION, "Everything / Tests (Linux, Python 3.13)"),
+        (TROUBLE, "Everything / Tests (Windows, Python 3.10, the rest)"),
+        (REGRESSION, "Everything / Tests (Linux, Python 3.10)"),
     ]
 
 
@@ -190,12 +190,12 @@ def said(problems, warnings=()):
 
 
 def test_it_says_which_kind_first():
-    mac, windows = (TROUBLE, "Mac", "it was cut off"), (REGRESSION, "Windows", "it failed at 'Tests'")
-    trouble = said([mac])
+    install, windows = (TROUBLE, "Install", "it was cut off"), (REGRESSION, "Windows", "it failed at 'Tests'")
+    trouble = said([install])
     assert "GitHub's trouble" in trouble.splitlines()[0]
-    assert "Nothing is known to be wrong" in trouble and "again" in trouble and "**Mac:**" in trouble
-    both = said([mac, windows])
-    assert "a regression" in both.splitlines()[0] and "**Mac:**" in both and "**Windows:**" in both
+    assert "Nothing is known to be wrong" in trouble and "again" in trouble and "**Install:**" in trouble
+    both = said([install, windows])
+    assert "a regression" in both.splitlines()[0] and "**Install:**" in both and "**Windows:**" in both
     ready_too = said([], ["the tests took 25 seconds"])
     assert "Checks, Windows" in ready_too and "Over budget" in ready_too
 

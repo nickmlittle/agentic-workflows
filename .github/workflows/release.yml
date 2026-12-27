@@ -13,7 +13,7 @@ jobs:
     name: Everything
     uses: ./.github/workflows/everything.yml
     with:
-      again: true
+      thorough: true
 
   upgrade:
     name: Upgrade (${{ matrix.os }})

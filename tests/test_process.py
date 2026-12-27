@@ -107,8 +107,7 @@ def test_a_program_cannot_go_round_to_the_terminal_itself(tmp_path):
     assert "returncode=1" in said and "stdout=''" in said, said
 
 
-@pytest.mark.slow
-@pytest.mark.timing
+@pytest.mark.timing  # not `slow`: Windows skips it, so only `Checks` has it on a pull request
 @needs_a_terminal
 def test_ctrl_c_stops_everything_and_lets_it_tidy_up(tmp_path):
     """Otherwise git leaves its lock behind, and an installer's children carry on."""
