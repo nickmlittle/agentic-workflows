@@ -1,0 +1,207 @@
+# Using ae
+
+One command for running coding agents on a Mac or Windows laptop.
+
+This is how `ae` works today. [PRODUCT.md](../PRODUCT.md) says where it's going.
+
+## Install
+
+You need [git](https://git-scm.com/downloads). `ae` also uses [`uv`](https://docs.astral.sh/uv/) and Python 3.10 or newer. The installer uses the ones you have, and asks before downloading what's missing. It doesn't need administrator rights.
+
+```sh
+git clone https://github.com/nickmlittle/agentic-workflows.git
+cd agentic-workflows
+```
+
+On a Mac:
+
+```sh
+./install.sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
+```
+
+Then open a new terminal and type `ae`.
+
+**To upgrade**, run `git pull`, then the same install command again.
+
+### If programs may only run from one folder
+
+Some work laptops allow that. Give the installer a folder of its own inside the approved one:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1 -Folder D:\Approved\ae
+```
+
+`ae`, its Python environment, `uv`'s cache and anything downloaded go in there. Your settings stay in your user folder.
+
+### Options
+
+| Mac | Windows | Does |
+| --- | --- | --- |
+| `--folder DIR` | `-Folder DIR` | Puts everything that runs in this folder |
+| `--uv FILE` | `-Uv FILE` | Uses this `uv` |
+| `--python FILE` | `-Python FILE` | Uses this Python |
+| `--yes` | `-Yes` | Answers yes to every question, and doesn't open setup |
+
+The folder, `uv` and Python you give are remembered in `~/.config/ae/install.txt`. Delete that file to start afresh.
+
+### If something goes wrong
+
+- **"Another ae comes first on the PATH."** Your terminal would run a different `ae`. Say yes to put this one first. The other isn't removed.
+- **"This laptop wouldn't run…"** Something blocked that program. The installer stops there. Use a folder your laptop allows, or ask whoever manages it.
+
+### Moving from the old installer
+
+The old `install.sh` made a link at `~/bin/ae` that runs `ae` straight from your clone. It goes on working until you run the new one, which shows it to you and asks first. Your settings are kept.
+
+## The panel
+
+Type `ae`. If nothing is set up yet, it shows what it found, how it will start and what it would add to other programs. Choose "Use these and start", or change something first. Then it opens a panel that stays open, and keeps itself up to date:
+
+```
+ ae                                                      3 need you, 3 working
+
+ Needs you
+ » ! harbor-shop 14-refund            wants to run npm test              4 min
+     tide-tables lead                 "Which harbour should open..."    26 min
+     harbor-shop lead                 "Merge it?"                       12 min
+
+ Projects
+     harbor-shop                      2 need you, 1 working
+     tide-tables                      1 needs you, 1 working
+     recipe-box                       1 working
+
+   Start something new
+   Start on a repo I already have
+   Something else
+```
+
+**Needs you** has the agents that can't go on without you (`!`), those `ae` can't read (`?`), and those that ended their turn and wait for your answer. A lead, a quick task or a review you asked for waits until you've gone to it from the panel. Agents that work for a lead are listed only if they have a question, or if their lead isn't open. Press enter to go to one.
+
+**A project** has its agents, and what you can do there: open its lead, or carry on with it, and say what it should start with; take a break, which gives it a fresh lead; close its lead; start a developer or designer on a ticket that's ready; give one agent a quick task; close an agent, or open one that has stopped, if its worktree is still there. Closing asks first.
+
+**Start something new** is for an idea without a project. Give it a name and say what the idea is, in a sentence. `ae` shows the folder's name, makes the folder in your projects folder, starts git there and opens its lead with your idea. The work stays on this laptop. `ae setup <project>` can change that later.
+
+**Start on a repo I already have** lists the other repos in your projects folder. `ae` asks one question, whether its work may leave this laptop, and suggests the rest. You can change those first.
+
+If the repo is on GitHub and `gh` works, `ae` looks for tickets it already has: a repo called `<repo>-tickets` beside it, then issues on the repo itself. If its work may leave this laptop, it suggests those, and asks once whether AI tools may read and write them. Issues that strangers can write are only mentioned, for you to choose. If nothing answers within a few seconds, tickets go in files on this laptop. `ae` only looks: it makes no repo, label or issue.
+
+git signs each change with your name and email, and anyone you share the project with can see them. If git doesn't have them yet, `ae` asks before it makes a project's first commit, and saves them in git's own settings (`git config --global`). It isn't a sign-in, `ae` sends them nowhere, and it never changes a name or email that's already set.
+
+**Something else** has Quick task, Tidy up, Setup and Close. In Setup you can also change one project's answers. Nothing changes until you choose Save, and it asks before adding anything to another program. Closing the panel, or its window, leaves every agent running.
+
+**On a phone**, or in any window smaller than 80 by 20, each choice has a number, and 0 goes back. So you can use it through your terminal's phone app with only the number keys. Choosing an agent shows it in the terminal on your computer, and says what to tap to see it on the phone. It works from 36 by 14. Setup, Start something new and Start on a repo I already have need 80 by 20. In Tidy up, each worktree has a page of its own there, and ticking several needs the larger window.
+
+**Tidy up** lists every worktree in your projects folder, also of repos `ae` has never worked on, grouped by whether it can go: merged, nothing in it yet, pull request open, can't tell, not merged. It finds repos in the projects folder itself and up to three folders deeper. Nothing is deleted until you do it. Move to one and press `d`, or tick several with enter and choose Delete. The lines at the bottom say what `d` would do.
+
+- **Merged:** the folder and its branch go, here and on GitHub. GitHub's stays if another pull request still needs it, or if `gh` can't say. A squash merge counts only if the branch's last commit is the one that was merged.
+- **Not merged, or a pull request is open:** the folder goes, and its branch is kept with its commits. Branches that others start from, such as `main`, `develop` and `release/2.1`, are always kept.
+- **Something would be lost that no branch keeps:** `ae` asks first, and says what. That's files that aren't committed, commits on no branch, or a `.env` file that git ignores and that isn't the same in the project's main folder. Files in a folder such as `.envs` count too, but not a Python environment. It never shows what's in a `.env` file. Other files git ignores are deleted with the folder. It also asks first if an agent is at work there. It only knows of agents it opened itself, and says when it can't tell.
+- **It can't be deleted safely,** such as a locked one, or one with submodules or another repo in it: `ae` says why, and leaves it.
+
+`ae` looks again just before it deletes one, and leaves it if anything has changed since you looked. To see what's merged it asks GitHub, with [`gh`](https://cli.github.com), and brings in the latest main branch. It only reads. If GitHub can't be reached, it says it can't tell. A project whose work stays on this laptop is compared with its own main branch: GitHub isn't asked, and a branch that's already there stays there.
+
+**Not sure about one?** Press `a` on it, or choose "Ask a lead dev about all". A lead dev is an agent in a window of its own that reads the worktree and says in a line whether it can go. It ticks some only if you asked about all of them. If something is in the way it can suggest a fix, and `ae` does that once you press `f`:
+
+- **A `.env` file that's only there** is copied to the project's main folder. If that has another one of that name, yours goes beside it, as `.env.from-18-import`. `ae` never copies over a file, nor to where git would commit it. If the main folder doesn't have the folder it's in, you copy it by hand. If either file changes after the advice, the advice is dropped.
+- **Files that aren't committed** are committed to the worktree's branch, which is then kept. Nothing is pushed. The repo's own commit checks don't run. `ae` won't commit a file that by its name may hold secrets, such as `.env` or a key.
+- **Leftovers** may go with the folder. They stay until you delete it.
+
+The lead dev can only read. With Claude Code, it gets no tools to change or run anything, and can't open `.env` files, or keys and credentials that have a usual name. `ae` compares `.env` files itself, and tells it only the names of settings. A secret in an ordinary file, such as a password in the code, it can see. Claude Code itself enforces this, not your system. The first time, it may ask whether to trust the empty folder that the lead dev works from: the page says so, and takes you there. Its window stays open, also after you close the panel, until you close it or ask again from another panel.
+
+## Commands
+
+Everything in the panel, and what agents use. `ae review` needs [`gh`](https://cli.github.com).
+
+| Command | Does |
+| --- | --- |
+| `ae setup` | Shows what's on the laptop, and saves your AI tool, terminal and defaults. `--defaults` accepts the suggestions |
+| `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop, and suggests tickets it already has on GitHub |
+| `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
+| `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. The panel's "Take a break" does both. `ae break shop` does it from anywhere |
+| `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
+| `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
+| `ae doctor` | Checks what's installed |
+| `ae ticket list` | Shows a project's tickets. `ae ticket --help` lists the rest |
+| `ae open <name>` | Makes a worktree and opens an agent there. `--ticket 12` gives it a ticket. Opens one that has stopped again |
+| `ae list` | Shows each agent and what it's doing |
+| `ae send <name> "..."` | Messages an agent, once that's safe |
+| `ae focus <name>`, `ae close <name>` | Goes to an agent, or closes it |
+| `ae finish <name>` | Closes a finished agent and removes its worktree, only if nothing would be lost |
+
+**The lead** is the agent you talk to: it writes tickets, opens agents for them and asks you before merging. It works in the project's main folder, not a worktree. If it has stopped, `ae start` offers to pick up its conversation. Only you can open or close it, and messages for it wait while it's closed. If you opened a lead yourself, without `ae`, close that one first: `ae` can't see it, and agents can't message it.
+
+**When a conversation with the lead gets long**, it slows down and drifts. Choose "Take a break" on the project's page in the panel. The lead writes down what's only in that conversation, such as half an idea or the question it had for you. Then `ae` closes it and opens a fresh one, which plays that back in a few lines and waits for your answer. The page shows how far it is, and then what the fresh lead says and asks. If the lead is busy, the break waits. If it's asking you something, or you've half typed something to it in cmux, that comes first. If it writes nothing down, it stays open. The other agents keep working, and their messages to the lead wait until you've answered. You can also do it by hand: say "break" to the lead, and then run `ae break` in a terminal of your own. `ae break` refuses if the lead is in the middle of something, or if something came in after it wrote its handover: say "break" again. The panel's "Start with a fresh lead" and a new conversation from `ae start` use the last handover too, and tell the lead if it may be out of date.
+
+**Ask the lead for something new**, in a sentence. It reads up, comes back with a question, and has a prototype made: a page you open with a double-click and can really use. Say what's wrong with it in your own words, and you get the next version, with the earlier ones still there. Nothing is built until you say yes to one version: what's still loose, what it does and doesn't do, and a few examples of when it's right. When it's finished, you get a page with pictures of it beside the version you agreed to, and what's the same, different, missing or not checked. Start with "idea:" to have a thought written down for later instead.
+
+**An agent that has stopped**, such as when you closed VS Code or its tab, goes on where it was: run the same `ae open` or `ae task` again, or pick it on its project's page. It picks up its conversation, and is told to look at what changed meanwhile. At a terminal, `ae` asks you first. `--new` starts a new conversation instead. `ae` also starts a new one, and says why, if the last one was for another ticket or role, or with another AI tool. A reviewer always starts new.
+
+**Agents at once**, in Setup, is how many developers and designers each project may have open, 3 at first. `ae open` refuses one more, also when it's one that had stopped, and says who is open. One counts until it's closed or finished, even when it's done. Leads, reviewers and quick tasks don't count.
+
+After a long break, the AI tool itself may ask whether to go on with the whole conversation or a summary. The agent then shows as `needs you`, and waits for your answer.
+
+If `ae` can't tell whether an agent is still open, it won't open it again. That can happen when VS Code has crashed and left the agent running: `ae` then says which process to end.
+
+Run `ae start`, `ae task`, `ae review` and `ae open` in the project's folder, after `ae setup`.
+
+**With VS Code**, agents open in a window for the project, with a sidebar that shows which one needs you. A message waits while you're using that agent's window. If you leave something half-typed there and go away for more than about a minute, a message is added to it.
+
+To keep agents together in a column, the extension stops VS Code locking columns that hold a terminal. So a file you open while you're in an agent's tab opens beside it in the same column. To have the lock back, with a column for each agent, set `"workbench.editor.autoLockGroups": { "terminalEditor": true }` in VS Code's settings.
+
+**With cmux, on a Mac only**, each agent has a workspace, in a group for its project with the lead on top. It needs cmux 2.0 or later. Just before `ae` types a message, it looks at what the agent's terminal shows. The message waits while you have something half-typed there, or while a question or a menu is open. If you begin to type at the very moment it does, the message can still be added to yours.
+
+`ae` can be started from any terminal, and opens cmux if it isn't running when an agent should open. If you have more than one cmux, agents open in the one that `ae` runs in. From another terminal, that's the first one that's new enough, starting with the `cmux` on your PATH. If you close an agent's workspace in cmux, cmux ends the agent about half a minute later, unless you reopen it.
+
+### Worktrees from the old version
+
+`ae work`, `ae clean`, `ae ctx` and `ae old` are gone, and so is opening Warp. The worktrees they made, in `.claude/worktrees` in each repo, are still there. Tidy up lists them with the others, and `ae` leaves them alone until you delete one there.
+
+## Keeping a project's work on this laptop
+
+If nothing may be pushed anywhere, run this once, with the name of the repo's folder:
+
+```sh
+ae setup shop
+```
+
+Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, `ae finish` removes a worktree only when its work is on that branch, and Tidy up keeps the branch of any other. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Claude Code also refuses the usual ways to push (see [What agents can't do by themselves](#what-agents-cant-do-by-themselves)), but that isn't watertight. If pushing must be impossible, remove the remote.
+
+Run it again to change an answer, or use Setup in the panel. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
+
+## Settings
+
+`ae setup` saves them in `~/.config/ae/config.json`. Opening an agent needs them.
+
+A file from an older `ae` is kept as `config.old.json` beside it.
+
+## What agents are told
+
+`ae setup` asks before adding a skill called `ae-lead` to your AI tool's skill folder. It tells the lead, developers, designers and reviewers how to work. The designer uses the Impeccable and Intent skills if you have them, and doesn't need them. Only `ae` starts it, and your other skills aren't touched.
+
+It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from then on. To go back to ae's version, delete the `ae-lead` folder and run `ae setup`.
+
+## What agents can't do by themselves
+
+With Claude Code, `ae` adds a few rules for the agents it opens. They hold in automatic mode too:
+
+- **A lead** has to ask you before it merges or pushes. The question shows the whole command, such as `gh pr merge 31 --squash`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools. It may write its handover without asking you, and no other file.
+- **Developers, designers and reviewers**, and quick tasks that an agent opened, can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
+- **Quick tasks you open yourself**, in the panel or with `ae task` in a terminal, have no such rules, as you work with those agents yourself. That goes for one an agent opened too, once you open it again.
+
+**What never needs your yes:** any agent may use `ae list`, `ae wait`, `ae focus` and `ae send`, and read and write tickets with `ae ticket`. A lead may also open agents, with `ae open`, `ae task` and `ae review`: it's told to open only what you agreed to. This holds with Permissions on "ask me" too. If one of these is joined to another command, that one is still checked. With "ask me", Claude Code may still ask about a long ticket comment, mostly in PowerShell, as it can't check every way of writing one.
+
+**These catch slips. They aren't a sandbox.** They go by how a command is written, so an agent could still get past them, such as from inside a script. If the work stays on this laptop, nothing stops a developer from merging in the project's main folder. Your own Claude Code settings stay as they are.
+
+An agent gets its rules when it's opened. After an upgrade, or after changing whether a project's work stays on this laptop, close the ones that are open and open them again.
+
+A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
+
+## Working on ae
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md).
