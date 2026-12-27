@@ -26,7 +26,7 @@ export function nameOf(name) {
   const [, kind, number] = /^(review|fixes|repair|changes) (\d+)$/.exec(name) || [];
   if (kind === 'review') return `${NTH[number] || `${number}th`} review`;
   if (kind === 'repair') return number > 1 ? `${NTH[number] || `${number}th`} repair` : 'Repair';
-  return { fixes: 'Fixes after it', changes: 'What you wanted first' }[kind] || first(name);
+  return { fixes: 'Fixes after it', changes: 'What you wanted' }[kind] || (name === 'done' ? 'Merge' : first(name));
 }
 export const over = (work) => ['done', 'dropped'].includes(work.task.state);
 export const isOver = (stage) => ['done', 'skipped'].includes(stage.state);
@@ -97,7 +97,7 @@ export function stands(work, stage, { question, down, turn, until } = {}) {
   if (turn) return { how: 'turn', words: `Waits until "${turn}" is over` };
   return { how: 'going', words: 'Going on now' };
 }
-export const MARKS = { waiting: ['·', ''], done: ['✓', ''], unsure: ['?', 'unsure'], skipped: ['-', ''], asks: ['●', 'you'], stopped: ['-', ''], ended: ['-', ''], cut: ['-', ''], limit: ['-', ''], refused: ['-', ''], turn: ['·', ''], going: ['', ''] };
+export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
 
 /** The tries whose checks failed when ae ran them. During a review that says nothing of the reviewer. */
 export const failures = (work, stage) => (reviews(stage) ? [] : triesOf(work, stage)).map((one) => ({ ran: seen(work, 'checks', one), attempt: one })).filter(({ ran }) => ran && !ran.passed).map(({ ran, attempt }) => ({ id: ran.id, number: attempt.number, words: gave(ran), out: ran.data.said || ran.data.why || '' }));
@@ -163,6 +163,156 @@ export function log(work, stage, entriesOf, decisions, down = false) {
   return list;
 }
 const TOOL = { claude: 'Claude Code', codex: 'Codex' };
+
+/* ---- the line of steps: each stage, and each of ae's own runs of all the tests ---- */
+const secsOf = (from, to) => Math.max(0, (Date.parse(to) - Date.parse(from)) / 1000);
+/** "42 s", "2 min 50 s". */
+export const long = (secs) => { const s = Math.max(0, Math.round(secs)), m = Math.floor(s / 60); return !m ? `${s} s` : s % 60 ? `${m} min ${s % 60} s` : `${m} min`; };
+/** "2:50". */
+const tight = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs) % 60).padStart(2, '0')}`;
+/** "42 s", "3 min", "2 hours". */
+export const about = (secs) => { const mins = Math.round(secs / 60); return secs < 59.5 ? `${Math.round(secs)} s` : mins < 90 ? `${mins} min` : `${Math.round(mins / 60)} hours`; };
+
+/** How many passed and failed, if they said so at the end. Null if they didn't. */
+export function counts(ran) {
+  const words = gave(ran), count = (what) => Number(new RegExp(`\\b(\\d+) (?:tests? )?${what}\\b`).exec(words)?.[1] || 0);
+  return /\d/.test(words) ? { passed: count('passed'), failed: count('failed'), all: count('passed') + count('failed') } : null;
+}
+/** Which tests failed, by the lines that common tools write for each. Empty if there are none like that. */
+export function brokenIn(ran) {
+  const names = (ran.data.said || '').split('\n').map((line) => /^\s*(?:[✗✖×]|not ok \d+(?: -)?|FAILED)\s+(\S.*?)\s*$/.exec(line)?.[1]).filter(Boolean);
+  return [...new Set(names)];
+}
+/** A count that the tests print as they go on: "[300/616]", or numbered lines as in TAP. */
+function counted(said) {
+  for (const line of said.split('\n').reverse()) {
+    const [, n, all] = /[[(]\s*(\d+)\/(\d+)\s*[\])]/.exec(line) || /^(?:not )?ok (\d+)\b/.exec(line) || [];
+    if (n && (!all || Number(n) <= Number(all))) return { n: Number(n), all: Number(all) || 0 };
+  }
+  return null;
+}
+/** How far ae's run of the tests is: by their own count, by what the last run took, or only the time so far. It's never
+ *  a guess. `now` is when that's asked, by the clock that `asked` is from. */
+export function far(work, now = work.asked) {
+  const { checking, last_checks: last } = work, gone = checking.seconds + ((now - work.asked) || 0) / 1000;
+  if (!last) return { part: null, short: `${tight(gone)} so far`, long: `${long(gone)} so far.`, by: 'It\'s the first time that ae runs them here, so nobody knows how long they take.' };
+  const ran = counted(checking.said), before = counts({ passed: true, data: last })?.all || 0, all = ran && (ran.all || before);
+  if (all) return { part: Math.min(1, ran.n / all), short: `${ran.n} of ${ran.all ? '' : '~'}${all}`, long: `${many(ran.n, 'test has', 'tests have')} run, in ${long(gone)}.`, by: before ? `There were ${before} in the last run.` : `They say that there are ${all}.` };
+  if (gone > last.seconds) return { part: 1, short: `${tight(gone)}, slow`, long: `${long(gone)} so far, which is longer than the last run.`, by: `That took ${long(last.seconds)}.` };
+  return { part: gone / last.seconds, short: `${tight(gone)} of ~${tight(last.seconds)}`, long: `${long(gone)} so far.`, by: `The last run took ${long(last.seconds)}.` };
+}
+
+const builds = (stage) => stage.plan.role === 'builder';
+const stageOf = (work, id) => work.stages.find((one) => one.id === id);
+/** In which stage somebody was at work when ae ran them. */
+const whileAt = (work, ran) => work.attempts.find((one) => one.id === ran.attempt)?.stage || ran.stage;
+/** ae's runs of the tests, by what they were run on: what a builder made, or that with what's new on main. They're found
+ *  by the commit, as they can run while a reviewer reads it. */
+function testsOf(work) {
+  if (!commandOf(work)) return [];
+  const { stages } = work, now = current(work), mains = [];
+  const built = stages.filter(builds).map((after) => ({ id: `tests after ${after.name}`, after, runs: [], now: false }));
+  const whose = ({ stage, sha, at }) => {
+    const from = stages.findIndex((one) => one.id === at), its = built.findLast((one) => one.after.state !== 'skipped' && stages.indexOf(one.after) <= from);
+    if (its && !(stageOf(work, stage)?.plan.role === 'ae' && its.after.sha !== sha)) return its;
+    let main = mains.find((one) => one.sha === sha);
+    if (!main) mains.push(main = { id: `tests with main ${mains.length + 1}`, after: null, sha, before: stages.slice(from + 1).find((one) => one.state !== 'skipped') || stages.at(-1), runs: [], now: false });
+    return main;
+  };
+  for (const ran of work.evidence) if (ran.kind === 'checks') whose({ stage: ran.stage, sha: ran.sha, at: whileAt(work, ran) }).runs.push(ran);
+  if (work.checking) {
+    const last = work.attempts.at(-1), there = work.evidence.findLast((one) => one.kind === 'look' || one.kind === 'main' && one.passed);
+    Object.assign(whose({ stage: now.id, sha: there?.sha, at: last?.stage || now.id }), { now: true, at: last?.stage || now.id, on: there?.sha });
+  }
+  return [...built, ...mains];
+}
+function testsStep(work, its, down) {
+  const { after, runs } = its, last = runs.at(-1), step = { id: its.id, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed).length, why: '', sha: its.on || last?.sha || '' };
+  if (its.now) return { ...step, how: down ? 'cut' : 'going' };
+  if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : 'failed' };
+  const before = after && work.stages.slice(0, work.stages.indexOf(after)).findLast((one) => builds(one) && one.state === 'done');
+  if (after?.state === 'skipped' || after?.state === 'done' && before?.sha === after.sha && sawFor(work, after.sha)?.passed) return { ...step, how: 'skipped', why: before ? `Nothing is different since the tests passed on ${short(before.sha)}, so ae doesn't run them again.` : 'Nothing was built here.' };
+  return { ...step, how: 'waiting' };
+}
+/** The line: a list of columns, each with what goes on at the same time. `more` is as for `stands`. */
+export function stepsOf(work, more = {}) {
+  const { stages } = work, all = testsOf(work), columns = [];
+  for (const stage of stages) {
+    for (const main of all.filter((one) => one.before === stage)) columns.push([testsStep(work, main, more.down)]);
+    const its = all.find((one) => one.after === stage), read = stages[stages.indexOf(stage) + 1], last = its?.runs.at(-1);
+    const besideNext = its && reviews(read) && read.state !== 'skipped' && (its.now ? its.at === read.id : !last || whileAt(work, last) === read.id);
+    const mine = all.find((one) => one.besideNext === stage), step = { id: stage.name, kind: stage.plan.role === 'ae' ? 'merge' : 'agent', name: nameOf(stage.name), stage, how: howStage(work, stage, more, all) };
+    columns.push([step, ...(mine ? [testsStep(work, mine, more.down)] : [])]);
+    if (besideNext) its.besideNext = read; else if (its) columns.push([testsStep(work, its, more.down)]);
+  }
+  return columns;
+}
+function howStage(work, stage, more, all) {
+  if (stage.state === 'done') return builds(stage) && !commandOf(work) ? 'unsure' : 'done'; // whether it works is at the tests
+  const { how } = stands(work, stage, more), last = triesOf(work, stage).at(-1);
+  // Whoever was at it is done, and only the tests aren't.
+  if (how === 'going' && all.some((one) => one.now)) return stage.plan.role === 'ae' ? 'waiting' : last && last.state !== 'going' ? 'done' : how;
+  return how;
+}
+/** The step that the work is at. With a review and the tests at once it's the review: somebody can be talked to there,
+ *  and what it found stays on screen until both are over. */
+export function stepNow(work, columns) {
+  const all = columns.flat(), others = all.filter((one) => one.kind !== 'tests'), going = all.find((one) => one.kind === 'tests' && ['going', 'cut'].includes(one.how));
+  if (work.task.state === 'done') return all.at(-1);
+  return others.find((one) => ['asks', 'stopped', 'refused', 'ended', 'limit', 'turn'].includes(one.how)) || others.find((one) => ['going', 'cut'].includes(one.how))
+    || (going && (besideOf(columns, going) || going)) || all.findLast((one) => one.how !== 'waiting') || all[0];
+}
+export const besideOf = (columns, step) => columns.find((one) => one.some((each) => each.id === step.id))?.find((each) => each.id !== step.id);
+/** What a step is called where it stands by itself. */
+export const called = (step) => (step.kind !== 'tests' ? step.name : step.after ? `Tests, after ${theStage(step.after)}` : 'Tests, with what\'s new on main');
+const theStage = (stage) => (stage.name === 'final fixes' ? 'the final fixes' : /^fixes /.test(stage.name) ? 'those fixes' : /^changes /.test(stage.name) ? 'what you wanted' : `the ${small(nameOf(stage.name))}`);
+/** How long whoever did a stage was at it, without the time in between. */
+export const spent = (work, stage) => triesOf(work, stage).reduce((sum, one) => sum + (one.ended && one.state !== 'going' ? secsOf(one.began, one.ended) : 0), 0);
+
+/** The few words under a step's name: [words, how]. `at` is now. */
+export function under(work, step, { at = Date.now(), until, clock = () => '' } = {}) {
+  const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
+  if (fixed) return fixed;
+  if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
+  if (how === 'waiting') return [step.kind === 'merge' ? 'asks you first' : stage && answers(stage) ? 'if needed' : ''];
+  if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
+  if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : saidYes(work) ? 'going on' : 'getting ready'];
+  const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
+  if (how === 'going') return [tries.length ? `${about(Math.max(0, at - Date.parse(tries.at(-1).began)) / 1000)}${again}` : 'starting'];
+  if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => one.state === 'open' || cameOf(work, one).again) ? `${found.length} to fix` : `found ${found.length}`]; }
+  return [`${about(spent(work, stage))}${again}`];
+}
+
+/** What failed in ae's tests, for the builder who puts it right. */
+export function gotBroken(work, stage) {
+  if (!builds(stage)) return null;
+  const all = stepsOf(work).flat(), own = all.find((one) => one.after === stage), before = all.slice(0, all.findIndex((one) => one.stage === stage)).findLast((one) => one.runs?.length)?.last;
+  return own?.runs.findLast((one) => !one.passed && whileAt(work, one) === stage.id) || (before && !before.passed ? before : null);
+}
+/** Whether ae's tests have passed since on what this builder made. */
+export const mended = (work, stage) => Boolean(stepsOf(work).flat().find((one) => one.after === stage)?.last?.passed);
+
+/* How serious something is. The word is always there, so that nobody needs the colour */
+const WEIGHTS = { 'must fix': ['Must fix', 'must'], 'should fix': ['Should fix', 'should'], note: ['Observation', ''] };
+export const weightOf = (weight) => WEIGHTS[weight] || [weight, ''];
+/** What came of a finding: whether it's `over`, and that in words. That something was fixed is what the builder says. */
+export function cameOf(work, finding) {
+  const by = work.attempts.find((one) => one.id === finding.settled_by), its = by && stageOf(work, by.stage);
+  if (finding.state === 'fixed') {
+    if (its && stepsOf(work).flat().find((one) => one.after === its)?.how === 'failed') return { over: false, head: '', text: 'The builder said that it\'s fixed, but a test still fails.', again: true };
+    const read = readSince(work, finding);
+    return { over: true, head: 'Fixed', text: [finding.came, read && `The ${read} has read it since.`].filter(Boolean).join(' ') };
+  }
+  if (finding.state === 'left') return { over: true, head: 'Left as it is', text: finding.came };
+  const now = current(work), at = answers(now) && !isOver(now) && triesOf(work, now).length && reviewBefore(work, now)?.id === finding.stage;
+  return { over: false, head: '', text: finding.weight === 'note' ? 'Too small to have it fixed.' : at ? 'The builder is at it now.' : 'Nothing has been done about it yet.' };
+}
+/** "1 must fix, 2 should fix and 1 observation". */
+export function sumOf(list) {
+  const count = (weight) => list.filter((one) => one.weight === weight).length;
+  return and([count('must fix') && `${count('must fix')} must fix`, count('should fix') && `${count('should fix')} should fix`, count('note') && many(count('note'), 'observation')].filter(Boolean));
+}
+export const and = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 /* ---- what the owner is asked ---- */
 
