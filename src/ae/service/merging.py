@@ -8,6 +8,7 @@ An agent was in the worktree, and may have changed what git runs there. So ae ru
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import shutil
@@ -22,7 +23,7 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import checks
+from ae.service import checks, workers
 from ae.service.known import with_folders
 from ae.service.store import Store
 from ae.settings import load_project
@@ -32,7 +33,6 @@ Row = Mapping[str, Any]
 LAPTOP, GITHUB = workflow.LANDS
 
 MARK = "ae-task"  # in the worktree's own git folder: which piece of work it was made for
-CACHE = "ae-cache"  # beside it, for what the setup fetches. It goes when the worktree goes
 LONGEST_NAME = 40
 NAMED = 20  # files, in what's kept
 
@@ -46,6 +46,11 @@ MACHINE_WITHIN = 20 * 60.0
 LONGEST = 2 * 60 * 60.0
 PUSHES_WITHIN = 10 * 60.0  # the owner's own hook may check something first
 FETCHES_WITHIN = 5 * 60.0
+
+# In a workflow file: where it says what begins it, and one of those with what narrows it down.
+ON = re.compile(r"""^["']?on["']?\s*:""")
+PULL_REQUEST = re.compile(r"""(?<![\w-])pull_request(_target)?(?![\w-])["']?\s*:?""")
+KEY = re.compile(r"([\w-]+)\s*:((?:(?![\w-]+\s*:).)*)", re.DOTALL)
 
 FINE = ("SUCCESS", "NEUTRAL", "SKIPPED")
 # How a merge ended that didn't go wrong
@@ -106,7 +111,7 @@ class Merging:
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
             if setup:
                 self.tell("Getting the worktree ready.")
-                self._set_up(setup, tree.folder, _own(tree) / CACHE)
+                self._set_up(setup, tree.folder, workers.cache_of(tree.folder))
                 after, loose = self._there(tree)
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
@@ -139,7 +144,7 @@ class Merging:
             _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
             self.tell(f"Running the checks: {command}")
             ran = checks.run(
-                command, tree.folder, _own(tree) / CACHE, network=work.task["agreed"].get("network") is True,
+                command, tree.folder, workers.cache_of(tree.folder), network=work.task["agreed"].get("network") is True,
                 stop=self.stop,
             )
             after, left = self._there(tree)
@@ -363,13 +368,13 @@ class Merging:
             copy = place / tree.main.name
             _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
             _git(copy, "checkout", "--quiet", "--detach", now)
-            self._set_up(setup, copy, place / CACHE)
-            cache = _own(tree) / CACHE
+            self._set_up(setup, copy, place / "cache")
+            cache = workers.cache_of(tree.folder)
             if cache.is_symlink():
                 cache.unlink()
             elif cache.exists():
                 shutil.rmtree(cache)
-            shutil.move(str(place / CACHE), str(cache))
+            shutil.move(str(place / "cache"), str(cache))
         except checks.Stopped:
             raise
         except (AeError, OSError) as error:
@@ -443,7 +448,7 @@ class Merging:
     def _wait_for_checks(self, repo: str, number: int, into: str, sha: str, main: Path) -> None:
         """Until GitHub would merge it. It never waits without an end."""
         self.tell(f"Waiting for GitHub's checks of pull request {number}.")
-        shows_within, must_show = _checks_to_expect(main, sha)
+        shows_within, must_show = _checks_to_expect(main, sha, into)
         began = changed = self._clock()
         before, misses = None, 0
         while True:
@@ -466,7 +471,8 @@ class Merging:
                     if not must_show:
                         return
                     raise NoMachine(f"GitHub hasn't begun any check in {shows_within / 60:g} minutes, and this repo has "
-                                    "some for each pull request. It may have no machine for them.", "Try again later.")
+                                    "some for each pull request. It may have no machine for them.",
+                                    "Try again later. If Actions is switched off there, merge it by hand.")
             if now - began > LONGEST:
                 raise AeError(f"GitHub's checks still weren't done after {LONGEST / 3600:g} hours.",
                               f"Look at pull request {number}.")
@@ -678,6 +684,10 @@ def _repo_of(main: Path) -> str:
     if repo["nameWithOwner"].casefold() != name:
         raise AeError(f"gh works on {repo['nameWithOwner']} there, but origin is {name}.",
                       f"In {main}, run `gh repo set-default {name}`.")
+    # What has no dot in it is a folder, or a name from the owner's own ssh settings.
+    server, ours = _place_of(fetches)[0], _place_of(repo["url"])[0]
+    if server != ours and re.fullmatch(r"[\w-]+(\.[\w-]+)+", server):
+        raise AeError(f"gh works on {ours} there, but origin is on {server}.", f"In {main}, look at `git remote -v`.")
     return repo["url"]
 
 
@@ -686,21 +696,50 @@ def _place_of(address: str) -> tuple[str, ...]:
     plain = re.sub(r"^\w+://", "", address.strip().replace("\\", "/")).rpartition("@")[2]
     parts = [part for part in re.split(r"[/:]", re.sub(r"(\.git)?/*$", "", plain)) if part]
     server = "/".join(part for part in parts[:-2] if not part.isdigit())  # without a port
+    server = re.sub(r"^ssh\.(?=github\.com$)", "", server, flags=re.IGNORECASE)  # its other door
     return tuple(part.casefold() for part in (server, *parts[-2:]))
 
 
-def _checks_to_expect(main: Path, sha: str) -> tuple[float, bool]:
-    """How long the first check may take to show, and whether there has to be one.
-
-    One that's only for some files may rightly never come.
-    """
-    where = (sha, "--", ".github/workflows")
-    ours = _ask(main, "grep", "-l", "-e", "pull_request", *where).stdout.splitlines()
-    some = _ask(main, "grep", "-l", "-E", "-e", "^[ {-]*(paths|branches|types)(-ignore)? *:",
-                *where).stdout.splitlines()
-    if set(ours) - set(some):
+def _checks_to_expect(main: Path, sha: str, into: str) -> tuple[float, bool]:
+    """How long the first check may take to show, and whether there has to be one."""
+    names = _git(main, "ls-tree", "-r", "-z", "--name-only", sha, "--", ".github/workflows").split("\0")
+    begin = {_begins(_ask(main, "show", f"{sha}:{name}").stdout, into) for name in names if name}
+    if "always" in begin:
         return MACHINE_WITHIN, True
-    return (SETTLES_WITHIN if ours else SHOWS_WITHIN), False
+    return (SETTLES_WITHIN if "maybe" in begin else SHOWS_WITHIN), False
+
+
+def _begins(workflow_file: str, into: str) -> str:
+    """Whether this one begins for each pull request into that branch: always, maybe or never.
+
+    Only what's under `on:` counts. One for some files or branches may rightly not begin.
+    """
+    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in workflow_file.splitlines()]
+    lines = list(filter(None, lines))
+    first = next((number for number, line in enumerate(lines) if ON.match(line)), None)
+    if first is None:
+        return "never"
+    rest = itertools.takewhile(lambda line: line[0] in " \t-", lines[first + 1:])
+    on = [ON.sub("   ", lines[first]), *rest]
+    for number, line in enumerate(on):
+        found = PULL_REQUEST.search(line)
+        if not found:
+            continue
+        depth = _indent(line)
+        under = itertools.takewhile(lambda one: _indent(one) > depth, on[number + 1:] if number else ())
+        for key, values in KEY.findall("\n".join([line[found.end():], *under])):
+            words = set(re.findall(r"[^\s,\[\]{}'\"-][^\s,\[\]{}'\"]*", values))
+            if key == "branches" and words & {into, "**"} and not any(word.startswith("!") for word in words):
+                continue
+            if key == "types" and "opened" in words:
+                continue
+            return "maybe"
+        return "always"
+    return "never"
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _address(main: Path) -> str:
@@ -799,7 +838,9 @@ def _comes_after(run: Row, before: Row) -> bool:
     """`gh` gives the year 1 for what hasn't happened. One that hasn't begun comes after what's over."""
     if before.get("status") != "COMPLETED" or run is before:
         return False
-    began, over = run.get("startedAt") or "", before.get("completedAt") or ""
+    # One that's cancelled can still take a moment to end after the next began.
+    over = before.get("startedAt" if before.get("conclusion") == "CANCELLED" else "completedAt") or ""
+    began = run.get("startedAt") or ""
     return began < "0002" or began > over
 
 

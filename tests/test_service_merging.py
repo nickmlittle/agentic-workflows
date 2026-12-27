@@ -969,6 +969,45 @@ def test_a_job_that_waits_for_another_is_waited_for(there, github):
     assert "Checks / Last" in there.held and github.merges == 0
 
 
+def test_a_run_that_waits_to_begin_counts_over_one_that_failed(there, github):
+    there.approved()
+    github.rollup = [check(conclusion="FAILURE"), check(status="QUEUED", conclusion="", began="")]
+    github.each_look = [lambda: None, lambda: None, lambda: github.rollup.__setitem__(1, check(began="11:00", ended="11:05"))]
+    assert there.merging.merge(there.task)
+
+
+def test_a_cancelled_run_may_end_just_after_the_next_one_began(there, github):
+    there.approved()
+    github.rollup = [check(conclusion="CANCELLED"), check(began="10:04", ended="10:09")]
+    assert there.merging.merge(there.task)
+
+
+@pytest.mark.parametrize("on, begins", [
+    ("on: pull_request", "always"),
+    ("on: [push, pull_request]", "always"),
+    ("on:\n- push\n- pull_request\njobs:", "always"),
+    ("'on':\n  push:\n    branches: [main]\n  pull_request:\njobs:", "always"),
+    ("on:\n  pull_request:\n  push:\n    paths: [src/**]", "always"),
+    ("on:\n  pull_request:\n    branches: [main, 'release/**']", "always"),
+    ("on:\n  pull_request:\n    branches:\n      - main  # ours\n    types: [opened, synchronize]", "always"),
+    ("on:\n  pull_request_target:\n    branches: ['**']", "always"),
+    ("on: {pull_request: {branches: [main]}}", "always"),
+    ("on:\n  pull_request:\n    branches: [develop]", "maybe"),
+    ("on:\n  pull_request:\n    branches: ['**', '!main']", "maybe"),
+    ("on:\n  pull_request:\n    branches-ignore: [main]", "maybe"),
+    ("on:\n  pull_request:\n    paths:\n      - src/**", "maybe"),
+    ("on:\n  pull_request:\n    branches: [main]\n    paths-ignore: [docs/**]", "maybe"),
+    ("on:\n  pull_request:\n    types: [labeled]", "maybe"),
+    ("on: issue_comment\njobs:\n  a:\n    if: github.event.issue.pull_request", "never"),
+    ("on: workflow_dispatch\njobs:\n  a:\n    if: github.event_name != 'pull_request'", "never"),
+    ("on:\n  push:\n    tags: ['v*']  # not for a pull_request", "never"),
+    ("on: pull_request_review", "never"),
+    ("", "never"),
+])
+def test_reads_whether_a_workflow_begins_for_each_pull_request(on, begins):
+    assert merging._begins(on, "main") == begins
+
+
 @pytest.mark.parametrize("on, merges", [
     ("on: pull_request", False), ("on:\n  pull_request:\n    paths: [src/**]", True), ("on:\n  schedule: []", True)])
 def test_a_repo_with_checks_that_never_show_is_not_merged_unchecked(on, merges, there, github, repo, commit, git):
@@ -1014,6 +1053,48 @@ def test_nothing_goes_to_a_second_place_that_origin_pushes_to(there, github, git
     git("remote", "set-url", "--add", "--push", "origin", (home / "elsewhere.git").as_posix(), cwd=repo)
     assert there.merging.merge(there.task) is False
     assert "elsewhere" in there.held and refs(git, home / "elsewhere.git") == ""
+
+
+def test_nothing_goes_anywhere_if_one_of_two_places_is_not_origin(there, github, origin, git, repo, home):
+    git("init", "--bare", str(home / "elsewhere.git"), cwd=home)
+    there.approved()
+    before = refs(git, origin)
+    for place in (git("remote", "get-url", "origin", cwd=repo), (home / "elsewhere.git").as_posix()):
+        git("remote", "set-url", "--add", "--push", "origin", place, cwd=repo)
+    assert there.merging.merge(there.task) is False
+    assert "elsewhere" in there.held and refs(git, origin) == before and refs(git, home / "elsewhere.git") == ""
+
+
+def test_an_origin_on_another_server_than_gh_is_refused(there, github, git, repo):
+    there.approved()
+    name = "/".join(merging._place_of(git("remote", "get-url", "origin", cwd=repo))[1:])
+    git("remote", "set-url", "origin", f"https://git.example/{name}.git", cwd=repo)
+    with pytest.raises(AeError, match="origin is on git.example"):
+        merging._repo_of(repo)
+
+
+@pytest.mark.parametrize("address", [
+    "https://github.com/Shop/till.git", "git AT github.com:shop/till", "ssh://git AT ssh.github.com:443/shop/till.git/",
+    "https://someone AT github.com/shop/till"])
+def test_knows_a_place_however_it_is_written(address):
+    assert merging._place_of(address.replace(" AT ", "@")) == ("github.com", "shop", "till")
+
+
+def test_tidying_up_runs_nothing_of_a_repo_that_was_planted(here, git, home):
+    """Its own settings can name a program that git runs when it looks in there."""
+    here.approved()
+    here.go()
+    inner, ran = here.folder / "inner", home / "it-ran"
+    git("init", str(inner), cwd=here.folder)
+    git("commit", "--allow-empty", "-m", "One", cwd=inner)
+    script = home / "watch.sh"
+    script.write_text(f'#!/bin/sh\ntouch "{ran.as_posix()}"\n', encoding="utf-8")
+    script.chmod(0o755)
+    git("update-index", "--add", "--cacheinfo", f"160000,{git('rev-parse', 'HEAD', cwd=inner)},inner", cwd=here.folder)
+    git("config", "core.fsmonitor", script.as_posix(), cwd=inner)
+    with pytest.raises(AeError, match="submodules"):
+        here.merging.tidy(here.task)
+    assert here.folder.exists() and not ran.exists()
 
 
 @pytest.mark.parametrize("how, says", [

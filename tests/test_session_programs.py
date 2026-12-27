@@ -12,6 +12,7 @@ import pytest
 from session_contract import Listener, ProgramContract, soon
 
 from ae import process, sessions
+from ae.service import workers
 from ae.sessions import program
 
 STANDIN = Path(__file__).with_name("standin_sessions.py")
@@ -63,6 +64,32 @@ class TestCodex(ProgramContract):
     @pytest.fixture
     def tool(self, standin):
         return standin("codex")
+
+
+# A worker, which is one of these with a job
+
+
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_stopping_a_worker_ends_all_it_started_and_keeps_its_files(standin, tree, name, monkeypatch):
+    monkeypatch.setattr(sessions.codex, "WINDOWS", False)
+    standin(name)
+    (tree / "half.py").write_text("x = 1\n", encoding="utf-8")
+    heard = []
+    one = workers.Worker(workers.Job("builder", "shop-1", tree, "leave", name), heard.append)
+    assert soon(lambda: [event for event in heard if event.kind == "said"]), heard
+    left = int(next(event.text for event in heard if event.kind == "said"))
+    one.stop()
+    assert one.outcome.how == "stopped"
+    assert soon(lambda: not process.is_running(left))
+    assert (tree / "half.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_a_worker_whose_tool_breaks_says_why(standin, tree, name, monkeypatch):
+    monkeypatch.setattr(sessions.codex, "WINDOWS", False)
+    standin(name)
+    outcome = workers.Worker(workers.Job("builder", "shop-1", tree, "crash", name), lambda event: None).wait(20)
+    assert outcome.how == "failed" and "Something broke in here" in outcome.why and outcome.session
 
 
 # Ending all that a program started

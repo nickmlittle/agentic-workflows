@@ -8,7 +8,6 @@ the owner agreed to that. Elsewhere nothing holds it: `not_held` says so.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -21,6 +20,8 @@ from typing import Iterable
 
 from ae import settings
 from ae.errors import AeError
+from ae.rules import worker
+from ae.service import workers
 from ae.sessions.program import WINDOWS, Program
 
 MAC = sys.platform == "darwin"
@@ -29,37 +30,16 @@ KEPT = 30_000  # letters of what it said, from the end, where the reason is
 LOOKS_EVERY = 0.2
 SANDBOX = "/usr/bin/sandbox-exec"
 
-# In the owner's home folder: sign-ins and keys, and what browsers, shells and AI tools remember. A
-# browser keeps the key of ae's page too.
-SIGN_INS = (
-    ".ssh", ".gnupg", ".netrc", "_netrc", ".git-credentials", ".config/git/credentials", ".config/gh",
-    ".config/glab-cli", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".terraform.d", ".vault-token",
-    "Library/Keychains", "Library/Cookies", ".npmrc", ".yarnrc.yml", ".pypirc", ".codex", ".claude", ".claude.json",
+# Besides a worker's: what browsers, shells and AI tools remember. A browser keeps the key of ae's page too.
+REMEMBERS = (
+    "Library/Cookies", ".codex", ".claude", ".claude.json",
     *(f"Library/Application Support/{name}" for name in (
         "Google", "Chromium", "Firefox", "Microsoft Edge", "BraveSoftware", "Arc", "Vivaldi", "com.operasoftware.Opera",
         "Claude", "Code", "1Password")),
     "Library/Safari", "Library/WebKit", "Library/HTTPStorages", "Library/Containers", "Library/Group Containers",
     ".zsh_history", ".zsh_sessions", ".bash_history", ".bash_sessions", ".python_history", ".node_repl_history",
 )
-# Not `.env.example`, which is there to be read.
-ENV_FILES = r"/\.[eE][nN][vV]([rR][cC]|\.(local|dev|development|test|staging|prod|production)|\.[^/]*\.local)?$"
-# A variable that has one, by its name or by a password in an address. A proxy's is needed to get out.
-KEY_NAME = re.compile(
-    r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|PASS|APIKEY)$", re.IGNORECASE)
-WITH_PASSWORD = re.compile(r"://[^/\s:@]*:[^/\s@]+@")
-
-NOT_SIGNED_IN = {
-    # `gh` takes the first over what it kept in the system's own store.
-    "GH_TOKEN": "none", "GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "none", "GITHUB_ENTERPRISE_TOKEN": "",
-    "SSH_AUTH_SOCK": "", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
-    "GIT_SSH_COMMAND": "ssh -F none -o BatchMode=yes -o IdentityAgent=none -o IdentityFile=none",
-    # Or an `ae` in there would use the owner's. Empty counts as not set.
-    "AE_CONFIG_DIR": "", "AE_DATA_DIR": "",
-}
-GIT_SETTINGS = {
-    "credential.helper": "",  # which forgets all that were named before
-    "core.askPass": "", "commit.gpgSign": "false", "tag.gpgSign": "false",
-}
+ENV_FILES = (*worker.ENV_FILES, ".envrc")
 
 # What a program needs of the system. Everything that isn't here is shut, such as the keychain, and
 # asking another program to do something.
@@ -229,7 +209,7 @@ def _held_in(command: str, folder: Path, cache: Path, temporary: Path, network: 
 def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
     """For the Mac's sandbox. Of the rules about one thing, the last counts."""
     home = Path.home()
-    hides = [home / name for name in SIGN_INS] + [settings.config_dir(), settings.data_dir()]
+    hides = [home / name for name in (*worker.SIGN_INS, *REMEMBERS)] + [settings.config_dir(), settings.data_dir()]
     return "\n".join([
         SYSTEM, NETWORK if network else LAPTOP,
         f"(allow file-write* {_in(folder, cache, temporary)})",
@@ -239,7 +219,7 @@ def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
         f"(deny file-write* {_in(folder / '.git')})",
         f"(deny file-write-unlink (literal {_quoted(folder)}) (literal {_quoted(cache)}))",
         f"(deny file-read* file-write* {_in(*hides, *(path.resolve() for path in hides))})",
-        f"(deny file-read* file-write-unlink (regex #\"{ENV_FILES}\"))",  # nor by another name
+        f"(deny file-read* file-write-unlink (regex #\"{_named(ENV_FILES)}\"))",  # nor by another name
         # Tests make such files, and talk to their own programs through one.
         f"(allow file-read* file-write-unlink {_in(temporary)})",
         f"(allow network-bind (local unix-socket {_in(temporary)}))",
@@ -256,45 +236,22 @@ def _quoted(place: Path) -> str:
     return f'"{text}"'
 
 
+def _named(patterns: Iterable[str]) -> str:
+    """Files with these names, for the Mac's sandbox. Its disk takes `.ENV` for the same file."""
+    def one(letter: str) -> str:
+        return "[^/]*" if letter == "*" else f"[{letter}{letter.upper()}]" if letter.isalpha() else f"[{letter}]"
+
+    return f"/({'|'.join(''.join(map(one, pattern)) for pattern in patterns)})$"
+
+
 def _environment(cache: Path, temporary: Path, network: bool) -> dict[str, str]:
-    place = str(temporary)
+    """A builder's, so that both find the same things and neither is signed in."""
     without = {
         name: "" for name, value in os.environ.items()
-        if _is_a_key(name, value) or (not network and name.lower().endswith("_proxy"))  # one here is a way out
+        if (worker.is_a_key(name, value) and not name.startswith("GIT_CONFIG_"))
+        or (not network and name.lower().endswith("_proxy"))  # one on this laptop is a way out
     }
-    offline = {} if network else {"UV_OFFLINE": "1", "npm_config_offline": "true"}
-    return {
-        **without, **NOT_SIGNED_IN, **_git_settings(), **offline,
-        "ZDOTDIR": place, "BASH_ENV": "", "ENV": "",  # the owner's own could set a sign-in again
-        "TMPDIR": place, "TMP": place, "TEMP": place,
-        "UV_CACHE_DIR": str(cache / "uv"), "PIP_CACHE_DIR": str(cache / "pip"),
-        "npm_config_cache": str(cache / "npm"), "XDG_CACHE_HOME": str(cache / "cache"),
-    }
-
-
-def _is_a_key(name: str, value: str) -> bool:
-    if name.startswith("GIT_CONFIG_") or name.lower().endswith("_proxy"):
-        return False
-    return bool(KEY_NAME.search(name) or WITH_PASSWORD.search(value))
-
-
-def _git_settings() -> dict[str, str]:
-    """After those that are there already. git counts them, so one with a sign-in is replaced."""
-    count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    kept = [
-        tuple(os.environ.get(f"GIT_CONFIG_{what}_{number}", "") for what in ("KEY", "VALUE")) for number in range(count)
-    ]
-    kept = [("ae.nothing", "") if _has_sign_in(*one) else one for one in kept]
-    return {"GIT_CONFIG_PARAMETERS": "", **_numbered([*kept, *GIT_SETTINGS.items()])}
-
-
-def _has_sign_in(name: str, value: str) -> bool:
-    return name.lower().endswith(".extraheader") or bool(WITH_PASSWORD.search(name) or WITH_PASSWORD.search(value))
-
-
-def _numbered(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
-    pairs = list(pairs)
-    told = {"GIT_CONFIG_COUNT": str(len(pairs))}
-    for number, (name, value) in enumerate(pairs):
-        told.update({f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value})
-    return told
+    told = workers._environment(temporary, network, cache)
+    told.pop("UV_NO_SYNC", None)  # what main brought in is in the cache, but not in the worktree yet
+    # An `ae` in there would use the owner's. Empty counts as not set.
+    return {**without, **told, "AE_CONFIG_DIR": "", "AE_DATA_DIR": ""}

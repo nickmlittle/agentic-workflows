@@ -11,7 +11,7 @@ import time
 import traceback
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
@@ -349,7 +349,7 @@ class Lead:
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"])), self._store.briefing(row["id"]) or self._briefing()]),
             tools=Desk(self._store, project, self._conversation).tools(),
             limits=sessions.Limits(
-                edits=False, never=(*lead.NEVER, *_aliases(folder)), may_read=self._may_read(project),
+                edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder),
         )
         if row["state"] != "starting":
@@ -527,11 +527,11 @@ class Lead:
             )
 
 
-def _aliases(folder: Path) -> tuple[str, ...]:
-    """What the owner's own git calls the things a lead never does."""
+def aliases(folder: Path, never: Sequence[str] = lead.NEVER) -> tuple[str, ...]:
+    """What the owner's own git calls the things an agent never does."""
     with suppress(AeError, OSError):  # without git there are none
         told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
-        return commands.aliases(told.stdout, lead.NEVER)
+        return commands.aliases(told.stdout, never)
     return ()
 
 

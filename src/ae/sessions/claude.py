@@ -10,6 +10,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import re
 import shutil
 import tempfile
 import threading
@@ -23,12 +25,12 @@ from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN, SEARCH,
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Tool,
-    Used, named, new_id, reason, use,
+    Used, _is_in, _real, named, new_id, reason, use,
 )
 from ae.rules import commands
-from ae.sessions.program import Program
+from ae.sessions.program import WINDOWS, Program
 from ae.settings import AUTO
-from ae.tools.claude import _commands, _inside, _place
+from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
 
 ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
 
@@ -55,6 +57,14 @@ ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSear
               "Skill", "TaskStop")
 WRITES = ("Edit", "Write")
 HELPERS = ("Task", "Agent")
+SHELLS = ("Bash", "PowerShell")
+ON_THE_WEB = ("WebFetch", "WebSearch")
+# Where it can get Claude from instead, and what the variables for that begin with.
+PROVIDERS = {
+    "CLAUDE_CODE_USE_BEDROCK": ("AWS_",),
+    "CLAUDE_CODE_USE_VERTEX": ("GOOGLE_", "CLOUDSDK_"),
+    "CLAUDE_CODE_USE_FOUNDRY": ("AZURE_",),
+}
 # How long each part of the allowance is for, in hours.
 ALLOWANCES = {"five_hour": 5, "seven_day": 168}
 
@@ -64,6 +74,9 @@ class Claude(SessionTool):
     label = "Claude Code"
     command = "claude"
     how_to_install = "See https://code.claude.com/docs/en/setup"
+
+    def no_sandbox(self) -> str:
+        return "Claude Code has no sandbox on Windows." if WINDOWS else ""
 
     def _begin(self, path: Path, start: Start, session: str) -> Session:
         try:
@@ -103,7 +116,7 @@ class ClaudeSession(Session):
         self._ready: Future[None] = Future()
         self._files = Path(tempfile.mkdtemp(prefix="ae-session-"))  # for as long as it runs
         try:
-            command = _command(path, start, session, wanted, self._files)
+            command = _command(path, start, session, wanted, self._files, bool(tool.no_sandbox()))
             self._transport = _transport(command, start, self._loop, self)
         except BaseException:
             self._loop.close()
@@ -252,9 +265,15 @@ class ClaudeSession(Session):
         if commands.is_one_of(command, self._start.limits.never):
             return PermissionResultDeny(message="You can't do that yourself.")
         what, about = _action(tool, given)
-        if what == EDIT and not self._start.limits.may_change(self._start.folder, about):
+        if self._start.limits.sandbox:
+            settled = self._held(tool, what, about, given)
+            if settled is not None:
+                if settled:
+                    return PermissionResultDeny(message=settled)
+                return PermissionResultAllow(updated_input=given)
+        elif what == EDIT and not self._start.limits.may_change(self._start.folder, about):
             return PermissionResultDeny(message="You can't change that file.")
-        if tool in HELPERS and not self._start.limits.edits:
+        elif tool in HELPERS and not self._start.limits.edits:
             # In a copy of the project, or in the cloud, it would have limits of its own.
             if given.get("isolation"):
                 return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
@@ -269,6 +288,26 @@ class ClaudeSession(Session):
             self._waiting.pop(id, None)
             self._given.pop(id, None)
             self._drop(id)
+
+    def _held(self, tool: str, what: str, about: str, given: Mapping[str, Any]) -> str | None:
+        """For one with a sandbox: why it can't do this, empty if it can, and None if that's for the owner."""
+        limits, folder = self._start.limits, self._start.folder
+        if tool == ASKS:
+            return None
+        if what == EDIT:
+            return "" if limits.may_change(folder, about) else "You can't change that file."
+        if what in (READ, SEARCH):
+            place = about if what == READ else str(given.get("path") or ".")
+            return "" if limits.sandbox.may_read(folder / place) else "You can't read that."
+        if tool in HELPERS:
+            return "A helper can only work here, without `isolation`." if given.get("isolation") else ""
+        if what == WEB and limits.sandbox.network:
+            return ""
+        if what == RUN and self._tool.no_sandbox():
+            if limits.unasked(about):
+                return ""
+            return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
+        return "You can't do that here, and nobody can allow it."
 
     def _hear(self, message: Any) -> None:
         import claude_agent_sdk as sdk
@@ -387,7 +426,9 @@ class ClaudeSession(Session):
                 self._turn_ends(FAILED, why)
 
 
-def _command(path: Path, start: Start, session: str, wanted: str, files: Path) -> list[str]:
+def _command(
+    path: Path, start: Start, session: str, wanted: str, files: Path, no_sandbox: bool = False
+) -> list[str]:
     """What the SDK itself would run. "default" is passed too, as it may otherwise start in auto mode.
 
     Longer things go in `files`, as Windows takes only so much in a command, and `claude` can be a
@@ -411,21 +452,137 @@ def _command(path: Path, start: Start, session: str, wanted: str, files: Path) -
     if start.tools:
         servers = {"mcpServers": {OURS: {"type": "sdk", "name": OURS}}}
         command += ["--mcp-config", in_file("tools.json", json.dumps(servers))]
-    if not start.limits.edits:
+    box = start.limits.sandbox
+    if box:
+        tools = [one for one in ONLY_LOOKS if box.network or one not in ON_THE_WEB]
+        tools += [*WRITES, "NotebookEdit", ASKS] if start.limits.edits else []
+        command += ["--strict-mcp-config", "--tools", ",".join(tools)]
+    elif not start.limits.edits:
         also = WRITES if start.limits.writes_in else ()
         command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
-    rules = _rules(start)
-    if rules:
-        command += ["--settings", in_file("settings.json", json.dumps({"permissions": rules}))]
+    rules = _rules(start, no_sandbox)
+    settings: dict[str, Any] = {"permissions": rules} if rules else {}
+    if start.env or start.without:  # also here, as the owner's own settings can set them again
+        settings["env"] = _variables(start)
+    if box:
+        # They run outside of the sandbox, and can run a script or settings that the agent may change.
+        settings["disableAllHooks"] = True
+    if box and not no_sandbox:
+        opened, commands_out = _opened(start)
+        rules["deny"] += commands_out
+        settings["sandbox"] = _sandbox(start, opened)
+    if settings:
+        command += ["--settings", in_file("settings.json", json.dumps(settings))]
     return command
 
 
-def _rules(start: Start) -> dict[str, list[str]]:
+def _variables(start: Start) -> dict[str, str]:
+    """An empty one counts as not set. What Claude Code signs in with stays, so its commands have that too."""
+    if not start.without:
+        return dict(start.env)
+    found = [one for some in _settings_for(start.folder) for one in some]
+    chosen = {name for one in (os.environ, *(_dict(each.get("env")) for each in found)) for name in PROVIDERS if one.get(name)}
+    its = ("ANTHROPIC_", "CLAUDE_", *(prefix for name in chosen for prefix in PROVIDERS[name]))
+    helpers = " ".join(str(each.get("apiKeyHelper") or "") for each in found)
+    without = [name for name in start.without if not name.upper().startswith(its) and name not in helpers]
+    return {**dict.fromkeys(without, ""), **start.env}
+
+
+def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:
+    """Claude Code's settings for it. What's refused in here counts over what any other settings allow."""
+    box = start.limits.sandbox
+    return {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "autoAllowBashIfSandboxed": True,
+        "allowUnsandboxedCommands": False,
+        "allowAppleEvents": False,
+        "filesystem": {
+            "disabled": False,
+            "allowWrite": [str(_real(path)) for path in box.writes],
+            "denyWrite": [str(path) for path in (*map(_real, box.keeps), *opened)],
+            "denyRead": [str(_real(path)) for path in box.hides],
+        },
+        "network": {
+            "allowedDomains": ["*"] if box.network else [],
+            "strictAllowlist": not box.network,
+            # Also what the owner allowed for themselves, as Claude Code adds those up.
+            "deniedDomains": [] if box.network else ["*"],
+            "allowAllUnixSockets": False,
+            "allowLocalBinding": box.network or box.localhost,
+        },
+    }
+
+
+def _opened(start: Start) -> tuple[list[Path], list[str]]:
+    """What other settings would open in the sandbox: places to write, and commands that run outside it.
+
+    Claude Code adds up the lists in the owner's settings, the project's and ae's. So what those
+    allow has to be refused by name.
+    """
+    box, folder = start.limits.sandbox, start.folder
+    usual, policies = _settings_for(folder)
+    places, outside = [], []
+    for found in (*usual, *policies):
+        own = _dict(found.get("sandbox"))
+        rules = _dict(found.get("permissions"))
+        network = _dict(own.get("network"))
+        if network.get("allowUnixSockets") or network.get("allowMachLookup"):
+            raise _too_open("They let its commands talk to other programs (`allowUnixSockets` or `allowMachLookup`).")
+        if not box.network and (network.get("httpProxyPort") or network.get("socksProxyPort")):
+            raise _too_open("They have its commands use a proxy of yours (`httpProxyPort` or `socksProxyPort`).")
+        outside += _texts(own.get("excludedCommands"))
+        places += _texts(_dict(own.get("filesystem")).get("allowWrite")) + _texts(rules.get("additionalDirectories"))
+        for rule in _texts(rules.get("allow")):
+            if change := re.fullmatch(r"(?:Edit|Write|NotebookEdit)\((.+)\)", rule):
+                # In a rule, // is the top of the disk and / the folder of the settings.
+                place = change[1]
+                places.append(place[1:] if place.startswith("//") else place.lstrip("/") if place[0] == "/" else place)
+    shut = []
+    for place in places:
+        plain = re.split(r"[*?\[{]", place, maxsplit=1)[0]
+        at = _real(folder / Path(plain).expanduser())
+        if plain != place and not plain.endswith(("/", "\\")):
+            at = at.parent  # it's the beginning of a name
+        for mine in map(_real, box.writes):
+            if _is_in(mine, at) and mine != at:
+                raise _too_open(f"They let it write in all of {at}.")
+        if not any(_is_in(at, _real(mine)) for mine in box.writes):
+            shut.append(at)
+    return shut, _commands(*outside)
+
+
+def _too_open(why: str) -> AeError:
+    return AeError(
+        f"The settings of Claude Code open more than an agent may have here. {why}",
+        "Take that out of Claude Code's settings, or choose another AI tool for this.",
+    )
+
+
+def _dict(found: Any) -> dict[str, Any]:
+    return found if isinstance(found, dict) else {}
+
+
+def _texts(found: Any) -> list[str]:
+    return [one for one in found if isinstance(one, str) and one] if isinstance(found, list) else []
+
+
+def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
     """Those that refuse count over any of the owner's that allow."""
     allow = [f"mcp__{OURS}"] if start.tools else []
     for place in start.limits.may_read:
         allow.append(f"Read({_inside(place) if place.is_dir() else _place(place)})")
     deny = _commands(*start.limits.never)
+    if box := start.limits.sandbox:
+        deny += [f"Read({place})" for path in box.hides for place in (_place(path), _inside(path))]
+        deny += [f"Read({_place(_real(folder))}/**/{_any_case(name)})"
+                 for folder in box.hides_in for name in box.hides_named]
+        deny += [] if start.limits.edits else [*WRITES, "NotebookEdit"]
+        # So that `_may_it` is asked, also about what the owner's own rules allow anywhere.
+        ask = [*WRITES, "NotebookEdit", *HELPERS]
+        if no_sandbox:
+            ask += SHELLS
+        return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
         deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
     # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
@@ -458,7 +615,7 @@ def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop
             self.lines: asyncio.Queue[str | None] = asyncio.Queue()
             self.program = Program(
                 command, start.folder, start.name, self._put, self._ended,
-                env={"CLAUDE_CODE_ENTRYPOINT": "sdk-py"},
+                env={**_variables(start), "CLAUDE_CODE_ENTRYPOINT": "sdk-py"},
             )
 
         def _put(self, line: str | None) -> None:

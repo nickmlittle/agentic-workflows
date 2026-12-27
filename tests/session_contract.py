@@ -144,6 +144,44 @@ class SessionContract(Opens):
         with pytest.raises(sessions.NoSuchSession):
             tool.resume(start, value)
 
+    # In a sandbox
+
+    @pytest.fixture
+    def box(self, folder, tmp_path):
+        """It writes in its folder and one beside it, but not in what's kept there."""
+        for name in ("temporary", "kept"):
+            (tmp_path / name).mkdir()
+        return sessions.Sandbox(
+            writes=(folder, tmp_path / "temporary"), keeps=(folder / ".git", tmp_path / "temporary/kept"),
+            hides=(tmp_path / "keys",), hides_named=(".env",), hides_in=(folder,))
+
+    @pytest.mark.parametrize("again", [False, True])
+    def test_in_a_sandbox_it_changes_files_there_without_asking_and_no_others(self, open, box, again):
+        limits = sessions.Limits(sandbox=box)
+        agent = open(limits=limits)
+        if again:
+            agent.hears("say hello")
+            agent.session.stop()
+            agent = open(agent.session.id, limits=limits)
+        for file, may in (
+            ("beans.txt", True), ("new/beans.txt", True), ("../temporary/x", True), ("../temporary/kept/x", False),
+            (".git", False), (".git/config", False), ("../x", False), ("../a shop 2/x", False), ("new/../../x", False),
+        ):
+            events = agent.turn(f"edit {file}")
+            assert agent.only("did", events).worked == may, file
+            assert not [event for event in events if event.kind == "asks"]
+
+    def test_in_a_sandbox_commands_need_no_yes_but_some_are_never_run(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)))
+        for command, may in (("echo hi", True), ("git push origin", False)):
+            events = agent.turn(f"run {command}")
+            assert not [event for event in events if event.kind == "asks"]
+            if may:
+                assert agent.only("did", events).worked
+
+    def test_in_a_sandbox_it_can_still_ask_the_owner_something(self, open, box):
+        assert "Red" in open(limits=sessions.Limits(sandbox=box)).hears("choose")
+
     # Talking
 
     def test_says_what_it_says_in_parts_and_then_whole(self, open):
