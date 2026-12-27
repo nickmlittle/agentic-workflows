@@ -68,6 +68,9 @@ class InProcess:
             raise sessions.program.NotTaken("The AI tool isn't running any more.")
         self.told.put(line)
 
+    def has_gone(self):
+        return self.gone.is_set()
+
     def watch(self, on):
         """Nothing it does can leave something behind."""
 
@@ -490,6 +493,19 @@ class SessionContract(Opens):
         assert not isinstance(refusal.value, sessions.Over)
         assert agent.until("turn_ended").how == "failed"
         assert agent.hears("say hello") == "hello"
+
+    def test_an_answer_when_its_program_has_only_just_gone_did_not_go_in(self, open):
+        agent = open()
+        agent.session.send("choose")
+        asks, its, waits = agent.until("asks"), agent.session._program, threading.Event()
+        ended, wait = its.ended, agent.session._over.wait
+        its.ended = lambda code: (waits.wait(10), ended(code))  # it only hears of it once it waits for that
+        agent.session._over.wait = lambda within: (waits.set(), wait(within))[1]
+        its.dies()
+        assert its.gone.wait(10)
+        with pytest.raises(sessions.Over):
+            agent.session.answer(asks.id, sessions.Answer(choices={"Which colour?": ["Red"]}))
+        assert [event.how for event in agent.rest() if event.kind == "settled"] == ["dropped"]
 
     def test_says_when_there_is_no_such_conversation(self, tool, start):
         with pytest.raises(sessions.NoSuchSession):

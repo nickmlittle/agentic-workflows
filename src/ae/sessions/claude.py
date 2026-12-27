@@ -244,6 +244,8 @@ class ClaudeSession(Session):
     def _answer(self, asked: Asks, answer: Answer) -> None:
         from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
+        if not self._talks or self._program.has_gone():  # the SDK writes it later, and wouldn't say
+            raise NotTaken("Claude Code isn't running any more.")
         given = self._given.pop(asked.id)
         if answer.yes is False:
             result: Any = PermissionResultDeny(message=answer.note.strip() or "The owner said no.")
@@ -261,7 +263,7 @@ class ClaudeSession(Session):
         try:
             self._loop.call_soon_threadsafe(settle)
         except RuntimeError as error:  # it has just closed
-            raise AeError("Claude Code isn't running any more.") from error
+            raise NotTaken("Claude Code isn't running any more.") from error
 
     # What it says
 

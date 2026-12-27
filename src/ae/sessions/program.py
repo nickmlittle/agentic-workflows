@@ -140,6 +140,10 @@ class Program:
                 WINDOWS and error.errno == errno.EINVAL)
             raise (NotTaken if nobody else AeError)("The AI tool isn't running any more.") from error
 
+    def has_gone(self) -> bool:
+        """It has ended, perhaps a moment before `ended` is called."""
+        return self._process.poll() is not None
+
     def watch(self, on: bool) -> None:
         """While it runs commands, which may leave something behind."""
         self._family.watch(on)

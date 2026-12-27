@@ -246,8 +246,15 @@ class TestClaude(SessionContract):
         with pytest.raises(AeError, match="didn't answer within") as refusal:
             agent.session.send("say hello")
         go.set()
-        assert not isinstance(refusal.value, sessions.Over)
+        assert type(refusal.value) is AeError  # not `Over`, and nothing that becomes it if the program ends
         assert agent.until("said").text == "hello"  # so it can't be sent again
+
+    def test_what_comes_once_its_loop_has_closed_did_not_go_in(self, open):
+        agent = open()
+        agent.session.stop()
+        agent.session._thread.join(10)
+        with pytest.raises(program.NotTaken):
+            agent.session._send("say lost")
 
     @pytest.fixture
     def handed(self, monkeypatch):
@@ -320,26 +327,7 @@ class TestCodex(SessionContract):
         its.write = lambda line: ends and its.dies()  # it took that, and says nothing
         with pytest.raises(AeError, match="ended by itself" if ends else "didn't answer within") as refusal:
             agent.session.send("say hello")
-        assert not isinstance(refusal.value, sessions.Over)
-
-    def test_an_answer_when_its_program_has_only_just_gone_did_not_go_in(self, open):
-        agent = open()
-        agent.session.send("run echo hi")
-        asks, its, refused = agent.until("asks"), agent.session._program, threading.Event()
-        ended, write = its.ended, its.write
-
-        def writes(line):
-            try:
-                write(line)
-            finally:
-                refused.set()
-
-        its.write, its.ended = writes, lambda code: (refused.wait(10), ended(code))
-        its.dies()
-        assert its.gone.wait(10)
-        with pytest.raises(sessions.Over):
-            agent.session.answer(asks.id, sessions.Answer(yes=True))
-        assert [event.how for event in agent.rest() if event.kind == "settled"] == ["dropped"]
+        assert type(refusal.value) is AeError  # not `Over`, and nothing that becomes it if the program ends
 
     @pytest.mark.parametrize("again", [False, True])
     def test_passes_on_what_the_owner_chose(self, open, folder, again):
