@@ -127,6 +127,10 @@ class Store:
                 raise AeError("Another message was sent with that id.", "Send it again.")
             return before
 
+    def conversation_of(self, entry: str) -> str:
+        with self._reading():
+            return self._one("entry", entry)["conversation"]
+
     def waiting(self, conversation: str) -> list[Row]:
         """The owner's messages that no session has yet, in order."""
         with self._reading():

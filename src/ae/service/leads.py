@@ -86,6 +86,9 @@ class Leads(Runner):
     def fresh(self, conversation: str) -> None:
         self._of(conversation).fresh()
 
+    def take_back(self, entry: str) -> Row:
+        return self._of(self.store.conversation_of(entry)).take_back(entry)
+
     def retry(self, decision: str, part: str) -> None:
         making.again(self.store, decision, part)
         self._of(self.store.decision(decision)["conversation"]).make(decision)
@@ -162,6 +165,10 @@ class Lead:
             session = self._session
         if session:
             session.interrupt()
+
+    def take_back(self, entry: str) -> Row:
+        with self._lock:  # not while it's being sent
+            return self._store.take_back(entry)
 
     def answered(self, one: Row) -> None:
         if one["kind"] == decisions.TICKETS:
@@ -276,7 +283,7 @@ class Lead:
             )
         step = lead.next_step(now)
         if step == lead.SEND:
-            self._send(words, news)
+            self._send(news)
         elif step == lead.ASK_TRUST:
             self._ask_trust(folder)
         elif step in (lead.START, lead.RESUME):
@@ -285,10 +292,11 @@ class Lead:
         elif self._session and not self._busy and self._leads.clock() - self._since >= self._idle_for():
             self._end_session()
 
-    def _send(self, words: list[Row], news: list[Row]) -> None:
+    def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
         with self._lock:
-            if self._session is None:
+            words = self._store.waiting(self._conversation)  # as it is now: one may have been taken back
+            if self._session is None or not (words or news or self._cut_off):
                 return
             text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
             self._given, self._spoke, self._busy = [one["id"] for one in words], False, True

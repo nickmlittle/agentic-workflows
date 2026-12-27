@@ -53,6 +53,10 @@ class Runner:
         """Let a new agent take over, with what's on record and nothing else."""
         raise AeError("No agent works here.")
 
+    def take_back(self, entry: str) -> dict[str, Any]:
+        """The owner doesn't want to send that message any more. Refuse it if an agent has it."""
+        return self.store.take_back(entry)
+
     def retry(self, decision: str, part: str) -> None:
         """Try a part of what the owner approved once more. It failed before."""
         raise AeError("No agent works here.")

@@ -161,7 +161,7 @@ class Requests:
         return {"folders": known.not_yet(self.store.state()["projects"])}
 
     def take_back(self, entry: str) -> dict:
-        return {"entry": self.store.take_back(entry)}
+        return {"entry": self.runner.take_back(entry)}
 
     def seen(self, conversation: str, place: int) -> dict:
         self.store.see(conversation, place)

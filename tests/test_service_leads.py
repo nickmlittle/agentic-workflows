@@ -9,6 +9,7 @@ from simulated_leads import Simulated
 from ae import agents, files, sessions, tickets
 from ae.errors import AeError
 from ae.rules import backlog
+from ae.rules import lead as lead_rules
 from ae.service import leads as leads_file
 from ae.service.desk import tickets_of
 from ae.service.leads import Leads
@@ -134,11 +135,33 @@ def test_messages_sent_while_it_works_wait_and_go_together(bench, chat):
     bench.say(chat, "Two")
     three = bench.say(chat, "Three")
     bench.say(chat, "Four")
-    bench.store.take_back(three["id"])
+    bench.leads.take_back(three["id"])
     assert [one["text"] for one in bench.store.waiting(chat)] == ["Two", "Four"]
     bench.tool.last.says("Done")
     bench.until(lambda: len(bench.tool.last.got) == 2, "the rest")
     assert bench.tool.last.got == ["One", "Two\n\nFour"]
+
+
+@pytest.mark.parametrize("others, sent", [(["Two"], ["One", "Two"]), ([], ["One"])])
+def test_one_taken_back_just_before_it_is_sent_is_not_sent(bench, chat, monkeypatch, others, sent):
+    bench.say(chat, "One")
+    bench.hears(chat, "One")
+    bench.idle()
+    really, back = lead_rules.next_step, []
+
+    def next_step(now):
+        step = really(now)
+        if step == lead_rules.SEND and not back:
+            back.append(bench.leads.take_back(bench.store.waiting(chat)[-1]["id"]))
+        return step
+
+    monkeypatch.setattr(lead_rules, "next_step", next_step)
+    for text in [*others, "No"]:
+        bench.store.say(chat, text, "")
+    bench.leads.said(chat)
+    bench.until(lambda: back and not bench.store.waiting(chat), "it being taken back")
+    bench.restart()
+    assert bench.tool.last.got == sent
 
 
 def test_two_projects_have_a_lead_each(bench, chat):
