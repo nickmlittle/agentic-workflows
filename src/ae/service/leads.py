@@ -132,6 +132,7 @@ class Lead:
         self._held_until = 0.0
         self._session: sessions.Session | None = None
         self._row = ""  # its session in the store
+        self._missed: sessions.Session | None = None  # the last one that was over before it got anything
         self._busy = False
         self._since = leads.clock()  # it's idle
         self._given: list[str] = []  # messages, in this turn
@@ -317,9 +318,14 @@ class Lead:
             self._cut_off, self._used = False, True
             try:
                 self._session.send(text)
-            except BaseException:
+            except BaseException as error:
                 self._busy, self._cut_off = False, self._goes_on
+                if isinstance(error, sessions.Over) and self._missed in (None, self._session):
+                    self._missed = self._session
+                    return  # it got nothing, so all of it still waits. `Ended` comes next, and the next one gets it
+                self._missed = None  # not one after another, or it would never stop
                 raise
+            self._missed = None
             for one in words:
                 self._store.given(one["id"], self._row)
             for one in news:

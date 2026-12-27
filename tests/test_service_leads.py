@@ -4,7 +4,7 @@ import threading
 import time
 
 import pytest
-from simulated_leads import Simulated
+from simulated_leads import Simulated, SimulatedSession
 
 from ae import agents, files, sessions, tickets
 from ae.errors import AeError
@@ -455,7 +455,7 @@ def test_an_answer_goes_to_the_lead_when_it_is_ready(bench, chat):
     bench.until(lambda: len(bench.tool.last.got) == 2, "the answer")
     assert bench.tool.last.got[1] == (
         f"[from ae] The owner answered your question {one['id'][:8]}, “Beans or peas?”: Peas: for soup")
-    assert bench.store.untold(chat) == []
+    bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
     assert [one["text"] for one in bench.entries(chat) if one["by"] == "owner"] == ["What first?"]
 
 
@@ -695,6 +695,106 @@ def test_it_ends_with_no_thread_left(bench, chat, lead):
 
 
 # What goes wrong at a bad moment.
+
+
+def ends_just_before(session):
+    """It crashes as the next message goes in, when ae can't have heard of it yet."""
+    really = session.send
+
+    def send(text):
+        session.crashes()
+        really(text)
+
+    session.send = send
+
+
+def got(bench):
+    return [text for one in bench.tool.opened for text in one.got]
+
+
+def cant_start(bench, chat):
+    return [one["text"] for one in bench.entries(chat) if one["data"].get("how") == "can't start"]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_message_sent_just_as_the_session_ends_goes_to_the_next_by_itself(bench, chat, lost):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    bench.idle()
+    bench.tool.lost = lost
+    for text in ["Peas?", "Corn?"]:  # each time, and not only the first
+        ends_just_before(bench.tool.last)
+        bench.say(chat, text)
+        bench.hears(chat, f"You said: {text}")
+        bench.idle()
+        assert bench.tool.last.resumed is not lost
+    assert got(bench) == ["Beans?", "Peas?", "Corn?"]
+    assert bench.store.waiting(chat) == [] and cant_start(bench, chat) == []
+
+
+def test_an_answer_told_just_as_the_session_ends_goes_to_the_next_by_itself(bench, chat):
+    bench.say(chat, "Hi")
+    bench.hears(chat, "Hi")
+    bench.idle()
+    ends_just_before(bench.tool.last)
+    bench.answer(bench.store.ask(chat, "Beans?"), None, "Yes, beans")
+    bench.hears(chat, "“Beans?”: Yes, beans")
+    bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+    bench.idle()
+    assert len(got(bench)) == 2 and cant_start(bench, chat) == []
+
+
+def test_what_a_limit_cut_off_goes_on_also_if_the_session_ends_just_then(bench, chat):
+    bench.tool.answer = limit(bench, "Half an ans")
+    bench.say(chat, "Tell me")
+    bench.note(chat, "limit")
+    bench.idle()
+    ends_just_before(bench.tool.last)
+    bench.tool.answer = lambda session, text: session.says("The rest")
+    later(bench, chat)
+    bench.hears(chat, "The rest")
+    bench.idle()
+    assert got(bench) == ["Tell me", f"[from ae] {lead_rules.GO_ON}"] and cant_start(bench, chat) == []
+
+
+def test_messages_wait_for_the_end_of_a_session_that_takes_nothing_any_more(bench, chat):
+    bench.say(chat, "Hi")
+    bench.hears(chat, "Hi")
+    bench.idle()
+    session, really, tried = bench.tool.last, bench.tool.last.send, []
+
+    def send(text):
+        tried.append(text)
+        really(text)
+
+    session.send, session._stopping = send, True  # it's over, and its end is still to be told
+    for text in ["One", "Two"]:
+        bench.say(chat, text)
+        bench.until(lambda: tried and text in tried[-1], text)
+    assert len(bench.tool.opened) == 1
+    session.crashes()
+    bench.hears(chat, "You said: One\n\nTwo")
+    assert got(bench) == ["Hi", "One\n\nTwo"] and cant_start(bench, chat) == []
+
+
+def test_it_does_not_open_one_after_another_if_each_is_over_at_once(bench, chat, monkeypatch):
+    really, broken = SimulatedSession.send, [True]
+
+    def send(session, text):
+        if broken:
+            session.crashes()
+        really(session, text)
+
+    monkeypatch.setattr(SimulatedSession, "send", send)
+    bench.say(chat, "Beans?")
+    bench.note(chat, "can't start")
+    time.sleep(0.15)
+    assert len(bench.tool.opened) == 2
+    assert [one["text"] for one in bench.store.waiting(chat)] == ["Beans?"]
+    broken.clear()
+    bench.leads.again(chat)
+    bench.hears(chat, "You said: Beans?")
+    assert got(bench) == ["Beans?"]
 
 
 def limit(bench, *words):
