@@ -648,6 +648,28 @@ def test_ae_closed_while_the_fresh_lead_does_not_open_says_that_there_is_none(le
     assert "The last lead of shop is closed, and its handover is kept. Start a fresh lead" in said
 
 
+def test_a_problem_that_is_over_is_not_told_as_ae_closes(lead, monkeypatch):
+    was, really = agents.get(LEAD).run, opening.change_lead
+
+    def fails_once(*_, **__):
+        monkeypatch.setattr(opening, "change_lead", really)
+        raise AeError("Not now.")
+
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    hear(LEAD, "finished")
+    here.sees("The lead wrote nothing down.")
+    monkeypatch.setattr(opening, "change_lead", fails_once)
+    here.choose("Break without it").sees("Not now.", "Its lead is still open")
+    assert "wasn't taken" in pages.goodbye(here.panel)
+
+    here.choose("Try again")
+    lead.is_opened_again(was)
+    here.sees("now Open a fresh lead")
+
+    assert "wasn't taken" not in pages.goodbye(here.panel)
+
+
 def test_one_that_failed_is_forgotten_once_the_owner_has_opened_a_lead(lead, terminal, monkeypatch):
     test_if_the_lead_writes_no_handover_it_stays_open_and_nothing_is_lost(lead, terminal)
     here = on_its_page().choose("Take the break")
