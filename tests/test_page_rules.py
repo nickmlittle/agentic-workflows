@@ -123,4 +123,5 @@ def test_what_a_project_shows_first():
     assert stands(entries=said, list=drawn, here=True)["at"] == 5
     assert stands(session={"state": "working"}, list=drawn)["work"] == "Working"
     assert stands(session={"state": "working"}, list=[*drawn, ask]) == {
-        "you": True, "about": "May the lead run this? npm test"}
+        "you": True, "about": "Done"}  # what it asks is on the list of all that needs the owner
+    assert stands(list=[ask]) == {"you": True, "about": "May the lead run this? npm test"}

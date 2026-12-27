@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "The page for one piece of work",
+  "version": "version 1",
+  "page": "../128-work/v1.html",
+  "finished": "f5943d8",
+  "examples": [
+    {
+      "says": "Writing \"yes\" approves nothing. Only the question's own choices do.",
+      "mark": "same",
+      "how": "A test, and pressed through by a script in a real browser: \"yes\" to the lead and to the builder.",
+      "note": "The reviewer wrote \"yes\" to the lead and to the builder. Neither approved anything."
+    },
+    {
+      "says": "While work goes on, the talk with the lead isn't interrupted: the work is one line at the top, and a draft is never lost.",
+      "mark": "same",
+      "how": "A test, and pressed through by a script in a real browser, also with the page loaded again in the middle of a sentence.",
+      "note": "The reviewer went from half a sentence to the work and back, and it was still there."
+    },
+    {
+      "says": "The merge question names one commit, and keeps apart what ae checked, what the agents say and what nobody checked. If the last changes weren't reviewed, there's no plain yes.",
+      "mark": "",
+      "how": "Two tests, and pressed through by a script in a real browser.",
+      "note": "No mark, as this was changed after the last review. The reviewer found it different: it names one commit, keeps the three apart and has no plain yes without a review, but on a page that stayed open, the files under it could be those of an earlier commit. That's fixed, with a test. On an open page I checked the count of files against git: after something else first, after another review and after main had moved on. No reviewer has seen the fix."
+    },
+    {
+      "says": "Asking for something else at the merge merges nothing.",
+      "mark": "",
+      "how": "A test, and pressed through by a script in a real browser: main stayed where it was.",
+      "note": "No mark, as the heading over what you wanted first was changed after the last review. The reviewer found it the same: main stayed on the same commit through something else first and another review. I pressed through it again after the change."
+    },
+    {
+      "says": "ae is stopped in the middle of a stage and started again: the page says what happened, and the work goes on.",
+      "mark": "same",
+      "how": "A test, for a stop and for a kill, and pressed through by a script in a real browser with a kill.",
+      "note": "The reviewer ended ae in the middle of the build and started it again. It said what had happened, and the work went on to the merge question."
+    }
+  ],
+  "others": [
+    "What a review found. In version 1 each thing shows up as it's found, and what came of it as it's fixed. Now they all show up once that stage ends, as the agent hands them over together.",
+    "\"What changes\" in the merge question. In version 1 it's one line that sums it up. Now it's what you approved, in the words you approved, and it says so. Nobody but an agent could sum up the result, and its words would then stand among the facts.",
+    "What else went into main. In version 1 it says what that was called. Now it only says so, and which files clashed.",
+    "The network can't be opened for one command. A builder that needs it can only have it for this whole piece of work. You agreed to this when you signed version 1 off.",
+    "If you choose the other AI tool, as something is stuck or a usage limit is reached, it says all that this changes, with the model. That press is your whole yes. No choice there is \"the lead's pick\".",
+    "\"Let this work use the network\" is also there when the checks failed three times, as that can be why.",
+    "In the merge question, \"Says the builder\" stands beside what an agent said that nobody checked, and \"What it said\" opens what the checks printed.",
+    "\"Have it reviewed again first\" doesn't say which review it would be, or that it's only of what changed.",
+    "After a merge that isn't tidied up, the folder and its branch are one line instead of two. The choices say more about what goes.",
+    "If ae refuses something you press on the work, a line at the bottom says why. Version 1 never refuses anything.",
+    "Under what an agent is doing, each try has a line \"What it was asked\" that opens.",
+    "What a review calls small isn't given to the builder, so it's marked \"Too small to have it fixed\".",
+    "After main and the work clashed, or if you wanted something else first, that's a stage of its own in the list. Version 1 has it under \"Final fixes\".",
+    "If ae is stopped and started again, an open page asks you to open the new one once. The old one then goes on by itself. That's as it is today."
+  ],
+  "pictures": [
+    {
+      "state": "A normal day",
+      "size": "1280 by 800",
+      "signedOff": "start-1280x800-signed-off.png",
+      "finished": "start-1280x800-finished.png"
+    },
+    {
+      "state": "A normal day",
+      "size": "390 by 844",
+      "signedOff": "start-390x844-signed-off.png",
+      "finished": "start-390x844-finished.png"
+    },
+    {
+      "state": "No work yet",
+      "size": "1280 by 800",
+      "signedOff": "none-1280x800-signed-off.png",
+      "finished": "none-1280x800-finished.png"
+    },
+    {
+      "state": "No work yet",
+      "size": "390 by 844",
+      "signedOff": "none-390x844-signed-off.png",
+      "finished": "none-390x844-finished.png"
+    },
+    {
+      "state": "The lead proposes something",
+      "size": "1280 by 800",
+      "signedOff": "propose-1280x800-signed-off.png",
+      "finished": "propose-1280x800-finished.png"
+    },
+    {
+      "state": "The lead proposes something",
+      "size": "390 by 844",
+      "signedOff": "propose-390x844-signed-off.png",
+      "finished": "propose-390x844-finished.png"
+    },
+    {
+      "state": "Talking while it's built",
+      "size": "1280 by 800",
+      "signedOff": "talking-1280x800-signed-off.png",
+      "finished": "talking-1280x800-finished.png"
+    },
+    {
+      "state": "Talking while it's built",
+      "size": "390 by 844",
+      "signedOff": "talking-390x844-signed-off.png",
+      "finished": "talking-390x844-finished.png"
+    },
+    {
+      "state": "The builder at work",
+      "size": "1280 by 800",
+      "signedOff": "build-1280x800-signed-off.png",
+      "finished": "build-1280x800-finished.png"
+    },
+    {
+      "state": "The builder at work",
+      "size": "390 by 844",
+      "signedOff": "build-390x844-signed-off.png",
+      "finished": "build-390x844-finished.png"
+    },
+    {
+      "state": "The first review",
+      "size": "1280 by 800",
+      "signedOff": "first-1280x800-signed-off.png",
+      "finished": "first-1280x800-finished.png"
+    },
+    {
+      "state": "The first review",
+      "size": "390 by 844",
+      "signedOff": "first-390x844-signed-off.png",
+      "finished": "first-390x844-finished.png"
+    },
+    {
+      "state": "Fixing what was found",
+      "size": "1280 by 800",
+      "signedOff": "fix-1280x800-signed-off.png",
+      "finished": "fix-1280x800-finished.png"
+    },
+    {
+      "state": "Fixing what was found",
+      "size": "390 by 844",
+      "signedOff": "fix-390x844-signed-off.png",
+      "finished": "fix-390x844-finished.png"
+    },
+    {
+      "state": "Approve the merge",
+      "size": "1280 by 800",
+      "signedOff": "merge-1280x800-signed-off.png",
+      "finished": "merge-1280x800-finished.png"
+    },
+    {
+      "state": "Approve the merge",
+      "size": "390 by 844",
+      "signedOff": "merge-390x844-signed-off.png",
+      "finished": "merge-390x844-finished.png"
+    },
+    {
+      "state": "Merged and tidied up",
+      "size": "1280 by 800",
+      "signedOff": "merged-1280x800-signed-off.png",
+      "finished": "merged-1280x800-finished.png"
+    },
+    {
+      "state": "Merged and tidied up",
+      "size": "390 by 844",
+      "signedOff": "merged-390x844-signed-off.png",
+      "finished": "merged-390x844-finished.png"
+    },
+    {
+      "state": "Merged, but not all tidied up",
+      "size": "1280 by 800",
+      "signedOff": "untidy-1280x800-signed-off.png",
+      "finished": "untidy-1280x800-finished.png"
+    },
+    {
+      "state": "Merged, but not all tidied up",
+      "size": "390 by 844",
+      "signedOff": "untidy-390x844-signed-off.png",
+      "finished": "untidy-390x844-finished.png"
+    },
+    {
+      "state": "Several things need you",
+      "size": "1280 by 800",
+      "signedOff": "inbox-1280x800-signed-off.png",
+      "finished": "inbox-1280x800-finished.png"
+    },
+    {
+      "state": "Several things need you",
+      "size": "390 by 844",
+      "signedOff": "inbox-390x844-signed-off.png",
+      "finished": "inbox-390x844-finished.png"
+    },
+    {
+      "state": "The checks fail",
+      "size": "1280 by 800",
+      "signedOff": "fails-1280x800-signed-off.png",
+      "finished": "fails-1280x800-finished.png"
+    },
+    {
+      "state": "The checks fail",
+      "size": "390 by 844",
+      "signedOff": "fails-390x844-signed-off.png",
+      "finished": "fails-390x844-finished.png"
+    },
+    {
+      "state": "The checks fail three times",
+      "size": "1280 by 800",
+      "signedOff": "fails3-1280x800-signed-off.png",
+      "finished": "fails3-1280x800-finished.png"
+    },
+    {
+      "state": "The checks fail three times",
+      "size": "390 by 844",
+      "signedOff": "fails3-390x844-signed-off.png",
+      "finished": "fails3-390x844-finished.png"
+    },
+    {
+      "state": "Second review: still serious",
+      "size": "1280 by 800",
+      "signedOff": "serious-1280x800-signed-off.png",
+      "finished": "serious-1280x800-finished.png"
+    },
+    {
+      "state": "Second review: still serious",
+      "size": "390 by 844",
+      "signedOff": "serious-390x844-signed-off.png",
+      "finished": "serious-390x844-finished.png"
+    },
+    {
+      "state": "Nobody reviewed the last changes",
+      "size": "1280 by 800",
+      "signedOff": "unread-1280x800-signed-off.png",
+      "finished": "unread-1280x800-finished.png"
+    },
+    {
+      "state": "Nobody reviewed the last changes",
+      "size": "390 by 844",
+      "signedOff": "unread-390x844-signed-off.png",
+      "finished": "unread-390x844-finished.png"
+    },
+    {
+      "state": "Only main came in after your yes",
+      "size": "1280 by 800",
+      "signedOff": "moved-1280x800-signed-off.png",
+      "finished": "moved-1280x800-finished.png"
+    },
+    {
+      "state": "Only main came in after your yes",
+      "size": "390 by 844",
+      "signedOff": "moved-390x844-signed-off.png",
+      "finished": "moved-390x844-finished.png"
+    },
+    {
+      "state": "The work itself changed after your yes",
+      "size": "1280 by 800",
+      "signedOff": "clash-1280x800-signed-off.png",
+      "finished": "clash-1280x800-finished.png"
+    },
+    {
+      "state": "The work itself changed after your yes",
+      "size": "390 by 844",
+      "signedOff": "clash-390x844-signed-off.png",
+      "finished": "clash-390x844-finished.png"
+    },
+    {
+      "state": "A project without checks",
+      "size": "1280 by 800",
+      "signedOff": "nochecks-1280x800-signed-off.png",
+      "finished": "nochecks-1280x800-finished.png"
+    },
+    {
+      "state": "A project without checks",
+      "size": "390 by 844",
+      "signedOff": "nochecks-390x844-signed-off.png",
+      "finished": "nochecks-390x844-finished.png"
+    },
+    {
+      "state": "The builder asks for something",
+      "size": "1280 by 800",
+      "signedOff": "asks-1280x800-signed-off.png",
+      "finished": "asks-1280x800-finished.png"
+    },
+    {
+      "state": "The builder asks for something",
+      "size": "390 by 844",
+      "signedOff": "asks-390x844-signed-off.png",
+      "finished": "asks-390x844-finished.png"
+    },
+    {
+      "state": "Usage limit reached",
+      "size": "1280 by 800",
+      "signedOff": "limit-1280x800-signed-off.png",
+      "finished": "limit-1280x800-finished.png"
+    },
+    {
+      "state": "Usage limit reached",
+      "size": "390 by 844",
+      "signedOff": "limit-390x844-signed-off.png",
+      "finished": "limit-390x844-finished.png"
+    },
+    {
+      "state": "Codex is signed out",
+      "size": "1280 by 800",
+      "signedOff": "out-1280x800-signed-off.png",
+      "finished": "out-1280x800-finished.png"
+    },
+    {
+      "state": "Codex is signed out",
+      "size": "390 by 844",
+      "signedOff": "out-390x844-signed-off.png",
+      "finished": "out-390x844-finished.png"
+    },
+    {
+      "state": "Codex isn't on this laptop",
+      "size": "1280 by 800",
+      "signedOff": "missing-1280x800-signed-off.png",
+      "finished": "missing-1280x800-finished.png"
+    },
+    {
+      "state": "Codex isn't on this laptop",
+      "size": "390 by 844",
+      "signedOff": "missing-390x844-signed-off.png",
+      "finished": "missing-390x844-finished.png"
+    },
+    {
+      "state": "Claude Code can't be held in its folder",
+      "size": "1280 by 800",
+      "signedOff": "loose-1280x800-signed-off.png",
+      "finished": "loose-1280x800-finished.png"
+    },
+    {
+      "state": "Claude Code can't be held in its folder",
+      "size": "390 by 844",
+      "signedOff": "loose-390x844-signed-off.png",
+      "finished": "loose-390x844-finished.png"
+    },
+    {
+      "state": "ae was stopped in the middle",
+      "size": "1280 by 800",
+      "signedOff": "down-1280x800-signed-off.png",
+      "finished": "down-1280x800-finished.png"
+    },
+    {
+      "state": "ae was stopped in the middle",
+      "size": "390 by 844",
+      "signedOff": "down-390x844-signed-off.png",
+      "finished": "down-390x844-finished.png"
+    },
+    {
+      "state": "You stopped the builder",
+      "size": "1280 by 800",
+      "signedOff": "stopped-1280x800-signed-off.png",
+      "finished": "stopped-1280x800-finished.png"
+    },
+    {
+      "state": "You stopped the builder",
+      "size": "390 by 844",
+      "signedOff": "stopped-390x844-signed-off.png",
+      "finished": "stopped-390x844-finished.png"
+    }
+  ],
+  "noPictures": "The projects are the same on both sides, but the finished one is really built each time. So commits, times, ticket numbers and the counts of lines differ. Its checks are python3 check.py instead of npm test.",
+  "unchecked": [
+    "How it goes with real AI tools: the agents here are made up. It's switched off until ticket 136 is done, and that's when a real one can be tried.",
+    "Safari and Firefox, and a real phone. It was looked at in Chromium only, at both sizes.",
+    "A screen reader. The names and the order were built for one, but nobody listened to it.",
+    "What was changed after the last review: the files at the merge question, what you added at the approval, the other AI tool at a usage limit, and a few words. It has tests and was pressed through, but no reviewer has read it.",
+    "A merge through GitHub, and a yes to a command that needs the network."
+  ],
+  "open": [
+    "In a terminal, in ae's own folder on the branch 133-work-page: uv run python scripts/try_page.py. It opens the page in your browser.",
+    "To begin in another state, add its name: uv run python scripts/try_page.py merge. With --list you see all of them.",
+    "It costs nothing and reads or changes nothing of yours. Press Ctrl-C to stop."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

@@ -225,9 +225,13 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 ### How a piece of work goes on
 
-This is a part of [where `ae` is going](../PRODUCT.md). It works, but the page can't show it yet, so the lead doesn't offer it.
+This is a part of [where `ae` is going](../PRODUCT.md). It works, and the page can show it, but it's still switched off, so the lead doesn't offer it.
 
 Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree and runs the checks itself after each stage, and asks you before it merges.
+
+On the page it's one line at the top of your talk with the lead, so the talk goes on as before. Press it to see the stages, what each came to, what `ae` checked and what the agent says. All that needs you is under "needs you" at the top, across your projects. Only a question's own choices answer it: writing "yes" doesn't.
+
+The question about the merge names one commit. It keeps apart what `ae` checked, what the agents say and what nobody checked. If nobody reviewed the last changes, it says so in the choice itself.
 
 - **One piece of work at a time,** over all your projects. Another that you approved waits until the first is merged or stopped, also while the first waits for you.
 - **It asks when it can't go on:** an agent failed three times or says that it isn't finished, a stage has begun ten times for whatever reason, the AI tool is missing or signed out, or something is in the way of the merge. You can have it carry on, use the other AI tool, skip a review, or stop the work.
