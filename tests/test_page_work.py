@@ -370,10 +370,10 @@ def test_what_is_built_counts_as_checked_only_once_the_checks_passed_on_that_com
     assert stands(this, "build") == ("unsure", "ae hasn't finished the checks on it yet")
     checked = "w.checked(one, one.stages[0]).map((c) => [c.mark, c.text])"
     assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').how", one=this) == "waiting"
-    assert "make check" not in [text for _, text in r(checked, one=this)]
+    assert not [text for _, text in r(checked, one=this) if "test" in text or "make check" in text]
     this["evidence"].append(saw("checks", "first review", command="make check", said="214 passed"))  # the reviewer still reads
     assert stands(this, "build") == ("done", "ae ran the checks: 214 passed")
-    assert ["✓", "make check"] in r(checked, one=this)
+    assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').how", one=this) == "done"
 
 
 def test_what_the_checks_left_is_not_a_change_by_the_reviewer():

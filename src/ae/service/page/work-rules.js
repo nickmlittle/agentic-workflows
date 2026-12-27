@@ -322,8 +322,10 @@ export function gotBroken(work, stage) {
   const all = stepsOf(work).flat(), own = all.find((one) => one.after === stage), before = all.slice(0, all.findIndex((one) => one.stage === stage)).findLast((one) => one.runs?.length)?.last;
   return own?.runs.findLast((one) => !one.passed && whileAt(work, one) === stage.id) || (before && !before.passed ? before : null);
 }
-/** Whether ae's tests have passed since on what this builder made. */
-export const mended = (work, stage) => Boolean(stepsOf(work).flat().find((one) => one.after === stage)?.last?.passed);
+/** Whether ae's tests have passed since that run. */
+const passedSince = (work, ran) => work.evidence.slice(work.evidence.findIndex((one) => one.id === ran.id) + 1).some((one) => one.kind === 'checks' && one.passed);
+/** Whether what failed before this builder is put right. */
+export const mended = (work, stage) => { const ran = gotBroken(work, stage); return Boolean(ran) && passedSince(work, ran); };
 
 /* How serious something is. The word is always there, so that nobody needs the colour */
 const WEIGHTS = { 'must fix': ['Must fix', 'must'], 'should fix': ['Should fix', 'should'], note: ['Observation', ''] };
@@ -332,7 +334,8 @@ export const weightOf = (weight) => WEIGHTS[weight] || [weight, ''];
 export function cameOf(work, finding) {
   const by = work.attempts.find((one) => one.id === finding.settled_by), its = by && stageOf(work, by.stage);
   if (finding.state === 'fixed') {
-    if (its && stepsOf(work).flat().find((one) => one.after === its)?.how === 'failed') return { over: false, head: '', text: 'The builder said that it\'s fixed, but a test still fails.' };
+    const ran = its && stepsOf(work).flat().find((one) => one.after === its);
+    if (ran?.how === 'failed' && !passedSince(work, ran.last)) return { over: false, head: '', text: 'The builder said that it\'s fixed, but a test still fails.' };
     const read = readSince(work, finding);
     return { over: true, head: 'Fixed', text: [finding.came, read && `The ${read} has read it since.`].filter(Boolean).join(' ') };
   }

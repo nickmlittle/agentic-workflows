@@ -1,10 +1,14 @@
 """The steps of a piece of work as a line across the top: which there are, how each stands, and how far
 ae's own tests are. Run with Node where that's installed."""
 
+import re
+from pathlib import Path
+
 import pytest
 from test_page_rules import NODE
 from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question, r, saw, work
 
+from ae import sessions
 from ae.service import work as engine
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
@@ -231,6 +235,16 @@ def test_a_finding_is_not_called_fixed_while_a_test_still_fails():
     assert r("w.cameOf(one, one.findings[0])", one=this)["head"] == "Fixed"
 
 
+def test_a_later_run_that_passed_puts_it_right_also_if_it_came_after_another_fix():
+    fixed = finding("first review", state="fixed", settled_by="fix-1", came="It reads both.")
+    this = work("final fixes", [attempt("build"), attempt("first review"), attempt("fix"), attempt("second review"), attempt("final fixes")],
+                [saw("checks", "second review", passed=False, sha=OLDER, **FAILED)], [fixed])
+    this["stages"][2]["sha"] = OLDER
+    assert not r("w.cameOf(one, one.findings[0]).over", one=this) and not r("w.mended(one, one.stages[4])", one=this)
+    this["evidence"].append(saw("checks", "final fixes", **PASSED))
+    assert r("w.cameOf(one, one.findings[0]).head", one=this) == "Fixed" and r("w.mended(one, one.stages[4])", one=this)
+
+
 def test_how_serious_it_is_is_always_a_word_and_a_colour():
     assert r("['must fix', 'should fix', 'note', 'odd'].map(w.weightOf)") == [
         ["Must fix", "must"], ["Should fix", "should"], ["Observation", ""], ["odd", ""]]
@@ -243,3 +257,54 @@ def test_how_serious_it_is_is_always_a_word_and_a_colour():
 ])
 def test_which_tests_failed_as_far_as_they_say(said, names):
     assert r("w.brokenIn(e)", e=saw("checks", "build", passed=False, said=said)) == names
+
+
+def refusals():
+    """Every way in which ae says no to an agent, as its sources have them."""
+    words = set()
+    for name in ("claude.py", "never.py"):
+        text = (Path(sessions.__file__).parent / name).read_text(encoding="utf-8")
+        words |= set(re.findall(r'"((?:You can\'t|You only read|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
+    return words
+
+
+def test_the_page_knows_each_way_in_which_ae_refuses_something():
+    known = r("Object.keys(w.REFUSED)")
+    assert len(refusals()) >= 7
+    assert {words for words in refusals() if not any(one in words for one in known)} == set()
+    assert {one for one in known if not any(one in words for words in refusals())} == set()
+
+
+def acts(*steps):
+    """What the page shows for a builder that did these, each as (what, about, out, state)."""
+    began = "2026-03-01T10:0{}:00Z"
+    entries = [{"id": f"e{n}", "place": n, "kind": "activity", "by": "claude", "text": about, "state": state, "turn": "", "sent": "",
+                "data": {"what": what, "output": out}, "began": began.format(n), "ended": began.format(n)}
+               for n, (what, about, out, state) in enumerate(steps, 1)]
+    this = work("build", [attempt("build", state="going")])
+    return [one for one in r("w.log(one, one.stages[0], () => entries, new Map(), false)", one=this, entries=entries) if one["k"] in ("act", "no")]
+
+
+NO = "You can't do that here, and nobody can allow it."
+
+
+def test_a_command_that_was_refused_is_a_quiet_line_of_its_own_with_what_came_instead():
+    first, no, after = acts(("read", "a.js", "", "done"), ("run", "npm i -g <x>", NO, "failed"), ("run", "npx x", "ok", "done"))
+    assert [one["about"] for one in first["steps"]] == ["a.js"] and [one["about"] for one in after["steps"]] == ["npx x"]
+    assert (no["k"], no["about"], no["on"], no["lost"]) == ("no", "npm i -g <x>", True, 60)
+    assert no["instead"] == {"what": "run", "about": "npx x"} and no["why"]
+    assert len({first["id"], no["id"], after["id"]}) == 3
+
+
+def test_what_was_refused_last_does_not_say_that_it_went_on():
+    *_, no = [one for one in acts(("run", "npm i -g x", NO, "failed")) if one["k"] == "no"]
+    assert no["on"] is False and no["instead"] is None
+
+
+@pytest.mark.parametrize("step", [
+    ("run", "npm test", "1 failed", "failed"),  # it failed by itself
+    ("run", "cat notes", NO, "done"),  # a file that only has those words in it
+    ("run", "cat notes", NO + "x" * 2000, "failed"),
+])
+def test_nothing_else_is_taken_for_a_refusal(step):
+    assert [one["k"] for one in acts(step)] == ["act"]

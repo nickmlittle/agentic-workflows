@@ -191,10 +191,10 @@ const shown = () => log.querySelectorAll('.block').map((el) => ({ text: el.query
 """
 
 
-def page(scenario, **given):
-    """What `out` has after the page was opened and `scenario` was played."""
+def page(scenario, setup="", **given):
+    """What `out` has after the page was opened and `scenario` was played. `setup` runs before it's opened."""
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in given.items())
-    code = f"{BROWSER}{names}const out = [];\nawait import({RULES.with_name('page.js').as_uri()!r}); await settle();\n" \
+    code = f"{BROWSER}{names}{setup}const out = [];\nawait import({RULES.with_name('page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=30)

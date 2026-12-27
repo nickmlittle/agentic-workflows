@@ -1,0 +1,166 @@
+"""The screen for a piece of work: the five examples that the owner signed off, on the real page.
+
+The page runs in Node with the stand-ins of `test_page_copy`. So this shows what's drawn, what a press does and what goes
+along with the work, and not how it looks: for that, open it with `scripts/try_page.py`.
+"""
+
+import re
+
+import pytest
+from test_page_copy import page
+from test_page_rules import NODE, RULES
+from test_page_steps import FAILED, PASSED, T, reading, running
+from test_page_work import OLDER, SHA, attempt, finding, question, saw, work
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+STAGES = r"""
+location.hash = '#work/t';
+let shown_ = ones[0];
+const task = () => ({ ...shown_.task, project: 'p', rev });
+answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }], conversations: [{ id: 'lead', rev: 1, project: 'p', seen: 99 }], tasks: [task()], decisions: shown_.decisions });
+answers.work = () => { const { task: it, stages, attempts, evidence, findings, decisions, next, waits, ...rest } = shown_; return { work: { task: { ...it, project: 'p', rev }, stages, attempts, evidence, findings, decisions, next, waits }, worker_conversations: [], ...rest }; };
+answers.files = () => ({ files: [], problem: '' });
+/** The work goes on, and the page hears of it. */
+const goesOn = async (n) => { shown_ = ones[n]; rev += 1; hears.then({ ...none(), rev, tasks: [task()], decisions: shown_.decisions }); await settle(); };
+const $$ = (id) => document.getElementById(id), view = $$('view');
+const steps = () => $$('steps').querySelectorAll('.step');
+const step = (name) => steps().find((one) => one.attrs['data-step'] === name);
+const go = async (name) => { step(name).onclick(); await settle(); };
+const on = () => steps().find((one) => one.attrs['aria-current'] === 'true')?.attrs['data-step'] ?? '';
+const mark = (name) => step(name).querySelector('.mark').textContent || (step(name).querySelector('.ring') ? 'turns' : '');
+const under = (name) => step(name).querySelector('.under').textContent;
+const head = () => view.querySelector('h3').textContent;
+const bar = () => ($$('meanwhile').hidden ? '' : $$('meanwhile').querySelector('span').textContent);
+const back = async () => { $$('meanwhile').querySelector('button').onclick(); await settle(); };
+const labels = () => view.querySelectorAll('.finding').map((one) => { const label = one.children[0]; return [label.textContent, label.className.trim().replace(/ +/g, ' ')]; });
+"""
+
+
+def screen(scenario, *works):
+    """What `out` has after `scenario`, with these moments of a piece of work. The page begins at the first."""
+    return page(scenario, setup=STAGES, ones=list(works))
+
+
+def test_1_a_review_and_the_tests_at_once_are_in_one_frame_and_each_can_be_pressed():
+    """1. A review and ae's tests going on at once stand in one frame, each with its own mark, and pressing one shows
+    that one. "Go there" goes back to what's going on now."""
+    got = screen("""
+        const frame = step('first review').closest('.both');
+        out.push([frame.attrs.role, frame.attrs['aria-label'], frame.contains(step('tests after build'))]);
+        out.push([mark('first review'), mark('tests after build'), on(), head(), bar()]);
+        await go('tests after build'); out.push([on(), head(), bar()]);
+        await go('build'); out.push([on(), head(), bar()]);
+        await back(); out.push([on(), head(), bar()]);
+    """, reading(checking=running(), last_checks={"seconds": 170, "said": "612 passed"}))
+    assert got == [
+        ["group", "At the same time", True], ["turns", "turns", "first review", "First review", ""],
+        ["tests after build", "Tests, after the build", "Now: First review and the tests"],
+        ["build", "Build", "Now: First review and the tests"], ["first review", "First review", ""]]
+
+
+def test_2_how_far_the_tests_are():
+    """2. The tests show the time so far beside what the last run took, or the count if they print one. A first run
+    shows only the time so far, and never a guess."""
+    look = "out.push([under('tests after build'), step('tests after build').querySelectorAll('.bar').length, view.querySelector('.far').textContent]);"
+    last = {"seconds": 170, "said": "612 passed"}
+    timed, counted, first = (screen(look, reading(checking=running(42, said), last_checks=before))[0] for said, before in (
+        ("", last), ("[300/616] <b>shop</b>", last), ("[300/616]", None)))
+    assert timed == ["0:42 of ~2:50", 1, "42 s so far. The last run took 2 min 50 s."]
+    assert counted == ["300 of 616", 1, "300 tests have run, in 42 s. There were 612 in the last run."]
+    assert first == ["0:42 so far", 0, "42 s so far. It's the first time that ae runs them here, so nobody knows how long they take."]
+
+
+def test_3_every_finding_has_its_label_in_the_same_place_and_only_an_outline_once_it_is_fixed():
+    """3. A long and a short finding both have their label in the same place, in red, amber or grey, with the word.
+    Once it's fixed the label is only an outline."""
+    found = [{**finding("first review", 1), "text": "Short."}, {**finding("first review", 2, "should fix"), "text": "Long. " + "It goes on. " * 80},
+             finding("first review", 3, "note")]
+    tries = [attempt("build"), attempt("first review"), attempt("fix")]
+    fixed = [{**one, "state": "fixed", "settled_by": "fix-1"} for one in found[:2]] + found[2:]
+    now = work("second review", [*tries, attempt("second review", state="going")], [saw("checks", "second review", **PASSED)])
+    before, after = screen("await go('first review'); out.push(labels()); await goesOn(1); out.push(labels());",
+                           {**now, "findings": found}, {**now, "findings": fixed})
+    assert before == [["Must fix", "how must"], ["Should fix", "how should"], ["Observation", "how"]]
+    assert after == [["Must fix", "how must over"], ["Should fix", "how should over"], ["Observation", "how"]]
+    css = RULES.with_name("look.css").read_text(encoding="utf-8")
+    assert re.search(r"^\.finding \{ display: grid; grid-template-columns: 108px ", css, re.M)  # its own column, whatever comes after
+    assert re.search(r"^\.how\.over \{[^}]*background: none", css, re.M)
+
+
+BUILDING = work("build", [attempt("build", state="going")])
+READING = reading()
+AWAY = "Object.defineProperties(view, { scrollHeight: { value: 900 }, clientHeight: { value: 300 } }); view.scrollTop = 200; view.hears_scroll();"
+
+
+@pytest.mark.parametrize("busy", [AWAY, "$$('wsay').value = 'Mind the email'; $$('wsay').oninput(); await settle();"])
+def test_4_the_pane_stays_when_they_are_busy_and_says_what_has_begun(busy):
+    """4. If the owner has scrolled up or begun to write, the pane stays where it is and a bar says what has begun. No
+    draft is lost."""
+    held, there, again = screen(f"""
+        {busy}
+        const written = $$('wsay').value, look = () => [on(), head(), bar(), $$('wsay').value === written, view.scrollTop];
+        await goesOn(1); out.push(look());
+        await back(); out.push([on(), head(), bar(), $$('wsay').value]);
+        await go('build'); out.push([on(), $$('wsay').value === written]);
+    """, BUILDING, READING)
+    assert held[:4] == ["build", "Build", "First review has begun. You're still here, as you were busy with this", True]
+    assert held[4] == (200 if busy == AWAY else 0)
+    assert there == ["first review", "First review", "", ""]
+    assert again == ["build", True]
+
+
+def test_the_pane_goes_along_with_the_work_when_nobody_is_busy():
+    got = screen("out.push([on(), head()]); await goesOn(1); out.push([on(), head(), bar(), tell.textContent]);", BUILDING, READING)
+    assert got == [["build", "Build"], ["first review", "First review", "", "Build: is done. First review: has begun."]]
+
+
+def test_5_tests_that_fail_while_the_reviewer_reads():
+    """5. If the tests fail while the reviewer reads, Tests gets a ✗, the review goes on to its end, and the fix says that
+    it has both."""
+    failed = saw("checks", "first review", passed=False, **{**FAILED, "said": "✗ the <b>yearly</b> summary\n1 passed, 1 failed"})
+    fix = work("fix", [attempt("build"), attempt("first review"), attempt("fix", state="going", began=T)],
+               [saw("look", "build"), failed], [finding("first review")])
+    review, fixing = screen("""
+        out.push([mark('tests after build'), under('tests after build'), mark('first review'), on(), view.querySelector('.beside').textContent]);
+        await goesOn(1);
+        out.push([on(), mark('tests after build'), view.querySelectorAll('h4').map((one) => one.textContent), view.querySelectorAll('.facts')[0].textContent, labels()]);
+    """, reading(evidence=[saw("look", "build"), failed]), fix)
+    assert review[:4] == ["✗", "1 failed", "turns", "first review"]
+    assert "The reviewer reads on. The fix then gets both: what the reviewer finds, and what failed." in review[4]
+    assert fixing[:2] == ["fix", "✗"]
+    assert fixing[2][:2] == ["First, what failed in ae's tests", "What it has to fix"]
+    assert "the <b>yearly</b> summary" in fixing[3] and fixing[4] == [["Must fix", "how must"]]  # as text, not as HTML
+
+
+def test_what_they_wrote_to_a_builder_is_still_there_when_its_tests_end():
+    going = reading(checking=running(), last_checks=None)
+    got = screen("""
+        await go('tests after build'); out.push([on(), $$('wdock').hidden]);
+        await goesOn(1); out.push([on(), under('tests after build'), $$('wdock').hidden]);
+    """, going, reading(evidence=[saw("checks", "first review", **PASSED)]))
+    assert got == [["tests after build", True], ["tests after build", "612 passed", True]]  # nobody to write to
+
+
+def test_what_needs_the_owner_is_said_in_the_bar_and_a_press_goes_there():
+    asked = question("held", why="It failed 3 times.")
+    waits = work("final fixes", [attempt("final fixes", state="stopped")], [saw("checks", "final fixes", passed=False, **FAILED)],
+                 decisions=[asked], do="owner")
+    bar_, there = screen("""
+        await go('build'); out.push([bar(), $$('meanwhile').querySelector('button').textContent, $$('meanwhile').className]);
+        await back(); out.push(on());
+    """, waits)
+    assert bar_ == ["Final fixes needs you", "Answer it", "you"] and there == "final fixes"
+
+
+def test_the_address_keeps_a_step_they_chose_and_forgets_one_that_is_not_there():
+    this = work("fix", [attempt("fix", state="going")])
+    assert screen("await go('first review'); out.push(on()); await go('fix'); out.push(on(), bar());", this) == ["first review", "fix", ""]
+
+
+def test_old_records_can_still_be_shown():
+    """Work from before the tests had steps of their own, and tests that were run without a time."""
+    old = work("", [attempt("build"), attempt("done")], [saw("checks", "build", sha=OLDER, command="make check", said="9 passed"),
+                                                         saw("checks", "build", 1, sha=SHA, command="make check", said="9 passed")], state="done", tidied="yes")
+    got = screen("for (const one of [...steps()].map((each) => each.attrs['data-step'])) { await go(one); out.push([one, on(), head() !== '']); }", old)
+    assert len(got) == 9 and all(name == there and drawn for name, there, drawn in got)

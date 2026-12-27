@@ -326,6 +326,7 @@ function drawStep(one, step, on, beside) {
     h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('b', {}, step.name, beside && step.kind === 'tests' && h('small', {}, 'meanwhile'), h('span', { class: 'unseen' }, `${after}${STANDS[step.how] ? `: ${STANDS[step.how]}` : ''}`)),
     h('span', { class: `under ${how}`, 'data-under': step.id }, words), bar && h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i')));
 }
+let slid = ''; // whose line is on screen. It only moves in view if it was there before
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function drawSteps(one, columns, on, now) {
   const box = $('steps'), ticks = (each) => each.how === 'going';
@@ -334,9 +335,10 @@ function drawSteps(one, columns, on, now) {
     redraw(box, columns.map((column) => h('li', { class: column.some((each) => each.how !== 'waiting') && 'begun' }, column.length > 1 ? h('div', { class: `both ${column.some((each) => ['going', 'asks', 'stopped'].includes(each.how)) ? 'now' : ''}`, role: 'group', 'aria-label': 'At the same time' }, column.map((each) => drawStep(one, each, on, true))) : h('div', {}, drawStep(one, column[0], on)))));
     box.scrollLeft = left;
   }
-  if (fresher('stepsat', [one.task.id, on, now.id, small.matches])) {
+  if (box.clientWidth && fresher('stepsat', [one.task.id, on, now.id, columns.length, small.matches])) {
     const li = (box.querySelector(`[data-step="${CSS.escape(on)}"]`) || box.querySelector(`[data-step="${CSS.escape(now.id)}"]`))?.closest('li');
-    if (li) box.scrollTo?.({ left: li.offsetLeft - (box.clientWidth - li.offsetWidth) / 2, behavior: calm.matches || partFor === '' ? 'auto' : 'smooth' });
+    if (li) box.scrollTo?.({ left: li.offsetLeft - (box.clientWidth - li.offsetWidth) / 2, behavior: calm.matches || slid !== one.task.id ? 'auto' : 'smooth' });
+    slid = one.task.id;
   }
   edges();
 }
@@ -523,6 +525,7 @@ function held(view) {
   return () => { if (el?.isConnected && el.getBoundingClientRect().top !== was) scrollTo(view.scrollTop + el.getBoundingClientRect().top - was); };
 }
 export function drawDesk(all) {
+  if (ui.desk.what === 'inbox') slid = '';
   const { desk } = ui, view = $('view'), inboxed = desk.what === 'inbox', one = deskWork();
   let items = [], parts, step = null, columns = [];
   if (inboxed) {

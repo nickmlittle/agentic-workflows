@@ -1161,6 +1161,7 @@ select:hover { border-color: var(--ink); }
 .finding.finding > details > summary { color: var(--ink); font: var(--term); }
 .todo .finding { padding: 6px 0; }
 .todo + .muted { margin-top: 6px; }
+.sec .facts + .prose { margin-top: 8px; }
 .stagehead + .muted .plain, .beside .plain { font: inherit; }
 #agreed[aria-current="true"] { color: var(--ink); font-weight: 700; }
 .refused { margin: 2px 0 8px; } .refused dt { color: var(--quiet); font: var(--small); } .refused dd { margin: 0 0 6px; } .refused pre { white-space: pre-wrap; }

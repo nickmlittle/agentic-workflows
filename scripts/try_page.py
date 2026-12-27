@@ -306,7 +306,7 @@ class World:
         want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
                 "serious": ("final fixes", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
-                "back": ("final fixes", 3), "long": ("third review", 4),
+                "back": ("final fixes", 3), "long": ("review 3", 4),
                 **dict.fromkeys(("both", "broken", "counts", "nothing", "slow"), ("first review", 5))}.get(self.state)
         if want != (stage, number) or self.state in self.once or (self.state == "back" and "final 2" not in self.once):
             return
@@ -631,9 +631,10 @@ class Drives:
             self.until(lambda: self.tests_go(state), "the tests")
         else:
             if state == "long":
+                first = self.question("merge")
                 self.answer("merge", "first", words="Let the packing list say it in the buyer's language too.")
-                if not self.world.held.wait(20):  # nobody has read it since
-                    self.answer("merge", "round")
+                self.until(lambda: any(one["id"] != first["id"] for one in self.open("merge")), "another question")
+                self.answer("merge", "round")  # nobody has read that yet
             if not self.world.held.wait(PATIENCE):
                 raise SystemExit("It never got there.")
             if state in PACES:
