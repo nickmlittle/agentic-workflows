@@ -310,10 +310,56 @@ class StoreContract:
         two = store.new(tickets.Draft(title="Two")).id
 
         for status in tickets.STATUSES:
-            store.set_status(one, status)
-            assert store.show(one).status == status
+            if status != "dropped":
+                store.set_status(one, status)
+                assert store.show(one).status == status
 
+        store.set_status(one, "done")
         assert [ticket.id for ticket in store.open_tickets()] == [two]
+
+    def test_a_dropped_ticket_says_why_and_leaves_the_list(self, store, written):
+        before = asdict(store.show(written))
+        new, other = (store.new(tickets.Draft(title=title)).id for title in ("New", "Other"))
+
+        store.drop(written, f" {AWKWARD}\n", (new, other, new))
+
+        shown = asdict(store.show(written))
+        said = [comment["text"] for comment in shown["comments"]]
+        assert {**shown, "comments": before["comments"]} == {**before, "status": "dropped"}
+        assert said == [
+            AWKWARD, f"Dropped: {AWKWARD.strip()}\n\nReplaced by: #{new}, #{other}"
+        ]  # fmt: skip
+        assert written not in [ticket.id for ticket in store.open_tickets()]
+
+    def test_a_dropped_ticket_can_be_taken_up_again_or_called_done(self, store):
+        ticket = store.new(tickets.Draft(title="One")).id
+
+        for status in ("done", "ready"):
+            store.drop(ticket, "Not needed.")
+            assert store.show(ticket).status == "dropped"
+            store.set_status(ticket, status)
+            assert store.show(ticket).status == status
+
+        assert [one.id for one in store.open_tickets()] == [ticket]
+        assert store.show(ticket).comments[0].text == "Dropped: Not needed."
+
+    def test_nothing_is_dropped_without_a_reason_or_for_a_ticket_that_is_not_there(self, store):
+        ticket = store.new(tickets.Draft(title="One", status="ready")).id
+
+        for attempt in (
+            lambda: store.set_status(ticket, "dropped"),
+            lambda: store.drop(ticket, " \n"),
+            lambda: store.drop(ticket, "Split.", ("999",)),
+            lambda: store.drop(ticket, "Split.", (ticket,)),
+            lambda: store.drop("999", "Split."),
+            lambda: store.new(tickets.Draft(title="Two", status="dropped")),
+        ):
+            with pytest.raises(AeError):
+                attempt()
+
+        [still] = store.open_tickets()
+        assert still.status == "ready"
+        assert list(store.show(ticket).comments) == []
 
     def test_links_are_added_to_those_already_there(self, store):
         epic, a, b, ticket = (

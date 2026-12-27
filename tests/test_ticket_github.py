@@ -63,6 +63,16 @@ def test_a_closed_issue_is_done_whatever_its_labels_say(store, github):
     assert store.show("1").status == "done"
 
 
+def test_an_issue_ae_did_not_drop_is_never_shown_as_dropped(store, github):
+    """Issues closed as not planned before ae had the status stay as they were."""
+    github.add("Before", closed=True).reason = "NOT_PLANNED"
+    github.add("Opened again by hand", labels=["dropped", "ready"])
+    github.add("Then merged", labels=["dropped"], closed=True)
+
+    assert [store.show(number).status for number in "123"] == ["done", "ready", "done"]
+    assert [ticket.id for ticket in store.open_tickets()] == ["2"]
+
+
 # Writing
 
 
@@ -83,6 +93,80 @@ def test_a_new_status_keeps_the_other_labels(store, github):
     store.set_status("1", "done")
     assert github.issues[1].labels == ["bug", "owner merges"]
     assert github.issues[1].state == "CLOSED"
+
+
+def test_a_dropped_ticket_is_closed_as_not_planned(store, github):
+    issue = github.add("One", labels=["bug", "Ready", "owner merges"])
+
+    store.drop("1", "Not needed.")
+
+    assert (issue.state, issue.reason) == ("CLOSED", "NOT_PLANNED")
+    assert issue.labels == ["bug", "owner merges", "dropped"]
+
+
+def test_what_was_called_done_can_still_be_called_dropped(store, github):
+    """GitHub takes a reason only from an issue that's opened or closed by it."""
+    issue = github.add("One", closed=True)
+
+    store.drop("1", "Never built.")
+    assert (issue.state, issue.reason, issue.labels) == ("CLOSED", "NOT_PLANNED", ["dropped"])
+
+    store.set_status("1", "done")
+    assert (issue.state, issue.reason, issue.labels) == ("CLOSED", "COMPLETED", [])
+
+
+def test_an_issue_closed_before_is_not_opened_to_say_the_same(store, github):
+    github.add("One", closed=True).reason = "NOT_PLANNED"
+
+    store.set_status("1", "done")
+    store.drop("1", "Never built.")
+
+    assert not [payload for _, _, payload in github.writes if payload.get("state") == "open"]
+    assert store.show("1").status == "dropped"
+
+
+@pytest.mark.parametrize("breaks", ["_change", "_rest"], ids=["reply lost", "close fails"])
+@pytest.mark.parametrize("change", ["drop", "done"])
+def test_one_left_open_while_its_reason_changes_says_so(
+    store, github, monkeypatch, change, breaks
+):
+    """`_change` breaks before the reply to opening it, and `_rest` after."""
+    issue = github.add("One", labels=["dropped"] if change == "done" else [], closed=True)
+    issue.reason = "NOT_PLANNED" if change == "done" else "COMPLETED"
+    attempt = {
+        "drop": lambda: store.drop("1", "Never built."),
+        "done": lambda: store.set_status("1", "done"),
+    }[change]
+    really = getattr(github, breaks)
+
+    def then_break(*args):
+        reply = really(*args)
+        github.broken["PATCH"] = "HTTP 502"
+        return reply
+
+    monkeypatch.setattr(github, breaks, then_break)
+    if change == "drop":
+        monkeypatch.setattr(store, "comment", lambda *_: None)  # so that only the PATCH breaks
+    with pytest.raises(AeError, match="may still be open.*HTTP 502") as error:
+        attempt()
+    assert "again" in error.value.next_step
+    assert issue.state == "OPEN"
+
+    monkeypatch.setattr(github, breaks, really)
+    github.broken.clear()
+    attempt()
+    assert store.show("1").status == ("dropped" if change == "drop" else "done")
+
+
+def test_a_drop_that_stops_after_its_reason_says_so(store, github):
+    github.add("One", labels=["ready"])
+    github.broken["PATCH"] = "HTTP 502"
+
+    with pytest.raises(AeError, match="reason is on ticket 1, but.*HTTP 502") as error:
+        store.drop("1", "Not needed.")
+
+    assert "ae ticket show 1" in error.value.next_step
+    assert store.show("1").status == "ready"
 
 
 BY_HAND = "**For:** you\r\n\r\n**Touches:** login page\r\n\r\n**Level:** high"
@@ -268,6 +352,7 @@ def test_a_failure_stops_with_the_reason_and_never_uses_files(store, github, hom
         lambda: store.new(tickets.Draft(title="Two", parent="1")),
         lambda: store.comment("1", "hello"),
         lambda: store.set_status("1", "ready"),
+        lambda: store.drop("1", "Not needed."),
         lambda: store.edit("1", tickets.Changes(title="New")),
     ):
         with pytest.raises(AeError, match=said.split(" (")[0]) as error:

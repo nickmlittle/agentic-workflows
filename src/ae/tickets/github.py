@@ -1,8 +1,8 @@
 """Tickets as GitHub Issues, through `gh`.
 
-Type, priority and status are plain labels, and a closed issue is done. What a ticket
-touches is the last line of its text. The rest is GitHub's own: sub-issues for the
-parent, and "blocked by".
+Type, priority and status are plain labels, and a closed issue is done, or dropped if it
+has that label and wasn't closed as completed. What a ticket touches is the last line of
+its text. The rest is GitHub's own: sub-issues for the parent, and "blocked by".
 """
 
 from __future__ import annotations
@@ -21,11 +21,12 @@ from ae.settings import ProjectSettings, data_dir
 NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
 NOT_SIGNED_IN = 4  # gh's exit code for it
 TOUCHES = "**Touches:** "
+REASONS = {"done": "completed", "dropped": "not_planned"}  # GitHub's, for closing an issue
 PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
 A_LOOK = 4.0  # seconds to look for tickets that are there already
 
 ISSUE = """
-    id number title body state repository { nameWithOwner }
+    id number title body state stateReason repository { nameWithOwner }
     labels(first: 100) { nodes { name } }
     parent { id number repository { nameWithOwner } }
     blockedBy(first: 100) { nodes { id number repository { nameWithOwner } } }
@@ -197,7 +198,7 @@ class GitHubIssues(tickets.Store):
         links += [(WAIT_FOR, other) for other in dict.fromkeys(draft.blocked_by)]
         found = self._look_up(links)
         labels = [draft.type, draft.priority]
-        if draft.status != "done":
+        if draft.status not in tickets.CLOSED:
             labels.append(draft.status)
         text, touches = _unix(draft.text), draft.touches.strip()
         made = self._write(
@@ -225,16 +226,52 @@ class GitHubIssues(tickets.Store):
 
     def set_status(self, ticket: str, status: str) -> None:
         tickets.check_status(status)
+        tickets.check_not_dropped(status)
+        self._set_status(ticket, status)
+
+    def drop(self, ticket: str, reason: str, replaced_by: tuple[str, ...] = ()) -> None:
+        why = tickets.why_dropped(ticket, _unix(reason), replaced_by)
+        for other in replaced_by:
+            self._find(other)
+        self.comment(ticket, why)  # first, so that none is ever dropped without a reason
+        try:
+            self._set_status(ticket, "dropped")
+        except AeError as error:
+            raise AeError(
+                f"The reason is on ticket {ticket}, but something after that failed: {error}",
+                f"See if it's dropped with `ae ticket show {ticket}`. If not, try again.",
+            ) from error
+
+    def _set_status(self, ticket: str, status: str) -> None:
         with self._one_at_a_time():
             issue = self._find(ticket)
             labels = _without(_labels(issue), tickets.STATUSES)
             if status != "done":
                 labels.append(status)
             change: dict[str, Any] = {"labels": labels}
-            state = "CLOSED" if status == "done" else "OPEN"
-            if issue["state"] != state:
-                change["state"] = state.lower()
-            self._check_labels(self._write("PATCH", f"/{ticket}", change), labels)
+            is_closed = issue["state"] == "CLOSED"
+            opens = False
+            if status not in tickets.CLOSED:
+                if is_closed:
+                    change["state"] = "open"
+            elif not is_closed or _ticket(issue).status != status:
+                why = REASONS[status]
+                change.update(state="closed", state_reason=why)
+                # GitHub ignores a new reason for an issue that's closed already.
+                opens = is_closed and issue["stateReason"] != why.upper()
+            try:
+                if opens:
+                    self._write("PATCH", f"/{ticket}", {"state": "open"})
+                made = self._write("PATCH", f"/{ticket}", change)
+            except AeError as error:
+                if not opens:
+                    raise
+                raise AeError(
+                    f"Ticket {ticket} has to be opened again to change why it's closed, "
+                    f"and may still be open: {error}",
+                    f"Try again, and look with `ae ticket show {ticket}`.",
+                ) from error
+            self._check_labels(made, labels)
 
     def edit(self, ticket: str, changes: tickets.Changes) -> None:
         changes.check()
@@ -390,6 +427,12 @@ def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
     def labelled(choices: tuple[str, ...]) -> str:
         return next((choice for choice in choices if choice in names), "")
 
+    # Neither the label nor the reason is enough: people close and open issues by hand too.
+    is_dropped = "dropped" in names and issue["stateReason"] != "COMPLETED"
+    if issue["state"] == "CLOSED":
+        status = "dropped" if is_dropped else "done"
+    else:
+        status = labelled(tuple(one for one in tickets.STATUSES if one != "dropped"))
     text, touches = _split(_unix(issue["body"]))
     return tickets.Ticket(
         id=str(issue["number"]),
@@ -397,7 +440,7 @@ def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
         text=text,
         type=labelled(tickets.TYPES),
         priority=labelled(tickets.PRIORITIES),
-        status="done" if issue["state"] == "CLOSED" else labelled(tickets.STATUSES),
+        status=status,
         touches=touches,
         parent=_reference(issue, issue["parent"]) if issue["parent"] else "",
         blocked_by=tuple(

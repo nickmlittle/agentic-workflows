@@ -22,7 +22,9 @@ STATUSES = (
     "in review",
     "later",
     "done",
+    "dropped",
 )
+CLOSED = ("done", "dropped")  # delivered, or never to be. The others are open
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,7 @@ class Draft:
     def check(self) -> None:
         _check_details(self.title, self.type, self.priority, self.touches)
         check_status(self.status)
+        check_not_dropped(self.status)
 
 
 @dataclass
@@ -99,7 +102,7 @@ class Store(ABC):
 
     @abstractmethod
     def open_tickets(self) -> list[Ticket]:
-        """Every ticket that isn't done. Comments may be left out."""
+        """Every ticket that isn't done or dropped. Comments may be left out."""
 
     @abstractmethod
     def show(self, ticket: str) -> Ticket: ...
@@ -111,7 +114,12 @@ class Store(ABC):
     def comment(self, ticket: str, text: str) -> None: ...
 
     @abstractmethod
-    def set_status(self, ticket: str, status: str) -> None: ...
+    def set_status(self, ticket: str, status: str) -> None:
+        """Any but dropped, which needs a reason: see `drop`."""
+
+    @abstractmethod
+    def drop(self, ticket: str, reason: str, replaced_by: tuple[str, ...] = ()) -> None:
+        """Close it as not delivered. Why, and what replaces it, become a comment."""
 
     @abstractmethod
     def edit(self, ticket: str, changes: Changes) -> None:
@@ -124,6 +132,24 @@ class Store(ABC):
 
 def check_status(status: str) -> None:
     _check("status", status, STATUSES)
+
+
+def check_not_dropped(status: str) -> None:
+    if status == "dropped":
+        raise AeError(
+            "A ticket is only dropped with a reason.",
+            'Use `ae ticket status <ticket> dropped --reason "..."`.',
+        )
+
+
+def why_dropped(ticket: str, reason: str, replaced_by: tuple[str, ...]) -> str:
+    """The comment that says so, the same in every store."""
+    if not reason.strip():
+        check_not_dropped("dropped")
+    if ticket in replaced_by:
+        raise AeError(f"Ticket {ticket} can't replace itself.")
+    others = ", ".join(f"#{other}" for other in dict.fromkeys(replaced_by))
+    return f"Dropped: {reason.strip()}" + (f"\n\nReplaced by: {others}" if others else "")
 
 
 def check_link(ticket: str, parent: str, blocked_by: tuple[str, ...]) -> None:
