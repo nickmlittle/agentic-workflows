@@ -175,7 +175,7 @@ class MemoryStore(tickets.Store):
         pass
 
     def open_tickets(self):
-        return [ticket for ticket in self.tickets.values() if ticket.status != "done"]
+        return [ticket for ticket in self.tickets.values() if ticket.status not in tickets.CLOSED]
 
     def show(self, ticket):
         if ticket not in self.tickets:
@@ -197,7 +197,15 @@ class MemoryStore(tickets.Store):
 
     def set_status(self, ticket, status):
         tickets.check_status(status)
+        tickets.check_not_dropped(status)
         self.show(ticket).status = status
+
+    def drop(self, ticket, reason, replaced_by=()):
+        why = tickets.why_dropped(ticket, reason, replaced_by)
+        for other in replaced_by:
+            self.show(other)
+        self.comment(ticket, why)
+        self.show(ticket).status = "dropped"
 
     def edit(self, ticket, changes):
         changes.check()

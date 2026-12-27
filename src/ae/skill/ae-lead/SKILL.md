@@ -75,12 +75,13 @@ For anything else, first say one line: which project it's for, and that you're r
 | `ae ticket edit 14 --priority low --touches "refund screen, emails"` | Changing one that's still being planned: `--title`, `--text`, `--type`, `--priority`, `--touches`. What you don't name stays as it is |
 | `ae ticket comment 14 "Decided by the owner: over 500."` | Decisions and progress, and any change once someone is working on it. The latest comment counts |
 | `ae ticket status 14 "in progress"` | idea, needs decision, ready, in progress, in review, later, done |
+| `ae ticket status 14 dropped --reason "Split in two." --replaced-by 15 --replaced-by 16` | Closing one that won't be delivered. The reason must be given |
 | `ae ticket link 14 --parent 10 --blocked-by 12` | An epic's parts, and real dependencies |
 | `ae ticket edit 14 --no-parent --not-blocked-by 12` | Taking those away again |
 
 **Edit or comment?** Until an agent has the ticket, edit it, so that it reads as one clear plan. `--text` replaces the whole text, so read it first and keep what still holds. If an older comment now says something else, add one that says the text counts. Once it's `in progress` or `in review`, don't edit: its agent has already read it. Comment, and tell the agent with `ae send`.
 
-**Dropping a ticket**, such as one you split into others: tickets are never deleted. Comment why, with the numbers of any that replace it, then `ae ticket status 14 done`. First see what waits for it, as that will look free to start: link those to what they wait for now. If an agent has it, see "A ticket that ends without merging" at the end.
+**Dropping a ticket**, such as one you split into others: tickets are never deleted. Set it to `dropped`, with the reason and any that replace it. **`done` is only for what was delivered**, or dropped work would look delivered. `ae` then names the tickets that waited for it, as they now look free to start: link those to what they wait for now. One that's only for another time is `later`. Leave tickets closed before as they are. If an agent has it, see "A ticket that ends without merging" at the end.
 
 In quotes, a shell may change `$`, backticks and quotation marks. So anything longer than a plain sentence goes through standard input, which `-` reads:
 
@@ -197,6 +198,6 @@ If git refuses, main hasn't moved. Don't try another way. First run the `git sta
 3. `ae ticket status 14 done`, then tell agents whose work it affects to bring main in.
 4. See what can start now.
 
-**A ticket that ends without merging:** look first at what waited for it, as that will look free to start. Say on the ticket why it was dropped, `ae close` its agent, and set it to `done`. `ae finish` refuses if the branch has commits of its own, so tell the owner which folder and branch are left. Removing them is theirs to do.
+**A ticket that ends without merging:** `ae close` its agent, then set it to `dropped` with the reason, and link what waited for it, as under "Tickets". `ae finish` refuses if the branch has commits of its own, so tell the owner which folder and branch are left. Removing them is theirs to do.
 
 If `ae finish` refuses, it says why. Uncommitted files after a merge are either not needed, and their agent deletes them, or they're work, which needs merging first, like any other. If it names a `.env` file, that holds the owner's settings: tell the owner which file, and let them choose. Never copy over theirs or delete it yourself, and never put what's in it on a ticket, in a message or in your answer: only its name. Never delete work or a worktree another way. If it says only the owner can confirm, look at the ticket. **If the ticket or the owner says the work was merged**, it was squashed: ask the owner to run the same command in a terminal of their own, in this folder. If it was dropped, or you can't tell, say so to the owner and don't ask them to confirm: that would delete the work.

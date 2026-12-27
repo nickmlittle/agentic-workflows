@@ -86,6 +86,48 @@ def test_a_command_that_failed_does_not_empty_a_ticket(ae, ask, piped):
     assert ask("show", ticket)["text"] == "Old."
 
 
+def test_dropping_a_ticket_names_what_waited_for_it(ae, ask):
+    big, small, other = (ask("new", title)["id"] for title in ("Big", "Small", "Other"))
+    waits = ask("new", "Search", "--blocked-by", big, "--blocked-by", other)["id"]
+    ask("status", ask("new", "Finished", "--blocked-by", big)["id"], "done")
+
+    said = ae("ticket", "status", big, "dropped", "--reason", "- Split.", "--replaced-by", f"#{small}")
+
+    assert f"Ticket {big} is now: dropped." in said.stdout
+    assert f"{waits}  Search" in said.stdout and "Finished" not in said.stdout
+    assert ask("show", big)["comments"][0]["text"] == f"Dropped: - Split.\n\nReplaced by: #{small}"
+    assert f"(waits for {other})" in ae("ticket", "list").stdout
+
+
+def test_dropping_a_ticket_nobody_waits_for(ae, ask):
+    ticket = ask("new", "One")["id"]
+
+    said = ask("status", ticket, "dropped", "--reason", "-", input=b"Not needed.\n")
+
+    assert said == {"id": ticket, "status": "dropped", "waited": []}
+    assert ask("show", ticket)["comments"][0]["text"] == "Dropped: Not needed."
+    again = ae("ticket", "status", ticket, "dropped", "--reason", "Still not.")
+    assert again.stdout == f"Ticket {ticket} is now: dropped.\n"
+
+
+def test_a_ticket_dropped_without_a_reason_is_told_how(ae, ask):
+    ask("new", "One")
+
+    result = ae("ticket", "status", "1", "dropped")
+
+    assert result.exit_code == 1
+    assert "--reason" in result.stderr
+
+
+def test_a_status_nobody_knows_is_what_is_wrong_whatever_comes_with_it(ae, ask):
+    ask("new", "One")
+
+    result = ae("ticket", "status", "1", "Dropped", "--reason", "Split.")
+
+    assert result.exit_code == 1
+    assert "'Dropped' isn't a ticket status" in result.stderr
+
+
 def test_nothing_open(ae, ask):
     assert ask("list") == {"tickets": []}
     assert "No open tickets" in ae("ticket", "list").stdout
@@ -157,6 +199,15 @@ def test_long_text_can_be_piped_in(ask):
         ["new", "One", "--blocked-by", ""],
         ["new", "One", "--parent", ""],
         ["status", "1", "lost"],
+        ["status", "1", "dropped"],
+        ["status", "1", "dropped", "--reason", " "],
+        ["status", "1", "dropped", "--reason", "-"],
+        ["status", "1", "dropped", "--reason", "Split.", "--replaced-by", "1"],
+        ["status", "1", "dropped", "--reason", "Split.", "--replaced-by", "9"],
+        ["status", "1", "dropped", "--reason", "Split.", "--replaced-by", ""],
+        ["status", "1", "done", "--reason", "Split."],
+        ["status", "1", "done", "--replaced-by", "1"],
+        ["new", "One", "--status", "dropped"],
         ["show", "9"],
         ["new", "two\nlines"],
         ["new", "One", "--touches", "two\nlines"],
