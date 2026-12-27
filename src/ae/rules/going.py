@@ -103,8 +103,9 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
 
 
 def told_before(said: Sequence[tuple[str, str]]) -> str:
-    """What the owner said to agents before this one, each with its stage. This one can't know."""
-    return _listed("The owner said this to the agents before you, and it counts as much:",
+    """What the owner said to agents at this work so far, each with its stage. One that goes on may have
+    heard it, but that's not sure."""
+    return _listed("The owner said this to the agents so far, and it counts as much:",
                    [f"At the {stage}: {words.strip()}" for stage, words in said])
 
 

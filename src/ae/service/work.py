@@ -430,7 +430,7 @@ class Works:
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
-        known = [] if before else self._told_before(work)
+        known = self._told_before(work)
         more = [*([going.told_before(known)] if known else []), *more]
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         attempt = self.store.start(task, work.sha, before)
@@ -467,16 +467,21 @@ class Works:
 
     def _not_heard(self, work: workflow.Work) -> tuple[list[Row], list[Row]]:
         """What the owner said and answered that no agent has heard. Also at a stage before this one,
-        as that may have been skipped since."""
-        talks = [self.store.talk_of(one["id"])["id"] for one in work.attempts if one["role"] != workflow.AE]
+        as that may have been skipped since. Not from before what was agreed changed."""
+        now = [one["id"] for one in work.stages]
+        talks = [
+            self.store.talk_of(one["id"])["id"] for one in work.attempts
+            if one["role"] != workflow.AE and one["stage"] in now
+        ]
         return (
             [one for talk in talks for one in self.store.waiting(talk)],
             [one for talk in talks for one in self.store.untold(talk)],
         )
 
     def _told_before(self, work: workflow.Work) -> list[tuple[str, str]]:
-        """What the owner said and answered to other agents at this work, as it's agreed now."""
-        names, found = {one["id"]: one["name"] for one in work.stages}, []
+        """What the owner said and answered to the agents at this work, as it's agreed now."""
+        over = workflow.given_up(work)
+        names, found = {one["id"]: one["name"] for one in work.stages if one not in over}, []
         for one in work.attempts:
             if one["role"] != workflow.AE and one["stage"] in names:
                 said, answered = self.store.heard(one["id"])
