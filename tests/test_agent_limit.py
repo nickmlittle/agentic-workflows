@@ -14,6 +14,8 @@ from ae.plain import wrap
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 from ae.status import STOPPED
 
+pytestmark = pytest.mark.old
+
 
 @pytest.fixture(autouse=True)
 def shop(repo, standin_tool, standin_terminal, monkeypatch):

@@ -1,0 +1,205 @@
+"""What a pull request has to pass, by what it changes.
+
+    python scripts/checks/needs.py [from] [to]
+
+Without them it looks at the merge that GitHub made to try the pull request: what that adds to
+main. It prints each file with what it needs and why. On GitHub it also tells the workflow,
+and `ready.py` goes by that. If it can't tell what changed it fails, and then nothing can merge.
+
+A file goes by the first rule here that names it. What no rule names needs everything, and
+`tests/test_needs.py` fails until it has one. Then the changed lines are read for words that
+differ between systems. That's meant to find too much rather than too little.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from fnmatch import fnmatchcase
+
+# The jobs in checks.yml. `checks` is always needed. `everything` is all of everything.yml.
+WINDOWS, MAC, INSTALL, EVERYTHING = "windows", "mac", "install", "everything"
+JOBS = ("checks", WINDOWS, MAC, INSTALL, EVERYTHING)
+DOCUMENT = "a document"
+NO_RULE = "no rule names it"
+
+# (files, what they need besides `checks`, why). `*` also matches folders inside folders.
+RULES = [
+    (("docs/*", "README.md", "CONTRIBUTING.md", "PRODUCT.md"), (), DOCUMENT),
+    # The three jobs in checks.yml too, so that a change to them is tried.
+    ((".github/*", "scripts/checks/*"), (WINDOWS, MAC, EVERYTHING), "decides what is checked"),
+    # A Mac has an installer of its own, and its own Pythons for it to find.
+    (
+        ("install.sh", "install.ps1", "bin/ae", "pyproject.toml", ".gitignore"),
+        (WINDOWS, MAC, INSTALL), "installing, or what gets installed",
+    ),
+    (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
+    # A Mac ends a program and what that started in its own way.
+    (
+        ("src/ae/process.py", "src/ae/sessions/program.py", "tests/test_process.py"),
+        (WINDOWS, MAC), "starting and stopping programs",
+    ),
+    (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
+    (("src/ae/service/known.py",), (), "the new engine"),
+    (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
+    (("src/ae/files.py", "src/ae/tickets/files.py"), (WINDOWS,), "files and locks"),
+    (("src/ae/clock.py",), (WINDOWS,), "time"),
+    (("src/ae/cli.py",), (WINDOWS,), "how ae starts, and text encoding"),
+    (("src/ae/owner.py", "src/ae/settings.py"), (WINDOWS,), "the terminal, and the environment"),
+    # Some of the rules that keep work from being lost are only tested with the old Tidy up, and
+    # some of those on what agents may do with how Claude Code is opened in a terminal.
+    (
+        ("src/ae/worktrees.py", "src/ae/commands/worktrees.py", "src/ae/tools/*"),
+        (EVERYTHING,), "the terminal ae's tests guard it too",
+    ),
+    (
+        (
+            "src/ae/__init__.py", "src/ae/briefing.py", "src/ae/commands/__init__.py",
+            "src/ae/commands/tickets.py", "src/ae/errors.py", "src/ae/modules.py",
+            "src/ae/plain.py", "src/ae/projects.py", "src/ae/skill/*",
+            "src/ae/tickets/__init__.py", "src/ae/tickets/github.py", "scripts/privacy_check.py",
+        ),
+        (), "meant to last",
+    ),
+    (
+        (
+            "src/ae/agents.py", "src/ae/break_pages.py", "src/ae/checks.py",
+            "src/ae/commands/agents.py", "src/ae/commands/menu.py", "src/ae/commands/setup.py",
+            "src/ae/commands/terminals.py", "src/ae/hook.py", "src/ae/lead_break.py",
+            "src/ae/lead_dev.py", "src/ae/overview.py", "src/ae/pages.py", "src/ae/panel.py",
+            "src/ae/screen.py", "src/ae/setup.py", "src/ae/setup_pages.py", "src/ae/status.py",
+            "src/ae/terminals/*", "src/ae/tidy_lead.py", "src/ae/tidy_pages.py",
+            "src/ae/vscode_extension/*", "src/ae/window.py", "scripts/a_terminal.py",
+            "scripts/panel_in_a_terminal.py", "scripts/setup_in_a_terminal.py",
+            "scripts/try_vscode.py", "tests/standin_vscode.js",
+        ),
+        (EVERYTHING,), "the terminal ae",
+    ),
+    # A test file has marks of its own: see `by_its_marks`.
+    (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
+    (("tests/standins.py", "tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
+]
+
+# In the changed lines of anything but documents.
+WORDS = [
+    (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate"),
+    (WINDOWS, "shutting down", r"signal|\bSIG[A-Z]+\b|atexit|KeyboardInterrupt|shutdown|thread"),
+    (
+        WINDOWS, "files and locks",
+        r"\bos\.|lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree",
+    ),
+    (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
+    (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
+    (WINDOWS, "text encoding", r"encod|decod|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
+    (WINDOWS, "time", r"\btime\b|datetime|timezone|zoneinfo|strftime|monotonic|\btz"),
+    (WINDOWS, "networking", r"socket|https?\b|urllib|localhost|127\.0\.0\.1|\bports?\b"),
+    (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name"),
+    (
+        MAC, "ending programs on a Mac",
+        r"popen|os\.kill|killpg|setsid|getpgid|setpgid|start_new_session|\bSIG(?:KILL|TERM|INT|HUP)\b"
+        r"|\.terminate\(|\.kill\(",
+    ),
+    (MAC, "what only a Mac does", r"darwin|macos|osascript|launchctl|/Library/"),
+]
+WORDS = [(job, about, re.compile(words, re.IGNORECASE)) for job, about, words in WORDS]
+
+
+def rule_for(name):
+    """What the file needs and why, or None if no rule names it."""
+    for patterns, needs, why in RULES:
+        if any(fnmatchcase(name, pattern) for pattern in patterns):
+            return needs, why
+    return None
+
+
+def by_its_marks(name, text):
+    """The same for a test file, by where its tests run."""
+    if not re.fullmatch(r"tests/test_\w+\.py", name):
+        return None
+    if re.search(r"\bmark\.old\b", text):
+        return (EVERYTHING,), "tests of the terminal ae"
+    if re.search(r"\bmark\.(system|skipif)\b", text):
+        return (WINDOWS,), "tests that differ between systems"
+    return (), "tests"
+
+
+def look(name, text, lines):
+    """What one changed file needs, and why. `text` is all of it, `lines` what changed in it."""
+    needs, why = rule_for(name) or by_its_marks(name, text) or ((EVERYTHING,), NO_RULE)
+    needs, whys = set(needs), [why]
+    if why != DOCUMENT and EVERYTHING not in needs:
+        for job, about, words in WORDS:
+            if job not in needs and any(words.search(line) for line in lines):
+                needs.add(job)
+                whys.append(about)
+    return needs, ", ".join(whys)
+
+
+def git(*args):
+    done = subprocess.run(["git", *args], capture_output=True)
+    if done.returncode:
+        raise SystemExit("Can't tell what changed: " + done.stderr.decode("utf-8", "replace"))
+    return done.stdout.decode("utf-8", "replace")
+
+
+def merged():
+    """Main as it was, and with the pull request in it."""
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+    if len(parents) != 2:
+        raise SystemExit("Can't tell what changed: this isn't the merge that GitHub makes.")
+    return parents[0], "HEAD"
+
+
+def changes(before, after):
+    """Each changed file, with all its text and the lines that changed. A renamed one is two."""
+    plain = ("--no-renames", "--no-ext-diff", "--no-textconv")
+    names = git("diff", *plain, "--name-only", "-z", before, after).split("\0")
+    for name in filter(None, names):
+        there = any(git("ls-tree", "--name-only", "-z", after, "--", f":(literal,top){name}"))
+        text = git("show", f"{after if there else before}:{name}")
+        diff = git("diff", *plain, "--text", "-U0", before, after, "--", f":(literal,top){name}")
+        # After the first `@@`, as before that come the names of the file.
+        lines = diff.partition("\n@@")[2].splitlines()[1:]
+        yield name, text, [line[1:] for line in lines if line[:1] in ("+", "-")]
+
+
+def main(args):
+    before, after = args or merged()
+    looked = [(name, *look(name, text, lines)) for name, text, lines in changes(before, after)]
+    if not looked:
+        raise SystemExit("Can't tell what changed: there's no difference with main.")
+    needs = {"checks"}.union(*(some for _, some, _ in looked))
+    if EVERYTHING in needs:
+        needs.discard(INSTALL)  # it's part of it
+    documents = all(why == DOCUMENT for _, _, why in looked)
+    told = {
+        "needed": json.dumps([job for job in JOBS if job in needs]),
+        "tests": "no" if documents else "yes",
+        # If getting ready fails, that may be this change and not GitHub.
+        "getting_ready": "yes" if any(
+            name.startswith(".github/") or name == "pyproject.toml" for name, _, _ in looked
+        ) else "no",
+    }
+    said = ["Needed: " + ", ".join(job for job in JOBS if job in needs), ""]
+    if documents:
+        said += ["Only documents, so just the privacy check.", ""]
+    said += ["| File | Needs besides Checks | Why |", "| --- | --- | --- |"]
+    said += [
+        f"| `{name}` | {', '.join(job for job in JOBS if job in some) or 'nothing'} | {why} |"
+        for name, some, why in looked
+    ]
+    print("\n".join(said))
+    for variable, text in (
+        ("GITHUB_OUTPUT", "\n".join(f"{name}={value}" for name, value in told.items())),
+        ("GITHUB_STEP_SUMMARY", "\n".join(["### What this change needs", "", *said])),
+    ):
+        if os.environ.get(variable):
+            with open(os.environ[variable], "a", encoding="utf-8") as file:
+                file.write(text + "\n")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main(sys.argv[1:])

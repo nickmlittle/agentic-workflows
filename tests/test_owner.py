@@ -10,6 +10,8 @@ import pytest
 from ae import owner
 from ae.errors import AeError
 
+pytestmark = pytest.mark.system
+
 
 class Terminal(io.StringIO):
     def isatty(self):

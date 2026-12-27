@@ -28,6 +28,8 @@ from ae import agents, lead_break, owner, pages, settings, terminals
 from ae.commands import terminals as opening
 from ae.errors import AeError
 
+pytestmark = pytest.mark.old
+
 LEAD = "shop-lead"
 SIZES = pytest.mark.parametrize("size", [(38, 20), (80, 24)], ids=str)
 

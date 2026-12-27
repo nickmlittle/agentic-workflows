@@ -9,6 +9,8 @@ from ae.checks import Laptop, Look, Program
 from ae.settings import Choice, Settings, ToolSettings
 from ae.setup import suggest
 
+pytestmark = pytest.mark.old
+
 UP, DOWN, ENTER = "\x1b[A", "\x1b[B", "\r"
 GIT = Program("git", True, "2.50.0")
 GH = Program("gh", True, "2.90.0")

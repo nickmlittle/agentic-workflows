@@ -1,202 +1,143 @@
 name: Checks
 
+# What a pull request has to pass before it can merge. CONTRIBUTING.md says what runs when.
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. Runs on main are never cancelled:
-# each has a group of its own, as GitHub also drops a run that waits when another joins it.
+# A new push cancels the older run.
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
-  # The oldest supported Python and a recent one. Both on one Mac, as each Mac is a long wait.
-  mac-tests:
-    name: Tests (macos-latest, Python 3.9 and 3.13)
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-      - name: Python 3.9
-        run: uv run --isolated --python 3.9 pytest
-      - name: Python 3.13
-        if: ${{ !cancelled() }} # Even if 3.9 failed. The job fails if either does.
-        run: uv run --isolated --python 3.13 pytest
-
-  # In parts side by side, as starting git is slow on Windows. The last part is every file that
-  # isn't in another, so a new one is always in one. tests/test_parts.py checks that.
-  windows-tests:
-    name: Tests (windows-latest, Python ${{ matrix.python }}, ${{ matrix.part }})
-    runs-on: windows-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.9", "3.13"]
-        part: [worktrees, tidying up, lead dev, control panel, the rest]
-        include:
-          - part: worktrees
-            files: tests/test_worktrees.py
-          - part: tidying up
-            files: tests/test_tidy_up.py
-          - part: lead dev
-            files: tests/test_lead_dev.py
-          - part: control panel
-            files: tests/test_panel.py tests/test_setup_pages.py
-          - part: the rest
-            files: >-
-              --ignore=tests/test_worktrees.py
-              --ignore=tests/test_tidy_up.py
-              --ignore=tests/test_lead_dev.py
-              --ignore=tests/test_panel.py
-              --ignore=tests/test_setup_pages.py
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: ${{ matrix.python }}
-          enable-cache: false
-      - run: uv run pytest --durations=15 ${{ matrix.files }}
-      - name: Press keys in the control panel
-        if: matrix.part == 'control panel'
-        run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
-
-  # main can't be merged into without a check of each of these names. It runs whatever happened
-  # to the parts, as GitHub lets a skipped check pass.
-  windows-tests-passed:
-    name: Tests (windows-latest, Python ${{ matrix.python }})
-    needs: windows-tests
-    if: ${{ always() }}
+  # For every pull request, so it has to be quick: scripts/checks/times.py has its budget. The
+  # limit is far above that, so that a slow machine isn't taken for a test that hangs.
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    strategy:
-      matrix:
-        python: ["3.9", "3.13"]
-    env:
-      RESULT: ${{ needs.windows-tests.result }}
+    timeout-minutes: 3
+    outputs:
+      needed: ${{ steps.needs.outputs.needed }}
+      getting_ready: ${{ steps.needs.outputs.getting_ready }}
+      over: ${{ steps.times.outputs.over }}
     steps:
-      - name: Every part passed
-        run: test "$RESULT" = success
-
-  install:
-    name: Install (${{ matrix.os }}, ${{ matrix.where }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-        where: [usual places, a folder]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look at the clock
+        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the privacy check reads each commit
           persist-credentials: false
-      # The second run is an upgrade, and has to remember what the first was told.
-      - name: Install twice on a Mac
-        if: runner.os == 'macOS'
+      - name: What this change needs
+        id: needs
+        run: python3 scripts/checks/needs.py
+      - name: Nothing personal
         env:
-          SHELL: /bin/zsh
-          IN_A_FOLDER: ${{ matrix.where == 'a folder' }}
+          FROM: ${{ github.event.pull_request.base.sha }}
+          TO: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/privacy_check.py "$FROM..$TO"
+      # From here on, not for documents only. Anything but a clear "no" runs the tests.
+      - name: Get uv
+        if: steps.needs.outputs.tests != 'no'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.10" # the oldest that ae runs on
+          enable-cache: false
+      - name: Get what the tests need
+        if: steps.needs.outputs.tests != 'no'
+        run: uv sync
+      - name: Tests
+        id: tests
+        if: steps.needs.outputs.tests != 'no'
         run: |
-          if [ "$IN_A_FOLDER" = true ]; then
-            # Have uv download Python too, to see that it goes in the folder.
-            UV_MANAGED_PYTHON=1 ./install.sh --yes --folder "/private/tmp/allowed tools/ae"
-            ./install.sh --yes
-            test ! -e "$HOME/.local/bin/ae"
-            test ! -e "$HOME/.local/bin/uv"
-            test ! -e "$HOME/.local/share/uv"
-            test -n "$(ls "/private/tmp/allowed tools/ae/python")"
-          else
-            ./install.sh --yes
-            ./install.sh --yes
-          fi
-          /bin/zsh -lic 'command -v ae && ae --help'
-      - name: Install twice on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
+          result=0
+          uv run --no-sync pytest -m "not old and not slow" --junitxml=report.xml || result=$?
+          echo "took=$SECONDS" >> "$GITHUB_OUTPUT"
+          exit $result
+      - name: How long it took
+        id: times
+        if: ${{ !cancelled() }}
         env:
-          IN_A_FOLDER: ${{ matrix.where == 'a folder' }}
-        run: |
-          function Install {
-            powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Yes @args
-            if ($LASTEXITCODE) { exit 1 }
-          }
-          if ($env:IN_A_FOLDER -eq 'true') {
-            # Outside the user folder. Have uv download Python too, to see where it goes.
-            $env:UV_MANAGED_PYTHON = '1'
-            Install -Folder 'D:\allowed tools\ae'
-            Remove-Item Env:UV_MANAGED_PYTHON
-            Install
-            foreach ($place in '.local\bin', 'AppData\Roaming\uv', 'AppData\Local\uv') {
-              if (Test-Path "$env:USERPROFILE\$place") { throw "$place is in the user folder" }
-            }
-            if (-not (Get-ChildItem 'D:\allowed tools\ae\python')) { throw 'No Python' }
-          } else {
-            Install
-            Install
-          }
-          # What a new terminal would have.
-          $env:Path = @('Machine', 'User' |
-            ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }) -join ';'
-          (Get-Command ae).Path
-          ae --help
-          exit $LASTEXITCODE
-      # Without -Yes it ends in the setup screen, which needs a real console.
-      - name: Save from the setup screen on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          python -m pip install --quiet pyte==0.8.2 pywinpty==2.0.15
-          python scripts\setup_in_a_terminal.py powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1
-          if ($LASTEXITCODE) { exit 1 }
-          if (-not (Test-Path "$env:USERPROFILE\.config\ae\config.json")) { throw 'Nothing was saved' }
-          if (-not (Test-Path "$env:USERPROFILE\.config\ae\install.txt")) { throw 'It forgot where ae is' }
-      - name: Upgrade on Windows while the control panel is open
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $env:Path = @('Machine', 'User' |
-            ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }) -join ';'
-          python scripts\panel_in_a_terminal.py upgrade powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Yes
-          exit $LASTEXITCODE
+          TESTS: ${{ steps.tests.outputs.took }}
+        run: python3 scripts/checks/times.py report.xml
 
-  vscode:
-    name: The real VS Code (windows-latest)
+  # The next four only when the change needs them. If Checks failed, they don't start.
+  windows:
+    name: Windows
+    needs: checks
+    if: contains(fromJSON(needs.checks.outputs.needed), 'windows')
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: false
-      - run: choco install vscode --yes --no-progress
-      - run: uv run python scripts/try_vscode.py
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests
+        run: uv run --no-sync pytest -m "system and not old" --durations=15
 
-  privacy:
-    name: Nothing personal
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
-      TO: ${{ github.event.pull_request.head.sha || github.sha }}
+  mac:
+    name: Mac
+    needs: checks
+    if: contains(fromJSON(needs.checks.outputs.needed), 'mac')
+    runs-on: macos-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - run: python3 scripts/privacy_check.py "$FROM..$TO"
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests
+        run: uv run --no-sync pytest -m "system and not old" --durations=15
+
+  install:
+    name: Install
+    needs: checks
+    if: contains(fromJSON(needs.checks.outputs.needed), 'install')
+    uses: ./.github/workflows/install.yml
+
+  everything:
+    name: Everything
+    needs: checks
+    if: contains(fromJSON(needs.checks.outputs.needed), 'everything')
+    uses: ./.github/workflows/everything.yml
+
+  # The only check that main asks for. It has to run whatever happened to the others, as GitHub
+  # lets a skipped check pass. tests/test_workflows.py checks that it waits for every job.
+  ready:
+    name: Ready to merge
+    needs: [checks, windows, mac, install, everything]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read # how each job ended
+      checks: read # and what GitHub wrote beside it
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Everything this change needs has passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/checks/ready.py

@@ -4,15 +4,49 @@ The design is in `docs/superpowers/specs/2026-12-24-ae-design.md`.
 
 ## Checks
 
-GitHub runs these on macOS and Windows. Run them before pushing:
+Run these before pushing. They are all the tests, also the ones GitHub leaves for later:
 
 ```sh
 uv run pytest
-uv run --isolated --python 3.9 pytest
+uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-Starting git is slow on Windows. So there the tests run in parts, which `checks.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
+Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`.
+
+| When | What runs |
+| --- | --- |
+| Every pull request | `Checks`, on Linux: the privacy check, then the tests. For documents only, just the privacy check |
+| It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too: the tests marked `system` |
+| It touches installing, starting and stopping programs, or what only a Mac does | `Mac` too, with the same tests. For installing, the real installers on both |
+| It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Everything` |
+| After merging | `Everything`: all tests on both systems and both Pythons, the installers and the real VS Code |
+| Each night, if main changed | The same, and the tests marked `timing` five times over |
+| A tag such as `v1.2` | The same, and an upgrade from the release before |
+
+To see what your change needs: `python3 scripts/checks/needs.py origin/main HEAD`. A new file needs a rule there, or a test fails.
+
+`Ready to merge` says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning.
+
+### Tests for the new engine
+
+- **The budget** on GitHub is 20 seconds for the tests in `Checks` and 30 for the whole job, without the wait for a machine. The job's summary has both, and the slowest tests.
+- **Rules apart from the outside.** Stages, decisions and permissions are plain code, tested without a process, the network or a real wait. Hand the time in, and never sleep.
+- **Simulate the AI tools in the same process** for nearly everything. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed.
+- **The real Claude Code and Codex never run on GitHub,** as they need the owner's sign-in.
+
+A test without a mark runs in `Checks`. The marks:
+
+| Mark | For |
+| --- | --- |
+| `system` | What differs between systems. A test with `skipif` has it already |
+| `slow` | Over a second by nature. It's left out of `Checks`, so mark it `system` too if a change to what it tests needs Windows. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
+| `timing` | What depends on how fast things go |
+| `old` | What only protects the terminal ae. Not for new tests |
+
+### Writing tests
+
+Starting git is slow on Windows. So in `Everything` the tests run there in parts, which `everything.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
 
 Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
 

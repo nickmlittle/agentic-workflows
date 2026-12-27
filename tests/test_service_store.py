@@ -12,6 +12,8 @@ from ae.errors import AeError
 from ae.service import schema
 from ae.service.store import Store
 
+pytestmark = pytest.mark.system
+
 
 @pytest.fixture
 def path(home):
@@ -683,6 +685,7 @@ for number in range(100000):
 """
 
 
+@pytest.mark.timing
 def test_a_real_kill_loses_nothing_that_was_saved(path):
     for lines in (1, 7, 23):
         child = subprocess.Popen([sys.executable, "-c", KILLED, str(path)],

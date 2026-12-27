@@ -9,7 +9,7 @@ from ae import checks, process
 from ae.errors import AeError
 from ae.modules import Found
 
-pytestmark = pytest.mark.usefixtures("only_standins", "gh")
+pytestmark = [pytest.mark.old, pytest.mark.usefixtures("only_standins", "gh")]
 
 
 @pytest.fixture(autouse=True)

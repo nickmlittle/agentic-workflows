@@ -1,0 +1,37 @@
+name: Nightly
+
+# Everything, and the tests that depend on timing several times over. Only if main changed.
+on:
+  schedule:
+    - cron: "17 2 * * *" # not on the hour, when GitHub is busiest
+
+permissions:
+  contents: read
+
+jobs:
+  changed:
+    name: Did main change?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      last: ${{ steps.last.outputs.commit }}
+    steps:
+      - name: The commit of the last night that ran
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/nightly.yml/runs
+        run: |
+          commit=$(gh api "$RUNS?event=schedule&status=completed&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  everything:
+    name: Everything
+    needs: changed
+    # Also when GitHub couldn't say.
+    if: ${{ !cancelled() && needs.changed.outputs.last != github.sha }}
+    uses: ./.github/workflows/everything.yml
+    with:
+      again: true

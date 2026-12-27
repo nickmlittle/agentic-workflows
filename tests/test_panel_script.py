@@ -11,6 +11,8 @@ from test_panel import BUSY, REFUND, TIDE_LEAD, Owner, seen, stopped_clock  # no
 
 from ae import pages, panel
 
+pytestmark = pytest.mark.old
+
 SCRIPT = Path(__file__).parent.parent / "scripts" / "panel_in_a_terminal.py"
 
 

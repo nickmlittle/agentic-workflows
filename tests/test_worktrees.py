@@ -12,6 +12,8 @@ from ae import process, worktrees
 from ae.errors import AeError
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
+pytestmark = pytest.mark.system
+
 
 @pytest.fixture
 def said():
@@ -195,6 +197,7 @@ def test_main_does_not_get_a_worktree(make, git, repo):
     assert not (repo.parent / "shop-main").exists()
 
 
+@pytest.mark.skipif(sys.platform == "linux", reason="It tells capitals apart")
 @pytest.mark.parametrize("place", ["here", "origin"])
 def test_a_name_that_differs_only_in_capitals_is_refused(place, make, git, repo, colleague):
     """Most Macs and Windows would open the other branch, which may be in use."""

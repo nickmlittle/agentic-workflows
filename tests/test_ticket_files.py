@@ -8,6 +8,8 @@ from ae import settings, tickets
 from ae.errors import AeError
 from ae.settings import ProjectSettings
 
+pytestmark = pytest.mark.system
+
 
 @pytest.fixture
 def store():
@@ -142,6 +144,7 @@ def test_text_that_cannot_be_saved_changes_nothing(store, folder):
     assert {file.name for file in folder.iterdir()} == {"1.md", ".lock", ".last"}
 
 
+@pytest.mark.timing
 def test_separate_programs_writing_at_once_lose_nothing(store):
     ticket = store.new(tickets.Draft(title="Busy")).id
     script = (

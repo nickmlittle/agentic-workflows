@@ -219,6 +219,7 @@ def test_it_says_when_a_project_has_no_settings(ae):
     assert ae("ticket", "list").stderr == ""
 
 
+@pytest.mark.system
 def test_text_arrives_as_typed_from_a_real_command_line(ask, in_repo):
     """Typer would otherwise fill in $NAMES, ~ and * on Windows."""
     typed = "$DEMO %DEMO% ~ *"

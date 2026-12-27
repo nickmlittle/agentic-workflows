@@ -18,6 +18,8 @@ from ae.settings import (
     save_settings,
 )
 
+pytestmark = pytest.mark.system
+
 OLD = {"repos_root": "~/Code", "editor": "vim", "warp": {"enabled": False}}
 
 

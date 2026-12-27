@@ -40,6 +40,14 @@ NO_TIDYING = {
 }
 
 
+@pytest.hookimpl(tryfirst=True)  # before the marks are used to choose tests
+def pytest_collection_modifyitems(items):
+    """A test that some system skips is about the system, so it needs no mark that says so."""
+    for item in items:
+        if item.get_closest_marker("skipif"):
+            item.add_marker("system")
+
+
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     home = tmp_path / "home"

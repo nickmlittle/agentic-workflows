@@ -185,6 +185,7 @@ def test_an_edit_reports_labels_github_leaves_out(store, github):
         store.edit("1", tickets.Changes(type="bug"))
 
 
+@pytest.mark.timing
 def test_changes_that_cross_on_the_way_are_all_kept(store, github):
     issue = github.add("One", "Old.\n\n**Touches:** login", ["bug", "high", "idea"])
     github.travel = 0.05
@@ -202,6 +203,7 @@ def test_changes_that_cross_on_the_way_are_all_kept(store, github):
     assert sorted(issue.labels) == ["feature", "high", "ready"]
 
 
+@pytest.mark.timing
 def test_a_change_waits_its_turn_but_not_for_ever(store, github, monkeypatch):
     github.add("One")
     monkeypatch.setattr("ae.tickets.github.PATIENCE", 0.05)

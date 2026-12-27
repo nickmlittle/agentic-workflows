@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.system
+
 WINDOWS = sys.platform == "win32"
 REPO = Path(__file__).resolve().parents[1]
 FLAGS = {"--folder": "-Folder", "--uv": "-Uv", "--python": "-Python", "--yes": "-Yes"}
