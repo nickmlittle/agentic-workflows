@@ -21,6 +21,7 @@ import threading
 import time
 import traceback
 from contextlib import suppress
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -28,6 +29,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl
 
 from ae.errors import AeError
+from ae.rules import workflow
 from ae.service import known
 from ae.service.store import Store
 
@@ -59,7 +61,7 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 
-TEXT, TEXTS, NUMBER = "text", "a list of texts", "a number"
+TEXT, TEXTS, NUMBER, SWITCH = "text", "a list of texts", "a number", "true or false"
 
 # What each request must have, and what it may have. Its name is the method's in `Requests`.
 GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
@@ -67,6 +69,9 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "conversation": ({"id": TEXT}, {"before": NUMBER, "most": NUMBER}),
     "changes": ({"after": NUMBER}, {}),
     "folders": ({}, {}),
+    "work": ({"id": TEXT}, {}),
+    "files": ({"task": TEXT}, {"stage": TEXT, "since": TEXT}),
+    "tools": ({}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -79,6 +84,11 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "again": ({"conversation": TEXT}, {}),
     "fresh": ({"conversation": TEXT}, {}),
     "retry": ({"decision": TEXT, "part": TEXT}, {}),
+    "hold": ({"task": TEXT}, {}),
+    "carry_on": ({"task": TEXT}, {}),
+    "drop": ({"task": TEXT}, {"why": TEXT}),
+    "network": ({"task": TEXT, "on": SWITCH}, {}),
+    "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
 }
 # Without the key.
 OPEN, KEY = "/api/open", "/api/key"
@@ -186,6 +196,46 @@ class Requests:
     def retry(self, decision: str, part: str) -> dict:
         self.store.decision(decision)
         self.runner.retry(decision, part)
+        return {}
+
+    # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
+
+    def work(self, id: str) -> dict:
+        """All that's on record of it, and what comes next. `changes` says when to ask for it again."""
+        work, doing = self.store.work(id), self.runner.doing(id)
+        now = workflow.next_step(work)
+        return {
+            "work": asdict(work), "worker_conversations": self.store.talks(id),
+            "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
+            "doing": doing, "network": workflow.may_use_network(work),
+        }
+
+    def files(self, task: str, stage: str = "", since: str = "") -> dict:
+        """What changed at that stage, after that commit, or in all of the work. It's what an agent wrote: show it as text."""
+        return self.runner.files(task, stage, since)
+
+    def tools(self) -> dict:
+        """The AI tools an agent can have."""
+        return {"tools": self.runner.tools()}
+
+    def hold(self, task: str) -> dict:
+        self.runner.hold(task)
+        return {}
+
+    def carry_on(self, task: str) -> dict:
+        self.runner.carry_on(task)
+        return {}
+
+    def drop(self, task: str, why: str = "") -> dict:
+        self.runner.drop(task, why)
+        return {}
+
+    def network(self, task: str, on: bool) -> dict:
+        self.runner.network(task, on)
+        return {}
+
+    def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> dict:
+        self.runner.use(task, role, tool, model, effort)
         return {}
 
     def _tell(self, runner: Callable[[Any], None], what: Any) -> None:
@@ -466,8 +516,8 @@ def _fitting(given: Any, must: dict[str, str], may: dict[str, str]) -> dict[str,
 
 
 def _fits(value: Any, wanted: str) -> bool:
-    if wanted == NUMBER:
-        return type(value) is int
+    if wanted in (NUMBER, SWITCH):
+        return type(value) is (int if wanted == NUMBER else bool)
     if wanted == TEXTS:
         return isinstance(value, list) and all(_fits(one, TEXT) for one in value)
     if not isinstance(value, str):

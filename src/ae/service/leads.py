@@ -17,7 +17,7 @@ from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, lead
 from ae.service import Runner, making
-from ae.service.desk import Desk, as_row, tickets_of
+from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
 from ae.service.store import Store
 from ae.status import STOPPED
@@ -50,9 +50,11 @@ class Leads(Runner):
         store: Store,
         tool: Callable[[str], sessions.SessionTool] = sessions.get,
         clock: Callable[[], float] = time.time,
+        works: Any = None,
     ) -> None:
+        """With `works`, a lead can propose a piece of work and say how it's going."""
         super().__init__(store)
-        self.tool, self.clock = tool, clock
+        self.tool, self.clock, self.works = tool, clock, works
         self._leads: dict[str, Lead] = {}
         self._lock = threading.Lock()
         self._closed = False
@@ -109,6 +111,8 @@ class Leads(Runner):
             one.join()
 
     def _of(self, conversation: str) -> Lead:
+        if self.store.attempt_of(conversation):  # or a lead would go on in it, and answer for the worker
+            raise AeError("That's the conversation with a worker, and not with the lead.")
         with self._lock:
             if self._closed:
                 raise AeError("ae is stopping.")
@@ -192,7 +196,7 @@ class Lead:
                 session = self._session if self._row == one["session"] else None
             if session and answers:
                 try:
-                    session.answer(one["ask"], _as_answer(answers))
+                    session.answer(one["ask"], as_answer(answers))
                 except (sessions.Closed, sessions.Over):
                     pass  # it's told as news, if it still matters
         self.wake(again=True)
@@ -346,8 +350,8 @@ class Lead:
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
-                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"])), self._store.briefing(row["id"]) or self._briefing()]),
-            tools=Desk(self._store, project, self._conversation).tools(),
+                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)), self._store.briefing(row["id"]) or self._briefing()]),
+            tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder),
@@ -394,6 +398,7 @@ class Lead:
         return lead.briefing(
             project["name"], self._store.decisions(project["id"]), open_tickets,
             self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
+            in_lines(self._store, project["id"]) if self._leads.works else None,
         )
 
     def _end_session(self) -> None:
@@ -535,7 +540,7 @@ def aliases(folder: Path, never: Sequence[str] = lead.NEVER) -> tuple[str, ...]:
     return ()
 
 
-def _as_answer(answers: list[Row]) -> sessions.Answer:
+def as_answer(answers: list[Row]) -> sessions.Answer:
     first = answers[0]
     if first["kind"] == decisions.PERMISSION:
         return sessions.Answer(yes=first["choices"] != [decisions.NO], note=first["words"])

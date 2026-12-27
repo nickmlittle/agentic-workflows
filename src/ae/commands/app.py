@@ -29,7 +29,7 @@ def app() -> None:
 
 def run(port: int | None = None) -> None:
     from ae import service
-    from ae.service.leads import Leads
+    from ae.service.work import Team
     from ae.sessions import program
 
     page = Path(service.__file__).with_name("page")
@@ -38,7 +38,7 @@ def run(port: int | None = None) -> None:
     before = {one: signal.signal(one, lambda *_: end.set()) for one in _signals()}
     try:
         program.end_leftovers()
-        with service.start(page, Leads, port or service.PORT, webbrowser.open) as running:
+        with service.start(page, Team, port or service.PORT, webbrowser.open) as running:
             with files.noted(_address_file(), running.server.name):
                 print("ae is running. Your browser opens its page.")
                 print("Keep this window open, and press Ctrl-C here to stop. `ae app` opens the page again.")

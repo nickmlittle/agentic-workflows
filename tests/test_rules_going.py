@@ -1,0 +1,252 @@
+"""Whose turn it is, what agents are asked, what comes of their reports, and how it's going in words."""
+
+import pytest
+from test_rules_workflow import AGREED, BASE, ONE, THREE, TWO, Made, at
+
+from ae import sessions
+from ae.rules import going, workflow
+
+MUST = {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": "Oil it."}
+
+
+def made(name="a", base=None, answered=None, **task):
+    one = Made(approved=False)
+    one.task.update({"id": name * 8, "base": base, "ticket_is": "", "tidied": "", "why": "", **task})
+    for stage in one.stages:
+        stage["why"] = ""
+    if answered:
+        one.answered("work", ["yes"], answered=answered, question="Start this work?",
+                     options=[{"id": "yes", "label": "Yes, start it"}])
+    return one
+
+
+# Whose turn it is
+
+
+def test_the_first_that_was_approved_goes_first_and_one_that_has_begun_before_all():
+    early, late, never = made("a", answered="1"), made("b", answered="2"), made("c")
+    assert going.turn([late.work, never.work, early.work]).task["id"] == "a" * 8
+    late.task["base"] = "x"
+    assert going.turn([late.work, never.work, early.work]).task["id"] == "b" * 8
+    assert going.turn([never.work]) is None and going.turn([]) is None
+
+
+@pytest.mark.parametrize("state", ["done", "dropped"])
+def test_what_is_over_has_no_turn(state):
+    assert going.turn([made(base="x", answered="1", state=state).work]) is None
+
+
+def test_one_that_waits_for_the_owner_keeps_its_turn():
+    waits, next_one = made("a", base="x", answered="2", held="You stopped it."), made("b", answered="1")
+    assert going.turn([next_one.work, waits.work]).task["id"] == "a" * 8
+
+
+# The ticket
+
+
+@pytest.mark.parametrize("task, status", [
+    ({}, ""), ({"base": "x"}, "in progress"), ({"base": "x", "state": "dropped"}, ""),
+    ({"base": "x", "state": "done"}, "done"), ({"base": "x", "ticket_is": "in review"}, "in review"),
+])
+def test_what_ae_makes_the_ticket(task, status):
+    assert going.ticket_status(made(answered="1", **task).work) == status
+
+
+def test_it_is_in_review_once_the_merge_was_asked_about():
+    one = made(base=Made().task["base"], answered="1").to_the_merge()
+    assert going.ticket_status(one.work) == "in progress"
+    one.answered("merge", ["no"])
+    assert going.ticket_status(one.work) == "in review"
+
+
+# What they're asked
+
+
+def test_a_builder_is_told_what_was_agreed_and_what_the_owner_added():
+    one = made(base="x", answered="1")
+    one.decisions[0]["words"] = "Use the green paint."
+    asked = going.asked(one.work, ["The owner says: Hurry."])
+    for part in ("The gate shuts by itself.", "- Let go of it, and it shuts.", "- Use the green paint.", "`make check`",
+                 "Build it, and commit it."):
+        assert part in asked
+    assert asked.endswith("The owner says: Hurry.")
+
+
+def test_a_reviewer_is_told_the_commit_and_nothing_that_others_found():
+    asked = going.asked(at("second review").work)
+    assert f"git diff {Made().task['base']}...{TWO}" in asked and "found" not in asked
+
+
+def test_a_reviewer_does_not_see_what_came_in_from_main_as_part_of_the_work():
+    one = at("second review")
+    one.stages[-3]["sha"] = None
+    one.saw(workflow.MAIN, THREE, main="b" * 40, before=TWO)
+    assert f"git diff {'b' * 40}..." in going.asked(one.work)
+
+
+def test_findings_go_by_their_number_and_so_do_the_answers():
+    one = at("fix")
+    one.findings[0].update(MUST)
+    one.finds("note")
+    one.findings[1].update(place="", text="Nice.", fix="", stage=one.findings[0]["stage"])
+    asked = going.asked(one.work)
+    assert "1. (must fix at gate.txt:1) It squeaks.\n   They'd do this: Oil it." in asked
+    waits = one.work.to_answer
+    report = {"answers": [{"finding": " #1. ", "state": "left", "came": "It's old."}, {"finding": "7", "state": "fixed"},
+                          {"finding": None, "state": "fixed"}]}
+    assert going.answers_to(waits, report) == {"f1": {"state": "left", "came": "It's old."}}
+
+
+@pytest.mark.parametrize("answer", [
+    {"state": "left", "came": ""}, {"state": "open", "came": "x"}, {"state": "left"}, {},
+])
+def test_an_answer_that_says_nothing_is_none(answer):
+    assert going.answers_to([{"id": "f1"}], {"answers": [{"finding": "1", **answer}]}) == {}
+    assert going.answers_to([{"id": "f1"}], {}) == {}
+
+
+def test_one_that_goes_on_after_checks_that_failed_is_told_what_they_said():
+    one = made(base="x", answered="1")
+    one.began()
+    one.ended()
+    one.saw(workflow.LOOK, ONE)
+    one.saw(workflow.CHECKS, ONE, passed=False, command="make check", why="It ended with 1.", said="x" * 9000 + "the end")
+    asked = going.asked_to_go_on(one.work)
+    assert "they failed. It ended with 1." in asked and asked.count("x") < 8100 and "the end" in asked
+
+
+def test_checks_that_passed_but_left_files_are_told_with_what_helps():
+    one = made(base=BASE, answered="1")
+    one.began()
+    one.ended()
+    one.saw(workflow.LOOK, ONE)
+    one.saw(workflow.CHECKS, ONE, passed=False, command="make check", code=0, why="They left a.pyc.", said="passed")
+    asked = going.asked_to_go_on(one.work)
+    assert "they failed" not in asked and "They left a.pyc." in asked and "`.gitignore`" in asked
+
+
+@pytest.mark.parametrize("how, state, words", [
+    ("", "stopped", "You were stopped in the middle"), ("told more", "stopped", "The owner said something as you ended"),
+    ("unfinished", "failed", "It isn't finished yet"), ("limit", "failed", "You were stopped in the middle"),
+])
+def test_one_that_goes_on_is_told_why(how, state, words):
+    one = made(base="x", answered="1")
+    one.began()
+    one.ended(state, how=how, why="So.")
+    assert words in going.asked_to_go_on(one.work)
+
+
+# What came of it
+
+
+@pytest.mark.parametrize("ended, told", [
+    (("reported", "", "builder", {"finished": True}), ("finished", "", "")),
+    (("reported", "", "reviewer", {}), ("finished", "", "")),
+    (("reported", "", "builder", {"finished": False, "left": ["a", "b"]}),
+     ("failed", "unfinished", "The builder says that it isn't finished. a; b")),
+    (("reported", "", "builder", {"summary": "Hm."}),
+     ("failed", "unfinished", "The builder says that it isn't finished. Hm.")),
+    (("stopped", "", "builder", {}, "You stopped it."), ("stopped", "", "You stopped it.")),
+    (("stopped", "", "builder", {}), ("failed", "", "It was interrupted.")),
+    (("lost", "Gone", "builder", {}), ("stopped", "lost", "Gone")),
+    (("failed", "It broke.", "builder", {}), ("failed", "", "It broke.")),
+    (("limit", "Until 6.", "builder", {}), ("failed", "limit", "Until 6.")),
+])
+def test_how_an_attempt_ended(ended, told):
+    assert going.how_it_ended(*ended) == told
+
+
+def test_a_review_is_ready_only_without_anything_to_fix():
+    assert going.findings_of({"findings": [{"weight": "note"}]}) == ([{"weight": "note"}], True)
+    assert going.findings_of({"findings": [MUST]}) == ([MUST], False) and going.findings_of({}) == ([], True)
+
+
+# In words
+
+
+@pytest.mark.parametrize("one, says", [
+    (made(), "waits for the owner's approval"), (made(state="done"), "done and merged"),
+    (made(state="dropped", why="No need."), "stopped. No need."),
+    (made(answered="1"), "ae makes its worktree"), (made(answered="1", base=BASE), "build: ae is about to start it"),
+    (made(answered="1", base="x", held="Codex is gone."), "build: waits for the owner. Codex is gone."),
+])
+def test_how_it_goes_in_a_line(one, says):
+    assert going.in_a_line(one.work) == f"- {'a' * 8} The gate (ticket 14): {says}"
+
+
+def test_one_that_waits_its_turn_says_so():
+    assert going.in_a_line(made(answered="1").work, has_turn=False).endswith("waits until the work before it is over")
+
+
+def test_all_of_one_keeps_what_ae_knows_apart_from_what_an_agent_says():
+    one = made(base=Made().task["base"], answered="1").to_the_merge()
+    one.attempts[1]["said"] = {"summary": "All fine.", "unchecked": ["The wind."]}
+    one.findings[0].update(MUST, came="Oiled.")
+    told = going.described(one.work)
+    assert "- (first review, must fix) gate.txt:1: It squeaks. Now: the builder says it's fixed: Oiled." in told
+    assert f"The last checks that ae ran itself, for commit {TWO[:12]}: passed." in told
+    assert "What the agents say they didn't check. ae doesn't know more about that:\n- first review: The wind." in told
+    assert "What the agents said of their own work, which proves nothing:\n- reviewer: All fine." in told
+    assert "- final fixes, by Claude Code: skipped" in told
+
+
+def test_every_step_there_is_can_be_said():
+    steps = {workflow.ASK, workflow.PLACE, workflow.START, workflow.SKIP_IT, workflow.RUNNING, workflow.LOOK_AT_IT,
+             workflow.CHECK, workflow.READ, workflow.FINISH, workflow.ADD_ROUND}
+    assert set(going.NEXT) == steps
+
+
+# When it can't go on by itself
+
+
+def test_the_tools_that_can_be_chosen_are_the_ones_there_are():
+    assert set(workflow.TOOLS) == set(sessions.NAMES)
+    assert all(sessions.get(name).label == label for name, label in workflow.TOOLS.items())
+
+
+def held(one):
+    ways = [{"tool": name, "model": "auto", "effort": "auto", "not_held": ""} for name in workflow.TOOLS]
+    return [each["id"] for each in workflow.options(one.work, "held", ways)]
+
+
+def test_what_can_be_chosen_when_it_waits():
+    one = at("build")
+    assert workflow.why_not_ask(one.work, "held") == "It doesn't wait for you."
+    one.task["held"] = "You stopped it"
+    assert workflow.why_not_ask(one.work, "held") == ""
+    assert workflow.question(one.work, "held") == "The gate waits for you. You stopped it. What should happen?"
+    assert held(one) == ["again", "use codex", "drop"]
+    one = at("first review")
+    one.task["held"] = "You stopped it."
+    assert held(one)[1] == "use claude"
+    one = at("done")
+    one.task["held"] = "Someone is in the way."
+    assert held(one) == ["again", "drop"]
+
+
+def test_it_does_not_ask_that_while_another_question_is_open():
+    one = at("done")
+    one.answered("merge", None)
+    one.decisions[-1]["state"] = "open"
+    assert workflow.why_it_waits(one.work) == ""
+
+
+def test_what_the_owner_says_with_carry_on_counts_but_not_after_a_change():
+    one = at("build")
+    one.task["held"] = "You stopped it."
+    one.answered("held", ["again"], words="Use oil.")
+    one.task["held"] = ""
+    assert workflow.given(one.work)["words"] == ["Use oil."]
+    one.task["agreed"] = {**AGREED, "what": "Another gate."}
+    assert "Use oil." not in workflow.given(one.work)["words"]
+
+
+def test_only_what_the_last_report_of_a_stage_left_out_is_shown():
+    one = at("build")
+    one.began()
+    one.ended(said={"unchecked": ["Old"]})
+    one.began()
+    one.ended(said={"unchecked": ["The wind."]})
+    one.began()
+    one.ended("failed", said={"unchecked": ["Never mind"]})
+    assert workflow.unchecked(one.work) == [{"stage": "build", "text": "The wind."}]

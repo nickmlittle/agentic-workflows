@@ -228,6 +228,12 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """CREATE INDEX entry_rev ON entry (rev)""",
         """CREATE INDEX entry_session ON entry (session, state)""",
     ),
+    (
+        # After the merge: `yes` once its worktree is gone, or why it's still there.
+        """ALTER TABLE task ADD COLUMN tidied TEXT NOT NULL DEFAULT ''""",
+        # The last status that ae gave its ticket.
+        """ALTER TABLE task ADD COLUMN ticket_is TEXT NOT NULL DEFAULT ''""",
+    ),
 )
 
 

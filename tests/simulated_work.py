@@ -1,0 +1,231 @@
+"""One piece of work with everything real but the AI tools, the checks and GitHub.
+
+The agents live in the tests' own process, and do what a test says. The engine only goes on when it's
+told, so a test sees each moment, and can end ae at any of them.
+"""
+
+import subprocess
+import threading
+import time
+
+from simulated_leads import Simulated
+
+from ae import sessions, tickets
+from ae.rules import workflow
+from ae.service.desk import tickets_of
+from ae.service.store import Store
+from ae.service.work import Works
+
+AGREED = {
+    "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
+    "repo": "shop", "into": "main", "lands": "laptop",
+}
+AGENTS = {"builder": {"tool": "claude", "model": "big", "effort": "high"},
+          "reviewer": {"tool": "codex", "model": "auto", "effort": "auto"}}
+BUILT = {"summary": "It shuts now.", "finished": True, "unchecked": [], "left": [], "answers": []}
+FINE = {"summary": "It's fine.", "findings": [], "unchecked": ["Whether it shuts in the wind."]}
+MUST = {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": "Oil it."}
+
+
+class Tools:
+    """Claude Code and Codex, each with sessions of its own. `does(session, text)` is what an agent does."""
+
+    def __init__(self):
+        self.each, self.does, self.number = {}, None, 0
+        for name in ("claude", "codex"):
+            tool = self.each[name] = Simulated()
+            tool.name, tool.label = name, {"claude": "Claude Code", "codex": "Codex"}[name]
+            tool.answer = lambda session, text: self.does(session, text)
+            tool._open = self._opens(name, tool._open)
+
+    def _opens(self, name, really):
+        def _open(start, session):
+            opened = really(start, session)
+            if not session:  # two tools never have the same id
+                self.number += 1
+                opened.id = f"{name}-{self.number}"
+                opened._events.get()
+                opened._tell(sessions.Began(opened.id))
+            return opened
+        return _open
+
+    def __call__(self, name):
+        return self.each[name]
+
+    @property
+    def opened(self):
+        return [one for tool in self.each.values() for one in tool.opened]
+
+
+class Bench:
+    """The owner, ae and what's outside of it."""
+
+    def __init__(self, path, repo, commit):
+        self.path, self.repo, self.commit = path, repo, commit
+        self.tools, self.now, self.says = Tools(), 1000.0, {"work": ["yes"], "merge": ["yes"]}
+        self.finds, self.reviewed = [[MUST], []], 0  # what each review comes to
+        self.tools.does = self.does
+        self.seconds = 0.0
+        self.asked = []  # what each agent was asked, with its stage
+        self.open()
+
+    def open(self):
+        self.store = Store(self.path)
+        self.store._db.execute("PRAGMA synchronous = OFF")
+        self.works = Works(self.store, self.tools, lambda: self.now, runs=False)
+        self.works.merging._clock = self.clock
+
+    def clock(self):
+        """For GitHub's checks. Each look at it is ten seconds later."""
+        self.seconds += 10
+        return self.seconds
+
+    def close(self):
+        self.works.close()
+        self.store.close()
+
+    def again(self):
+        """ae ends as it should, and starts once more."""
+        self.close()
+        self.open()
+
+    def killed(self):
+        """ae is gone from one moment to the next, with its agents. None of it can save anything more."""
+        self.store.close()
+        self.works.close()
+        self.open()
+
+    # What the owner does
+
+    def propose(self, title="The gate", ticket=None, **more):
+        projects = self.store.state()["projects"]
+        chat = (self.store.state()["conversations"][0]["id"] if projects else
+                self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"])
+        if ticket is None:
+            ticket = self.tickets.new(tickets.Draft(title)).id
+        task = self.store.propose(chat, ticket=ticket, title=title, agreed={**AGREED, **more}, agents=AGENTS)["id"]
+        self.task = getattr(self, "task", None) or task
+        return task
+
+    @property
+    def tickets(self):
+        return tickets_of(self.store.state()["projects"][0])
+
+    @property
+    def ticket(self):
+        return self.tickets.show(self.work.task["ticket"])
+
+    @property
+    def work(self):
+        return self.store.work(self.task)
+
+    @property
+    def at_work(self):
+        """The work that an agent is at now."""
+        return next(one for one in (self.store.work(each["id"]) for each in self.store.tasks()) if one.going)
+
+    @property
+    def folder(self):
+        return self.repo.parent / f"{self.repo.name}-{self.work.task['branch']}"
+
+    def open_questions(self):
+        return [one for one in self.store.state()["decisions"] if one["state"] == "open"]
+
+    def question(self, kind=None):
+        (asked,) = [one for one in self.open_questions() if kind in (None, one["kind"])]
+        return asked
+
+    def answer(self, kind, *choices, words=""):
+        self.works.answered(self.store.answer(self.question(kind)["id"], list(choices), words))
+
+    # What agents do
+
+    def git_add(self, folder):
+        for words in (("add", "-A"), ("commit", "-qm", "All")):
+            subprocess.run(["git", *words], cwd=folder, check=True)
+
+    def does(self, session, text):
+        self.asked.append((session, text))
+        stage = self.at_work.stage["name"]
+        if self.at_work.going["role"] == "builder":
+            self.builds(session, stage)
+        else:
+            self.reviews(session, stage)
+
+    def builds(self, session, stage, **report):
+        self.commit(session.start.folder, "gate.txt", f"shut {len(self.asked)} {stage}\n")
+        answers = [{"finding": str(number), "state": "fixed", "came": "Oiled it."}
+                   for number, _ in enumerate(self.at_work.to_answer, 1)]
+        self.reports(session, {**BUILT, "answers": answers, **report})
+
+    def reviews(self, session, stage):
+        number = sum(one["kind"] == "review" and one["passed"] for one in self.at_work.evidence)
+        self.reports(session, {**FINE, "findings": self.finds[number] if number < len(self.finds) else []})
+
+    def reports(self, session, report):
+        worked, told = session.uses("report", **report)
+        assert worked, told
+        session.says(report["summary"])
+
+    # And ae
+
+    def goes_on(self):
+        """Until it waits for the owner, or for an agent that isn't done."""
+        for _ in range(200):
+            self.works.go_on()
+            agent = self.works._agent
+            if not agent:
+                with self.works._new:
+                    if not self.works._woken:
+                        return
+                    self.works._woken = False
+            elif not agent._worker.wait(10):
+                raise AssertionError("the agent never ended")
+        raise AssertionError(f"it never ends: {workflow.next_step(self.work)}")
+
+    def begins(self):
+        """Until an agent is at work that isn't done by itself."""
+        before = self.tools.opened
+        self.works.go_on()
+        assert self.works._agent, workflow.next_step(self.work)
+        self.until(lambda: [one for one in self.tools.opened if one not in before and one.got])
+        return next(one for one in self.tools.opened if one not in before)
+
+    def goes_all_the_way(self):
+        for _ in range(30):
+            self.goes_on()
+            asked = self.open_questions()
+            if not asked:
+                break
+            for one in asked:
+                self.answer(one["kind"], *self.says[one["kind"]])
+        assert self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def says_a_bit(self, session):
+        """Something, in the middle of its turn."""
+        session._said("bit", "I'm on it.")
+        self.until(lambda: self.store.has_worked(self.at_work.going["id"]))
+
+    def until(self, true):
+        end = time.monotonic() + 10
+        while not true():
+            assert time.monotonic() < end, "that never came"
+            threading.Event().wait(0.005)
+
+    def stages(self):
+        return [(one["name"], one["state"]) for one in self.work.stages]
+
+
+def works_as_asked(commit):
+    """What `Tools` do, for whoever has no `Bench`: a builder commits, and a reviewer finds nothing."""
+    def does(session, text):
+        report = next((one for one in session.start.tools if one.name == "report"), None)
+        if report is None:  # the lead
+            return session.says("Hm.")
+        building = "finished" in report.takes["properties"]
+        if building:
+            commit(session.start.folder, "gate.txt", "shut\n")
+        worked, told = session.uses("report", **(BUILT if building else FINE))
+        assert worked, told
+        session.says("It shuts now.")
+    return does

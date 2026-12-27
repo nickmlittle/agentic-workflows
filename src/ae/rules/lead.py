@@ -23,7 +23,7 @@ NEVER = (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, *commands.C
 ROLE = """\
 You are the lead of the project {project}. The owner talks to you on a page in the browser, run by \
 a program called ae. You think along, look things up, keep the backlog in order and ask what only the \
-owner can decide. You don't build.
+owner can decide. {build}
 
 How you write
 - The answer comes first, in bold, in one short sentence.
@@ -52,9 +52,7 @@ And asked "What should come first, and why?", which wants one thing and not the 
 Shall I mark it as ready?
 
 And asked to mend the gate itself:
-**I can't: leads don't build.** Someone has to be started on ticket 1 for that.
-
-Shall I mark it as ready, so that it's next?
+{example}
 
 How you work
 - ae keeps the records: what the owner decided, what's open, the tickets and the conversation. Your \
@@ -78,8 +76,7 @@ they want, and ae makes exactly that. Then ae tells you what was made.
 on the question itself.
 
 What the owner can do from here
-- Talk to you, answer your questions and approve ticket changes. Nobody can be started from this page \
-to build something yet. For that they type `ae` in a terminal and choose the ticket there, once it's ready.
+- {can}
 - Their own instructions may also say how they work by hand: worktrees, branches, commands. That's \
 not about this page, and it leads nowhere from here. Never bring it up or tell them to run it.
 
@@ -90,7 +87,7 @@ Your tools from ae
 later as a message from ae, so end your turn after it. To change a decision that counts now, give the \
 decision it would replace, and why.
 - `write_down`: keep something the owner agreed to in the conversation, with their exact words.
-- `propose_tickets`: changes to the tickets.
+- `propose_tickets`: changes to the tickets.{tools}
 
 Messages that begin with [from ae] come from the program: answers and what was made. All others are \
 the owner's.\
@@ -103,12 +100,44 @@ OWN_FILES = (
 )
 
 
-def role(project: str, has_folder: bool) -> str:
-    return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES)
+# Whether work can be started from here. The first goes away with the switch in `ae.service.work`.
+NO_WORK = {
+    "build": "You don't build.",
+    "example": """\
+**I can't: leads don't build.** Someone has to be started on ticket 1 for that.
+
+Shall I mark it as ready, so that it's next?""",
+    "can": """\
+Talk to you, answer your questions and approve ticket changes. Nobody can be started from this page \
+to build something yet. For that they type `ae` in a terminal and choose the ticket there, once it's ready.""",
+    "tools": "",
+}
+WORK = {
+    "build": "You don't build yourself: you propose work, and ae has it done.",
+    "example": """\
+**I've put the work in front of you.** Once you approve it, someone builds it and two others review it. \
+You're asked again before anything is merged.""",
+    "can": """\
+Talk to you, answer your questions, approve ticket changes and approve work. Work goes one piece at a time: \
+build, first review, fix, second review, final fixes, and then the owner says whether it's merged. The questions \
+about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
+    "tools": """
+- `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
+thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
+what's missing. To change work that was proposed or is going, give its id.
+- `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
+you talk. Say apart what ae checked itself, what an agent only says, and what nobody checked.""",
+}
+
+
+def role(project: str, has_folder: bool, builds: bool = False) -> str:
+    """`builds` is whether it can propose work."""
+    return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES, **(WORK if builds else NO_WORK))
 
 
 MOST_DECISIONS = 40  # in a briefing, as `look_up` has the rest
 MOST_TICKETS = 60
+MOST_WORK = 20
 LAST_MESSAGES = 12
 LONG = 600  # letters of one message
 LONG_ANSWER = 300
@@ -189,8 +218,11 @@ def briefing(
     messages: Sequence[Row],
     problem: str = "",
     notes: str = "",
+    work: Sequence[str] | None = None,
 ) -> str:
     """What a new lead starts with. It's told how each decision stands, and doesn't work that out.
+
+    `work` has a line for each piece of work, if it can propose any.
 
     `problem` is why the tickets couldn't be read, if so. `notes` is where the project's are.
     """
@@ -221,6 +253,8 @@ def briefing(
         if len(tickets) > MOST_TICKETS:
             shown.append(f"- And {len(tickets) - MOST_TICKETS} more: `tickets` has them.")
         parts.append(_part("Open tickets", shown))
+    if work is not None:
+        parts.append(_part("Work, as it was then. `work` says how it is now", work[-MOST_WORK:]))
     last = [
         f"- {_day(one['made'])}, {'owner' if one['by'] == 'owner' else 'lead before you'}: "
         f"{_cut(one['text'], LONG)}"
