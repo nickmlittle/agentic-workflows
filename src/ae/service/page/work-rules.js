@@ -210,7 +210,7 @@ export function heldAsks(decision, work, tools = []) {
     drop: ['Stop here', 'Nothing is merged. Its files are kept.'],
   };
   const order = { unfinished: ['network', 'again', 'use', 'drop'], failed: ['use', 'again', 'network', 'drop'] }[why] || ['again', 'use', 'network', 'drop'], at = (id) => { const i = order.indexOf(id.split(' ')[0]); return i < 0 ? order.length : i; };
-  const options = decision.options.filter((one) => one.id !== 'skip').map((one) => { const [label, detail] = (one.id.startsWith('use ') ? other(one) : said[one.id]) || [one.label, one.detail]; return { id: one.id, label, detail: detail || '' }; });
+  const options = decision.options.filter((one) => one.id !== 'skip').map((one) => { const [label, detail] = (one.id.startsWith('use ') ? other(one) : said[one.id]) || [one.label, one.detail]; return { id: one.id, label, detail: one.id === 'again' && one.detail?.startsWith(MERGES) ? MERGES : detail || '' }; });
   options.sort((a, b) => at(a.id) - at(b.id));
   const sign = { claude: 'claude', codex: 'codex' }[stage.plan.tool], before = work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => one.state === 'done');
   return {
@@ -230,6 +230,7 @@ export function firstLines(text) {
   const start = lines.slice(0, LINES).join('\n');
   return { text: start.length <= LETTERS ? start : `${start.slice(0, LETTERS).replace(/\s+\S*$/, '')}…`, more: true };
 }
+const MERGES = 'It\'s merged then, as you said yes to that.'; // letting it go on at the merge. It has no box for words there
 /** The choices at the start of the work. */
 export const START = { yes: { id: 'yes', name: 'Approve it' }, no: { id: 'no', name: 'Not now' } };
 /** Why nothing can be said to whoever does this stage. Empty if it can. */
@@ -237,6 +238,8 @@ export function whyNotTell(work, stage, question) {
   if (over(work) || stage !== current(work)) return `The ${roleOf(stage) || 'worker'} has finished, so it can't be sent. You can tell the lead instead.`;
   return question && !quiet(question, work) ? 'It waits for your answer above. Answer that first, with its own choices.' : '';
 }
+/** What the owner said that nobody has done anything about, as the question tells it. */
+const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
 export function mergeAsks(decision, work) {
   const { about, options } = decision, sha = short(about.sha), plain = options.some((one) => one.id === 'yes'), reviewed = work.stages.findLast((one) => reviews(one) && one.state === 'done');
   const reader = TOOL[reviewed?.plan.tool] || '', earlier = work.decisions.findLast((one) => one !== decision && one.id !== decision.id && said(one));
@@ -253,15 +256,17 @@ export function mergeAsks(decision, work) {
   checks.push(about.fits ? { mark, text: `It goes into ${work.task.agreed.into} without conflicts` } : { mark: '!', text: 'It can\'t go in as it is' });
   if (read) checks.push({ mark, text: about.main?.length ? `Only ${work.task.agreed.into} came in since the last review` : 'The last review was of this commit' });
   const asked = earlier && work.decisions.slice(work.decisions.indexOf(earlier) + 1).findLast((one) => one.kind === 'merge' && one.choices?.[0] === 'first' && one.words) || (!before && work.decisions.findLast((one) => one.kind === 'merge' && one.id !== decision.id && one.choices?.[0] === 'first'));
-  const same = Boolean(asked) && asked.about.sha === about.sha, wanted = same && work.stages.findLast((one) => /^changes /.test(one.name));
+  const same = Boolean(asked) && asked.about.sha === about.sha, wanted = asked && work.stages.findLast((one) => /^changes /.test(one.name) && one.state === 'done');
+  const answered = wanted && triesOf(work, wanted).findLast((one) => one.said?.summary)?.said.summary.trim() || '';
   const repaired = about.repaired?.at(-1), into = work.task.agreed.into, came = `Something else went into ${into}${before ? ' after your yes' : ''}.`;
-  const since = repaired ? (repaired.files.length ? `${came} It changed the same lines as this work in ${repaired.files.join(', ')}, so the builder had to choose what's there now.` : `${came} The checks failed with it, so the builder had to put that right.`) : asked ? `You wanted this first: "${asked.words.trim()}"${same ? ' Nothing is different since then.' : ''}` : !before ? '' : about.main?.length && read ? `Something else went into ${work.task.agreed.into} after your yes, and ae brought it in. There was no conflict, and none of the work itself is different.` : 'It\'s another commit than the one you said yes to.';
+  const mended = !repaired ? '' : (repaired.files.length ? `${came} It changed the same lines as this work in ${repaired.files.join(', ')}, so the builder had to choose what's there now.` : `${came} The checks failed with it, so the builder had to put that right.`);
+  const since = asked || repaired ? [asked && `You wanted this first: "${asked.words.trim()}"${same ? ' Nothing is different since then.' : ''}`, mended].filter(Boolean).join(' ') : !before ? '' : about.main?.length && read ? `Something else went into ${work.task.agreed.into} after your yes, and ae brought it in. There was no conflict, and none of the work itself is different.` : 'It\'s another commit than the one you said yes to.';
   const label = {
     unreviewed: [`Merge ${sha}, though nobody reviewed the last changes`], no: ['No, don\'t merge it', 'It waits, and nothing is thrown away.'],
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    sha, plain, works, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered: wanted && triesOf(work, wanted).findLast((one) => one.said?.summary)?.said.summary || '', nobody, checked: checks, unheard: /No agent heard what you said last: [\s\S]*$/.exec(decision.question)?.[0] || '',
+    sha, plain, works, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
     yes: plain ? { id: 'yes', name: `Merge ${sha}` } : null, no: { id: 'no', name: 'No, don\'t merge it' },

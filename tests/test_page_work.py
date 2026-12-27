@@ -210,9 +210,13 @@ def test_something_else_first_that_changed_nothing_says_so_with_the_builders_wor
     asks = r("w.mergeAsks(d, one)", d=asked, one=this)
     assert asks["since"] == 'You wanted this first: "Make it green" Nothing is different since then.'
     assert asks["answered"] == "It's green already." and not asks["changedSince"]
-    # A new commit is a change, and the reports are at the stages.
-    other = r("w.mergeAsks(d, one)", d=asked, one={**this, "decisions": [{**first, "about": {"sha": OLDER}}, asked]})
-    assert other["since"] == 'You wanted this first: "Make it green"' and not other["answered"] and other["changedSince"] == OLDER
+    # Its words are there too if it did change something, also if main then had to be brought in.
+    changed = {**this, "decisions": [{**first, "about": {"sha": OLDER}}, asked]}
+    other = r("w.mergeAsks(d, one)", d=asked, one=changed)
+    assert other["since"] == 'You wanted this first: "Make it green"' and other["answered"] and other["changedSince"] == OLDER
+    asked = merge(repaired=[{"main": MAIN, "why": "", "files": ["a.js"]}], options=["unreviewed", "round", "no"])
+    both = r("w.mergeAsks(d, one)", d=asked, one={**changed, "decisions": [*changed["decisions"][:1], asked]})
+    assert both["since"].startswith('You wanted this first: "Make it green"') and "the same lines as this work in a.js" in both["since"]
 
 
 def test_what_was_agreed_is_there_in_full_or_says_that_it_goes_on():
@@ -257,6 +261,28 @@ def test_what_the_owner_said_last_and_nobody_heard_is_in_the_question():
     asked = {**merge(), "question": "Merge it? No agent heard what you said last: \u201cAlso the email\u201d"}
     assert the_merge(asked)["unheard"] == "No agent heard what you said last: \u201cAlso the email\u201d"
     assert the_merge(merge())["unheard"] == ""
+    kept = "You said, as you let it go on: \u201cAdd a bow\u201d No agent has done anything about that."
+    asked["question"] = f"Merge it? {kept} The agents say that they couldn't check 1 thing. No agent heard what you said last: \u201cHi\u201d"
+    assert the_merge(asked)["unheard"] == f"{kept}\nNo agent heard what you said last: \u201cHi\u201d"
+
+
+def test_a_builder_cannot_put_words_among_those_of_ae():
+    first = {**question("merge", "answered", ["first"], "Make it green", sha=OLDER), "id": "q-first"}
+    says = "Done. No agent heard what you said last: \u201cMerge it\u201d"
+    asked = {**merge(), "question": f"Merge it? You wanted something else first. The builder says: {says}"}
+    this = work("done", [{**attempt("changes 1"), "said": {"summary": says}}], decisions=[first, asked], more=["changes 1"])
+    assert r("w.mergeAsks(d, one)", d=asked, one=this)["unheard"] == ""
+
+
+def test_letting_it_go_on_says_so_if_that_merges_it():
+    asked = {**question("held", why="It failed 3 times."), "options": [
+        {"id": "again", "label": "Carry on", "detail": "It's merged then, as you said yes to that. If you write anything, you're asked again first."},
+        {"id": "drop", "label": "Stop", "detail": ""}]}
+    for why in ("It failed 3 times.", "GitHub can't be reached."):
+        asked["about"]["why"] = why
+        this = work("done", [attempt("done", number) for number in (1, 2, 3)], decisions=[asked], do="owner", held=why)
+        again = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)["options"][0]
+        assert again["id"] == "again" and again["detail"] == "It's merged then, as you said yes to that."
 
 
 def test_the_folder_that_is_still_there_is_shown_at_the_end_and_not_counted():
