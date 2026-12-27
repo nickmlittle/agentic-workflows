@@ -170,6 +170,16 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           if (-not (Test-Path "$env:USERPROFILE\.config\ae\config.json")) { throw 'Nothing was saved' }
           if (-not (Test-Path "$env:USERPROFILE\.config\ae\install.txt")) { throw 'It forgot where ae is' }
+      # Temporary, for ticket 112. It comes out with the script.
+      - name: Try the script for the Windows trial
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          IN_A_FOLDER: ${{ matrix.where == 'a folder' }}
+        run: |
+          if ($env:IN_A_FOLDER -eq 'true') { python scripts\try_on_windows_check.py 'D:\allowed tools\ae' }
+          else { python scripts\try_on_windows_check.py }
+          exit $LASTEXITCODE
       - name: Upgrade on Windows while the control panel is open
         if: runner.os == 'Windows'
         shell: powershell
