@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, going, workflow
-from ae.service import Runner, changed, checks, workers
+from ae.service import Runner, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import Merging
@@ -57,6 +57,8 @@ class Works:
         self._could_not: dict[str, str] = {}  # work -> what it's held for, if ae itself couldn't go on
         self._ticket_at: dict[str, float] = {}  # work -> when to try its ticket again
         self._tidied: set[str] = set()  # tried since ae started
+        self._beside: Beside | None = None  # the checks, while a reviewer reads
+        self._swept = False
         self.doing: dict[str, str] = {}  # work -> what ae does itself, in words
         self._thread = threading.Thread(target=self._work, daemon=True)
         if runs:
@@ -116,11 +118,10 @@ class Works:
     ) -> Row:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
         with self._instead():
-            work = self.store.work(task)
-            if work.going:
-                self._stop_agent(task, "What was approved changed.")
+            self._stop_agent(task, "What was approved changed.")
             self._look_if_needed(task)
             changed = self.store.change(task, title=title, agreed=agreed, agents=agents)
+            self.merging.put_away(task)
             self._could_not.pop(task, None)
             self._ready_at.pop(task, None)
             self._ask_to_start(task)
@@ -174,15 +175,22 @@ class Works:
         with self._new:
             self._closing = True
             self._new.notify_all()
+            beside = self._beside
         self._halt.set()
+        if beside:
+            beside.stop()
 
     def join(self) -> None:
         if self._thread.ident:
             self._thread.join()
         with self._new:
-            agent = self._agent
+            agent, beside = self._agent, self._beside
+        if beside:
+            beside.stop()
         if agent:
             agent.stop(AE_STOPPED)
+        if beside:
+            beside.join()
 
     def close(self) -> None:
         self.closing()
@@ -242,6 +250,7 @@ class Works:
             for task in [task for task, at in times.items() if at <= self.clock()]:
                 times.pop(task)
         rows = self.store.tasks()
+        self._sweep(rows)
         works = [
             self.store.work(one["id"]) for one in rows if one["state"] not in (workflow.DONE, workflow.DROPPED)
         ]
@@ -260,6 +269,13 @@ class Works:
             for other in [one for one in kept if one != task]:
                 kept.pop(other)
 
+    def _sweep(self, rows: list[Row]) -> None:
+        """Copies that a reviewer read in, from before ae ended. Once, as none is in use then."""
+        if not self._swept:
+            self._swept = True
+            for one in rows:
+                self.merging.put_away(one["id"])
+
     def _proposed(self, work: workflow.Work) -> bool:
         """The owner is asked, also if ae was killed just before. After a no, it's over."""
         task = work.task["id"]
@@ -275,6 +291,9 @@ class Works:
     def _step(self, work: workflow.Work) -> bool:
         task, now = work.task["id"], workflow.next_step(work)
         self._ticket(work)
+        with self._new:
+            if self._beside and now.do != workflow.RUNNING:
+                return False  # the worktree is as it should be only once the checks are over. They wake this
         if now.do != workflow.RUNNING and work.task["held"] and self._could_not.get(task) == work.task["held"]:
             return self._ask_what_to_do(work)  # or it would try the same over and over
         does = {
@@ -288,6 +307,8 @@ class Works:
         try:
             if does(work) is False:
                 return False
+            if work.stage and work.stage["plan"]["role"] == workflow.REVIEWER and now.do in (workflow.FINISH, workflow.SKIP_IT):
+                self.merging.put_away(task)
             if self.store.work(task) == work:
                 raise AeError(f"ae doesn't get any further with this: {now.do} {now.stage or ''}.".replace(" .", "."))
         except checks.Stopped:
@@ -354,8 +375,11 @@ class Works:
 
     def _running(self, work: workflow.Work) -> bool:
         with self._new:
-            if self._agent and self._agent.attempt == work.going["id"]:
-                return False
+            ours = self._agent and self._agent.attempt == work.going["id"]
+            if ours and self._beside is None and not self._closing and self._agent.checks_too and workflow.checks_beside(work):
+                self._beside = Beside(self, self._agent)
+        if ours:
+            return False
         # Something went wrong between saying so and doing it, or as it ended.
         self.store.ended(work.going["id"], workflow.FAILED, why="ae lost track of it.")
         return True
@@ -382,7 +406,7 @@ class Works:
 
     def _do_as_chosen(self, work: workflow.Work, asked: Row) -> None:
         task, (chose,) = work.task["id"], asked["choices"]
-        if work.going:  # it had just gone on by itself
+        if work.going or self._beside:  # it had just gone on by itself
             if chose == workflow.AGAIN:
                 return
             self._stop_agent(task, "You chose something else.")
@@ -416,6 +440,7 @@ class Works:
                 self.store.ask_about(task, kind)
             return
         # Whatever it was about, someone may have put it right since.
+        self._stop_agent(task, "")
         self.merging.look(task)
         work = self.store.work(task)
         ran = work.seen(workflow.CHECKS, sha=work.sha)
@@ -425,6 +450,7 @@ class Works:
     def _look_if_needed(self, task: str) -> None:
         work = self.store.work(task)
         if work.last and not work.going and workflow.why_not_change(work):
+            self._stop_agent(task, "")
             self.merging.look(task)
 
     def _drop(self, task: str, why: str) -> None:
@@ -432,6 +458,7 @@ class Works:
         if work.last and work.last["role"] == workflow.AE and workflow.why_not_drop(work):
             self.merging.look(task)  # it may be merged by now
         self.store.drop(task, why)
+        self.merging.put_away(task)
 
     # Agents.
 
@@ -446,15 +473,18 @@ class Works:
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
         known = self._told_before(work)
         more = [*([going.told_before(known)] if known else []), *more]
+        copy = self.merging.copy(task) if stage["plan"]["role"] == workflow.REVIEWER else None
+        if copy:
+            more = [going.about_copy(copy.tests_run), *more]
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         attempt = self.store.start(task, work.sha, before)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             self._agent = agent
-        agent.begin(self._job(work, attempt, asked))
+        agent.begin(self._job(work, attempt, asked, copy))
         return True
 
-    def _job(self, work: workflow.Work, attempt: Row, asked: str) -> workers.Job:
+    def _job(self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None) -> workers.Job:
         agreed, plan = work.task["agreed"], work.stage["plan"]
         project = self.store.project_of(work.task["conversation"])
         standing = decisions.standing_yeses(self.store.decisions(project["id"]))
@@ -462,10 +492,11 @@ class Works:
         checks_too = commands.may_stand(agreed["checks"])
         return workers.Job(
             role=plan["role"], name=f"{work.task['branch']}-{'-'.join(work.stage['name'].split())}",
-            folder=Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
+            folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
             effort=plan["effort"], network=workflow.may_use_network(work),
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
             standing=[*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"],
+            copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
         )
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
@@ -508,16 +539,32 @@ class Works:
             return self._agent if self._agent and self._agent.talk == conversation else None
 
     def _stop_agent(self, task: str, why: str) -> None:
+        """And the checks beside it. Both are over once this is."""
         with self._new:
-            agent = self._agent if self._agent and self._agent.task == task else None
+            agent, beside = (one if one and one.task == task else None for one in (self._agent, self._beside))
+        if beside:
+            beside.stop()
         if agent:
             agent.stop(why)
+        if beside:
+            beside.join()
 
     def _over(self, agent: Agent) -> None:
         with self._new:
             if self._agent is agent:
                 self._agent = None
         self.wake()
+
+    def _checked(self, beside: Beside) -> None:
+        with self._new:
+            if self._beside is beside:
+                self._beside = None
+        self.wake()
+
+    def does(self, task: str) -> str:
+        """What ae itself does for it right now, in words."""
+        beside = self._beside
+        return self.doing.get(task, "") or (beside.line if beside and beside.task == task else "")
 
     # Around the work.
 
@@ -609,6 +656,7 @@ class Agent:
         self._worker: workers.Worker | None = None
         self._why_stopped = ""
         self._began = False
+        self.checks_too = True  # beside it, unless that couldn't be done
 
     def begin(self, job: workers.Job) -> None:
         try:
@@ -707,6 +755,38 @@ class Agent:
         return commands.stands(asks.text, decisions.standing_yeses(made))
 
 
+class Beside:
+    """The checks of the commit that a reviewer is reading, in a thread of their own. What they gave is
+    on record at once. If they can't run now they do later, once the review is over."""
+
+    def __init__(self, works: Works, agent: Agent) -> None:
+        self._works, self._agent, self.task, self.line = works, agent, agent.task, ""
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def join(self) -> None:
+        self._thread.join()
+
+    def _run(self) -> None:
+        try:
+            self._works.merging.check(self.task, self._stop, self._tells, beside=True)
+        except checks.Stopped:
+            self._agent.checks_too = False  # whoever had them stopped says what's next
+        except Exception as error:
+            self._agent.checks_too = False
+            if not isinstance(error, AeError) and not self._works._closing:
+                traceback.print_exc()
+        finally:
+            self._works._checked(self)
+
+    def _tells(self, line: str) -> None:
+        self.line = line
+
+
 class Team(Runner):
     """Everyone who works for the owner. Each hears only what's said in a conversation of their own."""
 
@@ -786,7 +866,7 @@ class Team(Runner):
         return self.works.files(task, stage, since)
 
     def doing(self, task: str) -> str:
-        return self.works.doing.get(task, "")
+        return self.works.does(task)
 
     def close(self) -> None:
         self.works.closing()  # first, so that what ends now isn't taken for something going wrong

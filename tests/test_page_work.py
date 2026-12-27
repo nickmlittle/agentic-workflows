@@ -84,6 +84,8 @@ def test_a_tick_is_only_for_what_ae_checked_itself():
     assert stands(this, "fix") == ("waiting", "Only if there's something to fix")
     assert stands(this, "second review") == ("waiting", "After fix")
     assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    failed = {**this, "evidence": [saw("checks", "first review", passed=False, said="2 failed, 212 passed")]}
+    assert stands(failed, "build") == ("unsure", "ae ran the checks: 2 failed, 212 passed")
     without = work("first review", [attempt("build")], agreed={**AGREED, "checks": ""})
     assert stands(without, "build") == ("unsure", "ae checked nothing: there are no checks")
 
@@ -359,6 +361,32 @@ def test_checks_that_fail_are_told_as_what_ae_saw():
     log = r("w.log(one, one.stages[0], () => [], new Map())", one=this)
     assert log[0]["text"] == "ae ran make check itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
     assert r("w.failures(one, one.stages[0]).map((f) => f.words)", one=this) == ["2 failed, 212 passed"]
+
+
+def test_what_is_built_counts_as_checked_only_once_the_checks_passed_on_that_commit():
+    """They run while the reviewer reads, so the build is over before anyone knows."""
+    tries = [attempt("build"), attempt("first review", state="going", sha=SHA)]
+    this = work("first review", tries, [saw("look", "build"), saw("checks", "build", sha=OLDER, command="make check")])
+    assert stands(this, "build") == ("unsure", "ae hasn't finished the checks on it yet")
+    checked = "w.checked(one, one.stages[0]).map((c) => [c.mark, c.text])"
+    assert ["-", "ae hasn't finished the checks on it yet"] in r(checked, one=this)
+    assert "make check" not in [text for _, text in r(checked, one=this)]
+    this["evidence"].append(saw("checks", "first review", command="make check", said="214 passed"))  # the reviewer still reads
+    assert stands(this, "build") == ("done", "ae ran the checks: 214 passed")
+    assert ["✓", "make check"] in r(checked, one=this)
+
+
+def test_checks_that_fail_during_a_review_are_not_the_reviewers_failure():
+    asked = question("held", why="It failed 3 times.")
+    tries = [attempt("build"), *(attempt("first review", number, "failed") for number in (1, 2, 3))]
+    this = work("first review", tries, [saw("checks", "first review", 1, False, command="make check", said="2 failed")],
+                decisions=[asked], do="owner")
+    assert r("w.failures(one, one.stages[1])", one=this) == []
+    asks = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)
+    assert (asks["head"], asks["exact"]) == ("The first review failed three times. What now?", "")
+    log = r("w.log(one, one.stages[1], () => [], new Map())", one=this)
+    assert "ae ran make check itself: 2 failed. The builder gets that next." in [one["text"] for one in log]
+    assert not any("went back to the reviewer" in one["text"] for one in log)
 
 
 def test_the_line_above_the_conversation():

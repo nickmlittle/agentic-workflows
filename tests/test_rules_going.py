@@ -4,7 +4,7 @@ import pytest
 from test_rules_workflow import AGREED, BASE, ONE, THREE, TWO, Made, at
 
 from ae import sessions
-from ae.rules import going, workflow
+from ae.rules import going, worker, workflow
 
 MUST = {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": "Oil it."}
 
@@ -250,3 +250,71 @@ def test_only_what_the_last_report_of_a_stage_left_out_is_shown():
     one.began()
     one.ended("failed", said={"unchecked": ["Never mind"]})
     assert workflow.unchecked(one.work) == [{"stage": "build", "text": "The wind."}]
+
+
+# Who runs the checks
+
+
+def test_a_builder_is_told_to_leave_all_the_checks_to_ae():
+    asked = going.asked(made(base="x", answered="1").work)
+    assert "ae checks it, once you've reported, with: `make check`. Don't run all of that yourself." in asked
+    told = worker.told("builder", network=False)
+    assert "Run the tests that go with what you changed, and only those." in told
+    assert "Change files with your edit tool, not with a script" in told
+    assert "Don't run them all again. You may run a single test" in worker.told("reviewer", network=False)
+
+
+@pytest.mark.parametrize("passed, says", [
+    (None, "It's running that now, while you read."), (True, f"on commit {ONE}, and it passed. Don't run it again."),
+    (False, f"on commit {ONE}, and it failed. It ended with 1. Don't run it again"),
+])
+def test_a_reviewer_is_told_what_ae_ran_on_which_commit_and_how_it_went(passed, says):
+    one = at("first review")
+    one.evidence = [each for each in one.evidence if each["kind"] != workflow.CHECKS]
+    if passed is not None:
+        one.saw(workflow.CHECKS, passed=passed, command="make check", why="" if passed else "It ended with 1.", said="gate.py")
+    asked = going.asked(one.work)
+    assert "`make check`" in asked and says in asked and "gate.py" not in asked
+    one.began()
+    one.ended("stopped", why="You stopped it.")
+    one.saw(workflow.LOOK)
+    assert says in going.asked_to_go_on(one.work)  # also one that goes on
+
+
+def test_checks_for_another_commit_or_command_are_not_told_as_this_ones():
+    one = at("first review")
+    one.evidence[-1]["data"]["command"] = "true"
+    assert "running that now" in going.asked(one.work)
+    one.evidence[-1].update(sha=TWO, data={"command": "make check"})
+    assert "running that now" in going.asked(one.work)
+
+
+def test_a_reviewer_of_a_project_without_checks_is_told_so():
+    one = Made({**AGREED, "checks": ""})
+    one.builds(ONE)
+    assert "The project has no command that checks it." in going.asked(one.work)
+
+
+@pytest.mark.parametrize("weights, says, says_not", [
+    ((), "the checks fail. Put that right", "Answer each"),
+    (("must fix",), "Fix what they found. The checks fail as well", "nothing"),
+])
+def test_a_fix_after_checks_that_failed_is_told_both(weights, says, says_not):
+    one = at("first review")
+    one.evidence = [each for each in one.evidence if each["kind"] != workflow.CHECKS]
+    one.began()
+    one.saw(workflow.CHECKS, passed=False, command="make check", why="It ended with 1.", said="2 failed")
+    one.ended()
+    one.saw(workflow.LOOK)
+    one.saw(workflow.REVIEW)
+    one.finds(*weights)
+    for each in one.findings:
+        each.update(MUST)
+    one.over()
+    asked = going.asked(one.work)
+    assert says in asked and says_not not in asked and "2 failed" in asked
+    assert ("It squeaks." in asked) == bool(weights)
+
+
+def test_a_reviewer_in_a_copy_knows_whether_tests_can_run_there():
+    assert "a single test can run" in going.about_copy(True) and "only read" in going.about_copy(False)
