@@ -197,7 +197,7 @@ def _checks_told(work: Work) -> str:
     if work.stage["plan"]["role"] == worker.BUILDER:
         return f"ae checks it, once you've reported, with: `{command}`. Don't run all of that yourself."
     ran = work.seen(workflow.CHECKS, sha=work.sha)
-    if not ran or ran["data"].get("command") != command:
+    if not ran or not workflow.have_run(work):
         return (f"ae checks this commit with `{command}`. It's running that now, while you read. Don't wait for it, and "
                 "don't run it yourself: whoever goes on with the work gets what it says.")
     if ran["data"].get("cut"):
@@ -218,8 +218,8 @@ def _failed(ran: Row) -> str:
     if data.get("cut"):
         return (
             "ae ran the checks, but was stopped in the middle of them, so nobody knows how they end. They left this in the "
-            f"worktree: {data.get('left') or ''} If that isn't part of the work, put it back as it was in the commit. ae then "
-            "runs them again."
+            f"worktree: {data.get('left') or ''} If it's clearly from a test, remove it, or put it back as it was in the commit. "
+            "If it could be someone's own work, leave it as it is and say so. ae then runs them again."
         )
     if data.get("code") == 0:  # an agent deletes such files, and then the next run makes them again
         return (

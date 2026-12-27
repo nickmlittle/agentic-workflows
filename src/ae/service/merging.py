@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
@@ -78,6 +79,18 @@ class NoMachine(AeError):
 def _begun(task: str) -> Path:
     """That its checks began, and for which commit. In ae's own folder, where no agent can write."""
     return data_dir() / "service" / "checks" / task
+
+
+def _note(task: str, note: Mapping[str, str]) -> None:
+    _begun(task).parent.mkdir(parents=True, exist_ok=True)
+    _begun(task).write_text(json.dumps(note), encoding="utf-8")
+
+
+def _noted(task: str) -> dict[str, str]:
+    try:
+        return dict(json.loads(_begun(task).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):  # none, or ae was killed as it wrote it
+        return {}
 
 
 class Merging:
@@ -171,13 +184,17 @@ class Merging:
             told = {"command": command}
             _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
             (tell or self.tell)(f"Running the checks: {command}")
-            begun = _begun(task)  # from here on, what's loose there is theirs, also if ae is killed
-            begun.parent.mkdir(parents=True, exist_ok=True)
-            begun.write_text(f"{sha} {command}", encoding="utf-8")
-            ran = checks.run(
-                command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
-                stop=stop or self.stop,
-            )
+            note = {"sha": sha, "command": command}
+            _note(task, note)  # so what's loose there can be told apart afterwards, also if ae is killed
+            try:
+                ran = checks.run(
+                    command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
+                    stop=stop or self.stop,
+                )
+            except checks.Stopped:
+                with suppress(AeError, OSError):  # only this is theirs, and not what someone changes later
+                    _note(task, {**note, "left": self._there(tree)[1]})
+                raise
             after, left = self._there(tree)
             why = [ran.why]
             if after != sha:
@@ -189,7 +206,7 @@ class Merging:
                 **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
                 "held": not checks.not_held(), "left": left if after == sha else "",
             }, last)
-            begun.unlink(missing_ok=True)
+            _begun(task).unlink(missing_ok=True)
             if (after != sha or left) and not beside:
                 self._look(self.store.work(task))
             return seen
@@ -371,25 +388,24 @@ class Merging:
     def _look(self, work: workflow.Work) -> Row:
         task = work.task["id"]
         sha, why = self._there(self._tree(work))
-        if why:
-            self._cut_off(work, sha, why)
+        note = _noted(task)
+        # If ae was killed nobody can say what's theirs, so it's what the first look finds.
+        if why and note.get("left", why) == why:
+            self._cut_off(work, sha, why, note)
         seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why}, _last(work))
-        _begun(task).unlink(missing_ok=True)  # what's loose from now on is someone else's
+        _begun(task).unlink(missing_ok=True)
         return seen
 
-    def _cut_off(self, work: workflow.Work, sha: str, left: str) -> None:
+    def _cut_off(self, work: workflow.Work, sha: str, left: str, note: Mapping[str, str]) -> None:
         """Checks that ran beside a review, or right after it, and never got to their end. What they had there
         at that moment can't hold up the review, so it goes to whoever builds next."""
         task, command, last = work.task["id"], work.task["agreed"]["checks"], _last(work)
-        try:
-            begun = _begun(task).read_text(encoding="utf-8") == f"{sha} {command}"
-        except (OSError, ValueError):
-            return
         told = {"command": command, "code": None, "said": "", "seconds": 0.0, "held": not checks.not_held(), "left": left,
                 "why": f"ae was stopped in the middle of them. {left}", "cut": True}
         ran = work.seen(workflow.CHECKS, sha=sha)
         if (
-            begun and work.stage["plan"]["role"] == workflow.REVIEWER and (not ran or ran["data"].get("cut"))
+            (note.get("sha"), note.get("command")) == (sha, command) and work.stage["plan"]["role"] == workflow.REVIEWER
+            and not (ran and ran["data"].get("command") == command and not ran["data"].get("cut"))
             and not workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told)
         ):
             self.store.saw(task, workflow.CHECKS, sha, False, told, last)

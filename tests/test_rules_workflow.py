@@ -1274,6 +1274,15 @@ def test_they_run_beside_a_reviewer_and_nobody_else_and_once_for_a_commit():
     assert not rules.checks_beside(made.work)
 
 
+def test_what_checks_left_that_are_no_longer_the_agreed_ones_is_asked_about():
+    """They'd have to run anew, but can't with a file there. So ae would look at it for ever."""
+    made = reviewing(passed=False, left=LEFT)
+    reads(made, why=LEFT)
+    assert made.next == ("finish", "first review")
+    made.evidence[-3]["data"]["command"] = "make other"
+    assert made.next == ("owner", "first review")
+
+
 def test_what_they_gave_counts_beside_a_review_only_for_what_it_reads_and_until_ae_looked():
     made, agreed = reviewing(), {"command": "make check"}
     id = made.attempts[-1]["id"]
