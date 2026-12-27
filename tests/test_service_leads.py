@@ -768,17 +768,18 @@ def test_an_answer_that_its_session_did_not_get_is_told_to_the_next_once(bench, 
 
 
 def test_an_answer_that_its_session_still_waits_for_is_not_told_as_news(bench, chat):
-    bench.tool.answer = lambda session, text: session.asks("npm test")
+    bench.tool.answer = lambda session, text: session.ends()
     bench.say(chat, "Hi")
+    bench.until(lambda: bench.tool.opened and got(bench) == ["Hi"], "Hi")
+    bench.idle()
+    bench.tool.last.asks("npm test")  # not in a turn, as then nothing is sent anyway
     one = bench.question("permission")
     answered = bench.store.answer(one["id"], ["yes"], "")
     bench.leads.said(chat)  # it looks for what there is to tell
     time.sleep(0.15)
-    assert bench.tool.last.answered == []
+    assert got(bench) == ["Hi"] and bench.tool.last.answered == []
     bench.leads.answered(answered)
     bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
-    bench.tool.last.ends()
-    bench.idle()
     time.sleep(0.15)
     assert got(bench) == ["Hi"] and bench.tool.last.answered == [("npm test", True, "")]
 
