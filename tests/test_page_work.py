@@ -229,6 +229,28 @@ def test_what_was_agreed_is_there_in_full_or_says_that_it_goes_on():
     assert lines(long) == {"text": "- Thing 1\n- Thing 2\n- Thing 3\n- Thing 4", "more": True}
     cut = lines("Word " * 300)
     assert cut["more"] and len(cut["text"]) <= 401 and cut["text"].endswith("Word…")
+    assert lines("One.\n\nTwo.\n\n" + long)["text"] == "One.\n\nTwo.\n\n- Thing 1\n- Thing 2"
+    assert lines("**" + "Bold " * 200 + "**")["text"].endswith("Bold**…") and lines("`" + "co de " * 200 + "`")["text"].count("`") == 2
+
+
+def test_only_the_files_of_the_very_commit_are_shown_with_a_merge_question():
+    old = {"since": MAIN, "to": OLDER, "files": [{"path": "a.js", "added": 1, "removed": 0}], "more": 0}
+    only = r("[w.onlyOf(null, sha), w.onlyOf(old, sha), w.onlyOf({ ...old, to: sha }, sha)]", old=old, sha=SHA)
+    assert only[0] is None and only[2]["files"] == old["files"]
+    assert only[1]["files"] == [] and "isn't at a41c0de any more" in only[1]["problem"]
+
+
+def test_what_was_wanted_first_is_only_new_until_the_next_question():
+    first = {**question("merge", "answered", ["first"], "Make it green", sha=OLDER), "id": "q-first"}
+    assert the_merge(merge(), [first])["head"] == "New since you were last asked"
+    round_ = {**question("merge", "answered", ["round"], sha=SHA), "id": "q-round"}
+    assert the_merge(merge(), [first, round_])["head"] == "What you wanted first"
+    assert the_merge(merge(), [question("merge", "answered", ["yes"], sha=OLDER)])["head"] == "Not what you approved before, 3f2a9c1"
+
+
+def test_the_question_to_start_has_what_no_agent_heard():
+    asked = {**question("work"), "question": "Start this work: X? No agent heard what you said last: \u201cHi\u201d"}
+    assert r("w.unheardIn(d)", d=asked) == "No agent heard what you said last: \u201cHi\u201d"
 
 
 def test_each_button_sends_the_choice_it_names():

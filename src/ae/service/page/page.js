@@ -95,6 +95,7 @@ const say = (words) => { $('tell').textContent = words; };
 
 /** Asks ae for something. Says in the hint what went wrong. */
 async function tell(name, given) {
+  if (ui.hint) { hint(''); changed(); }
   try { return await api.post(name, given); } catch (error) {
     if (error instanceof api.Down || error instanceof api.Locked) { ui.ready = false; ui.down = error instanceof api.Down ? 'down' : 'locked'; }
     hint(ui.desk && ui.down ? '' : error.message || 'ae isn\'t running.'); // on the work it says so already

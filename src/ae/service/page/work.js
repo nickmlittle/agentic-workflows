@@ -102,7 +102,7 @@ export const waiting = () => inbox().filter((one) => one.open);
 export const headOf = ({ decision, one, by }) => (work.ABOUT_WORK.includes(decision.kind) ? work.headOf(decision, one, tools) : decision.kind === 'tickets' ? `${decision.about.name}: ${many(decision.about.changes.length, 'ticket change')}` : rules.heading(decision, by));
 export function aboutOf({ decision, one }) {
   const { kind, about } = decision;
-  if (kind === 'merge') { const all = filesOf(one, '', about.sha); return [work.short(about.sha), all && work.sum(all)].filter(Boolean).join(', '); }
+  if (kind === 'merge') { const all = filesAt(one, about.sha); return [work.short(about.sha), all && !all.problem && work.sum(all)].filter(Boolean).join(', '); }
   if (kind === 'work') return 'Nothing has started yet';
   if (kind === 'held' || kind === 'skip') return 'The work waits';
   if (kind === 'tickets') return 'Approve all, some or none';
@@ -117,7 +117,7 @@ export const hasDraft = (one) => byDraft(one.key);
 /* ---- what changed, as git sees it ---- */
 function filesOf(one, stage, sig, given = {}) {
   if (!one) return null;
-  const key = `${one.task.id}/${stage}/${given.since || ''}`, had = files.get(key);
+  const key = `${one.task.id}/${stage || sig}/${given.since || ''}`, had = files.get(key);
   if (!had || had.sig !== sig) {
     const next = { sig, told: had?.told || null };
     files.set(key, next);
@@ -126,6 +126,8 @@ function filesOf(one, stage, sig, given = {}) {
   }
   return had.told;
 }
+
+const filesAt = (one, sha, given) => work.onlyOf(filesOf(one, '', sha, given), sha);
 
 /* ---- drawing ---- */
 const sec = (head, ...inside) => h('section', { class: 'sec' }, h('h4', {}, head), inside);
@@ -192,7 +194,8 @@ function limits(decision, open, on = Boolean(decision.about.agreed.network)) {
 }
 function drawPropose(decision) {
   const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
-  return [whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, decision.about),
+  const last = work.unheardIn(decision);
+  return [last && h('p', { class: 'prose' }, last), whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, decision.about),
     h('div', { class: 'do' }, button(missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : START.yes.name, () => yes(), 'solid yes', { disabled: Boolean(missing || ui.down), 'data-f': `${decision.task}yes` }), button(START.no.name, () => page.answer(decision, [START.no.id]), 'solid', { disabled: Boolean(ui.down) }), !missing && button('Approve it, and add something', () => turn(key), 'plain', { 'aria-expanded': String(turned(key)) })),
     !missing && turned(key) && ownWords(askKey(key), 'What everyone who works on it should know', 'Approve it, with this', yes),
     h('p', { class: 'muted' }, ui.view ? 'Or tell the lead what to change, such as "leave out the email". Merging is asked separately.' : 'To change it, talk to the lead. Merging is asked separately.')];
@@ -200,14 +203,15 @@ function drawPropose(decision) {
 
 /* The merge */
 function drawMerge(decision, one) {
-  const { about } = decision, asks = work.mergeAsks(decision, one), all = filesOf(one, '', about.sha), since = asks.changedSince ? filesOf(one, '', about.sha, { since: asks.changedSince }) : null, { agreed } = one.task;
+  const { about } = decision, asks = work.mergeAsks(decision, one), all = filesAt(one, about.sha), since = asks.changedSince ? filesAt(one, about.sha, { since: asks.changedSince }) : null, added = approvalOf(one)?.words.trim(), { agreed } = one.task;
   const what = work.firstLines(agreed.what), found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
   const came = [count(fixed) && `${count(fixed)} fixed`, count(left) && `${count(left)} left as ${count(left) === 1 ? 'it is' : 'they are'}: ${left.map((f) => work.halves(f.text)[0].replace(/\.$/, '').replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase())).join(', ')}`, count(notes) && `${count(notes)} too small to have fixed`].filter(Boolean).join(', ');
   const reviews = one.stages.filter((stage) => stage.plan.shows.includes('review') && stage.state === 'done').length;
   return [h('pre', { class: 'exact' }, `${asks.sha}  into  ${agreed.into}`), asks.unheard && asks.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
-    asks.since && h('section', { class: 'sec' }, h('h4', {}, asks.before ? `Not what you approved before, ${asks.before}` : 'New since you were last asked'), h('p', { class: 'prose' }, asks.since), asks.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(asks.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
+    asks.since && h('section', { class: 'sec' }, h('h4', {}, asks.head), h('p', { class: 'prose' }, asks.since), asks.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(asks.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
-      opens(`${decision.id}files`, h('span', { class: 'muted' }, 'As you approved it.'), all ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
+      added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, 'As you approved it.'),
+      opens(`${decision.id}files`, 'What\'s different in it', all && !all.problem ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
     sec('Nobody checked', facts(asks.nobody.map((it) => fact('?', 'unsure', it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` Says ${it.by}.`))))),
     asks.says.length > 0 && sec('What the agents say they looked at on a screen', facts(asks.says.map((it) => fact('-', '', h('b', {}, `${it.by}: `), it.text)))),
     sec(asks.works ? `ae checked, for ${asks.sha}` : 'ae checked nothing about how it works', drawChecks(asks.checked, decision.id)),
@@ -240,7 +244,7 @@ export function drawProposed(it) {
   return marked(its ? '>' : '-', '', opens(it.id, line, 'Show', h('div', { class: 'brief' }, whatWas(decision.about), decision.words && h('p', {}, `You added: "${decision.words}"`), sec('Who does it', whoDoes(decision)))), its && h('div', { class: 'note' }, how, button('See the work', () => seeWork(decision.task), 'plain', { 'data-f': `${it.id}see` })));
 }
 /** Whatever a drawing of that decision depends on. */
-export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision); return [one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, Boolean(told)])]; };
+export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision); return [one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, told && (told.problem || `${told.to} ${work.sum(told)}`)])]; };
 export async function seeWork(task, stage = '') {
   if (!works.has(task)) { try { await fetchWork(task); } catch { return; } }
   page.goDesk({ what: 'work', task, stage: stage || (small.matches ? '' : work.current(works.get(task)).name) });
@@ -333,7 +337,7 @@ const endButton = (one) => (ui.ending ? h('span', { class: 'sure' }, 'Nothing is
 function drawLimit(one, { until, question }, role) {
   const stage = work.current(one), last = work.triesOf(one, stage).at(-1), other = question?.options.find((each) => each.id.startsWith('use ')), go = async () => { ui.trying = 'limit'; page.changed(); await page.tell('carry_on', { task: one.task.id }); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
   const free = other && tools.find((each) => each.name === other.id.slice(4) && each.not_held);
-  return h('section', { class: 'wrong' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '-'), h('div', {}, h('h3', {}, `${last.tool === 'claude' ? 'Claude' : work.toolName(last.tool)}'s usage limit is reached${until && ` until ${until}`}`), h('p', {}, `The ${role} goes on by itself then, from where it was. Until then you can wait, or let another AI tool take over.`, free && ` On this laptop, ae can't hold ${free.label} inside its folder.`), h('div', { class: 'do' }, button(ui.trying ? 'Trying...' : 'Try now', go, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'trynow' }), other && button(`Have ${work.toolName(other.id.slice(4))} take over`, () => page.answer(question, [other.id]), 'solid'))));
+  return h('section', { class: 'wrong' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '-'), h('div', {}, h('h3', {}, `${last.tool === 'claude' ? 'Claude' : work.toolName(last.tool)}'s usage limit is reached${until && ` until ${until}`}`), h('p', {}, `The ${role} goes on by itself then, from where it was. Until then you can wait, or let another AI tool take over.`, !other?.detail && free && ` On this laptop, ae can't hold ${free.label} inside its folder.`), other?.detail && h('p', {}, other.detail), h('div', { class: 'do' }, button(ui.trying ? 'Trying...' : 'Try now', go, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'trynow' }), other && button(`Have ${work.toolName(other.id.slice(4))} take over`, () => page.answer(question, [other.id]), 'solid'))));
 }
 /** What's left of merged work. ae asks what becomes of it, if files that nobody committed are all that's in the way. */
 function drawUntidy(one, question) {

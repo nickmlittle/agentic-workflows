@@ -225,10 +225,12 @@ export function heldAsks(decision, work, tools = []) {
 const LINES = 4, LETTERS = 400;
 /** What was agreed, for a place where it can't all be. `more` says that it goes on, so that nobody takes it for all of it. */
 export function firstLines(text) {
-  const all = text.trim(), lines = all.split('\n').filter((one) => one.trim());
-  if (lines.length <= LINES && all.length <= LETTERS) return { text: all, more: false };
-  const start = lines.slice(0, LINES).join('\n');
-  return { text: start.length <= LETTERS ? start : `${start.slice(0, LETTERS).replace(/\s+\S*$/, '')}…`, more: true };
+  const all = text.trim(), lines = all.split('\n'), full = lines.flatMap((one, i) => (one.trim() ? [i] : []));
+  if (full.length <= LINES && all.length <= LETTERS) return { text: all, more: false };
+  const start = lines.slice(0, (full[LINES - 1] ?? lines.length - 1) + 1).join('\n');
+  if (start.length <= LETTERS) return { text: start, more: true };
+  const cut = start.slice(0, LETTERS).replace(/\s+\S*$/, ''), open = ['**', '`'].filter((sign) => cut.split(sign).length % 2 === 0); // what was bold ends there too
+  return { text: `${cut}${open.join('')}…`, more: true };
 }
 const MERGES = 'It\'s merged then, as you said yes to that.'; // letting it go on at the merge. It has no box for words there
 /** The choices at the start of the work. */
@@ -239,7 +241,10 @@ export function whyNotTell(work, stage, question) {
   return question && !quiet(question, work) ? 'It waits for your answer above. Answer that first, with its own choices.' : '';
 }
 /** What the owner said that nobody has done anything about, as the question tells it. */
+export const unheardIn = (decision) => unheard(decision.question);
 const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
+/** What changed up to one commit, and never what changed up to another. */
+export const onlyOf = (told, sha) => (!told || told.problem || told.to === sha ? told : { files: [], problem: `The work isn't at ${short(sha)} any more, so its files can't be shown here. You'll be asked again.` });
 export function mergeAsks(decision, work) {
   const { about, options } = decision, sha = short(about.sha), plain = options.some((one) => one.id === 'yes'), reviewed = work.stages.findLast((one) => reviews(one) && one.state === 'done');
   const reader = TOOL[reviewed?.plan.tool] || '', earlier = work.decisions.findLast((one) => one !== decision && one.id !== decision.id && said(one));
@@ -270,6 +275,7 @@ export function mergeAsks(decision, work) {
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
     yes: plain ? { id: 'yes', name: `Merge ${sha}` } : null, no: { id: 'no', name: 'No, don\'t merge it' },
+    head: before ? `Not what you approved before, ${short(before)}` : asked && asked !== work.decisions.findLast((one) => one.kind === 'merge' && one.id !== decision.id) ? 'What you wanted first' : 'New since you were last asked',
     first: has('first') ? { id: 'first', name: 'I want something else first', detail: 'Then it isn\'t merged. You\'re asked again afterwards.', label: 'What do you want first?', go: 'Don\'t merge, do this first' } : null,
   };
 }
