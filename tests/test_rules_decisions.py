@@ -3,6 +3,7 @@
 import pytest
 
 from ae.rules import decisions as rules
+from ae.rules import lead
 
 
 def made(id, question="Beans or peas?", state="answered", choices=("1",), kind="question", **more):
@@ -42,6 +43,7 @@ def test_two_answers_to_one_question_contradict_and_neither_is_picked():
 @pytest.mark.parametrize("other", [
     made("2"), made("2", "Beans or corn?", choices=["2"]), made("2", choices=["2"], replaces="1"),
     made("2", state="open", choices=None), made("2", kind="permission", choices=["no"]),
+    made("2", kind="work", choices=["no"]), made("2", kind="merge", choices=["no"]), made("2", kind="skip", choices=["no"]),
 ])
 def test_what_does_not_contradict(other):
     assert rules.contradictions([made("1"), other]) == []
@@ -57,6 +59,7 @@ def test_an_answer_in_words(choices, words, said):
 
 def test_what_words_alone_do_not_answer():
     assert not rules.needs_choice(made("1"))
+    assert all(rules.needs_choice(made("1", kind=kind)) for kind in ("work", "skip", "merge"))
     assert rules.needs_choice(made("1", replaces="0"))
     assert all(rules.needs_choice(made("1", kind=kind)) for kind in ("permission", "trust", "tickets"))
 
@@ -89,3 +92,12 @@ def test_words_must_be_the_owners_own():
     assert rules.really_said("yes", [yes, *said]) is None  # that was about something else
     for quote in ("", "...", "peas", "bean", "yes", "the first", "beans in the second bed"):
         assert rules.really_said(quote, said) is None
+
+
+@pytest.mark.parametrize("kind", ["work", "skip", "merge"])
+def test_a_yes_about_work_is_not_told_as_what_counts_now(kind):
+    """It was for what was there when it was asked. Only the work's own records say if it still is."""
+    rows = [made("1", kind=kind, choices=["yes"]), made("2", kind=kind, state="open", choices=None)]
+    assert rules.standing(rows) == {"1": rules.THEN, "2": rules.OPEN}
+    briefing = lead.briefing("Garden", [{**rows[0], "pick_why": "", "question": "Start the gate?"}], [], [])
+    assert "Start the gate?" not in briefing
