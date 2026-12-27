@@ -1584,3 +1584,7 @@ def test_ae_finish_without_a_terminal_leaves_a_squash_merge_to_the_owner(
     assert result.exit_code == 1
     assert "owner" in json.loads(result.stdout)["next_step"]
     assert everything() == before
+
+
+def test_trial():
+    """Changes a file that needs everything."""
