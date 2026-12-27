@@ -9,6 +9,7 @@ import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
 const JUST_SHOWN = 400; // ms, in which a click was meant for what was there before
+const JUST_GONE = 600; // the same after the list of commands went, as long as a double press can take
 
 /* What ae told us, by id */
 const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map(), tasks: new Map(), attempts: new Map(), worker_conversations: new Map() };
@@ -476,13 +477,13 @@ const toBox = () => { if (!matchMedia('(pointer: coarse)').matches) box.focus({ 
 box.oninput = () => { typed(); offer(); if (ui.hint) { hint(''); drawDock(current); } };
 
 /* The list of commands, for as long as what's in the box can become one. The keyboard stays in the box */
-const menu = { names: null, at: 0, left: false }; // what's listed, the marked one, and whether they closed it with Escape
+const menu = { names: null, at: 0, left: false, gone: 0 }; // what's listed, the marked one, whether they closed it with Escape, and when it went
 function offer() {
   const names = rules.commandsFor(box.value, COMMANDS.map(([name]) => name));
   if (!names) { shut(); menu.left = false; return; }
   if (menu.left || String(names) === String(menu.names) && names.length) return;
   const none = `No command begins with ${box.value}.`;
-  menu.names = names;
+  menu.names = names; menu.gone = 0;
   $('commands').hidden = false;
   $('commands').replaceChildren(names.length ? h('ul', { id: 'commandlist', role: 'listbox', 'aria-label': 'Commands' }, COMMANDS.filter(([name]) => names.includes(name)).map(([name, , words], i) => h('li', { id: `command${i}`, role: 'option', onclick: () => { mark(i); $('line').requestSubmit(); }, onmousemove: () => mark(i) }, h('b', {}, name), h('span', {}, words)))) : h('p', {}, none));
   if (names.length) { box.setAttribute('aria-controls', 'commandlist'); mark(0); } else unmark();
@@ -496,11 +497,13 @@ function mark(i) {
 const unmark = () => { box.removeAttribute('aria-controls'); box.removeAttribute('aria-activedescendant'); };
 function shut() {
   if (!menu.names) return;
-  menu.names = null;
+  menu.names = null; menu.gone = Date.now();
   $('commands').hidden = true; $('commands').replaceChildren();
   unmark(); say('');
 }
-box.onblur = () => { if (document.activeElement !== box) shut(); }; // not when they only went to another window
+box.onblur = () => { if (menu.names && document.activeElement !== box) { shut(); menu.gone = 0; } }; // not when they only went to another window. A press beside the list counts
+// The list lies over the conversation. So the second press of two would answer a question behind it, such as a merge
+$('talk').addEventListener('click', (e) => { if (Date.now() - menu.gone < JUST_GONE) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();

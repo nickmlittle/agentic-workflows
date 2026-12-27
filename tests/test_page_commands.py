@@ -99,6 +99,39 @@ def test_a_press_takes_that_one_and_so_does_the_pages_own_enter():
     assert got == ["stays", ["fresh"], "", None, "stays", ["fresh", "say: Where do things stand?"], ""]
 
 
+ASKED = """
+let time = 1e12; Date.now = () => time;
+"""
+OPEN = {"id": "d", "rev": 1, "conversation": "talk", "session": "s", "ask": "a", "kind": "question", "state": "open", "question": "Build it?",
+        "options": [{"id": "yes", "label": "Yes", "detail": ""}, {"id": "no", "label": "No", "detail": ""}], "many": False,
+        "choices": None, "words": "", "about": {}, "pick": "", "pick_why": "", "replaces": ""}
+
+
+@pytest.mark.parametrize("closes, answered", [
+    ("list.querySelectorAll('li')[2].onclick(); await settle();", [0, 1]),  # the first of a double press takes a command
+    ("refuse(); await settle();", [0, 1]),  # the list goes by itself, just as they press it
+    ("await type(''); await type('/');", [1, 2]),  # it's open again: a press there counts
+    ("document.activeElement = document.body; box.onblur();", [1, 2]),  # they press beside the list: that counts
+])
+def test_a_press_meant_for_the_list_never_answers_the_question_behind_it(closes, answered):
+    """The list lies over the question, and is gone after the first press."""
+    got = play("""
+        hears.then({ ...none(), rev: ++rev, entries: [{ ...one, conversation: 'talk' }], decisions: [asked] }); await settle();
+        time += 5000;
+        const before = globalThis.fetch; let refuse, answers_ = 0;
+        globalThis.fetch = (path, given) => {
+          if (path === '/api/answer') { answers_ += 1; return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: 'No.' }) }); }
+          return path === '/api/say' ? new Promise((then) => { refuse = () => then({ ok: false, status: 409, json: async () => ({ error: 'No.' }) }); }) : before(path, given);
+        };
+        const through = async () => { let goes = true; $$('talk').hears_click?.({ stopPropagation() { goes = false; }, preventDefault() {} }); if (goes) log.querySelectorAll('.choices button')[0].onclick(); await settle(); };
+        await type('Mind the email'); await key('Enter'); await type('/');
+        """ + closes + """
+        time += 150; await through(); out.push(answers_);
+        time += 600; await through(); out.push(answers_);
+    """, setup=ASKED, one=entry(1, "question", "lead", decision="d"), asked=OPEN)
+    assert got == answered
+
+
 def test_escape_closes_it_and_leaves_what_is_written():
     """It doesn't stop the lead, and the list doesn't come back until they begin another command."""
     got = play("""
