@@ -1,0 +1,529 @@
+"""Stand-ins for Claude Code and Codex, each speaking its tool's own protocol.
+
+    python standin_sessions.py claude|codex <what it's started with>
+
+What they were sent decides what they do, the same for both. See `Agent`. The shapes are those
+of Claude Code 2.1.358 and Codex 0.180.0, as they came out of the real ones.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+SLEEPS = "import time; time.sleep(60)"
+# What it starts can't have its own input: that's being read here, and Windows would wait for that.
+NOTHING = subprocess.DEVNULL
+
+
+class Stopped(Exception):
+    """The turn was interrupted."""
+
+
+class Agent:
+    """What it's told: one of these, and what comes after it.
+
+    say TEXT        long            run COMMAND     edit FILE       choose
+    leave           fail            limit           signed out      crash
+    odd             helper          loud            recall          env
+    deaf
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopped, self.busy = threading.Event(), threading.Event()
+        self.answers, self.waiting = {}, {}
+        self.deaf = False
+        self.added = []
+
+    def put(self, message):
+        with self.lock:
+            sys.stdout.write(json.dumps(message) + "\n")
+            sys.stdout.flush()
+
+    def main(self):
+        for line in sys.stdin:
+            self.take(json.loads(line))
+
+    def begin(self, text):
+        self.busy.set()
+        self.stopped.clear()
+        threading.Thread(target=self.turn, args=(text,), daemon=True).start()
+
+    def ask(self, id, put):
+        """Waits for the answer to a question. Raises if the turn is interrupted."""
+        answered = self.waiting[id] = threading.Event()
+        put()
+        while not answered.wait(0.01):
+            if self.stopped.is_set():
+                self.drop(id)
+                raise Stopped
+        return self.answers.pop(id)
+
+    def turn(self, text):
+        self.note(text)
+        self.opens()
+        error = ""
+        try:
+            word, _, rest = text.partition(" ")
+            getattr(self, f"do_{word}")(rest)
+            while self.added:
+                self.says(f"also: {self.added.pop(0)}")
+        except Stopped:
+            error = "interrupted"
+        except KeyError as asked_for:
+            error = asked_for.args[0]
+        self.busy.clear()
+        self.closes(error)
+
+    # What it was told before, so that one that's resumed remembers it
+
+    def note(self, text):
+        with self.memory().open("a", encoding="utf-8") as file:
+            file.write(json.dumps(text) + "\n")
+
+    def memory(self):
+        folder = Path.home() / "standin-sessions"
+        folder.mkdir(exist_ok=True)
+        return folder / f"{self.session}.jsonl"
+
+    # What it can be told
+
+    def do_say(self, text):
+        self.says(text)
+
+    def do_long(self, _):
+        self.says("one two three", whole=False)
+        self.stopped.wait(20)
+        raise Stopped
+
+    def do_deaf(self, _):
+        """It doesn't take an interrupt any more."""
+        self.deaf = True
+        self.do_long("")
+
+    def do_recall(self, _):
+        lines = self.memory().read_text(encoding="utf-8").splitlines()
+        self.says(" / ".join(map(json.loads, lines)))
+
+    def do_env(self, _):
+        self.says(json.dumps({"env": dict(os.environ), "args": sys.argv[2:], "folder": os.getcwd()}))
+
+    def do_run(self, command):
+        id = self.new("action")
+        self.runs(id, command)
+        if self.allowed(id, command):
+            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
+            self.ran(id, command, done.stdout, done.returncode)
+            self.says("done")
+        else:
+            self.says("not done")
+
+    def do_loud(self, _):
+        id = self.new("action")
+        self.runs(id, "loud")
+        self.ran(id, "loud", "x" * 50_000, 0)
+
+    def do_leave(self, _):
+        """As a command does that starts a server and goes. It says the server's number."""
+        starts = (
+            "import subprocess, sys; no = subprocess.DEVNULL; print(subprocess.Popen("
+            f"[sys.executable, '-c', {SLEEPS!r}], stdin=no, stdout=no, stderr=no).pid)"
+        )
+        own = {"creationflags": 0x8} if os.name == "nt" else {"start_new_session": True}
+        shell = subprocess.run([sys.executable, "-c", starts], stdin=NOTHING, stdout=subprocess.PIPE,
+                               text=True, **own)
+        self.says(shell.stdout.strip())
+
+    def do_fail(self, _):
+        raise KeyError("fail")
+
+    def do_limit(self, _):
+        raise KeyError("limit")
+
+    def do_signed(self, _):
+        raise KeyError("signed out")
+
+    def do_crash(self, _):
+        self.says("one two", whole=False)
+        sys.stderr.write("Something broke in here\n")
+        sys.stderr.flush()
+        os._exit(3)
+
+
+class Claude(Agent):
+    def __init__(self, args):
+        super().__init__()
+        self.args, self.left = args, False
+        self.sent, self.own_is_over = threading.Event(), threading.Event()
+        self.used = {"input_tokens": 10, "cache_creation_input_tokens": 20,
+                     "cache_read_input_tokens": 30, "output_tokens": 4}
+        if "--resume" in args:
+            self.session = args[args.index("--resume") + 1]
+            self.left = self.memory().exists() and '"leave"' in self.memory().read_text(encoding="utf-8")
+            if not self.memory().exists():
+                error = f"No conversation found with session ID: {self.session}"
+                print(error, flush=True)
+                self.result(is_error=True, subtype="error_during_execution", errors=[error],
+                            startup_failure_reason="resume_target_not_found")
+                sys.exit(1)
+        else:
+            self.session = args[args.index("--session-id") + 1]
+
+    def new(self, kind):
+        return ("toolu_" if kind == "action" else "msg_") + uuid.uuid4().hex
+
+    def put(self, message):
+        super().put({**message, "session_id": self.session, "uuid": str(uuid.uuid4())})
+
+    def take(self, message):
+        kind = message["type"]
+        if kind == "user":
+            self.sent.set()
+            text = message["message"]["content"]
+            if self.busy.is_set():
+                self.added.append(text)
+            else:
+                self.begin(text)
+        elif kind == "control_response":
+            answer = message["response"]
+            self.answers[answer["request_id"]] = answer["response"]
+            self.waiting.pop(answer["request_id"]).set()
+        elif kind == "control_request":
+            asked, response = message["request"]["subtype"], {}
+            if asked == "initialize":
+                signed_in = not (Path.home() / "signed-out").exists()
+                account = {"subscriptionType": "Claude Pro"} if signed_in else {"tokenSource": "none"}
+                another = (Path.home() / "another-provider").exists()
+                account["apiProvider"] = "bedrock" if another else "firstParty"
+                response = {"commands": [], "account": account}
+            elif asked == "interrupt" and self.deaf:
+                return
+            elif asked == "interrupt":
+                self.stopped.set()  # with no turn under way, it does nothing
+            self.put({"type": "control_response", "response": {
+                "subtype": "success", "request_id": message["request_id"], "response": response}})
+            if asked == "initialize" and self.left:
+                threading.Thread(target=self.own_turn, daemon=True).start()
+
+    def own_turn(self):
+        """When it's resumed it has one first, about what it had left running. The real one doesn't
+        wait for a message. Here it does for a moment, so that a test knows which comes first."""
+        self.sent.wait(1)
+        self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
+        time.sleep(0.05)
+        about = {"origin": {"kind": "task-notification"}}
+        if (Path.home() / "answers-in-its-own-turn").exists():
+            self.says("both at once")
+            self.result(result="both at once", **about)
+        else:
+            self.result(result="", num_turns=0, **about)
+            self.own_is_over.set()
+
+    def drop(self, id):
+        self.put({"type": "control_cancel_request", "request_id": id})
+
+    def opens(self):
+        if self.left:
+            self.own_is_over.wait()
+            self.left = False
+        time.sleep(0.05)  # it takes a moment, and an interrupt before that is lost
+        self.stopped.clear()
+        self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": os.getcwd()})
+
+    def closes(self, error):
+        info = {"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": 0.25, "resetsAt": 1798373400, "status": "allowed"},
+            "seven_day": {"utilization": 0.5, "resetsAt": 1798567200, "status": "allowed"}}}
+        if error == "limit":
+            info.update(status="rejected", resetsAt=1798373400, rateLimitType="five_hour")
+        self.put({"type": "rate_limit_event", "rate_limit_info": info})
+        words = {"fail": ("server_error", "API Error: 500"), "limit": ("rate_limit", "You've hit your limit"),
+                 "signed out": ("authentication_failed", "Not logged in")}
+        if error == "interrupted":
+            self.result(is_error=True, subtype="error_during_execution", terminal_reason="aborted_streaming")
+        elif error:
+            kind, said = words[error]
+            self.message([{"type": "text", "text": said}], error=kind)
+            self.result(is_error=True, result=said, terminal_reason="api_error")
+        else:
+            self.result(result="", terminal_reason="completed")
+
+    def result(self, **more):
+        self.put({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 1,
+                  "duration_api_ms": 1, "num_turns": 1, "usage": getattr(self, "used", {}), **more})
+
+    def message(self, content, id="", **more):
+        self.put({"type": "assistant", "parent_tool_use_id": None, **more, "message": {
+            "id": id or self.new("message"), "model": "standin", "role": "assistant", "content": content}})
+
+    def says(self, text, whole=True):
+        id = self.new("message")
+
+        def stream(**event):
+            self.put({"type": "stream_event", "parent_tool_use_id": None, "event": event})
+
+        stream(type="message_start", message={"id": id})
+        # Thinking comes first, and isn't something it says.
+        stream(type="content_block_start", index=0, content_block={"type": "thinking", "thinking": ""})
+        stream(type="content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "hm"})
+        self.message([{"type": "thinking", "thinking": "hm", "signature": "s"}], id)
+        stream(type="content_block_start", index=1, content_block={"type": "text", "text": ""})
+        for part in text.partition(" "):
+            if part:
+                stream(type="content_block_delta", index=1, delta={"type": "text_delta", "text": part})
+        if whole:
+            self.message([{"type": "text", "text": text}], id)
+
+    def uses(self, id, tool, given):
+        self.message([{"type": "tool_use", "id": id, "name": tool, "input": given}])
+
+    def used_it(self, id, output, bad=False, parent=None):
+        self.put({"type": "user", "parent_tool_use_id": parent, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": id, "content": output, "is_error": bad}]}})
+
+    def runs(self, id, command):
+        self.uses(id, "Bash", {"command": command, "description": "Try it"})
+
+    def ran(self, id, command, output, code):
+        self.used_it(id, output, bad=bool(code))
+
+    def may(self, tool, given, action):
+        id = str(uuid.uuid4())
+        return self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": action}}))
+
+    def allowed(self, id, command):
+        answer = self.may("Bash", {"command": command, "description": "Try it"}, id)
+        if answer["behavior"] == "allow":
+            assert answer["updatedInput"]["command"] == command
+            return True
+        self.used_it(id, answer["message"], bad=True)
+        self.says(f"told: {answer['message']}")
+        return False
+
+    def do_edit(self, file):
+        id, given = self.new("action"), {"file_path": file, "old_string": "old", "new_string": "new"}
+        self.uses(id, "Edit", given)
+        self.used_it(id, "", bad=self.may("Edit", given, id)["behavior"] != "allow")
+
+    def do_choose(self, _):
+        id = self.new("action")
+        given = {"questions": [{"question": "Which colour?", "header": "Colour", "multiSelect": False,
+                                "options": [{"label": "Red", "description": "Warm"},
+                                            {"label": "Blue", "description": "Cool"}]}]}
+        self.uses(id, "AskUserQuestion", given)
+        answer = self.may("AskUserQuestion", given, id)
+        self.used_it(id, "")
+        yes = answer["behavior"] == "allow"
+        self.says(f"chosen: {answer['updatedInput']['answers']['Which colour?']}" if yes else "none chosen")
+
+    def do_odd(self, _):
+        """What this version of ae doesn't know, and what it can't read."""
+        self.put({"type": "something_new", "x": 1})
+        self.put({"type": "assistant", "message": {"content": None}})
+        with self.lock:
+            print("not a message", flush=True)
+        self.says("still here")
+
+    def do_helper(self, _):
+        id, own = self.new("action"), self.new("action")
+        self.uses(id, "Agent", {"description": "Look around", "prompt": "Look"})
+        self.put({"type": "assistant", "parent_tool_use_id": id, "message": {
+            "id": "msg_h", "model": "standin", "role": "assistant", "content": [
+                {"type": "text", "text": "a helper's own words"},
+                {"type": "tool_use", "id": own, "name": "Read", "input": {"file_path": "x"}}]}})
+        self.used_it(own, "", parent=id)
+        self.used_it(id, [{"type": "text", "text": "looked"}])
+
+
+class Codex(Agent):
+    def __init__(self, args):
+        super().__init__()
+        assert args == ["app-server"], args
+        self.session, self.name, self.asked = "", "", 0
+        self.dropped = []
+
+    def new(self, kind):
+        return f"{kind}-{uuid.uuid4().hex}"
+
+    def tell(self, method, **given):
+        self.put({"method": method, "params": given})
+
+    def about(self, method, **given):
+        self.tell(method, threadId=self.session, turnId=self.name, **given)
+
+    def take(self, message):
+        id, method, given = message.get("id"), message.get("method"), message.get("params") or {}
+        if method is None:
+            self.answers[id] = message["result"]
+            self.waiting.pop(id).set()
+            self.about("serverRequest/resolved", requestId=id)
+            return
+        if method == "initialized":
+            return
+        result, then = {}, None
+        if method == "account/read":
+            there = not (Path.home() / "signed-out").exists()
+            result = {"account": {"type": "chatgpt", "planType": "plus"} if there else None,
+                      "requiresOpenaiAuth": not (Path.home() / "another-provider").exists()}
+        elif method in ("thread/start", "thread/resume"):
+            self.settings = given
+            self.session = given.get("threadId") or str(uuid.uuid4())
+            if method == "thread/resume" and not self.memory().exists():
+                return self.put({"id": id, "error": {
+                    "code": -32600, "message": f"no rollout found for thread id {self.session}"}})
+            result = {"thread": {"id": self.session}}
+        elif method == "turn/start":
+            self.effort = given.get("effort")
+            self.name = self.new("turn")
+            result = {"turn": {"id": self.name, "status": "inProgress"}}
+            then = given["input"][0]["text"]
+        elif method == "turn/steer":
+            if not self.busy.is_set() or given["expectedTurnId"] != self.name:
+                return self.put({"id": id, "error": {"code": -32600, "message": "no active turn to steer"}})
+            self.added.append(given["input"][0]["text"])
+        elif method == "turn/interrupt" and self.deaf:
+            return
+        elif method == "turn/interrupt":
+            self.stopped.set()  # which is lost if it comes too soon. See `opens`
+        self.put({"id": id, "result": result})
+        if then:
+            self.begin(then)
+
+    def drop(self, id):
+        self.dropped.append(id)  # it only says so after the turn
+
+    def opens(self):
+        self.about("turn/started", turn={"id": self.name, "status": "inProgress"})
+        time.sleep(0.05)
+        self.stopped.clear()
+        for id in self.dropped:
+            self.about("serverRequest/resolved", requestId=id)
+        self.dropped.clear()
+
+    def closes(self, error):
+        for _ in range(2):  # it counts each time it asked its model
+            last = {"inputTokens": 30, "outputTokens": 2, "cachedInputTokens": 0}
+            self.about("thread/tokenUsage/updated", tokenUsage={"last": last, "total": last})
+        self.tell("account/rateLimits/updated", rateLimits={
+            "primary": {"usedPercent": 100 if error == "limit" else 25, "windowDurationMins": 300,
+                        "resetsAt": 1798373400},
+            "secondary": {"usedPercent": 50, "windowDurationMins": 10080, "resetsAt": 1798567200}})
+        words = {"fail": ("internalServerError", "500"), "limit": ("usageLimitExceeded", "You've hit your limit"),
+                 "signed out": ("unauthorized", "Not logged in")}
+        turn = {"id": self.name, "status": "completed", "error": None}
+        if error == "interrupted":
+            turn["status"] = "interrupted"
+        elif error:
+            info, said = words[error]
+            turn.update(status="failed", error={"message": said, "codexErrorInfo": info})
+        self.about("turn/completed", turn=turn)
+
+    def item(self, over, **item):
+        self.about("item/completed" if over else "item/started", item=item)
+
+    def says(self, text, whole=True):
+        thought, id = self.new("thought"), self.new("message")
+        self.item(False, type="reasoning", id=thought, summary=[], content=[])
+        self.item(True, type="reasoning", id=thought, summary=["hm"], content=[])
+        self.item(False, type="agentMessage", id=id, text="")
+        for part in text.partition(" "):
+            if part:
+                self.about("item/agentMessage/delta", itemId=id, delta=part)
+        if whole:
+            self.item(True, type="agentMessage", id=id, text=text)
+
+    def runs(self, id, command):
+        self.item(False, type="commandExecution", id=id, command=self.shell(command), status="inProgress")
+
+    def shell(self, command):
+        import shlex
+
+        return f"/bin/zsh -lc {shlex.quote(command)}"
+
+    def ran(self, id, command, output, code, status="completed"):
+        self.item(True, type="commandExecution", id=id, command=self.shell(command), status=status,
+                  aggregatedOutput=output, exitCode=code)
+
+    def requests(self, method, **given):
+        id, self.asked = self.asked, self.asked + 1  # from 0 in each process, as the real one does
+        return self.ask(id, lambda: self.put({"id": id, "method": method, "params": {
+            "threadId": self.session, "turnId": self.name, **given}}))
+
+    def allowed(self, id, command):
+        answer = self.requests("item/commandExecution/requestApproval", itemId=id,
+                               command=self.shell(command), reason="Try it")
+        if answer["decision"] == "accept":
+            return True
+        assert answer["decision"] == "decline"
+        self.ran(id, command, "", None, "declined")
+        # It goes on at once, with what was added before the answer came.
+        for note in self.added:
+            self.says(f"told: {note}")
+        self.added.clear()
+        return False
+
+    def do_edit(self, file):
+        id = self.new("action")
+        item = {"type": "fileChange", "id": id, "changes": [
+            {"path": file, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-old\n+new\n"}]}
+        self.item(False, **item, status="inProgress")
+        yes = self.requests("item/fileChange/requestApproval", itemId=id)["decision"] == "accept"
+        self.item(True, **item, status="completed" if yes else "declined")
+
+    def do_choose(self, _):
+        answer = self.requests("item/tool/requestUserInput", itemId="q", isBlocking=True, questions=[
+            {"id": "colour", "header": "Colour", "question": "Which colour?", "isOther": True,
+             "isSecret": False, "options": [{"label": "Red", "description": "Warm"},
+                                            {"label": "Blue", "description": "Cool"}]}])
+        chosen = answer["answers"]["colour"]["answers"]
+        self.says(f"chosen: {', '.join(chosen)}" if chosen else "none chosen")
+
+    def do_odd(self, _):
+        self.about("something/new", x=1)
+        self.item(False, type="somethingNew", id="n")
+        self.about("item/agentMessage/delta")  # without what it's about
+        with self.lock:
+            print("not a message", flush=True)
+        self.says("still here")
+
+    def do_helper(self, _):
+        id = self.new("action")
+        item = {"type": "collabAgentToolCall", "id": id, "tool": "spawnAgent", "prompt": "Look around"}
+        self.item(False, **item, status="inProgress")
+        self.tell("item/completed", threadId="another", turnId="t",
+                  item={"type": "agentMessage", "id": "h", "text": "a helper's own words"})
+        self.tell("turn/completed", threadId="another", turn={"id": "t", "status": "completed"})
+        self.item(True, **item, status="completed")
+
+    def do_settings(self, _):
+        self.says(json.dumps({**self.settings, "effort": self.effort}))
+
+    def do_secret(self, _):
+        answer = self.requests("item/tool/requestUserInput", itemId="q", isBlocking=True, questions=[
+            {"id": "p", "header": "P", "question": "Password?", "isOther": True, "isSecret": True,
+             "options": None}])
+        self.says(json.dumps(answer))
+
+    def do_permissions(self, _):
+        answer = self.requests("item/permissions/requestApproval", itemId="p", cwd=os.getcwd(),
+                               reason=None, permissions={"network": {"enabled": True}})
+        self.says(json.dumps(answer))
+
+    def do_addon(self, _):
+        answer = self.requests("mcpServer/elicitation/request", serverName="maps", mode="form",
+                               message="Allow maps to look up a place?",
+                               requestedSchema={"type": "object", "properties": {}})
+        self.says(answer["action"])
+
+
+if __name__ == "__main__":
+    if "--version" in sys.argv:
+        print("9.9.9 (Stand-in)" if sys.argv[1] == "claude" else "codex-cli 9.9.9")
+    else:
+        {"claude": Claude, "codex": Codex}[sys.argv[1]](sys.argv[2:]).main()

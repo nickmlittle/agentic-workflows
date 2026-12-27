@@ -1,0 +1,458 @@
+"""Claude Code, through Anthropic's Agent SDK and the owner's own copy of Claude Code.
+
+The SDK is only imported once a session starts. It needs compiled parts, which a laptop may
+refuse, and the rest of ae has to work then.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import threading
+import uuid
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as TooLate
+from pathlib import Path
+from typing import Any, AsyncIterator, Mapping
+
+from ae.errors import AeError
+from ae.sessions import (
+    CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN, SEARCH,
+    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
+    new_id, reason,
+)
+from ae.sessions.program import Program
+from ae.settings import AUTO
+
+ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
+
+# Its tools: what each does, and what it's given that says so.
+DOES = {
+    "Bash": (RUN, "command"),
+    "PowerShell": (RUN, "command"),
+    "Read": (READ, "file_path"),
+    "Edit": (EDIT, "file_path"),
+    "Write": (EDIT, "file_path"),
+    "NotebookEdit": (EDIT, "notebook_path"),
+    "Grep": (SEARCH, "pattern"),
+    "Glob": (SEARCH, "pattern"),
+    "WebFetch": (WEB, "url"),
+    "WebSearch": (WEB, "query"),
+    "Task": (HELPER, "description"),
+    "Agent": (HELPER, "description"),
+}
+ASKS = "AskUserQuestion"
+# How long each part of the allowance is for, in hours.
+ALLOWANCES = {"five_hour": 5, "seven_day": 168}
+
+
+class Claude(SessionTool):
+    name = "claude"
+    label = "Claude Code"
+    command = "claude"
+    how_to_install = "See https://code.claude.com/docs/en/setup"
+
+    def _begin(self, path: Path, start: Start, session: str) -> Session:
+        try:
+            import claude_agent_sdk  # noqa: F401
+        except ImportError as error:
+            raise AeError(
+                f"This laptop couldn't load what ae needs for Claude Code: {error}",
+                "Install ae again. If the laptop refuses it, ask whoever manages it.",
+            ) from error
+        return ClaudeSession(self, path, start, session)
+
+
+class ClaudeSession(Session):
+    label = Claude.label
+
+    def __init__(self, tool: Claude, path: Path, start: Start, session: str) -> None:
+        super().__init__()
+        # Without this, Python prints what the SDK logs.
+        logging.getLogger("claude_agent_sdk").addHandler(logging.NullHandler())
+        self._tool = tool
+        self._waiting: dict[str, asyncio.Future] = {}  # questions
+        self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
+        self._message = ""  # the one it's writing
+        self._writing: dict[str, list[str]] = {}  # message -> its texts that aren't whole yet
+        self._limits: dict[int, dict[str, float]] = {}
+        self._reached = self._until = 0.0
+        self._error = ""
+        self._has_said = False
+        # A turn begins with `send`, and Claude Code says so a moment later. Before that it
+        # would take an interrupt as one for nothing, and go on to do what was sent.
+        self._at_work = self._interrupted = self._interrupt_next = False
+        self._unanswered = False  # something was sent, and no turn has ended since that was about it
+
+        wanted = session or str(uuid.uuid4())
+        self._loop = asyncio.new_event_loop()
+        self._ready: Future[None] = Future()
+        self._transport = _transport(_command(path, start, session, wanted), start, self._loop, self)
+        self._program = self._transport.program
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        try:
+            self._ready.result(STARTS_WITHIN)
+        except BaseException as error:
+            self.stop()
+            if isinstance(error, AeError) or not isinstance(error, Exception):
+                raise
+            raise self._why_not(error, session) from error
+        self._begins(wanted)
+
+    def _why_not(self, error: Exception, session: str) -> AeError:
+        found = getattr(error, "data", None)
+        found = found if isinstance(found, dict) else {}
+        said = " ".join(map(str, found.get("errors") or [])) or reason(
+            self._program.complaints, str(error)
+        )
+        if session and (
+            found.get("startup_failure_reason") == "resume_target_not_found"
+            or "No conversation found" in said
+        ):
+            return NoSuchSession(f"Claude Code doesn't have the conversation {session}.")
+        return AeError(f"Claude Code didn't start. {said}")
+
+    # The SDK works in a thread of its own
+
+    def _run(self) -> None:
+        why = "Claude Code ended by itself."
+        try:
+            why = self._loop.run_until_complete(self._talk()) or why
+        except Exception as error:  # an SDK that failed mustn't leave the session open
+            why = f"Claude Code stopped working: {error}"
+            if not self._ready.done():
+                self._ready.set_exception(error)
+        finally:
+            self._program.stop()
+            self._ends(why)
+            with contextlib.suppress(Exception):
+                self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+                self._loop.run_until_complete(self._loop.shutdown_default_executor())
+            self._loop.close()
+
+    async def _talk(self) -> str:
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ClaudeSDKError
+
+        self._client = ClaudeSDKClient(ClaudeAgentOptions(can_use_tool=self._may_it), self._transport)
+        await self._client.connect()
+        try:
+            account = (await self._client.get_server_info() or {}).get("account") or {}
+            # Another provider, such as Amazon's, has a sign-in of its own that this doesn't tell of.
+            if account.get("tokenSource") == "none" and account.get("apiProvider") == "firstParty" and (
+                account.get("apiKeySource") in (None, "none")
+            ):
+                self._ready.set_exception(self._tool.signed_out())
+                return ""
+            self._ready.set_result(None)
+            while True:
+                try:
+                    async for message in self._client.receive_messages():
+                        # What isn't as this version of ae knows it. The rest may be fine.
+                        with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError):
+                            self._hear(message)
+                    return ""
+                except ClaudeSDKError as error:
+                    if type(error).__name__ == "MessageParseError":
+                        continue  # one it can't read. The next may be fine
+                    return f"Claude Code ended by itself. {reason(self._program.complaints, str(error))}"
+        finally:
+            with contextlib.suppress(Exception):
+                await self._client.disconnect()
+
+    def _in_loop(self, work) -> Any:
+        """Have the SDK do something, and wait until it has."""
+        try:
+            handed = asyncio.run_coroutine_threadsafe(work, self._loop)
+        except RuntimeError as error:  # it has just closed
+            work.close()
+            raise AeError("Claude Code isn't running any more.") from error
+        try:
+            return handed.result(ANSWERS_WITHIN)
+        except AeError:
+            raise
+        except TooLate as error:
+            handed.cancel()
+            raise AeError(f"Claude Code didn't answer within {ANSWERS_WITHIN:g} seconds.") from error
+        except Exception as error:
+            raise AeError(f"Claude Code didn't answer. {error}".strip()) from error
+
+    # What we say
+
+    def _send(self, text: str) -> None:
+        before, self._unanswered = self._unanswered, True
+        try:
+            self._in_loop(self._client.query(text))
+        except AeError:
+            self._unanswered = before  # or a turn would be kept open for it
+            raise
+
+    def _interrupt(self) -> None:
+        with self._lock:
+            if not self._at_work:
+                self._interrupt_next = True
+                return
+            self._interrupted = True
+        self._in_loop(self._client.interrupt())
+
+    def _answer(self, asked: Asks, answer: Answer) -> None:
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+        given = self._given.pop(asked.id)
+        if answer.yes is False:
+            result: Any = PermissionResultDeny(message=answer.note.strip() or "The owner said no.")
+        elif asked.about == CHOICE:
+            chosen = {question: ", ".join(words) for question, words in answer.choices.items()}
+            result = PermissionResultAllow(updated_input={**given, "answers": chosen})
+        else:
+            result = PermissionResultAllow(updated_input=dict(given))
+        waiting = self._waiting.pop(asked.id)
+
+        def settle() -> None:
+            if not waiting.done():
+                waiting.set_result(result)
+
+        try:
+            self._loop.call_soon_threadsafe(settle)
+        except RuntimeError as error:  # it has just closed
+            raise AeError("Claude Code isn't running any more.") from error
+
+    # What it says
+
+    async def _may_it(self, tool: str, given: dict[str, Any], context: Any) -> Any:
+        id = new_id()
+        waiting = self._waiting[id] = self._loop.create_future()
+        self._given[id] = given
+        self._ask(_question(id, tool, given, context))
+        try:
+            return await waiting
+        finally:  # answered, or it doesn't wait any more, such as after an interrupt
+            self._waiting.pop(id, None)
+            self._given.pop(id, None)
+            self._drop(id)
+
+    def _hear(self, message: Any) -> None:
+        import claude_agent_sdk as sdk
+
+        # A helper's own steps. What it's for was told when it began.
+        if getattr(message, "parent_tool_use_id", None):
+            return
+        if isinstance(message, sdk.ResultMessage):
+            self._result(message)
+        elif isinstance(message, sdk.RateLimitEvent):
+            self._allowance(message.rate_limit_info)
+        elif isinstance(message, sdk.StreamEvent):
+            self._begins_work()
+            self._some_words(message.event)
+        elif isinstance(message, sdk.AssistantMessage):
+            self._begins_work()
+            if message.error:  # its words are about the error
+                self._error = message.error
+                return
+            for block in message.content:
+                if isinstance(block, sdk.TextBlock):
+                    started = self._writing.get(message.message_id or "")
+                    id = started.pop(0) if started else f"{message.message_id}:{new_id()}"
+                    self._has_said = True
+                    self._said(id, block.text)
+                elif isinstance(block, sdk.ToolUseBlock) and block.name != ASKS:  # that's told as a question
+                    what, about = _action(block.name, block.input)
+                    self._doing(block.id, what, about)
+        elif isinstance(message, sdk.UserMessage):
+            for block in message.content if isinstance(message.content, list) else []:
+                if isinstance(block, sdk.ToolResultBlock):
+                    self._did(block.tool_use_id, not block.is_error, _words(block.content))
+        elif isinstance(message, sdk.SystemMessage) and message.subtype == "init":
+            self._begins(str(message.data.get("session_id") or ""))
+            self._begins_work()
+        elif type(message).__name__ == "ConversationResetMessage":  # it was told to forget it all
+            self._begins(message.new_conversation_id)
+
+    def _begins_work(self) -> None:
+        with self._lock:
+            if self._at_work:
+                return
+            self._turn_begins()
+            self._at_work = True
+            self._has_said, self._error, self._reached = False, "", 0.0
+            if not self._interrupt_next:
+                return
+            self._interrupt_next, self._interrupted = False, True
+        self._loop.create_task(self._interrupt_now())
+
+    async def _interrupt_now(self) -> None:
+        with contextlib.suppress(Exception):  # it has just ended
+            await self._client.interrupt()
+
+    def _some_words(self, event: Mapping[str, Any]) -> None:
+        kind, index = event.get("type"), event.get("index")
+        id = f"{self._message}:{index}"
+        if kind == "message_start":
+            self._message = str((event.get("message") or {}).get("id") or new_id())
+        elif kind == "content_block_start" and (event.get("content_block") or {}).get("type") == "text":
+            self._writing.setdefault(self._message, []).append(id)
+        elif kind == "content_block_delta" and (event.get("delta") or {}).get("type") == "text_delta":
+            self._saying(id, str(event["delta"].get("text") or ""))
+
+    def _allowance(self, info: Any) -> None:
+        windows = info.raw.get("unifiedWindows")
+        windows = windows if isinstance(windows, dict) else {}
+        for name, hours in ALLOWANCES.items():
+            window = windows.get(name)
+            if isinstance(window, dict):
+                self._limits[hours] = {
+                    "hours": hours,
+                    "used": float(window.get("utilization") or 0),
+                    "until": float(window.get("resetsAt") or 0),
+                }
+        if info.status == "rejected":
+            self._reached, self._until = 1.0, float(info.resets_at or 0)
+
+    def _result(self, result: Any) -> None:
+        with self._lock:
+            own = (result.origin or {}).get("kind") == "task-notification"
+            if own and self._unanswered and not result.num_turns:
+                # Resumed after something it left running was ended, it first has an empty turn
+                # about that. What was sent comes after it, and an interrupt is meant for that.
+                self._interrupt_next = self._interrupt_next or self._interrupted
+                self._at_work = self._interrupted = False
+                return
+            self._unanswered = False
+            self._begins_work()  # some commands of its own answer with nothing else
+            interrupted = self._interrupted or str(result.terminal_reason or "").startswith("aborted")
+            why = str(result.result or " ".join(map(str, result.errors or [])))
+            if not result.is_error and not self._has_said and not interrupted:
+                self._said(new_id(), why)
+            used = result.usage or {}
+            into = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+            self._tell(Used(
+                sum(int(used.get(name) or 0) for name in into),
+                int(used.get("output_tokens") or 0),
+                tuple(self._limits[hours] for hours in sorted(self._limits)),
+            ))
+            self._writing.clear()
+            self._at_work = self._interrupted = self._interrupt_next = False
+            if interrupted:
+                self._turn_ends(INTERRUPTED)
+            elif not result.is_error:
+                self._turn_ends(FINISHED)
+            elif self._error == "authentication_failed":
+                self._turn_ends(SIGNED_OUT, why)
+            elif self._reached:
+                self._turn_ends(LIMIT, why, self._until)
+            else:
+                self._turn_ends(FAILED, why)
+
+
+def _command(path: Path, start: Start, session: str, wanted: str) -> list[str]:
+    """What the SDK itself would run. "default" is passed too, as it may otherwise start in auto mode."""
+    mode = {"ask": "default", "auto": "auto"}[start.permissions]
+    command = [str(path), "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]
+    command += ["--include-partial-messages", "--permission-prompt-tool", "stdio"]
+    command += ["--permission-mode", mode, "--resume" if session else "--session-id", wanted]
+    if start.model != AUTO:
+        command += ["--model", start.model]
+    if start.effort != AUTO:
+        command += ["--effort", start.effort]
+    return command
+
+
+def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop, session: ClaudeSession):
+    """In place of the SDK's own, which passes on all our variables and only ends Claude Code itself."""
+    from claude_agent_sdk import ProcessError, Transport
+
+    class Lines(Transport):
+        def __init__(self) -> None:
+            self.code: int | None = None
+            self.lines: asyncio.Queue[str | None] = asyncio.Queue()
+            self.program = Program(
+                command, start.folder, start.name, self._put, self._ended,
+                env={"CLAUDE_CODE_ENTRYPOINT": "sdk-py"},
+            )
+
+        def _put(self, line: str | None) -> None:
+            with contextlib.suppress(RuntimeError):  # nobody listens any more
+                loop.call_soon_threadsafe(self.lines.put_nowait, line)
+
+        def _ended(self, code: int) -> None:
+            self.code = code
+            self._put(None)
+
+        async def connect(self) -> None:
+            pass  # it's running already
+
+        async def write(self, data: str) -> None:
+            for line in data.splitlines():
+                self.program.write(line)
+
+        async def read_messages(self) -> AsyncIterator[dict[str, Any]]:
+            while (line := await self.lines.get()) is not None:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    self.program.complaints.append(line)
+                    continue
+                if isinstance(message, dict):
+                    yield message
+            if not session._stopping:  # or the SDK would wait for an answer that never comes
+                raise ProcessError("Claude Code ended.", exit_code=self.code)
+
+        async def end_input(self) -> None:
+            pass
+
+        async def close(self) -> None:
+            await asyncio.to_thread(self.program.stop)
+
+        def is_ready(self) -> bool:
+            return self.code is None
+
+    return Lines()
+
+
+def _action(tool: str, given: Mapping[str, Any]) -> tuple[str, str]:
+    what, name = DOES.get(tool, (OTHER, ""))
+    about = str(given.get(name) or "") if name else ""
+    return what, about or tool
+
+
+def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Asks:
+    asked = given.get("questions")
+    if tool == ASKS and isinstance(asked, list):
+        return Asks(id, CHOICE, questions=tuple(
+            {
+                "question": str(one.get("question") or ""),
+                "options": [
+                    {"label": str(option.get("label") or ""), "detail": str(option.get("description") or "")}
+                    for option in one.get("options") or []
+                ],
+                "many": bool(one.get("multiSelect")),
+            }
+            for one in asked
+        ))
+    what, about = _action(tool, given)
+    if tool == "ExitPlanMode":
+        return Asks(id, PERMISSION, what, "Go ahead with this plan", str(given.get("plan") or ""))
+    if tool in ("Write", "NotebookEdit"):
+        detail = str(given.get("content") or given.get("new_source") or "")
+    elif tool == "Edit":
+        old, new = (str(given.get(name) or "").splitlines() for name in ("old_string", "new_string"))
+        detail = "\n".join([*(f"-{line}" for line in old), *(f"+{line}" for line in new)])
+        if given.get("replace_all"):
+            detail = f"Everywhere in the file:\n{detail}"
+    elif tool in DOES:
+        detail = str(context.decision_reason or given.get("description") or given.get("prompt") or "")
+    else:  # one of the owner's own add-ons, so all it's given
+        detail = json.dumps(given, ensure_ascii=False, indent=2)
+    return Asks(id, PERMISSION, what, about, detail)
+
+
+def _words(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    parts = content if isinstance(content, list) else []
+    return "\n".join(str(part["text"]) for part in parts if isinstance(part, dict) and part.get("text"))
+
+
+MODULE = Claude

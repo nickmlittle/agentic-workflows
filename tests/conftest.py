@@ -1,6 +1,5 @@
 """Every test gets its own home, settings and data folder, never the owner's."""
 
-import inspect
 import os
 import re
 import shutil
@@ -75,10 +74,7 @@ def nameless(monkeypatch):
 @pytest.fixture
 def ae():
     """Run `ae` as someone would, without a terminal attached."""
-
-    # The version that runs on Python 3.9 has to be told to keep errors separate.
-    asks = "mix_stderr" in inspect.signature(CliRunner).parameters
-    runner = CliRunner(mix_stderr=False) if asks else CliRunner()
+    runner = CliRunner()
 
     def run(*args, **kwargs):
         return runner.invoke(app, list(args), **kwargs)

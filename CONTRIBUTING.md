@@ -87,6 +87,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `files.py` | Files that several programs change at once. |
 | `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost (`finish`). Also `look_everywhere`, `delete` and `put_right`, for the owner in the panel, with looser rules: never use those for an agent. A `Base` is what work starts from and is merged into: `origin`, or this laptop when the work stays here. |
 | `owner.py` | Questions only the owner can answer. |
+| `sessions/` | AI tools run by ae itself, without a terminal: `claude.py` through Anthropic's Agent SDK, `codex.py` through `codex app-server`. `__init__.py` is the interface and its events. `program.py` runs the tool with an environment of its own, and ends everything it started. |
 | `service/` | ae's own service, for the browser app that's being built. `store.py` is the only thing that reads or changes its database: each change is whole, and has a number that a page asks from. `schema.py` has the tables: to change them, add a step and never edit one that people have. `web.py` is the server, whose rules each have a test that tries to break them. `__init__.py` starts it, and has the `Runner` that whatever runs agents fills in. Its address has the key: never log it, save it or give it to an agent. |
 | `process.py` | Running other programs. Use it for `gh`, so tests can answer in its place. |
 
@@ -106,5 +107,7 @@ A tool's `report` says what each event means. If a question to the owner can be 
 Report something after the start once the message an agent was opened with has gone in. Messages wait until then too: Claude Code clears its input as it takes that one in, and a message typed just before would be lost.
 
 The VS Code tests run the real extension in a stand-in for VS Code, which needs [Node.js](https://nodejs.org). After changing it, also run `uv run python scripts/try_vscode.py`, which tries it in the real VS Code, in a profile of its own.
+
+An AI tool in `sessions/` subclasses `SessionContract`, with a stand-in in `tests/standin_sessions.py` that speaks its protocol. Both tools have to pass the same tests, so what one can't do isn't in the interface. After changing one, or the version of `claude-agent-sdk`, also run `uv run --no-project python scripts/try_sessions.py`. It has a short real conversation with each, which takes a little of your allowance.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder. `tests/own_home.py` fails one that would use your real ae folders, or that ends while a thread it started is still at work: end that thread in the test or its fixture.
