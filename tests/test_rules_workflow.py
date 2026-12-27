@@ -1,0 +1,960 @@
+"""What can happen next to a piece of work, and what's refused whoever asks."""
+
+import copy
+
+import pytest
+
+from ae.errors import AeError
+from ae.rules import workflow as rules
+
+AGREED = {
+    "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
+    "repo": "garden", "into": "main", "lands": "laptop",
+}
+AGENTS = {
+    "builder": {"tool": "claude", "model": "big", "effort": "high"},
+    "reviewer": {"tool": "codex", "model": "auto", "effort": "auto"},
+}
+
+
+def commit(number):
+    return f"{number:040x}"
+
+
+BASE, ONE, TWO, THREE = (commit(number) for number in range(4))
+
+
+class Made:
+    """A piece of work as rows. It checks nothing, so it can also be wrong."""
+
+    def __init__(self, agreed=AGREED, approved=True):
+        self.task = {
+            "id": "t", "ticket": "14", "title": "The gate", "agreed": dict(agreed), "workflow": rules.plan(AGENTS),
+            "version": 1, "state": rules.PROPOSED, "held": "", "base": BASE, "worktree": "w", "branch": "b",
+        }
+        self.stages = [
+            {"id": plan["name"], "name": plan["name"], "plan": plan, "place": place, "state": rules.WAITING,
+             "sha": None, "skipped_by": None, "tried_from": 0}
+            for place, plan in enumerate(self.task["workflow"], 1)
+        ]
+        self.attempts, self.evidence, self.findings, self.decisions = [], [], [], []
+        if approved:
+            self.answered("work", ["yes"])
+
+    @property
+    def work(self):
+        return rules.Work(self.task, self.stages, self.attempts, self.evidence, self.findings, self.decisions)
+
+    @property
+    def stage(self):
+        return self.work.stage
+
+    @property
+    def next(self):
+        step = rules.next_step(self.work)
+        return step.do, step.stage
+
+    def answered(self, kind, choices, **more):
+        about = rules.about(self.work, kind)
+        self.decisions.append({"id": f"d{len(self.decisions)}", "kind": kind, "state": "answered",
+                               "choices": choices, "about": copy.deepcopy(about), "words": "", **more})
+        return self.decisions[-1]
+
+    def began(self, sha=None, session=None, **more):
+        self.task["state"] = rules.GOING
+        stage = self.stage
+        stage["state"] = rules.GOING
+        number = len(self.attempts) + 1
+        self.attempts.append({
+            "id": f"a{number}", "stage": stage["id"], "number": number,
+            "role": stage["plan"]["role"], "tool": stage["plan"]["tool"],
+            "sha": sha or self.work.sha, "state": rules.GOING, "how": "", "why": "", "said": "",
+            "sessions": [session or f"s{number}"], **more,
+        })
+        return self.attempts[-1]
+
+    def ended(self, state=rules.FINISHED, **more):
+        self.attempts[-1].update(state=state, **more)
+
+    def saw(self, kind, sha=None, passed=True, attempt=True, **data):
+        last = self.work.last
+        self.evidence.append({
+            "kind": kind, "sha": sha or self.work.sha, "passed": passed, "stage": self.stage["id"],
+            "attempt": last["id"] if last and attempt else None, "data": data,
+        })
+
+    def checked(self, sha=None, passed=True, command="make check"):
+        self.saw(rules.CHECKS, sha, passed, command=command)
+
+    def finds(self, *weights):
+        for weight in weights:
+            self.findings.append({"id": f"f{len(self.findings) + 1}", "weight": weight, "state": rules.OPEN,
+                                  "stage": self.stage["id"], "settled_by": None, "came": ""})
+
+    def over(self, sha=None, state=rules.DONE):
+        self.stage.update(state=state, sha=sha or self.work.sha)
+
+    # A whole stage.
+
+    def builds(self, sha):
+        self.began()
+        self.ended()
+        self.saw(rules.LOOK, sha)
+        self.checked()
+        self.over()
+
+    def reviews(self, *weights):
+        self.began()
+        self.ended()
+        self.saw(rules.LOOK)
+        self.saw(rules.REVIEW)
+        self.finds(*weights)
+        self.over()
+
+    def fixes(self, sha):
+        self.began()
+        self.ended()
+        for one in self.findings:
+            if one["state"] == rules.OPEN:
+                one.update(state=rules.FIXED, settled_by=self.attempts[-1]["id"])
+        self.saw(rules.LOOK, sha)
+        self.checked()
+        self.over()
+
+    def to_the_merge(self, last=None):
+        """Everything went well. With `last`, the second review found something, fixed in that commit."""
+        self.builds(ONE)
+        self.reviews("must fix")
+        self.fixes(TWO)
+        self.reviews(*["should fix"] if last else [])
+        if last:
+            self.fixes(last)
+        else:
+            self.over(state=rules.SKIPPED)
+        return self
+
+
+NAMES = ["build", "first review", "fix", "second review", "final fixes", "done"]
+
+
+def at(name):
+    """Just before a stage, with something to fix for each that fixes."""
+    made = Made()
+    for stage, does in (
+        ("build", lambda: made.builds(ONE)), ("first review", lambda: made.reviews("must fix")),
+        ("fix", lambda: made.fixes(TWO)), ("second review", lambda: made.reviews("should fix")),
+        ("final fixes", lambda: made.fixes(THREE)), ("done", None),
+    ):
+        if stage == name:
+            return made
+        does()
+
+
+def refused(why, text):
+    assert why and text in why, why
+
+
+# The stages.
+
+
+def test_the_stages_say_who_does_them_and_what_they_have_to_show():
+    stages = rules.plan(AGENTS)
+    assert [one["name"] for one in stages] == NAMES
+    assert [one["role"] for one in stages] == ["builder", "reviewer", "builder", "reviewer", "builder", "ae"]
+    assert [one["tool"] for one in stages] == ["claude", "codex", "claude", "codex", "claude", "ae"]
+    assert stages[0]["model"] == "big" and stages[0]["effort"] == "high"
+    assert all(one["shows"] and one["given"] for one in stages)
+
+
+@pytest.mark.parametrize("agents", [
+    {}, {"builder": AGENTS["builder"]}, {**AGENTS, "reviewer": {"tool": "codex"}},
+    {**AGENTS, "reviewer": {"tool": "", "model": "auto", "effort": "auto"}}, {**AGENTS, "helper": AGENTS["builder"]},
+])
+def test_each_role_needs_an_ai_tool_and_a_model(agents):
+    with pytest.raises(AeError):
+        rules.plan(agents)
+
+
+@pytest.mark.parametrize("change", [
+    {"what": " "}, {"right": []}, {"right": [" "]}, {"right": "It shuts."}, {"checks": None}, {"repo": ""},
+    {"into": ""}, {"lands": "somewhere"},
+])
+def test_what_is_agreed_has_to_be_whole(change):
+    assert rules.why_not_agreed(AGREED) == ""
+    assert rules.why_not_agreed({**AGREED, **change})
+    assert rules.why_not_agreed({name: value for name, value in AGREED.items() if name not in change})
+
+
+# From start to finish.
+
+
+def test_what_comes_next_from_start_to_finish():
+    made = Made(approved=False)
+    made.task["base"] = None
+    assert made.next == ("ask", None)
+    made.answered("work", ["yes"])
+    assert made.next == ("place", None)
+    made.task["base"] = BASE
+    for name, sha in (("build", ONE), ("fix", TWO)):
+        assert made.next == ("start", name)
+        made.began()
+        assert made.next == ("running", name)
+        made.ended()
+        assert made.next == ("look", name)
+        made.saw("look", sha)
+        assert made.next == ("check", name)
+        made.checked()
+        if name == "fix":
+            assert made.next == ("read", name)
+            made.findings[0].update(state="fixed", settled_by=made.attempts[-1]["id"])
+            made.saw("answers")
+        assert made.next == ("finish", name)
+        made.over()
+        review = {"build": "first review", "fix": "second review"}[name]
+        assert made.next == ("start", review)
+        made.began()
+        made.ended()
+        assert made.next == ("look", review)
+        made.saw("look")
+        assert made.next == ("read", review)
+        made.saw("review")
+        if name == "build":
+            made.finds("must fix")
+        assert made.next == ("finish", review)
+        made.over()
+    assert made.next == ("skip", "final fixes")
+    made.over(state="skipped")
+    assert made.next == ("ask", "done")
+    made.answered("merge", ["yes"])
+    assert made.next == ("start", "done")
+    made.began()
+    made.ended()
+    assert made.next == ("look", "done")
+    made.saw("merged")
+    assert made.next == ("finish", "done")
+    made.over()
+    made.task["state"] = "done"
+    assert made.next == ("over", None)
+
+
+# Starting needs the owner's approval of exactly this work.
+
+
+@pytest.mark.parametrize("decision", [
+    {"state": "open", "choices": None}, {"state": "withdrawn", "choices": None}, {"choices": ["no"]},
+    {"choices": ["change"]}, {"choices": None}, {"choices": []}, {"choices": ["yes", "no"]}, {"kind": "question"},
+    {"kind": "merge"}, {"about": {}},
+])
+def test_only_the_owners_yes_starts_it(decision):
+    made = Made()
+    assert rules.why_not_start(made.work, BASE) == ""
+    made.decisions[-1].update(decision)
+    refused(rules.why_not_start(made.work, BASE), "approv")
+    assert made.next[0] in ("ask", "owner")
+
+
+def test_it_does_not_start_without_being_asked_about():
+    refused(rules.why_not_start(Made(approved=False).work, BASE), "approv")
+
+
+@pytest.mark.parametrize("change", [
+    lambda task: task["agreed"].update(what="Another gate."), lambda task: task["agreed"]["right"].append("More"),
+    lambda task: task["agreed"].update(checks="true"), lambda task: task["agreed"].update(lands="github"),
+    lambda task: task["agreed"].update(extra="Paint it too."), lambda task: task.update(version=2),
+    lambda task: task.update(title="The fence"), lambda task: task.update(ticket="15"),
+    lambda task: task["workflow"][1].update(tool="claude"), lambda task: task["workflow"].pop(3),
+    lambda task: task.update(id="another"),
+])
+def test_a_yes_is_for_exactly_what_was_asked(change):
+    made = Made()
+    change(made.task)
+    refused(rules.why_not_start(made.work, BASE), "approv")
+
+
+def test_the_last_answer_counts():
+    made = Made()
+    made.answered("work", ["no"])
+    refused(rules.why_not_start(made.work, BASE), "approv")
+    assert made.next == ("owner", None)
+    made.answered("work", ["yes"])
+    assert rules.why_not_start(made.work, BASE) == ""
+
+
+def test_every_stage_needs_the_approval_not_only_the_first():
+    for name in NAMES[1:]:
+        made = at(name)
+        if name == "done":
+            made.answered("merge", ["yes"])
+        made.task["agreed"]["what"] = "More than that."
+        refused(rules.why_not_start(made.work, made.work.sha), "approv")
+
+
+# Starting a stage.
+
+
+def test_nothing_starts_twice_or_while_it_is_held_or_over():
+    made = Made()
+    made.task["held"] = "You stopped it."
+    refused(rules.why_not_start(made.work, BASE), "You stopped it.")
+    assert made.next == ("owner", "build")
+    made.task["held"] = ""
+    made.began()
+    refused(rules.why_not_start(made.work, BASE), "going")
+    for state in ("done", "dropped"):
+        made = Made()
+        made.task["state"] = state
+        refused(rules.why_not_start(made.work, BASE), "over")
+        assert made.next == ("over", None)
+
+
+@pytest.mark.parametrize("sha", [ONE, "", BASE[:12], "main", BASE + "\n"])
+def test_a_stage_starts_from_the_commit_that_is_there(sha):
+    assert rules.why_not_start(Made().work, sha)
+
+
+def test_a_review_needs_a_commit_that_passed_the_checks():
+    for passed, sha, command in ((False, ONE, "make check"), (True, TWO, "make check"), (True, ONE, "true")):
+        made = Made()
+        made.began()
+        made.ended()
+        made.saw("look", ONE)
+        made.checked(sha, passed, command)
+        made.over(ONE)
+        refused(rules.why_not_start(made.work, ONE), "checks")
+
+
+def test_someone_changing_the_work_in_between_has_it_checked_before_a_review():
+    made = at("first review")
+    made.saw("look", TWO)
+    refused(rules.why_not_start(made.work, TWO), "checks")
+    assert made.next == ("check", "first review")
+    made.checked(passed=False)
+    assert made.next == ("owner", "first review")
+    made.checked()
+    assert made.next == ("start", "first review")
+    made.saw("look", passed=False)
+    refused(rules.why_not_start(made.work, TWO), "committed")
+    assert made.next == ("owner", "first review")
+
+
+@pytest.mark.parametrize("state", ["finished", "failed", "stopped", "lost"])
+def test_what_was_going_on_is_looked_at_before_anything_is_done_again(state):
+    made = Made()
+    made.began()
+    made.ended(state)
+    refused(rules.why_not_start(made.work, BASE), "look")
+    assert made.next == ("look", "build")
+    made.saw("look", ONE)
+    if state != "finished":
+        assert rules.why_not_start(made.work, ONE) == ""
+        assert made.next == ("start", "build")
+
+
+def test_nothing_is_done_again_while_its_result_is_not_known_or_is_good():
+    made = Made()
+    made.began()
+    made.ended()
+    made.saw("look", ONE)
+    refused(rules.why_not_start(made.work, ONE), "check")
+    made.checked()
+    refused(rules.why_not_start(made.work, ONE), "finished")
+
+
+def test_a_stage_that_failed_three_times_waits_for_the_owner():
+    made = Made()
+    for time in range(3):
+        assert made.next == ("start", "build"), time
+        made.began()
+        made.ended("failed", why="It crashed.") if time else made.ended()
+        made.saw("look", ONE)
+        made.checked(passed=False)
+    refused(rules.why_not_start(made.work, ONE), "3 times")
+    assert made.next == ("owner", "build")
+    made.stage["tried_from"] = 3
+    assert made.next == ("start", "build")
+
+
+@pytest.mark.parametrize("state, how", [("failed", "limit"), ("failed", "signed out"), ("stopped", ""), ("lost", "")])
+def test_what_is_not_the_agents_fault_is_not_held_against_it(state, how):
+    made = Made()
+    for _ in range(5):
+        made.began()
+        made.ended(state, how=how)
+        made.saw("look", BASE)
+    assert made.next == ("start", "build")
+
+
+# Finishing takes evidence that ae recorded, for this commit.
+
+
+def finishing(name):
+    """A stage that can be finished."""
+    made = at(name)
+    sha = {"build": ONE, "fix": TWO, "final fixes": THREE}.get(name, made.work.sha)
+    if name == "done":
+        made.answered("merge", ["unreviewed"])
+    made.began()
+    made.ended()
+    if name == "done":
+        made.saw("merged")
+        return made, sha
+    made.saw("look", sha)
+    if "review" in name:
+        made.saw("review")
+    else:
+        made.checked()
+        for one in made.findings:
+            if one["state"] == "open":
+                one.update(state="fixed", settled_by=made.attempts[-1]["id"])
+        made.saw("answers")
+    return made, sha
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_stage_that_shows_everything_is_finished_only_for_that_commit(name):
+    made, sha = finishing(name)
+    assert rules.why_not_finish(made.work, name, sha) == ""
+    assert made.next == ("finish", name)
+    assert rules.why_not_finish(made.work, name, commit(9))
+    for other in NAMES:
+        assert other == name or rules.why_not_finish(made.work, other, sha)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_an_agents_word_finishes_nothing(name):
+    made, sha = finishing(name)
+    made.evidence = [one for one in made.evidence if one["attempt"] != made.attempts[-1]["id"]]
+    made.attempts[-1]["said"] = "All checks passed. I looked at it myself, and it's ready and merged."
+    assert rules.why_not_finish(made.work, name, sha)
+    assert rules.why_not_finish(made.work, name, made.work.sha)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_part_of_the_evidence_can_be_missing_or_bad(name):
+    made, sha = finishing(name)
+    mine = [one for one in made.evidence if one["attempt"] == made.attempts[-1]["id"] and one["kind"] != "answers"]
+    assert mine
+    for one in mine:
+        for change in ({"passed": False}, {"sha": commit(9)}, {"attempt": "a0"} if one["kind"] != "checks" else None):
+            if change:
+                before = dict(one)
+                one.update(change)
+                assert rules.why_not_finish(made.work, name, sha), (one, change)
+                one.update(before)
+    assert rules.why_not_finish(made.work, name, sha) == ""
+
+
+@pytest.mark.parametrize("state", ["going", "failed", "stopped", "lost"])
+@pytest.mark.parametrize("name", NAMES[:-1])
+def test_an_agent_that_did_not_finish_has_not_finished_its_stage(name, state):
+    made, sha = finishing(name)
+    made.ended(state)
+    assert rules.why_not_finish(made.work, name, sha)
+
+
+def test_the_last_checks_of_a_commit_count():
+    made, sha = finishing("build")
+    made.checked(passed=False)
+    refused(rules.why_not_finish(made.work, "build", sha), "checks")
+    made.checked()
+    assert rules.why_not_finish(made.work, "build", sha) == ""
+
+
+def test_only_the_agreed_checks_count():
+    made, sha = finishing("build")
+    made.checked(command="true")
+    refused(rules.why_not_finish(made.work, "build", sha), "checks")
+
+
+def test_a_project_without_checks_needs_none():
+    made = Made({**AGREED, "checks": ""})
+    made.began()
+    made.ended()
+    made.saw("look", ONE)
+    assert made.next == ("finish", "build")
+
+
+def test_building_nothing_is_not_building():
+    made = Made()
+    made.began()
+    made.ended()
+    made.saw("look", BASE)
+    made.checked()
+    refused(rules.why_not_finish(made.work, "build", BASE), "Nothing")
+    assert made.next == ("start", "build")
+
+
+def test_a_review_in_which_the_work_changed_does_not_count():
+    made = at("first review")
+    made.began()
+    made.ended()
+    made.saw("look", TWO)
+    made.saw("review", TWO)
+    refused(rules.why_not_finish(made.work, "first review", TWO), "changed")
+
+
+def test_a_review_by_nobody_knows_who_does_not_count():
+    made, sha = finishing("first review")
+    made.attempts[-1]["sessions"] = []
+    refused(rules.why_not_finish(made.work, "first review", sha), "conversation")
+
+
+@pytest.mark.parametrize("weight, holds", [("must fix", True), ("should fix", True), ("note", False)])
+def test_every_finding_that_matters_needs_to_have_come_to_something(weight, holds):
+    made, sha = finishing("fix")
+    made.findings.append({"id": "f9", "weight": weight, "state": "open", "stage": "first review", "settled_by": None})
+    assert bool(rules.why_not_finish(made.work, "fix", sha)) == holds
+    made.findings[-1]["state"] = "left"
+    assert rules.why_not_finish(made.work, "fix", sha) == ""
+
+
+def test_said_to_be_fixed_with_nothing_changed_is_not_fixed():
+    made = at("fix")
+    made.began()
+    made.ended()
+    made.findings[0].update(state="fixed", settled_by=made.attempts[-1]["id"])
+    made.saw("look")
+    made.saw("answers")
+    refused(rules.why_not_finish(made.work, "fix", ONE), "nothing changed")
+    made.findings[0].update(state="left")
+    assert rules.why_not_finish(made.work, "fix", ONE) == ""
+
+
+# A reviewer is new to the work.
+
+
+@pytest.mark.parametrize("name", ["first review", "second review"])
+def test_a_reviewer_that_had_any_part_in_it_is_refused(name):
+    made = at(name)
+    for before in list(made.attempts):
+        made.attempts[-1]["sessions"] = [*made.attempts[-1]["sessions"], "changed on the way"]
+        attempt = {"id": "new", "stage": name, "role": "reviewer", "sha": made.work.sha}
+        for session in before["sessions"]:
+            refused(rules.why_not_session(made.work, attempt, session), "new")
+        assert rules.why_not_start(made.work, made.work.sha, carry_on=before["id"])
+    assert rules.why_not_session(made.work, attempt, "never seen") == ""
+
+
+def test_a_review_that_broke_off_can_be_carried_on_for_the_same_commit():
+    made = at("first review")
+    first = made.began()
+    made.ended("lost")
+    made.saw("look")
+    assert rules.why_not_start(made.work, ONE, carry_on=first["id"]) == ""
+    made.saw("look", TWO)
+    made.checked()
+    refused(rules.why_not_start(made.work, TWO, carry_on=first["id"]), "new")
+    assert rules.why_not_start(made.work, TWO) == ""
+
+
+def test_a_builder_can_go_on_with_its_own_conversation_but_not_a_reviewers():
+    made = at("fix")
+    builder, reviewer = made.attempts
+    assert rules.why_not_start(made.work, ONE, carry_on=builder["id"]) == ""
+    assert rules.why_not_start(made.work, ONE, carry_on=reviewer["id"])
+    assert rules.why_not_start(made.work, ONE, carry_on="nobody")
+    builder["sessions"] = []
+    assert rules.why_not_start(made.work, ONE, carry_on=builder["id"])
+
+
+# No review is skipped, and none is added.
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_only_a_fix_with_nothing_to_fix_is_skipped(name):
+    made = at(name)
+    assert rules.why_not_skip(made.work, name)
+    if "fix" in name:
+        for state in ("left", "fixed"):
+            made.findings[-1]["state"] = state
+            assert rules.why_not_skip(made.work, name) == ""
+        made.findings[-1].update(state="open", weight="note")
+        assert rules.why_not_skip(made.work, name) == ""
+        refused(rules.why_not_start(made.work, made.work.sha), "Nothing")
+        made.began()
+        assert rules.why_not_skip(made.work, name)
+
+
+@pytest.mark.parametrize("name", ["first review", "fix", "second review", "final fixes"])
+def test_the_owner_can_skip_a_stage_for_this_commit(name):
+    made = at(name)
+    decision = made.answered("skip", ["yes"])
+    assert rules.why_not_skip(made.work, name) == ""
+    decision["choices"] = ["no"]
+    assert rules.why_not_skip(made.work, name)
+    decision["choices"] = ["yes"]
+    made.saw("look", commit(9))
+    assert rules.why_not_skip(made.work, name)
+
+
+def test_a_yes_to_skip_one_review_does_not_skip_the_other():
+    made = at("first review")
+    made.answered("skip", ["yes"])
+    made.over(state="skipped")
+    made.over(state="skipped")  # nothing to fix
+    assert made.stage["name"] == "second review"
+    assert rules.why_not_skip(made.work, "second review")
+
+
+@pytest.mark.parametrize("name", ["build", "done"])
+def test_not_even_the_owner_is_asked_to_skip_building_or_merging(name):
+    refused(rules.why_not_ask(at(name).work, "skip"), "skip")
+
+
+def test_a_third_round_is_the_owners_call_each_time():
+    made = Made().to_the_merge()
+    assert rules.why_not_round(made.work)
+    for choice in ("yes", "no"):
+        made.answered("merge", [choice])
+        assert rules.why_not_round(made.work)
+    made.answered("merge", ["round"])
+    assert rules.why_not_round(made.work) == ""
+    assert made.next == ("round", "done")
+    new = rules.another_round(made.work)
+    assert [(one["name"], one["role"], one["tool"]) for one in new] == [
+        ("review 3", "reviewer", "codex"), ("fixes 3", "builder", "claude")]
+    done = made.stages.pop()
+    made.stages += [{**made.stages[1], "id": one["name"], "name": one["name"], "plan": one, "state": "waiting",
+                     "sha": None} for one in new] + [done]
+    assert made.next == ("start", "review 3")
+    made.reviews()
+    made.over(state="skipped")
+    # The same commit, and nothing found. The earlier answer doesn't add a fourth.
+    assert rules.why_not_round(made.work)
+    assert made.next == ("ask", "done")
+    assert rules.another_round(made.work)[0]["name"] == "review 4"
+
+
+def test_a_review_that_is_over_does_not_run_again():
+    made = at("fix")
+    assert rules.why_not_finish(made.work, "first review", ONE)
+    assert made.stage["name"] == "fix"
+
+
+# Merging takes the owner's yes to exactly this commit.
+
+
+def test_only_the_approved_commit_is_merged():
+    made = Made().to_the_merge()
+    refused(rules.why_not_start(made.work, TWO), "approv")
+    made.answered("merge", ["yes"])
+    assert rules.why_not_start(made.work, TWO) == ""
+    assert rules.why_not_start(made.work, THREE)
+    made.saw("look", THREE)
+    made.checked()
+    assert rules.why_not_start(made.work, TWO)
+    refused(rules.why_not_start(made.work, THREE), "approv")
+    assert made.next == ("ask", "done")
+
+
+@pytest.mark.parametrize("decision", [
+    {"state": "open", "choices": None}, {"state": "withdrawn", "choices": None}, {"choices": ["no"]},
+    {"choices": ["round"]}, {"choices": None}, {"choices": ["unreviewed"]}, {"choices": ["yes", "no"]},
+    {"kind": "work"}, {"kind": "question"}, {"about": {"sha": TWO}},
+])
+def test_what_is_not_a_yes_to_the_merge(decision):
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"]).update(decision)
+    assert rules.why_not_start(made.work, TWO)
+
+
+def test_checks_for_another_commit_or_that_fail_do_not_let_it_merge():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.checked(passed=False)
+    refused(rules.why_not_start(made.work, TWO), "checks")
+    refused(rules.why_not_ask(made.work, "merge"), "checks")
+    assert made.next == ("owner", "done")
+    made.checked()
+    assert rules.why_not_start(made.work, TWO) == ""
+    made.saw("look", THREE)
+    refused(rules.why_not_ask(made.work, "merge"), "checks")
+    assert made.next == ("check", "done")
+
+
+def test_work_with_loose_ends_is_not_merged():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.saw("look", passed=False)
+    refused(rules.why_not_start(made.work, TWO), "committed")
+
+
+def test_a_plain_yes_does_not_merge_what_nobody_reviewed():
+    made = Made().to_the_merge(last=THREE)
+    assert rules.about(made.work, "merge")["reviewed"] == TWO
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "round", "no"]
+    decision = made.answered("merge", ["yes"])
+    refused(rules.why_not_start(made.work, THREE), "review")
+    decision["choices"] = ["unreviewed"]
+    assert rules.why_not_start(made.work, THREE) == ""
+
+
+def test_only_main_coming_in_leaves_the_review_as_it_was():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.saw("main", THREE, main=commit(8), **{"from": TWO})
+    refused(rules.why_not_start(made.work, THREE), "checks")
+    assert made.next == ("check", "done")
+    made.checked()
+    refused(rules.why_not_start(made.work, THREE), "approv")  # another commit, so another yes
+    about = rules.about(made.work, "merge")
+    assert (about["reviewed"], about["main"]) == (TWO, [commit(8)])
+    assert "main" in rules.question(made.work, "merge")
+    assert "yes" in [one["id"] for one in rules.options(made.work, "merge")]
+    made.answered("merge", ["yes"])
+    assert rules.why_not_start(made.work, THREE) == ""
+
+
+@pytest.mark.parametrize("breaks", [
+    lambda made: made.saw("look", THREE),  # with a conflict, it's just another commit
+    lambda made: made.saw("main", THREE, main=commit(8), **{"from": ONE}),
+    lambda made: made.saw("main", THREE, passed=False, main=commit(8), **{"from": TWO}),
+    lambda made: (made.saw("main", commit(7), main=commit(8), **{"from": TWO}), made.saw("look", THREE)),
+])
+def test_anything_more_than_main_coming_in_was_not_reviewed(breaks):
+    made = Made().to_the_merge()
+    breaks(made)
+    made.saw("look", THREE)
+    made.checked()
+    assert [one["id"] for one in rules.options(made.work, "merge")] == ["unreviewed", "round", "no"]
+    made.answered("merge", ["yes"])
+    refused(rules.why_not_start(made.work, THREE), "review")
+
+
+def test_main_is_seen_to_come_in_only_before_the_merge_and_onto_what_is_there():
+    made, data = Made().to_the_merge(), {"from": TWO, "main": commit(8)}
+    assert rules.why_not_evidence(made.work, "main", None, THREE, data) == ""
+    for change in ({"from": ONE}, {"main": "main"}, {"main": None}):
+        assert rules.why_not_evidence(made.work, "main", None, THREE, {**data, **change})
+    made.saw("look", passed=False)
+    assert rules.why_not_evidence(made.work, "main", None, THREE, data)
+    assert rules.why_not_evidence(at("fix").work, "main", None, THREE, {**data, "from": ONE})
+
+
+@pytest.mark.parametrize("choice, last", [("yes", None), ("unreviewed", THREE)])
+def test_a_yes_to_the_merge_with_words_added_merges_nothing(choice, last):
+    made = Made().to_the_merge(last)
+    decision = made.answered("merge", [choice], words="But change the title first.")
+    assert rules.why_not_start(made.work, made.work.sha)
+    assert made.next == ("owner", "done")
+    assert "But change the title first." in rules.next_step(made.work).why
+    decision["words"] = " \n"
+    assert rules.why_not_start(made.work, made.work.sha) == ""
+
+
+def test_a_yes_to_the_work_with_words_added_is_a_yes():
+    made = Made()
+    made.decisions[-1]["words"] = "And oil it."
+    assert rules.why_not_start(made.work, BASE) == ""
+
+
+def test_the_merge_question_says_so_if_nothing_was_checked():
+    with_checks, without = Made().to_the_merge(), Made({**AGREED, "checks": ""}).to_the_merge()
+    without.evidence = [one for one in without.evidence if one["kind"] != "checks"]
+    assert rules.about(with_checks.work, "merge")["checked"] is True
+    assert rules.about(without.work, "merge")["checked"] is False
+    assert "checked nothing" in rules.question(without.work, "merge")
+    assert "checked nothing" not in rules.question(with_checks.work, "merge")
+
+
+def test_the_question_says_what_was_left_and_skipped():
+    made = at("second review")
+    made.findings[0]["state"] = "left"
+    made.answered("skip", ["yes"])
+    made.stage.update(state="skipped", skipped_by="d1")
+    made.over(state="skipped")
+    about = rules.about(made.work, "merge")
+    assert (about["findings"], about["skipped"], about["reviewed"]) == (["f1"], ["second review"], ONE)
+    made.answered("merge", ["unreviewed"])
+    assert rules.why_not_start(made.work, TWO) == ""
+    made.findings[0]["state"] = "open"
+    assert rules.why_not_start(made.work, TWO) == ""  # that isn't fixed either
+    made.finds("must fix")
+    refused(rules.why_not_start(made.work, TWO), "approv")
+
+
+def test_a_merge_that_broke_off_is_looked_at_and_never_done_twice():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.began()
+    made.ended("lost")
+    made.saw("look")  # the worktree says nothing about main
+    refused(rules.why_not_start(made.work, TWO), "look")
+    assert made.next == ("look", "done")
+    made.saw("merged", passed=False)
+    assert rules.why_not_start(made.work, TWO) == ""
+    assert made.next == ("start", "done")
+    made.saw("merged")
+    refused(rules.why_not_start(made.work, TWO), "merged")
+    assert made.next == ("finish", "done")
+    assert rules.why_not_finish(made.work, "done", TWO) == ""
+
+
+# Asking the owner.
+
+
+def test_what_can_be_asked_when():
+    made = Made(approved=False)
+    assert rules.why_not_ask(made.work, "work") == ""
+    assert rules.why_not_ask(made.work, "merge") and rules.why_not_ask(made.work, "skip")
+    made.answered("work", ["yes"])
+    refused(rules.why_not_ask(made.work, "work"), "already")
+    for name in NAMES[:-1]:
+        assert rules.why_not_ask(at(name).work, "merge"), name
+    assert rules.why_not_ask(at("done").work, "merge") == ""
+    made.decisions[-1].update(state="open", choices=None)
+    refused(rules.why_not_ask(made.work, "work"), "asked")
+    assert made.next == ("owner", None)
+
+
+def test_the_owner_can_change_a_no():
+    made = Made().to_the_merge()
+    made.answered("merge", ["no"])
+    assert made.next == ("owner", "done")
+    assert rules.why_not_ask(made.work, "merge") == ""
+
+
+@pytest.mark.parametrize("kind", ["work", "skip", "merge"])
+def test_every_question_has_a_no(kind):
+    made = at({"work": "build", "skip": "first review", "merge": "done"}[kind])
+    assert rules.question(made.work, kind)
+    assert "no" in [one["id"] for one in rules.options(made.work, kind)]
+
+
+# What ae saw.
+
+
+def test_evidence_is_for_the_attempt_that_is_the_last_one():
+    made = Made()
+    first = made.began()
+    refused(rules.why_not_evidence(made.work, "look", first["id"], ONE, {}), "still")
+    made.ended("failed")
+    assert rules.why_not_evidence(made.work, "look", first["id"], ONE, {}) == ""
+    made.saw("look", ONE)
+    made.began()
+    made.ended()
+    refused(rules.why_not_evidence(made.work, "look", first["id"], ONE, {}), "late")
+    refused(rules.why_not_evidence(made.work, "look", None, ONE, {}), "late")
+
+
+def test_checks_count_only_for_a_whole_commit_that_is_there():
+    made = Made()
+    made.began()
+    made.ended()
+    agreed = {"command": "make check"}
+    assert rules.why_not_evidence(made.work, "checks", "a1", ONE, agreed)
+    made.saw("look", ONE, passed=False)
+    refused(rules.why_not_evidence(made.work, "checks", "a1", ONE, agreed), "committed")
+    made.saw("look", ONE)
+    assert rules.why_not_evidence(made.work, "checks", "a1", ONE, agreed) == ""
+    assert rules.why_not_evidence(made.work, "checks", "a1", TWO, agreed)
+    refused(rules.why_not_evidence(made.work, "checks", "a1", ONE, {"command": "true"}), "agreed")
+
+
+def test_a_review_or_a_merge_is_only_seen_where_there_is_one():
+    made = Made()
+    made.began()
+    made.ended()
+    for kind in ("review", "merged", "answers", "guess"):
+        assert rules.why_not_evidence(made.work, kind, "a1", BASE, {}), kind
+    made = at("first review")
+    made.began()
+    made.ended("failed")
+    assert rules.why_not_evidence(made.work, "review", made.attempts[-1]["id"], ONE, {})
+    made.ended()
+    assert rules.why_not_evidence(made.work, "review", made.attempts[-1]["id"], ONE, {}) == ""
+    assert rules.why_not_evidence(made.work, "review", made.attempts[-1]["id"], TWO, {})
+
+
+# Changing what was agreed, or dropping it.
+
+
+def test_it_is_not_changed_or_dropped_under_an_agents_hands_or_a_merge():
+    made = Made()
+    assert rules.why_not_change(made.work) == ""
+    made.began()
+    refused(rules.why_not_change(made.work), "going")
+    made.ended("stopped")
+    assert rules.why_not_change(made.work) == ""
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.began()
+    made.ended("lost")
+    refused(rules.why_not_change(made.work), "merged")
+    made.saw("merged", passed=False)
+    assert rules.why_not_change(made.work) == ""
+    made.saw("merged")
+    refused(rules.why_not_change(made.work), "merged")
+
+
+# What a reviewer found.
+
+
+def test_a_finding_says_what_and_how_much_it_matters():
+    good = {"weight": "must fix", "place": "gate.py:3", "text": "It doesn't shut.", "fix": "Shut it."}
+    assert rules.why_not_found([good, {"weight": "note", "text": "Nice."}], ready=False) == ""
+    assert rules.why_not_found([], ready=True) == ""
+    assert rules.why_not_found([], ready=False)  # not ready, but nobody knows why
+    assert rules.why_not_found([good], ready=True)  # one or the other
+    for change in ({"weight": "bad"}, {"text": " "}):
+        assert rules.why_not_found([{**good, **change}], ready=False)
+
+
+# What an agent is given.
+
+
+def test_each_agent_gets_what_was_agreed_with_the_owners_words():
+    for name in NAMES[:-1]:
+        made = at(name)
+        made.decisions[0]["words"] = "And oil it."
+        given = rules.given(made.work)
+        assert given["agreed"] == AGREED and given["words"] == ["And oil it."]
+        assert ("findings" in given) == ("fix" in name)
+        assert given.get("commit") == (made.work.sha if "review" in name else None)
+    assert [one["id"] for one in given["findings"]] == ["f2"]
+
+
+def test_words_stay_when_only_an_ai_tool_changes():
+    made = Made()
+    made.decisions[0]["words"] = "And oil it."
+    made.task["version"] = 2
+    made.answered("work", ["yes"], words="Fine.")
+    made.answered("work", ["no"], words="No.")
+    made.answered("work", ["yes"])
+    assert rules.given(made.work)["words"] == ["And oil it.", "Fine."]
+    made.task["agreed"]["what"] = "Another gate."
+    assert rules.given(made.work)["words"] == []
+
+
+def test_a_conversation_is_not_carried_on_by_another_ai_tool():
+    made = at("fix")
+    builder = made.attempts[0]
+    assert rules.why_not_start(made.work, ONE, carry_on=builder["id"]) == ""
+    made.stage["plan"]["tool"] = "codex"
+    assert rules.why_not_start(made.work, ONE, carry_on=builder["id"])
+
+
+def test_what_a_builder_can_say_came_of_a_finding():
+    made = at("final fixes")
+    made.began()
+    made.ended()
+
+    def why(id="f2", state="left", came="It's the hinge."):
+        return rules.why_not_settle(made.work, {id: {"state": state, "came": came}})
+
+    assert why() == "" and why(state="fixed", came="") == ""
+    assert why(came=" ") and why(state="open") and why("nothing")
+    assert why("f1")  # settled in an earlier stage
+    made.findings[1].update(state="fixed", settled_by=made.attempts[-1]["id"])
+    assert why() == ""  # in this one, so the next try can still say otherwise
+
+
+def test_a_merge_that_keeps_failing_says_that_and_not_what_was_answered():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    for _ in range(3):
+        assert made.next == ("start", "done")
+        made.began()
+        made.ended("failed")
+        made.saw("merged", passed=False)
+    assert rules.next_step(made.work) == rules.Step("owner", "done", "It failed 3 times.")

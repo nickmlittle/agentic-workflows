@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions
+from ae.rules import commands, decisions, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -27,7 +27,7 @@ Row = dict[str, Any]
 # What's told of each. The rest is only for the database.
 TOLD = {
     "project": ("id", "name", "folders", "settings", "made", "rev"),
-    "conversation": ("id", "project", "title", "made", "seen", "rev"),
+    "conversation": ("id", "project", "title", "made", "seen", "attempt", "rev"),
     "session": (
         "id", "conversation", "tool", "tool_id", "state", "why", "began", "ended", "rev",
     ),
@@ -38,7 +38,24 @@ TOLD = {
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
         "many", "pick", "pick_why", "state", "why", "choices", "words", "asked", "answered",
-        "told", "replaces", "replaces_why", "outcome", "rev",
+        "told", "replaces", "replaces_why", "outcome", "task", "rev",
+    ),
+    "task": (
+        "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "rev",
+    ),
+    "stage": (
+        "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
+        "skipped_by", "tried_from", "began", "ended", "rev",
+    ),
+    "attempt": (
+        "id", "task", "stage", "number", "role", "tool", "model", "effort", "sha", "state", "how",
+        "why", "said", "sessions", "began", "ended", "rev",
+    ),
+    "evidence": ("id", "task", "stage", "attempt", "kind", "sha", "passed", "data", "made", "rev"),
+    "finding": (
+        "id", "task", "stage", "attempt", "number", "weight", "place", "text", "fix", "state",
+        "came", "settled_by", "rev",
     ),
 }
 LISTS = {
@@ -47,8 +64,25 @@ LISTS = {
     "sessions": "session",
     "entries": "entry",
     "decisions": "decision",
+    "tasks": "task",
+    "stages": "stage",
+    "attempts": "attempt",
+    "evidence": "evidence",
+    "findings": "finding",
 }
-JSON = {"folders", "data", "about", "options", "pick", "choices", "outcome"}
+# A worker's are told apart from a lead's, so that nobody takes one for the other.
+A_LEADS = {
+    "conversation": "attempt IS NULL",
+    "session": "+conversation IN (SELECT id FROM conversation WHERE attempt IS NULL)",
+    "entry": "+conversation IN (SELECT id FROM conversation WHERE attempt IS NULL)",
+}
+WORKERS = {
+    "worker_conversations": "conversations", "worker_sessions": "sessions", "worker_entries": "entries",
+}
+JSON = {
+    "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
+    "sessions",
+}
 
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
@@ -266,9 +300,11 @@ class Store:
         kind, id = event.get("kind"), str(event.get("id") or "")
         with self._change():
             conversation = self._one("session", session)["conversation"]
+            agent = self._agent_of(conversation)
             going = self._going(session, id) if id else None
             if kind == "began":
                 self._put("session", session, tool_id=event["session"])
+                self._went_on_in(conversation, event["session"])
                 if self._one("session", session)["state"] == "starting":  # not in a turn
                     self._put("session", session, state="ready")
             elif kind == "turn_began":
@@ -277,7 +313,7 @@ class Store:
                 text, state = _text(event["text"]), "going" if kind == "saying" else "done"
                 if going is None:
                     self._add_entry(
-                        conversation, "message", "lead", text,
+                        conversation, "message", agent, text,
                         state=state, session=session, event=id,
                     )
                 else:
@@ -285,7 +321,7 @@ class Store:
                     self._put("entry", going["id"], text=text, state=state)
             elif kind == "doing":
                 self._add_entry(
-                    conversation, "activity", "lead", event.get("about") or "",
+                    conversation, "activity", agent, event.get("about") or "",
                     data={"what": event.get("what") or "other"},
                     state="going", session=session, event=id,
                 )
@@ -339,6 +375,7 @@ class Store:
         ask: str | None = None,
         replaces: str | None = None,
         replaces_why: str = "",
+        task: str | None = None,
     ) -> Row:
         """A question for the owner. It never changes: to ask something else, ask anew.
 
@@ -347,7 +384,11 @@ class Store:
 
         `replaces` is a decision that counts now, and would no longer if the owner chooses
         anything but to keep it.
+
+        `task` is only for `ask_about`, which works out what a question about work is.
         """
+        if (kind in (decisions.WORK, *decisions.AES_OWN)) != bool(task):
+            raise AeError("What's asked about a piece of work comes from its records.")
         if replaces and not any(option.get("id") == decisions.KEEP for option in options):
             options = [*options, {"id": decisions.KEEP, "label": "Keep it as it is"}]
         ids = [option.get("id") for option in options]
@@ -363,7 +404,7 @@ class Store:
                 self._can_be_replaced(replaces, project, options, many, replaces_why)
             made = self._add(
                 "decision",
-                project=project, replaces=replaces, replaces_why=replaces_why,
+                project=project, task=task, replaces=replaces, replaces_why=replaces_why,
                 conversation=conversation, session=session, ask=ask, kind=kind,
                 question=question, about=about or {}, options=[
                     {"id": o["id"], "label": o["label"], "detail": o.get("detail") or ""}
@@ -372,9 +413,11 @@ class Store:
                 many=many, pick=list(pick), pick_why=pick_why, state="open", why="",
                 words="", asked=_now(),
             )
-            self._add_entry(
-                conversation, "question", "lead", "", session=session, decision=made["id"]
-            )
+            if kind not in decisions.AES_OWN:  # it would come between the owner and the lead
+                self._add_entry(
+                    conversation, "question", self._agent_of(conversation), "", session=session,
+                    decision=made["id"],
+                )
             return made
 
     def answer(self, decision: str, choices: Sequence[str] | None = None, words: str = "") -> Row:
@@ -464,12 +507,18 @@ class Store:
             return asked if answered else None
 
     def untold(self, conversation: str) -> list[Row]:
-        """The answers that no agent has yet, in order. One stays here until `told`."""
+        """The answers that no agent has yet, in order. One stays here until `told`.
+
+        Not those to what ae asked by itself, as no agent waits for them.
+        """
         with self._reading():
-            return self._all(
-                "decision", "state = 'answered' AND told IS NULL AND conversation = ?",
-                conversation, order="answered, rowid",
-            )
+            return [
+                one for one in self._all(
+                    "decision", "state = 'answered' AND told IS NULL AND conversation = ?",
+                    conversation, order="answered, rowid",
+                )
+                if one["kind"] not in decisions.AES_OWN
+            ]
 
     def told(self, decision: str) -> Row:
         """An agent has the answer. If its session settles the question, that's noted by itself."""
@@ -487,17 +536,298 @@ class Store:
                 return asked
             return self._put("decision", decision, state="withdrawn", why=why)
 
+    # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
+
+    def propose(
+        self,
+        conversation: str,
+        *,
+        ticket: str,
+        title: str,
+        agreed: Row,
+        agents: Mapping[str, Mapping[str, str]],
+        once: str = "",
+    ) -> Row:
+        """A piece of work, with its stages. Nothing begins before the owner said yes: see `ask_about`.
+
+        `agents` has the AI tool, model and effort of each role.
+        """
+        stages = workflow.plan(agents)
+        _must_describe(ticket, title, agreed)
+        with self._change():
+            found = self._one("conversation", conversation)
+            if found["attempt"]:
+                raise AeError("Work is proposed in the conversation with the lead.")
+            before = self._said_once("task", once)
+            if before:
+                asked = (conversation, ticket, title, agreed, stages)
+                if tuple(before[name] for name in ("conversation", "ticket", "title", "agreed", "workflow")) != asked:
+                    raise AeError("Another piece of work was proposed with that id.", "Try again.")
+                return before
+            task = self._add(
+                "task", project=found["project"], conversation=conversation, ticket=ticket, title=title,
+                agreed=agreed, workflow=stages, version=1, state=workflow.PROPOSED, held="", why="",
+                made=_now(), once=once or None,
+            )
+            self._lay_out(task)
+            return task
+
+    def change(
+        self,
+        task: str,
+        *,
+        title: str | None = None,
+        agreed: Row | None = None,
+        agents: Mapping[str, Mapping[str, str]] | None = None,
+    ) -> Row:
+        """Propose it anew, for another yes. If what was agreed changes, every stage begins again."""
+        with self._change():
+            work = self._work(task)
+            before = work.task
+            title = before["title"] if title is None else title
+            agreed = before["agreed"] if agreed is None else agreed
+            stages = before["workflow"] if agents is None else workflow.plan(agents)
+            _must_describe(before["ticket"], title, agreed)
+            if (title, agreed, stages) == (before["title"], before["agreed"], before["workflow"]):
+                return before
+            _refuse(workflow.why_not_change(work))
+            version = before["version"] + 1
+            after = self._put(
+                "task", task, title=title, agreed=agreed, workflow=stages, version=version,
+                state=workflow.PROPOSED, held="",
+            )
+            if agreed != before["agreed"]:
+                why = "What was agreed changed."
+                for one in work.stages:
+                    if one["state"] in (workflow.WAITING, workflow.GOING):
+                        self._put("stage", one["id"], state=workflow.SKIPPED, why=why, ended=_now())
+                for one in work.findings:
+                    if one["state"] == workflow.OPEN:
+                        self._put("finding", one["id"], state=workflow.LEFT, came=why)
+                self._lay_out(after)
+            else:
+                agent = {one["role"]: {name: one[name] for name in ("tool", "model", "effort")} for one in stages}
+                for one in work.stages:
+                    plan, over = one["plan"], one["state"] in (workflow.DONE, workflow.SKIPPED)
+                    tried = [each["number"] for each in work.attempts if each["stage"] == one["id"]]
+                    self._put(
+                        "stage", one["id"], version=version, tried_from=max(tried, default=0),
+                        plan=plan if over else {**plan, **agent[plan["role"]]},
+                    )
+            self._close_questions(task)
+            return after
+
+    def ask_about(self, task: str, kind: str, pick: Sequence[str] = (), pick_why: str = "") -> Row:
+        """Ask the owner to approve the work, to skip its next stage or to merge it.
+
+        What exactly they're asked about comes from the records, and their yes is only for that.
+        """
+        with self._change():
+            work = self._work(task)
+            _refuse(workflow.why_not_ask(work, kind))
+            return self.ask(
+                work.task["conversation"], workflow.question(work, kind), kind=kind, task=task,
+                about=workflow.about(work, kind), options=workflow.options(work, kind), pick=pick,
+                pick_why=pick_why,
+            )
+
+    def placed(self, task: str, worktree: str, branch: str, base: str) -> Row:
+        """Where it's done, and the commit it began from. That's settled once."""
+        with self._change():
+            work = self._work(task)
+            place = {"worktree": worktree, "branch": branch, "base": base}
+            if work.task["base"]:
+                if any(work.task[name] != value for name, value in place.items()):
+                    raise AeError("That work has a worktree already.")
+                return work.task
+            if not workflow.approved(work):
+                raise AeError("You haven't approved exactly this work.")
+            if not workflow.is_commit(base) or not worktree or not branch:
+                raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
+            return self._put("task", task, **place)
+
+    def start(self, task: str, sha: str, carry_on: str | None = None) -> Row:
+        """An attempt at the next stage, from the commit that's there. Say so here before it begins.
+
+        For the last stage that's the merge. An agent's attempt has a conversation of its own.
+        `carry_on` is an earlier attempt, whose conversation with the AI tool this one goes on with.
+        """
+        with self._change():
+            work = self._work(task)
+            _refuse(workflow.why_not_start(work, sha, carry_on))
+            stage, plan = work.stage, work.stage["plan"]
+            before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
+            now = _now()
+            attempt = self._add(
+                "attempt", task=task, stage=stage["id"], number=len(work.tried) + 1, role=plan["role"],
+                tool=plan["tool"], model=plan["model"], effort=plan["effort"], sha=sha,
+                state=workflow.GOING, how="", why="", said="", sessions=before, began=now,
+            )
+            if plan["role"] != workflow.AE:
+                self._add(
+                    "conversation", project=work.task["project"], title=stage["name"], made=now,
+                    attempt=attempt["id"],
+                )
+            self._put("stage", stage["id"], state=workflow.GOING, began=stage["began"] or now)
+            self._put("task", task, state=workflow.GOING)
+            self._close_questions(task)
+            return attempt
+
+    def talk_of(self, attempt: str) -> Row:
+        """The conversation with the agent of an attempt."""
+        with self._reading():
+            found = self._all("conversation", "attempt = ?", attempt)
+            if not found:
+                raise AeError("No agent did that.")
+            return found[0]
+
+    def ended(self, attempt: str, state: str, how: str = "", why: str = "", said: str = "") -> Row:
+        """An agent stopped, or the merge did. The first time counts: what comes later changes nothing.
+
+        `said` is what the agent says it did. It's for people to read, and finishes no stage.
+        """
+        if state not in workflow.ENDS:
+            raise AeError(f"An attempt doesn't end as {state!r}.")
+        with self._change():
+            found = self._one("attempt", attempt)
+            if found["state"] != workflow.GOING:
+                return found
+            return self._put("attempt", attempt, state=state, how=how, why=why, said=said, ended=_now())
+
+    def saw(
+        self, task: str, kind: str, sha: str, passed: bool, data: Row | None = None,
+        attempt: str | None = None,
+    ) -> Row:
+        """What ae saw itself, for this commit. Never pass on what an agent says about that.
+
+        `attempt` is the last one at this stage, or None before the first. If there has been another
+        since, this comes too late.
+        """
+        if passed and kind in (workflow.REVIEW, workflow.ANSWERS):
+            raise AeError("Those are kept with what they say.")
+        with self._change():
+            return self._see(task, kind, sha, passed, data or {}, attempt)
+
+    def reviewed(self, attempt: str, sha: str, findings: Sequence[Row], ready: bool) -> Row:
+        """What a reviewer found, once ae could read it."""
+        found = [
+            {"weight": one.get("weight"), **{name: one.get(name) or "" for name in ("place", "text", "fix")}}
+            for one in findings
+        ]
+        _refuse(workflow.why_not_found(found, ready))
+        with self._change():
+            seen, again = self._answer_of(attempt, workflow.REVIEW, sha, {"ready": ready, "findings": found})
+            if not again:
+                for number, one in enumerate(found, 1):
+                    self._add(
+                        "finding", task=seen["task"], stage=seen["stage"], attempt=attempt, number=number,
+                        state=workflow.OPEN, came="", **one,
+                    )
+            return seen
+
+    def settled(self, attempt: str, outcomes: Mapping[str, Row]) -> Row:
+        """What a builder says came of each finding: fixed, or left as it is and why."""
+        with self._change():
+            work = self._work(self._one("attempt", attempt)["task"])
+            seen, again = self._answer_of(attempt, workflow.ANSWERS, work.sha or "", {"outcomes": dict(outcomes)})
+            if not again:
+                _refuse(workflow.why_not_settle(work, outcomes))
+                for id, one in outcomes.items():
+                    self._put(
+                        "finding", id, state=one["state"], came=one.get("came") or "", settled_by=attempt
+                    )
+            return seen
+
+    def finish(self, task: str, stage: str, sha: str) -> Row:
+        """The stage is over, if ae saw everything it has to show for this commit."""
+        with self._change():
+            work = self._work(task)
+            for one in work.stages:
+                if (one["name"], one["state"], one["sha"]) == (stage, workflow.DONE, sha):
+                    return one  # said again
+            _refuse(workflow.why_not_finish(work, stage, sha))
+            done = self._put("stage", work.stage["id"], state=workflow.DONE, sha=sha, ended=_now())
+            if done["id"] == work.stages[-1]["id"]:
+                self._put("task", task, state=workflow.DONE, held="", ended=_now())
+            self._close_questions(task)
+            return done
+
+    def skip(self, task: str, stage: str) -> Row:
+        """Only a fix with nothing to fix, or what the owner said yes to."""
+        with self._change():
+            work = self._work(task)
+            _refuse(workflow.why_not_skip(work, stage))
+            nothing = workflow.nothing_to_fix(work)
+            asked = None if nothing else self._last_asked(work, decisions.SKIP)
+            skipped = self._put(
+                "stage", work.stage["id"], state=workflow.SKIPPED, sha=work.sha, ended=_now(), skipped_by=asked,
+                why="Nothing had to be fixed." if nothing else "You said that it can be skipped.",
+            )
+            self._close_questions(task)
+            return skipped
+
+    def another_round(self, task: str) -> list[Row]:
+        """One more review and its fixes, as the owner chose when asked about the merge."""
+        with self._change():
+            work = self._work(task)
+            _refuse(workflow.why_not_round(work))
+            asked, last = self._last_asked(work, decisions.MERGE), work.stages[-1]
+            new = workflow.another_round(work)
+            self._put("stage", last["id"], place=last["place"] + len(new))
+            return [
+                self._add_stage(work.task, plan, place, added_by=asked)
+                for place, plan in enumerate(new, last["place"])
+            ]
+
+    def hold(self, task: str, why: str) -> Row:
+        """Nothing new starts until `carry_on`. An agent that's at work has to be stopped as well."""
+        if not why.strip():
+            raise AeError("Say why it's held.")
+        with self._change():
+            if self._work(task).task["state"] in (workflow.DONE, workflow.DROPPED):
+                raise AeError("That work is over.")
+            return self._put("task", task, held=why)
+
+    def carry_on(self, task: str) -> Row:
+        """The owner lets it go on, also a stage that failed too often. Never for an agent."""
+        with self._change():
+            work = self._work(task)
+            if work.last:
+                self._put("stage", work.stage["id"], tried_from=work.last["number"])
+            return self._put("task", task, held="") if work.task["held"] else work.task
+
+    def drop(self, task: str, why: str) -> Row:
+        """It won't be done. Its records and its worktree stay."""
+        with self._change():
+            work = self._work(task)
+            if work.task["state"] == workflow.DROPPED:
+                return work.task
+            _refuse(workflow.why_not_change(work))
+            dropped = self._put("task", task, state=workflow.DROPPED, why=why, held="", ended=_now())
+            self._close_questions(task)
+            return dropped
+
+    def work(self, task: str) -> workflow.Work:
+        """All that's on record of a piece of work. `workflow.next_step` says what comes next."""
+        with self._reading():
+            return self._work(task)
+
+    def tasks(self, project: str) -> list[Row]:
+        with self._reading():
+            return self._all("task", "project = ?", project)
+
     # For a page.
 
     def state(self) -> dict[str, Any]:
-        """All but what was said, and only the open decisions."""
+        """All but what was said, and only the open decisions. For more of a piece of work: `work`."""
         with self._reading():
             return {
                 "rev": self._rev,
                 "projects": self._all("project"),
-                "conversations": self._all("conversation"),
-                "sessions": self._all("session"),
+                "conversations": self._all("conversation", A_LEADS["conversation"]),
+                "sessions": self._all("session", A_LEADS["session"]),
                 "decisions": self._all("decision", "state = 'open'"),
+                "tasks": self._all("task"),
             }
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict[str, Any]:
@@ -528,7 +858,8 @@ class Store:
     def changes(self, after: int, wait: float = 0) -> dict[str, Any]:
         """Whatever changed after that `rev`, each once and as it is now.
 
-        If nothing did, it waits up to `wait` seconds for something.
+        If nothing did, it waits up to `wait` seconds for something. What's said to and by a worker is
+        in lists of its own.
         """
         end = time.monotonic() + wait
         with self._changed:
@@ -537,11 +868,20 @@ class Store:
             while not self._closed and self._rev == after and time.monotonic() < end:
                 self._changed.wait(end - time.monotonic())
             if self._closed or self._rev == after:
-                return {"rev": after, **{name: [] for name in LISTS}}
+                return {"rev": after, **{name: [] for name in (*LISTS, *WORKERS)}}
             return {
                 "rev": self._rev,
-                **{name: self._all(table, "rev > ?", after) for name, table in LISTS.items()},
+                **{name: self._changed_since(after, name) for name in LISTS},
+                **{worker: self._changed_since(after, name, False) for worker, name in WORKERS.items()},
             }
+
+    def _changed_since(self, after: int, name: str, leads: bool = True) -> list[Row]:
+        table = LISTS[name]
+        whose = A_LEADS.get(table, "1")
+        # Each `+` keeps SQLite from going through all there is, when only a little has changed.
+        return self._all(
+            table, f"rev > ? AND {'' if leads else 'NOT '}({whose})", after, order="+rowid"
+        )
 
     # Inside a change.
 
@@ -613,6 +953,71 @@ class Store:
         marks = ", ".join("?" * len(kept))
         self._db.execute(statement.format(", ".join(values), marks), (*kept, id))
         self._touched = True
+
+    def _agent_of(self, conversation: str) -> str:
+        return "worker" if self._one("conversation", conversation)["attempt"] else "lead"
+
+    def _work(self, task: str) -> workflow.Work:
+        found = self._one("task", task)
+        return workflow.Work(
+            task=found,
+            stages=self._all("stage", "task = ? AND version = ?", task, found["version"], order="place"),
+            **{
+                name: self._all(table, "task = ?", task)
+                for name, table in LISTS.items() if name in ("attempts", "evidence", "findings", "decisions")
+            },
+        )
+
+    def _lay_out(self, task: Row) -> None:
+        for place, plan in enumerate(task["workflow"], 1):
+            self._add_stage(task, plan, place)
+
+    def _add_stage(self, task: Row, plan: Row, place: int, added_by: str | None = None) -> Row:
+        return self._add(
+            "stage", task=task["id"], version=task["version"], place=place, name=plan["name"], plan=plan,
+            state=workflow.WAITING, why="", added_by=added_by, tried_from=0,
+        )
+
+    def _last_asked(self, work: workflow.Work, kind: str) -> str:
+        return [one["id"] for one in work.decisions if one["kind"] == kind][-1]
+
+    def _close_questions(self, task: str) -> None:
+        """Those that are about something that's no longer so. The owner would approve what isn't there."""
+        work = self._work(task)
+        for one in work.decisions:
+            if one["state"] == "open" and one["kind"] in (decisions.WORK, *decisions.AES_OWN) and (
+                workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
+            ):
+                self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.")
+
+    def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
+        work = self._work(task)
+        _refuse(workflow.why_not_evidence(work, kind, attempt, sha, data))
+        seen = self._add(
+            "evidence", task=task, stage=work.stage["id"], attempt=attempt, kind=kind, sha=sha,
+            passed=passed, data=data, made=_now(),
+        )
+        self._close_questions(task)
+        return seen
+
+    def _answer_of(self, attempt: str, kind: str, sha: str, data: Row) -> tuple[Row, bool]:
+        """An agent's answer that ae could read, and whether it was there already. There's one."""
+        for one in self._all("evidence", "attempt = ? AND kind = ? AND passed", attempt, kind):
+            if (one["sha"], one["data"]) != (sha, json.loads(_json(data))):
+                raise AeError("That agent has given another answer already.")
+            return one, True
+        return self._see(self._one("attempt", attempt)["task"], kind, sha, True, data, attempt), False
+
+    def _went_on_in(self, conversation: str, session: str) -> None:
+        """The AI tool's id for a worker's conversation. A reviewer that isn't new has failed at once."""
+        id = self._one("conversation", conversation)["attempt"]
+        attempt = self._one("attempt", id) if id else None
+        if not attempt or attempt["state"] != workflow.GOING or session in attempt["sessions"]:
+            return
+        why = workflow.why_not_session(self._work(attempt["task"]), attempt, session)
+        self._put("attempt", id, sessions=[*attempt["sessions"], session])
+        if why:
+            self.ended(id, workflow.FAILED, workflow.NOT_NEW, why)
 
     def _add_project(self, name: str, folders: list[str], **more: Any) -> Row:
         now = _now()
@@ -699,6 +1104,8 @@ class Store:
                 self._put("session", session["id"], state="ended", why="ae stopped.", ended=_now())
                 if session["state"] == "working":
                     self._note(session["conversation"], session["id"], "", {"how": "ae stopped"})
+            for attempt in self._all("attempt", "state = 'going'"):
+                self._put("attempt", attempt["id"], state=workflow.LOST, why="ae stopped.", ended=_now())
 
 
 def _told(row: sqlite3.Row) -> Row:
@@ -706,8 +1113,9 @@ def _told(row: sqlite3.Row) -> Row:
         name: json.loads(row[name]) if name in JSON and row[name] is not None else row[name]
         for name in row.keys()
     }
-    if "many" in told:
-        told["many"] = bool(told["many"])
+    for name in ("many", "passed"):
+        if name in told:
+            told[name] = bool(told[name])
     return told
 
 
@@ -733,6 +1141,19 @@ def _json(value: Any) -> str:
 def _now() -> str:
     now = datetime.now(timezone.utc)
     return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03}Z"
+
+
+def _refuse(why: str) -> None:
+    if why:
+        raise AeError(why)
+
+
+def _must_describe(ticket: str, title: str, agreed: Row) -> None:
+    if not ticket.strip():
+        raise AeError("Say which ticket the work is for.")
+    if not title.strip() or not title.isprintable():
+        raise AeError("A piece of work needs a title of one line.")
+    _refuse(workflow.why_not_agreed(agreed))
 
 
 def _must_be_a_folder(folder: str) -> None:

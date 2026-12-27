@@ -1,0 +1,896 @@
+"""What the service keeps of a piece of work, and that nobody gets past its rules."""
+
+import shutil
+import sqlite3
+from random import Random
+
+import pytest
+
+from ae.errors import AeError
+from ae.rules import workflow as rules
+from ae.service import schema
+from ae.service.store import Store
+
+AGREED = {
+    "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
+    "repo": "garden", "into": "main", "lands": "laptop",
+}
+AGENTS = {
+    "builder": {"tool": "claude", "model": "big", "effort": "high"},
+    "reviewer": {"tool": "codex", "model": "auto", "effort": "auto"},
+}
+BASE, ONE, TWO, THREE = (f"{number:040x}" for number in range(4))
+MUST = {"weight": "must fix", "place": "gate.py:3", "text": "It doesn't shut.", "fix": "Shut it."}
+
+
+@pytest.fixture
+def path(home):
+    return home / "service" / "ae.db"
+
+
+@pytest.fixture
+def store(path):
+    store = Store(path)
+    yield store
+    store.close()
+
+
+@pytest.fixture
+def chat(store):
+    return store.make_project("Garden")["conversation"]["id"]
+
+
+@pytest.fixture
+def task(store, chat):
+    return propose(store, chat)["id"]
+
+
+def propose(store, chat, **more):
+    return store.propose(chat, **{"ticket": "14", "title": "The gate", "agreed": AGREED, "agents": AGENTS, **more})
+
+
+def approve(store, task):
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    store.placed(task, "/garden-14", "14-gate", BASE)
+
+
+class World:
+    """What's outside of ae: the worktree, main, and agents that do as they're told here.
+
+    It does whatever comes next, as the engine will. So `go` can be called again after a kill.
+    """
+
+    def __init__(self, finds=((MUST,), ()), merge="yes"):
+        self.sha, self.main, self.finds, self.merge = BASE, BASE, list(finds), merge
+        self.reviewed = {}
+
+    def step(self, store, task):
+        work = store.work(task)
+        now = rules.next_step(work)
+        last = work.last and work.last["id"]
+        if now.do == "ask":
+            store.ask_about(task, "merge" if now.stage else "work")
+        elif now.do == "owner":
+            (asked,) = [one for one in work.decisions if one["state"] == "open"]
+            store.answer(asked["id"], ["yes" if asked["kind"] == "work" else self.merge])
+        elif now.do == "place":
+            store.placed(task, "/garden-14", "14-gate", BASE)
+        elif now.do == "start":
+            attempt = store.start(task, work.sha)
+            self.does(store, attempt)
+        elif now.do == "look":
+            if now.stage == "done":
+                store.saw(task, "merged", work.last["sha"], self.main == work.last["sha"], attempt=last)
+            else:
+                store.saw(task, "look", self.sha, True, attempt=last)
+        elif now.do == "check":
+            store.saw(task, "checks", work.sha, True, {"command": "make check"}, attempt=last)
+        elif now.do == "read" and "review" in now.stage:
+            found = self.reviewed[last]
+            store.reviewed(last, work.sha, found, ready=not found)
+        elif now.do == "read":
+            store.settled(last, {one["id"]: {"state": "fixed", "came": "It shuts."} for one in work.to_fix})
+        elif now.do == "finish":
+            store.finish(task, now.stage, work.last["sha"] if now.stage == "done" else work.sha)
+        elif now.do == "skip":
+            store.skip(task, now.stage)
+        elif now.do == "round":
+            store.another_round(task)
+        else:
+            assert now.do == "over"
+            return False
+        return True
+
+    def does(self, store, attempt):
+        id = attempt["id"]
+        if attempt["role"] == "ae":
+            assert self.main == BASE, "merged twice"
+            self.main = attempt["sha"]
+        else:
+            session = store.begin_session(store.talk_of(id)["id"], attempt["tool"])["id"]
+            store.record(session, {"kind": "began", "session": f"of {id}"})
+            if attempt["role"] == "builder":
+                self.sha = f"{int(self.sha, 16) + 1:040x}"
+            else:
+                number = sum(one["role"] == "reviewer" and one["state"] == "finished"
+                             for one in store.work(attempt["task"]).attempts)
+                self.reviewed[id] = list(self.finds[number]) if number < len(self.finds) else []
+            store.record(session, {"kind": "said", "id": "m", "text": "Done."})
+        store.ended(id, "finished", said="Done. All checks passed.")
+
+    def go(self, store, task, until=""):
+        for _ in range(100):
+            if until and rules.next_step(store.work(task)).stage == until:
+                return
+            if not self.step(store, task):
+                return
+        raise AssertionError("it never ends")
+
+
+def stages(store, task):
+    return [(one["name"], one["state"]) for one in store.work(task).stages]
+
+
+# From start to finish.
+
+
+def test_a_piece_of_work_goes_through_every_stage(store, task):
+    world = World()
+    world.go(store, task)
+    work = store.work(task)
+    assert stages(store, task) == [
+        ("build", "done"), ("first review", "done"), ("fix", "done"), ("second review", "done"),
+        ("final fixes", "skipped"), ("done", "done")]
+    assert [one["sha"] for one in work.stages] == [ONE, ONE, TWO, TWO, TWO, TWO]
+    assert work.stages[4]["why"] == "Nothing had to be fixed."
+    assert (work.task["state"], world.main) == ("done", TWO)
+    assert [(one["state"], one["came"]) for one in work.findings] == [("fixed", "It shuts.")]
+    assert [one["kind"] for one in work.decisions] == ["work", "merge"]
+    assert all(one["began"] and one["ended"] for one in work.attempts)
+
+
+def test_fixes_after_the_last_review_merge_only_if_the_owner_says_so_or_has_another(store, chat):
+    task = propose(store, chat)["id"]
+    world = World(finds=[(MUST,), (MUST,)], merge="unreviewed")
+    world.go(store, task)
+    assert world.main == THREE
+    other = propose(store, chat, ticket="15")["id"]
+    world = World(finds=[(MUST,), (MUST,), (MUST,), ()], merge="round")
+    world.go(store, other, until="review 4")
+    assert [name for name, _ in stages(store, other)][5:] == ["review 3", "fixes 3", "review 4", "fixes 4", "done"]
+    world.merge = "yes"
+    world.go(store, other)
+    assert stages(store, other)[-3:] == [("review 4", "done"), ("fixes 4", "skipped"), ("done", "done")]
+    added = [one["added_by"] for one in store.work(other).stages if one["name"][-1] in "34"]
+    assert all(added) and len(set(added)) == 2
+    assert rules.about(store.work(other), "merge")["skipped"] == []  # the last had nothing to fix
+
+
+# Proposing it.
+
+
+def test_what_is_proposed_is_kept_whole_and_not_begun(path):
+    store = Store(path)
+    chat = store.make_project("Garden")["conversation"]
+    made = propose(store, chat["id"], agreed={**AGREED, "left out": ["The fence"]}, once="1")
+    store.close()
+    again = Store(path)
+    assert again.tasks(chat["project"]) == [made]
+    assert propose(again, chat["id"], agreed={**AGREED, "left out": ["The fence"]}, once="1") == made
+    with pytest.raises(AeError):
+        propose(again, chat["id"], once="1")
+    assert (made["state"], made["version"], made["agreed"]["left out"]) == ("proposed", 1, ["The fence"])
+    assert made["workflow"] == rules.plan(AGENTS)
+    assert {state for _, state in stages(again, made["id"])} == {"waiting"}
+    again.close()
+
+
+@pytest.mark.parametrize("more", [
+    {"ticket": " "}, {"title": ""}, {"title": "two\nlines"}, {"agreed": {**AGREED, "right": []}},
+    {"agents": {"builder": AGENTS["builder"]}},
+])
+def test_a_proposal_that_is_not_whole_is_refused(store, chat, more):
+    with pytest.raises(AeError):
+        propose(store, chat, **more)
+    assert store.state()["tasks"] == []
+
+
+# Nobody gets past the owner.
+
+
+def test_nothing_begins_without_the_owners_yes_to_exactly_this(store, chat, task):
+    def refused():
+        with pytest.raises(AeError):
+            store.start(task, BASE)
+        assert store.work(task).attempts == []
+
+    with pytest.raises(AeError):
+        store.placed(task, "/garden-14", "14-gate", BASE)
+    refused()
+    store.say(chat, "yes, start it", "1")
+    asked = store.ask_about(task, "work")
+    refused()
+    with pytest.raises(AeError):
+        store.answer(asked["id"], None, "yes")
+    for kind in ("work", "merge", "skip"):  # a lead can't make up a question of its own for it
+        with pytest.raises(AeError):
+            store.ask(chat, "Shall I?", kind=kind, options=[{"id": "yes", "label": "Yes"}], about=asked["about"])
+    lookalike = store.ask(chat, "Shall I?", options=[{"id": "yes", "label": "Yes"}], about=asked["about"])
+    store.answer(lookalike["id"], ["yes"])
+    refused()
+    other = propose(store, chat, ticket="15")["id"]
+    store.answer(store.ask_about(other, "work")["id"], ["yes"])
+    refused()
+    store.answer(asked["id"], ["yes"], "And oil it.")
+    store.placed(task, "/garden-14", "14-gate", BASE)
+    assert store.start(task, BASE)["state"] == "going"
+    assert rules.given(store.work(task))["words"] == ["And oil it."]
+
+
+def test_changing_what_was_agreed_takes_a_new_yes(store, task):
+    asked = store.ask_about(task, "work")
+    changed = store.change(task, agreed={**AGREED, "what": "The gate locks too."})
+    assert changed["version"] == 2
+    gone = store.decision(asked["id"])
+    assert gone["state"] == "withdrawn" and gone["why"]
+    with pytest.raises(AeError):
+        store.answer(asked["id"], ["yes"])
+    approve(store, task)
+    assert store.change(task, agreed=changed["agreed"]) == store.work(task).task  # nothing changed
+    store.change(task, agreed=AGREED)
+    store.change(task, agreed={**AGREED, "what": "The gate locks too."})
+    with pytest.raises(AeError):  # the same as was approved once, but it was taken back since
+        store.start(task, BASE)
+
+
+def test_changing_it_halfway_begins_every_stage_again(store, task):
+    world = World()
+    world.go(store, task, until="fix")
+    store.change(task, agreed={**AGREED, "what": "The gate locks too."})
+    work = store.work(task)
+    assert {one["state"] for one in work.stages} == {"waiting"} and len(work.stages) == 6
+    assert (work.task["state"], work.sha, len(work.attempts)) == ("proposed", ONE, 2)
+    assert [one["state"] for one in work.findings] == ["left"]
+    world.go(store, task)
+    work = store.work(task)
+    assert (work.task["state"], world.main) == ("done", world.sha)
+    assert sum(one["role"] == "reviewer" for one in work.attempts) == 3
+
+
+def test_changing_only_an_ai_tool_keeps_what_is_finished(store, task):
+    world = World()
+    world.go(store, task, until="first review")
+    builder = store.work(task).attempts[0]
+    store.change(task, agents={**AGENTS, "reviewer": {"tool": "claude", "model": "small", "effort": "low"}})
+    assert [state for _, state in stages(store, task)][:2] == ["done", "waiting"]
+    with pytest.raises(AeError):
+        store.start(task, ONE)
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    attempt = store.start(task, ONE)
+    assert (attempt["tool"], attempt["model"], attempt["effort"]) == ("claude", "small", "low")
+    assert store.work(task).attempts[0] == builder
+
+
+def test_only_the_approved_commit_is_merged(store, task):
+    world = World()
+    world.go(store, task, until="done")
+    with pytest.raises(AeError):
+        store.start(task, TWO)
+    first = store.ask_about(task, "merge")
+    store.saw(task, "look", THREE, True)
+    assert store.decision(first["id"])["state"] == "withdrawn"
+    with pytest.raises(AeError):
+        store.ask_about(task, "merge")  # nothing checked that one
+    store.saw(task, "checks", THREE, True, {"command": "make check"})
+    second = store.ask_about(task, "merge")
+    assert [one["id"] for one in second["options"]] == ["unreviewed", "round", "no"]
+    store.answer(second["id"], ["unreviewed"], "But rename it first.")
+    with pytest.raises(AeError):
+        store.start(task, THREE)
+    store.answer(store.ask_about(task, "merge")["id"], ["unreviewed"])
+    for sha in (TWO, ONE, THREE[:12]):
+        with pytest.raises(AeError):
+            store.start(task, sha)
+    assert store.start(task, THREE)["role"] == "ae"
+    with pytest.raises(AeError):
+        store.start(task, THREE)
+
+
+def test_the_questions_of_ae_stay_out_of_the_talk_with_the_lead(store, chat, task):
+    World().go(store, task, until="first review")
+    before = len(store.conversation(chat)["entries"])
+    skip = store.ask_about(task, "skip")
+    assert skip in store.state()["decisions"]
+    store.answer(skip["id"], ["yes"])
+    store.skip(task, "first review")
+    assert len(store.conversation(chat)["entries"]) == before
+    assert [one["kind"] for one in store.untold(chat)] == ["work"]  # the lead proposed that one
+    (stage,) = [one for one in store.work(task).stages if one["name"] == "first review"]
+    assert (stage["state"], stage["skipped_by"]) == ("skipped", skip["id"])
+    assert rules.about(store.work(task), "merge")["skipped"] == ["first review"]
+
+
+# An agent's word isn't evidence.
+
+
+def test_an_agents_word_does_not_finish_a_stage(store, task):
+    approve(store, task)
+    attempt = store.start(task, BASE)
+    store.ended(attempt["id"], "finished", said="All checks passed on " + ONE)
+    for kind, data in (("look", {}), ("checks", {"command": "make check"})):
+        with pytest.raises(AeError):
+            store.finish(task, "build", ONE)
+        store.saw(task, kind, ONE, True, data, attempt=attempt["id"])
+    assert store.finish(task, "build", ONE)["state"] == "done"
+
+
+def test_a_reviewer_that_had_a_part_in_it_is_stopped(store, task):
+    World(finds=[()]).go(store, task, until="second review")
+    for before in store.work(task).attempts:
+        with pytest.raises(AeError):
+            store.start(task, ONE, carry_on=before["id"])
+        attempt = store.start(task, ONE)
+        session = store.begin_session(store.talk_of(attempt["id"])["id"], "codex")["id"]
+        store.record(session, {"kind": "began", "session": before["sessions"][0]})
+        now = store.work(task).last
+        assert (now["id"], now["state"], now["how"]) == (attempt["id"], "failed", "not new")
+        store.ended(attempt["id"], "finished", said="Ready.")
+        assert store.work(task).last["state"] == "failed"
+        store.saw(task, "look", ONE, True, attempt=attempt["id"])
+        with pytest.raises(AeError):
+            store.reviewed(attempt["id"], ONE, [], ready=True)
+
+
+def test_a_reviewer_that_was_cut_off_carries_on_in_its_own_conversation(store, task):
+    World().go(store, task, until="first review")
+    first = store.start(task, ONE)
+    session = store.begin_session(store.talk_of(first["id"])["id"], "codex")["id"]
+    for id in ("r1", "r2"):  # some tools give another id on the way
+        store.record(session, {"kind": "began", "session": id})
+    store.ended(first["id"], "failed", how="limit", why="Until 18:00.")
+    store.saw(task, "look", ONE, True, attempt=first["id"])
+    second = store.start(task, ONE, carry_on=first["id"])
+    assert second["sessions"] == ["r2"] and store.talk_of(second["id"]) != store.talk_of(first["id"])
+    session = store.begin_session(store.talk_of(second["id"])["id"], "codex")["id"]
+    store.record(session, {"kind": "began", "session": "r2"})
+    assert (store.work(task).last["state"], store.work(task).last["sessions"]) == ("going", ["r2"])
+
+
+# What the reviewer found, and what came of it.
+
+
+def test_findings_are_kept_and_settled_together(store, task):
+    World(finds=[(MUST, {**MUST, "text": "It squeaks."}, {"weight": "note", "text": "Nice."})]).go(
+        store, task, until="fix")
+    one, two, note = store.work(task).findings
+    assert (one["text"], one["place"], one["fix"], note["fix"]) == (MUST["text"], "gate.py:3", "Shut it.", "")
+    assert [(each["number"], each["state"]) for each in (one, two, note)] == [(1, "open"), (2, "open"), (3, "open")]
+    attempt = store.start(task, ONE)["id"]
+    good = {one["id"]: {"state": "fixed", "came": ""}, two["id"]: {"state": "left", "came": "It's the hinge."}}
+    with pytest.raises(AeError):
+        store.settled(attempt, good)  # it's still at work
+    store.ended(attempt, "finished")
+    store.saw(task, "look", TWO, True, attempt=attempt)
+    for bad in ({one["id"]: {"state": "left", "came": " "}}, {one["id"]: {"state": "gone", "came": "x"}},
+                {"nothing": {"state": "fixed", "came": "x"}}, {**good, "nothing": {"state": "fixed", "came": ""}}):
+        with pytest.raises(AeError):
+            store.settled(attempt, bad)
+        assert [each["state"] for each in store.work(task).findings] == ["open", "open", "open"]
+    store.settled(attempt, good)
+    before = store.work(task)
+    store.settled(attempt, good)
+    assert store.work(task) == before
+    with pytest.raises(AeError):
+        store.settled(attempt, {one["id"]: {"state": "left", "came": "No."}})
+    assert [(each["state"], each["came"]) for each in store.work(task).findings] == [
+        ("fixed", ""), ("left", "It's the hinge."), ("open", "")]
+
+
+def test_a_review_is_kept_once(store, task):
+    World().go(store, task, until="first review")
+    attempt = store.start(task, ONE)
+    session = store.begin_session(store.talk_of(attempt["id"])["id"], "codex")["id"]
+    store.record(session, {"kind": "began", "session": "r1"})
+    with pytest.raises(AeError):
+        store.reviewed(attempt["id"], ONE, [MUST], ready=False)
+    store.ended(attempt["id"], "finished")
+    store.saw(task, "look", ONE, True, attempt=attempt["id"])
+    for findings, ready in (([MUST], True), ([], False), ([{"weight": "bad", "text": "x"}], False)):
+        with pytest.raises(AeError):
+            store.reviewed(attempt["id"], ONE, findings, ready=ready)
+    with pytest.raises(AeError):  # only with what was found
+        store.saw(task, "review", ONE, True, attempt=attempt["id"])
+    store.reviewed(attempt["id"], ONE, [MUST], ready=False)
+    store.reviewed(attempt["id"], ONE, [MUST], ready=False)
+    with pytest.raises(AeError):
+        store.reviewed(attempt["id"], ONE, [], ready=True)
+    assert len(store.work(task).findings) == 1
+
+
+def test_a_review_that_cannot_be_read_is_tried_again(store, task):
+    world = World()
+    world.go(store, task, until="first review")
+    attempt = store.start(task, ONE)["id"]
+    store.ended(attempt, "finished", said="Hm.")
+    store.saw(task, "look", ONE, True, attempt=attempt)
+    store.saw(task, "review", ONE, False, {"why": "It isn't in the form it was asked for."}, attempt=attempt)
+    assert rules.next_step(store.work(task)) == rules.Step("start", "first review")
+
+
+# Late, repeated and out of order.
+
+
+def test_what_comes_late_or_twice_changes_nothing(store, task):
+    approve(store, task)
+    first = store.start(task, BASE)
+    session = store.begin_session(store.talk_of(first["id"])["id"], "claude")["id"]
+    ended = store.ended(first["id"], "stopped", why="You stopped it.")
+    rev = store.state()["rev"]
+    assert store.ended(first["id"], "finished", said="Done.") == ended
+    assert store.ended(first["id"], "stopped", why="You stopped it.") == ended
+    assert store.state()["rev"] == rev
+    store.record(session, {"kind": "began", "session": "late"})
+    assert store.work(task).attempts == [ended]
+    store.saw(task, "look", BASE, True, attempt=first["id"])
+    second = store.start(task, BASE)
+    assert store.ended(first["id"], "finished") == ended
+    with pytest.raises(AeError):
+        store.saw(task, "look", ONE, True, attempt=first["id"])
+    store.ended(second["id"], "finished")
+    for attempt in (first["id"], None, "nobody"):
+        with pytest.raises(AeError):
+            store.saw(task, "look", ONE, True, attempt=attempt)
+    store.saw(task, "look", ONE, True, attempt=second["id"])
+    store.saw(task, "checks", ONE, True, {"command": "make check"}, attempt=second["id"])
+    done = store.finish(task, "build", ONE)
+    assert store.finish(task, "build", ONE) == done
+    for name, sha in (("build", TWO), ("fix", ONE), ("nothing", ONE)):
+        with pytest.raises(AeError):
+            store.finish(task, name, sha)
+    assert [state for _, state in stages(store, task)][:3] == ["done", "waiting", "waiting"]
+
+
+def test_nothing_happens_to_work_that_is_over(store, task):
+    World().go(store, task)
+    before = store.work(task)
+    for does in (
+        lambda: store.start(task, TWO), lambda: store.drop(task, "No."), lambda: store.hold(task, "Wait."),
+        lambda: store.change(task, agreed={**AGREED, "what": "More."}), lambda: store.ask_about(task, "merge"),
+        lambda: store.saw(task, "look", THREE, True, attempt=before.attempts[-1]["id"]),
+        lambda: store.skip(task, "done"), lambda: store.another_round(task),
+    ):
+        with pytest.raises(AeError):
+            does()
+    assert store.work(task) == before
+
+
+# Stopping, going on and dropping.
+
+
+def test_held_work_waits_until_the_owner_lets_it_go_on(store, task):
+    approve(store, task)
+    attempt = store.start(task, BASE)
+    store.hold(task, "You stopped it.")
+    assert store.work(task).going  # the agent has to be stopped too
+    store.ended(attempt["id"], "stopped")
+    store.saw(task, "look", BASE, True, attempt=attempt["id"])
+    with pytest.raises(AeError, match="You stopped it"):
+        store.start(task, BASE)
+    store.carry_on(task)
+    assert store.start(task, BASE)["number"] == 2
+
+
+def test_the_owner_lets_a_stage_that_failed_too_often_try_again(store, task):
+    approve(store, task)
+    for _ in range(3):
+        attempt = store.start(task, BASE)["id"]
+        store.ended(attempt, "failed", why="It crashed.")
+        store.saw(task, "look", BASE, True, attempt=attempt)
+    with pytest.raises(AeError, match="3 times"):
+        store.start(task, BASE)
+    store.carry_on(task)
+    assert store.start(task, BASE)["number"] == 4
+
+
+def test_dropped_work_closes_its_questions_and_keeps_its_records(store, task):
+    asked = store.ask_about(task, "work")
+    dropped = store.drop(task, "The gate is gone.")
+    assert (dropped["state"], dropped["why"]) == ("dropped", "The gate is gone.")
+    assert dropped["ended"] and store.decision(asked["id"])["state"] == "withdrawn"
+    assert store.drop(task, "Again.") == dropped
+    assert len(store.work(task).stages) == 6
+
+
+def test_work_is_not_dropped_while_an_agent_is_at_it(store, task):
+    approve(store, task)
+    store.start(task, BASE)
+    with pytest.raises(AeError):
+        store.drop(task, "No.")
+    with pytest.raises(AeError):
+        store.change(task, agents={**AGENTS, "reviewer": AGENTS["builder"]})
+
+
+def test_the_place_is_kept_and_does_not_move(store, task):
+    approve(store, task)
+    store.placed(task, "/garden-14", "14-gate", BASE)
+    for other in (("/other", "14-gate", BASE), ("/garden-14", "x", BASE), ("/garden-14", "14-gate", ONE)):
+        with pytest.raises(AeError):
+            store.placed(task, *other)
+    task = store.work(task).task
+    assert (task["worktree"], task["branch"], task["base"]) == ("/garden-14", "14-gate", BASE)
+
+
+# Where a worker talks.
+
+
+def test_a_workers_talk_is_its_own_and_not_the_leads(store, chat, task):
+    World().go(store, task, until="first review")
+    builder = store.work(task).attempts[0]
+    talk = store.talk_of(builder["id"])["id"]
+    store.say(talk, "Mind the hinge.", "1")
+    asks = {"kind": "asks", "id": "q1", "about": "permission", "what": "run", "text": "make gate", "detail": ""}
+    session = store.last_session(talk)["id"]
+    store.record(session, asks)
+    assert [(one["by"], one["kind"], one["text"]) for one in store.conversation(talk)["entries"]] == [
+        ("worker", "message", "Done."), ("owner", "message", "Mind the hinge."), ("worker", "question", "")]
+    state = store.state()
+    assert [one["id"] for one in state["conversations"]] == [chat]
+    assert state["sessions"] == []
+    assert "make gate" in [one["question"] for one in state["decisions"]]  # but the owner is asked
+    assert {one["by"] for one in store.conversation(chat)["entries"]} == {"lead"}
+    changes = store.changes(0)
+    assert [one["id"] for one in changes["conversations"]] == [chat]
+    assert (changes["sessions"], {one["conversation"] for one in changes["entries"]}) == ([], {chat})
+    assert [one["attempt"] for one in changes["worker_conversations"]] == [builder["id"]]
+    assert [one["id"] for one in changes["worker_sessions"]] == [session]
+    assert {one["conversation"] for one in changes["worker_entries"]} == {talk}
+
+
+def test_work_is_not_proposed_in_a_workers_talk(store, task):
+    World().go(store, task, until="first review")
+    with pytest.raises(AeError):
+        propose(store, store.talk_of(store.work(task).attempts[0]["id"])["id"])
+
+
+def test_a_page_hears_of_every_change_to_the_work(store, task):
+    rev = store.state()["rev"]
+    approve(store, task)
+    attempt = store.start(task, BASE)
+    changes = store.changes(rev)
+    assert [one["state"] for one in changes["tasks"]] == ["going"]
+    assert [one["name"] for one in changes["stages"]] == ["build"]
+    assert changes["attempts"] == [attempt]
+    assert changes["evidence"] == changes["findings"] == []
+    assert store.changes(changes["rev"])["tasks"] == []
+
+
+def test_what_changed_is_found_without_reading_every_conversation(store):
+    asked = []
+    execute = store._db.execute
+    store._db.set_trace_callback(asked.append)
+    store.say(store.make_project("Orchard")["conversation"]["id"], "Beans?", "1")
+    asked.clear()
+    store.changes(1)
+    store._db.set_trace_callback(None)
+    queries = [one for one in asked if " FROM entry " in one or " FROM evidence " in one]
+    assert len(queries) == 3
+    for query in queries:
+        plan = [row["detail"] for row in execute(f"EXPLAIN QUERY PLAN {query}")]
+        assert any("_rev (rev>?)" in step for step in plan), (query, plan)
+
+
+def test_the_lead_can_read_how_it_goes(store, chat, task):
+    World().go(store, task, until="fix")
+    project = store.project_of(chat)["id"]
+    assert [one["id"] for one in store.tasks(project)] == [task]
+    work = store.work(task)
+    assert [one["text"] for one in work.to_fix] == [MUST["text"]]
+    with pytest.raises(AeError):
+        store.work("nothing")
+
+
+# All of it or nothing, also when ae is killed.
+
+
+TABLES = ("task", "stage", "attempt", "evidence", "finding", "decision", "conversation", "clock")
+
+
+def everything(store):
+    return {table: [tuple(row) for row in store._db.execute(f"SELECT * FROM {table}")] for table in TABLES}
+
+
+@pytest.mark.parametrize("table, change", [
+    ("stage", "UPDATE"), ("attempt", "INSERT"), ("conversation", "INSERT"), ("task", "UPDATE")])
+def test_a_start_is_saved_whole_or_not_at_all(store, task, table, change):
+    approve(store, task)
+    before = everything(store)
+    store._db.execute(f"CREATE TEMP TRIGGER full BEFORE {change} ON {table} "
+                      "BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    with pytest.raises(AeError, match="disk is full"):
+        store.start(task, BASE)
+    store._db.execute("DROP TRIGGER full")
+    assert everything(store) == before
+    store.start(task, BASE)
+
+
+def test_a_change_and_the_question_it_closes_are_saved_together(store, task):
+    store.ask_about(task, "work")
+    before = everything(store)
+    store._db.execute("CREATE TEMP TRIGGER full BEFORE UPDATE ON decision "
+                      "BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    for does in (lambda: store.change(task, title="The fence"), lambda: store.drop(task, "No.")):
+        with pytest.raises(AeError, match="disk is full"):
+            does()
+        assert everything(store) == before
+
+
+def test_the_last_stage_and_the_work_end_together(store, task):
+    World().go(store, task, until="done")
+    store.answer(store.ask_about(task, "merge")["id"], ["yes"])
+    attempt = store.start(task, TWO)["id"]
+    store.ended(attempt, "finished")
+    store.saw(task, "merged", TWO, True, attempt=attempt)
+    before = everything(store)
+    store._db.execute("CREATE TEMP TRIGGER full BEFORE UPDATE ON task BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    with pytest.raises(AeError, match="disk is full"):
+        store.finish(task, "done", TWO)
+    assert everything(store) == before
+
+
+def copy_of(path, to):
+    """The files as a kill would leave them now."""
+    to.mkdir(parents=True)
+    for file in path.parent.glob("ae.db*"):
+        if not file.name.endswith("-shm"):
+            shutil.copy(file, to / file.name)
+    return to / path.name
+
+
+class Killed(Exception):
+    pass
+
+
+def test_killed_at_any_moment_it_goes_on_and_does_nothing_twice(path, tmp_path, monkeypatch):
+    """Before each thing the database is told, and with an agent or a merge that did its work or not."""
+    calls, stop_at = [0], [None]
+    connect = sqlite3.connect
+
+    class Watched(sqlite3.Connection):
+        def execute(self, statement, *args):
+            if not statement.startswith(("SELECT", "PRAGMA", "ROLLBACK")):
+                calls[0] += 1
+                if calls[0] == stop_at[0]:
+                    raise Killed
+            return super().execute(statement, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *args, **more: connect(*args, **{"factory": Watched, **more}))
+
+    def run(number, at):
+        file = tmp_path / str(number) / "ae.db"
+        calls[0], stop_at[0] = 0, None
+        store = Store(file)
+        task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
+        world = World()
+        calls[0], stop_at[0] = 0, at
+        try:
+            world.go(store, task)
+        except Killed:
+            stop_at[0] = None
+            killed = copy_of(file, tmp_path / f"{number} killed")
+            store.close()
+            store = Store(killed)
+            assert store.work(task).going is None
+            assert store._db.execute("PRAGMA foreign_key_check").fetchall() == []
+            world.go(store, task)
+        assert stages(store, task)[-1] == ("done", "done")
+        assert store.work(task).task["state"] == "done"
+        assert world.main == world.sha == store.work(task).stages[-1]["sha"]
+        reviews = [one for one in store.work(task).evidence if one["kind"] == "review"]
+        assert len(reviews) == 2
+        assert len([one for one in store.work(task).decisions if one["state"] == "answered"]) == 2
+        store.close()
+
+    run(0, None)
+    total = calls[0]
+    assert total > 100
+    for number, at in enumerate(range(1, total + 1, 5), 1):
+        run(number, at)
+
+
+def test_what_was_going_when_it_was_killed_is_looked_at_first(path, tmp_path):
+    store = Store(path)
+    task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
+    approve(store, task)
+    attempt = store.start(task, BASE)
+    killed = copy_of(path, tmp_path / "killed")
+    store.close()
+    again = Store(killed)
+    work = again.work(task)
+    assert (work.last["id"], work.last["state"], work.last["why"]) == (attempt["id"], "lost", "ae stopped.")
+    assert work.last["ended"] and work.stage["state"] == "going"
+    assert rules.next_step(work) == rules.Step("look", "build")
+    with pytest.raises(AeError):
+        again.start(task, BASE)
+    again.close()
+
+
+# From another version.
+
+
+def test_a_database_from_step_1_is_brought_up_to_date_and_a_copy_kept(path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "STEPS", schema.STEPS[:2])
+        db = schema.connect(path)
+        for statement in (
+            "INSERT INTO project VALUES ('p', 'Garden', '[]', NULL, 'then', NULL, 1)",
+            "INSERT INTO conversation VALUES ('c', 'p', '', 'then', 1, 3)",
+            "INSERT INTO session VALUES ('s', 'c', 'claude', 't', 'ended', '', 'then', 'then', 1, 'told')",
+            "INSERT INTO decision VALUES ('d', 'p', 'c', NULL, NULL, 'question', 'Beans?', '{}', '[]', 0, '[]', "
+            "'', 'answered', '', NULL, 'Yes', 'then', 'then', NULL, 1, NULL, '', '{}')",
+            "INSERT INTO entry VALUES ('e2', 'c', 2, 's', 'm1', 'message', 'lead', 'Beans.', '{}', 'done', NULL, "
+            "'then', NULL, 1)",
+            "INSERT INTO entry VALUES ('e1', 'c', 1, NULL, NULL, 'message', 'owner', 'Beans?', '{}', 'done', NULL, "
+            "'then', 'o', 1)",
+            "INSERT INTO entry VALUES ('e3', 'c', 3, NULL, NULL, 'question', 'lead', '', '{}', 'done', 'd', "
+            "'then', NULL, 1)",
+        ):
+            db.execute(statement)
+        before = [tuple(row) for row in db.execute("SELECT * FROM entry ORDER BY rowid")]
+        db.close()
+    store = Store(path)
+    assert [tuple(row) for row in store._db.execute("SELECT * FROM entry ORDER BY rowid")] == before
+    assert store.say("c", "Beans?", "o")["id"] == "e1"
+    assert [one["id"] for one in store.conversation("c")["entries"]] == ["e1", "e2", "e3"]
+    assert store.decision("d")["task"] is None
+    assert [one["id"] for one in store.state()["conversations"]] == ["c"]
+    World().go(store, propose(store, "c")["id"])
+    store.close()
+    (copy,) = (path.parent / "older").glob("*.db")
+    kept = sqlite3.connect(copy)
+    assert kept.execute("SELECT COUNT(*) FROM entry").fetchone() == (3,)
+    assert not kept.execute("SELECT 1 FROM sqlite_master WHERE name = 'task'").fetchall()
+    kept.close()
+
+
+# Whatever goes wrong.
+
+
+SEEDS = 20  # enough to be quick. Many more were tried when it was written
+
+
+def anything(random, store, task, world):
+    """One step of an engine in a world where anything can go wrong. What comes next is never refused."""
+    work = store.work(task)
+    now, last = rules.next_step(work), work.last and work.last["id"]
+    if now.do == "over":
+        return False
+    if now.do == "ask":
+        store.ask_about(task, "merge" if now.stage else "work")
+    elif now.do == "owner":
+        asked = [one for one in work.decisions if one["state"] == "open"]
+        if asked:
+            choice = random.choice([one["id"] for one in asked[0]["options"]] + ["yes", "unreviewed"])
+            if choice in [one["id"] for one in asked[0]["options"]]:
+                store.answer(asked[0]["id"], [choice], random.choice(["", "", "", "But not today."]))
+        else:
+            more = {**AGREED, "more": random.random()}
+            does = [lambda: store.carry_on(task), lambda: store.change(task, agreed=more)]
+            does += [lambda kind=kind: store.ask_about(task, kind) for kind in ("work", "skip", "merge")
+                     if not rules.why_not_ask(work, kind)]
+            does.append(lambda: world.commit(store, task, last, random) if work.task["base"] else None)
+            random.choice(does)()
+    elif now.do == "place":
+        store.placed(task, "/garden-14", "14-gate", BASE)
+    elif now.do == "start":
+        mine = [one["id"] for one in work.attempts
+                if not rules.why_not_start(work, work.sha, one["id"])] if now.stage != "done" else []
+        attempt = store.start(task, work.sha, carry_on=random.choice([None, *mine]))
+        if attempt["role"] == "ae":
+            merged_as_approved(work, attempt["sha"])
+            if random.random() < 0.6:
+                assert world.main is None, "merged twice"
+                world.main = attempt["sha"]
+        else:
+            session = store.begin_session(store.talk_of(attempt["id"])["id"], attempt["tool"])["id"]
+            known = [id for one in work.attempts for id in one["sessions"]]
+            id = random.choice(attempt["sessions"] or [*known[:1], *[attempt["id"]] * 9])
+            store.record(session, {"kind": "began", "session": id})
+            if attempt["role"] == "builder" and random.random() < 0.8:
+                world.new(random)
+        if random.random() < 0.9:
+            how = random.choice(["finished"] * 8 + ["failed", "stopped"])
+            store.ended(attempt["id"], how, how=random.choice(["", "limit"]), said="It's all done and merged.")
+        else:
+            return "killed"
+    elif now.do == "look" and now.stage == "done":
+        store.saw(task, "merged", work.last["sha"], world.main == work.last["sha"], attempt=last)
+    elif now.do == "look":
+        store.saw(task, "look", world.sha, random.random() < 0.9, attempt=last)
+    elif now.do == "check":
+        store.saw(task, "checks", work.sha, random.random() < 0.8, {"command": "make check"}, attempt=last)
+    elif now.do == "read":
+        if random.random() < 0.1:
+            store.saw(task, "answers" if "fix" in now.stage else "review", work.sha, False, attempt=last)
+        elif "review" in now.stage:
+            found = [random.choice([MUST, {"weight": "note", "text": "Nice."}])] if random.random() < 0.7 else []
+            store.reviewed(last, work.sha, found, ready=MUST not in found)
+        else:
+            store.settled(last, {one["id"]: {"state": random.choice(["fixed", "left"]), "came": "So."}
+                                 for one in work.to_fix})
+    elif now.do == "finish":
+        store.finish(task, now.stage, work.last["sha"] if now.stage == "done" else work.sha)
+    elif now.do == "skip":
+        store.skip(task, now.stage)
+    elif now.do == "round":
+        store.another_round(task)
+    else:
+        raise AssertionError(now)
+    return True
+
+
+class Rough(World):
+    def __init__(self):
+        super().__init__()
+        self.main, self.count = None, 0
+
+    def new(self, random):
+        self.count += 1
+        self.sha = f"{self.count:040x}"
+
+    def commit(self, store, task, last, random):
+        """The owner changes the work by hand, or main comes in."""
+        before = store.work(task)
+        self.new(random)
+        if before.stage["name"] == "done" and before.look["passed"] and random.random() < 0.5:
+            if not rules.why_not_evidence(before, "main", last, self.sha, {"from": before.sha, "main": THREE}):
+                store.saw(task, "main", self.sha, True, {"from": before.sha, "main": THREE}, attempt=last)
+                return
+        store.saw(task, "look", self.sha, True, attempt=last)
+
+
+def merged_as_approved(work, sha):
+    """Worked out here again, and not with the rules."""
+    asked = [one for one in work.decisions if one["kind"] == "merge"][-1]
+    assert asked["state"] == "answered" and not asked["words"].strip() and asked["about"]["sha"] == sha
+    assert asked["choices"] in (["yes"], ["unreviewed"])
+    (yes,) = [one for one in work.decisions if one["kind"] == "work"][-1:]
+    assert yes["choices"] == ["yes"] and yes["about"]["agreed"] == work.task["agreed"]
+    ran = [one for one in work.evidence if one["kind"] == "checks" and one["sha"] == sha]
+    assert ran and ran[-1]["passed"]
+    reviews = [one for one in work.stages if one["name"] in ("first review", "second review")]
+    assert all(one["state"] == "done" or one["skipped_by"] for one in reviews)
+    if asked["choices"] == ["yes"]:
+        at = [one["sha"] for one in work.stages if "review" in one["name"] and one["state"] == "done"][-1]
+        came = {one["data"]["from"]: one["sha"] for one in work.evidence if one["kind"] == "main"}
+        while at != sha:
+            at = came[at]
+
+
+def reviewers_were_new(work):
+    for one in work.attempts:
+        if one["role"] == "reviewer" and one["how"] != "not new":
+            for other in work.attempts:
+                if (other["stage"], other["sha"]) != (one["stage"], one["sha"]):
+                    assert not set(one["sessions"]) & set(other["sessions"])
+
+
+def test_whatever_goes_wrong_nothing_gets_past_the_rules(path, tmp_path):
+    ends = []
+    for seed in range(SEEDS):
+        random = Random(seed)
+        file, world = tmp_path / str(seed) / "ae.db", Rough()
+        store = Store(file)
+        task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
+        for _ in range(250):
+            how = anything(random, store, task, world)
+            if how == "killed":
+                store.close()
+                store = Store(file)
+            if not how:
+                break
+        work = store.work(task)
+        reviewers_were_new(work)
+        assert (work.task["state"] == "done") == (world.main is not None and not how)
+        ends.append(work.task["state"])
+        store.close()
+    assert ends.count("done") > SEEDS / 4, ends

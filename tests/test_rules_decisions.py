@@ -42,6 +42,7 @@ def test_two_answers_to_one_question_contradict_and_neither_is_picked():
 @pytest.mark.parametrize("other", [
     made("2"), made("2", "Beans or corn?", choices=["2"]), made("2", choices=["2"], replaces="1"),
     made("2", state="open", choices=None), made("2", kind="permission", choices=["no"]),
+    made("2", kind="work", choices=["no"]), made("2", kind="merge", choices=["no"]), made("2", kind="skip", choices=["no"]),
 ])
 def test_what_does_not_contradict(other):
     assert rules.contradictions([made("1"), other]) == []
@@ -57,6 +58,7 @@ def test_an_answer_in_words(choices, words, said):
 
 def test_what_words_alone_do_not_answer():
     assert not rules.needs_choice(made("1"))
+    assert all(rules.needs_choice(made("1", kind=kind)) for kind in ("work", "skip", "merge"))
     assert rules.needs_choice(made("1", replaces="0"))
     assert all(rules.needs_choice(made("1", kind=kind)) for kind in ("permission", "trust", "tickets"))
 

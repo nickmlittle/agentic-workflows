@@ -12,10 +12,16 @@ from typing import Any, Iterable, Mapping, Sequence
 Row = Mapping[str, Any]
 
 PERMISSION, TRUST, TICKETS, QUESTION, SAID = "permission", "trust", "tickets", "question", "said"
+# About a piece of work: to start it, to skip one of its stages, and to merge it. See `workflow`.
+WORK, SKIP, MERGE = "work", "skip", "merge"
+# ae asks these by itself, and not for a lead. So no lead waits for the answer.
+AES_OWN = (SKIP, MERGE)
 # What the owner is asked about one thing the lead wants to do. They say nothing about the project.
 PASSING = (PERMISSION, TRUST)
 # With these, words alone would leave ae to guess whether it was a yes.
-ONLY_CHOICES = (PERMISSION, TRUST, TICKETS)
+ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, WORK, SKIP, MERGE)
+# Asked anew about something else each time, so another answer is no contradiction.
+EACH_ITS_OWN = (*PASSING, TICKETS, WORK, SKIP, MERGE)
 
 COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
 KEEP = "keep"  # the choice that leaves what a question would replace as it is
@@ -49,7 +55,7 @@ def contradictions(decisions: Iterable[Row]) -> list[tuple[Row, Row]]:
     """
     decisions = list(decisions)
     how = standing(decisions)
-    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS)]
+    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in EACH_ITS_OWN]
     return [
         (one, other)
         for number, one in enumerate(counting)
