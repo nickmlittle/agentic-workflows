@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import collections
 import contextlib
+import errno
 import os
 import re
 import signal
@@ -46,6 +47,14 @@ HELD = 0x4  # Windows: it starts, and waits until it's let go
 # reads some of that: also one that was joined. If Windows paused it right there, ae would crash.
 READS_LATE = WINDOWS and sys.version_info < (3, 11)
 LEAVE_WITHIN = 1
+
+
+class NotTaken(AeError):
+    """The program does nothing with this line, now or later: nobody reads its input any more.
+
+    Any other error isn't sure. Part of a line may be in there, and once its input is closed, both tools
+    also take one that only misses its end.
+    """
 
 
 def find(name: str) -> Path | None:
@@ -120,12 +129,16 @@ class Program:
         _running.add(self)
 
     def write(self, line: str) -> None:
+        """`NotTaken` if it's sure that the program doesn't get it."""
         try:
             with self._write_lock:
                 self._process.stdin.write(line.encode("utf-8") + b"\n")
                 self._process.stdin.flush()
-        except (OSError, ValueError) as error:  # ValueError once it's closed
-            raise AeError("The AI tool isn't running any more.") from error
+        except (OSError, ValueError) as error:  # ValueError if it was closed before this line
+            # Windows also says EINVAL for a pipe that nobody reads.
+            nobody = isinstance(error, ValueError) or error.errno == errno.EPIPE or (
+                WINDOWS and error.errno == errno.EINVAL)
+            raise (NotTaken if nobody else AeError)("The AI tool isn't running any more.") from error
 
     def watch(self, on: bool) -> None:
         """While it runs commands, which may leave something behind."""
@@ -147,17 +160,25 @@ class Program:
     def _ask_to_end(self) -> None:
         # Closing its input isn't enough by itself: Claude Code then waits for what it left running.
         if WINDOWS:  # which can't ask
-            self._close_input()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                self._process.wait(THE_REST_WITHIN)
+            if self._close_input():
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self._process.wait(THE_REST_WITHIN)
             self._family.end(set())
         else:
             self._process.terminate()
 
-    def _close_input(self) -> None:
-        with contextlib.suppress(OSError, ValueError):
-            if self._process.stdin:
-                self._process.stdin.close()
+    def _close_input(self) -> bool:
+        """Not in the middle of a line, as closing it passes on what was written so far. So it can't be
+        closed while the program leaves a long line unread, and that only ends with the program."""
+        if not self._write_lock.acquire(timeout=THE_REST_WITHIN):
+            return False
+        try:
+            with contextlib.suppress(OSError, ValueError):
+                if self._process.stdin:
+                    self._process.stdin.close()
+        finally:
+            self._write_lock.release()
+        return True
 
     def _read(self, stream, tell: Callable[[str], None]) -> None:
         with contextlib.suppress(OSError, ValueError), stream:

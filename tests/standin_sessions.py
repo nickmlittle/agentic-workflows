@@ -30,7 +30,7 @@ class Agent:
     """What it's told: one of these, and what comes after it.
 
     say TEXT        long            run COMMAND     edit FILE       choose
-    leave           fail            limit           signed out      crash
+    leave           fail            limit           signed out      crash           quit
     odd             helper          loud            recall          env
     deaf            told            tools           use TOOL {...}
     With a sandbox it runs a command without asking, as the real ones do. What the sandbox then keeps it
@@ -188,6 +188,11 @@ class Agent:
         sys.stderr.write("Something broke in here\n")
         sys.stderr.flush()
         os._exit(3)
+
+    def do_quit(self, _):
+        """It ends by itself with nothing under way."""
+        self.says("bye")
+        threading.Timer(0.2, os._exit, (3,)).start()
 
 
 class Claude(Agent):

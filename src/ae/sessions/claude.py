@@ -28,7 +28,7 @@ from ae.sessions import (
     Used, _is_in, _real, named, new_id, reason, use,
 )
 from ae.rules import commands
-from ae.sessions.program import WINDOWS, Program
+from ae.sessions.program import WINDOWS, NotTaken, Program
 from ae.settings import AUTO
 from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
 
@@ -111,6 +111,7 @@ class ClaudeSession(Session):
         # would take an interrupt as one for nothing, and go on to do what was sent.
         self._at_work = self._interrupted = self._interrupt_next = False
         self._unanswered = False  # something was sent, and no turn has ended since that was about it
+        self._talks = True  # the SDK, with Claude Code
 
         wanted = session or str(uuid.uuid4())
         self._loop = asyncio.new_event_loop()
@@ -196,6 +197,7 @@ class ClaudeSession(Session):
                         continue  # one it can't read. The next may be fine
                     return f"Claude Code ended by itself. {reason(self._program.complaints, str(error))}"
         finally:
+            self._talks = False
             with contextlib.suppress(Exception):
                 await self._client.disconnect()
 
@@ -205,7 +207,7 @@ class ClaudeSession(Session):
             handed = asyncio.run_coroutine_threadsafe(work, self._loop)
         except RuntimeError as error:  # it has just closed
             work.close()
-            raise AeError("Claude Code isn't running any more.") from error
+            raise NotTaken("Claude Code isn't running any more.") from error
         try:
             return handed.result(ANSWERS_WITHIN)
         except AeError:
@@ -221,10 +223,15 @@ class ClaudeSession(Session):
     def _send(self, text: str) -> None:
         before, self._unanswered = self._unanswered, True
         try:
-            self._in_loop(self._client.query(text))
+            self._in_loop(self._query(text))
         except AeError:
             self._unanswered = before  # or a turn would be kept open for it
             raise
+
+    async def _query(self, text: str) -> None:
+        if not self._talks:  # it can still have been handed to the loop, which only tidies up now
+            raise NotTaken("Claude Code isn't running any more.")
+        await self._client.query(text)
 
     def _interrupt(self) -> None:
         with self._lock:

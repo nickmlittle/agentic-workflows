@@ -10,6 +10,7 @@ import threading
 import uuid
 import weakref
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -55,7 +56,7 @@ class NoSuchSession(AeError):
 
 
 class Over(AeError):
-    """The session has ended. It can be resumed."""
+    """The session has ended, and what it was given now didn't go in. It can be resumed."""
 
 
 class Closed(AeError):
@@ -322,14 +323,16 @@ class Session(ABC):
         self._still_there()
         began = self._turn_begins()
         try:
-            self._send(text)
+            with self._over_if_not_taken():
+                self._send(text)
         except Exception as error:
             if began:
                 self._turn_ends(FAILED, str(error))
             raise
 
     def answer(self, question: str, answer: Answer) -> None:
-        with self._lock:  # so that nothing it does because of the answer comes before `Settled`
+        # The lock is so that nothing it does because of the answer comes before `Settled`.
+        with self._over_if_not_taken(), self._lock:
             asked = self._questions.get(question)
             if asked is None:
                 raise Closed("That question isn't open any more. Nothing was done with the answer.")
@@ -376,7 +379,20 @@ class Session(ABC):
 
     def _still_there(self) -> None:
         if self._stopping or self._over.is_set():
-            raise Over(f"{self.label} isn't running any more.", "Resume the conversation first.")
+            raise self._is_over()
+
+    def _is_over(self) -> Over:
+        return Over(f"{self.label} isn't running any more.", "Resume the conversation first.")
+
+    @contextmanager
+    def _over_if_not_taken(self) -> Iterator[None]:
+        """A program can be gone a moment before its session is over. Not with the lock, which that needs."""
+        try:
+            yield
+        except program.NotTaken as error:
+            if self._over.wait(ENDS_WITHIN):
+                raise self._is_over() from error
+            raise  # it goes on without listening, so whoever waited for its end would wait for good
 
     def _begins(self, session: str) -> None:
         if session and session != self.id:
