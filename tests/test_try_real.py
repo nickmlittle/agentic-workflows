@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from ae.errors import AeError
 from ae.rules import worker
 from ae.service import checks, desk, merging, work
 from ae.service.store import Store
+from ae.sessions import program
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "try_real.py"
 AT_GITHUB = "https://github.com/someone/agentic-workflows.git"
@@ -33,6 +35,8 @@ def script(monkeypatch):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     monkeypatch.delenv("AE_CONFIG_DIR")
     monkeypatch.delenv("AE_DATA_DIR")
+    # It looks at the whole laptop, where other tests may be trying just that.
+    monkeypatch.setattr(program, "end_leftovers", lambda: None)
     return module
 
 
@@ -57,6 +61,7 @@ def begins(script, home):
     yours = script.whats_yours()
     own = script.its_folder(home / "ae-real", yours)
     script.apart(own, yours)
+    script.make(own)
     script.set_up(own)
     return own
 
@@ -107,6 +112,74 @@ def test_a_link_to_what_is_the_owners_is_no_way_in(script, checkout, home):
         script.its_folder(home / "ae-real", script.whats_yours())
 
 
+# The whole of it, in its own order.
+
+
+@pytest.fixture
+def started(script, checkout, home, monkeypatch):
+    """Start it as the owner does. `does` has what happens at each step that a test can't really do."""
+    settings.save_settings(settings.Settings(tool="codex", projects_folder=str(home / "Projects")))
+    settings.save_project("shop", settings.ProjectSettings(check_command="npm test"))
+    does, steps = {}, []
+
+    def step(name):
+        def run(*given):
+            steps.append((name, settings.config_dir(), settings.data_dir(), (home / "ae-real").exists()))
+            does.get(name, lambda: None)()
+        return run
+
+    monkeypatch.setattr(owner, "is_here", lambda *streams: not os.environ.get("AE_AGENT"))
+    monkeypatch.delenv("AE_AGENT", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "argv", ["try_real.py"])
+    monkeypatch.setattr("builtins.input", step("enter"))
+    monkeypatch.setattr(script, "try_the_checks", step("checks"))
+    monkeypatch.setattr(script, "run", step("run"))
+    return lambda **more: (does.update(more), steps.clear(), script.main(), list(steps))[2:]
+
+
+def leaves(home):
+    return {name: all_in(home / name) for name in (".config", "Projects")}
+
+
+@pytest.mark.git
+def test_until_enter_nothing_is_made_or_started(started, home, capsys):
+    before = leaves(home)
+
+    def leave():
+        assert "This is real" in capsys.readouterr().out  # it was said by then
+        raise KeyboardInterrupt
+
+    code, steps = started(enter=leave)
+    assert code == 1 and [name for name, *_ in steps] == ["enter"]
+    assert leaves(home) == before and not (home / "ae-real").exists() and not (home / ".local").exists()
+
+
+@pytest.mark.git
+def test_after_enter_it_only_uses_its_own_places(started, home):
+    before, own = leaves(home), home / "ae-real"
+    code, steps = started()
+    assert code == 0 and leaves(home) == before and not (home / ".local").exists()
+    assert steps == [(name, own / "settings", own / "data", name != "enter") for name in ("enter", "checks", "run")]
+
+
+@pytest.mark.git
+def test_a_second_start_meanwhile_leaves_the_first_alone(script, started, home, capsys):
+    script.make(home / "ae-real")
+    with app.files.lock(home / "ae-real" / "lock", 1):
+        code, steps = started()
+    assert code == 1 and [name for name, *_ in steps] == ["enter"]
+    assert "being started already" in capsys.readouterr().out and not (home / "ae-real" / "projects").exists()
+
+
+@pytest.mark.git
+def test_the_owners_usual_ae_folders_count_whatever_is_set(script, checkout, home, monkeypatch):
+    monkeypatch.setenv("AE_CONFIG_DIR", str(home / "elsewhere"))
+    monkeypatch.setenv("AE_DATA_DIR", str(home / "elsewhere"))
+    shut = script.whats_yours()["ae"]
+    assert {(home / name).resolve() for name in ("elsewhere", ".config/ae", ".local/share/ae")} == set(shut)
+
+
 # What it makes.
 
 
@@ -145,9 +218,10 @@ def test_without_a_no_reply_address_it_does_not_begin(script, checkout, home, gi
 
 
 @pytest.mark.git
-def test_an_address_from_the_environment_counts_too(script, checkout, home, monkeypatch):
+@pytest.mark.parametrize("name", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"])
+def test_an_address_from_the_environment_counts_too(script, checkout, home, monkeypatch, name):
     begins(script, home)
-    monkeypatch.setenv("GIT_AUTHOR_EMAIL", PRIVATE)
+    monkeypatch.setenv(name, PRIVATE)
     with pytest.raises(AeError, match="no-reply"):
         script.set_up(home / "ae-real")
 
@@ -262,6 +336,24 @@ def test_if_they_fail_nothing_starts_and_the_next_time_they_are_tried_again(scri
 
 
 # Stopping.
+
+
+@pytest.mark.git
+@pytest.mark.unheld
+def test_ctrl_c_while_the_checks_run_ends_them_and_leaves_nothing(script, checkout, home, monkeypatch):
+    own = begins(script, home)
+    writes = "import itertools\nfor one in itertools.count():\n open(f'{one}.txt', 'w').close()\n if not one: print('on', flush=True)"
+
+    def run(command, folder, cache, network=False):
+        going, ended = threading.Event(), []
+        program.Program([sys.executable, "-c", writes], folder, "checks", lambda line: going.set(), ended.append, spoken_to=False)
+        assert going.wait(20)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(checks, "run", run)
+    with pytest.raises(KeyboardInterrupt):
+        script.try_the_checks(own)
+    assert not (own / "trying-the-checks").exists() and not (own / script.CHECKED).exists()
 
 
 @pytest.mark.git

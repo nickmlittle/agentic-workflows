@@ -84,9 +84,13 @@ def main() -> int:
             return 0
         print(what_it_is(own))
         input("\nPress Enter to go on, or Ctrl-C to leave it. ")
-        set_up(own)
-        try_the_checks(own)
-        run()
+        make(own)
+        with files.lock(own / "lock", 1) as only_one:
+            if not only_one:
+                raise AeError("It's being started already, in another window.", "Go on there.")
+            set_up(own)
+            try_the_checks(own)
+            run()
     except AeError as error:
         print(f"\n{error} {error.next_step or ''}".rstrip())
         return 1
@@ -112,7 +116,7 @@ def what_it_is(own: Path) -> str:
         f"This is real. It opens a second ae, with one project in it: {NAME} itself.", "", *wrapped, "",
         "To throw it all away, also work that isn't merged, stop it and run:", "",
         f"    rm -rf {shlex.quote(str(own))}", "",
-        "What's on GitHub by then stays there.",
+        "What's on GitHub by then stays there, and so do the records that Claude Code and Codex keep of their talks.",
     ])
 
 
@@ -164,6 +168,12 @@ def apart(own: Path, yours: dict[str, list[Path]]) -> None:
 # Getting it ready.
 
 
+def make(own: Path) -> None:
+    if not own.exists():
+        own.mkdir(parents=True, mode=0o700)
+        (own / MADE).write_text("scripts/try_real.py of agentic-workflows made this folder.\n", encoding="utf-8")
+
+
 def set_up(own: Path) -> None:
     """What isn't there yet. What is there stays, also if it was stopped halfway."""
     from ae import sessions
@@ -175,9 +185,6 @@ def set_up(own: Path) -> None:
             if needed:
                 raise AeError(f"{tool.label} isn't on this laptop.", tool.how_to_install)
             print(f"{tool.label} isn't on this laptop, so Claude Code reviews too.")
-    if not own.exists():
-        own.mkdir(parents=True, mode=0o700)
-        (own / MADE).write_text("scripts/try_real.py of agentic-workflows made this folder.\n", encoding="utf-8")
     clone = own / "projects" / NAME
     if not clone.exists():
         print("Getting a fresh copy from GitHub.", flush=True)
@@ -227,6 +234,7 @@ def _identity(folder: Path) -> tuple[str, str]:
 def try_the_checks(own: Path) -> None:
     """Once, on what's on main now: whether they pass in the sandbox that ae runs them in."""
     from ae.service import checks, workers
+    from ae.sessions import program
 
     known = own / CHECKED
     if known.exists():
@@ -235,6 +243,7 @@ def try_the_checks(own: Path) -> None:
     clone = own / "projects" / NAME
     tree = own / "trying-the-checks"
     print("The first time, it tries the full tests as ae will run them. That takes about 4 minutes.", flush=True)
+    program.end_leftovers()  # of a start that was killed, as those may still write in there
     _remove(clone, tree)
     _git(clone, "worktree", "add", "--quiet", "--detach", str(tree), "origin/main")
     try:
@@ -244,6 +253,9 @@ def try_the_checks(own: Path) -> None:
             if not ran.passed:
                 raise AeError(f"{ran.said[-3000:]}\n\n`{command}` didn't pass, so nothing was started. {ran.why}",
                               "What it said is above. Run this again to try once more.")
+    except KeyboardInterrupt:
+        program.stop_all()  # or the tests go on writing in what's removed now
+        raise
     finally:
         _remove(clone, tree)
     told = how_it_went(ran.said)
