@@ -90,6 +90,7 @@ class Sandbox:
     hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything
     hides_in: Sequence[Path] = ()
     network: bool = False
+    localhost: bool = False  # servers on this laptop, without any network. Not every tool can on every system
 
     def may_change(self, path: Path) -> bool:
         place = _real(path)

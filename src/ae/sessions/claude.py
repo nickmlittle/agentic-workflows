@@ -509,7 +509,7 @@ def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:
             # Also what the owner allowed for themselves, as Claude Code adds those up.
             "deniedDomains": [] if box.network else ["*"],
             "allowAllUnixSockets": False,
-            "allowLocalBinding": False,
+            "allowLocalBinding": box.network or box.localhost,
         },
     }
 

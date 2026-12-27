@@ -90,7 +90,7 @@ class TestClaude(SessionContract):
             "denyRead": [str((tmp_path / "keys").resolve())],
         }
         assert (sandbox["network"]["allowedDomains"], sandbox["network"]["strictAllowlist"]) == ([], True)
-        assert sandbox["network"]["deniedDomains"] == ["*"]
+        assert sandbox["network"]["deniedDomains"] == ["*"] and not sandbox["network"]["allowLocalBinding"]
         assert settings["disableAllHooks"] is True  # they run outside of it
         assert any(rule.startswith("Read(") and rule.lower().endswith("/keys/**)") for rule in rules["deny"])
         assert any(rule.startswith("Read(") and "a shop/**/." in rule for rule in rules["deny"])
@@ -100,6 +100,11 @@ class TestClaude(SessionContract):
         tools, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, network=True))))
         assert "WebFetch" in tools and settings["sandbox"]["network"]["allowedDomains"] == ["*"]
         assert settings["sandbox"]["network"]["deniedDomains"] == []
+
+    def test_reaches_this_laptop_without_the_network(self, open, box):
+        _, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))))
+        network = settings["sandbox"]["network"]
+        assert network["allowLocalBinding"] and network["deniedDomains"] == ["*"] and not network["allowedDomains"]
 
     def test_its_commands_do_not_get_the_owners_keys(self, open, monkeypatch):
         wanted = {"env": {"A": "1"}, "without": ("SHOP_TOKEN", "ANTHROPIC_API_KEY", "AWS_SECRET_ACCESS_KEY")}
@@ -296,6 +301,26 @@ class TestCodex(SessionContract):
     def test_opens_the_network_only_if_told(self, open, box):
         config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, network=True))).hears("settings"))["config"]
         assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": True}
+
+    def test_reaches_this_laptop_and_nothing_beyond_only_while_codex_can_hold_it_to_that(self, open, box, home):
+        limits = sessions.Limits(sandbox=replace(box, localhost=True))
+
+        def network():
+            config = json.loads(open(limits=limits).hears("settings"))["config"]
+            return config["features"], config["permissions"][config["default_permissions"]]["network"]
+
+        assert network() == ({"network_proxy": True}, {"enabled": True, "allow_local_binding": True})
+        (home / "no-proxy").write_text("")  # then "enabled" would be all of the internet
+        assert network()[1] == {"enabled": False}
+        (home / "no-proxy").write_text("later")
+        with pytest.raises(AeError, match="network shut"):
+            open(limits=limits)
+
+    def test_has_no_servers_of_this_laptop_on_windows(self, open, box, monkeypatch):
+        monkeypatch.setattr(codex, "WINDOWS", True)
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert "features" not in config
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": False}
 
     @pytest.mark.parametrize("windows", [True, False])
     def test_is_not_started_without_the_sandbox_it_needs(self, open, box, home, monkeypatch, windows):

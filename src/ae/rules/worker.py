@@ -119,6 +119,7 @@ You build. You're in a folder of your own, on a branch of your own.
 - You can't push, merge or change a ticket. ae does that once the owner has agreed.
 - You can't change how AI tools are set up here ({shut}).
 - Do what was asked and nothing more. If you see something else that needs doing, put it in `left`.
+- Tests may start a server on this laptop (127.0.0.1) and talk to it. If that's refused, say so in your report.
 - Run the project's checks before you report. If you were given findings, answer each.""",
     REVIEWER: """\
 You review someone else's work. You only read: nothing here can be changed by you.

@@ -468,6 +468,11 @@ class Codex(Agent):
             refused = (Path.home() / "no-sandbox").exists()
             result = {"thread": {"id": self.session},
                       "activePermissionProfile": {"id": named} if named and not refused else None}
+        elif method == "experimentalFeature/list":
+            asked = (self.settings.get("config") or {}).get("features", {})
+            gone = Path.home() / "no-proxy"  # with "later" in it, only the first conversation has it
+            has = not gone.exists() or gone.read_text() == "later" and self.settings.get("ephemeral")
+            result = {"data": [{"name": name, "enabled": bool(asked.get(name) and has)} for name in given["names"]]}
         elif method == "windowsSandbox/readiness":
             result = {"status": "notConfigured" if (Path.home() / "no-sandbox").exists() else "ready"}
         elif method == "turn/start":

@@ -344,6 +344,7 @@ def test_the_owners_shell_does_not_bring_a_sign_in_back(start, home, monkeypatch
         pytest.skip(f"no {shell} here")
     (home / ".zshenv").write_text("export GH_TOKEN=secret\n")
     monkeypatch.setenv("BASH_ENV", str(home / ".zshenv"))
+    monkeypatch.delenv("ZDOTDIR", raising=False)  # as when a worker runs this
     says = [shell, "-c", "echo $GH_TOKEN"]
     before = subprocess.run(says, capture_output=True, text=True, env=program.environment("a", "b"))
     assert before.stdout == "secret\n"  # so that this test means something
@@ -401,6 +402,17 @@ def test_the_projects_own_git_hooks_stay_as_they_are(start, tree, hooks, kept):
     subprocess.run(["git", "config", "core.hooksPath", hooks], cwd=tree, check=True)
     box = start().limits.sandbox
     assert not box.may_change(tree / kept) and box.may_change(tree / "till.py")
+
+
+def test_a_builder_shares_a_cache_with_the_checks_and_a_reviewer_does_not(start, tree):
+    cache = (tree.parent / "shop/.git/worktrees/shop-1/ae-cache").resolve()
+    assert workers.cache_of(tree) == cache
+    builder, reviewer = start(), start("reviewer")
+    assert builder.env["UV_CACHE_DIR"] == str(cache / "uv") == workers.caches(cache)["UV_CACHE_DIR"]
+    assert builder.limits.sandbox.may_change(cache / "uv/x") and builder.limits.sandbox.may_read(cache / "uv/x")
+    assert not reviewer.limits.sandbox.may_change(cache / "uv/x")
+    assert reviewer.limits.sandbox.may_change(Path(reviewer.env["UV_CACHE_DIR"]) / "x")
+    assert builder.limits.sandbox.localhost and not reviewer.limits.sandbox.localhost
 
 
 def test_network_only_if_the_work_says_so(start, role):

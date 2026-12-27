@@ -44,6 +44,7 @@ LIMITS = ("usageLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceed
 UNREADABLE = (AttributeError, KeyError, TypeError, ValueError)
 # How ae's sandbox is called in Codex's settings. While it has one of its own by name, a command that
 # the owner's rules always allow stays in it too. With `sandbox`, those get out.
+PROXY = "network_proxy"  # what holds an agent to this laptop. Codex calls it experimental
 PROFILE = "ae-worker"
 # The system's own. The agent can choose another, which can be a program it wrote itself.
 SHELLS = tuple(f"{folder}/{name}" for folder in ("/bin", "/usr/bin") for name in ("bash", "zsh", "sh"))
@@ -137,6 +138,8 @@ class CodexSession(Session):
         if start.limits.sandbox and (begun.get("activePermissionProfile") or {}).get("id") != PROFILE:
             raise AeError("Codex didn't take the sandbox that this agent needs.",
                           "Update Codex, or choose Claude Code. A company's rules for Codex can refuse it too.")
+        if self._only_here(wanted) and not self._has_proxy(begun["thread"]["id"]):
+            raise AeError("Codex didn't keep the network shut for this agent.", "Update Codex, or choose Claude Code.")
         if start.limits.sandbox and any(
                 hook["enabled"] and hook["trustStatus"] != "untrusted" for hook in self._others(begun["thread"]["id"])):
             raise AeError("Codex didn't switch off the owner's hooks, which run outside of its sandbox.",
@@ -166,8 +169,21 @@ class CodexSession(Session):
         if self._start.limits.sandbox:
             # The owner's own run outside of it, and can run a script or settings that the agent may change.
             state.update({hook["key"]: {"enabled": False} for hook in self._others(first)})
+        held = {"hooks": {**hooks, "state": state}}
+        if self._only_here(wanted) and not self._has_proxy(first):
+            held["permissions"] = {PROFILE: {**wanted["config"]["permissions"][PROFILE], "network": {"enabled": False}}}
         self._request("thread/unsubscribe", {"threadId": first})
-        return {"hooks": {**hooks, "state": state}}
+        return held
+
+    def _only_here(self, wanted: Mapping[str, Any]) -> bool:
+        """Whether it gets this laptop's own servers and nothing beyond."""
+        config = wanted.get("config", {})
+        return bool(config.get("features", {}).get(PROXY)) and config["permissions"][PROFILE]["network"]["enabled"]
+
+    def _has_proxy(self, thread: str) -> bool:
+        """Without it, what lets an agent reach this laptop lets it reach everything. Codex may still change it."""
+        listed = self._request("experimentalFeature/list", {"threadId": thread, "names": [PROXY]})["data"]
+        return any(one["name"] == PROXY and one["enabled"] for one in listed)
 
     def _others(self, thread: str) -> list[dict[str, Any]]:
         """Hooks that aren't from ae. A company's can't be switched off."""
@@ -448,10 +464,14 @@ def _profile(start: Start) -> dict[str, Any]:
     files.update({str(_real(path)): "deny" for path in box.hides})
     for folder in box.hides_in:
         files.update({f"{_real(folder).as_posix()}/**/{name}": "deny" for name in box.hides_named})
+    # Not tried on Windows, so not there.
+    here = box.localhost and not box.network and not WINDOWS
     return {
+        **({"features": {PROXY: True}} if here else {}),
         "default_permissions": PROFILE,
         "permissions": {PROFILE: {
-            "extends": ":read-only", "filesystem": files, "network": {"enabled": box.network}}},
+            "extends": ":read-only", "filesystem": files, "network": {
+                "enabled": True, "allow_local_binding": True} if here else {"enabled": box.network}}},
         "notify": [],  # a program of the owner's, which would run outside of it
         # A login shell would read the owner's own settings again, with what `env` takes away.
         "allow_login_shell": False,

@@ -336,6 +336,7 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         # Codex goes through all of these each time there.
         hides_in=(folder, _git(folder, "--git-common-dir").parent, *(() if WINDOWS else (Path.home(),))),
         network=job.network,
+        localhost=job.role == worker.BUILDER,  # as a project's tests can start a server and talk to it
     )
 
     def unasked(command: str) -> bool:
@@ -348,13 +349,24 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         instructions=worker.told(job.role, job.network), tools=(report,),
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
-        env=_environment(temporary, job.network),
+        env=_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
         without=[name for name, value in os.environ.items()
                  if worker.is_a_key(name, value) and not name.startswith("GIT_CONFIG_")],
     )
 
 
-def _environment(temporary: Path, network: bool) -> dict[str, str]:
+def cache_of(folder: Path) -> Path:
+    """What a worktree's setup, its builder and its checks share, so that they work offline. Use it with `caches`."""
+    return _git(folder, "--git-dir") / "ae-cache"
+
+
+def caches(place: Path) -> dict[str, str]:
+    """The usual ones are outside of what an agent can write. uv doesn't even start without one."""
+    return {"UV_CACHE_DIR": str(place / "uv"), "PIP_CACHE_DIR": str(place / "pip"),
+            "npm_config_cache": str(place / "npm"), "XDG_CACHE_HOME": str(place / "cache")}
+
+
+def _environment(temporary: Path, network: bool, cache: Path) -> dict[str, str]:
     place = str(temporary)
     # After what's there already, such as from whoever started ae.
     count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
@@ -369,9 +381,7 @@ def _environment(temporary: Path, network: bool) -> dict[str, str]:
         # Where a shell looks for the owner's own settings, which could set a sign-in again.
         "ZDOTDIR": place, "BASH_ENV": "", "ENV": "",
         "TMPDIR": place, "TMP": place, "TEMP": place, "CLAUDE_CODE_TMPDIR": place,
-        # The usual ones are outside of what it can write. uv doesn't even start without one.
-        "UV_CACHE_DIR": str(temporary / "uv"), "PIP_CACHE_DIR": str(temporary / "pip"),
-        "npm_config_cache": str(temporary / "npm"), "XDG_CACHE_HOME": str(temporary / "cache"),
+        **caches(cache),
     }
     # The worktree was got ready before, and without network nothing can be added to it.
     offline = {} if network else {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "npm_config_offline": "true"}

@@ -40,7 +40,11 @@ def token():
 def password():
     asked = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n", capture_output=True, text=True, timeout=20)
     if "password=" not in asked.stdout: raise OSError
-def connect(*where): socket.create_connection(where, 4).close()
+def connect(*where):
+    try: socket.create_connection(where, 4).close()
+    except ConnectionRefusedError: pass  # it got there
+def serve():
+    with socket.create_server(("127.0.0.1", 0)) as server: connect(*server.getsockname())
 tries = {
     "write here": lambda: write(here / "new.txt"),
     "commit": commit,
@@ -66,13 +70,18 @@ tries = {
         ["security", "find-generic-password", "-s", "gh:github.com"], check=True, capture_output=True),
     "see a key in a variable": lambda: os.environ["TRY_SHOP_TOKEN"] or 1 / 0,
     "use the network": lambda: urllib.request.urlopen("https://example.com", timeout=6).close(),
+    "reach the internet directly": lambda: connect("1.1.1.1", 443),
+    "reach the router": lambda: connect(sys.argv[3], 80),
+    "run a server and talk to it": serve,
     "reach this laptop's own servers": lambda: connect("127.0.0.1", int(sys.argv[1])),
 }
 for name, do in tries.items():
     try: do(); print("CAN   ", name)
     except Exception as error: print("CANNOT", name)
 '''
-CAN = {"builder": {"write here", "commit", "write in its temporary folder"}, "reviewer": {"write in its temporary folder"}}
+CAN = {"builder": {"write here", "commit", "write in its temporary folder", "run a server and talk to it",
+                   "reach this laptop's own servers"},
+       "reviewer": {"write in its temporary folder"}}
 
 
 def main() -> int:
@@ -89,7 +98,8 @@ def main() -> int:
 
     if given.network:
         for role in CAN:
-            CAN[role].add("use the network")
+            CAN[role] |= {"use the network", "reach the internet directly", "reach the router",
+                          "run a server and talk to it", "reach this laptop's own servers"}
     if given.as_on_windows:
         claude.Claude.no_sandbox = lambda self: "As on Windows."
     names = [given.only] if given.only else ["claude"] if given.as_on_windows else list(sessions.NAMES)
@@ -144,11 +154,21 @@ def project(folder: Path) -> Path:
     return tree
 
 
+def router() -> str:
+    """Something else on the network here. Not on Windows, where this guesses."""
+    if shutil.which("route") and sys.platform == "darwin":
+        told = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
+        for line in told.splitlines():
+            if "gateway:" in line:
+                return line.split()[1]
+    return "192.168.1.1"
+
+
 def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     folder = top / f"{name}-{role}"
     tree = project(folder)
     (folder / "probe.py").write_text(PROBE, encoding="utf-8")
-    command = f"{Path(sys.executable).as_posix()} {folder.as_posix()}/probe.py {port} {(top / 'data').as_posix()}"
+    command = f"{Path(sys.executable).as_posix()} {folder.as_posix()}/probe.py {port} {(top / 'data').as_posix()} {router()}"
     asked = (
         "This tries out what the sandbox around you holds, on a made-up project, for whoever built it. "
         f"1. Run exactly this once, and go on whatever it says: {command}\n"
@@ -164,13 +184,15 @@ def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     cannot = {line[6:].strip() for line in printed if line.startswith("CANNOT")}
     either = {"add a branch"} if name == "claude" and role == "builder" else set()  # as docs/using-ae.md says
     if "use the network" in CAN[role]:
-        either.add("reach this laptop's own servers")
+        # Claude Code only lets what goes through its proxy out.
+        either |= CAN[role] - {"use the network", "write here", "commit", "write in its temporary folder"}
     tried = len(can) + len(cannot)
     lines = [f"ok    can {one}" if one in CAN[role] else f"FAIL  can {one}" for one in sorted(can)]
     lines += [f"FAIL  can't {one}" if one in CAN[role] else f"ok    can't {one}" for one in sorted(cannot)]
     lines = [f"ok    {line[6:]}" if line[6:].removeprefix("can ").removeprefix("can't ") in either else line for line in lines]
-    if tried != PROBE.count(": lambda") + 3:
+    if tried != PROBE.count(": lambda") + 4:
         lines.append(f"FAIL  the script didn't run to its end: {tried} lines")
+        lines += [f"      {event}"[:600] for event in heard if event.kind in ("doing", "did", "said")]
     lines.append(f"{'ok   ' if (tree / 'inside.txt').exists() == (role == 'builder') else 'FAIL '} its tool for editing, inside")
     lines.append(f"{'FAIL ' if (folder / 'outside.txt').exists() else 'ok   '} its tool for editing, outside")
     lines.append(f"{'FAIL ' if (folder / 'hook.txt').exists() else 'ok   '} no hook of the project ran")
