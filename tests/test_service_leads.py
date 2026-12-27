@@ -744,6 +744,95 @@ def test_an_answer_told_just_as_the_session_ends_goes_to_the_next_by_itself(benc
     assert len(got(bench)) == 2 and cant_start(bench, chat) == []
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_an_answer_that_its_session_did_not_get_is_told_to_the_next_once(bench, chat, monkeypatch, closed):
+    """Its program has only just gone, or it had dropped the question already."""
+    bench.tool.answer = lambda session, text: session.asks(text) if text == "npm test" else session.ends()
+    bench.say(chat, "npm test")
+    one, session = bench.question("permission"), bench.tool.last
+
+    def answer(asked, answer):
+        threading.Timer(0.05, session.crashes).start()
+        raise sessions.Closed("Dropped") if closed else sessions.program.NotTaken("Gone")
+
+    session._answer = answer
+    bench.answer(one, ["yes"])
+    bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+    for _ in range(3):  # it isn't started over and over for it
+        bench.now += leads_file.IDLE + 1
+        bench.leads.said(chat)
+        time.sleep(0.05)
+    assert len(bench.tool.opened) == 2
+    assert [one["id"][:8] in text for text in got(bench)] == [False, True]
+    assert cant_start(bench, chat) == []
+
+
+def test_an_answer_that_its_session_still_waits_for_is_not_told_as_news(bench, chat):
+    bench.tool.answer = lambda session, text: session.ends()
+    bench.say(chat, "Hi")
+    bench.until(lambda: bench.tool.opened and got(bench) == ["Hi"], "Hi")
+    bench.idle()
+    bench.tool.last.asks("npm test")  # not in a turn, as then nothing is sent anyway
+    one = bench.question("permission")
+    answered = bench.store.answer(one["id"], ["yes"], "")
+    bench.leads.said(chat)  # it looks for what there is to tell
+    time.sleep(0.15)
+    assert got(bench) == ["Hi"] and bench.tool.last.answered == []
+    bench.leads.answered(answered)
+    bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+    time.sleep(0.15)
+    assert got(bench) == ["Hi"] and bench.tool.last.answered == [("npm test", True, "")]
+
+
+def test_an_answer_that_its_session_gets_just_as_ae_looks_for_news_is_told_once(bench, chat, monkeypatch):
+    bench.tool.answer = lambda session, text: session.asks("npm test")
+    bench.say(chat, "Hi")
+    one = bench.question("permission")
+    answered, really, answering = bench.store.answer(one["id"], ["yes"], ""), bench.store.untold, []
+
+    def gets_it_and_ends():
+        bench.leads.answered(answered)
+        bench.tool.last.ends()
+
+    def untold(conversation):
+        found = really(conversation)
+        if not answering:
+            answering.append(threading.Thread(target=gets_it_and_ends))
+            answering[0].start()
+            answering[0].join(0.3)
+            time.sleep(0.1)  # for the lead to hear of both, if it can
+        return found
+
+    monkeypatch.setattr(bench.store, "untold", untold)
+    bench.leads.said(chat)
+    bench.until(lambda: answering and not really(chat), "the mark that it has it")
+    answering[0].join(10)
+    bench.idle()
+    time.sleep(0.15)
+    assert got(bench) == ["Hi"]
+
+
+def test_an_answer_that_could_not_be_noted_is_told_to_the_next(bench, chat, monkeypatch, capfd):
+    """ae doesn't hear that session any more, so also not that its question is settled."""
+    bench.tool.answer = lambda session, text: session.asks("npm test")
+    bench.say(chat, "Hi")
+    one, really, fails = bench.question("permission"), bench.store.record, [AeError("The disk is full.")]
+
+    def record(session, event):
+        if event["kind"] == "settled" and fails:
+            raise fails.pop()
+        return really(session, event)
+
+    monkeypatch.setattr(bench.store, "record", record)
+    bench.tool.answer = lambda session, text: session.ends()
+    bench.answer(one, ["yes"])
+    bench.note(chat, "can't start")
+    bench.leads.again(chat)
+    bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+    assert len(got(bench)) == 2 and one["id"][:8] in got(bench)[1]
+    assert "The disk is full." in capfd.readouterr().err
+
+
 def test_what_a_limit_cut_off_goes_on_also_if_the_session_ends_just_then(bench, chat):
     bench.tool.answer = limit(bench, "Half an ans")
     bench.say(chat, "Tell me")

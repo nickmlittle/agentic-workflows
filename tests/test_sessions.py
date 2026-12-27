@@ -5,8 +5,11 @@ What needs a real program is in `test_session_programs.py`.
 
 import asyncio
 import json
+import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -235,6 +238,92 @@ class TestClaude(SessionContract):
         assert agent.until("turn_ended").how == "failed"
         assert agent.until("turn_ended").how == "finished"
 
+    def test_what_it_took_too_long_to_take_may_have_arrived(self, open, monkeypatch):
+        agent, go = open(), threading.Event()
+        monkeypatch.setattr(claude, "ANSWERS_WITHIN", 0.1)
+        write = agent.session._program.write
+        agent.session._program.write = lambda line: (go.wait(10), write(line))
+        with pytest.raises(AeError, match="didn't answer within") as refusal:
+            agent.session.send("say hello")
+        go.set()
+        assert type(refusal.value) is AeError  # not `Over`, and nothing that becomes it if the program ends
+        assert agent.until("said").text == "hello"  # so it can't be sent again
+
+    def test_what_comes_once_its_loop_has_closed_did_not_go_in(self, open):
+        agent = open()
+        agent.session.stop()
+        agent.session._thread.join(10)
+        with pytest.raises(program.NotTaken):
+            agent.session._send("say lost")
+
+    @pytest.mark.parametrize("closed", [False, True])
+    def test_an_answer_that_nobody_passes_on_any_more_did_not_go_in(self, open, monkeypatch, closed):
+        """The SDK has let go, or its loop has closed just now. The program still runs."""
+        agent = open()
+        agent.session.send("choose")
+        asks = agent.until("asks")
+
+        def refuses(*_):
+            raise RuntimeError("Event loop is closed")
+
+        with monkeypatch.context() as ending:
+            if closed:
+                ending.setattr(agent.session._loop, "call_soon_threadsafe", refuses)
+            else:
+                ending.setattr(agent.session, "_talks", False)
+            with pytest.raises(program.NotTaken):
+                agent.session._answer(asks, sessions.Answer(choices={"Which colour?": ["Red"]}))
+
+    @pytest.fixture
+    def handed(self, monkeypatch):
+        """Once something was handed to the thread of the SDK."""
+        handed, hand = threading.Event(), asyncio.run_coroutine_threadsafe
+
+        def hands(*given):
+            try:
+                return hand(*given)
+            finally:
+                handed.set()
+
+        monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", hands)
+        return handed
+
+    def test_what_is_sent_while_it_tidies_up_did_not_go_in(self, open, monkeypatch, handed):
+        """Its program has gone and the SDK has let go, but it isn't over yet."""
+        agent, tidying, rmtree = open(), threading.Event(), shutil.rmtree
+
+        def tidies(*given, **more):
+            tidying.set()
+            handed.wait(10)
+            rmtree(*given, **more)
+
+        monkeypatch.setattr(shutil, "rmtree", tidies)
+        agent.session._program.dies()
+        assert tidying.wait(10)
+        with pytest.raises(sessions.Over):
+            agent.session.send("say lost")
+        assert agent.rest()[-1].why
+
+    def test_what_is_sent_once_the_sdk_has_failed_is_not_passed_on(self, open, monkeypatch, handed):
+        """Its program still runs then, and is about to be ended."""
+        agent, ending = open(), threading.Event()
+        its, told = agent.session._program, []
+        stop, write = its.stop, its.write
+
+        def stops():
+            ending.set()
+            handed.wait(10)
+            time.sleep(0.05)  # for the SDK's thread to get to it
+            stop()
+
+        its.stop, its.write = stops, lambda line: (told.append(line), write(line))
+        monkeypatch.setattr(agent.session, "_hear", lambda message: 1 / 0)
+        its.heard('{"type": "system", "subtype": "odd"}')
+        assert ending.wait(10)
+        with pytest.raises(sessions.Over):
+            agent.session.send("say lost")
+        assert not [line for line in told if "lost" in line]
+
     def test_says_so_when_its_parts_cannot_be_loaded(self, tool, start, monkeypatch):
         """Which mustn't keep the rest of ae from working."""
         monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)
@@ -247,6 +336,16 @@ class TestCodex(SessionContract):
     @pytest.fixture
     def tool(self, in_process):
         return in_process("codex")
+
+    @pytest.mark.parametrize("ends", [False, True])
+    def test_what_it_never_answered_may_have_arrived(self, open, monkeypatch, ends):
+        agent = open()
+        its = agent.session._program
+        monkeypatch.setattr(codex.CodexSession._request, "__defaults__", (10 if ends else 0.1,))
+        its.write = lambda line: ends and its.dies()  # it took that, and says nothing
+        with pytest.raises(AeError, match="ended by itself" if ends else "didn't answer within") as refusal:
+            agent.session.send("say hello")
+        assert type(refusal.value) is AeError  # not `Over`, and nothing that becomes it if the program ends
 
     @pytest.mark.parametrize("again", [False, True])
     def test_passes_on_what_the_owner_chose(self, open, folder, again):

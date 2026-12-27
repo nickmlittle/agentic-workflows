@@ -2,6 +2,7 @@
 
 import _thread
 import collections
+import errno
 import json
 import os
 import subprocess
@@ -12,9 +13,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from session_contract import Listener, ProgramContract, soon
+from session_contract import Listener, ProgramContract, knows_late, soon  # noqa: F401, as it's a fixture
+from test_service_leads import Bench, cant_start
 
 from ae import process, sessions
+from ae.errors import AeError
 from ae.service import workers
 from ae.sessions import codex, program  # noqa: F401, as some tests change `sessions.codex`
 
@@ -94,6 +97,158 @@ def test_a_worker_whose_tool_breaks_says_why(standin, tree, name, monkeypatch):
     standin(name)
     outcome = workers.Worker(workers.Job("builder", "shop-1", tree, "crash", name), lambda event: None).wait(20)
     assert outcome.how == "failed" and "Something broke in here" in outcome.why and outcome.session
+
+
+# A lead, whose program ends when ae can't know it yet
+
+
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_a_message_to_a_lead_that_has_only_just_gone_goes_to_the_next_by_itself(standin, home, name, knows_late):  # noqa: F811
+    bench = Bench(home / "service" / "ae.db")
+    try:
+        bench.tool = standin(name)
+        chat = bench.project()
+        bench.say(chat, "quit")
+        bench.hears(chat, "bye")
+        bench.idle()
+        its = bench.leads._of(chat)._session._program
+        assert soon(lambda: its._process.poll() is not None)
+        bench.say(chat, "say peas")
+        bench.hears(chat, "peas")
+        bench.idle()
+        bench.say(chat, "recall")
+        bench.hears(chat, "quit / say peas / recall")  # once, and the owner did nothing for it
+        assert bench.store.waiting(chat) == [] and cant_start(bench, chat) == []
+    finally:
+        bench.close()
+
+
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_an_answer_to_a_lead_that_has_only_just_gone_is_told_to_the_next_once(standin, home, name, knows_late):  # noqa: F811
+    bench = Bench(home / "service" / "ae.db")
+    try:
+        bench.tool = standin(name)
+        chat = bench.project()
+        bench.say(chat, "vanish")
+        one = bench.question("question")
+        its = bench.leads._of(chat)._session._program
+        assert soon(lambda: its._process.poll() is not None)
+        bench.answer(one, None, "Green")
+        bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+        bench.idle()
+        bench.say(chat, "recall")
+        (told,) = bench.hears(chat, "vanish / ")
+        assert told["text"].count("The owner answered your question") == told["text"].count("Green") == 1
+        assert cant_start(bench, chat) == []
+    finally:
+        bench.close()
+
+
+# What went in
+
+
+@pytest.fixture
+def running(tmp_path):
+    """Runs some Python as an AI tool's program, and stops it after the test."""
+    begun = []
+
+    def run(code):
+        ended = threading.Event()
+        begun.append(program.Program([sys.executable, "-c", code], tmp_path, "a", print, lambda code: ended.set()))
+        begun[-1].has_ended = ended
+        return begun[-1]
+
+    yield run
+    for one in begun:
+        one.stop()
+
+
+def test_a_line_of_which_only_a_part_was_read_did_not_go_in(running):
+    """Neither tool does anything with one that has no end. Tried with the real ones."""
+    one = running("import os; os.read(0, 10)")
+    with pytest.raises(program.NotTaken):
+        one.write("x" * 1_000_000)
+
+
+def test_a_line_after_its_input_was_closed_did_not_go_in(running):
+    one = running("pass")
+    assert one.has_ended.wait(20)
+    with pytest.raises(program.NotTaken):
+        one.write("x")
+
+
+class Input:
+    """In place of a program's own."""
+
+    def __init__(self, flushes):
+        self.closed, self.flushes = False, flushes
+
+    def write(self, line):
+        pass
+
+    def flush(self):
+        self.flushes(self)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("windows, code, sure", [
+    (False, errno.EPIPE, True), (True, errno.EPIPE, True), (True, errno.EINVAL, True),
+    (False, errno.EINVAL, False), (False, errno.EIO, False), (True, errno.ENOMEM, False),
+])
+def test_only_a_pipe_that_nobody_reads_is_sure_to_have_taken_nothing(running, monkeypatch, windows, code, sure):
+    def fails(_):
+        raise OSError(code, "no")
+
+    one = running("import time; time.sleep(60)")
+    with monkeypatch.context() as here:
+        here.setattr(one._process, "stdin", Input(fails))
+        here.setattr(program, "WINDOWS", windows)
+        with pytest.raises(AeError) as refusal:
+            one.write("x")
+    assert isinstance(refusal.value, program.NotTaken) is sure
+
+
+def test_its_input_is_not_closed_in_the_middle_of_a_line(running, monkeypatch):
+    """Closing it passes on what was written, so then it would have gone in after all."""
+    one = running("import time; time.sleep(60)")
+    closes = threading.Thread(target=lambda: one._close_input())
+
+    def flushes(its):
+        closes.start()
+        closes.join(0.2)
+        assert not its.closed
+
+    with monkeypatch.context() as here:
+        its = Input(flushes)
+        here.setattr(one._process, "stdin", its)
+        one.write("x")
+        closes.join(10)
+        assert its.closed
+
+
+@pytest.mark.parametrize("as_on_windows", [False, True])
+def test_one_that_never_reads_is_stopped_in_time_in_the_middle_of_a_line(running, monkeypatch, as_on_windows):
+    one, refusals = running("import time; time.sleep(60)"), []
+    monkeypatch.setattr(program, "WINDOWS", as_on_windows or WINDOWS)
+    monkeypatch.setattr(program, "THE_REST_WITHIN", 0.3)
+    monkeypatch.setattr(program, "ENDS_WITHIN", 0.5)
+
+    def writes():
+        with pytest.raises(AeError) as refusal:
+            one.write("x" * 1_000_000)  # more than a pipe holds
+        refusals.append(refusal.value)
+
+    writing = threading.Thread(target=writes)
+    writing.start()
+    assert soon(one._write_lock.locked)
+    time.sleep(0.1)
+    began = time.monotonic()
+    one.stop()
+    assert time.monotonic() - began < 3 and one.has_ended.wait(5)
+    writing.join(5)
+    assert [type(one) for one in refusals] == [program.NotTaken]
 
 
 # Ending all that a program started

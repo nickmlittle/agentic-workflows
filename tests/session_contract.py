@@ -32,6 +32,7 @@ class InProcess:
         self.complaints = collections.deque(maxlen=20)
         self.command, self.folder, self.heard, self.ended = command, folder, heard, ended
         self.told, self.said, self.gone = queue.SimpleQueue(), queue.SimpleQueue(), threading.Event()
+        self.code = 0
         sessions.program._running.add(self)
         for work in (self.listen, self.pass_on):
             threading.Thread(target=work, daemon=True).start()
@@ -64,8 +65,11 @@ class InProcess:
     def write(self, line):
         assert "\n" not in line  # or it would be two
         if self.gone.is_set():
-            raise AeError("The AI tool isn't running any more.")
+            raise sessions.program.NotTaken("The AI tool isn't running any more.")
         self.told.put(line)
+
+    def has_gone(self):
+        return self.gone.is_set()
 
     def watch(self, on):
         """Nothing it does can leave something behind."""
@@ -73,6 +77,10 @@ class InProcess:
     def stop(self):
         self.told.put(None)
         self.gone.wait(5)
+
+    def dies(self):
+        """At once, whatever it was doing."""
+        self.said.put(None)
 
 
 class Opens:
@@ -470,10 +478,67 @@ class SessionContract(Opens):
         assert again.until("turn_ended").how == "interrupted"
         assert again.hears("say hello") == "hello"
 
+    def test_one_that_takes_nothing_any_more_but_goes_on_is_not_over(self, open, monkeypatch):
+        """Whoever heard that it's over would wait for its end, which doesn't come."""
+        monkeypatch.setattr(sessions, "ENDS_WITHIN", 0.1)
+        agent = open()
+
+        def refuses(line):
+            raise sessions.program.NotTaken("It isn't listening.")
+
+        with monkeypatch.context() as deaf:
+            deaf.setattr(agent.session._program, "write", refuses)
+            with pytest.raises(AeError, match="isn't listening") as refusal:
+                agent.session.send("say lost")
+        assert not isinstance(refusal.value, sessions.Over)
+        assert agent.until("turn_ended").how == "failed"
+        assert agent.hears("say hello") == "hello"
+
+    def test_an_answer_when_its_program_has_only_just_gone_did_not_go_in(self, open):
+        agent = open()
+        agent.session.send("choose")
+        asks, its, waits = agent.until("asks"), agent.session._program, threading.Event()
+        ended, wait = its.ended, agent.session._over.wait
+        its.ended = lambda code: (waits.wait(10), ended(code))  # it only hears of it once it waits for that
+        agent.session._over.wait = lambda within: (waits.set(), wait(within))[1]
+        its.dies()
+        assert its.gone.wait(10)
+        with pytest.raises(sessions.Over):
+            agent.session.answer(asks.id, sessions.Answer(choices={"Which colour?": ["Red"]}))
+        assert [event.how for event in agent.rest() if event.kind == "settled"] == ["dropped"]
+
     def test_says_when_there_is_no_such_conversation(self, tool, start):
         with pytest.raises(sessions.NoSuchSession):
             tool.resume(start, "11111111-2222-4333-8444-555555555555")
         assert not sessions.program._running
+
+
+@pytest.fixture
+def knows_late(monkeypatch):
+    """A session only hears that its program has gone once that was given something."""
+    refused = threading.Event()
+    end, write = sessions.program.Family.end, sessions.program.Program.write
+    has_gone = sessions.program.Program.has_gone
+
+    def ends(family, known):
+        refused.wait(20)
+        end(family, known)
+
+    def writes(program, line):
+        try:
+            write(program, line)
+        except AeError:
+            refused.set()
+            raise
+
+    def tells(program):
+        if has_gone(program):
+            refused.set()
+        return has_gone(program)
+
+    monkeypatch.setattr(sessions.program.Program, "has_gone", tells)
+    monkeypatch.setattr(sessions.program.Family, "end", ends)
+    monkeypatch.setattr(sessions.program.Program, "write", writes)
 
 
 class ProgramContract(Opens):
@@ -579,6 +644,24 @@ class ProgramContract(Opens):
         assert soon(lambda: not process.is_running(left))
         with pytest.raises(sessions.Over):
             agent.session.send("hello")
+
+    @pytest.mark.parametrize("last", ["quit", "crash"])  # at rest, and in the middle of a turn
+    def test_what_is_sent_when_its_program_has_only_just_gone_did_not_go_in(self, open, knows_late, last):
+        agent = open()
+        agent.hears("say hello")
+        agent.session.send(last)
+        if last == "quit":
+            agent.until("turn_ended")
+        assert soon(lambda: agent.session._program._process.poll() is not None)
+
+        with pytest.raises(sessions.Over) as refusal:
+            agent.session.send("say lost")
+
+        assert refusal.value.next_step
+        rest = agent.rest()
+        assert [event.kind for event in rest].count("turn_ended") == 1
+        assert rest[-1].kind == "ended" and rest[-1].why == rest[-2].why  # the tool's own reason, for both
+        assert open(agent.session.id).hears("recall") == f"say hello / {last} / recall"
 
     @pytest.mark.unheld
     def test_ends_with_ae(self, tool, start, tmp_path):
