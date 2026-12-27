@@ -1611,6 +1611,9 @@ def _worktree(project: str, name: str) -> Worktree:
     return Worktree(project, name, main, folder)
 
 
+COPY_FOR = "ae-task"  # in the git folder of a reviewer's own copy, see `ae.service.copies`: which work it's for
+
+
 def main_checkouts() -> list[Path]:
     """Every repo in the projects folder, without asking git, as there may be many."""
     folder, found = load_settings().projects_path, []
@@ -1618,7 +1621,8 @@ def main_checkouts() -> list[Path]:
     for name in names:
         with suppress(OSError):  # one that this laptop won't open
             # In a worktree, .git is a file.
-            if (folder / name / ".git" / "HEAD").is_file():
+            git = folder / name / ".git"
+            if (git / "HEAD").is_file() and not (git / COPY_FOR).exists():
                 found.append(folder / name)
     return found
 

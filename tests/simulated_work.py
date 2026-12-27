@@ -173,14 +173,17 @@ class Bench:
         """Until it waits for the owner, or for an agent that isn't done."""
         for _ in range(200):
             self.works.go_on()
-            agent = self.works._agent
-            if not agent:
+            agent, beside = self.works._agent, self.works._beside
+            if agent and not agent._worker.wait(10):
+                raise AssertionError("the agent never ended")
+            if beside:
+                beside._thread.join(10)
+                assert not beside._thread.is_alive(), "the checks never ended"
+            if not agent and not beside:
                 with self.works._new:
                     if not self.works._woken:
                         return
                     self.works._woken = False
-            elif not agent._worker.wait(10):
-                raise AssertionError("the agent never ended")
         raise AssertionError(f"it never ends: {workflow.next_step(self.work)}")
 
     def begins(self):

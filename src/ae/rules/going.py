@@ -70,11 +70,11 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
         parts.append(_listed("This isn't part of it, so leave it alone:", agreed["not"]))
     if given["words"]:
         parts.append(_listed("The owner added, and it counts as much:", given["words"]))
-    parts.append(_checks_told(agreed["checks"], stage["plan"]["role"]))
+    parts.append(_checks_told(work))
     if stage["plan"]["role"] == worker.BUILDER and not workflow.may_use_network(work):
         parts.append(NO_NETWORK)
     parts.append(_what_to_do(work, given))
-    parts += [_failed(given["checks"])] if "checks" in given else []
+    parts += [_failed(given["checks"])] if "checks" in given and stage["plan"]["role"] == worker.BUILDER else []
     if given.get("before"):
         parts.append(f"Someone began on this before you. How that ended: {given['before']} Look at what's there first.")
     return "\n\n".join([*parts, *more])
@@ -85,13 +85,15 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
     given = workflow.given(work)
     if work.last and (work.last["state"] == FINISHED or work.last["how"] in (workflow.UNFINISHED, "unreadable")):
         parts = [f"It isn't finished yet. {given.get('before', '')}".strip()]
-        parts += [_failed(given["checks"])] if "checks" in given else []
+        parts += [_failed(given["checks"])] if "checks" in given and work.stage["plan"]["role"] == worker.BUILDER else []
         parts.append("Go on from there, and report again at the end.")
     elif work.last and work.last["how"] == workflow.TOLD_MORE:
         parts = ["The owner said something as you ended. Take it in, and report again at the end."]
     else:
         parts = [worker.GO_ON]
-    if "answered" in work.stage["plan"]["shows"]:
+    if work.stage["plan"]["role"] == worker.REVIEWER:
+        parts.append(_checks_told(work))
+    if "answered" in work.stage["plan"]["shows"] and work.to_answer:
         parts.append(_findings(work.to_answer))
     if "wanted" in given:
         parts.append(f"What the owner wants: {given['wanted'].strip()}")
@@ -135,7 +137,14 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
             "and commit that."
         )
     if "answered" in work.stage["plan"]["shows"]:
-        return f"It's built, and someone reviewed it. Fix what they found.\n\n{_findings(given['findings'])}"
+        cut = "checks" in given and given["checks"]["data"].get("cut")
+        if not given["findings"] and cut:
+            return "It's built, and a run of the checks that was cut off left something behind. See to that."
+        if not given["findings"]:  # or nobody would have to do this
+            return "It's built, and the checks fail. Put that right, and commit it."
+        too = "" if "checks" not in given else " See to what the checks left behind too." if cut else (
+            " The checks fail as well: put that right too.")
+        return f"It's built, and someone reviewed it. Fix what they found.{too}\n\n{_findings(given['findings'])}"
     return "Build it, and commit it."
 
 
@@ -173,11 +182,32 @@ def asked_to_merge(work: Work) -> list[str]:
     return [one["about"]["sha"] for one in work.decisions if one["kind"] == workflow.MERGE]
 
 
-def _checks_told(command: str, role: str) -> str:
+def about_copy(tests_run: bool) -> str:
+    """For a reviewer that doesn't read in the worktree itself, as the checks run in there."""
+    told = "Your folder is a copy of your own, with exactly that commit in it."
+    if tests_run:
+        return f"{told} What was installed for the project is linked into it, so a single test can run."
+    return f"{told} What was installed for the project couldn't be linked into it. So don't run tests: only read."
+
+
+def _checks_told(work: Work) -> str:
+    command = work.task["agreed"]["checks"]
     if not command:
         return "The project has no command that checks it."
-    does = "What checks it" if role == worker.REVIEWER else "ae checks it, once you've reported, with"
-    return f"{does}: `{command}`"
+    if work.stage["plan"]["role"] == worker.BUILDER:
+        return f"ae checks it, once you've reported, with: `{command}`. Don't run all of that yourself."
+    ran = work.seen(workflow.CHECKS, sha=work.sha)
+    if not ran or not workflow.have_run(work):
+        return (f"ae checks this commit with `{command}`. It's running that now, while you read. Don't wait for it, and "
+                "don't run it yourself: whoever goes on with the work gets what it says.")
+    if ran["data"].get("cut"):
+        return (f"ae ran `{command}` on this commit, but was stopped in the middle, so nobody knows how it ends. Don't "
+                "run it yourself: ae runs it again before anything is merged.")
+    told = f"ae ran `{command}` itself, on commit {ran['sha']}, and"
+    if ran["passed"]:
+        return f"{told} it passed. Don't run it again."
+    return f"{told} it failed. {ran['data'].get('why') or ''}".strip() + (
+        " Don't run it again: whoever fixes this gets what it said.")
 
 
 def _failed(ran: Row) -> str:
@@ -185,6 +215,12 @@ def _failed(ran: Row) -> str:
     data = ran["data"]
     said = str(data.get("said") or "").strip()[-LONGEST_CHECKS:]
     why = data.get("why") or ""
+    if data.get("cut"):
+        return (
+            "ae ran the checks, but was stopped in the middle of them, so nobody knows how they end. They left this in the "
+            f"worktree: {data.get('left') or ''} If it's clearly from a test, remove it, or put it back as it was in the commit. "
+            "If it could be someone's own work, leave it as it is and say so. ae then runs them again."
+        )
     if data.get("code") == 0:  # an agent deletes such files, and then the next run makes them again
         return (
             f"ae ran the checks. They passed, but that doesn't count yet. {why} If such files don't belong in the "

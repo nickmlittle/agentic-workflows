@@ -201,9 +201,7 @@ def test_what_comes_next_from_start_to_finish():
         assert made.next == ("running", name)
         made.ended()
         assert made.next == ("look", name)
-        made.saw("look", sha)
-        assert made.next == ("check", name)
-        made.checked()
+        made.saw("look", sha)  # the checks run while a reviewer reads it
         if name == "fix":
             assert made.next == ("read", name)
             made.findings[0].update(state="fixed", settled_by=made.attempts[-1]["id"])
@@ -213,6 +211,9 @@ def test_what_comes_next_from_start_to_finish():
         review = {"build": "first review", "fix": "second review"}[name]
         assert made.next == ("start", review)
         made.began()
+        assert made.next == ("running", review) and rules.checks_beside(made.work)
+        made.checked()
+        assert made.next == ("running", review) and not rules.checks_beside(made.work)
         made.ended()
         assert made.next == ("look", review)
         made.saw("look")
@@ -312,28 +313,31 @@ def test_a_stage_starts_from_the_commit_that_is_there(sha):
     assert rules.why_not_start(Made().work, sha)
 
 
-def test_a_review_needs_a_commit_that_passed_the_checks():
-    for passed, sha, command in ((False, ONE, "make check"), (True, TWO, "make check"), (True, ONE, "true")):
-        made = Made()
-        made.began()
-        made.ended()
-        made.saw("look", ONE)
+@pytest.mark.parametrize("sha, passed, command", [
+    (ONE, False, "make check"), (TWO, True, "make check"), (ONE, True, "true"), (None, None, None)])
+def test_a_review_does_not_wait_for_the_checks_and_the_merge_does(sha, passed, command):
+    made = at("first review")
+    made.evidence = [one for one in made.evidence if one["kind"] != "checks"]
+    if sha:
         made.checked(sha, passed, command)
-        made.over(ONE)
-        refused(rules.why_not_start(made.work, ONE), "checks")
+    assert rules.why_not_start(made.work, ONE) == "" and made.next == ("start", "first review")
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    made.evidence = [one for one in made.evidence if one["kind"] != "checks" or one["sha"] != TWO]
+    if sha:
+        made.checked({ONE: TWO, TWO: ONE}[sha], passed, command)
+    refused(rules.why_not_start(made.work, TWO), "checks")
 
 
-def test_someone_changing_the_work_in_between_has_it_checked_before_a_review():
+def test_someone_changing_the_work_in_between_has_it_checked_during_the_review():
     made = at("first review")
     made.saw("look", TWO)
-    refused(rules.why_not_start(made.work, TWO), "checks")
-    assert made.next == ("check", "first review")
-    made.checked(passed=False)
-    assert made.next == ("owner", "first review")
-    made.checked()
     assert made.next == ("start", "first review")
+    made.began()
+    assert rules.checks_beside(made.work)
+    made = at("first review")
     made.saw("look", passed=False)
-    refused(rules.why_not_start(made.work, TWO), "committed")
+    refused(rules.why_not_start(made.work, ONE), "committed")
     assert made.next == ("owner", "first review")
 
 
@@ -355,9 +359,12 @@ def test_nothing_is_done_again_while_its_result_is_not_known_or_is_good():
     made.began()
     made.ended()
     made.saw("look", ONE)
-    refused(rules.why_not_start(made.work, ONE), "check")
-    made.checked()
     refused(rules.why_not_start(made.work, ONE), "finished")
+    made = at("final fixes")
+    made.began()
+    made.ended()
+    made.saw("look", THREE)
+    refused(rules.why_not_start(made.work, THREE), "check")
 
 
 def test_a_stage_that_failed_three_times_waits_for_the_owner():
@@ -435,7 +442,9 @@ def test_no_part_of_the_evidence_can_be_missing_or_bad(name):
     mine = [one for one in made.evidence if one["attempt"] == made.attempts[-1]["id"] and one["kind"] != "answers"]
     assert mine
     for one in mine:
-        for change in ({"passed": False}, {"sha": commit(9)}, {"attempt": "a0"} if one["kind"] != "checks" else None):
+        # Without a result for its commit it goes to the reviewer all the same, and the checks run meanwhile.
+        later = one["kind"] == "checks" and name in ("build", "fix")
+        for change in ({"passed": False}, None if later else {"sha": commit(9)}, {"attempt": "a0"} if one["kind"] != "checks" else None):
             if change:
                 before = dict(one)
                 one.update(change)
@@ -461,9 +470,9 @@ def test_the_last_checks_of_a_commit_count():
 
 
 def test_only_the_agreed_checks_count():
-    made, sha = finishing("build")
+    made, sha = finishing("final fixes")
     made.checked(command="true")
-    refused(rules.why_not_finish(made.work, "build", sha), "checks")
+    refused(rules.why_not_finish(made.work, "final fixes", sha), "checks")
 
 
 def test_a_project_without_checks_needs_none():
@@ -1220,3 +1229,248 @@ def test_nothing_is_finished_while_a_change_waits_for_a_yes_unless_it_is_merged(
     made, sha = finishing("done")
     made.task["version"] = 2
     assert rules.why_not_finish(made.work, "done", sha) == ""
+
+
+# The checks run while a reviewer reads the same commit
+
+
+LEFT = "Not committed: report.txt."
+
+
+def reviewing(name="first review", passed=None, **data):
+    """A review of a commit that hasn't been checked, and what the checks gave meanwhile."""
+    made = at(name)
+    made.evidence = [one for one in made.evidence if one["kind"] != "checks" or one["sha"] != made.work.sha]
+    made.began()
+    if passed is not None:
+        made.saw("checks", passed=passed, command="make check", **data)
+    return made
+
+
+def reads(made, *weights, why=""):
+    """It reports, and ae looks at what's there."""
+    made.ended()
+    made.saw("look", passed=not why, why=why)
+    made.saw("review")
+    made.finds(*weights)
+
+
+def test_they_run_beside_a_reviewer_and_nobody_else_and_once_for_a_commit():
+    made = reviewing()
+    assert rules.checks_beside(made.work)
+    made.task["held"] = "You stopped it."
+    assert not rules.checks_beside(made.work)
+    for passed in (True, False):
+        assert not rules.checks_beside(reviewing(passed=passed).work)
+    made = reviewing(passed=True)
+    made.evidence[-1]["data"]["command"] = "true"  # not the agreed ones
+    assert rules.checks_beside(made.work)
+    made = at("build")
+    made.began()
+    assert not rules.checks_beside(made.work) and not rules.checks_beside(at("first review").work)
+    made = Made({**AGREED, "checks": ""})
+    made.builds(ONE)
+    made.began()
+    assert not rules.checks_beside(made.work)
+
+
+def test_what_checks_left_that_are_no_longer_the_agreed_ones_is_asked_about():
+    """They'd have to run anew, but can't with a file there. So ae would look at it for ever."""
+    made = reviewing(passed=False, left=LEFT)
+    reads(made, why=LEFT)
+    assert made.next == ("finish", "first review")
+    made.evidence[-3]["data"]["command"] = "make other"
+    assert made.next == ("owner", "first review")
+
+
+def test_what_they_gave_counts_beside_a_review_only_for_what_it_reads_and_until_ae_looked():
+    made, agreed = reviewing(), {"command": "make check"}
+    id = made.attempts[-1]["id"]
+    made.attempts[-1]["sha"] = TWO  # it reads another commit than the one that's there
+    assert rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed)
+    made = reviewing()
+    made.ended()
+    assert rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed) == ""
+    made.saw("look", passed=False, why=LEFT)
+    refused(rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed), "committed")
+
+
+def test_what_they_gave_is_recorded_while_the_reviewer_is_still_at_it():
+    made, agreed = reviewing(), {"command": "make check"}
+    id = made.attempts[-1]["id"]
+    assert rules.why_not_evidence(made.work, "checks", id, ONE, agreed) == ""
+    refused(rules.why_not_evidence(made.work, "checks", id, ONE, {"command": "true"}), "agreed")
+    assert rules.why_not_evidence(made.work, "checks", id, TWO, agreed)
+    assert rules.why_not_evidence(made.work, "checks", "a1", ONE, agreed)
+    for kind in ("look", "review"):
+        assert rules.why_not_evidence(made.work, kind, id, ONE, {})
+    made.ended()
+    assert rules.why_not_evidence(made.work, "checks", id, ONE, agreed) == ""
+    made = at("build")
+    made.began()
+    refused(rules.why_not_evidence(made.work, "checks", "a1", BASE, agreed), "still")
+
+
+def test_a_review_is_over_only_once_they_have_run_for_its_commit():
+    made = reviewing()
+    reads(made)
+    refused(rules.why_not_finish(made.work, "first review", ONE), "haven't run")
+    assert made.next == ("check", "first review")
+    made.checked(passed=False)
+    assert rules.why_not_finish(made.work, "first review", ONE) == "" and made.next == ("finish", "first review")
+
+
+@pytest.mark.parametrize("name, after", [("first review", "fix"), ("second review", "final fixes")])
+@pytest.mark.parametrize("weights", [(), ("note",), ("must fix",)])
+def test_if_they_fail_the_next_fix_gets_that_with_whatever_was_found(name, after, weights):
+    made = reviewing(name, passed=False, said="2 failed")
+    reads(made, *weights)
+    made.over()
+    assert made.next == ("start", after) and rules.why_not_skip(made.work, after)
+    given = rules.given(made.work)
+    assert given["checks"]["data"]["said"] == "2 failed"
+    assert len(given["findings"]) == weights.count("must fix")
+
+
+def test_a_fix_of_only_the_checks_is_over_once_they_pass():
+    made = reviewing("second review", passed=False)
+    reads(made)
+    made.over()
+    made.began()
+    made.ended()
+    made.saw("look", THREE)
+    assert made.next == ("check", "final fixes")  # there's no reviewer to read meanwhile
+    made.checked()
+    assert made.next == ("read", "final fixes")
+    made.saw("answers")
+    assert made.next == ("finish", "final fixes")
+
+
+def test_a_commit_that_is_known_to_fail_is_not_handed_on_as_it_is():
+    made = reviewing(passed=False)
+    reads(made)
+    made.over()
+    made.began()
+    made.ended()
+    made.saw("look")  # the builder changed nothing
+    refused(rules.why_not_finish(made.work, "fix", ONE), "failed")
+    assert made.next == ("check", "fix")  # it may have been for something that's over
+    made.checked(passed=False)
+    made.saw("answers")
+    assert made.next == ("start", "fix")
+    made.checked()
+    assert made.next == ("finish", "fix")
+
+
+def test_a_commit_that_passed_is_not_checked_again():
+    made = at("fix")
+    made.began()
+    made.ended()
+    made.findings[0].update(state="left", settled_by=made.attempts[-1]["id"])
+    made.saw("look")
+    made.saw("answers")
+    assert made.next == ("finish", "fix")
+    made.over()
+    made.began()
+    assert not rules.checks_beside(made.work)
+
+
+@pytest.mark.parametrize("passed, comes", [(True, ("skip", "fix")), (False, ("start", "fix"))])
+def test_after_a_review_that_was_skipped_they_run_before_the_fix_is(passed, comes):
+    made = at("first review")
+    made.evidence = [one for one in made.evidence if one["kind"] != "checks"]
+    made.answered("skip", ["yes"])
+    made.over(state="skipped")
+    assert made.next == ("check", "fix")
+    made.checked(passed=passed)
+    assert made.next == comes
+
+
+def test_a_review_that_broke_off_starts_again_whatever_they_gave():
+    for passed in (True, False, None):
+        made = reviewing(passed=passed)
+        made.ended("lost")
+        made.saw("look")
+        assert made.next == ("start", "first review")
+        made.began()
+        assert rules.checks_beside(made.work) == (passed is None)
+
+
+def test_what_they_left_behind_does_not_hold_up_the_review_but_anything_else_does():
+    made = reviewing(passed=False, left=LEFT)
+    reads(made, why=LEFT)
+    assert made.next == ("finish", "first review")
+    made.over()
+    assert made.next == ("start", "fix")
+    for left, there in ((LEFT, "Not committed: mine.txt, report.txt."), ("", LEFT)):
+        made = reviewing(passed=False, left=left)
+        reads(made, why=there)
+        refused(rules.why_not_finish(made.work, "first review", ONE), "committed")
+    made = reviewing(passed=False, left=LEFT)
+    made.ended("lost")
+    made.saw("look", passed=False, why=LEFT)
+    assert made.next == ("start", "first review")  # the reviewer reads a copy
+    made = Made().to_the_merge()
+    made.saw("checks", passed=False, command="make check", left=LEFT)
+    made.saw("look", passed=False, why=LEFT)
+    refused(rules.why_not_ask(made.work, "merge"), "committed")
+
+
+# Never a merge question without a pass for exactly that commit, however it got there
+
+
+def never_asked_unless_passed(made):
+    sha = made.work.sha
+    made.evidence = [one for one in made.evidence if one["kind"] != "checks" or one["sha"] != sha]
+    assert made.stage["name"] == "done" and made.next == ("check", "done")
+    refused(rules.why_not_ask(made.work, "merge"), "checks")
+    made.checked(command="true")
+    refused(rules.why_not_ask(made.work, "merge"), "checks")
+    made.checked()
+    assert rules.why_not_ask(made.work, "merge") == "" and made.next == ("ask", "done")
+    assert "can't be merged" not in rules.question(made.work, "merge")
+    made.checked(passed=False)
+    if made.next == ("ask", "done"):
+        assert [one["id"] for one in rules.options(made.work, "merge")] == ["round", "no"]
+    made.answered("merge", ["unreviewed"])
+    refused(rules.why_not_start(made.work, sha), "checks")
+
+
+def after_another_round(made, *finds):
+    made.answered("merge", ["round"])
+    comes_before_the_merge(made)
+    made.reviews(*finds)
+    made.fixes(commit(6)) if finds else made.over(state="skipped")
+    return made
+
+
+def after_a_repair(made):
+    made.answered("merge", ["yes"])
+    main_moves(made, "conflict", 8)
+    comes_before_the_merge(made)
+    made.builds(commit(5))
+    return made
+
+
+def after_a_skip(made):
+    made.answered("skip", ["yes"])
+    made.over(state="skipped")
+    return made
+
+
+@pytest.mark.parametrize("way", [
+    lambda: Made().to_the_merge(), lambda: Made().to_the_merge(THREE), lambda: after_a_skip(at("final fixes")),
+    lambda: after_another_round(Made().to_the_merge()), lambda: after_another_round(Made().to_the_merge(), "must fix"),
+    lambda: after_a_repair(Made().to_the_merge()),
+], ids=["a review that found nothing", "final fixes", "a skipped fix", "another round", "a round with fixes", "a repair"])
+def test_the_merge_is_asked_about_only_after_a_pass_for_exactly_that_commit(way):
+    never_asked_unless_passed(way())
+
+
+@pytest.mark.parametrize("name", ["first review", "fix", "second review"])
+def test_work_from_before_this_goes_on(name):
+    """The checks ran before each review then, and are on record with the stage before it."""
+    made = at(name)
+    assert made.next == ("start", name)
+    made.began()
+    assert not rules.checks_beside(made.work)

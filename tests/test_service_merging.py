@@ -464,7 +464,7 @@ def test_no_hook_runs_that_an_agent_left_where_git_does_not_see_it(here, left_a_
 
 
 def test_the_checks_are_kept_with_their_commit(here, ran, git):
-    here.go("check build")
+    here.go("check first review")
     sha = git("rev-parse", "HEAD", cwd=here.folder)
     seen = here.merging.check(here.task)
     assert (seen["sha"], seen["passed"], seen["data"]["said"]) == (sha, True, "what it said")
@@ -474,28 +474,32 @@ def test_the_checks_are_kept_with_their_commit(here, ran, git):
 
 def test_the_checks_have_the_network_only_if_that_was_agreed(engine, ran):
     engine.propose(network=True)
-    engine.go("start first review")
+    engine.go("start second review")
     assert ran.networks == [True]
 
 
 def test_checks_that_fail_are_kept_too(here, ran):
-    here.go("check build")
+    here.go("check first review")
     ran.why = "It ended with 1."
     seen = here.merging.check(here.task)
     assert (seen["passed"], seen["data"]["why"]) == (False, "It ended with 1.")
-    assert workflow.next_step(here.work) == workflow.Step("start", "build")
+    assert workflow.next_step(here.work) == workflow.Step("finish", "first review")
+    here.go("start fix")  # though the reviewer found nothing
+    assert workflow.given(here.work)["checks"]["id"] == seen["id"]
 
 
 def test_checks_that_leave_something_behind_fail_and_say_what(here, ran, git):
-    here.go("check build")
+    here.go("check first review")
     ran.does = lambda folder: loose_file(folder, git)
     seen = here.merging.check(here.task)
     assert not seen["passed"] and "forgotten.txt" in seen["data"]["why"]
     assert not here.work.look["passed"]
+    here.go("start fix")  # the review is over all the same, and the builder is told of the file
+    assert "forgotten.txt" in workflow.given(here.work)["checks"]["data"]["why"]
 
 
 def test_a_commit_while_the_checks_run_is_not_what_they_checked(here, ran):
-    here.go("check build")
+    here.go("check first review")
     before = here.work.sha
     ran.does = lambda folder: here.commit(folder, "more.txt")
     assert not here.merging.check(here.task)["passed"]
@@ -503,14 +507,14 @@ def test_a_commit_while_the_checks_run_is_not_what_they_checked(here, ran):
 
 
 def test_checks_only_what_it_was_asked_to(here, ran):
-    here.go("check build")
+    here.go("check first review")
     new = here.commit(here.folder, "more.txt")
     assert here.merging.check(here.task)["kind"] == "look"
     assert ran.commands == [] and here.work.sha == new
 
 
 def test_stopping_during_the_checks_records_nothing(here, monkeypatch):
-    here.go("check build")
+    here.go("check first review")
 
     def stopped(*args, **more):
         raise checks.Stopped
@@ -519,6 +523,125 @@ def test_stopping_during_the_checks_records_nothing(here, monkeypatch):
     with pytest.raises(checks.Stopped):
         here.merging.check(here.task)
     assert not here.work.seen("checks")
+
+
+def test_beside_a_reviewer_what_they_gave_is_kept_and_nothing_is_looked_at(here, ran, git):
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+    ran.does = lambda folder: loose_file(folder, git)
+    seen = here.merging.check(here.task, beside=True)
+    assert (seen["attempt"], seen["sha"], seen["passed"]) == (attempt["id"], here.work.sha, False)
+    assert here.work.going and here.work.look["attempt"] != attempt["id"]
+    here.store.ended(attempt["id"], "failed")
+    here.merging.look(here.task)
+    assert workflow.next_step(here.work) == workflow.Step("start", "first review")  # the file isn't in its way
+
+
+class Killed(BaseException):
+    """ae is gone in the middle of the checks."""
+
+
+def cut_off(here, ran, how=checks.Stopped, does=lambda folder: None):
+    """A review, with checks beside it that ae never got to the end of."""
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+
+    def ends(folder):
+        does(folder)
+        raise how
+
+    before, ran.does = ran.does, ends
+    with pytest.raises(how):
+        here.merging.check(here.task, beside=True)
+    ran.does = before
+    here.again()  # so it isn't only in memory
+    if here.work.going:
+        here.store.ended(attempt["id"], "stopped")
+
+
+@pytest.mark.parametrize("how", [checks.Stopped, Killed])
+def test_what_cut_off_checks_had_there_is_not_in_the_reviews_way(here, ran, git, how):
+    cut_off(here, ran, how, lambda folder: loose_file(folder, git))
+    here.merging.look(here.task)
+    seen = here.work.seen("checks", sha=here.work.sha)
+    assert not seen["passed"] and seen["data"]["cut"] and "forgotten.txt" in seen["data"]["left"]
+    assert workflow.next_step(here.work) == workflow.Step("start", "first review")
+
+
+def test_what_someone_changed_after_a_stop_is_not_taken_for_the_checks_own(here, ran, git):
+    cut_off(here, ran)
+    (here.folder / "gate.txt").write_text("the owner's own edit")
+    here.merging.look(here.task)
+    assert not here.work.seen("checks") and "gate.txt" in workflow.next_step(here.work).why
+
+
+def test_after_one_look_a_kill_explains_nothing_more(here, ran, git):
+    cut_off(here, ran, Killed)
+    here.merging.look(here.task)
+    loose_file(here.folder, git)
+    here.merging.look(here.task)
+    assert not here.work.seen("checks") and "forgotten.txt" in workflow.next_step(here.work).why
+
+
+def test_cut_off_checks_run_again_once_what_they_left_is_gone(here, ran, git):
+    cut_off(here, ran, does=lambda folder: loose_file(folder, git))
+    here.merging.look(here.task)
+    here.store.start(here.task, here.work.sha)
+    assert not workflow.checks_beside(here.work)  # they can't, with that file there
+    here.store.ended(here.work.last["id"], "stopped")
+    (here.folder / "forgotten.txt").unlink()
+    here.merging.look(here.task)
+    here.store.start(here.task, here.work.sha)
+    assert workflow.checks_beside(here.work)
+    assert here.merging.check(here.task, beside=True)["passed"]
+
+
+@pytest.mark.parametrize("change", [{"command": "true"}, {"sha": "0" * 40}])
+def test_a_note_of_other_checks_explains_nothing(here, ran, git, change):
+    cut_off(here, ran, Killed, lambda folder: loose_file(folder, git))
+    merging._note(here.task, {**merging._noted(here.task), **change})
+    here.merging.look(here.task)
+    assert not here.work.seen("checks") and "forgotten.txt" in workflow.next_step(here.work).why
+
+
+def test_a_result_is_never_replaced_by_a_run_that_was_cut_off(here, ran, git):
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+    seen = here.merging.check(here.task, beside=True)
+    assert not merging._begun(here.task).exists()
+    merging._note(here.task, {"sha": here.work.sha, "command": "make check"})  # as if ae was killed before that
+    here.store.ended(attempt["id"], "finished")
+    loose_file(here.folder, git)
+    here.merging.look(here.task)
+    assert here.work.seen("checks", sha=here.work.sha)["id"] == seen["id"] and seen["passed"]
+
+
+def test_cut_off_checks_with_no_review_go_back_to_the_builder_as_before(here, ran, git):
+    here.go("read second review")
+    here.store.reviewed(here.work.last["id"], here.work.sha, [
+        {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": ""}], ready=False)
+    here.builds = lambda folder, name: here.commit(folder, "oil.txt")
+    here.go("look final fixes")
+    here.step()
+    if workflow.next_step(here.work).do == "read":
+        found = here.work.findings[-1]["id"]
+        here.store.answered(here.work.last["id"], [{"finding": found, "state": "fixed", "came": "Oiled."}])
+    assert workflow.next_step(here.work) == workflow.Step("check", "final fixes")
+    ran.does = lambda folder: (loose_file(folder, git), (_ for _ in ()).throw(checks.Stopped()))
+    with pytest.raises(checks.Stopped):
+        here.merging.check(here.task)
+    here.merging.look(here.task)
+    assert not here.work.seen("checks", sha=here.work.sha)
+    assert workflow.next_step(here.work) == workflow.Step("start", "final fixes")
+
+
+def test_beside_a_reviewer_they_only_run_on_what_it_reads(here, ran):
+    here.go("start first review")
+    here.store.start(here.task, here.work.sha)
+    here.commit(here.folder, "more.txt")
+    with pytest.raises(AeError, match="Something else"):
+        here.merging.check(here.task, beside=True)
+    assert ran.commands == [] and not here.work.seen("checks")
 
 
 # Merging on the laptop

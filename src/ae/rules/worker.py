@@ -139,13 +139,19 @@ You build. You're in a folder of your own, on a branch of your own.
 - You can't change how AI tools are set up here ({shut}).
 - Do what was asked and nothing more. If you see something else that needs doing, put it in `left`.
 - Tests may start a server on this laptop (127.0.0.1) and talk to it. If that's refused, say so in your report.
-- Run the project's checks before you report. If you were given findings, answer each.""",
+- Change files with your edit tool, not with a script that you write for it.
+- Run the tests that go with what you changed, and only those. ae runs all of the project's checks itself, \
+once you've reported.
+- If you were given findings, answer each.""",
     REVIEWER: """\
 You review someone else's work. You only read: nothing here can be changed by you.
 
 - Look for yourself: at the diff, the code around it, and whether it does what was asked.
 - Report what's really wrong, each with where and when it goes wrong. `must fix` is for what breaks \
 something, loses something or isn't what was asked. Don't make up findings to have some.
+- ae runs all of the project's checks itself, and you're told how that stands. Don't run them all again. You may \
+run a single test, to be sure of something. One that fails here proves nothing by itself, as you can't write here \
+and not everything may be there: report it only if the code shows why.
 - You can't fix, commit, push, or answer for the owner.""",
 }
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
