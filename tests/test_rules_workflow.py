@@ -1042,7 +1042,7 @@ def test_what_no_longer_fits_main_can_be_repaired_and_is_reviewed_again(how, say
     assert made.next == ("start", "repair 3")
     assert rules.given(made.work)["words"] == ["Keep the hinge."]
     assert rules.given(made.work).get("main") == (commit(8) if how == "conflict" else None)
-    refused(rules.why_not_ask(made.work, "skip"), "skip")
+    assert rules.why_not_ask(made.work, "skip") == ""  # or it could be stuck here for good
     made.builds(commit(5))
     assert made.next == ("start", "review 3")
     made.reviews()
@@ -1082,6 +1082,7 @@ def test_building_nothing_for_what_was_changed_is_not_building_either():
     made.began()
     made.ended()
     made.saw("look", ONE)
+    made.checked()
     refused(rules.why_not_finish(made.work, "build", ONE), "Nothing")
     # If there really is nothing to build for it, that's for the owner to say.
     assert rules.why_not_ask(made.work, "skip") == ""
@@ -1107,3 +1108,52 @@ def test_loose_ends_come_before_a_repair():
     refused(rules.why_not_ask(made.work, "merge"), "committed")
     step = rules.next_step(made.work)
     assert (step.do, step.stage) == ("owner", "done") and "committed" in step.why
+
+
+# What the second review of this found.
+
+
+def repairing(how):
+    made = broken(how)
+    decision, done = made.answered("merge", ["round"]), made.stages.pop()
+    made.stages += [{**done, "id": one["name"], "name": one["name"], "plan": one, "added_by": decision["id"]}
+                    for one in rules.another_round(made.work)] + [done]
+    made.began()
+    made.ended()
+    return made
+
+
+def test_a_repair_that_leaves_the_conflict_is_not_finished():
+    made = repairing("conflict")
+    made.saw("look", TWO)
+    made.checked()
+    refused(rules.why_not_finish(made.work, "repair 3", TWO), "conflict")
+    assert made.next == ("start", "repair 3")
+    made.saw("look", THREE)
+    made.checked()
+    assert rules.why_not_finish(made.work, "repair 3", THREE) == ""
+
+
+def test_a_repair_with_failing_checks_is_not_finished():
+    made = repairing("checks")
+    made.saw("look", commit(5))
+    made.checked(passed=False)
+    refused(rules.why_not_finish(made.work, "repair 3", commit(5)), "checks")
+
+
+def test_the_checks_run_again_after_each_try_also_for_the_same_commit():
+    """They may have failed for something that's over, such as a full disk."""
+    made = repairing("checks")
+    made.saw("look", THREE)
+    assert made.next == ("check", "repair 3")
+    made.checked()
+    assert made.next == ("finish", "repair 3")
+
+
+def test_nothing_is_finished_while_a_change_waits_for_a_yes_unless_it_is_merged():
+    made, sha = finishing("build")
+    made.task["version"] = 2
+    refused(rules.why_not_finish(made.work, "build", sha), "approved")
+    made, sha = finishing("done")
+    made.task["version"] = 2
+    assert rules.why_not_finish(made.work, "done", sha) == ""

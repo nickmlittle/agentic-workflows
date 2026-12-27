@@ -88,7 +88,7 @@ def another_round(work: Work) -> list[dict[str, Any]]:
     number = work.reviews + 1
     stages = [_review(f"review {number}"), _fix(f"fixes {number}")]
     if _why_not_fit(work):
-        stages.insert(0, _stage(f"repair {number}", BUILDER, ["agreed", "main"], ["clean", "checks"]))
+        stages.insert(0, _stage(f"repair {number}", BUILDER, ["agreed", "main"], ["clean", "checks", "fits"]))
     return [_with_agent(one, agents) for one in stages]
 
 
@@ -186,6 +186,12 @@ class Work:
     @property
     def to_fix(self) -> list[Row]:
         return [one for one in self.findings if one["state"] == OPEN and one["weight"] in MATTERS]
+
+    @property
+    def only_said(self) -> list[Row]:
+        """What a try at this stage called fixed. Until the stage is finished, that's only a word."""
+        mine = {one["id"] for one in self.tried}
+        return [one for one in self.findings if one["state"] == FIXED and one["settled_by"] in mine]
 
     @property
     def to_answer(self) -> list[Row]:
@@ -326,7 +332,7 @@ def why_not_about(work: Work, kind: str) -> str:
     if kind == SKIP:
         shows = work.stage["plan"]["shows"]
         built = "changed" in shows and work.sha != work.task["base"]  # before what was agreed changed
-        if not built and not {"review", "answered"} & set(shows):
+        if not built and not {"review", "answered", "fits"} & set(shows):
             return f"You can't skip this stage: {work.stage['name']}."
         return _why_not_looked_at(work) or (
             "It was approved already." if _chose(work, SKIP) == YES else "")
@@ -510,7 +516,7 @@ def _is_merged(work: Work, last: Row, sha: str) -> str:
 
 SHOWS: dict[str, Callable[[Work, Row, str], str]] = {
     "clean": _clean, "changed": _changed, "checks": lambda work, last, sha: _passed(work, sha),
-    "unchanged": _unchanged, "review": _was_reviewed, "answered": _answered, "merged": _is_merged,
+    "fits": lambda work, last, sha: _why_not_fit(work), "unchanged": _unchanged, "review": _was_reviewed, "answered": _answered, "merged": _is_merged,
 }
 
 
@@ -524,6 +530,8 @@ def why_not_finish(work: Work, name: str, sha: str) -> str:
     # Main has the commit or it hasn't, however the merge ended.
     if last["state"] == GOING or (last["state"] != FINISHED and last["role"] != AE):
         return "The agent hasn't finished."
+    if last["role"] != AE and not approved(work):
+        return "You haven't approved exactly this work."
     return next(filter(None, (SHOWS[one](work, last, sha) for one in stage["plan"]["shows"])), "")
 
 
@@ -699,8 +707,11 @@ def _unknown(work: Work) -> str:
         return LOOK_AT_IT
     if _loose(work) or (last and last["role"] != AE and last["state"] != FINISHED):
         return ""
-    # What's reviewed or merged has to have passed too, also if someone changed it since.
-    if (work.stage["plan"]["role"] != BUILDER or (last and "checks" in shows)) and not _ran(work):
+    # What's reviewed or merged has to have passed too, also if someone changed it since. After a try
+    # they run again, also for the same commit: they may have failed for something that's over.
+    if work.stage["plan"]["role"] != BUILDER and not _ran(work):
+        return CHECK
+    if last and "checks" in shows and work.task["agreed"]["checks"] and not work.seen(CHECKS, attempt=last["id"]):
         return CHECK
     if last and "review" in shows and work.sha == last["sha"] and not work.seen(REVIEW, attempt=last["id"]):
         return READ

@@ -560,8 +560,10 @@ class Store:
                 raise AeError("Work is proposed in the conversation with the lead.")
             before = self._said_once("task", once)
             if before:
-                asked = (conversation, ticket, title, agreed, stages)
-                if tuple(before[name] for name in ("conversation", "ticket", "title", "agreed", "workflow")) != asked:
+                same = (before["conversation"], before["ticket"]) == (conversation, ticket)
+                if before["version"] == 1:  # it hasn't been changed since
+                    same = same and (before["title"], before["agreed"], before["workflow"]) == (title, agreed, stages)
+                if not same:
                     raise AeError("Another piece of work was proposed with that id.", "Try again.")
                 return before
             task = self._add(
@@ -601,9 +603,9 @@ class Store:
                 for one in work.stages:
                     if one["state"] in (workflow.WAITING, workflow.GOING):
                         self._put("stage", one["id"], state=workflow.SKIPPED, why=why, ended=_now())
-                for one in work.findings:
-                    if one["state"] == workflow.OPEN:
-                        self._put("finding", one["id"], state=workflow.LEFT, came=why)
+                still_open = [one for one in work.findings if one["state"] == workflow.OPEN]
+                for one in (*still_open, *work.only_said):
+                    self._put("finding", one["id"], state=workflow.LEFT, came=why)
                 self._lay_out(after)
             else:
                 agent = {one["role"]: {name: one[name] for name in ("tool", "model", "effort")} for one in stages}
@@ -642,6 +644,7 @@ class Store:
                 return work.task
             if not workflow.approved(work):
                 raise AeError("You haven't approved exactly this work.")
+            _refuse(work.task["held"])
             if not workflow.is_commit(base) or not worktree or not branch:
                 raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
             return self._put("task", task, **place)
@@ -702,6 +705,8 @@ class Store:
 
         `attempt` is the last one at this stage, or None before the first. If there has been another
         since, this comes too late.
+
+        A look says what's there now. So look and say so in one go, and never send an old one again.
         """
         if passed and kind in (workflow.REVIEW, workflow.ANSWERS):
             raise AeError("Those are kept with what they say.")
@@ -759,6 +764,8 @@ class Store:
             _refuse(workflow.why_not_skip(work, stage))
             nothing = workflow.nothing_to_fix(work)
             asked = None if nothing else self._last_asked(work, decisions.SKIP)
+            for one in work.only_said:
+                self._put("finding", one["id"], state=workflow.OPEN, came="", settled_by=None)
             skipped = self._put(
                 "stage", work.stage["id"], state=workflow.SKIPPED, sha=work.sha, ended=_now(), skipped_by=asked,
                 why="Nothing had to be fixed." if nothing else "You said that it can be skipped.",

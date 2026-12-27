@@ -90,7 +90,8 @@ class World:
             found = self.reviewed[last]
             store.reviewed(last, work.sha, found, ready=not found)
         elif now.do == "read":
-            store.settled(last, {one["id"]: {"state": "fixed", "came": "It shuts."} for one in rules.given(work)["findings"]})
+            store.settled(last, {one["id"]: {"state": "fixed", "came": "It shuts."}
+                                 for one in rules.given(work)["findings"]})
         elif now.do == "finish":
             store.finish(task, now.stage, work.last["sha"] if now.stage == "done" else work.sha)
         elif now.do == "skip":
@@ -565,6 +566,72 @@ def test_work_that_no_longer_fits_main_goes_on_after_a_repair(store, task):
     assert (store.work(task).task["state"], world.main) == ("done", world.sha)
 
 
+def fix_that_changed_nothing(store, task, name):
+    """A builder said that it's fixed, but it isn't. And the owner has had enough of it."""
+    attempt = store.start(task, store.work(task).sha)["id"]
+    store.ended(attempt, "finished")
+    sha = store.work(task).sha
+    store.saw(task, "look", sha, True, attempt=attempt)
+    store.saw(task, "checks", sha, True, {"command": "make check"}, attempt=attempt)
+    (finding,) = rules.given(store.work(task))["findings"]
+    store.settled(attempt, {finding["id"]: {"state": "fixed", "came": "It shuts."}})
+    with pytest.raises(AeError):
+        store.finish(task, name, sha)
+    store.answer(store.ask_about(task, "skip")["id"], ["yes"])
+    store.skip(task, name)
+    return finding["id"]
+
+
+def test_what_an_unfinished_fix_called_fixed_is_open_again_once_it_is_skipped(store, chat, task):
+    World().go(store, task, until="fix")
+    finding = fix_that_changed_nothing(store, task, "fix")
+    World(finds=[(), ()]).go(store, task, until="final fixes")
+    assert [one["id"] for one in rules.given(store.work(task))["findings"]] == [finding]
+
+    other = propose(store, chat, ticket="15")["id"]
+    World(finds=[(), (MUST,)]).go(store, other, until="final fixes")
+    finding = fix_that_changed_nothing(store, other, "final fixes")
+    asked = store.ask_about(other, "merge")
+    assert asked["about"]["findings"] == [finding] and "1 finding wasn't fixed" in asked["question"]
+
+
+def test_what_an_unfinished_fix_called_fixed_is_not_so_after_a_change_either(store, task):
+    World().go(store, task, until="fix")
+    attempt = store.start(task, ONE)["id"]
+    store.ended(attempt, "finished")
+    store.saw(task, "look", ONE, True, attempt=attempt)
+    (finding,) = store.work(task).findings
+    store.settled(attempt, {finding["id"]: {"state": "fixed", "came": "It shuts."}})
+    store.change(task, agreed={**AGREED, "what": "The gate locks too."})
+    assert [one["state"] for one in store.work(task).findings] == ["left"]
+
+
+def test_another_ai_tool_gets_tries_of_its_own(store, task):
+    approve(store, task)
+    for _ in range(3):
+        attempt = store.start(task, BASE)["id"]
+        store.ended(attempt, "failed", why="It crashed.")
+        store.saw(task, "look", BASE, True, attempt=attempt)
+    store.change(task, agents={**AGENTS, "builder": AGENTS["reviewer"]})
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    assert store.start(task, BASE)["tool"] == "codex"
+
+
+def test_held_work_gets_no_worktree(store, task):
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    store.hold(task, "Wait.")
+    with pytest.raises(AeError, match="Wait"):
+        store.placed(task, "/garden-14", "14-gate", BASE)
+
+
+def test_proposing_it_again_after_it_was_changed_gives_what_it_is_now(store, chat):
+    task = propose(store, chat, once="1")
+    changed = store.change(task["id"], title="The big gate")
+    assert propose(store, chat, once="1") == changed
+    with pytest.raises(AeError):
+        propose(store, chat, once="1", ticket="15")
+
+
 # Where a worker talks.
 
 
@@ -928,6 +995,8 @@ def reviewers_were_new(work):
     for one in work.attempts:
         if one["role"] == "reviewer" and one["how"] != "not new":
             for other in work.attempts:
+                if other["how"] == "not new":  # it was stopped for trying this one's
+                    continue
                 if (other["stage"], other["sha"]) != (one["stage"], one["sha"]):
                     assert not set(one["sessions"]) & set(other["sessions"])
 
@@ -948,7 +1017,9 @@ def goes_wrong(seed, folder):
     work = store.work(task)
     store.close()
     reviewers_were_new(work)
-    assert (work.task["state"] == "done") == (world.main is not None and not how)
+    if work.task["state"] == "done":
+        assert world.main == work.stages[-1]["sha"]
+    assert how or work.task["state"] == "done"  # nothing here drops it, so it's only over once merged
     return work.task["state"]
 
 
