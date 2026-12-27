@@ -25,13 +25,13 @@ def slowest(report):
 
 
 def over(tests, job):
-    """What to warn about, in a sentence, or nothing."""
+    """What to warn about, or nothing."""
     said = []
     if tests > TESTS:
-        said.append(f"the tests took {tests:.0f} seconds, and {TESTS} is the budget")
+        said.append(f"The tests took {tests:.0f} seconds, over their budget of {TESTS}.")
     if job > JOB:
-        said.append(f"Checks took {job:.0f} seconds, and {JOB} is the budget")
-    return " and ".join(said)
+        said.append(f"Checks took {job:.0f} seconds, over its budget of {JOB}.")
+    return " ".join(said)
 
 
 def main(report):
@@ -44,7 +44,7 @@ def main(report):
         said += ["| Seconds | Slowest tests |", "| --- | --- |"]
         said += [f"| {took:.1f} | `{name.replace('|', '¦')}` |" for took, name in longest]
     if too_long:
-        said += ["", f"**Over budget:** {too_long}."]
+        said += ["", f"**Over budget.** {too_long}"]
     print("\n".join(said))
     for variable, text in (("GITHUB_OUTPUT", f"over={too_long}"),
                            ("GITHUB_STEP_SUMMARY", "\n".join(said))):

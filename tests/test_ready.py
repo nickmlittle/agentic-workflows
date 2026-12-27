@@ -170,17 +170,18 @@ def test_over_budget_only_warns():
 
 
 def said(problems, warnings=()):
-    return "\n".join(ready["in_words"](problems, warnings, '["checks"]'))
+    return "\n".join(ready["in_words"](problems, warnings, ["checks", "windows"]))
 
 
 def test_it_says_which_kind_first():
     mac, windows = (TROUBLE, "Mac", "it was cut off"), (REGRESSION, "Windows", "it failed at 'Tests'")
     trouble = said([mac])
     assert "GitHub's trouble" in trouble.splitlines()[0]
-    assert "Nothing is known to be wrong" in trouble and "again" in trouble and "**Mac**" in trouble
+    assert "Nothing is known to be wrong" in trouble and "again" in trouble and "**Mac:**" in trouble
     both = said([mac, windows])
-    assert "a regression" in both.splitlines()[0] and "**Mac**" in both and "**Windows**" in both
-    assert "Over budget" in said([], ["the tests took 25 seconds"])
+    assert "a regression" in both.splitlines()[0] and "**Mac:**" in both and "**Windows:**" in both
+    ready_too = said([], ["the tests took 25 seconds"])
+    assert "Checks, Windows" in ready_too and "Over budget" in ready_too
 
 
 def run(tmp_path, came_to):
@@ -209,7 +210,7 @@ def test_when_github_cannot_be_asked_it_is_a_regression(tmp_path):
 
 @pytest.mark.parametrize(
     ("tests", "job", "words"),
-    [(20, 30, []), (21, 25, ["tests took 21"]), (5, 31, ["Checks took 31"]), (40, 60, ["40", "60"])],
+    [(20, 30, []), (21, 25, ["The tests took 21"]), (5, 31, ["Checks took 31"]), (40, 60, ["40", "60"])],
 )
 def test_what_counts_as_over_budget(tests, job, words):
     said = times["over"](tests, job)

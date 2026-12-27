@@ -120,8 +120,9 @@ def add_up(results, jobs, notes_of):
 def in_words(problems, warnings, needed):
     """What it says on GitHub: the kind first, then each job."""
     if not problems:
-        said = ["### Ready to merge", "", f"Everything this change needs has passed: {needed}."]
-        return said + [f"\n**Over budget:** {one}" for one in warnings]
+        names = ", ".join(NAMES[name] for name in needed)
+        said = ["### Ready to merge", "", f"Everything this change needs has passed: {names}."]
+        return said + [f"\n**Over budget.** {one}" for one in warnings]
     kinds = {kind for kind, _, _ in problems}
     if REGRESSION in kinds:
         said = ["### Not ready: a regression", "", "Something is wrong, or it can't be told. Fix it."]
@@ -130,7 +131,7 @@ def in_words(problems, warnings, needed):
             "### Not ready: GitHub's trouble", "",
             "Nothing is known to be wrong with this change. Run these jobs again:",
         ]
-    return said + [""] + [f"- **{job}** ({kind.lower()}): {what}." for kind, job, what in problems]
+    return said + [""] + [f"- **{job}:** {what}. {kind}." for kind, job, what in problems]
 
 
 def ask(path):
@@ -170,8 +171,8 @@ def main():
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             print(f"GitHub didn't say how the jobs ended: {error}")
     problems, warnings = add_up(results, jobs, notes_of)
-    told = results["checks"].get("outputs") or {}
-    said = "\n".join(in_words(problems, warnings, told.get("needed", "")))
+    needed = [] if problems else json.loads(results["checks"]["outputs"]["needed"])
+    said = "\n".join(in_words(problems, warnings, needed))
     print(said)
     for kind, job, what in problems:
         print(f"::error title={kind}::{job}: {what}")
