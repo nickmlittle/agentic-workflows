@@ -233,7 +233,7 @@ def ran(monkeypatch):
         assert folder.is_dir()
         asked.append((command, network))
         return says.get(command, checks.Ran(0, "SKIPPED [41] tests/conftest.py:66: a Mac's sandbox doesn't let it\n"
-                                            "SKIPPED [3] tests/x.py:1: only on Windows\n5434 passed, 44 skipped in 9s", 9.0, ""))
+                                            "SKIPPED [3] tests/x.py:1: only on Windows\n====== 5434 passed, 44 skipped in 170.32s (0:02:50) ======", 9.0, ""))
 
     monkeypatch.setattr(checks, "run", run)
     return asked, says

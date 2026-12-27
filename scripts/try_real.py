@@ -50,7 +50,7 @@ CHECKS = (
     " && uv run --python 3.10 pytest -rs"
 )
 HELD_BACK = re.compile(r"^SKIPPED \[(\d+)\] .*a Mac's sandbox", re.MULTILINE)
-PASSED = re.compile(r"^(\d+) passed", re.MULTILINE)
+PASSED = re.compile(r"(\d+) passed\b.* in [\d.]+s")
 
 NOTES = f"""\
 # Notes for {NAME}
