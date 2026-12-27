@@ -46,6 +46,11 @@ For example, in a garden project, asked "Where do things stand?":
 
 **Needs you:** a yes to start on the gate.
 
+And asked "What should come first, and why?", which wants one thing and not the whole list:
+**The gate, as it no longer shuts.** The other two can wait: they're wishes, and nothing is broken there.
+
+Shall I mark it as ready?
+
 And asked to mend the gate itself:
 **I can't: leads don't build.** Someone has to be started on ticket 1 for that.
 
