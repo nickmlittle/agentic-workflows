@@ -61,7 +61,11 @@ const NOT_YET = 'ae hasn\'t finished the checks on it yet';
 
 /** What was found in a stage, or for a fix what it had to do something about. */
 export function findingsOf(work, stage) {
-  if (reviews(stage)) return work.findings.filter((one) => one.stage === stage.id);
+  if (reviews(stage)) {
+    const last = triesOf(work, stage).at(-1), told = work.findings.filter((one) => one.stage === stage.id);
+    // While the tests still run, what it found is only in its report. ae puts it on record after them.
+    return told.length || isOver(stage) || last?.state !== 'finished' ? told : (last.said?.findings || []).map((one, i) => ({ fix: '', came: '', ...one, id: `${last.id}-${i}`, stage: stage.id, state: 'open', settled_by: null }));
+  }
   const from = answers(stage) && reviewBefore(work, stage);
   return from ? work.findings.filter((one) => one.stage === from.id) : [];
 }

@@ -528,6 +528,7 @@ export function drawDesk(all) {
   if (ui.desk.what === 'inbox') slid = '';
   const { desk } = ui, view = $('view'), inboxed = desk.what === 'inbox', one = deskWork();
   let items = [], parts, step = null, columns = [];
+  for (const id of ['flow', 'agreed']) $(id).hidden = inboxed; // before it's measured
   if (inboxed) {
     for (const each of inbox()) if (each.open) ui.visit.add(each.key);
     items = inbox();
@@ -551,7 +552,6 @@ export function drawDesk(all) {
     $('deskstate').textContent = stateOf(one, columns, at);
     $('deskstate').className = at.how === 'asks' && !work.over(one) ? 'you' : ui.down && !work.over(one) ? 'bad' : '';
   }
-  for (const id of ['flow', 'agreed']) $(id).hidden = inboxed;
   if (inboxed) $('meanwhile').hidden = true;
   $('list').hidden = !inboxed;
   $('pair').dataset.what = $('desk').dataset.what = desk.what;

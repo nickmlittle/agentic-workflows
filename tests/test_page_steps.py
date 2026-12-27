@@ -198,8 +198,10 @@ def test_nothing_looks_as_if_it_goes_on_while_ae_is_away_or_after_it_was_killed(
 
 
 def test_a_review_that_is_over_stays_on_screen_until_the_tests_are_too():
-    this = reading(checking=running(), findings=[finding("first review")])
-    this["attempts"][1]["state"] = "finished"
+    this = reading(checking=running())  # its findings are only on record after the tests
+    this["attempts"][1].update(state="finished", said={"summary": "One thing.", "findings": [
+        {"weight": "must fix", "place": "a.js:1", "text": "Thing 1"}]})
+    assert [(one["text"], one["state"]) for one in r("w.findingsOf(one, one.stages[1])", one=this)] == [("Thing 1", "open")]
     how = flat(line(this))
     assert how["first review"] == ("done", "1 to fix") and how["tests after build"][0] == "going"
     assert at(this) == "first review"
@@ -279,7 +281,7 @@ def acts(*steps):
     """What the page shows for a builder that did these, each as (what, about, out, state)."""
     began = "2026-03-01T10:0{}:00Z"
     entries = [{"id": f"e{n}", "place": n, "kind": "activity", "by": "claude", "text": about, "state": state, "turn": "", "sent": "",
-                "data": {"what": what, "output": out}, "began": began.format(n), "ended": began.format(n)}
+                "data": {"what": what, "output": out}, "made": began.format(n)}
                for n, (what, about, out, state) in enumerate(steps, 1)]
     this = work("build", [attempt("build", state="going")])
     return [one for one in r("w.log(one, one.stages[0], () => entries, new Map(), false)", one=this, entries=entries) if one["k"] in ("act", "no")]
