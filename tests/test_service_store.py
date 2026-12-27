@@ -1,0 +1,698 @@
+"""What the service keeps: projects, conversations and decisions."""
+
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from ae.errors import AeError
+from ae.service import schema
+from ae.service.store import Store
+
+
+@pytest.fixture
+def path(home):
+    return home / "service" / "ae.db"
+
+
+@pytest.fixture
+def store(path):
+    store = Store(path)
+    yield store
+    store.close()
+
+
+@pytest.fixture
+def chat(store):
+    """The id of a new project's conversation."""
+    return store.make_project("Garden")["conversation"]["id"]
+
+
+@pytest.fixture
+def session(store, chat):
+    return store.begin_session(chat, "standin")["id"]
+
+
+def entries(store, chat):
+    return store.conversation(chat)["entries"]
+
+
+def texts(store, chat):
+    return [(one["by"], one["text"], one["state"]) for one in entries(store, chat)]
+
+
+def asked(store, chat, **more):
+    options = [{"id": "a", "label": "Now"}, {"id": "b", "label": "Later"}]
+    return store.ask(chat, "When do we plant?", options=options, **more)
+
+
+# Projects.
+
+
+def test_a_project_with_no_folder_is_made_talked_in_and_opened_again(path):
+    store = Store(path)
+    made = store.make_project("Garden")
+    store.say(made["conversation"]["id"], "Beans or peas?", "1")
+    store.close()
+
+    again = Store(path)
+    state = again.state()
+    assert state["projects"] == [made["project"]]
+    assert state["projects"][0]["folders"] == []
+    assert state["conversations"] == [made["conversation"]]
+    assert texts(again, made["conversation"]["id"]) == [("owner", "Beans or peas?", "waiting")]
+    again.close()
+
+
+def test_a_project_has_any_number_of_folders(store, tmp_path):
+    folders = [tmp_path / "one", tmp_path / "two"]
+    for folder in folders:
+        folder.mkdir()
+    made = store.make_project("Garden", [str(folder) for folder in (*folders, folders[0])])
+    assert made["project"]["folders"] == [str(folder) for folder in folders]
+
+
+@pytest.mark.parametrize("folder", ["", "beds", "../beds", "/no/such/folder"])
+def test_a_folder_must_be_a_whole_path_that_is_there(store, folder):
+    with pytest.raises(AeError):
+        store.make_project("Garden", [folder])
+    assert store.state()["projects"] == []
+
+
+@pytest.mark.parametrize("name", ["", "  ", "x" * 101, "two\nlines"])
+def test_a_name_that_will_not_do(store, name):
+    with pytest.raises(AeError):
+        store.make_project(name)
+
+
+def test_making_a_project_again_with_the_same_once_gives_the_first(store):
+    first = store.make_project("Garden", once="1")
+    assert store.make_project("Garden", once="1") == first
+    assert len(store.state()["projects"]) == 1
+    with pytest.raises(AeError):
+        store.make_project("Orchard", once="1")
+
+
+def test_known_projects_are_added_once(store):
+    store.know(["shop", "tides"])
+    store.know(["shop", "tides", "recipes"])
+    state = store.state()
+    assert [one["settings"] for one in state["projects"]] == ["shop", "tides", "recipes"]
+    assert len({one["id"] for one in state["projects"]}) == 3
+    assert len(state["conversations"]) == 3
+    rev = state["rev"]
+    store.know(["shop"])  # nothing new, so nothing to tell a page
+    assert store.state()["rev"] == rev
+
+
+# Conversations.
+
+
+def test_messages_keep_their_order_and_every_character(store, chat):
+    said = ["  two  spaces ", "<b>not bold</b>\n\n", "é 日本 🌱", "'; DROP TABLE entry; --", "a\0b"]
+    for number, text in enumerate(said):
+        store.say(chat, text, str(number))
+    assert [one["text"] for one in entries(store, chat)] == said
+    assert [one["place"] for one in entries(store, chat)] == [1, 2, 3, 4, 5]
+
+
+def test_saying_it_again_with_the_same_once_says_it_once(store, chat):
+    first = store.say(chat, "Beans", "1")
+    assert store.say(chat, "Beans", "1") == first
+    with pytest.raises(AeError):
+        store.say(chat, "Peas", "1")
+    assert len(entries(store, chat)) == 1
+
+
+def test_an_empty_message_or_an_unknown_conversation_is_refused(store, chat):
+    with pytest.raises(AeError):
+        store.say(chat, " \n", "1")
+    with pytest.raises(AeError):
+        store.say("nowhere", "Beans", "1")
+    with pytest.raises(AeError):
+        store.conversation("nowhere")
+
+
+def test_a_message_waits_until_a_session_has_it(store, chat, session):
+    first, second = store.say(chat, "One", "1"), store.say(chat, "Two", "2")
+    assert store.waiting(chat) == [first, second]
+    store.given(first["id"], session)
+    assert store.waiting(chat) == [second]
+    assert [(one["state"], one["session"]) for one in entries(store, chat)] == [
+        ("done", session), ("waiting", None)]
+
+
+def test_a_long_conversation_comes_in_parts(store, chat):
+    for number in range(1, 8):
+        store.say(chat, str(number), str(number))
+    last = store.conversation(chat, most=3)
+    assert ([one["text"] for one in last["entries"]], last["more"]) == (["5", "6", "7"], True)
+    before = store.conversation(chat, before=5, most=4)
+    assert ([one["text"] for one in before["entries"]], before["more"]) == (list("1234"), False)
+
+
+def test_what_a_session_does_becomes_entries_in_order(store, chat, session):
+    for event in (
+        {"kind": "began", "session": "tool-7"},
+        {"kind": "turn_began"},
+        {"kind": "saying", "id": "m1", "text": "Let me "},
+        {"kind": "saying", "id": "m1", "text": "lo"},
+        {"kind": "said", "id": "m1", "text": "Let me look."},
+        {"kind": "doing", "id": "t1", "what": "read", "about": "beds.md"},
+        {"kind": "doing", "id": "t2", "what": "run", "about": "make"},
+        {"kind": "did", "id": "t2", "worked": False, "output": "no rule"},
+        {"kind": "did", "id": "t1", "worked": True, "output": "12 beds"},
+        {"kind": "used", "tokens_in": 5, "tokens_out": 6, "limits": []},
+        {"kind": "something new", "id": "x"},
+        {"kind": "said", "id": "m2", "text": "Twelve beds."},
+        {"kind": "turn_ended", "how": "finished", "why": "", "until": ""},
+    ):
+        store.record(session, event)
+    found = entries(store, chat)
+    assert [(one["kind"], one["text"], one["state"], one["data"]) for one in found] == [
+        ("message", "Let me look.", "done", {}),
+        ("activity", "beds.md", "done", {"what": "read", "output": "12 beds"}),
+        ("activity", "make", "failed", {"what": "run", "output": "no rule"}),
+        ("message", "Twelve beds.", "done", {}),
+    ]
+    assert {(one["by"], one["session"]) for one in found} == {("lead", session)}
+    (kept,) = store.state()["sessions"]
+    assert (kept["tool"], kept["tool_id"], kept["state"]) == ("standin", "tool-7", "ready")
+
+
+def test_words_show_as_they_come(store, chat, session):
+    store.record(session, {"kind": "saying", "id": "m1", "text": "Let me "})
+    store.record(session, {"kind": "saying", "id": "m1", "text": "look"})
+    assert texts(store, chat) == [("lead", "Let me look", "going")]
+
+
+def test_an_id_that_comes_back_later_is_something_else(store, chat, session):
+    for text in ("One", "Two"):
+        store.record(session, {"kind": "saying", "id": "m1", "text": text[0]})
+        store.record(session, {"kind": "said", "id": "m1", "text": text})
+    assert texts(store, chat) == [("lead", "One", "done"), ("lead", "Two", "done")]
+
+
+@pytest.mark.parametrize("how", ["interrupted", "failed", "limit", "signed out"])
+def test_a_turn_that_did_not_finish_says_so_and_keeps_its_words(store, chat, session, how):
+    store.record(session, {"kind": "turn_began"})
+    store.record(session, {"kind": "saying", "id": "m1", "text": "Half a"})
+    store.record(session, {"kind": "turn_ended", "how": how, "why": "Because.", "until": "18:00"})
+    half, note = entries(store, chat)
+    assert (half["text"], half["state"]) == ("Half a", "cut off")
+    assert (note["kind"], note["by"], note["text"]) == ("note", "ae", "Because.")
+    assert note["data"] == {"how": how, "until": "18:00"}
+    assert store.state()["sessions"][0]["state"] == "ready"
+
+
+def test_a_conversation_goes_through_several_sessions(store, chat, session):
+    store.record(session, {"kind": "said", "id": "m1", "text": "One"})
+    store.record(session, {"kind": "ended", "why": "It crashed."})
+    second = store.begin_session(chat, "another")["id"]
+    store.record(second, {"kind": "said", "id": "m1", "text": "Two"})
+    sessions = store.state()["sessions"]
+    assert [(one["id"], one["tool"], one["state"], one["why"]) for one in sessions] == [
+        (session, "standin", "ended", "It crashed."), (second, "another", "starting", "")]
+    assert [one["session"] for one in entries(store, chat) if one["kind"] == "message"] == [
+        session, second]
+
+
+def test_a_session_that_ended_can_be_resumed_and_then_counts_as_the_same(store, session):
+    store.record(session, {"kind": "began", "session": "tool-7"})
+    store.record(session, {"kind": "ended", "why": ""})
+    again = store.resume_session(session)
+    assert (again["id"], again["tool_id"], again["state"], again["ended"]) == (
+        session, "tool-7", "starting", None)
+
+
+def test_an_agents_broken_characters_do_not_stop_it(store, chat, session):
+    store.record(session, {"kind": "said", "id": "m1", "text": "a\ud800b"})
+    store.record(session, {"kind": "doing", "id": "t1", "what": "run", "about": "\udcff"})
+    store.record(session, {"kind": "did", "id": "t1", "worked": True, "output": "\udcff"})
+    assert [one["text"] for one in entries(store, chat)] == ["a?b", "?"]
+
+
+# Decisions.
+
+
+def test_a_decision_keeps_the_question_the_pick_and_the_answer_word_for_word(path):
+    store = Store(path)
+    chat = store.make_project("Garden")["conversation"]
+    made = asked(store, chat["id"], kind="plan", about={"tickets": [4, 7]}, pick=["b"],
+                 pick_why="It's still cold.")
+    store.answer(made["id"], ["b"], "  After the frost,\n please ")
+    store.close()
+
+    again = Store(path)
+    (kept,) = again.conversation(chat["id"])["decisions"]
+    again.close()
+    assert kept["project"] == chat["project"]
+    assert kept["question"] == "When do we plant?"
+    assert (kept["kind"], kept["about"]) == ("plan", {"tickets": [4, 7]})
+    assert (kept["pick"], kept["pick_why"]) == (["b"], "It's still cold.")
+    assert (kept["state"], kept["choices"]) == ("answered", ["b"])
+    assert kept["words"] == "  After the frost,\n please "
+    assert made["asked"] <= kept["answered"]
+
+
+def test_a_question_has_its_place_in_the_conversation(store, chat):
+    store.say(chat, "One", "1")
+    made = asked(store, chat)
+    store.say(chat, "Two", "2")
+    assert [(one["kind"], one["decision"]) for one in entries(store, chat)] == [
+        ("message", None), ("question", made["id"]), ("message", None)]
+
+
+@pytest.mark.parametrize("words", ["yes", "Now", "a", "When do we plant? Now", "approve"])
+def test_a_message_never_answers_a_decision(store, chat, session, words):
+    made = asked(store, chat, session=session)
+    store.say(chat, words, "1")
+    assert store.state()["decisions"] == [made]
+    assert made["state"] == "open"
+
+
+def test_an_answer_is_only_for_the_decision_it_names(store, chat):
+    first, second = asked(store, chat), asked(store, chat)
+    store.answer(second["id"], ["a"])
+    assert store.state()["decisions"] == [first]
+    with pytest.raises(AeError):
+        store.answer("nothing", ["a"])
+
+
+def test_an_answer_cannot_be_changed_but_can_be_sent_again(store, chat):
+    made = asked(store, chat)
+    first = store.answer(made["id"], ["a"], "ok")
+    assert store.answer(made["id"], ["a"], "ok") == first
+    for choices, words in ((["b"], "ok"), (["a"], "OK"), (None, "ok")):
+        with pytest.raises(AeError):
+            store.answer(made["id"], choices, words)
+    assert store.conversation(chat)["decisions"] == [first]
+
+
+@pytest.mark.parametrize("choices, words", [
+    (None, ""), (None, "  "), ([], ""), (["c"], ""), (["a", "b"], ""), (["a", "a"], "")])
+def test_an_answer_that_does_not_fit_one_of_a_few(store, chat, choices, words):
+    made = asked(store, chat)
+    with pytest.raises(AeError):
+        store.answer(made["id"], choices, words)
+    assert store.state()["decisions"] == [made]
+
+
+def test_several_can_be_all_some_or_none(store, chat):
+    for choices in (["a", "b"], ["b"], []):
+        assert store.answer(asked(store, chat, many=True)["id"], choices)["choices"] == choices
+    with pytest.raises(AeError):  # saying nothing isn't the same as none
+        store.answer(asked(store, chat, many=True)["id"])
+
+
+def test_words_alone_answer_a_question_but_not_a_permission(store, chat, session):
+    assert store.answer(asked(store, chat)["id"], None, "In May")["choices"] is None
+    store.record(session, permission())
+    (made,) = store.state()["decisions"]
+    with pytest.raises(AeError):
+        store.answer(made["id"], None, "yes, go on")
+    assert store.answer(made["id"], ["no"], "Not that folder")["words"] == "Not that folder"
+
+
+def test_a_question_that_makes_no_sense_is_refused(store, chat):
+    twice = [{"id": "a", "label": "Now"}, {"id": "a", "label": "Later"}]
+    for more in ({"options": twice}, {"pick": ["a"]}, {"options": [{"id": "a"}]}):
+        with pytest.raises(AeError):
+            store.ask(chat, "When?", **more)
+    with pytest.raises(AeError):
+        store.ask(chat, " ")
+    assert entries(store, chat) == []
+
+
+def test_a_withdrawn_decision_says_why_and_takes_no_answer(store, chat):
+    made = asked(store, chat)
+    gone = store.withdraw(made["id"], "The lead asked something else.")
+    assert (gone["state"], gone["why"]) == ("withdrawn", "The lead asked something else.")
+    with pytest.raises(AeError, match="asked something else"):
+        store.answer(made["id"], ["a"])
+    answered = store.answer(asked(store, chat)["id"], ["a"])
+    assert store.withdraw(answered["id"], "Too late.") == answered
+
+
+def permission(id="q1"):
+    return {"kind": "asks", "id": id, "about": "permission", "what": "run", "text": "rm beds.md",
+            "questions": []}
+
+
+def test_a_permission_question_becomes_a_decision(store, chat, session):
+    store.record(session, permission())
+    (made,) = store.state()["decisions"]
+    assert (made["kind"], made["question"], made["about"]) == (
+        "permission", "rm beds.md", {"what": "run"})
+    assert [one["id"] for one in made["options"]] == ["yes", "no"]
+    assert (made["session"], made["ask"]) == (session, "q1")
+    assert store.answers(session, "q1") is None
+    done = store.answer(made["id"], ["yes"])
+    assert store.answers(session, "q1") == [done]
+    store.record(session, {"kind": "settled", "id": "q1", "how": "yes"})
+    assert store.conversation(chat)["decisions"] == [done]
+
+
+def test_several_questions_at_once_are_a_decision_each(store, session):
+    questions = [
+        {"question": "Beans or peas?", "options": [
+            {"label": "Beans", "detail": "Sooner"}, {"label": "Peas"}]},
+        {"question": "Which beds?", "options": [{"label": "1"}, {"label": "2"}], "many": True},
+    ]
+    store.record(session, {"kind": "asks", "id": "q1", "about": "choice", "what": "", "text": "",
+                           "questions": questions})
+    first, second = store.state()["decisions"]
+    assert (first["question"], second["question"]) == ("Beans or peas?", "Which beds?")
+    assert (first["many"], second["many"]) == (False, True)
+    assert first["options"] == [
+        {"id": "1", "label": "Beans", "detail": "Sooner"}, {"id": "2", "label": "Peas", "detail": ""}]
+    store.answer(first["id"], ["2"])
+    assert store.answers(session, "q1") is None  # one is still open
+    store.answer(second["id"], ["1", "2"])
+    assert [one["choices"] for one in store.answers(session, "q1")] == [["2"], ["1", "2"]]
+
+
+@pytest.mark.parametrize("event", [
+    {"kind": "settled", "id": "q1", "how": "dropped"},
+    {"kind": "turn_ended", "how": "interrupted", "why": "", "until": ""},
+    {"kind": "ended", "why": ""},
+])
+def test_a_question_nobody_waits_for_any_more_is_withdrawn(store, chat, session, event):
+    store.record(session, permission())
+    mine = asked(store, chat)  # the lead's own, which no session is held up by
+    store.record(session, event)
+    assert store.state()["decisions"] == [mine]
+    gone = store.conversation(chat)["decisions"][0]
+    assert gone["state"] == "withdrawn" and gone["why"]
+
+
+# What changed.
+
+
+def lists(changes):
+    return {name: value for name, value in changes.items() if name != "rev" and value}
+
+
+def test_a_page_gets_what_it_missed_once_and_as_it_is_now(store, chat, session):
+    rev = store.state()["rev"]
+    store.say(chat, "One", "1")
+    store.record(session, {"kind": "saying", "id": "m1", "text": "A"})
+    store.record(session, {"kind": "said", "id": "m1", "text": "Answer"})
+    missed = store.changes(rev)
+    assert [one["text"] for one in missed["entries"]] == ["One", "Answer"]
+    assert list(lists(missed)) == ["entries"]
+    assert lists(store.changes(missed["rev"])) == {}
+
+
+def test_nothing_is_missed_or_doubled_while_others_write(store, chat):
+    def write(who):
+        for number in range(40):
+            store.say(chat, f"{who} {number}", f"{who} {number}")
+
+    writers = [threading.Thread(target=write, args=(who,)) for who in "abc"]
+    rev, seen = store.state()["rev"], []
+    for writer in writers:
+        writer.start()
+    while len(seen) < 120:
+        got = store.changes(rev, wait=5)
+        assert got["rev"] > rev, "waited in vain"
+        rev = got["rev"]
+        seen += [one["place"] for one in got["entries"]]
+    for writer in writers:
+        writer.join()
+    assert seen == list(range(1, 121))
+
+
+def test_waiting_ends_with_the_next_change_or_when_the_store_closes(store, chat):
+    rev, got = store.state()["rev"], []
+    for act in (lambda: store.say(chat, "One", "1"), store.close):
+        waiting = threading.Thread(target=lambda: got.append(store.changes(rev, wait=60)))
+        waiting.start()
+        act()
+        waiting.join(5)
+        assert not waiting.is_alive()
+        rev = got[-1]["rev"]
+    assert [len(one["entries"]) for one in got] == [1, 0]
+
+
+def test_a_page_that_is_ahead_is_told_to_load_again(store):
+    with pytest.raises(AeError):
+        store.changes(store.state()["rev"] + 1)
+
+
+def test_a_failure_halfway_changes_nothing(store, chat, monkeypatch):
+    before = store.state(), store.conversation(chat)
+    store._db.execute("CREATE TEMP TRIGGER full BEFORE INSERT ON entry "
+                      "BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    with pytest.raises(AeError, match="disk is full"):
+        asked(store, chat)
+    store._db.execute("DROP TRIGGER full")
+    assert (store.state(), store.conversation(chat)) == before
+    asked(store, chat)
+
+
+# Killed, and opened again.
+
+
+def whole(store):
+    """Nothing in it is half there."""
+    assert store._db.execute("PRAGMA integrity_check").fetchall()[0][0] == "ok"
+    assert store._db.execute("PRAGMA foreign_key_check").fetchall() == []
+    state = store.state()
+    chats = {one["project"]: one["id"] for one in state["conversations"]}
+    assert set(chats) == {one["id"] for one in state["projects"]}
+    assert all(one["state"] == "ended" for one in state["sessions"])
+    for chat in chats.values():
+        found = store.conversation(chat, most=500)
+        assert [one["place"] for one in found["entries"]] == list(range(1, len(found["entries"]) + 1))
+        assert not [one for one in found["entries"] if one["state"] == "going"]
+        asked = [one["decision"] for one in found["entries"] if one["kind"] == "question"]
+        assert asked == [one["id"] for one in found["decisions"]]
+        for one in found["decisions"]:
+            assert (one["answered"] is not None) == (one["state"] == "answered")
+            assert not (one["session"] and one["state"] == "open")
+
+
+class Copies:
+    """The files as they are before each thing the database is told: what a kill there leaves."""
+
+    def __init__(self, path, where, monkeypatch):
+        self.path, self.where, self.taken, self.known = path, where, [], []
+        copies, connect = self, sqlite3.connect
+
+        class Watched(sqlite3.Connection):
+            def execute(self, *args):
+                copies.take()
+                return super().execute(*args)
+
+        monkeypatch.setattr(sqlite3, "connect", lambda *args, **more: connect(
+            *args, **{"factory": Watched, **more}))
+
+    def take(self):
+        folder = self.where / str(len(self.taken))
+        folder.mkdir(parents=True)
+        for file in self.path.parent.glob("ae.db*"):
+            if not file.name.endswith("-shm"):  # made again from the others
+                shutil.copy(file, folder / file.name)
+        self.taken.append((folder / self.path.name, list(self.known)))
+
+
+def test_killed_at_any_moment_it_opens_with_nothing_half_written(path, tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        copies = Copies(path, tmp_path / "copies", patch)
+        store = Store(path)
+        chat = store.make_project("Garden")["conversation"]["id"]
+        known = copies.known
+        known.append(store.say(chat, "Beans?", "1")["text"])
+        session = store.begin_session(chat, "standin")["id"]
+        store.record(session, {"kind": "turn_began"})
+        store.record(session, {"kind": "saying", "id": "m1", "text": "Let me look"})
+        known.append("Let me look")
+        store.record(session, permission())
+        known.append("rm beds.md")
+        (made,) = store.state()["decisions"]
+        store.answer(made["id"], ["yes"], "Go on")
+        known.append("Go on")
+        asked(store, chat)
+        known.append("When do we plant?")
+        store.close()
+    assert len(copies.taken) > 30
+    for copy, known in copies.taken:
+        again = Store(copy)
+        whole(again)
+        kept = str([again.conversation(one["id"]) for one in again.state()["conversations"]])
+        assert [text for text in known if text not in kept] == []
+        again.close()
+
+
+def test_what_was_going_on_when_it_was_killed(path, tmp_path):
+    store = Store(path)
+    chat = store.make_project("Garden")["conversation"]["id"]
+    session = store.begin_session(chat, "standin")["id"]
+    store.given(store.say(chat, "Beans?", "1")["id"], session)
+    store.record(session, {"kind": "turn_began"})
+    store.record(session, {"kind": "saying", "id": "m1", "text": "Let me"})
+    store.record(session, {"kind": "doing", "id": "t1", "what": "read", "about": "beds.md"})
+    store.record(session, permission())
+    mine = asked(store, chat)
+    store.say(chat, "And peas?", "2")
+    copy = tmp_path / "killed" / "ae.db"
+    copy.parent.mkdir()
+    for file in path.parent.glob("ae.db*"):
+        if not file.name.endswith("-shm"):
+            shutil.copy(file, copy.with_name(file.name))
+    store.close()
+
+    again = Store(copy)
+    assert texts(again, chat) == [
+        ("owner", "Beans?", "done"),
+        ("lead", "Let me", "cut off"),
+        ("lead", "beds.md", "cut off"),
+        ("lead", "", "done"),
+        ("lead", "", "done"),
+        ("owner", "And peas?", "waiting"),
+        ("ae", "", "done"),
+    ]
+    assert entries(again, chat)[-1]["data"] == {"how": "ae stopped"}
+    assert again.state()["decisions"] == [mine]
+    again.close()
+    third = Store(copy)  # and it's said only once
+    assert len(entries(third, chat)) == 7
+    third.close()
+
+
+KILLED = """
+import sys
+from pathlib import Path
+from ae.service.store import Store
+store = Store(Path(sys.argv[1]))
+chat = store.make_project("Garden")["conversation"]["id"]
+session = store.begin_session(chat, "standin")["id"]
+for number in range(100000):
+    store.say(chat, f"<{number}>", str(number) + chat)
+    store.record(session, {"kind": "saying", "id": "m", "text": "word "})
+    decision = store.ask(chat, f"[{number}]")
+    store.answer(decision["id"], None, "ok")
+    print(number, flush=True)
+"""
+
+
+def test_a_real_kill_loses_nothing_that_was_saved(path):
+    for lines in (1, 7, 23):
+        child = subprocess.Popen([sys.executable, "-c", KILLED, str(path)],
+                                 stdout=subprocess.PIPE, encoding="utf-8")
+        with child:
+            for _ in range(lines):
+                saved = int(child.stdout.readline())
+            child.kill()
+        store = Store(path)
+        whole(store)
+        chat = store.state()["conversations"][-1]["id"]
+        found = store.conversation(chat, most=500)
+        said = [one["text"] for one in found["entries"] if one["by"] == "owner"]
+        assert said[: saved + 1] == [f"<{number}>" for number in range(saved + 1)]
+        assert [one["words"] for one in found["decisions"]][: saved + 1] == ["ok"] * (saved + 1)
+        store.close()
+
+
+# From another version.
+
+
+@pytest.fixture
+def older(path, monkeypatch):
+    """A database from before a step that's now there."""
+    store = Store(path)
+    chat = store.make_project("Garden")["conversation"]["id"]
+    store.say(chat, "Beans?", "1")
+    store.close()
+    monkeypatch.setattr(schema, "STEPS", (
+        *schema.STEPS,
+        ("ALTER TABLE project ADD COLUMN colour TEXT", "UPDATE project SET colour = 'green'"),
+    ))
+    return chat
+
+
+def copies_of(path):
+    return sorted((path.parent / "older").glob("*.db"))
+
+
+def test_an_older_database_is_brought_up_to_date_after_a_copy_is_kept(path, older):
+    store = Store(path)
+    assert store._db.execute("SELECT name, colour FROM project").fetchall()[0][:] == ("Garden", "green")
+    assert texts(store, older) == [("owner", "Beans?", "waiting")]
+    store.close()
+    (copy,) = copies_of(path)
+    kept = sqlite3.connect(copy)
+    assert kept.execute("SELECT text FROM entry").fetchall() == [("Beans?",)]
+    assert "colour" not in [row[1] for row in kept.execute("PRAGMA table_info(project)")]
+    kept.close()
+    Store(path).close()
+    assert copies_of(path) == [copy]
+
+
+def test_a_new_or_up_to_date_database_needs_no_copy(path):
+    Store(path).close()
+    Store(path).close()
+    assert copies_of(path) == []
+
+
+def test_a_step_that_fails_leaves_the_database_as_it_was(path, older, monkeypatch):
+    good = schema.STEPS
+    monkeypatch.setattr(schema, "STEPS", (*good, ("UPDATE project SET name = 'x'", "NONSENSE")))
+    with pytest.raises(AeError):
+        Store(path)
+    monkeypatch.setattr(schema, "STEPS", good[:-1])
+    store = Store(path)
+    assert store.state()["projects"][0]["name"] == "Garden"
+    store.close()
+
+
+def test_killed_while_it_is_brought_up_to_date(path, older, tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        copies = Copies(path, tmp_path / "copies", patch)
+        Store(path).close()
+    for copy, _ in copies.taken:
+        again = Store(copy)
+        assert again._db.execute("SELECT colour FROM project").fetchone()[0] == "green"
+        assert texts(again, older) == [("owner", "Beans?", "waiting")]
+        again.close()
+
+
+def test_a_newer_database_is_refused_and_left_alone(path, older, monkeypatch):
+    Store(path).close()
+    before = path.read_bytes()
+    monkeypatch.setattr(schema, "STEPS", schema.STEPS[:-1])
+    with pytest.raises(AeError, match="newer"):
+        Store(path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("what", ["text", "another program's"])
+def test_a_file_that_is_not_its_own_is_refused_and_left_alone(path, what):
+    path.parent.mkdir()
+    if what == "text":
+        path.write_text("my notes, which are long enough to be read as a database's start" * 9)
+    else:
+        other = sqlite3.connect(path)
+        other.execute("CREATE TABLE project (id)")
+        other.commit()
+        other.close()
+    before = path.read_bytes()
+    with pytest.raises(AeError):
+        Store(path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows folders are the user's already")
+def test_nobody_else_on_the_laptop_can_read_it(store, path):
+    assert path.parent.stat().st_mode & 0o077 == 0
+
+
+def test_a_closed_store_says_so(store, chat):
+    store.close()
+    store.close()
+    with pytest.raises(AeError):
+        store.say(chat, "One", "1")

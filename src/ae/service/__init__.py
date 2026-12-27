@@ -1,0 +1,77 @@
+"""ae's own service: what was said and decided, and the server that a page talks to.
+
+It keeps projects, conversations and decisions in a database, so they outlive any agent. It runs
+no agents: whoever does gives it a `Runner`.
+"""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any, Callable
+
+from ae import files, settings
+from ae.errors import AeError
+from ae.service.store import Store
+from ae.service.web import Server
+
+PORT = 8137  # the same each time if it's free, as a browser keeps things for each address
+PATIENCE = 1.0  # seconds, for one that's just closing
+
+
+class Runner:
+    """What runs the agents. This one has none, so messages wait.
+
+    Each is called once the change is saved, and should come back at once. The page may send the
+    same thing twice after a lost connection, and then it's called twice.
+    """
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+
+    def said(self, conversation: str) -> None:
+        """The owner said something. `store.waiting` has what no session was given yet."""
+
+    def answered(self, decision: dict[str, Any]) -> None:
+        """The owner answered. `store.answers` has all that a session asked at once."""
+
+    def stop(self, conversation: str) -> None:
+        """Stop what the agent is doing. The conversation goes on."""
+        raise AeError("No agent is working here.")
+
+
+class Service:
+    """It's running from the moment it's made. `url` has the key: never log it or pass it on."""
+
+    def __init__(self, page: Path, make_runner: Callable[[Store], Runner], port: int) -> None:
+        with ExitStack() as opened:
+            folder = settings.data_dir() / "service"
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # The system lets go of it if ae is killed.
+            if not opened.enter_context(files.lock(folder / "lock", PATIENCE)):
+                raise AeError("ae is running already.", "Use that one, or stop it first.")
+            self.store = Store(folder / "ae.db")
+            opened.callback(self.store.close)
+            self.runner = make_runner(self.store)
+            self.server = Server(page, self.store, self.runner, port)
+            opened.callback(self.server.close)
+            self.server.start()
+            self._opened = opened.pop_all()
+
+    @property
+    def url(self) -> str:
+        return f"{self.server.address}/#key={self.server.key}"
+
+    def close(self) -> None:
+        self._opened.close()
+
+    def __enter__(self) -> Service:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+
+def start(page: Path, make_runner: Callable[[Store], Runner] = Runner, port: int = PORT) -> Service:
+    """Serve the page in that folder. If the port is taken, a later one. 0 is any that's free."""
+    return Service(page, make_runner, port)
