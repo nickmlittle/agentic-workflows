@@ -1,4 +1,4 @@
-"""What `scripts/try_sessions.py` prints is passed on, so it can't say whose laptop it was."""
+"""`scripts/try_sessions.py` runs on other people's laptops, and is told about by heart."""
 
 import importlib.util
 import re
@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import TimeoutError as TooLate
 from pathlib import Path
 from queue import SimpleQueue
 from types import SimpleNamespace
@@ -108,6 +109,7 @@ def test_what_uv_says_is_made_plain_too(script, home, monkeypatch, tmp_path, cap
     assert script.main() == 1
     printed = "".join(capfd.readouterr())
     assert "It said: Failed to fetch (an address)" in printed and "shop" not in printed
+    assert "Claude Code: FAILED at step 1, code C\n" in printed
 
 
 def test_a_uv_that_may_not_run_is_said_plainly(script, home, monkeypatch, tmp_path, capfd):
@@ -115,7 +117,7 @@ def test_a_uv_that_may_not_run_is_said_plainly(script, home, monkeypatch, tmp_pa
     monkeypatch.setattr("sys.argv", ["try_sessions.py", "--uv", str(gone), "--folder", str(tmp_path)])
     assert script.main() == 1
     printed = "".join(capfd.readouterr())
-    assert printed.splitlines()[-1].startswith("FAIL  ") and str(tmp_path) not in printed
+    assert "FAIL  " in printed and str(tmp_path) not in printed
 
 
 @pytest.mark.parametrize("only", [[], ["--only", "codex"]])
@@ -136,7 +138,8 @@ def test_tries_codex_when_the_parts_for_claude_are_refused(script, home, monkeyp
     failed = script.main()
     assert tried == ["codex"]
     assert failed == (0 if only else 1)
-    assert ("FAIL" in capfd.readouterr().out) == (not only)
+    claude = "not tried" if only else "FAILED at step 2, code B"
+    assert capfd.readouterr().out.endswith(f"\nClaude Code: {claude}\nCodex: passed, 10 of 10\n")
 
 
 @pytest.fixture
@@ -159,18 +162,18 @@ def test_what_was_not_tried_never_reads_as_passed(script, one_there, home, capfd
     (home / "signed-out").touch()
     script.main()
     printed = capfd.readouterr().out
-    assert "Claude Code: not tried. It isn't signed in" in printed
-    assert "Codex: not tried. It isn't installed" in printed
-    assert printed.endswith("There was nothing to try.\n")
-    assert "passed" not in printed and "Everything worked" not in printed
+    assert printed.endswith(
+        "\nCode D: it isn't signed in.\nThere was nothing to try.\nClaude Code: not tried, code D\n"
+        "Codex: not tried, as it isn't installed or isn't on the PATH\n"
+    )
+    assert "passed" not in printed
 
 
 def test_one_that_passed_does_not_speak_for_the_other(script, one_there, monkeypatch, capfd):
     monkeypatch.setattr(script.Try, "steps", lambda self, folder: self.say(True, "answers"))
     script.main()
     printed = capfd.readouterr().out
-    assert "Claude Code: passed\nCodex: not tried. It isn't installed" in printed
-    assert printed.endswith("Only a part was tried.\n")
+    assert "\nClaude Code: passed, 10 of 10\nCodex: not tried, as it isn't installed" in printed
 
 
 def test_a_sign_in_that_ran_out_is_not_tried_and_a_failure_is_failed(script, one_there, monkeypatch, capfd):
@@ -180,7 +183,8 @@ def test_a_sign_in_that_ran_out_is_not_tried_and_a_failure_is_failed(script, one
         self.turn(self.model)
 
     monkeypatch.setattr(script.Try, "steps", steps)
-    for told, line in (("signed out", "Claude Code: not tried."), ("fail", "Claude Code: FAILED")):
+    for told, line in (("signed out", "Claude Code: not tried, code D\n"),
+                       ("fail", "Claude Code: FAILED at step 3, code G\n")):
         monkeypatch.setattr("sys.argv", ["try_sessions.py", "--here", "--model", told])
         assert script.main() == (1 if told == "fail" else 0)
         assert line in capfd.readouterr().out
@@ -201,8 +205,7 @@ def test_says_that_the_other_was_not_asked_for(script, one_there, monkeypatch, c
     monkeypatch.setattr("sys.argv", ["try_sessions.py", "--here", "--only", "claude"])
     script.main()
     printed = capfd.readouterr().out
-    assert "Codex: not tried, as only the other was asked for" in printed
-    assert printed.endswith("Only a part was tried.\n")
+    assert printed.endswith("\nClaude Code: passed, 10 of 10\nCodex: not tried\n")
 
 
 @pytest.mark.parametrize("asked, yes", [
@@ -299,25 +302,51 @@ class PretendSession:
         self.heard.put(None)
 
 
-@pytest.mark.parametrize("fault, line", [
-    ("", ""),
-    ("trusts", "a folder nobody said yes to is refused"),
-    ("disobeys", "asks before it runs a command, and obeys a no"),
-    ("does not ask", "asks before it runs a command, for a no. It didn't ask"),
-    ("does more", "only asks for what it was told. This got a no: git push; mkdir tried-yes"),
-    ("goes on", "stops in the middle of an answer (finished)"),
-    ("leaves it", "stops, with what it left running"),
-    ("forgets", "remembers after it was stopped and resumed"),
+@pytest.mark.parametrize("fault, step, line", [
+    ("", 0, ""),
+    ("trusts", 3, "refuses a folder nobody said yes to"),
+    ("disobeys", 6, "asks before it runs a command, and obeys a no"),
+    ("does not ask", 6, "asks before it runs a command, for a no. It didn't ask"),
+    ("does more", 7, "only asks for what it was told. This got a no: git push; mkdir tried-yes"),
+    ("goes on", 8, "stops in the middle of an answer (finished)"),
+    ("leaves it", 9, "stops, with what it left running"),
+    ("forgets", 10, "remembers after it was stopped and resumed"),
 ])
-def test_each_step_fails_when_the_tool_does_it_wrong(script, home, capfd, fault, line):
+def test_each_step_fails_when_the_tool_does_it_wrong(script, home, capfd, fault, step, line):
     tool = Pretend(fault)
     try:
-        assert script.Try(tool, "auto").all() == (script.FAILED if fault else script.PASSED)
+        ended = script.Try(tool, "auto").all()
     finally:
         for one in tool.left:
             one.kill(), one.wait()
-    failed = [said for said in capfd.readouterr().out.splitlines() if said.startswith("FAIL")]
-    assert failed[0].startswith(f"FAIL  {line}") if fault else not failed
+    assert ended == (f"FAILED at step {step}, code F" if fault else "passed, 10 of 10")
+    printed = capfd.readouterr().out.splitlines()
+    failed = [said for said in printed if said.startswith("FAIL")]
+    assert failed[0].startswith(f"FAIL  {step:2}. {line}") if fault else not failed
+    # The numbers don't move when one goes wrong.
+    assert [int(said[6:8]) for said in printed if "only asks for" not in said] == list(range(3, 11))
+
+
+def test_a_code_says_what_kind_of_cause_it_was(script):
+    def after(error, cause):
+        error.__cause__ = cause
+        return error
+
+    policy = OSError(22, "This program is blocked by group policy")
+    policy.winerror = 1260
+    for error, code in (
+        (after(sessions.AeError("This laptop wouldn't run it"), policy), "A"),
+        (after(sessions.AeError("This laptop wouldn't run it"), PermissionError(13, "no")), "A"),
+        (sessions.AeError("Claude Code didn't start. This program is blocked by group policy."), "A"),
+        (after(sessions.AeError("couldn't load"), ImportError("_rust")), "B"),
+        (after(sessions.AeError("Claude Code didn't start."), TooLate()), "E"),
+        (script.Failed("It took longer than 90 seconds, so it was stopped."), "E"),
+        (script.Failed("Its turn ended with: failed. API Error: 500"), "G"),
+        (after(sessions.AeError("isn't running any more"), BrokenPipeError(32, "Broken pipe")), "G"),
+    ):
+        assert script.cause(error) == code, error
+    assert script.cause_said("error: Failed to fetch: `x`\n Caused by: invalid peer certificate") == "C"
+    assert script.cause_said("error: No interpreter found") == "G"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a test can't press Ctrl+C there without ending all tests")
@@ -358,6 +387,16 @@ def test_ctrl_c_ends_the_agents_and_names_no_folder(script, one_there, home, tmp
     while process.is_running(left) and time.monotonic() < ended + 10:
         time.sleep(0.01)
     assert not process.is_running(left)
+
+
+def test_always_ends_in_a_line_for_each(script, home, monkeypatch, tmp_path, capfd):
+    monkeypatch.setattr(script.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=b""))
+    monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: SimpleNamespace(wait=lambda: -9))
+    monkeypatch.setattr("sys.argv", ["try_sessions.py", "--uv", "uv", "--folder", str(tmp_path)])
+    assert script.main() == 1
+    assert capfd.readouterr().out.endswith(
+        "\nClaude Code: FAILED at step 2, code G\nCodex: FAILED at step 2, code G\n"
+    )
 
 
 def test_ctrl_c_waits_until_the_agents_are_ended(script, home, monkeypatch, tmp_path):

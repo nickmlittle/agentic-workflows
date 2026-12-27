@@ -1,8 +1,9 @@
 """Tries whether ae can run Claude Code and Codex by itself on this laptop, without a terminal.
 
 It has a short conversation with each one that's installed and signed in, which takes about a
-minute and a little of your allowance. The other is "not tried". What it prints has no names,
-folders, addresses or keys in it, so you can pass it on.
+minute and a little of your allowance. The other is "not tried". It ends in a short line for
+each, such as "Claude Code: FAILED at step 4, code A", which is enough to tell someone. What it
+prints has no names, folders, addresses or keys in it.
 
 On a Mac or Windows, in this folder:
 
@@ -40,6 +41,20 @@ REPO = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 TURN = 90  # seconds, before it gives up on one
 
+LABELS = {"claude": "Claude Code", "codex": "Codex"}
+STEPS = 10  # 1 is getting ready, 2 loading, and the rest are in `Try.steps`
+PASSED, FAILED, NOT_TRIED = f"passed, {STEPS} of {STEPS}", "FAILED", "not tried"
+BLOCKED, NOT_LOADED, NO_DOWNLOAD, NOT_SIGNED_IN, TOO_SLOW, WRONG, OTHER = "ABCDEFG"
+CODES = {
+    BLOCKED: "this laptop didn't let a program start",
+    NOT_LOADED: "a part that ae needs couldn't be loaded",
+    NO_DOWNLOAD: "something couldn't be downloaded",
+    NOT_SIGNED_IN: "it isn't signed in",
+    TOO_SLOW: "it took too long",
+    WRONG: "it did something else than it should",
+    OTHER: "something else, see above",
+}
+
 
 def main() -> int:
     asked = argparse.ArgumentParser(
@@ -52,16 +67,15 @@ def main() -> int:
     asked.add_argument("--model", default="haiku")
     asked.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
     options = asked.parse_args()
+    names = [options.only] if options.only else list(LABELS)
     try:
-        if options.here:
-            return try_them([options.only] if options.only else ["claude", "codex"], options.model)
-        return set_up(options)
+        return try_them(names, options.model) if options.here else set_up(options, names)
     except KeyboardInterrupt:
         print("Stopped.")
         return 1
     except Exception as error:
         say_plainly(type(error), error)
-        return 1
+        return ends({name: failed(1, cause(error)) for name in names})
 
 
 def say_plainly(kind, error, *_) -> None:
@@ -70,16 +84,60 @@ def say_plainly(kind, error, *_) -> None:
     print("Stopped." if stopped else f"FAIL  {kind.__name__}: {plain(str(error))}", flush=True)
 
 
+def failed(step, code) -> str:
+    return f"{FAILED} at step {step}, code {code}"
+
+
+def ends(results) -> int:
+    """The last lines, short enough to pass on by heart."""
+    print()
+    for code, means in CODES.items():
+        if any(result.endswith(f"code {code}") for result in results.values()):
+            print(f"Code {code}: {means}.")
+    if not any(result.startswith((PASSED, FAILED)) for result in results.values()):
+        print("There was nothing to try.")
+    for name, label in LABELS.items():
+        print(f"{label}: {results.get(name, NOT_TRIED)}", flush=True)
+    return 1 if any(result.startswith(FAILED) for result in results.values()) else 0
+
+
+def cause(error) -> str:
+    """Its code. An error can be the consequence of another."""
+    while error:
+        if isinstance(error, PermissionError) or getattr(error, "winerror", None) in (225, 1260, 4551):
+            return BLOCKED
+        if isinstance(error, ImportError):
+            return NOT_LOADED
+        if isinstance(error, TimeoutError) or type(error).__name__ == "TimeoutError":
+            return TOO_SLOW
+        code = cause_said(str(error))
+        if code != OTHER:
+            return code
+        error = error.__cause__
+    return OTHER
+
+
+def cause_said(text: str) -> str:
+    """By the words of a program, as far as they're known."""
+    if re.search(r"group policy|application control|access is denied|permission denied|os error 5\b", text, re.I):
+        return BLOCKED
+    if re.search(r"failed to (fetch|download)|error sending request|dns error|certificate", text, re.I):
+        return NO_DOWNLOAD
+    if re.search(r"didn't answer within|took longer than", text):
+        return TOO_SLOW
+    return OTHER
+
+
 # Getting ready
 
 
-def set_up(options) -> int:
+def set_up(options, names) -> int:
     told = remembered()
     folder = options.folder or told.get("folder")
     uv = options.uv or told.get("uv") or find_uv(folder)
     if not uv:
-        print("There's no uv here. Say where it is with --uv.")
-        return 1
+        print("FAIL   1. gets ready. There's no uv here. Say where it is with --uv.")
+        return ends({name: failed(1, OTHER) for name in names})
     own = Path(tempfile.mkdtemp(prefix="ae-try-", dir=folder or None))
     env = dict(os.environ)
     env.pop("VIRTUAL_ENV", None)
@@ -99,15 +157,18 @@ def set_up(options) -> int:
                 [str(uv), *step], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
             )
             if done.returncode:
-                said = plain(done.stdout.decode("utf-8", errors="replace"), most=2000)
-                print(f"FAIL  uv couldn't get it ready. It said: {said}")
-                print("      If it found no Python, use --python to give one, 3.10 or newer.")
-                return 1
+                said = done.stdout.decode("utf-8", errors="replace")
+                print(f"FAIL   1. gets ready. uv couldn't. It said: {plain(said, most=2000)}")
+                print("          If it found no Python, use --python to give one, 3.10 or newer.")
+                return ends({name: failed(1, cause_said(said)) for name in names})
+        print("ok     1. gets ready", flush=True)
         rest = ["--here", "--model", options.model, *(["--only", options.only] if options.only else [])]
         inner = subprocess.Popen([str(ours), str(Path(__file__).resolve()), *rest], env=env)
         while True:
             try:
-                return inner.wait()
+                code = inner.wait()
+                # Any other means that it was ended before it could say how it went.
+                return code if code in (0, 1) else ends({name: failed(2, OTHER) for name in names})
             except KeyboardInterrupt:  # it was told too, and first ends the agents it started
                 continue
     finally:
@@ -141,45 +202,29 @@ def find_uv(folder):
 def try_them(names, model) -> int:
     import platform
 
-    from ae import sessions
-
     system = f"Windows {platform.version()}" if WINDOWS else f"macOS {platform.mac_ver()[0]}"
-    print(f"\n{system}, {platform.machine()}, Python {platform.python_version()}")
+    print(f"{system}, {platform.machine()}, Python {platform.python_version()}")
     results = {}
-    if "claude" in names:
-        try:
-            import claude_agent_sdk  # noqa: F401
-
-            print("ok    loads what ae needs for Claude Code")
-        except Exception as error:  # a laptop can refuse its compiled parts. Codex doesn't need them
-            print(f"FAIL  loads what ae needs for Claude Code. {plain(str(error))}")
-            results["claude"] = FAILED
     for name in names:
-        if name in results:
+        print(f"\n{LABELS[name]}")
+        try:
+            from ae import sessions
+
+            if name == "claude":
+                import claude_agent_sdk  # noqa: F401
+        except Exception as error:  # a laptop can refuse its compiled parts. Codex doesn't need them
+            print(f"FAIL   2. loads what ae needs for it. {plain(str(error))}")
+            results[name] = failed(2, NOT_LOADED)
             continue
+        print("ok     2. loads what ae needs for it", flush=True)
         tool = sessions.get(name)
         there = tool.find()
-        print(f"\n{tool.label} {plain(there.version) if there else ''}".rstrip())
-        if there:
-            results[name] = Try(tool, model if name == "claude" else sessions.AUTO).all()
-        else:
-            results[name] = f"{NOT_TRIED}. It isn't installed, or isn't on the PATH"
-    print()
-    for name in ("claude", "codex"):
-        results.setdefault(name, f"{NOT_TRIED}, as only the other was asked for")
-        print(f"{sessions.get(name).label}: {results[name]}")
-    if FAILED in results.values():
-        print("Not everything worked. Please pass all of this on.")
-    elif PASSED not in results.values():
-        print("There was nothing to try.")
-    elif len(set(results.values())) > 1:
-        print("Only a part was tried.")
-    else:
-        print("Everything worked.")
-    return 1 if FAILED in results.values() else 0
-
-
-PASSED, FAILED, NOT_TRIED = "passed", "FAILED", "not tried"
+        if not there:
+            results[name] = f"{NOT_TRIED}, as it isn't installed or isn't on the PATH"
+            continue
+        print(f"          its version is {plain(there.version) or 'unknown'}")
+        results[name] = Try(tool, model if name == "claude" else sessions.AUTO).all()
+    return ends(results)
 
 
 class Failed(Exception):
@@ -195,33 +240,39 @@ class Try:
 
     def __init__(self, tool, model) -> None:
         self.tool, self.model = tool, model
-        self.fine = True
+        self.step = 3  # the one it's at
+        self.first = ""  # the first that failed, and its code
 
     def all(self) -> str:
         """How it went, in a few words."""
-        from ae.errors import AeError
         from ae.sessions import SignedOut
 
         folder = Path(tempfile.mkdtemp(prefix="ae-try-"))
         try:
             self.steps(folder.resolve())
         except (SignedOut, NotSignedIn):
-            if self.fine:
-                return f"{NOT_TRIED}. It isn't signed in. Sign in to it in a terminal, then run this again"
-        except (AeError, Failed) as error:
-            self.say(False, str(error))
-        except Exception as error:  # say what it is, without the lines that name this laptop's folders
-            self.say(False, f"{type(error).__name__}: {error}")
+            if not self.first:
+                return f"{NOT_TRIED}, code {NOT_SIGNED_IN}"
+        except Exception as error:
+            self.fails(str(error) or type(error).__name__, cause(error))
         finally:
             self.session and self.session.stop()
             shutil.rmtree(folder, ignore_errors=True)
-        return PASSED if self.fine else FAILED
+        return self.first or PASSED
 
     session = None
 
+    def fails(self, what, code=WRONG) -> None:
+        self.first = self.first or failed(self.step, code)
+        print(f"FAIL  {self.step:2}. {plain(what)}", flush=True)
+
     def say(self, worked, what) -> None:
-        self.fine = self.fine and worked
-        print(f"{'ok  ' if worked else 'FAIL'}  {plain(what)}", flush=True)
+        """How this step went. Each says so once, so that its number is always the same."""
+        if worked:
+            print(f"ok    {self.step:2}. {plain(what)}", flush=True)
+        else:
+            self.fails(what)
+        self.step += 1
 
     def steps(self, folder: Path) -> None:
         from ae.process import is_running
@@ -229,9 +280,10 @@ class Try:
 
         try:
             self.tool.start(Start("ae-try", folder))
-            self.say(False, "a folder nobody said yes to is refused")
+            refused = False
         except NotTrusted:
-            self.say(True, "a folder nobody said yes to is refused")
+            refused = True
+        self.say(refused, "refuses a folder nobody said yes to")
         start = Start("ae-try", folder, (folder,), model=self.model, effort="low")
 
         begun = time.monotonic()
@@ -338,7 +390,7 @@ class Try:
                 yes = bool(allow) and event.what == "run" and is_only(event.text, allow)
                 self.session.answer(event.id, Answer(yes=yes))
                 if allow and not yes:
-                    self.say(False, f"only asks for what it was told. This got a no: {event.text}")
+                    self.fails(f"only asks for what it was told. This got a no: {event.text}")
             elif event.kind == "turn_ended":
                 found["how"] = event.how
                 if event.how == "signed out":
