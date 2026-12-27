@@ -245,13 +245,14 @@ What a sandbox leaves open:
 - **git's store of files,** which all worktrees of a project share. A commit has to write in it.
 - **On Windows, what isn't there yet.** Codex's sandbox can only shut a file that exists, so a builder could add a new `.codex` or `.mcp.json`, or a branch next to its own. Look for those in what it changed.
 - **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
-- **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them. If you sign in to Claude Code itself with a key in a variable, its commands can read that one.
+- **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them, but not a proxy's. What Claude Code or Codex itself signs in with stays, so its commands can read that too. If a program of yours fetches a key for Claude Code (`apiKeyHelper`) and needs a variable for that, name the variable in that setting.
+- **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
 - **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
 - **Servers on this laptop,** once the work has the network. The page of `ae` needs its key, which no agent gets.
 
 With Claude Code on Windows there's one more: a commit runs the project's own git hooks. A builder can't change those, but it can change the settings that some of them read, such as pre-commit's.
 
-A project's tests may need what's shut, such as a port on this laptop. Then the agent says in its report what it couldn't try.
+A project's tests may need what's shut, such as a port on this laptop. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
 
 ## Working on ae
 

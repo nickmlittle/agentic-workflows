@@ -47,6 +47,12 @@ GIT_SETTINGS = {
     "commit.gpgSign": "false", "tag.gpgSign": "false",  # it doesn't get the owner's key
 }
 
+# What git may run around a commit, for a project that keeps them at its top.
+GIT_HOOKS = (
+    "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-merge-commit", "post-merge", "pre-push",
+    "pre-rebase", "post-rewrite", "post-checkout", "reference-transaction", "post-index-change",
+)
+
 
 @dataclass(frozen=True)
 class Job:
@@ -70,7 +76,7 @@ class Outcome(sessions.Event):
     kind = "outcome"
     how: str
     why: str = ""
-    report: Mapping[str, Any] = field(default_factory=dict)  # as in `worker.REPORTS`, if it reported
+    report: Mapping[str, Any] = field(default_factory=dict)  # as in `worker.REPORTS`, only if that's how it ended
     until: float = 0  # for a limit: when it's over, if the tool says so
     session: str = ""  # to go on with it, if there's a conversation
 
@@ -162,8 +168,9 @@ class Worker:
     # Its own threads.
 
     def _work(self) -> None:
-        temporary = Path(tempfile.mkdtemp(prefix="ae-worker-"))
+        temporary = None
         try:
+            temporary = Path(tempfile.mkdtemp(prefix="ae-worker-"))
             outcome = self._run(temporary)
         except sessions.NoSuchSession as error:
             outcome = self._ended(LOST, error)
@@ -173,7 +180,8 @@ class Worker:
             if not isinstance(error, AeError):
                 traceback.print_exc()
             outcome = self._ended(FAILED, error)
-        shutil.rmtree(temporary, ignore_errors=True)
+        if temporary:
+            shutil.rmtree(temporary, ignore_errors=True)
         try:
             self._tell(outcome)
         except Exception:
@@ -341,7 +349,8 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env=_environment(temporary, job.network),
-        without=[name for name, value in os.environ.items() if worker.is_a_key(name, value)],
+        without=[name for name, value in os.environ.items()
+                 if worker.is_a_key(name, value) and not name.startswith("GIT_CONFIG_")],
     )
 
 
@@ -349,7 +358,11 @@ def _environment(temporary: Path, network: bool) -> dict[str, str]:
     place = str(temporary)
     # After what's there already, such as from whoever started ae.
     count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    git = {"GIT_CONFIG_COUNT": str(count + len(GIT_SETTINGS))}
+    git = {"GIT_CONFIG_COUNT": str(count + len(GIT_SETTINGS)), "GIT_CONFIG_PARAMETERS": ""}
+    for number in range(count):  # git counts them, so one with a sign-in is replaced
+        name, value = (os.environ.get(f"GIT_CONFIG_{what}_{number}", "") for what in ("KEY", "VALUE"))
+        if name.lower().endswith(".extraheader") or worker.is_a_key("", name) or worker.is_a_key("", value):
+            git.update({f"GIT_CONFIG_KEY_{number}": "ae.nothing", f"GIT_CONFIG_VALUE_{number}": ""})
     for number, (name, value) in enumerate(GIT_SETTINGS.items(), count):
         git.update({f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value})
     own = {
@@ -388,7 +401,7 @@ def _places(folder: Path) -> tuple[list[Path], list[Path]]:
     hooks = _git(folder, "--git-path", "hooks")
     hooks = hooks.parent if hooks.name == "_" else hooks
     keeps = [
-        *(() if hooks == folder or hooks in folder.parents else (hooks,)),
+        *((folder / name for name in GIT_HOOKS) if hooks == folder else () if hooks in folder.parents else (hooks,)),
         folder / ".git", *(folder / name for name in worker.SETS_UP_TOOLS),
         # What sends git to other settings, which can make it run something.
         *(own / name for name in ("commondir", "gitdir", "config.worktree")),

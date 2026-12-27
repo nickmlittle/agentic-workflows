@@ -78,6 +78,8 @@ def test_what_only_looks_needs_no_yes(command):
     # What a shell reads in another way than it looks.
     "echo hi #'\ntouch x\n#'", 'echo "a”; New-Item x; echo “b"', "echo ‘a’", "cat a,.env", "cat a,~/.ssh/id", "ls env:",
     "echo hi\rrm a", "echo hi\u2028rm a", "echo hi\x00", "cat a > echo", "cat a 2>/dev/nullx", "cat a 2>b", "cat a >/dev/null/../x", "cat < a", "echo a >> pwd",
+    "echo a\n2>&1 touch x", "cat till.py\n2>/dev/null touch x", "echo 'a'#'\nNew-Item x\n#'", "echo {}#'\nNew-Item x\n#'",
+    "echo --% '\nNew-Item x\n#'", "echo @'\n' \"\n'@; New-Item x; #\"", "echo a'b'", "echo 'a''b'", "echo 'say \"hi\"'",
     "git diff C:/a C:/b", "git show HEAD:../x", "git diff /etc/hosts a",
 ])
 def test_what_could_do_more_than_look_does(command):
@@ -86,7 +88,7 @@ def test_what_could_do_more_than_look_does(command):
 
 
 @pytest.mark.parametrize("command", [
-    "git add till.py", "git add -A", "git add .", 'git commit -m "Count beans; once & for all"', "git commit -am x",
+    "git add till.py", "git add -A", "git add .", 'git commit -m "Count beans; once & for all"', 'git commit -m "Fix #12; it\'s ok"', "git commit -am x",
     "git add till.py && git commit -m 'It works'", 'git add a.py && git commit -q -m "One\n\nTwo; three" && git log --oneline -2',
 ])
 def test_only_a_builder_commits_without_a_yes(command):
@@ -97,7 +99,7 @@ def test_only_a_builder_commits_without_a_yes(command):
 @pytest.mark.parametrize("command", [
     'git commit -m "$(rm a)"', 'git commit -m "`rm a`"', "git commit -m x > a", "git commit -m x; rm a", "git commit -m x | sh",
     "git -c core.hooksPath=x commit -m x", "git commit -m x && rm a", "git commit -m 'x", 'git commit -m "$HOME"', "git add ../x",
-    "git commit -F /etc/hosts", "git commit --template=/etc/hosts", "git commit -m x &", "git commit -m x\nrm a",
+    "git commit -F /etc/hosts", "git commit --template=/etc/hosts", "git commit -m x &", "git commit -m 'a'#'\nNew-Item x\n#'", "git commit -m x\nrm a",
 ])
 def test_a_commit_with_more_to_it_needs_one(command):
     assert not worker.needs_no_yes("builder", command)
@@ -105,6 +107,8 @@ def test_a_commit_with_more_to_it_needs_one(command):
 
 @pytest.mark.parametrize("name, value, is_one", [
     ("GITHUB_TOKEN", "x", True), ("AWS_SECRET_ACCESS_KEY", "x", True), ("AWS_ACCESS_KEY_ID", "x", True),
+    ("PGPASSWORD", "x", True), ("MYSQL_PWD", "x", True), ("SSHPASS", "x", True), ("OPENAI_APIKEY", "x", True),
+    ("NPM_CONFIG__AUTH", "x", True), ("PWD", "/a", False), ("OLDPWD", "/a", False), ("GIT_AUTHOR_NAME", "x", False),
     ("npm_token", "x", True), ("DB_PASSWORD", "x", True), ("TOKEN", "x", True), ("GITHUB_PAT", "x", True),
     ("DATABASE_URL", "postgres://shop:made-up@db/shop", True), ("DATABASE_URL", "postgres://db:5432/shop", False),
     ("HTTPS_PROXY", "http://me:made-up@proxy:8080", False), ("PATH", "/bin", False), ("KEYBOARD", "x", False),

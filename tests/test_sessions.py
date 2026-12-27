@@ -112,6 +112,12 @@ class TestClaude(SessionContract):
         monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
         assert env() == {"SHOP_TOKEN": "", "A": "1"}  # or it couldn't sign in
 
+    def test_it_can_still_sign_in_as_its_settings_say(self, open, home):
+        self.owners(home, env={"CLAUDE_CODE_USE_BEDROCK": "1"}, apiKeyHelper="echo $SHOP_LLM_KEY")
+        args = json.loads(open(without=("AWS_SECRET_ACCESS_KEY", "SHOP_LLM_KEY", "SHOP_TOKEN")).hears("args"))
+        env = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["env"]
+        assert env == {"SHOP_TOKEN": ""}
+
     def test_one_that_only_reads_has_no_tool_for_files_in_a_sandbox_either(self, open, box):
         tools, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
         assert not {"Edit", "Write", "NotebookEdit"} & set(tools)
@@ -279,7 +285,7 @@ class TestCodex(SessionContract):
         config = settings["config"]
         assert config["shell_environment_policy"] == {
             "inherit": "all", "exclude": ["SHOP_TOKEN"], "set": {"GH_TOKEN": "none"}}
-        assert config["allow_login_shell"] is False and config["hooks"]
+        assert config["allow_login_shell"] is False and config["hooks"] and config["notify"] == []
         profile = config["permissions"][config["default_permissions"]]
         assert (profile["extends"], profile["network"]) == (":read-only", {"enabled": False})
         assert profile["filesystem"] == {
@@ -300,6 +306,14 @@ class TestCodex(SessionContract):
             open(limits=sessions.Limits(sandbox=box))
         assert refusal.value.next_step
         assert open().hears("say hello") == "hello"
+
+    def test_codex_itself_only_gets_the_keys_it_signs_in_with(self, start, home):
+        """Its commands can look at what it was started with."""
+        wanted = replace(start, without=("SHOP_TOKEN", "SHOP_LLM_KEY", "OPENAI_API_KEY"))
+        assert codex._without(wanted) == {"SHOP_TOKEN": "", "SHOP_LLM_KEY": ""}
+        (home / ".codex").mkdir()
+        (home / ".codex/config.toml").write_text('[model_providers.shop]\nenv_key = "SHOP_LLM_KEY"\n')
+        assert codex._without(wanted) == {"SHOP_TOKEN": ""}
 
     def test_the_owners_hooks_are_off_in_a_sandbox_as_they_run_outside_of_it(self, open, box, home):
         (home / "own-hooks").touch()

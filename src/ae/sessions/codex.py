@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import re
 import shlex
 import threading
 import time
@@ -81,7 +83,7 @@ class CodexSession(Session):
         self._limits: dict[int, dict[str, float]] = {}
         # What it says while it starts waits until the start is over.
         self._program = Program([str(path), "app-server"], start.folder, start.name, self._hear, self._gone,
-                                env=start.env)
+                                env={**_without(start), **start.env})
         try:
             self._starts(tool, start, session)
         except BaseException:
@@ -426,6 +428,18 @@ class CodexSession(Session):
         )
 
 
+def _without(start: Start) -> dict[str, str]:
+    """An agent's commands can look at what Codex itself was started with. So it only gets what it signs in with:
+    its own, and what the owner's settings for it name."""
+    settings = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex", "config.toml")
+    try:
+        named = settings.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        named = ""
+    return {name: "" for name in start.without
+            if not name.upper().startswith(("OPENAI_", "CODEX_")) and not re.search(rf"\b{re.escape(name)}\b", named)}
+
+
 def _profile(start: Start) -> dict[str, Any]:
     """Codex's settings for the sandbox. What's named more exactly counts over what it's in."""
     box = start.limits.sandbox
@@ -438,6 +452,7 @@ def _profile(start: Start) -> dict[str, Any]:
         "default_permissions": PROFILE,
         "permissions": {PROFILE: {
             "extends": ":read-only", "filesystem": files, "network": {"enabled": box.network}}},
+        "notify": [],  # a program of the owner's, which would run outside of it
         # A login shell would read the owner's own settings again, with what `env` takes away.
         "allow_login_shell": False,
         "shell_environment_policy": {"inherit": "all", "exclude": list(start.without), "set": dict(start.env)},

@@ -224,6 +224,15 @@ def test_is_over_whatever_becomes_of_its_outcome(run):
     assert run("limit", tell=tell).wait(20).how == "limit"
 
 
+def test_a_full_disk_is_told_too(run, monkeypatch):
+    def full(**given):
+        raise OSError("No space left")
+
+    monkeypatch.setattr(workers.tempfile, "mkdtemp", full)
+    outcome = ended(run("say hello"))
+    assert outcome.how == "failed" and "No space left" in outcome.why
+
+
 def test_goes_on_with_its_conversation(run):
     first = run("long")
     assert soon(lambda: heard(first, "saying"))
@@ -366,7 +375,28 @@ def test_its_commands_do_not_get_the_owners_keys(start, role, monkeypatch):
     assert {"SHOP_TOKEN", "SHOP_URL"} <= set(start(role).without) and "PATH" not in start(role).without
 
 
-@pytest.mark.parametrize("hooks, kept", [(".githooks", ".githooks/pre-commit"), (".husky/_", ".husky/pre-commit")])
+def test_a_sign_in_in_gits_own_variables_is_replaced_and_git_still_works(start, tree, monkeypatch):
+    given = {"http.https://example.com/.extraheader": "AUTHORIZATION: basic made-up",
+             "url.https://me:made-up@shop/.insteadOf": "shop:", "a.b": "kept"}
+    for number, (name, value) in enumerate(given.items()):
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{number}", name)
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{number}", value)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "3")
+    started = start()
+    assert not [name for name in started.without if name.startswith("GIT_CONFIG")]
+    done = subprocess.run(["git", "config", "--list"], cwd=tree, capture_output=True, text=True,
+                          env={**program.environment("a", "b"), **started.env})
+    assert done.returncode == 0 and "a.b=kept" in done.stdout and "made-up" not in done.stdout
+
+
+def test_shuts_by_name_what_claude_code_would_open(start, tree):
+    """It lets a worktree's agent write in all of the main folder's `.git`, unless it's named."""
+    keeps, common = start().limits.sandbox.keeps, (tree.parent / "shop/.git").resolve()
+    for name in ("config", "hooks", "packed-refs", "HEAD", "refs/heads/main", "refs/tags", "refs/stash"):
+        assert common / name in keeps, name
+
+
+@pytest.mark.parametrize("hooks, kept", [(".", "pre-commit"), (".githooks", ".githooks/pre-commit"), (".husky/_", ".husky/pre-commit")])
 def test_the_projects_own_git_hooks_stay_as_they_are(start, tree, hooks, kept):
     subprocess.run(["git", "config", "core.hooksPath", hooks], cwd=tree, check=True)
     box = start().limits.sandbox

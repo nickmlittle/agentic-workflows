@@ -478,9 +478,14 @@ def _command(
 
 def _variables(start: Start) -> dict[str, str]:
     """An empty one counts as not set. What Claude Code signs in with stays, so its commands have that too."""
-    its = ("ANTHROPIC_", "CLAUDE_", *(
-        prefix for name, prefixes in PROVIDERS.items() if os.environ.get(name) for prefix in prefixes))
-    return {**{name: "" for name in start.without if not name.upper().startswith(its)}, **start.env}
+    if not start.without:
+        return dict(start.env)
+    found = [one for some in _settings_for(start.folder) for one in some]
+    chosen = {name for one in (os.environ, *(_dict(each.get("env")) for each in found)) for name in PROVIDERS if one.get(name)}
+    its = ("ANTHROPIC_", "CLAUDE_", *(prefix for name in chosen for prefix in PROVIDERS[name]))
+    helpers = " ".join(str(each.get("apiKeyHelper") or "") for each in found)
+    without = [name for name in start.without if not name.upper().startswith(its) and name not in helpers]
+    return {**dict.fromkeys(without, ""), **start.env}
 
 
 def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:

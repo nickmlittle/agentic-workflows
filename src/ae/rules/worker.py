@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 from typing import Any, Callable, Mapping, Sequence
 
 from ae.rules import commands, lead
@@ -31,7 +30,9 @@ ENV_FILES = (".env", ".env.local", ".env.*.local", ".env.dev", ".env.development
              ".env.prod", ".env.production")
 
 # Variables that hold one, by their name or by a password in an address. A proxy's is needed to get out.
-KEY_NAME = re.compile(r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PASSWORD|PASSWD|PASSPHRASE|PAT|CREDENTIALS?)$", re.IGNORECASE)
+KEY_NAME = re.compile(
+    r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|PASS|APIKEY|(?<!^OLD)(?<!^)PWD)$",
+    re.IGNORECASE)
 WITH_PASSWORD = re.compile(r"://[^/\s:@]*:[^/\s@]+@")
 
 # Commands that only look, by themselves and in the project. For git it's the word after it, and only
@@ -47,8 +48,16 @@ COMMIT_OPTIONS = frozenset("-m -a -am -A -u -q --message --all --amend --no-edit
 NUMBERED = re.compile(r"(-[nUL]?|--unified=|--max-count=)\d+")
 LOOK_OPTION = re.compile(r"-[\dabcehilnoqstvwxAEFS]+")  # not all that's in a folder, as `.env` is in there too
 SIMPLE = re.compile(r"[\w@%+=:./~ -]+")  # nothing in it means more to a shell. A comma makes two of it in PowerShell
-# What a shell may read in another way than `_parts` does: a comment, quotes that only PowerShell knows,
-# and what only some take for a space or a new line.
+# One piece of a command. What's quoted is a whole word, without other quotes in it. Two kinds of quotes,
+# or a comment right after one, are where shells begin to differ.
+PIECE = re.compile(r"""
+    (?P<space>[ \t]+)
+    | (?P<ends>&&|\|\||[;|\n])
+    | (?P<nothing>2>(?:&1|/dev/null))(?=[ \t\n;|]|$)
+    | (?P<quoted>"[^"']*(?:'[^"']*)*"|'[^"']*')(?=[ \t\n;|&]|$)
+    | (?P<word>(?:[\w@%+=:./~-]|\$\?)+)
+""", re.VERBOSE)
+# Quotes that only PowerShell knows, what a shell works out, and what only some take for a space or a new line.
 ODD = re.compile(r"[`\\“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
 
 MUST, SHOULD, NOTE = "must fix", "should fix", "note"
@@ -151,25 +160,27 @@ def needs_no_yes(
 
 
 def _parts(command: str) -> list[list[str]]:
-    """The words of each command in it. Nothing if a shell would work anything out in it, or write a file."""
-    command = re.sub(r"\s2>(&1|/dev/null)(?=[\s;]|$)", " ", command.replace("\r\n", "\n"))
+    """The words of each command in it. Nothing if it has more than bash and PowerShell read the same way."""
+    command = command.replace("\r\n", "\n")
     if ODD.search(command):
         return []
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()<>\n")
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     parts: list[list[str]] = [[]]
-    try:
-        for word in lexer:
-            if word.startswith("#"):
-                return []
-            if not word.strip(";|&()<>\n"):
-                if word.strip("\n") not in ("&&", "||", ";", "|", ""):
-                    return []
-                parts.append([])
-            else:
-                parts[-1].append(word)
-    except ValueError:  # a quote that doesn't end
-        return []
+    at, fresh = 0, True  # whether a new word can begin here
+    while at < len(command):
+        found = PIECE.match(command, at)
+        if not found or not (fresh or found["space"] or found["ends"]):
+            return []
+        if found["nothing"] and not parts[-1]:  # it's a command to PowerShell
+            return []
+        if found["ends"]:
+            parts.append([])
+        elif found["quoted"]:
+            parts[-1].append(found["quoted"][1:-1])
+        elif found["word"] == "--%":  # PowerShell doesn't read what comes after it
+            return []
+        elif found["word"]:
+            parts[-1].append(found["word"])
+        at, fresh = found.end(), bool(found["space"] or found["ends"])
     return [part for part in parts if part]
 
 
