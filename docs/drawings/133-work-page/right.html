@@ -11,37 +11,37 @@ window.work = {
   "title": "The page for one piece of work",
   "version": "version 1",
   "page": "../128-work/v1.html",
-  "finished": "",
+  "finished": "f5943d8",
   "examples": [
     {
       "says": "Writing \"yes\" approves nothing. Only the question's own choices do.",
-      "mark": "",
+      "mark": "same",
       "how": "A test, and pressed through by a script in a real browser: \"yes\" to the lead and to the builder.",
-      "note": ""
+      "note": "The reviewer wrote \"yes\" to the lead and to the builder. Neither approved anything."
     },
     {
       "says": "While work goes on, the talk with the lead isn't interrupted: the work is one line at the top, and a draft is never lost.",
-      "mark": "",
+      "mark": "same",
       "how": "A test, and pressed through by a script in a real browser, also with the page loaded again in the middle of a sentence.",
-      "note": ""
+      "note": "The reviewer went from half a sentence to the work and back, and it was still there."
     },
     {
       "says": "The merge question names one commit, and keeps apart what ae checked, what the agents say and what nobody checked. If the last changes weren't reviewed, there's no plain yes.",
       "mark": "",
       "how": "Two tests, and pressed through by a script in a real browser.",
-      "note": ""
+      "note": "No mark, as this was changed after the last review. The reviewer found it different: it names one commit, keeps the three apart and has no plain yes without a review, but on a page that stayed open, the files under it could be those of an earlier commit. That's fixed, with a test. On an open page I checked the count of files against git: after something else first, after another review and after main had moved on. No reviewer has seen the fix."
     },
     {
       "says": "Asking for something else at the merge merges nothing.",
       "mark": "",
       "how": "A test, and pressed through by a script in a real browser: main stayed where it was.",
-      "note": ""
+      "note": "No mark, as the heading over what you wanted first was changed after the last review. The reviewer found it the same: main stayed on the same commit through something else first and another review. I pressed through it again after the change."
     },
     {
       "says": "ae is stopped in the middle of a stage and started again: the page says what happened, and the work goes on.",
-      "mark": "",
+      "mark": "same",
       "how": "A test, for a stop and for a kill, and pressed through by a script in a real browser with a kill.",
-      "note": ""
+      "note": "The reviewer ended ae in the middle of the build and started it again. It said what had happened, and the work went on to the merge question."
     }
   ],
   "others": [
@@ -49,8 +49,12 @@ window.work = {
     "\"What changes\" in the merge question. In version 1 it's one line that sums it up. Now it's what you approved, in the words you approved, and it says so. Nobody but an agent could sum up the result, and its words would then stand among the facts.",
     "What else went into main. In version 1 it says what that was called. Now it only says so, and which files clashed.",
     "The network can't be opened for one command. A builder that needs it can only have it for this whole piece of work. You agreed to this when you signed version 1 off.",
-    "If you choose the other AI tool when something is stuck, it says all that this changes, with the model. That press is your whole yes. No choice there is \"the lead's pick\".",
+    "If you choose the other AI tool, as something is stuck or a usage limit is reached, it says all that this changes, with the model. That press is your whole yes. No choice there is \"the lead's pick\".",
     "\"Let this work use the network\" is also there when the checks failed three times, as that can be why.",
+    "In the merge question, \"Says the builder\" stands beside what an agent said that nobody checked, and \"What it said\" opens what the checks printed.",
+    "\"Have it reviewed again first\" doesn't say which review it would be, or that it's only of what changed.",
+    "After a merge that isn't tidied up, the folder and its branch are one line instead of two. The choices say more about what goes.",
+    "If ae refuses something you press on the work, a line at the bottom says why. Version 1 never refuses anything.",
     "Under what an agent is doing, each try has a line \"What it was asked\" that opens.",
     "What a review calls small isn't given to the builder, so it's marked \"Too small to have it fixed\".",
     "After main and the work clashed, or if you wanted something else first, that's a stage of its own in the list. Version 1 has it under \"Final fixes\".",
@@ -362,7 +366,9 @@ window.work = {
   "unchecked": [
     "How it goes with real AI tools: the agents here are made up. It's switched off until ticket 136 is done, and that's when a real one can be tried.",
     "Safari and Firefox, and a real phone. It was looked at in Chromium only, at both sizes.",
-    "A screen reader. The names and the order were built for one, but nobody listened to it."
+    "A screen reader. The names and the order were built for one, but nobody listened to it.",
+    "What was changed after the last review: the files at the merge question, what you added at the approval, the other AI tool at a usage limit, and a few words. It has tests and was pressed through, but no reviewer has read it.",
+    "A merge through GitHub, and a yes to a command that needs the network."
   ],
   "open": [
     "In a terminal, in ae's own folder on the branch 133-work-page: uv run python scripts/try_page.py. It opens the page in your browser.",
