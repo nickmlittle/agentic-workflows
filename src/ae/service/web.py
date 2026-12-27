@@ -1,0 +1,378 @@
+"""Serves the page's files, and its requests as JSON, to this laptop only.
+
+Any site that's open in the browser can reach this address, and so can any program here. So each
+request needs the key, comes under this address's own name, and from ae's own page. The page's own
+files are the exception: they hold nothing private, and a browser can't send a key for them.
+"""
+
+from __future__ import annotations
+
+import errno
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import traceback
+from contextlib import suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from socketserver import TCPServer
+from typing import Any, Callable
+from urllib.parse import parse_qsl
+
+from ae.errors import AeError
+from ae.service import known
+from ae.service.store import Store
+
+HERE = "127.0.0.1"
+WAIT = 20  # seconds, for something to change
+BIGGEST = 1_000_000  # bytes in a request
+LINGER = 1.0  # seconds, for one that's refused to stop sending
+
+KINDS = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+    # So that a slip in the page can't make HTML of what an agent wrote.
+    "frame-ancestors 'none'; require-trusted-types-for 'script'"
+)
+HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": POLICY,
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+
+TEXT, TEXTS, NUMBER = "text", "a list of texts", "a number"
+
+# What each request must have, and what it may have. Its name is the method's in `Requests`.
+GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
+    "state": ({}, {}),
+    "conversation": ({"id": TEXT}, {"before": NUMBER, "most": NUMBER}),
+    "changes": ({"after": NUMBER}, {}),
+}
+POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
+    "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
+    "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {}),
+    "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT}),
+    "stop": ({"conversation": TEXT}, {}),
+}
+
+
+class Refused(Exception):
+    def __init__(self, status: int, why: str) -> None:
+        super().__init__(why)
+        self.status = status
+
+
+class Requests:
+    """What the page can ask for."""
+
+    def __init__(self, store: Store, runner: Any) -> None:
+        self.store, self.runner = store, runner
+
+    def state(self) -> dict:
+        problems = []
+        try:
+            self.store.know(known.names())
+        except AeError as error:
+            problems.append(str(error))
+        state = self.store.state()
+        state["projects"], problem = known.with_folders(state["projects"])
+        return {**state, "problem": " ".join(filter(None, [*problems, problem]))}
+
+    def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict:
+        return self.store.conversation(id, before, most)
+
+    def changes(self, after: int) -> dict:
+        changes = self.store.changes(after, WAIT)
+        return {**changes, "projects": known.with_folders(changes["projects"])[0]}
+
+    def project(self, name: str, folders: list[str], once: str) -> dict:
+        made = self.store.make_project(name, folders, once)
+        return {**made, "project": known.with_folders([made["project"]])[0][0]}
+
+    def say(self, conversation: str, text: str, once: str) -> dict:
+        entry = self.store.say(conversation, text, once)
+        self._tell(self.runner.said, conversation)
+        return {"entry": entry}
+
+    def answer(self, decision: str, choices: list[str] | None = None, words: str = "") -> dict:
+        answered = self.store.answer(decision, choices, words)
+        self._tell(self.runner.answered, answered)
+        return {"decision": answered}
+
+    def stop(self, conversation: str) -> dict:
+        self.store.conversation(conversation, most=1)  # refuses one that isn't there
+        self.runner.stop(conversation)
+        return {}
+
+    def _tell(self, runner: Callable[[Any], None], what: Any) -> None:
+        """It's saved by now, so the page mustn't hear that it failed."""
+        try:
+            runner(what)
+        except Exception:
+            traceback.print_exc()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60  # for a request that never ends
+    server: Server
+
+    def do_GET(self) -> None:
+        self._answer(self._get)
+
+    def do_POST(self) -> None:
+        self._answer(self._post)
+
+    def _get(self) -> None:
+        if self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers:
+            raise Refused(400, "That request has more than it should.")
+        path, _, query = self.path.partition("?")
+        if not path.startswith("/api/"):
+            kind, body = self._file(path)
+            return self._send(200, kind, body)
+        self._must_have_key()
+        name, takes = self._request(path, GETS)
+        self._reply(name, _fitting(_query(query, {**takes[0], **takes[1]}), *takes))
+
+    def _post(self) -> None:
+        self._must_have_key()
+        name, takes = self._request(self.path, POSTS)
+        self._reply(name, _fitting(self._body(), *takes))
+
+    def _reply(self, name: str, given: dict[str, Any]) -> None:
+        self._send_json(200, getattr(self.server.requests, name)(**given))
+
+    def _answer(self, reply: Callable[[], None]) -> None:
+        if not self.server.closed:
+            self._try(reply)
+        if self.server.closed:  # perhaps while it waited for a change
+            self.close_connection = True
+
+    def _try(self, reply: Callable[[], None]) -> None:
+        # The browser may go while it waits, which is no fault.
+        with suppress(ConnectionError, TimeoutError):
+            try:
+                # Another name for this laptop would give some other site this address.
+                if self.headers.get_all("Host") != [self.server.name]:
+                    raise Refused(403, "Open ae at the address it gave.")
+                reply()
+            except Refused as refused:
+                # What's left of the request mustn't be taken for the next one.
+                self.close_connection = True
+                self._send_json(refused.status, {"error": str(refused)})
+            except AeError as error:
+                self._send_json(400, {"error": f"{error} {error.next_step}".strip()})
+            except (ConnectionError, TimeoutError):
+                raise
+            except Exception:
+                traceback.print_exc()
+                self.close_connection = True
+                self._send_json(500, {"error": "Something went wrong in ae. Its log says what."})
+
+    def _must_have_key(self) -> None:
+        given = self.headers.get_all("X-AE-Key") or []
+        ours = self.server.key.encode()
+        if len(given) != 1 or not hmac.compare_digest(given[0].encode("utf-8", "replace"), ours):
+            raise Refused(403, "This page is from an earlier start of ae. Open it again.")
+        if self.headers.get_all("Origin") not in (None, [self.server.address]):
+            raise Refused(403, "Only ae's own page may ask that.")
+
+    def _request(self, path: str, requests: dict) -> tuple[str, tuple]:
+        name = path[len("/api/") :] if path.startswith("/api/") else ""
+        if name not in requests:
+            raise Refused(404, "There's nothing here.")
+        return name, requests[name]
+
+    def _body(self) -> Any:
+        length = self.headers.get_all("Content-Length") or []
+        if "Transfer-Encoding" in self.headers or len(length) != 1:
+            raise Refused(400, "ae can't tell how long that is.")
+        if not re.fullmatch(r"[0-9]{1,9}", length[0]) or int(length[0]) > BIGGEST:
+            raise Refused(400, "That's too much to send at once.")
+        # Another site can send any other kind without the browser asking first.
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+            raise Refused(400, "That should be JSON.")
+        try:
+            return json.loads(self.rfile.read(int(length[0])))
+        except (ValueError, RecursionError):
+            raise Refused(400, "That should be JSON.") from None
+
+    def _file(self, path: str) -> tuple[str, bytes]:
+        """One of the page's own files. Only a name that's exactly one of them will do."""
+        file = _files(self.server.page).get("/index.html" if path == "/" else path)
+        if file is None:
+            raise Refused(404, "There's nothing here.")
+        return KINDS[file.suffix], file.read_bytes()
+
+    def _send_json(self, status: int, body: dict) -> None:
+        # Never as HTML, as agents wrote some of it.
+        self._send(status, "application/json", json.dumps(body, ensure_ascii=False).encode())
+
+    def _send(self, status: int, kind: str, body: bytes) -> None:
+        self.send_response(status)
+        for name, value in HEADERS.items():
+            self.send_header(name, value)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """For what Python itself refuses. Its own answer is HTML, with what was sent in it."""
+        self.close_connection = True
+        with suppress(ConnectionError, TimeoutError):
+            self._send_json(int(code), {"error": "That isn't a request ae takes."})
+
+    def version_string(self) -> str:
+        return "ae"
+
+    def log_message(self, *args: Any) -> None:
+        pass  # what's asked can have the key in it by mistake
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # So that a second one is told the port is taken, rather than sharing it.
+    allow_reuse_address = sys.platform != "win32"
+
+    def __init__(self, page: Path, store: Store, runner: Any, port: int) -> None:
+        self.page, self.closed = page, False
+        self.requests = Requests(store, runner)
+        self.key = secrets.token_urlsafe(32)
+        self._connected: set[socket.socket] = set()
+        self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
+        if "/index.html" not in _files(page):
+            raise AeError(f"There's no page in {page}.", "Install ae again.")
+        for each in range(port, port + 40) if port else (0,):
+            try:
+                super().__init__((HERE, each), Handler)
+                break
+            except OSError as error:
+                # Windows says "not allowed" for a port that another program keeps to itself.
+                if error.errno not in (errno.EADDRINUSE, errno.EACCES):
+                    raise
+        else:
+            raise AeError(
+                f"Ports {port} to {port + 39} are all in use.", "Close what uses them and try again."
+            )
+        self.name = f"{HERE}:{self.server_address[1]}"
+        self.address = f"http://{self.name}"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":  # or another program could take the port over
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        TCPServer.server_bind(self)  # not HTTPServer's, which looks the name up and can take long
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def close(self) -> None:
+        """It ends also for a page that's connected or waits for a change.
+
+        A page that's connected is told so. Its thread ends when the page hangs up: on Windows
+        nothing else wakes it. Until then it answers nothing. One that waits for a change ends
+        with the store.
+        """
+        self.closed = True
+        if self._thread.ident:
+            self.shutdown()
+            self._thread.join()
+        self.server_close()
+        for link in list(self._connected):
+            with suppress(OSError):
+                link.shutdown(socket.SHUT_WR)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        self._connected.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request: Any) -> None:
+        """Hang up, but not on someone who's still sending: they'd lose the answer too."""
+        with suppress(OSError):
+            request.shutdown(socket.SHUT_WR)
+            end = time.monotonic() + LINGER
+            while not self.closed and (left := end - time.monotonic()) > 0:
+                request.settimeout(left)
+                if not request.recv(65536):
+                    break
+        self._connected.discard(request)
+        self.close_request(request)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            traceback.print_exc()
+
+
+def _files(page: Path) -> dict[str, Path]:
+    """The page's files by the path each is asked for. No link, and nothing hidden."""
+    found = {}
+    for folder, folders, names in os.walk(page):
+        folders[:] = [name for name in folders if not name.startswith(".")]
+        for name in names:
+            file = Path(folder, name)
+            if file.suffix in KINDS and not name.startswith(".") and not file.is_symlink():
+                found[f"/{file.relative_to(page).as_posix()}"] = file
+    return found
+
+
+def _query(query: str, takes: dict[str, str]) -> dict[str, Any]:
+    given = parse_qsl(query, keep_blank_values=True)
+    if len(dict(given)) < len(given):
+        raise Refused(400, "That says the same thing twice.")
+    return {
+        name: int(value) if takes.get(name) == NUMBER and re.fullmatch("[0-9]{1,15}", value) else value
+        for name, value in given
+    }
+
+
+def _fitting(given: Any, must: dict[str, str], may: dict[str, str]) -> dict[str, Any]:
+    if not isinstance(given, dict):
+        raise Refused(400, "That should be JSON in { }.")
+    for name in must:
+        if name not in given:
+            raise Refused(400, f"{name} is missing.")
+    fitting = {}
+    for name, value in given.items():
+        wanted = must.get(name) or may.get(name)
+        if wanted is None:
+            raise Refused(400, "That has something this doesn't take.")
+        if value is None and name in may:
+            continue
+        if not _fits(value, wanted) or (value == "" and name in must):
+            raise Refused(400, f"{name} should be {wanted}.")
+        fitting[name] = value
+    return fitting
+
+
+def _fits(value: Any, wanted: str) -> bool:
+    if wanted == NUMBER:
+        return type(value) is int
+    if wanted == TEXTS:
+        return isinstance(value, list) and all(_fits(one, TEXT) for one in value)
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # half a character
+        return False
+    return True

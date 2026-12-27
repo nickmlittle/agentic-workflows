@@ -1,0 +1,715 @@
+"""The service's server, with each of its safety rules tried by someone who'd break it."""
+
+import http.client
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+import pytest
+
+from ae import service, settings
+from ae.errors import AeError
+from ae.service import web
+
+NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
+
+
+class StandIn(service.Runner):
+    """Notes what it's told, and does nothing."""
+
+    def __init__(self, store):
+        super().__init__(store)
+        self.told, self.fails = [], None
+
+    def _note(self, *what):
+        self.told.append(what)
+        if self.fails:
+            raise self.fails
+
+    def said(self, conversation):
+        self._note("said", conversation)
+
+    def answered(self, decision):
+        self._note("answered", decision["id"], decision["choices"], decision["words"])
+
+    def stop(self, conversation):
+        self._note("stop", conversation)
+
+    def close(self):
+        # Its agents' last words can still be saved.
+        self.told.append(("close", self.store.state()["rev"]))
+
+
+@pytest.fixture
+def page(tmp_path):
+    page = tmp_path / "page"
+    (page / "parts").mkdir(parents=True)
+    (page / "index.html").write_text("<p>the page</p>", encoding="utf-8")
+    (page / "app.js").write_text("1", encoding="utf-8")
+    (page / "parts" / "look.css").write_text("p {}", encoding="utf-8")
+    (page / ".hidden.js").write_text("secret", encoding="utf-8")
+    (page / "notes.md").write_text("secret", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
+    return page
+
+
+@pytest.fixture
+def served(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        yield served
+
+
+@pytest.fixture
+def chat(served):
+    return served.store.make_project("Garden")["conversation"]["id"]
+
+
+def ask(url, method="GET", body=None, **headers):
+    """A request exactly as given: no library tidies its path."""
+    at = urlsplit(url)
+    path = url.split(at.netloc, 1)[1].split("#")[0] or "/"
+    link = http.client.HTTPConnection(at.hostname, at.port, timeout=10)
+    link.putrequest(method, path, skip_host="Host" in headers)
+    if body is not None:
+        body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        headers.setdefault("Content_Type", "application/json")
+        headers.setdefault("Content_Length", str(len(body)))
+    for name, value in headers.items():
+        for one in value if isinstance(value, list) else [value]:
+            link.putheader(name.replace("_", "-"), one)
+    link.endheaders(body)
+    answer = link.getresponse()
+    answer.body = answer.read()
+    link.close()
+    return answer
+
+
+def here(served):
+    return served.url.split("/#")[0]
+
+
+def key_of(served):
+    return served.url.split("#key=")[1]
+
+
+def api(served, path, body=None, **headers):
+    headers.setdefault("X_AE_Key", key_of(served))
+    method = headers.pop("method", "GET" if body is None else "POST")
+    answer = ask(f"{here(served)}/api/{path}", method, body, **headers)
+    return answer.status, json.loads(answer.body)
+
+
+def raw(served, text):
+    """Whatever comes back for these bytes, until the server hangs up."""
+    at = urlsplit(served.url)
+    with socket.create_connection((at.hostname, at.port), timeout=10) as link:
+        link.sendall(text.encode())
+        got = b""
+        while True:
+            more = link.recv(65536)
+            if not more:
+                return got.decode()
+            got += more
+
+
+EVERY_REQUEST = [
+    ("GET", "state", None),
+    ("GET", "conversation?id={chat}", None),
+    ("GET", "changes?after=0", None),
+    ("POST", "project", {"name": "Orchard", "folders": [], "once": "1"}),
+    ("POST", "say", {"conversation": "{chat}", "text": "Beans", "once": "1"}),
+    ("POST", "answer", {"decision": "{decision}", "words": "yes"}),
+    ("POST", "stop", {"conversation": "{chat}"}),
+]
+
+
+@pytest.fixture(params=EVERY_REQUEST, ids=[f"{one[0]} {one[1].split('?')[0]}" for one in EVERY_REQUEST])
+def request_of(request, served, chat):
+    """Each request there is, as (path, body, headers) that would work."""
+    decision = served.store.ask(chat, "Beans?")["id"]
+    method, path, body = json.loads(
+        json.dumps(request.param).replace("{chat}", chat).replace("{decision}", decision))
+    return method, path, body
+
+
+def test_every_request_is_in_the_list_above():
+    there = {("GET", name) for name in web.GETS} | {("POST", name) for name in web.POSTS}
+    assert {(method, path.split("?")[0]) for method, path, _ in EVERY_REQUEST} == there
+
+
+# What a page needs.
+
+
+def test_the_page_and_its_files(served):
+    page = ask(served.url)
+    assert (page.status, page.body) == (200, b"<p>the page</p>")
+    assert page.getheader("Content-Type") == "text/html; charset=utf-8"
+    assert ask(here(served) + "/app.js?v=2").getheader("Content-Type").startswith("text/javascript")
+    assert ask(here(served) + "/parts/look.css").body == b"p {}"
+
+
+def test_a_project_with_no_repository_is_made_talked_in_and_opened_again(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        status, made = api(served, "project", {"name": "Garden", "folders": [], "once": "1"})
+        chat = made["conversation"]["id"]
+        assert (status, made["project"]["folders"]) == (200, [])
+        assert api(served, "say", {"conversation": chat, "text": "Beans?", "once": "2"})[0] == 200
+        assert served.runner.told == [("said", chat)]
+    with service.start(page, StandIn, port=0) as served:
+        state = api(served, "state")[1]
+        assert [one["name"] for one in state["projects"]] == ["Garden"]
+        found = api(served, f"conversation?id={chat}")[1]
+        assert [one["text"] for one in found["entries"]] == ["Beans?"]
+        assert found["more"] is False
+
+
+def test_folders_say_whether_they_are_a_repository_and_are_there(served, repo, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    folders = [str(repo), str(plain)]
+    made = api(served, "project", {"name": "Two", "folders": folders, "once": "1"})[1]["project"]
+    assert made["folders"] == [
+        {"path": str(repo), "repository": True, "there": True},
+        {"path": str(plain), "repository": False, "there": True},
+    ]
+    plain.rmdir()
+    kept = api(served, "state")[1]["projects"][0]
+    assert kept["folders"][1] == {"path": str(plain), "repository": False, "there": False}
+
+
+def test_projects_ae_knows_are_there_and_their_settings_stay_as_they_are(served, repo):
+    settings.save_project("shop", settings.ProjectSettings(check_command="make"))
+    settings.save_project("gone", settings.ProjectSettings())
+    settings.project_notes_path("shop").write_text("notes", encoding="utf-8")
+    folder = settings.project_path("shop").parent
+    before = {file.name: file.read_bytes() for file in folder.iterdir()}
+    for _ in range(2):
+        state = api(served, "state")[1]
+        assert {one["name"]: one["folders"][0] for one in state["projects"]} == {
+            "shop": {"path": str(repo), "repository": True, "there": True},
+            "gone": {"path": str(repo.with_name("gone")), "repository": False, "there": False},
+        }
+        assert state["problem"] == ""
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
+
+
+def test_settings_that_cannot_be_read_do_not_keep_the_rest_away(served, chat):
+    settings.save_project("shop", settings.ProjectSettings())
+    settings.settings_path().write_text("{ no", encoding="utf-8")
+    state = api(served, "state")[1]
+    assert [one["name"] for one in state["projects"]] == ["Garden", "shop"]
+    assert "config.json" in state["problem"]
+
+
+def test_an_answer_reaches_the_decision_it_names_and_the_runner(served, chat):
+    options = [{"id": "a", "label": "Now"}, {"id": "b", "label": "Later"}]
+    one, other = (served.store.ask(chat, "When?", options=options) for _ in range(2))
+    body = {"decision": one["id"], "choices": ["b"], "words": " after the frost "}
+    status, got = api(served, "answer", body)
+    assert (status, got["decision"]["words"]) == (200, " after the frost ")
+    assert served.runner.told == [("answered", one["id"], ["b"], " after the frost ")]
+    assert [open["id"] for open in api(served, "state")[1]["decisions"]] == [other["id"]]
+
+
+def test_saying_yes_in_the_conversation_answers_nothing(served, chat):
+    made = served.store.ask(chat, "Shall I delete the beds?")
+    api(served, "say", {"conversation": chat, "text": "yes", "once": "1"})
+    assert api(served, "state")[1]["decisions"] == [made]
+    assert api(served, "answer", {"words": "yes"})[0] == 400  # it has to name one
+
+
+def test_stopping_is_passed_on(served, chat):
+    assert api(served, "stop", {"conversation": chat}) == (200, {})
+    assert served.runner.told == [("stop", chat)]
+    assert api(served, "stop", {"conversation": "nowhere"})[0] == 400
+    assert len(served.runner.told) == 1
+
+
+def test_with_no_agents_there_is_nothing_to_stop(home, page):
+    with service.start(page, port=0) as served:
+        chat = served.store.make_project("Garden")["conversation"]["id"]
+        assert api(served, "say", {"conversation": chat, "text": "Hi", "once": "1"})[0] == 200
+        assert api(served, "stop", {"conversation": chat})[0] == 400
+
+
+def test_what_was_said_is_saved_even_if_the_runner_fails(served, chat, capfd):
+    served.runner.fails = RuntimeError("no agent")
+    status, got = api(served, "say", {"conversation": chat, "text": "Beans", "once": "1"})
+    assert (status, got["entry"]["state"]) == (200, "waiting")
+    assert "no agent" in capfd.readouterr().err
+
+
+def test_an_id_that_looks_like_a_number_is_still_an_id(served):
+    assert api(served, "conversation?id=12345") == (400, {"error": "There's no such conversation."})
+
+
+def test_changes_come_as_they_happen(served, chat):
+    rev = api(served, "state")[1]["rev"]
+    got = []
+    waiting = threading.Thread(target=lambda: got.append(api(served, f"changes?after={rev}")))
+    waiting.start()
+    time.sleep(0.05)  # so that it's most likely waiting already
+    began = time.monotonic()
+    served.store.say(chat, "Beans", "1")
+    waiting.join()
+    assert time.monotonic() - began < 5
+    ((status, changes),) = got
+    assert (status, [one["text"] for one in changes["entries"]]) == (200, ["Beans"])
+
+
+def test_a_page_that_reconnects_gets_what_it_missed_once(served, chat):
+    rev = api(served, "state")[1]["rev"]
+    for number in range(5):
+        served.store.say(chat, str(number), str(number))
+    first = api(served, f"changes?after={rev}")[1]
+    assert [one["text"] for one in first["entries"]] == list("01234")
+    served.store.say(chat, "5", "5")
+    second = api(served, f"changes?after={first['rev']}")[1]
+    assert [one["text"] for one in second["entries"]] == ["5"]
+    assert api(served, f"changes?after={second['rev'] + 1}")[0] == 400
+
+
+# Only this laptop, and only the page.
+
+
+def test_it_listens_on_this_laptop_only(served):
+    assert served.server.server_address[0] == "127.0.0.1"
+    assert here(served).startswith("http://127.0.0.1:")
+
+
+def test_each_request_works_with_the_key(served, request_of):
+    method, path, body = request_of
+    assert api(served, path, body, method=method)[0] == 200
+
+
+def test_no_request_works_without_the_key(served, request_of, chat):
+    method, path, body = request_of
+    before = served.store.state(), served.store.conversation(chat)
+    key = key_of(served)
+    and_key = "&" if "?" in path else "?"
+    tries = [
+        (path, {"X_AE_Key": []}),
+        (path, {"X_AE_Key": ""}),
+        (path, {"X_AE_Key": key[:-1]}),
+        (path, {"X_AE_Key": key + "x"}),
+        (path, {"X_AE_Key": "é"}),
+        (path, {"X_AE_Key": [key, "x"]}),
+        (path, {"X_AE_Key": [], "Cookie": f"key={key}"}),
+        (path, {"X_AE_Key": [], "Authorization": f"Bearer {key}"}),
+        (f"{path}{and_key}key={key}", {"X_AE_Key": []}),
+        (f"{path}{and_key}X-AE-Key={key}", {"X_AE_Key": []}),
+    ]
+    for where, headers in tries:
+        status, answer = api(served, where, body, method=method, **headers)
+        assert (status, list(answer)) == (403, ["error"]), (where, headers)
+    assert (served.store.state(), served.store.conversation(chat)) == before
+    assert served.runner.told == []
+
+
+def test_no_request_works_under_another_name(served, request_of, chat):
+    """As when another site's name is pointed at this laptop."""
+    method, path, body = request_of
+    before = served.store.state(), served.store.conversation(chat)
+    port = urlsplit(served.url).port
+    for host in ("evil.example", f"evil.example:{port}", f"localhost:{port}", "127.0.0.1", "",
+                 f"127.0.0.1:{port + 1}", f"127.0.0.1.evil.example:{port}", [],
+                 [f"127.0.0.1:{port}", "evil.example"]):
+        assert api(served, path, body, method=method, Host=host)[0] == 403, host
+    assert ask(served.url, Host=f"evil.example:{port}").status == 403  # nor the page itself
+    assert (served.store.state(), served.store.conversation(chat)) == before
+    assert served.runner.told == []
+
+
+def test_no_request_works_from_another_site(served, request_of):
+    method, path, body = request_of
+    port = urlsplit(served.url).port
+    for origin in ("https://evil.example", "null", f"http://localhost:{port}",
+                   f"http://127.0.0.1:{port + 1}", f"https://127.0.0.1:{port}"):
+        assert api(served, path, body, method=method, Origin=origin)[0] == 403, origin
+    assert served.runner.told == []
+    assert api(served, path, body, method=method, Origin=here(served))[0] == 200
+
+
+def test_another_site_is_never_told_it_may(served):
+    answer = ask(f"{here(served)}/api/say", "OPTIONS", Origin="https://evil.example",
+                 Access_Control_Request_Method="POST", Access_Control_Request_Headers="x-ae-key")
+    assert answer.status >= 400
+    for found in (answer, ask(served.url), ask(f"{here(served)}/api/state")):
+        assert not [name for name, _ in found.getheaders() if name.lower().startswith("access-control")]
+
+
+def test_a_form_or_plain_text_is_not_a_request(served, chat):
+    """These are what another site can send without asking the browser first."""
+    body = json.dumps({"conversation": chat, "text": "Beans", "once": "1"}).encode()
+    for kind in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", ""):
+        assert api(served, "say", body, Content_Type=kind)[0] == 400
+    assert served.runner.told == []
+
+
+def test_asking_changes_nothing_and_changing_is_not_done_by_asking(served, chat):
+    assert api(served, "say", method="GET")[0] == 404
+    assert api(served, "state", {}, method="POST")[0] == 404
+    for method in ("PUT", "DELETE", "PATCH", "HEAD", "TRACE"):
+        at = urlsplit(served.url)
+        link = http.client.HTTPConnection(at.hostname, at.port, timeout=10)
+        link.request(method, "/api/state", headers={"X-AE-Key": key_of(served)})
+        assert link.getresponse().status == 501
+        link.close()
+
+
+# The key.
+
+
+def test_each_start_has_its_own_key(home, page):
+    keys = set()
+    for _ in range(3):
+        with service.start(page, StandIn, port=0) as served:
+            keys.add(key_of(served))
+    assert len(keys) == 3
+    assert min(map(len, keys)) >= 40
+
+
+def test_the_key_is_in_no_log_no_file_and_no_agents_environment(served, chat, home, capfd):
+    key = key_of(served)
+    api(served, "state")
+    api(served, f"state?key={key}")
+    api(served, f"{key}")
+    api(served, "say", {"conversation": chat, "text": "Beans", key: "1"})
+    ask(f"{here(served)}/{key}")
+    raw(served, f"NONSENSE {key}\r\nX-AE-Key: {key}\r\n\r\n")
+    raw(served, f"GET /api/state HTTP/9.9\r\nX-AE-Key: {key}\r\n\r\n")
+    served.runner.fails = RuntimeError("no agent")
+    api(served, "say", {"conversation": chat, "text": "Beans", "once": "1"})  # says so in the log
+    served.store.changes = None  # so that this one breaks
+    assert api(served, "changes?after=0")[0] == 500
+    out, err = capfd.readouterr()
+    assert "no agent" in err and "TypeError" in err
+    assert key not in out + err
+    assert key not in repr(vars(served.runner)) + repr(served) + repr(served.server)
+    assert key not in str(dict(os.environ))
+    child = subprocess.run([sys.executable, "-c", "import os, sys; print(os.environ, sys.argv)"],
+                           capture_output=True, encoding="utf-8", check=True)
+    assert key not in child.stdout
+    files = [file for file in home.rglob("*") if file.is_file() and file.name != "lock"]
+    assert files
+    assert not [file for file in files if key.encode() in file.read_bytes()]
+
+
+def test_no_answer_has_the_key_in_it(served):
+    key = key_of(served)
+    for answer in (ask(served.url), ask(f"{here(served)}/api/state", X_AE_Key=key),
+                   ask(f"{here(served)}/api/nothing", X_AE_Key=key),
+                   ask(f"{here(served)}/{key}")):
+        assert key not in str(answer.getheaders()) + answer.body.decode()
+
+
+# Agents' words are data.
+
+
+def test_what_an_agent_wrote_is_never_a_page(served, chat):
+    session = served.store.begin_session(chat, "standin")["id"]
+    for event in (
+        {"kind": "said", "id": "m1", "text": NASTY},
+        {"kind": "doing", "id": "t1", "what": NASTY, "about": NASTY},
+        {"kind": "did", "id": "t1", "worked": True, "output": NASTY},
+        {"kind": "asks", "id": "q1", "about": "choice", "what": "", "text": "",
+         "questions": [{"question": NASTY, "options": [{"label": NASTY}]}]},
+    ):
+        served.store.record(session, event)
+    for path in ("state", f"conversation?id={chat}", "changes?after=0"):
+        answer = ask(f"{here(served)}/api/{path}", X_AE_Key=key_of(served))
+        assert answer.getheader("Content-Type") == "application/json"
+        assert answer.getheader("X-Content-Type-Options") == "nosniff"
+        assert NASTY in str(json.loads(answer.body))  # unchanged, for the page to show as text
+
+
+def test_nothing_sent_comes_back_as_html(served):
+    for path in (f"/{NASTY}", f"/api/{NASTY}", f"/api/conversation?id={NASTY}"):
+        answer = ask(here(served) + path.replace(" ", "%20"), X_AE_Key=key_of(served))
+        assert answer.getheader("Content-Type") == "application/json"
+    for text in (f"{NASTY.replace(' ', '')} / HTTP/1.1\r\n\r\n", f"GET / {NASTY}\r\n\r\n"):
+        got = raw(served, text)
+        assert "text/html" not in got and "<script" not in got
+
+
+def test_a_page_may_run_only_its_own_files_and_reach_only_ae(served):
+    answer = ask(served.url)
+    rules = dict(
+        rule.strip().split(" ", 1) for rule in answer.getheader("Content-Security-Policy").split(";"))
+    assert rules.pop("default-src") == "'none'"
+    assert rules.pop("img-src") == "'self' data:"
+    assert {rules.pop(f"{one}-src") for one in ("script", "style", "font", "connect")} == {"'self'"}
+    assert rules.pop("require-trusted-types-for") == "'script'"  # text can't be made HTML by mistake
+    assert set(rules) == {"base-uri", "form-action", "frame-ancestors"}
+    assert set(rules.values()) == {"'none'"}
+    assert answer.getheader("Cache-Control") == "no-store"
+    assert answer.getheader("Referrer-Policy") == "no-referrer"
+    assert not re.search("python", answer.getheader("Server") or "", re.I)
+
+
+# The page's folder, and nothing else.
+
+
+@pytest.mark.parametrize("path", [
+    "/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/parts/../../secret.txt",
+    "/parts/../app.js", "/./app.js", "/..\\secret.txt", "/%2e%2e%5csecret.txt",
+    "/parts\\look.css", "/.hidden.js", "/notes.md", "/parts", "/parts/", "/app.js/", "/app.js%00",
+    "/app.js%20", "/app.js.", "/app.js::$DATA", "/APP.JS", "/C:/Windows/win.ini", "/con.js",
+    "/nothing.js", "/%ff.js", "app.js", "http://127.0.0.1/app.js",
+])
+def test_only_the_pages_own_files(served, path):
+    answer = raw(served, f"GET {path} HTTP/1.1\r\nHost: {urlsplit(served.url).netloc}\r\n"
+                         "Connection: close\r\n\r\n")
+    assert answer.startswith("HTTP/1.1 404 "), answer
+    assert "secret" not in answer
+
+
+def test_no_link_leads_out_of_the_page(served, page, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "in.js").write_text("secret", encoding="utf-8")
+    try:
+        (page / "link.js").symlink_to(outside / "in.js")
+        (page / "folder").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Windows makes links only for some")
+    for path in ("/link.js", "/folder/in.js"):
+        assert ask(here(served) + path).status == 404
+
+
+# Requests that aren't right.
+
+
+# Numbered, as a test's name can't be as long as one of these.
+@pytest.mark.parametrize("body", ids=map(str, range(15)), argvalues=[
+    b"", b"{", b"[]", b'"say"', b"null", b"\xff\xfe", b"[" * 100_000,
+    b'{"conversation": "C", "text": "Beans"}',
+    b'{"conversation": "C", "text": "Beans", "once": ""}',
+    b'{"conversation": "C", "text": "Beans", "once": "1", "by": "lead"}',
+    b'{"conversation": "C", "text": 5, "once": "1"}',
+    b'{"conversation": "C", "text": null, "once": "1"}',
+    b'{"conversation": ["C"], "text": "Beans", "once": "1"}',
+    b'{"conversation": "C", "text": "half \\ud800", "once": "1"}',
+    b'{"conversation": "nowhere", "text": "Beans", "once": "1"}',
+])
+def test_a_body_that_is_not_right_is_refused(served, chat, body, capfd):
+    status, answer = api(served, "say", body.replace(b'"C"', json.dumps(chat).encode()))
+    assert (status, list(answer)) == (400, ["error"])
+    assert served.store.conversation(chat)["entries"] == []
+    assert capfd.readouterr().err == ""
+
+
+@pytest.mark.parametrize("path, body", [
+    ("project", {"name": "Garden", "folders": "/", "once": "1"}),
+    ("project", {"name": "Garden", "folders": [5], "once": "1"}),
+    ("project", {"name": "Garden", "folders": ["beds"], "once": "1"}),
+    ("answer", {"decision": "D", "choices": "a"}),
+    ("answer", {"decision": "D", "choices": [["a"]]}),
+    ("answer", {"decision": "D", "choices": ["\ud800"]}),
+    ("answer", {"decision": "D"}),
+    ("conversation", None),
+    ("conversation?id=nowhere", None),
+    ("conversation?id=C&id=C", None),
+    ("conversation?id=C&before=-1", None),
+    ("conversation?id=C&most=many", None),
+    ("conversation?id=C&more=1", None),
+    ("changes", None),
+    ("changes?after=x", None),
+    ("changes?after=99999999999999999999", None),
+])
+def test_other_requests_that_are_not_right(served, chat, path, body, capfd):
+    decision = served.store.ask(chat, "When?", options=[{"id": "a", "label": "Now"}])
+    before = served.store.state()
+    if body and "decision" in body:
+        body["decision"] = decision["id"]
+    assert api(served, path.replace("=C", f"={chat}"), body)[0] == 400
+    assert served.store.state() == before
+    assert capfd.readouterr().err == ""
+
+
+def test_a_huge_or_unmeasured_body_is_refused_unread(served):
+    for length in ("99999999", "-1", "many", "", ["5", "6"]):
+        assert api(served, "say", b"", Content_Length=length)[0] == 400
+    assert api(served, "say", b"0\r\n\r\n", Content_Length=[], Transfer_Encoding="chunked")[0] == 400
+
+
+def test_a_refusal_is_heard_by_one_who_is_still_sending(served):
+    """Hanging up on what isn't read yet can take the answer away with it."""
+    at = urlsplit(served.url)
+    with socket.create_connection((at.hostname, at.port), timeout=10) as link:
+        link.sendall(f"POST /api/say HTTP/1.1\r\nHost: {at.netloc}\r\n"
+                     "Content-Length: 500000\r\n\r\n".encode())
+        for _ in range(5):
+            link.sendall(b"x" * 100_000)
+            time.sleep(0.01)
+        assert link.recv(65536).startswith(b"HTTP/1.1 403 ")
+
+
+def test_one_who_never_stops_sending_is_hung_up_on(served, monkeypatch):
+    monkeypatch.setattr(web, "LINGER", 0.05)
+    at = urlsplit(served.url)
+    with socket.create_connection((at.hostname, at.port), timeout=10) as link:
+        link.sendall(b"NONSENSE\r\n\r\n")
+        with pytest.raises(OSError):
+            for _ in range(500):
+                link.sendall(b"x")
+                time.sleep(0.01)
+
+
+def test_what_follows_a_refused_request_is_not_taken_for_another(served, chat):
+    """A body with a whole request in it, which has the key."""
+    host = urlsplit(served.url).netloc
+    say = json.dumps({"conversation": chat, "text": "Beans", "once": "1"})
+    inside = (f"POST /api/say HTTP/1.1\r\nHost: {host}\r\nX-AE-Key: {key_of(served)}\r\n"
+              f"Content-Type: application/json\r\nContent-Length: {len(say)}\r\n\r\n{say}")
+    for outside in (
+        f"POST /api/say HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
+        f"GET / HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
+        f"GET / HTTP/1.1\r\nHost: {host}\r\nTransfer-Encoding: chunked\r\n\r\n",
+        f"PUT / HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
+    ):
+        assert raw(served, outside + inside).count("HTTP/1.1 ") == 1
+    assert served.store.conversation(chat)["entries"] == []
+
+
+# One at a time, and closing.
+
+
+def test_one_service_for_each_data_folder(served, home, page, monkeypatch):
+    with pytest.raises(AeError, match="already"):
+        service.start(page, StandIn, port=0)
+    assert api(served, "state")[0] == 200  # the first isn't disturbed
+    monkeypatch.setenv("AE_DATA_DIR", str(home / "another"))
+    with service.start(page, StandIn, port=0) as other:
+        assert api(other, "state")[0] == 200
+
+
+ANOTHER = """
+import subprocess, sys
+from pathlib import Path
+from ae import service
+served = service.start(Path(sys.argv[1]), port=0)
+child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+print(child.pid, flush=True)
+input()
+"""
+
+
+def test_one_that_was_killed_is_not_in_the_way(home, page):
+    """Nor is a program it had started, which outlives it here."""
+    from ae import process
+
+    other = subprocess.Popen([sys.executable, "-c", ANOTHER, str(page)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, encoding="utf-8")
+    with other:
+        assert process.is_running(int(other.stdout.readline()))
+        with pytest.raises(AeError, match="already"):
+            service.start(page, port=0)
+        other.kill()
+        other.wait()
+        with service.start(page, port=0) as served:
+            assert api(served, "state")[0] == 200
+
+
+def test_a_port_that_is_taken_is_passed_over(served, home, page, monkeypatch):
+    taken = urlsplit(served.url).port
+    monkeypatch.setenv("AE_DATA_DIR", str(home / "another"))
+    with service.start(page, port=taken) as other:
+        assert urlsplit(other.url).port > taken
+        assert api(served, "state", X_AE_Key=key_of(other))[0] == 403
+
+
+def test_a_connected_page_hears_at_once_that_ae_has_closed(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        at = urlsplit(served.url)
+        link = http.client.HTTPConnection(at.hostname, at.port, timeout=5)
+        link.request("GET", "/")
+        link.getresponse().read()
+    assert link.sock.recv(1) == b""
+    link.close()
+
+
+def test_nothing_is_taken_in_while_the_runner_closes(home, page):
+    """It can take a while, and a page that's connected can still send."""
+
+    class Slow(StandIn):
+        def close(self):
+            body = json.dumps({"conversation": chat, "text": "Too late", "once": "1"})
+            with pytest.raises((http.client.HTTPException, OSError)):
+                link.request("POST", "/api/say", body, headers)
+                link.getresponse()
+            link.close()
+            time.sleep(0.05)
+            self.said_late = self.store.waiting(chat)
+
+    with service.start(page, Slow, port=0) as served:
+        chat = served.store.make_project("Garden")["conversation"]["id"]
+        at = urlsplit(served.url)
+        headers = {"X-AE-Key": key_of(served), "Content-Type": "application/json"}
+        link = http.client.HTTPConnection(at.hostname, at.port, timeout=5)
+        link.request("GET", "/api/state", headers=headers)
+        link.getresponse().read()
+    assert served.runner.said_late == []
+    assert served.runner.told == []
+
+
+def test_the_runner_hears_that_ae_is_closing(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        assert served.runner.told == []
+    assert [one[0] for one in served.runner.told] == ["close"]
+
+
+def test_the_runner_is_closed_too_if_the_start_fails(home, page):
+    made = []
+
+    def make(store):
+        made.append(StandIn(store))
+        return made[-1]
+
+    with pytest.raises(AeError, match="page"):
+        service.start(page / "nowhere", make, port=0)
+    assert [one[0] for one in made[0].told] == ["close"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows folders are the user's already")
+def test_nobody_else_on_the_laptop_can_read_it(served):
+    assert (settings.data_dir() / "service").stat().st_mode & 0o077 == 0
+
+
+def test_a_start_that_fails_leaves_nothing_behind(home, page, monkeypatch):
+    def fail(store):
+        raise AeError("no agents")
+
+    with pytest.raises(AeError, match="no agents"):
+        service.start(page, fail, port=0)
+    with pytest.raises(AeError, match="page"):
+        service.start(page / "nowhere", port=0)
+    with service.start(page, port=0) as served:
+        assert api(served, "state")[0] == 200
+
+
+def test_closing_ends_it_for_a_page_that_is_connected_or_waiting(home, page):
+    served = service.start(page, StandIn, port=0)
+    at, headers = urlsplit(served.url), {"X-AE-Key": key_of(served)}
+    idle, waits = (http.client.HTTPConnection(at.hostname, at.port, timeout=10) for _ in range(2))
+    idle.request("GET", "/api/state", headers=headers)
+    rev = json.loads(idle.getresponse().read())["rev"]
+    waits.request("GET", f"/api/changes?after={rev}", headers=headers)
+    time.sleep(0.05)  # so that it's most likely waiting
+    began = time.monotonic()
+    served.close()
+    served.close()
+    assert time.monotonic() - began < 3
+    with pytest.raises((http.client.HTTPException, OSError)):
+        idle.request("GET", "/api/state", headers=headers)
+        idle.getresponse()
+    with pytest.raises(OSError):
+        ask(served.url)
+    idle.close()
+    waits.close()
