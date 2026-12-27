@@ -69,6 +69,7 @@ class CodexSession(Session):
         self._last = 0
         self._asked: dict[str, tuple[Any, str, Mapping[str, Any]]] = {}  # question -> its own id for it
         self._changes: dict[str, str] = {}  # of files, by the action that makes them
+        self._changing: dict[str, tuple[str, ...]] = {}  # which files
         self._turn = ""
         self._idle = threading.Event()
         self._sending = threading.Lock()
@@ -276,11 +277,13 @@ class CodexSession(Session):
             return
         if kind == "fileChange":
             self._changes[id] = _changes(item)
+            self._changing[id] = _all_files(item)
         with self._lock:
             if id not in self._actions and (action[1] or over):  # a search has no words at first
                 self._doing(id, *action)
             if over:
                 self._changes.pop(id, None)
+                self._changing.pop(id, None)
                 worked = item.get("status", "completed") == "completed" and not item.get("exitCode")
                 self._did(id, worked, _output(item))
 
@@ -348,7 +351,10 @@ class CodexSession(Session):
     def _never(self, method: str, given: Mapping[str, Any]) -> bool:
         """What this agent can't do, so the owner isn't asked."""
         if method == "item/fileChange/requestApproval":
-            return not self._start.limits.edits
+            files = self._changing.get(given.get("itemId") or "", ())
+            if given.get("grantRoot"):  # a yes would count for more in there
+                files = (*files, str(Path(given["grantRoot"], "any")))
+            return not self._start.limits.may_change(self._folder, *files)
         command = _plain(str(given.get("command") or ""))
         return method == "item/commandExecution/requestApproval" and commands.is_one_of(
             command, self._start.limits.never
@@ -439,6 +445,12 @@ def _plain(command: str) -> str:
 
 def _files(item: Mapping[str, Any]) -> str:
     return ", ".join(str(one["path"]) for one in item.get("changes") or [])
+
+
+def _all_files(item: Mapping[str, Any]) -> tuple[str, ...]:
+    """Also where one is moved to."""
+    kinds = [(one, one.get("kind") or {}) for one in item.get("changes") or []]
+    return tuple(str(file) for one, kind in kinds for file in (one["path"], kind.get("move_path")) if file)
 
 
 def _changes(item: Mapping[str, Any]) -> str:

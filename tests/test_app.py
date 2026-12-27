@@ -51,7 +51,7 @@ PAGE = app.Path(service.__file__).with_name("page")
 
 
 def test_the_page_has_only_files_that_can_be_served(home):
-    names = {file.name for file in PAGE.iterdir() if not file.name.startswith(("OFL", "."))}
+    names = {file.name for file in PAGE.iterdir() if not file.name.startswith(".")}
     assert {f"/{name}" for name in names} == set(service.web._files(PAGE))
     html = (PAGE / "index.html").read_text(encoding="utf-8")
     # The page's policy lets nothing else in.

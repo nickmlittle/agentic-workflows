@@ -11,7 +11,7 @@ from ae.errors import AeError
 from ae.rules import backlog
 from ae.service import leads as leads_file
 from ae.service.desk import tickets_of
-from ae.service.leads import Leads, lock_for
+from ae.service.leads import Leads
 from ae.service.store import Store
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
@@ -364,6 +364,9 @@ def test_a_project_without_a_folder_works_in_one_that_ae_keeps(bench, chat, home
     bench.hears(chat, "Beans?")
     folder = bench.tool.last.start.folder
     assert folder.is_dir() and home in folder.parents and list(folder.iterdir()) == []
+    # Nowhere else can it write, and there only after a yes.
+    limits = bench.tool.last.start.limits
+    assert (limits.edits, limits.writes_in) == (False, folder)
 
 
 # Permissions
@@ -480,7 +483,7 @@ def test_a_lead_can_look_up_what_was_said_and_decided(bench, chat, lead):
 def test_a_fresh_lead_has_the_records_and_not_the_conversation(bench, chat, lead):
     one = bench.store.ask(chat, "Which bed?", options=[{"id": "1", "label": "One"}, {"id": "2", "label": "Two"}])
     bench.answer(one, ["2"])
-    bench.until(lambda: not bench.store.untold(chat), "it told")
+    bench.hears(chat, "Which bed?")  # it was told, and answers
     bench.idle()
     bench.leads.fresh(chat)
     note = bench.note(chat, "fresh")
@@ -532,14 +535,14 @@ def test_its_lead_is_here_or_in_a_terminal_never_in_both(bench, known, monkeypat
     monkeypatch.setattr(agents, "lead_of", lambda project: None)
     bench.leads.again(chat)
     bench.hears(chat, "Beans?")
-    with files.lock(lock_for("shop"), 0) as free:
+    with agents.only_lead("shop", 0) as free:
         assert not free
     bench.idle()
     bench.now += leads_file.IDLE
     bench.leads._of(chat).wake()
 
     def let_go():
-        with files.lock(lock_for("shop"), 0) as free:
+        with agents.only_lead("shop", 0) as free:
             return free
 
     bench.until(let_go, "its place")

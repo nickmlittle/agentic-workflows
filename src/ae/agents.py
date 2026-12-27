@@ -300,6 +300,18 @@ def lead_of(project: str) -> Agent | None:
     return refresh(agent) if agent and agent.role == LEAD else None
 
 
+@contextmanager
+def only_lead(project: str, patience: float = 1) -> Iterator[bool]:
+    """Holds a project's one place for a lead: `ae app` while it has one, `ae start` as it opens one.
+
+    Gives False if another has it.
+    """
+    path = settings.data_dir() / "service" / "leads" / f"{settings.project_path(project).stem}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with files.lock(path, patience) as free:
+        yield free
+
+
 def last(name: str) -> Agent | None:
     """The task's agent, which has stopped. None if there was none. Refuses if it's still open."""
     agent = _load(name)

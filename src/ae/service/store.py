@@ -171,12 +171,18 @@ class Store:
             if min(place, last) > self._one("conversation", conversation)["seen"]:
                 self._put("conversation", conversation, seen=min(place, last))
 
-    def trouble(self, conversation: str, how: str, why: str = "", until: float | str = "") -> None:
-        """Why no agent works here now. The same again, with nothing in between, is noted once."""
-        data = {"how": how, "until": until}
+    def trouble(
+        self, conversation: str, how: str, why: str = "", until: float | str = "", cut: bool = False
+    ) -> None:
+        """Why no agent works here now. The same again, with nothing in between, is noted once.
+
+        `cut` is whether it came in the middle of an answer.
+        """
+        data = {"how": how, "until": until, "cut": cut}
         with self._change():
             now = self._trouble_now(conversation)
             if now and now["data"]["how"] == how:
+                data["cut"] = cut or bool(now["data"].get("cut"))
                 self._put("entry", now["id"], text=why, data={**data, "again": _now()})
             else:
                 self.trouble_over(conversation)
@@ -277,10 +283,12 @@ class Store:
                                    else "It was settled without your answer.", id)
             elif kind == "turn_ended":
                 how = event.get("how") or "failed"
+                last = self._all("entry", "session = ?", session, order="place DESC LIMIT 1")
+                cut = bool(last) and last[0]["by"] == "lead" and last[0]["kind"] in ("message", "activity")
                 self._stopped(session, "done" if how == "finished" else "cut off")
                 self._put("session", session, state="ready")
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
-                    self.trouble(conversation, how, event.get("why") or "", event.get("until") or "")
+                    self.trouble(conversation, how, event.get("why") or "", event.get("until") or "", cut)
                 elif how != "finished":
                     self._note(conversation, session, event.get("why") or "",
                                {"how": how, "until": event.get("until") or ""})

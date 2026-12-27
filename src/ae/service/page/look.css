@@ -1,16 +1,4 @@
-@font-face {
-  font-family: "JetBrains Mono";
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("JetBrainsMono.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Onest";
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("Onest.woff2") format("woff2");
-}
-/* The Mixed look: short things in the terminal's typeface, anything longer than a line in Onest.
+/* The system's font for everything that's read, and a terminal's for code, commands and files.
    Amber means "this needs you", and nothing else has it. */
 :root {
   color-scheme: dark;
@@ -25,11 +13,12 @@
   --needs-you: #ffb84d;
   --on-needs-you: #2a1a00;
   --bad: #ff9c8c;
-  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  --words: "Onest", system-ui, sans-serif;
-  --term: 400 15px/24px var(--mono);
-  --prose: 400 16px/25px var(--words);
-  --small: 400 14px/21px var(--words);
+  --mono: "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --term: 400 15px/24px var(--ui);
+  --prose: 400 16px/26px var(--ui);
+  --small: 400 14px/21px var(--ui);
+  --bright: #ffffff;
   --gutter: 28px;
   --row: 36px;
 }
@@ -113,7 +102,7 @@ code, pre {
   border-bottom: 1px solid var(--fill);
 }
 #top h1 {
-  font: 800 19px/24px var(--mono);
+  font: 800 19px/24px var(--ui);
 }
 #top h1 button {
   min-height: 40px;
@@ -142,7 +131,7 @@ code, pre {
 }
 #places h2 {
   margin-bottom: 8px;
-  font: 700 16px/24px var(--mono);
+  font: 700 16px/24px var(--ui);
 }
 .place {
   display: grid;
@@ -166,7 +155,7 @@ code, pre {
 .place .name small {
   margin-inline-start: 1ch;
   color: var(--quiet);
-  font: 400 14px/24px var(--mono);
+  font: 400 14px/24px var(--ui);
 }
 .place .state {
   color: var(--quiet);
@@ -306,7 +295,7 @@ code, pre {
 #head h2 {
   min-width: 0;
   overflow: hidden;
-  font: 700 16px/24px var(--mono);
+  font: 700 16px/24px var(--ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -429,7 +418,7 @@ code, pre {
 }
 .note .plain {
   margin-inline-start: 1ch;
-  font: 14px/24px var(--mono);
+  font: 14px/24px var(--ui);
 }
 .spin {
   display: inline-block;
@@ -458,7 +447,7 @@ code, pre {
 details > summary {
   min-height: 28px;
   color: var(--quiet);
-  font: 14px/26px var(--mono);
+  font: 14px/26px var(--ui);
   cursor: pointer;
   list-style: none;
 }
@@ -468,7 +457,7 @@ summary::-webkit-details-marker {
 summary .more {
   margin-inline-start: 1.5ch;
   white-space: nowrap;
-  font: 14px/24px var(--mono);
+  font: 14px/24px var(--ui);
   color: var(--quiet);
   text-decoration: underline;
   text-decoration-color: var(--edge);
@@ -486,7 +475,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   padding: 8px 12px;
   border-radius: 5px;
   background: var(--raised);
-  font: 14px/23px var(--mono);
+  font: 14px/23px var(--ui);
 }
 .did > li {
   display: grid;
@@ -511,7 +500,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   max-width: 74ch;
 }
 .brief h3 {
-  font: 700 14px/22px var(--mono);
+  font: 700 14px/22px var(--ui);
 }
 
 /* What needs you */
@@ -519,7 +508,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   margin-top: 14px;
 }
 .ask h3 {
-  font: 700 16px/24px var(--mono);
+  font: 700 16px/24px var(--ui);
 }
 .ask .body {
   display: grid;
@@ -630,7 +619,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .changes summary {
   padding: 0;
   color: var(--ink);
-  font: 400 15px/24px var(--words);
+  font: 400 15px/24px var(--ui);
 }
 .res {
   color: var(--quiet);
@@ -650,7 +639,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 }
 .was dt {
   color: var(--quiet);
-  font: 14px/21px var(--mono);
+  font: 14px/21px var(--ui);
 }
 .was dd {
   margin: 0;
@@ -703,7 +692,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   background: var(--raised);
 }
 .wrong h3 {
-  font: 700 15px/24px var(--mono);
+  font: 700 15px/24px var(--ui);
 }
 .wrong p {
   max-width: 68ch;
@@ -839,7 +828,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   :root {
     --gutter: 14px;
     --row: 44px;
-    --term: 400 14px/23px var(--mono);
+    --term: 400 14px/23px var(--ui);
   }
   /* One thing at a time: the projects, or a conversation */
   #app[data-view="talk"] {
@@ -942,3 +931,16 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .ask .field { margin: 0; }
 .ask .field + .choices, .choices + .field { margin-top: 0; }
 .choices .pick { color: var(--quiet); font: var(--small); }
+
+/* What has to line up, or is typed in a terminal */
+.mark, .spin, .box, .choices button::before { font-family: var(--mono); }
+.did > li > div { font: 13px/23px var(--mono); }
+.prose code { font-size: .88em; }
+.prose strong { color: var(--bright); font-weight: 650; }
+
+/* The name stays whole. A long folder gives way in its middle */
+#head h2 { flex: 0 0 auto; max-width: 70%; }
+#head .kind { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+#head .kind span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#head .kind span:last-child { flex: none; }
+@media (max-width: 699px) { #head .kind { display: none; } #head h2 { flex: 0 1 auto; } }

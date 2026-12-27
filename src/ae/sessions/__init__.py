@@ -84,6 +84,16 @@ class Limits:
     edits: bool = True  # without, it gets no tool that changes files. A command still could
     never: Sequence[str] = ()
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
+    writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time
+
+    def may_change(self, folder: Path, *files: str) -> bool:
+        """Whether it may ask the owner to change these. They can be written from `folder` on."""
+        if self.edits:
+            return True
+        if not self.writes_in or not files:
+            return False
+        inside = self.writes_in.resolve()  # wherever a link in it leads
+        return all(file and inside in (folder / file).resolve().parents for file in files)
 
 
 @dataclass(frozen=True)

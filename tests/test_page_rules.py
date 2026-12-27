@@ -49,6 +49,13 @@ def test_a_conversation_in_the_order_it_is_drawn():
     assert js("r.sumUp(steps)", steps=items[1]["steps"]) == "Read 1 file, ran 1 command"
 
 
+def test_a_limit_is_in_the_conversation_only_if_it_cut_something_off():
+    entries = [entry(1, by="lead", text="Hello"), entry(2, "note", "ae", session=None, how="limit", cut=False)]
+    assert [one["k"] for one in js("r.items(e, new Map())", e=entries)] == ["lead"]
+    entries[1]["data"].update(cut=True, over=True)
+    assert [one["k"] for one in js("r.items(e, new Map())", e=entries)] == ["lead", "note"]
+
+
 def test_it_says_when_the_lead_is_at_work():
     got = js("[r.items([e], new Map(), true), r.items([e, a], new Map(), true), r.items([e, q], new Map([['d', d]]), true)]",
              e=entry(1, text="Hi"), a=entry(2, "activity", "lead", "ls", what="run"),

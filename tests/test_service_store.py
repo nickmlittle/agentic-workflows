@@ -234,7 +234,8 @@ def test_a_turn_that_did_not_finish_says_so_and_keeps_its_words(store, chat, ses
     half, note = entries(store, chat)
     assert (half["text"], half["state"]) == ("Half a", "cut off")
     assert (note["kind"], note["by"], note["text"]) == ("note", "ae", "Because.")
-    assert note["data"] == {"how": how, "until": "18:00"}
+    cut = {"cut": True} if how in ("limit", "signed out") else {}
+    assert note["data"] == {"how": how, "until": "18:00", **cut}
     assert store.state()["sessions"][0]["state"] == "ready"
 
 
@@ -963,6 +964,13 @@ def test_trouble_is_noted_once_while_it_lasts(store, chat, session):
     assert [one["data"].get("over") for one in entries(store, chat)] == [True, True]
     store.trouble(chat, "missing")
     assert len(entries(store, chat)) == 3
+
+
+def test_a_limit_before_a_word_was_said_cut_nothing_off(store, chat, session):
+    store.given(store.say(chat, "Beans?", "1")["id"], session)
+    store.record(session, {"kind": "turn_began"})
+    store.record(session, {"kind": "turn_ended", "how": "limit"})
+    assert entries(store, chat)[-1]["data"]["cut"] is False
 
 
 def test_a_new_lead_says_that_it_took_over_and_from_what(store, chat, session):

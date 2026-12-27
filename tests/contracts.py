@@ -653,6 +653,19 @@ class SessionContract:
         assert not agent.only("did", events).worked
         assert [event.text for event in agent.turn("run echo hi") if event.kind == "asks"] == ["echo hi"]
 
+    def test_one_that_may_write_in_one_folder_asks_there_and_is_refused_elsewhere(self, open, folder):
+        (folder / "notes").mkdir()
+        agent = open(limits=sessions.Limits(edits=False, writes_in=folder / "notes"))
+        agent.answer = sessions.Answer(yes=True)
+        for file in ("prices.txt", str(folder / "prices.txt"), "notes/../prices.txt", "notes"):
+            events = agent.turn(f"edit {file}")
+            assert not [event for event in events if event.kind == "asks"], file
+            assert not agent.only("did", events).worked
+        for file in ("notes/prices.txt", str(folder / "notes" / "new" / "prices.txt")):
+            events = agent.turn(f"edit {file}")
+            assert agent.only("asks", events).text == file
+            assert agent.only("did", events).worked
+
     def test_nothing_is_not_sent(self, open):
         agent = open()
         with pytest.raises(AeError):

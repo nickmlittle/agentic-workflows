@@ -53,6 +53,7 @@ OURS = "ae"  # what ae's own tools are kept under
 # owner's, as those could change something too.
 ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent",
               "Skill", "TaskStop")
+WRITES = ("Edit", "Write")
 # How long each part of the allowance is for, in hours.
 ALLOWANCES = {"five_hour": 5, "seven_day": 168}
 
@@ -249,6 +250,9 @@ class ClaudeSession(Session):
         command = str(given.get("command") or "") if _action(tool, given)[0] == RUN else ""
         if commands.is_one_of(command, self._start.limits.never):
             return PermissionResultDeny(message="You can't do that yourself.")
+        what, about = _action(tool, given)
+        if what == EDIT and not self._start.limits.may_change(self._start.folder, about):
+            return PermissionResultDeny(message="You can't change that file.")
         id = new_id()
         waiting = self._waiting[id] = self._loop.create_future()
         self._given[id] = given
@@ -402,7 +406,8 @@ def _command(path: Path, start: Start, session: str, wanted: str, files: Path) -
         servers = {"mcpServers": {OURS: {"type": "sdk", "name": OURS}}}
         command += ["--mcp-config", in_file("tools.json", json.dumps(servers))]
     if not start.limits.edits:
-        command += ["--strict-mcp-config", "--tools", ",".join(ONLY_LOOKS)]
+        also = WRITES if start.limits.writes_in else ()
+        command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
     rules = _rules(start)
     if rules:
         command += ["--settings", in_file("settings.json", json.dumps({"permissions": rules}))]
@@ -416,8 +421,10 @@ def _rules(start: Start) -> dict[str, list[str]]:
         allow.append(f"Read({_inside(place) if place.is_dir() else _place(place)})")
     deny = _commands(*start.limits.never)
     if not start.limits.edits:
-        deny += ["Edit", "Write", "NotebookEdit"]
-    return {name: rules for name, rules in (("allow", allow), ("deny", deny)) if rules}
+        deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
+    # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
+    ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
+    return {name: rules for name, rules in (("allow", allow), ("deny", deny), ("ask", ask)) if rules}
 
 
 def _server(tools: Sequence[Tool]) -> Any:
@@ -510,7 +517,7 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
     if tool == "ExitPlanMode":
         return Asks(id, PERMISSION, what, "Go ahead with this plan", str(given.get("plan") or ""))
     if tool in ("Write", "NotebookEdit"):
-        detail = str(given.get("content") or given.get("new_source") or "")
+        detail = "\n".join(f"+{line}" for line in str(given.get("content") or given.get("new_source") or "").splitlines())
     elif tool == "Edit":
         old, new = (str(given.get(name) or "").splitlines() for name in ("old_string", "new_string"))
         detail = "\n".join([*(f"-{line}" for line in old), *(f"+{line}" for line in new)])

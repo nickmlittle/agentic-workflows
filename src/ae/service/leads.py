@@ -36,13 +36,6 @@ MISSING, SIGNED_OUT, NO_FOLDER, ELSEWHERE, CANT_START = (
 )
 
 
-def lock_for(name: str) -> Path:
-    """Whoever holds it has the project's lead: this service, or for a moment `ae start`."""
-    folder = settings.data_dir() / "service" / "leads"
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    return folder / f"{name}.lock"
-
-
 class Trouble(AeError):
     def __init__(self, how: str, why: str) -> None:
         super().__init__(why)
@@ -335,9 +328,11 @@ class Lead:
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
-                lead.ROLE.format(project=project["name"]), self._store.briefing(row["id"]) or self._briefing()]),
+                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"])), self._store.briefing(row["id"]) or self._briefing()]),
             tools=Desk(self._store, project, self._conversation).tools(),
-            limits=sessions.Limits(edits=False, never=lead.NEVER, may_read=self._may_read(project)),
+            limits=sessions.Limits(
+                edits=False, never=lead.NEVER, may_read=self._may_read(project),
+                writes_in=None if with_folders([project])[0][0]["folders"] else folder),
         )
         if row["state"] != "starting":
             self._store.resume_session(row["id"])
@@ -396,7 +391,7 @@ class Lead:
         self._has_place.close()
         if not name:
             return
-        if not self._has_place.enter_context(files.lock(lock_for(name), 1)):
+        if not self._has_place.enter_context(agents.only_lead(name)):
             raise Trouble(ELSEWHERE, "This project's lead is being opened in a terminal.")
         other = agents.lead_of(name)
         if other and other.status != STOPPED:

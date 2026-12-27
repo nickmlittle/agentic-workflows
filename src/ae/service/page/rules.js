@@ -34,8 +34,7 @@ export function items(entries, decisions, working = false) {
       if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept' }[decision.kind] || 'ask', decision });
     } else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
     else if (one.session || one.data.how === LIMIT) {
-      const before = list.at(-1);
-      if (one.data.how !== LIMIT || before?.k === 'lead') list.push({ ...base, k: 'note', how: one.data.how, text: one.text });
+      if (one.data.how !== LIMIT || one.data.cut) list.push({ ...base, k: 'note', how: one.data.how, text: one.text });
     }
   }
   list.forEach((it, i) => {
@@ -134,7 +133,7 @@ export function standing({ entries, list, session, seen, here, folder }) {
   if (ask) return { you: true, about: ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : '') };
   const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.text) : '';
   if (session?.state === 'working') return { work: 'Working', about };
-  if (session?.state === 'starting' && waiting(entries).length) return { work: 'Starting', about };
+  if (session?.state === 'starting') return { work: 'Starting', about };
   const fresh = entries.filter((one) => one.place > seen && isNews(one)).length;
   if (fresh && !here) return { fresh, about };
   return { at: said?.at || 0, about: about || folder || 'Say hello to its lead' };
@@ -144,9 +143,12 @@ export const isNews = (one) => one.by !== 'owner' && ((one.kind === 'message' &&
 
 export function heading(decision) {
   if (decision.kind !== 'permission') return decision.question;
-  const what = { run: 'run this', edit: 'change this file', web: 'look at this address', read: 'read this' }[decision.about.what] || 'do this';
+  const what = { run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this' }[decision.about.what] || 'do this';
   return `May the lead ${what}?`;
 }
+
+/** A file in the folder that ae keeps for a project, without where that is. */
+export const inPlace = (path) => path.replace(/^.*[\\/]service[\\/]places[\\/][^\\/]+[\\/]/, '');
 
 /** The last part of a path, on a Mac or Windows. */
 export const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || '';

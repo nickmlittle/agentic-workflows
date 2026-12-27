@@ -29,7 +29,9 @@ const homeless = (path) => path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').r
 /** All about one conversation, worked out once for each time the page is drawn. */
 function look(id) {
   const chat = kept.conversations.get(id), project = kept.projects.get(chat.project), entries = entriesOf(id), session = sessionOf(id);
-  const list = rules.items(entries, kept.decisions, session?.state === 'working');
+  const list = rules.items(entries, kept.decisions, session?.state === 'working' && !ui.down);
+  // It can't say so itself any more. Once it's back, its own note takes the place of this one.
+  if (ui.down === 'down' && session?.state === 'working' && !rules.open(list)) list.push({ id: 'cut', k: 'note', how: 'ae stopped', text: '', at: Date.now(), place: Infinity });
   const folder = project.folders[0] ? homeless(project.folders[0].path) : '';
   const trust = [...kept.decisions.values()].filter((one) => one.conversation === id && one.kind === 'trust').at(-1);
   const p = { id, chat, project, name: project.name, folder, entries, session, list, trouble: ui.down ? null : rules.trouble(entries), refused: trust?.state === 'answered' && trust.choices[0] === 'no', trust };
@@ -211,7 +213,7 @@ function opens(key, head, words, inside) {
   return el;
 }
 
-const NOTES = { interrupted: ['-', 'You stopped it.'], failed: ['!', 'The lead stopped before it had answered. What you wrote is kept.'], 'ae stopped': ['!', 'Cut off when ae stopped. What you wrote is kept.'], ended: ['!', 'The lead closed by itself. What you wrote is kept.'], limit: ['-', 'Cut off by the usage limit. It carries on by itself afterwards.'] };
+const NOTES = { interrupted: ['-', 'You stopped it.'], failed: ['!', 'Claude Code stopped before it had answered. What you wrote is kept.'], 'ae stopped': ['!', 'Cut off when ae stopped. What you wrote is kept.'], ended: ['!', 'Claude Code closed before it had answered. What you wrote is kept.'], limit: ['-', 'Cut off by the usage limit. It carries on from here afterwards.'] };
 const DRAW = {
   day: (it) => h('div', { class: 'day' }, it.text),
   new: () => h('div', { class: 'new' }, 'New'),
@@ -226,7 +228,7 @@ const DRAW = {
     return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out))))))));
   },
   note(it, p) {
-    const [mark, words] = NOTES[it.how] || NOTES.failed;
+    const [mark, usual] = NOTES[it.how] || NOTES.failed, words = p.session?.tool === 'codex' ? usual.replace('Claude Code', 'Codex') : usual;
     return marked(mark, mark === '!' ? 'bad' : '', h('div', { class: 'note' }, words, it.text && it.how !== 'interrupted' && ` ${it.text}`, rules.canCarryOn(p.list, it) && !p.working && !p.queue.length && canSend(p) && button('Carry on', carryOn)));
   },
   fresh: (it) => marked('-', '', opens(it.id, 'A fresh lead took over, with everything on record', 'What it was told', h('div', { class: 'brief' }, it.told.split('\n\n').map((part) => { const [head, ...rest] = part.split('\n'); return rest.length ? h('section', {}, h('h3', {}, head), prose(rest.join('\n'))) : h('p', {}, head); })))),
@@ -238,8 +240,8 @@ const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ 
 
 function drawAsk(it, p) {
   const { decision } = it, { kind, about } = decision, head = rules.heading(decision), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : p.folder;
-  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind === 'permission' ? `It's done in ${folder || 'the folder ae keeps for this project'}, as you.` : '';
-  const exact = kind === 'trust' ? folder : kind === 'permission' ? decision.question : '';
+  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : `It runs in ${folder || `the folder ae keeps for ${p.name}`}, as you. It can read and change files there.`;
+  const exact = kind === 'trust' ? folder : kind === 'permission' ? rules.inPlace(decision.question) : '';
   const replaced = decision.replaces && kept.decisions.get(decision.replaces);
   const before = decision.replaces && h('p', { class: 'muted' }, replaced ? `Now it's: ${replaced.question} ${rules.answered(replaced)}. ` : 'This would change something you decided before. ', `Why change it: ${decision.replaces_why}`);
   if (decision.state === 'withdrawn') return marked('-', '', opens(it.id, `Not answered: ${exact || head}`, 'Show', h('div', { class: 'did' }, h('p', {}, head), h('p', { class: 'muted' }, decision.why))));
@@ -249,13 +251,14 @@ function drawAsk(it, p) {
     const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', no: 'No' }[decision.choices[0]]}: ${rules.oneLine(exact)}` : `${head} ${rules.answered(decision)}`;
     return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
-  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, no: kind === 'permission' && 'It carries on without.' };
+  const writes = about.what === 'edit', line = (one) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, one.replace(/^[-+]/, '') || ' ');
+  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, no: kind === 'permission' && (about.what === 'edit' ? 'It stays in this conversation.' : 'It carries on without.') };
   const detail = (one) => (decision.kind === 'question' ? one.detail : small_[one.id]);
-  const label = (one) => (kind === 'permission' ? { yes: 'Yes, this once' }[one.id] || one.label : one.label);
+  const label = (one) => (kind === 'permission' ? { yes: about.what === 'edit' ? 'Yes, write it' : 'Yes, this once' }[one.id] || one.label : one.label);
   const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
     kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(ui.own === decision.id), onclick: () => { ui.own = ui.own === decision.id ? '' : decision.id; ui.typed = ''; changed(); tail()?.querySelector('.field input')?.focus(); } }, h('span', {}, 'Something else')));
   const words = kind === 'question' && !decision.replaces && (ui.own === decision.id || !decision.options.length) && field('Your answer', 'Answer', (text) => { if (!text) return 'There\'s no answer in that.'; answer(decision, null, text); return ''; });
-  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, kind === 'permission' && about.detail && `\n\n${about.detail}`), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
+  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, about.detail), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
 function tickBox(decision, id, ...words) {
@@ -269,7 +272,7 @@ function drawTicks(decision) {
 }
 function drawSet(it, p) {
   const { decision } = it, set = rules.set(decision), on = ticks(decision), open = set.state === 'open', busy = p.working || Boolean(ui.down);
-  const result = (row) => (row.res === 'made' ? ['✓', '', ''] : row.res === 'failed' ? ['!', 'bad', ` · not made. ${row.problem}`] : row.res ? ['', '', ''] : ['-', '', ' · left as it was']);
+  const result = (row) => (row.res === 'made' ? ['✓', '', ''] : row.res === 'failed' ? ['!', 'bad', ` · not made, ${row.problem.replace(/\.$/, '')}`] : row.res ? ['', '', ''] : ['-', '', ' · left as it was']);
   const line = (row) => { const [mark, cls, words] = result(row); return [h('span', { class: `box mark ${cls}`, 'aria-hidden': 'true' }, ' ', mark || spin()), h('span', { class: 'what' }, h('b', {}, row.what), ` ${row.title}`, h('span', { class: `res ${cls}` }, words, row.made.length > 0 && ` · it's ${row.made.join(', ')}`))]; };
   const list = h('ul', { class: 'changes' }, set.rows.map((row) => h('li', { class: open ? (on.has(row.id) ? '' : 'off') : row.chosen ? '' : 'off' }, open ? tickBox(decision, row.id, h('b', {}, row.what), ` ${row.title}`) : line(row), h('div', { class: 'rest' }, opens(`${it.id}${row.id}+`, row.why, 'Exact change', h('dl', { class: 'was' }, h('dt', {}, 'Now'), h('dd', {}, row.now), h('dt', {}, 'Then'), h('dd', {}, row.then)))))));
   const all = set.rows.length;
@@ -322,7 +325,7 @@ function drawPlaces(all) {
   $('back').classList.toggle('you', others > 0);
   const state = (p) => { const { s } = p; return h('span', { class: `state ${s.you ? 'you' : s.fresh ? 'fresh' : ''}` }, s.work && [spin(), ' '], s.you && '● ', s.you ? 'Needs you' : s.work || (s.fresh ? `${s.fresh} new` : s.at ? shortDay(s.at) : 'Nothing said yet'), drafts[p.id] && p.id !== ui.view && ' · draft'); };
   redraw($('places').firstElementChild, banner(), how && wrong(how), problem && h('p', { class: 'muted' }, problem), all.length > 0 && h('h2', {}, 'Talk to a lead'),
-    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === ui.view, onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), h('span', { class: `last ${p.s.you ? 'wants' : ''}` }, p.s.about))))),
+    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === ui.view && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), h('span', { class: `last ${p.s.you ? 'wants' : ''}` }, p.s.about))))),
     ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
 }
 function drawAdd(some) {
@@ -345,7 +348,7 @@ function rows(p) {
   if (talk?.more) list.push({ id: 'earlier', k: 'earlier', n: talk.earlier });
   let was = '', news = false;
   for (const it of p.list) {
-    const d = it.id === 'thinking' ? was : day(it.at);
+    const d = ['thinking', 'cut'].includes(it.id) ? was || day(Date.now()) : day(it.at);
     if (d !== was) list.push({ id: `day${d}`, k: 'day', text: d });
     was = d;
     if (ui.news && !news && it.place >= ui.news) { news = true; list.push({ id: 'new', k: 'new' }); }
@@ -422,7 +425,9 @@ function drawDock(p) {
   const state = how ? STATES[how.how] || (until(how) ? `waits until ${until(how)}` : 'waits') : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'working' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
   if (fresher('head', [p.id, p.name, state, p.folder])) {
     $('name').textContent = p.name;
-    $('kind').textContent = p.folder || 'no repository';
+    const last = p.folder.search(/[\\/][^\\/]*$/); // what's before it gives way when there's no room
+    $('kind').title = p.folder;
+    $('kind').replaceChildren(...(last > 0 ? [h('span', {}, p.folder.slice(0, last)), h('span', {}, p.folder.slice(last))] : [h('span', {}, p.folder || 'no repository')]));
     $('lead').replaceChildren(...[(p.working && !asks) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
     $('lead').className = how && !limit ? 'bad' : asks && !how ? 'you' : '';
   }
@@ -434,7 +439,7 @@ function drawDock(p) {
   $('stop').hidden = !p.working || Boolean(ui.down);
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything' : `Say anything to ${p.name}'s lead`;
-  if (fresher('keys', [ui.hint, p.working, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, words, run]) => button(name, () => { hint(''); run().then(() => changed()); }, '', { title: words })), !ui.hint && h('span', { id: 'hint' }, p.working ? 'Esc stops it' : 'Shift+Enter for a new line'));
+  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, words, run]) => button(name, () => { hint(''); run().then(() => changed()); }, '', { title: words })), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : 'Shift+Enter for a new line'));
 }
 function hint(words) { ui.hint = words; }
 
