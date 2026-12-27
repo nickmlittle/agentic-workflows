@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import threading
 import time
 from concurrent.futures import Future
@@ -29,6 +30,7 @@ from ae.sessions import never
 from ae.sessions.program import WINDOWS, Program
 from ae.settings import AUTO
 
+MAC = sys.platform == "darwin"
 ANSWERS_WITHIN = 30  # seconds
 AGAIN_AFTER = 0.5
 # "untrusted" asks before anything but looking. A yes counts for that one thing, which then
@@ -69,7 +71,7 @@ class CodexSession(Session):
 
     def __init__(self, tool: Codex, path: Path, start: Start, session: str) -> None:
         super().__init__()
-        self._start = start
+        self._start, self._path = start, path
         self._folder = start.folder
         self._effort = {} if start.effort == AUTO else {"effort": start.effort}
         self._requests: dict[int, Future] = {}
@@ -170,7 +172,7 @@ class CodexSession(Session):
         proxies = [_dict(_dict(one.get("features")).get(PROXY)) for one in found]
         lets_out = ruled or any(set(proxy) - {"enabled"} for proxy in proxies) or _has_network_rule(start.folder)
         return {
-            **_profile(start, profile, here=not lets_out),
+            **_profile(start, profile, self._path, here=not lets_out),
             # The programs of add-ons run outside of the sandbox, and can be the project's own. Codex wants
             # the rest of it too, as it doesn't know a project's yet.
             "mcp_servers": {name: {**_dict(server), "enabled": False} for one in reversed(found)
@@ -499,15 +501,20 @@ def _has_network_rule(folder: Path) -> bool:
         return True
 
 
-def _profile(start: Start, name: str, here: bool = True) -> dict[str, Any]:
+def _profile(start: Start, name: str, program: Path, here: bool = True) -> dict[str, Any]:
     """Codex's settings for the sandbox. What's named more exactly counts over what it's in.
 
-    `here` is whether servers on this laptop can be opened without opening more.
+    `program` is Codex itself. `here` is whether servers on this laptop can be opened without opening more.
     """
     box = start.limits.sandbox
     files = {str(_real(path)): "write" for path in box.writes}
     files.update({str(_real(path)): "read" for path in box.keeps})
     files.update({str(_real(path)): "deny" for path in box.hides})
+    for place in map(_real, box.hides):
+        if place in _real(program).parents:  # its own tools for files are the same program, in the sandbox
+            files[str(place / _real(program).relative_to(place).parts[0])] = "read"
+    if MAC:  # what's typed in the owner's terminals. That shuts one that a command opens for itself too
+        files["/dev/ttys*"] = "deny"
     for folder in box.hides_in:
         files.update({f"{_real(folder).as_posix()}/**/{name}": "deny" for name in box.hides_named})
     # Not tried on Windows, so not there.
@@ -521,7 +528,8 @@ def _profile(start: Start, name: str, here: bool = True) -> dict[str, Any]:
         "notify": [],  # a program of the owner's, which would run outside of it
         # A login shell would read the owner's own settings again, with what `env` takes away.
         "allow_login_shell": False,
-        "shell_environment_policy": {"inherit": "all", "exclude": list(start.without), "set": dict(start.env)},
+        "shell_environment_policy": {"inherit": "all", "exclude": [*start.without, *start.not_for_commands],
+                                     "set": dict(start.env)},
         **({"windows": {"sandbox": "elevated"}} if WINDOWS else {}),
     }
 

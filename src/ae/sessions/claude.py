@@ -49,6 +49,7 @@ DOES = {
     "Task": (HELPER, "description"),
     "Agent": (HELPER, "description"),
 }
+ITS_PROXIES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 ASKS = "AskUserQuestion"
 OURS = "ae"  # what ae's own tools are kept under
 # What one that may not edit has besides ae's own. No other of its tools, and no add-ons of the
@@ -462,7 +463,7 @@ def _command(
         command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
     rules = _rules(start, no_sandbox)
     settings: dict[str, Any] = {"permissions": rules} if rules else {}
-    if start.env or start.without:  # also here, as the owner's own settings can set them again
+    if start.env or start.without or start.not_for_commands:  # also here, as the owner's own settings can set them again
         settings["env"] = _variables(start)
     if box:
         # They run outside of the sandbox, and can run a script or settings that the agent may change.
@@ -478,14 +479,16 @@ def _command(
 
 def _variables(start: Start) -> dict[str, str]:
     """An empty one counts as not set. What Claude Code signs in with stays, so its commands have that too."""
+    # What it gives its commands in place of the usual proxies is its sandbox's own. It reads no others itself.
+    odd = [name for name in start.not_for_commands if name.lower() not in ITS_PROXIES]
     if not start.without:
-        return dict(start.env)
+        return {**dict.fromkeys(odd, ""), **start.env}
     found = [one for some in _settings_for(start.folder) for one in some]
     chosen = {name for one in (os.environ, *(_dict(each.get("env")) for each in found)) for name in PROVIDERS if one.get(name)}
     its = ("ANTHROPIC_", "CLAUDE_", *(prefix for name in chosen for prefix in PROVIDERS[name]))
     helpers = " ".join(str(each.get("apiKeyHelper") or "") for each in found)
     without = [name for name in start.without if not name.upper().startswith(its) and name not in helpers]
-    return {**dict.fromkeys(without, ""), **start.env}
+    return {**dict.fromkeys((*without, *odd), ""), **start.env}
 
 
 def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:

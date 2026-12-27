@@ -16,7 +16,6 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from ae import settings
 from ae.errors import AeError
@@ -29,17 +28,6 @@ HOUR = 60 * 60
 KEPT = 30_000  # letters of what it said, from the end, where the reason is
 LOOKS_EVERY = 0.2
 SANDBOX = "/usr/bin/sandbox-exec"
-
-# Besides a worker's: what browsers, shells and AI tools remember. A browser keeps the key of ae's page too.
-REMEMBERS = (
-    "Library/Cookies", ".codex", ".claude", ".claude.json",
-    *(f"Library/Application Support/{name}" for name in (
-        "Google", "Chromium", "Firefox", "Microsoft Edge", "BraveSoftware", "Arc", "Vivaldi", "com.operasoftware.Opera",
-        "Claude", "Code", "1Password")),
-    "Library/Safari", "Library/WebKit", "Library/HTTPStorages", "Library/Containers", "Library/Group Containers",
-    ".zsh_history", ".zsh_sessions", ".bash_history", ".bash_sessions", ".python_history", ".node_repl_history",
-)
-ENV_FILES = (*worker.ENV_FILES, ".envrc")
 
 # What a program needs of the system. Everything that isn't here is shut, such as the keychain, and
 # asking another program to do something.
@@ -209,7 +197,9 @@ def _held_in(command: str, folder: Path, cache: Path, temporary: Path, network: 
 def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
     """For the Mac's sandbox. Of the rules about one thing, the last counts."""
     home = Path.home()
-    hides = [home / name for name in (*worker.SIGN_INS, *REMEMBERS)] + [settings.config_dir(), settings.data_dir()]
+    hides = [home / name for name in (*worker.SIGN_INS, *worker.REMEMBERS)] + [settings.config_dir(), settings.data_dir()]
+    # And the folders that an `.env` is in: in the temporary folder its name isn't shut.
+    stays = dict.fromkeys(parent for file in workers.env_files(folder) for parent in file.parents if folder in parent.parents)
     return "\n".join([
         SYSTEM, NETWORK if network else LAPTOP,
         f"(allow file-write* {_in(folder, cache, temporary)})",
@@ -217,9 +207,10 @@ def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
         # also mustn't get another place, where this no longer counts. And with a link where the cache
         # was, the next run would write wherever that leads.
         f"(deny file-write* {_in(folder / '.git')})",
-        f"(deny file-write-unlink (literal {_quoted(folder)}) (literal {_quoted(cache)}))",
+        f"(deny file-write-unlink {' '.join(f'(literal {_quoted(one)})' for one in (folder, cache, *stays))})",
         f"(deny file-read* file-write* {_in(*hides, *(path.resolve() for path in hides))})",
-        f"(deny file-read* file-write-unlink (regex #\"{_named(ENV_FILES)}\"))",  # nor by another name
+        # Nor by another name. One rule each, as it can't read a very long one.
+        *(f"(deny file-read* file-write-unlink (regex #\"{_named(name)}\"))" for name in worker.ENV_FILES),
         # Tests make such files, and talk to their own programs through one.
         f"(allow file-read* file-write-unlink {_in(temporary)})",
         f"(allow network-bind (local unix-socket {_in(temporary)}))",
@@ -236,20 +227,18 @@ def _quoted(place: Path) -> str:
     return f'"{text}"'
 
 
-def _named(patterns: Iterable[str]) -> str:
-    """Files with these names, for the Mac's sandbox. Its disk takes `.ENV` for the same file."""
+def _named(pattern: str) -> str:
+    """Files with this name, for the Mac's sandbox. Its disk takes `.ENV` for the same file."""
     def one(letter: str) -> str:
         return "[^/]*" if letter == "*" else f"[{letter}{letter.upper()}]" if letter.isalpha() else f"[{letter}]"
 
-    return f"/({'|'.join(''.join(map(one, pattern)) for pattern in patterns)})$"
+    return f"/{''.join(map(one, pattern))}$"
 
 
 def _environment(cache: Path, temporary: Path, network: bool) -> dict[str, str]:
     """A builder's, so that both find the same things and neither is signed in."""
     without = {
-        name: "" for name, value in os.environ.items()
-        if (worker.is_a_key(name, value) and not name.startswith("GIT_CONFIG_"))
-        or (not network and name.lower().endswith("_proxy"))  # one on this laptop is a way out
+        name: "" for name, value in os.environ.items() if worker.is_kept_back(name, value, network)
     }
     told = workers._environment(temporary, network, cache)
     told.pop("UV_NO_SYNC", None)  # what main brought in is in the cache, but not in the worktree yet

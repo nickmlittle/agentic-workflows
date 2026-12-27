@@ -249,6 +249,8 @@ If `ae` is ended in the middle, start it again. It ends what its agents left run
 
 A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
 
+**Nobody has finished an independent check of this.** Whoever built it tried each thing that's listed here, in a made-up project. Someone else began to look for ways out, but didn't finish. So keep work with anything sensitive in it away from these agents until someone you trust has looked.
+
 What makes sure of that depends on the AI tool and the laptop:
 
 | | On a Mac | On Windows |
@@ -257,6 +259,16 @@ What makes sure of that depends on the AI tool and the laptop:
 | **Claude Code** | Its own sandbox. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
 
 On Windows, choose Codex for work where that matters.
+
+On a Mac, the sandboxes also hold these, for a builder and a reviewer:
+
+- **`.env` files** by their usual names, such as `.env.local`, `.env.uat` and `.envrc`, also under another name or in a folder that was moved. `.env.example` can be read. A name that isn't usual, such as `shop.env`, isn't shut.
+- **What browsers, shells and AI tools keep** in your home folder: history, cookies, conversations and settings, in their usual places. The tool itself still reads its own, to run and sign in. An agent's commands can't, so it can't look up your skills there, or a very long output that Claude Code put aside. It's told to keep such output short.
+- **Your open terminals.** What you type there can't be read, and nothing can be written there.
+- **Your proxy.** The AI tool uses it to get out. What the agent runs gets its address only if the work has the network.
+- **The worktree's cache of packages.** What's in it can change, but it can't be moved, deleted or replaced.
+
+With Claude Code this was tried with a real agent. With Codex it was tried with Codex's own command for its sandbox, `codex sandbox`, and variables that the test set itself. So it wasn't tried what a real Codex agent's own commands can do.
 
 **Your hooks in Claude Code and Codex are off for these agents,** as both tools run those outside their sandbox. If one of them formats code after each change, that doesn't happen here. Your add-ons (MCP servers) are off too.
 
@@ -270,6 +282,8 @@ What a sandbox leaves open:
 - **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them, but not a proxy's. What Claude Code or Codex itself signs in with stays, so its commands can read that too. If a program of yours fetches a key for Claude Code (`apiKeyHelper`) and needs a variable for that, name the variable in that setting.
 - **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
 - **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
+- **What browsers, shells and AI tools keep, with Codex on Windows.** Only Codex's and Claude Code's sign-ins are shut there. Codex's sandbox needs some of Codex's own folder, and nobody could try yet what it does without the rest.
+- **What an AI tool keeps somewhere else,** if you moved its folder with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
 - **Servers on this laptop,** for a builder, as a project's tests often start one. It can reach any that runs, such as a database without a password. If one of them passes things on to the internet, such as a proxy, that's a way out. The page of `ae` needs its key, which no agent gets. A server that a builder starts for the whole network may be open to it while it runs. A reviewer can't reach any unless the work has the network.
 - **What a project's checks have downloaded.** A builder can change the worktree's own copy of that, as it can change the code.
 
@@ -277,13 +291,13 @@ With Claude Code on Windows there's one more: a commit runs the project's own gi
 
 **Codex can't always let a builder reach servers on this laptop.** On a Mac it needs a part of Codex that's still experimental. If that's gone, or if your settings or the project's let Codex reach sites through it, `ae` shuts this laptop's servers too, as they'd open the internet with it. On Windows it can't at all yet. Tests that start a server then fail, and the builder says so. Codex can also end a command at once when it tries to reach the internet, and what it had printed is lost.
 
-A project's tests may need what's shut, such as looking at other programs. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
+A project's tests may need what's shut, such as looking at other programs or opening a terminal of their own. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
 
 ### What holds a project's checks
 
 `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
 
-**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files with the usual names, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
+**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files with the usual names (also not once they or their folder were moved), the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, and don't get your proxy, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
 
 **On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can. `ae` keeps that with each result.
 

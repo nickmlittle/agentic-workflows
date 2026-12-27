@@ -20,8 +20,7 @@ only_on_a_mac = pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac 
 def tree(tmp_path):
     """A worktree, as far as this goes: its `.git` is a file."""
     folder = tmp_path / "shop 14"
-    folder.mkdir()
-    (folder / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "--separate-git-dir", tmp_path / "elsewhere", folder], check=True)
     return folder
 
 
@@ -176,11 +175,12 @@ def test_writes_only_in_its_worktree(run, refused, tree, tmp_path):
 @pytest.mark.unheld
 def test_cannot_send_ae_to_another_repo(refused, tree):
     """The git that ae runs there later would run what that one's settings say."""
+    before = (tree / ".git").read_text()
     refused("echo gitdir: mine > .git")
     refused("rm .git")
     refused("mv .git away")
     refused('mv "$PWD" "$TMPDIR/away"')
-    assert (tree / ".git").read_text() == "gitdir: elsewhere\n"
+    assert (tree / ".git").read_text() == before
 
 
 @only_on_a_mac
@@ -258,11 +258,14 @@ def test_cannot_use_a_terminal_that_is_open(python):
 @only_on_a_mac
 @pytest.mark.unheld
 def test_cannot_read_an_env_file_by_another_name(refused, tree):
-    (tree / "in").mkdir()
-    for name in (".env", ".envrc", "in/.env"):
+    (tree / "in/deep").mkdir(parents=True)
+    for name in (".env", ".envrc", ".env.uat", "in/deep/.env"):
         (tree / name).write_text("KEY=secret", encoding="utf-8")
         refused(f"mv {name} plain && cat plain")
         refused(f"ln {name} plain && cat plain")
+    # In its temporary folder the names aren't shut, as tests make such files there.
+    refused('mv in "$TMPDIR/in" && cat "$TMPDIR/in/deep/.env"')
+    refused('mv in/deep "$TMPDIR/deep" && cat "$TMPDIR/deep/.env"')
 
 
 @only_on_a_mac
