@@ -365,7 +365,7 @@ function keyed(box, store, list, make) {
     let had = store.get(one.id);
     if (!had) { had = { el: h('div', { class: 'part' }, make(one)), sig: one.sig }; store.set(one.id, had); grew = true; } else if (had.sig !== one.sig) {
       const old = one.it?.k === 'lead' && had.el.querySelector('.prose');
-      if (old) patch(old, prose(one.it.text)); else redraw(had.el, make(one));
+      if (old) patch(old, prose(one.it.text, { live: one.it.live })); else redraw(had.el, make(one));
       had.sig = one.sig; grew = true;
     }
     if (before ? before.nextSibling !== had.el : box.firstChild !== had.el) { if (before) before.after(had.el); else box.prepend(had.el); }

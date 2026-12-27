@@ -72,6 +72,16 @@ def test_a_new_lead_is_told_how_each_decision_stands():
     assert "- 7 Water (feature, high, idea, waits for 3)" in part(told, "Open tickets")
 
 
+@pytest.mark.parametrize("builds", [False, True])
+def test_a_lead_is_told_when_to_use_a_block(builds):
+    told = lead.role("Garden", True, builds)
+    assert "**bold**, `code` and fenced blocks. Nothing else" in told
+    assert "only for text to use elsewhere" in told and "a block of its own, with nothing else in it" in told
+    assert "start at the beginning of the line, not in a list" in told
+    assert "Short code within a sentence stays `code`" in told
+    assert "Never bring it up or tell them to run it." in told  # a block to copy doesn't change that
+
+
 def test_a_contradiction_is_shown_and_not_settled():
     told = lead.briefing("Garden", [row("a1", "What first?"), row("b2", "What first?", ["2"])], [], [])
     against = part(told, "These contradict")
