@@ -616,14 +616,17 @@ class Store:
             # The network may have been opened since. A new yes is for how it really is.
             open_now = {**before["agreed"], "network": True} if workflow.may_use_network(work) else before["agreed"]
             agreed = open_now if agreed is None else agreed
-            stages = before["workflow"] if agents is None else workflow.plan(agents)
+            # So may another AI tool have been chosen.
+            chosen = any("chosen" in one["plan"] for one in work.stages)
+            stages_now = workflow.plan(workflow.agents_now(work)) if chosen else before["workflow"]
+            stages = stages_now if agents is None else workflow.plan(agents)
             _must_describe(before["ticket"], title, agreed)
             # The owner may have chosen another AI tool for some of it since. Only what's left can change.
             same = agents is None or all(
                 workflow.agent_of(one, stages).items() <= one["plan"].items() for one in work.stages
                 if one["plan"]["role"] != workflow.AE and one["state"] in (workflow.WAITING, workflow.GOING)
             )
-            if same and (title, agreed, stages) == (before["title"], open_now, before["workflow"]):
+            if same and (title, agreed, stages) == (before["title"], open_now, stages_now):
                 return before
             _refuse(workflow.why_not_change(work))
             version = before["version"] + 1

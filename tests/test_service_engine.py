@@ -820,6 +820,169 @@ def test_no_stage_begins_over_and_over_without_the_owner(approved, repo, commit,
     assert began and len(began) <= 10 and len(approved.open_questions()) == 1
 
 
+def in_the_middle_of_a_sentence(bench, session, words):
+    """The owner says something while the agent is saying something else. What's left of that comes after."""
+    session._saying("m", "I'm on ")
+    bench.until(lambda: bench.store.has_worked(bench.work.going["id"]))
+    talk = bench.store.talk_of(bench.work.going["id"])["id"]
+    bench.store.say(talk, words, "")
+    bench.works.said(talk)
+    session._saying("m", "it.")
+    bench.until(lambda: not bench.store.waiting(talk))
+
+
+@pytest.mark.parametrize("ends", ["killed", "limit", "stopped"])
+def test_words_that_an_agent_only_seemed_to_hear_are_said_again_as_it_goes_on(approved, ends):
+    session = works_on(approved)
+    in_the_middle_of_a_sentence(approved, session, "Make it RED.")
+    told = len(approved.asked)
+    if ends == "killed":
+        approved.killed()
+    elif ends == "limit":
+        session.ends(sessions.LIMIT, "The limit is over at 6.", 5000)
+        approved.goes_on()
+        approved.now = 6000
+    else:
+        approved.works.hold(approved.task)
+        approved.goes_on()
+        approved.answer("held", "again")
+    approved.tools.does = approved.does
+    approved.goes_on()
+    assert "At the build: Make it RED." in approved.asked[told][1]
+
+
+def test_the_first_tool_hears_what_was_said_to_the_other_one_when_it_goes_on(approved):
+    approved.says_a_bit(works_on(approved))
+    approved.works.hold(approved.task)
+    approved.goes_on()
+    approved.answer("held", "use codex")
+    says(approved, works_on(approved), "Make it RED.")
+    approved.works.hold(approved.task)
+    approved.goes_on()
+    approved.answer("held", "use claude")
+    told = len(approved.asked)
+    approved.tools.does = approved.does
+    approved.goes_on()
+    assert approved.work.attempts[2]["tool"] == "claude" and "At the build: Make it RED." in approved.asked[told][1]
+
+
+def test_what_nobody_heard_before_the_agreement_changed_is_not_passed_on(approved):
+    approved.says_a_bit(works_on(approved))
+    talk = approved.store.talk_of(approved.work.going["id"])["id"]
+    approved.works.hold(approved.task)
+    approved.store.say(talk, "Make it RED.", "")
+    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "A blue gate."})
+    with pytest.raises(AeError, match="is done"):  # so nothing can come there later that would be lost
+        approved.store.say(talk, "And quick.", "")
+    approved.tools.does = approved.does
+    approved.goes_on()
+    approved.answer("work", "yes")
+    approved.goes_on()
+    assert not [text for _, text in approved.asked if "RED" in text] and "RED" not in approved.question("merge")["question"]
+
+
+def test_what_the_owner_gave_up_counts_for_nobody_after_it(approved):
+    approved.goes_on()
+    builds = approved.builds
+    approved.builds = lambda session, stage: session.ends(sessions.FAILED, "It broke.")
+    approved.answer("merge", "first", words="Paint it GREEN.")
+    approved.goes_on()
+    approved.answer("held", "again", words="GREEN, really.")
+    approved.goes_on()
+    approved.answer("held", "skip")
+    approved.goes_on()
+    approved.answer("skip", "yes")
+    approved.goes_on()
+    told, approved.builds = len(approved.asked), builds
+    approved.answer("merge", "round")
+    approved.goes_on()
+    assert len(approved.asked) > told and not [text for _, text in approved.asked[told:] if "GREEN" in text]
+
+
+def test_after_a_repair_too_it_says_what_came_of_what_they_wanted_first(approved, repo, commit, git):  # noqa: F811
+    approved.goes_on()
+    builds = approved.builds
+
+    def and_main_moves_on(session, stage):
+        if stage == "changes 1":
+            commit(repo, "gate.txt", "theirs\n")
+        elif stage.startswith("repair"):
+            git("merge", "-X", "ours", "-m", "Bring in main", "main", cwd=session.start.folder)
+        builds(session, stage)
+
+    approved.builds = and_main_moves_on
+    approved.answer("merge", "first", words="Paint it green.")
+    approved.goes_on()
+    assert [name for name, _ in approved.stages()][5:] == ["changes 1", "repair 1", "done"]
+    asked = approved.question("merge")["question"]
+    assert "An agent repaired that." in asked and f"You wanted something else first. The builder says: {BUILT['summary']}" in asked
+
+
+@pytest.mark.parametrize("why", ["stopped", "in the way"])
+def test_words_as_it_carries_on_take_back_the_yes_to_the_merge(approved, repo, why):
+    approved.goes_on()
+    if why == "stopped":
+        approved.store.answer(approved.question("merge")["id"], ["yes"], "")
+        approved.works.hold(approved.task)
+    else:
+        (repo / "gate.txt").write_text("mine, not committed\n")
+        approved.answer("merge", "yes")
+    approved.goes_on()
+    held = approved.question("held")
+    assert held["options"][0]["detail"].startswith("It's merged then, as you said yes to that.")
+    (repo / "gate.txt").unlink(missing_ok=True)
+    approved.answer("held", "again", words="But paint it GREEN first.")
+    approved.goes_on()
+    assert approved.work.task["state"] == "going"
+    assert "“But paint it GREEN first.”" in approved.question("merge")["question"]
+    approved.answer("merge", "yes")
+    approved.goes_on()
+    assert approved.work.task["state"] == "done"
+
+
+@pytest.mark.parametrize("words", ["", "Paint it GREEN."])
+def test_a_merge_that_happened_is_seen_also_if_the_owner_adds_words_after(approved, monkeypatch, words):
+    """ae couldn't tell what came of it. What they say then can't take it back, and it isn't merged twice."""
+    approved.goes_on()
+    merge = approved.works.merging.merge
+
+    def and_then_it_breaks(task):
+        merge(task)
+        raise AeError("The disk is full.")
+
+    monkeypatch.setattr(approved.works.merging, "merge", and_then_it_breaks)
+    approved.answer("merge", "yes")
+    approved.goes_on()
+    monkeypatch.setattr(approved.works.merging, "merge", merge)
+    approved.goes_on()
+    held = approved.question("held")
+    assert "The disk is full." in held["question"] and not held["options"][0]["detail"]
+    approved.answer("held", "again", words=words)
+    approved.goes_on()
+    assert approved.work.task["state"] == "done"
+
+
+@pytest.mark.parametrize("change", [
+    lambda one: {"title": "The old gate"}, lambda one: {"agreed": {**one.work.task["agreed"], "know": "It's loud."}},
+    lambda one: {"agreed": {**one.work.task["agreed"], "what": "A blue gate."}},
+], ids=["title", "know", "what"])
+def test_a_new_approval_names_the_tools_that_will_work(approved, change):
+    works_on(approved)
+    approved.works.hold(approved.task)
+    approved.goes_on()
+    approved.answer("held", "use codex")
+    works_on(approved)
+    before = approved.work.task
+    assert approved.works.change(approved.task) == before  # nothing changed
+    approved.works.change(approved.task, **change(approved))
+    asked = approved.question("work")
+    assert [one["tool"] for one in asked["about"]["workflow"]] == [one["plan"]["tool"] for one in approved.work.stages]
+    assert asked["about"]["workflow"][0]["tool"] == "codex"
+    approved.answer("work", "yes")
+    works_on(approved)
+    assert approved.work.going["tool"] == "codex"
+
+
 def limited(bench):
     """It waits for a limit, and the owner is asked whether to wait. Then the limit is over."""
     bench.tools.does = lambda session, text: session.ends(sessions.LIMIT, "The limit is over at 6.", 5000)
@@ -852,6 +1015,46 @@ def test_another_tool_that_was_chosen_just_as_it_went_on_takes_over(approved):
     approved.goes_on()
     assert [(one["tool"], one["state"]) for one in approved.work.attempts[:3]] == [
         ("claude", "failed"), ("claude", "stopped"), ("codex", "finished")]
+
+
+def test_carrying_on_does_not_stop_an_agent_that_had_just_begun(approved):
+    asked, session = limited(approved)
+    going = approved.work.going["id"]
+    pressed(approved, asked, "again")
+    approved.works.go_on()
+    assert approved.store.decision(asked["id"])["told"]
+    assert approved.work.going["id"] == going and approved.works._agent
+
+
+def test_a_choice_for_one_stage_changes_nothing_once_it_is_done(approved):
+    asked, session = limited(approved)
+    approved.commit(session.start.folder, "gate.txt", "shut\n")
+    approved.tools.does = lambda session, text: approved.asked.append((session, text))
+    approved.reports(session, BUILT)
+    approved.works._agent._worker.wait(10)
+    approved.works.go_on()
+    assert approved.work.going["role"] == "reviewer"
+    going, tools = approved.work.going["id"], [one["plan"]["tool"] for one in approved.work.stages]
+    pressed(approved, asked, "use codex")
+    approved.works.go_on()
+    assert approved.store.decision(asked["id"])["told"]
+    assert [one["plan"]["tool"] for one in approved.work.stages] == tools and approved.work.going["id"] == going
+
+
+@pytest.mark.parametrize("step", ["finish", "another_round", "skip"])
+def test_if_ae_cannot_do_a_step_of_its_own_it_asks(approved, monkeypatch, step):
+    real = getattr(approved.store, step)
+    monkeypatch.setattr(approved.store, step, lambda *given, **more: (_ for _ in ()).throw(OSError("The disk is full.")))
+    approved.goes_on()
+    if step == "another_round":
+        approved.answer("merge", "round")
+        approved.goes_on()
+    approved.goes_on()
+    assert "The disk is full." in approved.question("held")["question"]
+    monkeypatch.setattr(approved.store, step, real)
+    approved.answer("held", "again")
+    approved.goes_on()
+    assert approved.question("merge")
 
 
 def test_words_with_a_yes_to_skipping_are_shown_when_it_asks_again(approved):

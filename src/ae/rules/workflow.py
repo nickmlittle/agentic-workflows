@@ -366,14 +366,21 @@ def _firsts(work: Work) -> list[Row]:
 
 
 def _what_came_of_first(work: Work) -> str:
-    """In the builder's words, if that was the last that someone did."""
-    before = [one for one in work.stages if one["plan"]["role"] != AE][-1:]
-    if not before or before[0] not in _firsts(work) or before[0]["state"] != DONE:
+    """In the builder's words, if that's the last thing that the owner chose. A repair may have come after."""
+    chose = [one["id"] for one in work.decisions if one["kind"] == MERGE and one["state"] == "answered"][-1:]
+    before = [one for one in _firsts(work) if [one["added_by"]] == chose and one["state"] == DONE]
+    if not before:
         return ""
     said = [report.get("summary") for stage, report in _reports(work) if stage["id"] == before[0]["id"]]
     tries = [one for one in work.attempts if one["stage"] == before[0]["id"]]
     changed = "" if tries and tries[0]["sha"] != before[0]["sha"] else " It changed nothing."
     return f"You wanted something else first.{changed}" + (f" The builder says: {said[0].strip()}" if said and _says(said[0]) else "")
+
+
+def given_up(work: Work) -> list[Row]:
+    """The stages for what the owner wanted first, and then didn't any more. What they said for those is
+    over too."""
+    return [one for one in _firsts(work) if one["state"] == SKIPPED]
 
 
 def _repaired(work: Work) -> list[Row]:
@@ -453,6 +460,8 @@ def question(work: Work, kind: str) -> str:
         said.append("1 finding wasn't fixed." if count == 1 else f"{count} findings weren't fixed.")
     said += [f"The {name} was skipped." for name in now["skipped"]]
     said += [one for one in [_what_came_of_first(work)] if one]
+    said += [f"You said, as you let it go on: “{one.strip()}” No agent has done anything about that."
+             for one in _said_at_the_merge(work)]
     if now["unchecked"]:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
@@ -488,6 +497,8 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     """What the owner can choose when it can't go on by itself."""
     plan = work.stage["plan"]
     found = [{"id": AGAIN, "label": "Ask me again" if to_ask_again(work) else "Carry on"}]
+    if plan["role"] == AE and next_step(work).do != FINISH and not _why_not_merge(work):
+        found[0]["detail"] = "It's merged then, as you said yes to that. If you write anything, you're asked again first."
     if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
         found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
                       "The whole piece of work, from now on. The agent goes on where it was."})
@@ -549,7 +560,20 @@ def _chose(work: Work, kind: str) -> str:
     # "Yes, but change the title first" mustn't merge or skip anything.
     if kind in decisions.AES_OWN and asked["choices"][0] in (YES, UNREVIEWED, DELETE) and _says(asked["words"]):
         return ""
+    # Nor does a yes from before they said more, as they let it carry on.
+    if kind == MERGE and asked["choices"][0] in (YES, UNREVIEWED) and _said_at_the_merge(work):
+        return ""
     return asked["choices"][0]
+
+
+def _said_at_the_merge(work: Work) -> list[str]:
+    """What the owner added as they let the merge carry on, since they were last asked about it."""
+    asked = [place for place, one in enumerate(work.decisions) if one["kind"] == MERGE]
+    return [
+        one["words"] for one in work.decisions[asked[-1] + 1 if asked else 0:]
+        if one["kind"] == HELD and one["state"] == "answered" and one["choices"] != [DROP] and _says(one["words"])
+        and one["about"]["stage"] == work.stage["name"] and work.stage["plan"]["role"] == AE
+    ]
 
 
 def what_of_folder(work: Work) -> str:
@@ -897,7 +921,8 @@ def given(work: Work) -> dict[str, Any]:
     `before` is why the last try at this stage wasn't enough, and `checks` what they gave if they fail.
     """
     agreed, own = work.task["agreed"], work.stage["added_by"]
-    before = {one["added_by"] for one in work.stages if one["place"] <= work.stage["place"]}
+    over = given_up(work)
+    before = {one["added_by"] for one in work.stages if one["place"] <= work.stage["place"] and one not in over}
     wanted = "wanted" in work.stage["plan"]["given"]
     has: dict[str, Any] = {
         "agreed": agreed,
@@ -906,7 +931,8 @@ def given(work: Work) -> dict[str, Any]:
             if _says(one["words"]) and (
                 (one["kind"] == WORK and one["choices"] == [YES] and same_work(one["about"]["agreed"], agreed))
                 or (one["kind"] == HELD and one["choices"][0].startswith((AGAIN, NETWORK, USE))
-                    and same_work(one["about"]["agreed"], agreed, ["network"]))
+                    and same_work(one["about"]["agreed"], agreed, ["network"])
+                    and one["about"]["stage"] not in [each["name"] for each in over])
                 or (one["id"] in before and not (wanted and one["id"] == own))
             )
         ],
@@ -991,7 +1017,7 @@ def _why_it_waits(work: Work) -> str:
     now, held = next_step(work), work.task["held"]
     if any(_is_open(work, kind) for kind in (WORK, SKIP, MERGE)):
         return ""
-    if now.do == LOOK_AT_IT:
+    if now.do in (LOOK_AT_IT, READ, FINISH, SKIP_IT, ADD_ROUND):
         return held  # ae tried, and couldn't
     if at_limit(work) and now.do == START:
         return work.last["why"] or "The AI tool's usage limit is reached."
