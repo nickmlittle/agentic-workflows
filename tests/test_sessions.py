@@ -7,6 +7,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,6 @@ from ae.errors import AeError
 from ae.sessions import claude, codex, never, program
 
 
-
 @pytest.fixture
 def in_process(monkeypatch):
     """Has a stand-in for a tool here, in this process."""
@@ -28,6 +28,7 @@ def in_process(monkeypatch):
         monkeypatch.setattr(program, "find", Path)
         for module in (claude, codex):
             monkeypatch.setattr(module, "Program", InProcess)
+            monkeypatch.setattr(module, "WINDOWS", False)  # so that both have a sandbox
         monkeypatch.setattr(standin_sessions.Agent, "takes", 0.01)
         return sessions.get(name)
 
@@ -69,6 +70,104 @@ class TestClaude(SessionContract):
         rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
         assert {"Edit", "Write"} <= set(args[args.index("--tools") + 1].split(","))
         assert (rules["ask"], rules["deny"]) == (["Edit", "Write", "Task", "Agent"], ["NotebookEdit"])
+
+    def sandbox(self, agent):
+        args = json.loads(agent.hears("args"))
+        settings = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))
+        return args[args.index("--tools") + 1].split(","), settings
+
+    def test_gives_its_sandbox_to_claude_code(self, open, box, folder, tmp_path):
+        agent = open(limits=sessions.Limits(sandbox=box), env={"GH_TOKEN": "none"})
+        tools, settings = self.sandbox(agent)
+        assert not {"WebFetch", "WebSearch"} & set(tools) and {"Edit", "Bash"} <= set(tools)
+        assert settings["env"] == {"GH_TOKEN": "none"}  # as the owner's settings could set it again
+        sandbox, rules = settings["sandbox"], settings["permissions"]
+        assert sandbox["enabled"] and sandbox["failIfUnavailable"] and not sandbox["allowUnsandboxedCommands"]
+        assert sandbox["filesystem"] == {
+            "disabled": False,
+            "allowWrite": [str(folder.resolve()), str((tmp_path / "temporary").resolve())],
+            "denyWrite": [str((folder / ".git").resolve()), str((tmp_path / "temporary/kept").resolve())],
+            "denyRead": [str((tmp_path / "keys").resolve())],
+        }
+        assert (sandbox["network"]["allowedDomains"], sandbox["network"]["strictAllowlist"]) == ([], True)
+        assert any(rule.startswith("Read(") and rule.lower().endswith("/keys/**)") for rule in rules["deny"])
+        assert any(rule.startswith("Read(") and "a shop/**/." in rule for rule in rules["deny"])
+        assert {"Edit", "Write", "NotebookEdit"} <= set(rules["ask"])  # or the owner's rules could allow them anywhere
+
+    def test_opens_the_network_only_if_told(self, open, box):
+        tools, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, network=True))))
+        assert "WebFetch" in tools and settings["sandbox"]["network"]["allowedDomains"] == ["*"]
+
+    def test_one_that_only_reads_has_no_tool_for_files_in_a_sandbox_either(self, open, box):
+        tools, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
+        assert not {"Edit", "Write", "NotebookEdit"} & set(tools)
+        assert {"Edit", "Write", "NotebookEdit"} <= set(settings["permissions"]["deny"])
+
+    def owners(self, home, **settings):
+        (home / ".claude").mkdir()
+        (home / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    @pytest.mark.parametrize("settings", [
+        {"sandbox": {"filesystem": {"allowWrite": ["~/other"]}}},
+        {"permissions": {"additionalDirectories": ["~/other"]}},
+        {"permissions": {"allow": ["Edit(~/other/**)"]}},
+        {"permissions": {"allow": ["Write(~/other/a*)"]}},
+    ])
+    def test_what_the_owners_settings_open_is_shut_again(self, open, box, home, settings):
+        self.owners(home, **settings)
+        _, given = self.sandbox(open(limits=sessions.Limits(sandbox=box)))
+        assert str((home / "other").resolve()) in given["sandbox"]["filesystem"]["denyWrite"]
+
+    def test_a_command_that_the_owner_keeps_out_of_the_sandbox_is_refused(self, open, box, home):
+        self.owners(home, sandbox={"excludedCommands": ["docker *"]})
+        _, given = self.sandbox(open(limits=sessions.Limits(sandbox=box)))
+        assert "Bash(docker *)" in given["permissions"]["deny"]
+
+    @pytest.mark.parametrize("sandbox", [
+        {"filesystem": {"allowWrite": ["/"]}}, {"filesystem": {"allowWrite": ["~/.."]}},
+        {"network": {"allowUnixSockets": ["/x"]}}, {"network": {"allowMachLookup": ["x"]}}])
+    def test_is_not_started_when_the_owners_settings_open_too_much(self, open, box, home, sandbox):
+        self.owners(home, sandbox=sandbox)
+        with pytest.raises(AeError, match="open more than") as refusal:
+            open(limits=sessions.Limits(sandbox=box))
+        assert refusal.value.next_step
+
+    @pytest.fixture
+    def held(self, tool, box):
+        """What it answers when Claude Code asks whether it may use a tool."""
+        def held(name, given, **limits):
+            session = object.__new__(claude.ClaudeSession)
+            session._start = sessions.Start("a", box.writes[0], (box.writes[0],), limits=sessions.Limits(
+                **{"sandbox": box, **limits}))
+            session._tool = tool
+            return session._held(name, *claude._action(name, given), given)
+
+        return held
+
+    @pytest.mark.parametrize("tool_name, given, may", [
+        ("Read", {"file_path": "a.py"}, True), ("Read", {"file_path": "a/.ENV"}, False),
+        ("Read", {"file_path": "../keys/id"}, False), ("Grep", {"pattern": "x"}, True),
+        ("Grep", {"pattern": "x", "path": "../keys"}, False), ("Glob", {"pattern": "*", "path": "../KEYS"}, False),
+        ("Agent", {"description": "x"}, True), ("Agent", {"description": "x", "isolation": "worktree"}, False),
+        ("WebFetch", {"url": "https://example.com"}, False), ("mcp__maps__find", {}, False), ("CronCreate", {}, False),
+        ("Bash", {"command": "touch x", "dangerouslyDisableSandbox": True}, False),
+    ])
+    def test_settles_all_that_the_sandbox_does_not_without_the_owner(self, held, tool_name, given, may):
+        assert (held(tool_name, given) == "") == may
+        assert held(tool_name, given) is not None
+
+    def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
+        monkeypatch.setattr(claude, "WINDOWS", True)
+        unasked = {"unasked": lambda command: command == "git diff"}
+        for command, builder, reviewer in (("git diff", True, True), ("rm a", None, False)):
+            for edits, may in ((True, builder), (False, reviewer)):
+                said = held("Bash", {"command": command}, edits=edits, **unasked)
+                assert (None if said is None else said == "") == may
+
+    def test_without_a_sandbox_the_owners_rules_let_a_reader_run_nothing(self, open, box, monkeypatch):
+        monkeypatch.setattr(claude, "WINDOWS", True)
+        _, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
+        assert "sandbox" not in settings and {"Bash", "PowerShell"} <= set(settings["permissions"]["ask"])
 
     @pytest.fixture
     def resumed(self, open):
@@ -155,6 +254,40 @@ class TestCodex(SessionContract):
         with pytest.raises(AeError, match="kept from"):
             open(limits=sessions.Limits(never=("mkdir *",)))
         assert open().hears("say hello") == "hello"
+
+    def test_gives_its_sandbox_to_codex(self, open, box, folder, tmp_path):
+        agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)), env={"GH_TOKEN": "none"})
+        settings = json.loads(agent.hears("settings"))
+        assert "sandbox" not in settings and settings["approvalPolicy"] == "never"
+        config = settings["config"]
+        assert config["shell_environment_policy"] == {"inherit": "all", "set": {"GH_TOKEN": "none"}}
+        assert config["allow_login_shell"] is False and config["hooks"]
+        profile = config["permissions"][config["default_permissions"]]
+        assert (profile["extends"], profile["network"]) == (":read-only", {"enabled": False})
+        assert profile["filesystem"] == {
+            str(folder.resolve()): "write", str((tmp_path / "temporary").resolve()): "write",
+            str((folder / ".git").resolve()): "read", str((tmp_path / "temporary/kept").resolve()): "read",
+            str((tmp_path / "keys").resolve()): "deny", f"{folder.resolve().as_posix()}/**/.env": "deny"}
+
+    def test_opens_the_network_only_if_told(self, open, box):
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, network=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": True}
+
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_is_not_started_without_the_sandbox_it_needs(self, open, box, home, monkeypatch, windows):
+        monkeypatch.setattr(codex, "WINDOWS", windows)
+        assert open(limits=sessions.Limits(sandbox=box)).hears("say hello") == "hello"
+        (home / "no-sandbox").touch()
+        with pytest.raises(AeError, match="sandbox") as refusal:
+            open(limits=sessions.Limits(sandbox=box))
+        assert refusal.value.next_step
+        assert open().hears("say hello") == "hello"
+
+    def test_in_a_sandbox_the_owner_is_never_asked_for_more(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box))
+        events = agent.turn("permissions")
+        assert not [event for event in events if event.kind == "asks"]
+        assert json.loads(agent.only("said", events).text)["permissions"] == {}
 
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import uuid
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 SLEEPS = "import time; time.sleep(60)"
@@ -32,6 +33,8 @@ class Agent:
     leave           fail            limit           signed out      crash
     odd             helper          loud            recall          env
     deaf            told            tools           use TOOL {...}
+    With a sandbox it runs a command without asking, as the real ones do. What the sandbox then keeps it
+    from is up to them, and isn't simulated. For a file it is.
     always COMMAND  (Codex: one that the owner's own rules allow, so it doesn't ask)
     """
 
@@ -81,7 +84,7 @@ class Agent:
         error = ""
         try:
             word, _, rest = text.partition(" ")
-            getattr(self, f"do_{word}")(rest)
+            getattr(self, f"do_{word}", self.do_wonder)(rest)
             while self.added:
                 self.says(f"also: {self.added.pop(0)}")
         except Stopped:
@@ -103,6 +106,9 @@ class Agent:
         return folder / f"{self.session}.jsonl"
 
     # What it can be told
+
+    def do_wonder(self, _):
+        self.says("I don't know what to do with that.")
 
     def do_say(self, text):
         self.says(text)
@@ -364,7 +370,17 @@ class Claude(Agent):
         return self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
             "subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": action}}))
 
+    def settings(self):
+        return json.loads(self.file("--settings")) if "--settings" in self.args else {}
+
     def allowed(self, id, command):
+        """Its rules that refuse come first, then the sandbox, then a question."""
+        if self.settings().get("sandbox", {}).get("enabled"):
+            denied = [rule[5:-1] for rule in self.settings()["permissions"]["deny"] if rule.startswith("Bash(")]
+            if not any(fnmatchcase(command, rule) or fnmatchcase(f"{command} ", rule) for rule in denied):
+                return True
+            self.used_it(id, "Permission denied", bad=True)
+            return False
         answer = self.may("Bash", {"command": command, "description": "Try it"}, id)
         if answer["behavior"] == "allow":
             assert answer["updatedInput"]["command"] == command
@@ -448,7 +464,12 @@ class Codex(Agent):
             if method == "thread/resume" and not self.memory().exists():
                 return self.put({"id": id, "error": {
                     "code": -32600, "message": f"no rollout found for thread id {self.session}"}})
-            result = {"thread": {"id": self.session}}
+            named = (given.get("config") or {}).get("default_permissions")
+            refused = (Path.home() / "no-sandbox").exists()
+            result = {"thread": {"id": self.session},
+                      "activePermissionProfile": {"id": named} if named and not refused else None}
+        elif method == "windowsSandbox/readiness":
+            result = {"status": "notConfigured" if (Path.home() / "no-sandbox").exists() else "ready"}
         elif method == "turn/start":
             self.effort = given.get("effort")
             self.name = self.new("turn")
@@ -558,7 +579,16 @@ class Codex(Agent):
         return self.ask(id, lambda: self.put({"id": id, "method": method, "params": {
             "threadId": self.session, "turnId": self.name, **given}}))
 
+    def sandbox(self):
+        """The files of the profile it's held to, or None."""
+        config = self.settings.get("config") or {}
+        name = config.get("default_permissions")
+        return config["permissions"][name]["filesystem"] if name else None
+
     def allowed(self, id, command):
+        if self.sandbox() is not None:
+            assert self.settings["approvalPolicy"] == "never" and "sandbox" not in self.settings
+            return True
         answer = self.requests("item/commandExecution/requestApproval", itemId=id,
                                command=self.shell(command), reason="Try it")
         if answer["decision"] == "accept":
@@ -576,6 +606,11 @@ class Codex(Agent):
         item = {"type": "fileChange", "id": id, "changes": [
             {"path": file, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-old\n+new\n"}]}
         self.item(False, **item, status="inProgress")
+        if self.sandbox() is not None:  # the longest name that it's in counts
+            place = os.path.realpath(os.path.join(self.settings["cwd"], file))
+            inside = [one for one in self.sandbox() if place == one or place.startswith(one + os.sep)]
+            may = bool(inside) and self.sandbox()[max(inside, key=len)] == "write"
+            return self.item(True, **item, status="completed" if may else "failed")
         yes = self.requests("item/fileChange/requestApproval", itemId=id)["decision"] == "accept"
         self.item(True, **item, status="completed" if yes else "declined")
 

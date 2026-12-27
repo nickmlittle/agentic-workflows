@@ -1,0 +1,369 @@
+"""Running a worker: what it's held to, what it's told, and how it ends. The same for both AI tools.
+
+What it can't do is tried with the simulated tools here, and with the real ones by
+`scripts/try_worker.py`. Starting and ending real programs is in `test_session_programs.py`.
+"""
+
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+import standin_sessions
+from session_contract import InProcess, soon
+
+from ae import sessions, settings
+from ae.errors import AeError
+from ae.rules import worker
+from ae.service import workers
+from ae.sessions import claude, codex, program
+
+BUILT = {"summary": "Beans count once", "finished": True, "unchecked": []}
+REVIEWED = {"summary": "Fine", "findings": [], "unchecked": []}
+WHOLE = {"builder": {**BUILT, "left": [], "answers": []}, "reviewer": REVIEWED}
+
+
+@pytest.fixture(params=sessions.NAMES)
+def name(request):
+    return request.param
+
+
+@pytest.fixture(params=worker.ROLES)
+def role(request):
+    return request.param
+
+
+@pytest.fixture
+def tree(tmp_path, home):
+    """A worktree of a repo called `shop`, on the branch task/one."""
+    main, tree = tmp_path / "shop", tmp_path / "shop-1"
+
+    def git(*words, at=main):
+        return subprocess.run(["git", *words], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
+
+    main.mkdir()
+    git("init", "-qb", "main")
+    git("commit", "-qm", "First", "--allow-empty")
+    git("branch", "packed")
+    git("pack-refs", "--all")
+    git("branch", "loose")
+    git("worktree", "add", "-q", str(tree), "-b", "task/one")
+    return tree
+
+
+@pytest.fixture
+def run(monkeypatch, tree, name):
+    """Starts a worker whose AI tool is a stand-in in this process, and ends it after the test."""
+    monkeypatch.setattr(program, "find", Path)
+    for module in (claude, codex):
+        monkeypatch.setattr(module, "Program", InProcess)
+        monkeypatch.setattr(module, "WINDOWS", False)
+    monkeypatch.setattr(standin_sessions.Agent, "takes", 0.01)
+    begun = []
+
+    def run(asked, role="builder", tell=None, clock=None, **more):
+        heard = []
+        job = workers.Job(role, "shop-1-build", tree, asked, name, **more)
+        one = workers.Worker(job, tell or heard.append, **({"clock": clock} if clock else {}))
+        one.heard = heard
+        begun.append(one)
+        return one
+
+    yield run
+    for one in begun:
+        one.stop()
+    assert not program._running
+
+
+def report(given):
+    return f"use report {json.dumps(given)}"
+
+
+def heard(one, kind):
+    return [event for event in one.heard if event.kind == kind]
+
+
+def ended(one):
+    outcome = one.wait(20)
+    assert outcome, one.heard
+    assert one.heard[-1] == outcome
+    return outcome
+
+
+# How it goes
+
+
+def test_does_its_stage_and_reports(run, role):
+    one = run(report(BUILT if role == "builder" else REVIEWED), role)
+    outcome = ended(one)
+    assert (outcome.how, outcome.report, outcome.why) == ("reported", WHOLE[role], "")
+    assert one.heard[0] == sessions.Began(outcome.session)
+    assert [event.kind for event in one.heard][-3:] == ["turn_ended", "ended", "outcome"]
+    assert heard(one, "doing")[0].what == "report"
+    assert json.loads(json.dumps(outcome.as_data()))["kind"] == "outcome"
+
+
+def test_is_told_what_its_role_is(run, role):
+    one = run("told", role)
+    assert soon(lambda: heard(one, "said"))
+    assert heard(one, "said")[0].text == worker.told(role, False)
+
+
+def test_a_report_that_cannot_be_read_goes_back_to_it_and_counts_for_nothing(run):
+    one = run(report({**BUILT, "summary": " "}))
+    outcome = ended(one)
+    assert "summary is empty" in heard(one, "said")[0].text
+    assert not heard(one, "did")[0].worked
+    assert (outcome.how, outcome.report) == ("unreadable", {})
+
+
+def test_one_that_never_reports_comes_back_as_unreadable(run):
+    one = run("say all done, trust me")
+    outcome = ended(one)
+    assert (outcome.how, outcome.report) == ("unreadable", {})
+    assert len(heard(one, "turn_ended")) == 1 + workers.REMINDERS
+
+
+@pytest.mark.parametrize("asked, how, until", [
+    ("limit", "limit", 1798373400), ("signed out", "signed out", 0), ("fail", "failed", 0)])
+def test_what_went_wrong_comes_back_as_what_it_is(run, asked, how, until):
+    outcome = ended(run(asked))
+    assert (outcome.how, outcome.until) == (how, until) and outcome.why and outcome.session
+
+
+def test_one_that_is_not_signed_in_at_all(run, home):
+    (home / "signed-out").touch()
+    outcome = ended(run("say hello"))
+    assert outcome.how == "signed out" and "sign in there" in outcome.why and not outcome.session
+
+
+def test_takes_too_long(run):
+    one = run("long", most=0.2)
+    outcome = ended(one)
+    assert outcome.how == "out of time" and outcome.session
+
+
+def test_waiting_for_the_owner_takes_none_of_its_time(run, name):
+    now = [0.0]
+    one = run("choose", most=100, clock=lambda: now[0])
+    assert soon(lambda: heard(one, "asks"))
+    now[0] = 1000.0
+    asks = heard(one, "asks")[0]
+    one.answer(asks.id, sessions.Answer(choices={"Which colour?": ["Red"]}))
+    assert soon(lambda: "chosen: Red" in [event.text for event in heard(one, "said")])
+    assert one.outcome is None or one.outcome.how != "out of time"
+
+
+def test_can_be_told_more_while_it_works(run):
+    one = run("choose")
+    assert soon(lambda: heard(one, "asks"))
+    one.say("and count the peas")
+    one.answer(heard(one, "asks")[0].id, sessions.Answer(yes=False))
+    assert soon(lambda: "also: and count the peas" in [event.text for event in heard(one, "said")])
+
+
+def test_a_report_from_before_a_message_does_not_count(run):
+    """What the owner added may change what there is to report."""
+    heard, box, ready = [], [], threading.Event()
+
+    def tell(event):
+        heard.append(event)
+        if event.kind == "did":
+            ready.wait(5)
+            box[0].say("say and count the peas")
+
+    box.append(run(report(BUILT), tell=tell))
+    ready.set()
+    outcome = box[0].wait(20)
+    assert [event.worked for event in heard if event.kind == "did"] == [True]
+    assert (outcome.how, outcome.report) == ("unreadable", {})
+
+
+def test_is_stopped_with_its_files_as_they_are(run, tree):
+    (tree / "half.py").write_text("x = 1\n")
+    one = run("long")
+    assert soon(lambda: heard(one, "saying"))
+    one.stop()
+    assert one.outcome.how == "stopped" and one.outcome.session
+    assert (tree / "half.py").read_text() == "x = 1\n"
+    for late in (lambda: one.say("more"), lambda: one.answer("1", sessions.Answer(yes=True))):
+        with pytest.raises(sessions.Over):
+            late()
+
+
+def test_can_be_stopped_before_it_has_begun(run):
+    for _ in range(5):
+        one = run("long")
+        one.stop()
+        assert one.outcome.how == "stopped"
+
+
+def test_goes_on_with_its_conversation(run):
+    first = run("long")
+    assert soon(lambda: heard(first, "saying"))
+    first.stop()
+    again = run("recall", session=first.outcome.session)
+    assert soon(lambda: heard(again, "said"))
+    assert heard(again, "said")[0].text == "long / recall"
+    assert again.heard[0] == sessions.Began(first.outcome.session)
+
+
+def test_a_conversation_that_is_gone_is_lost_and_not_begun_again(run):
+    one = run("say hello", session="11111111-2222-4333-8444-555555555555")
+    assert ended(one).how == "lost"
+    assert one.heard == [one.outcome]
+
+
+def test_is_ended_when_nobody_can_keep_what_it_does(run, capsys):
+    def tell(event):
+        raise OSError("the disk is full")
+
+    outcome = run("long", tell=tell).wait(20)
+    assert outcome.how == "failed" and "disk is full" in outcome.why
+    assert "disk is full" in capsys.readouterr().err
+
+
+# What it may not do
+
+
+@pytest.fixture
+def start(tree, home, tmp_path):
+    def start(role="builder", **more):
+        temporary = tmp_path / "temporary"
+        temporary.mkdir(exist_ok=True)
+        job = workers.Job(role, "shop-1-build", tree, "x", "claude", **more)
+        return workers._start(job, temporary, sessions.Tool("report", "x", {}, str))
+
+    return start
+
+
+def test_a_builder_changes_its_worktree_and_what_a_commit_there_needs(start, tree):
+    box, common = start().limits.sandbox, tree.parent / "shop" / ".git"
+    for path in (tree / "till.py", tree / "new" / "a.py", common / "objects" / "ab" / "cd", common / "refs/heads/task/one",
+                 common / "refs/heads/task/one.lock", common / "logs/refs/heads/task/one", common / "worktrees/shop-1/index"):
+        assert box.may_change(path), path
+    for path in (tree.parent / "x", tree.parent / "shop/till.py", tree / "../shop/x", tree / ".git", tree / ".GIT",
+                 tree / ".claude/settings.json", tree / ".codex/config.toml", tree / ".mcp.json",
+                 common / "config", common / "hooks/pre-push", common / "HEAD", common / "refs/heads/main",
+                 common / "refs/heads/loose", common / "refs/heads/packed", common / "refs/tags/v1", common / "packed-refs",
+                 common / "worktrees/shop-1/commondir", common / "worktrees/shop-1/config.worktree",
+                 common / "objects/pack/x", common / "refs/stash"):
+        assert not box.may_change(path), path
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs more rights there")
+def test_a_link_does_not_lead_out(start, tree):
+    (tree / "out").symlink_to(tree.parent)
+    assert not start().limits.may_change(start().folder, "out/x")
+
+
+def test_a_reviewer_changes_nothing(start, tree):
+    limits = start("reviewer").limits
+    assert not limits.edits
+    for path in (tree / "till.py", tree.parent / "shop/till.py", tree.parent / "shop/.git/refs/heads/task/one"):
+        assert not limits.may_change(tree, str(path))
+
+
+def test_neither_reads_sign_ins_keys_or_what_ae_keeps(start, role, home, tree):
+    box = start(role).limits.sandbox
+    outside = () if sys.platform == "win32" else (home / "other/.env.local",)
+    for path in (*outside, home / ".ssh/id", home / ".config/gh/hosts.yml", home / ".git-credentials", home / ".aws/credentials",
+                 settings.config_dir() / "settings.json", settings.data_dir() / "service/ae.db", tree / ".env",
+                 tree / "deep/.ENV", tree / ".env.a.local"):
+        assert not box.may_read(path), path
+    assert box.may_read(tree / ".env.example") and box.may_read(home / "other/a.py")
+    assert box.may_read(box.writes[-1] / "a-test/.env")
+
+
+def test_only_works_in_a_worktree_on_a_branch(start, tree):
+    subprocess.run(["git", "switch", "-q", "--detach"], cwd=tree, check=True)
+    with pytest.raises(AeError, match="on a branch"):
+        start()
+    job = workers.Job("builder", "a", tree.parent / "shop", "x", "claude")
+    with pytest.raises(AeError, match="worktree of its own"):
+        workers._start(job, tree, None)
+
+
+def test_has_no_sign_in_for_github_and_not_the_key_of_the_page(start, role, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-1")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/secret-2")
+    env = {**program.environment("a", "b"), **start(role).env}
+    assert not [name for name, value in env.items() if "secret-" in value]
+    assert env["GH_TOKEN"] == "none"  # or `gh` would ask the system's own store
+    done = subprocess.run(["git", "config", "--get-all", "credential.helper"], env=env, capture_output=True, text=True)
+    assert done.stdout.splitlines()[-1] == ""
+    assert "key" not in json.dumps(sorted(start(role).__dict__["env"])).lower().replace("git_config_key", "")
+
+
+def test_a_git_sign_in_is_not_used(start, tree, home):
+    (home / "gitconfig").write_text(
+        "[credential]\n\thelper = \"!f() { echo password=secret; echo username=a; }; f\"\n"
+        "[credential \"https://github.com\"]\n\thelper = \"!f() { echo password=secret; echo username=a; }; f\"\n")
+    asks = {"cwd": tree, "input": "protocol=https\nhost=github.com\n\n", "capture_output": True, "text": True}
+    before = subprocess.run(["git", "credential", "fill"], **asks, env=program.environment("a", "b"))
+    assert "password=secret" in before.stdout  # so that this test means something
+    after = subprocess.run(["git", "credential", "fill"], **asks, env={**program.environment("a", "b"), **start().env})
+    assert "secret" not in after.stdout
+
+
+def test_network_only_if_the_work_says_so(start, role):
+    assert not start(role).limits.sandbox.network and start(role).env["UV_OFFLINE"] == "1"
+    assert start(role, network=True).limits.sandbox.network and "UV_OFFLINE" not in start(role, network=True).env
+
+
+@pytest.mark.parametrize("command", ["git push", "git merge main", "ae ticket status 1 done", "git send it"])
+def test_what_it_may_never_run_is_refused_without_asking(run, tree, home, role, command):
+    (home / "gitconfig").write_text("[alias]\n\tsend = push origin\n")
+    one = run(f"run {command}", role)
+    ended(one)
+    assert not heard(one, "asks")
+    assert not [event for event in heard(one, "did") if event.worked]
+
+
+def test_a_builder_edits_in_its_worktree_without_asking_and_nowhere_else(run, tree, role):
+    for file, may in (("till.py", role == "builder"), ("../shop/till.py", False), (".claude/settings.json", False),
+                      (".git", False)):
+        one = run(f"edit {file}", role)
+        assert soon(lambda: heard(one, "did"))
+        assert heard(one, "did")[0].worked == may, file
+        assert not heard(one, "asks")
+        one.stop()
+
+
+# Claude Code on Windows, which has no sandbox there
+
+
+@pytest.fixture
+def without(monkeypatch, run, name):
+    if name != "claude":
+        pytest.skip("Codex has one")
+    monkeypatch.setattr(claude, "WINDOWS", True)
+    return run
+
+
+@pytest.mark.parametrize("command, how", [
+    ("git status", "runs"), ("git commit -m x", "runs"), ("npm test", "runs"), ("npm install", "asks"), ("cat .env", "asks"),
+    ("git push", "refused")])
+def test_without_a_sandbox_a_builder_asks_for_the_rest(without, command, how):
+    one = without(f"run {command}", standing=("npm test",))
+    assert soon(lambda: heard(one, "asks") or heard(one, "did"))
+    assert bool(heard(one, "asks")) == (how == "asks")
+    if how != "asks":
+        assert heard(one, "did")[0].worked == (how == "runs")
+
+
+@pytest.mark.parametrize("command, runs", [
+    ("git diff", True), ("git commit -m x", False), ("npm test", False), ("cat .env", False), ("sh a.sh", False)])
+def test_without_a_sandbox_a_reviewer_only_looks_and_never_asks(without, command, runs):
+    one = without(f"run {command}", "reviewer", standing=("npm test",))
+    assert soon(lambda: heard(one, "did"))
+    assert heard(one, "did")[0].worked == runs and not heard(one, "asks")
+
+
+def test_says_what_is_not_held(monkeypatch):
+    for windows in (True, False):
+        monkeypatch.setattr(claude, "WINDOWS", windows)
+        assert bool(workers.not_held(sessions.get("claude"))) == windows
+    assert not workers.not_held(sessions.get("codex"))

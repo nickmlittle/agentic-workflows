@@ -11,6 +11,7 @@ import uuid
 import weakref
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 from queue import SimpleQueue
 from typing import Any, Callable, ClassVar, Iterable, Iterator, Mapping, Sequence
@@ -75,8 +76,47 @@ class Tool:
 
 
 @dataclass(frozen=True)
+class Sandbox:
+    """What the tool's own sandbox holds its commands to, and ae its changes to files.
+
+    Its commands don't ask, and nothing can be asked to get out of it. A tool that has no sandbox on
+    this system says so in `no_sandbox`. Then all its commands but those in `Limits.unasked` are asked
+    about, or refused if it only reads.
+    """
+
+    writes: Sequence[Path] = ()  # folders, and nowhere else
+    keeps: Sequence[Path] = ()  # what stays as it is in there, also if it isn't there yet
+    hides: Sequence[Path] = ()  # what it can't read
+    hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything
+    hides_in: Sequence[Path] = ()
+    network: bool = False
+
+    def may_change(self, path: Path) -> bool:
+        place = _real(path)
+        return any(_is_in(place, _real(one)) for one in self.writes) and not any(
+            _is_in(place, _real(one)) for one in self.keeps)
+
+    def may_read(self, path: Path) -> bool:
+        place = _real(path)
+        named = any(fnmatchcase(place.name.casefold(), name.casefold()) for name in self.hides_named)
+        hides = (*self.hides, *(self.hides_in if named else ()))
+        return not any(_is_in(place, _real(one)) for one in hides)
+
+
+def _real(path: Path) -> Path:
+    """Wherever a link in it leads."""
+    return Path(path).resolve()
+
+
+def _is_in(path: Path, folder: Path) -> bool:
+    """Or it's that. Capitals don't count, as they don't in the files of a Mac and Windows."""
+    parts, its = ([part.casefold() for part in one.parts] for one in (path, folder))
+    return parts[: len(its)] == its
+
+
+@dataclass(frozen=True)
 class Limits:
-    """What an agent can't do, whatever it's told. This catches slips. It isn't a sandbox.
+    """What an agent can't do, whatever it's told. Without a `sandbox`, this only catches slips.
 
     `never` are commands as Claude Code's rules write them: `*` stands for anything.
     """
@@ -85,9 +125,14 @@ class Limits:
     never: Sequence[str] = ()
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
     writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time
+    sandbox: Sandbox | None = None  # then this says where it writes, and it gets none of the owner's add-ons
+    # For a tool without one on this system: the commands that need no question.
+    unasked: Callable[[str], bool] = lambda command: False
 
     def may_change(self, folder: Path, *files: str) -> bool:
-        """Whether it may ask the owner to change these. They can be written from `folder` on."""
+        """Whether it may change these, or ask to. They can be written from `folder` on."""
+        if self.sandbox:
+            return bool(files) and all(file and self.sandbox.may_change(folder / file) for file in files)
         if self.edits:
             return True
         if not self.writes_in or not files:
@@ -109,6 +154,7 @@ class Start:
     instructions: str = ""  # kept for the whole conversation, also when the tool shortens that
     tools: Sequence[Tool] = ()
     limits: Limits = Limits()
+    env: Mapping[str, str] = field(default_factory=dict)  # over what ae itself has
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:
@@ -408,6 +454,10 @@ class SessionTool(Module):
     """An AI tool that can be run this way."""
 
     command: str
+
+    def no_sandbox(self) -> str:
+        """Why it can't hold an agent to a `Sandbox` on this system. Empty if it can."""
+        return ""
 
     def find(self) -> Found | None:
         path = program.find(self.command)

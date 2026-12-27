@@ -34,6 +34,7 @@ RULES = [
         (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
     (("scripts/try_sessions.py", "scripts/try_lead.py"), (WINDOWS, INSTALL), "tried where ae is installed"),
+    (("scripts/try_worker.py",), (), "tried by hand, with the real AI tools"),
     (
         (
             "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
