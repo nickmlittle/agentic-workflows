@@ -126,11 +126,30 @@ def find(name: str) -> Worktree:
     return next(iter(found))
 
 
-def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None]) -> None:
-    """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost."""
+def add(main: Path, wanted: str, base: Base, tell: Tell) -> Worktree:
+    """A new worktree beside this checkout, for a piece of work of ae's own. It isn't got ready.
+
+    Its branch is new too, so it never goes on from someone else's. `base` says where it starts, and
+    nothing else is asked: not the settings, and not origin.
+    """
+    if not can_be_named(wanted):
+        raise AeError(f"{wanted!r} can't be the name of a branch and a folder.")
+    name = _free_name(main, wanted, [*_branches(main), *base.branches, base.main])
+    tree = Worktree(main.name, name, main, main.with_name(folder_for(main.name, name)), base.main)
+    _add(tree, base, tell)
+    return tree
+
+
+def finish(
+    tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None], base: Base | None = None
+) -> None:
+    """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost.
+
+    Without a `base`, the project's settings say where that is.
+    """
     _must_be_ours(tree)
     branch, tip = _nothing_left_over(tree)
-    base = _on_this_laptop(tree) or _fetch(tree.main)
+    base = base or _on_this_laptop(tree) or _fetch(tree.main)
     _must_be_merged(tree, branch, tip, base, confirm)
 
     _fast_forward(tree.main, base, tell)
@@ -1450,12 +1469,17 @@ def free_name(
 ) -> str:
     """The name wanted, or with a number after it, so that nothing older is picked up under it."""
     main = main_checkout(project)
+    return _free_name(main, wanted, [*_branches(main), *base_of(project).branches], is_taken)
+
+
+def _free_name(
+    main: Path, wanted: str, branches: list[str], is_taken: Callable[[str], bool] = lambda name: False
+) -> str:
     listed = _git(main, "worktree", "list", "--porcelain").splitlines()
     folders = {Path(line[9:]).name.casefold() for line in listed if line[:9] == "worktree "}
-    branches = [*_branches(main), *base_of(project).branches]
 
     def is_free(name: str) -> bool:
-        folder = main.with_name(folder_for(project, name))
+        folder = main.with_name(folder_for(main.name, name))
         if folder.name.casefold() in folders or folder.exists() or _aside(folder).exists():
             return False
         # git keeps branches as files, so one can't be called what others have before a slash.

@@ -349,6 +349,7 @@ def test_a_code_says_what_kind_of_cause_it_was(script):
     assert script.cause_said("error: No interpreter found") == "G"
 
 
+@pytest.mark.unheld
 @pytest.mark.skipif(sys.platform == "win32", reason="a test can't press Ctrl+C there without ending all tests")
 def test_ctrl_c_ends_the_agents_and_names_no_folder(script, one_there, home, tmp_path):
     """It's given to the whole script, as a terminal does. The agent has a group of its own."""

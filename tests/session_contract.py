@@ -513,6 +513,7 @@ class ProgramContract(Opens):
         agent.session.stop(), agent.session.interrupt()  # again, which does nothing
         assert list(agent.session.events()) == [sessions.Ended()]
 
+    @pytest.mark.unheld
     def test_stopping_ends_all_it_started(self, open):
         agent = open()
         left = int(agent.hears("leave"))
@@ -520,6 +521,7 @@ class ProgramContract(Opens):
         agent.session.stop()
         assert soon(lambda: not process.is_running(left))
 
+    @pytest.mark.unheld
     def test_all_of_them_can_be_stopped_at_once(self, open):
         agents = [open(), open()]
         left = [int(agent.hears("leave")) for agent in agents]
@@ -527,6 +529,7 @@ class ProgramContract(Opens):
         assert soon(lambda: not any(map(process.is_running, left)))
         assert [agent.rest()[-1] for agent in agents] == [sessions.Ended()] * 2  # as it was asked to
 
+    @pytest.mark.unheld
     def test_says_so_when_it_ends_by_itself_and_leaves_nothing_behind(self, open):
         agent = open()
         left = int(agent.hears("leave"))
@@ -539,6 +542,7 @@ class ProgramContract(Opens):
         with pytest.raises(sessions.Over):
             agent.session.send("hello")
 
+    @pytest.mark.unheld
     def test_ends_with_ae(self, tool, start, tmp_path):
         """Whoever started it only has to end."""
         script = tmp_path / "service.py"

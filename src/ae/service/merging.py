@@ -1,0 +1,752 @@
+"""Where a piece of work is done and how it lands: its worktree, its checks, and the merge.
+
+`ae.rules.workflow` says what comes next. Each call here does one such step, and records what ae saw
+in the same go. After ae was killed it's asked again, so each first looks at how things are.
+
+An agent was in the worktree, and may have changed what git runs there. So ae runs no hooks in it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tempfile
+import threading
+import time
+from collections import defaultdict
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable, Mapping, NoReturn, Sequence
+
+from ae import process, worktrees
+from ae.errors import AeError
+from ae.rules import workflow
+from ae.service import checks
+from ae.service.known import with_folders
+from ae.service.store import Store
+from ae.settings import load_project
+from ae.worktrees import Base, Worktree, _ask, _contains, _git, _git_folders, _why, _without_hooks
+
+Row = Mapping[str, Any]
+LAPTOP, GITHUB = workflow.LANDS
+
+MARK = "ae-task"  # in the worktree's own git folder: which piece of work it was made for
+CACHE = "ae-cache"  # beside it, for what the setup fetches. It goes when the worktree goes
+LONGEST_NAME = 40
+NAMED = 20  # files, in what's kept
+
+# Seconds, for GitHub.
+ASKS_EVERY = 15.0
+MISSES = 5  # answers in a row that don't come, such as when the network is gone for a moment
+SHOWS_WITHIN = 60.0  # a new pull request's checks, or a commit that was just pushed
+STEADY_FOR = 30.0  # a job that waits for another only shows once that's over
+SETTLES_WITHIN = 5 * 60.0
+MACHINE_WITHIN = 20 * 60.0
+LONGEST = 2 * 60 * 60.0
+PUSHES_WITHIN = 10 * 60.0  # the owner's own hook may check something first
+FETCHES_WITHIN = 5 * 60.0
+
+FINE = ("SUCCESS", "NEUTRAL", "SKIPPED")
+# How a merge ended that didn't go wrong
+MOVED, NO_MACHINE = "main moved on", "no machine"
+
+UNFINISHED = {
+    "MERGE_HEAD": "a merge", "rebase-merge": "a rebase", "rebase-apply": "a rebase",
+    "CHERRY_PICK_HEAD": "a cherry-pick", "REVERT_HEAD": "a revert",
+}
+
+
+class Moved(AeError):
+    """Main isn't where it was when the owner said yes. Nothing was merged."""
+
+    def __init__(self, into: str) -> None:
+        super().__init__(f"There's something new on {into}, so nothing was merged.")
+
+
+class NoMachine(AeError):
+    """GitHub's checks wait for a machine that doesn't come."""
+
+
+class Merging:
+    """`tell` gets a line about what's going on. Set `stop` to have it end soon, wherever it is."""
+
+    def __init__(
+        self,
+        store: Store,
+        tell: Callable[[str], None] = lambda line: None,
+        stop: threading.Event | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.store, self.tell, self.stop = store, tell, stop or threading.Event()
+        self._clock = clock
+        self._locks: dict[str, threading.RLock] = defaultdict(threading.RLock)
+
+    # What each step does.
+
+    def place(self, task: str) -> Row:
+        """Make its branch and worktree from what's on main now, and get it ready.
+
+        The setup runs before any agent was there, so on what's on main. If it fails nothing is
+        recorded, and the same worktree is used the next time.
+        """
+        with self._locks[task]:
+            work = self.store.work(task)
+            if work.task["base"]:
+                return work.task
+            if not workflow.approved(work) or work.task["held"]:
+                raise AeError(work.task["held"] or "You haven't approved exactly this work.")
+            main, setup = self._main(work.task), _setup(work.task)
+            _git_can_merge(main)
+            worktrees._must_know_who(main)
+            base = self._base(work.task, main)
+            tree = self._made_for(task, main) or self._make(work.task, main, base)
+            sha, _ = self._there(tree)
+            if not _contains(main, base.main_ref, sha):
+                raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
+            if setup:
+                self.tell("Getting the worktree ready.")
+                self._set_up(setup, tree.folder, _own(tree))
+                after, loose = self._there(tree)
+                if after != sha or loose:
+                    raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
+                                  "Choose one that only installs what's needed.")
+            return self.store.placed(task, str(tree.folder), tree.name, sha)
+
+    def look(self, task: str) -> Row:
+        """Look at what's there, or for the last stage whether it's merged."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            if work.last and work.last["role"] == workflow.AE:
+                return self._look_for_merge(work)
+            return self._look(work)
+
+    def check(self, task: str) -> Row:
+        """Run the agreed checks, on the commit that's there and nothing else.
+
+        It gives what was recorded: a look instead, if something else is there by now.
+        """
+        with self._locks[task]:
+            work = self.store.work(task)
+            command = work.task["agreed"]["checks"]
+            if not command.strip():
+                raise AeError("This project has no command that checks it.")
+            tree, last = self._tree(work), _last(work)
+            sha, loose = self._there(tree)
+            if sha != work.sha or loose:
+                return self._look(work)
+            told = {"command": command}
+            _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
+            self.tell(f"Running the checks: {command}")
+            ran = checks.run(
+                command, tree.folder, _own(tree) / CACHE, network=work.task["agreed"].get("network") is True,
+                stop=self.stop,
+            )
+            after, left = self._there(tree)
+            why = [ran.why]
+            if after != sha:
+                why.append("Something was committed while they ran, so nobody knows what they checked.")
+            elif left:
+                why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
+            why = " ".join(filter(None, why))
+            seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
+                **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
+                "held": not checks.not_held(),
+            }, last)
+            if after != sha or left:
+                self._look(self.store.work(task))
+            return seen
+
+    def catch_up(self, task: str) -> Row | None:
+        """If main moved on, bring that in. For once the work is ready, so before the owner is asked.
+
+        It gives what was recorded, or None if there's nothing new. With a conflict the work stays as
+        it is. Either way the owner has to be asked, as it's another commit or can't be merged.
+        """
+        with self._locks[task]:
+            work = self.store.work(task)
+            return self._catch_up(work, self._base(work.task, self._main(work.task)))
+
+    def merge(self, task: str) -> bool:
+        """Merge the commit that the owner approved. Whether main has it now.
+
+        If not, the records say why: main moved on, so they have to be asked again, or something is
+        in the way, and then the work is held. It raises only if this can't be merged yet, or if ae
+        was told to stop.
+        """
+        with self._locks[task]:
+            work = self.store.work(task)
+            sha = work.sha or ""
+            _refuse(workflow.why_not_start(work, sha))
+            if work.stage["plan"]["role"] != workflow.AE:
+                raise AeError(f"It isn't ready to be merged: the {work.stage['name']} comes first.")
+            try:
+                main = self._main(work.task)
+                base = self._base(work.task, main)
+                if self._catch_up(work, base):
+                    return False
+                if not base.local:
+                    _repo_of(main)
+            except checks.Stopped:
+                raise
+            except AeError as error:
+                self._hold(task, error)
+                return False
+            attempt = self.store.start(task, sha)["id"]
+            in_the_way = self._try_to_land(attempt, self.store.work(task), main, base, sha)
+            try:
+                merged = bool(self.look(task)["passed"])
+            except AeError as error:  # such as without a network. It has to look again then
+                self._hold(task, in_the_way or error)
+                return False
+            if not merged and in_the_way:
+                self._hold(task, in_the_way)
+            return merged
+
+    def tidy(self, task: str) -> None:
+        """Remove the worktree and the branch of work that's merged. Refuse if anything could be lost."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            if work.task["state"] != workflow.DONE:
+                raise AeError("That work isn't merged yet, so its worktree stays.")
+            main, tree = self._main(work.task), self._tree(work, there=False)
+            base = self._base(work.task, main)
+            if tree.folder.exists():
+                # First, as git looks into another repo in there by that one's own settings.
+                worktrees._nothing_git_overlooks(tree.folder)
+                worktrees.finish(tree, self.tell, _nobody_to_ask, lambda: None, base)
+                return
+            tip = _tip(main, f"refs/heads/{tree.name}")
+            if tip and tip == work.stages[-1]["sha"]:  # stopped half-way
+                worktrees._delete_branch(main, tree.name, tip, base.branches.get(tree.name), self.tell)
+
+    # Where it is.
+
+    def _main(self, task: Row) -> Path:
+        """The checkout that this work belongs to: one of the project's folders, by its path or name."""
+        project = self.store.project_of(task["conversation"])
+        wanted = task["agreed"]["repo"]
+        folders = [Path(one["path"]) for one in with_folders([project])[0][0]["folders"]]
+        found = [one for one in folders if wanted in (str(one), one.name)]
+        if len(found) != 1:
+            raise AeError(f"ae can't tell which folder {wanted} is.", "Give the whole path of one of the project's folders.")
+        if not worktrees._is_main_checkout(found[0]):
+            raise AeError(f"{found[0]} isn't the main checkout of a git repo.")
+        return found[0]
+
+    def _base(self, task: Row, main: Path) -> Base:
+        """What it's merged into, as that is now. Work that stays on the laptop never asks origin."""
+        into = task["agreed"]["into"]
+        if _stays_here(task):
+            if into not in worktrees._branches(main):
+                raise AeError(f"{main.name} has no branch called {into}.")
+            return Base(into, f"refs/heads/{into}", {}, local=True)
+        settings = load_project(main.name)
+        if settings and settings.local_main:
+            raise AeError(f"The settings of {main.name} say that its work stays on this laptop, so ae won't push it.",
+                          "Change that in `ae setup`, or agree that this work stays here too.")
+        base = worktrees._fetch(main)
+        if into not in base.branches:
+            raise AeError(f"origin has no branch called {into}.")
+        return replace(base, main=into, main_ref=worktrees._on_origin(into))
+
+    def _made_for(self, task: str, main: Path) -> Worktree | None:
+        """The one ae made for this before it was stopped."""
+        for line in _git(main, "worktree", "list", "--porcelain").splitlines():
+            folder = Path(line[len("worktree "):])
+            if not line.startswith("worktree ") or not folder.is_dir():
+                continue
+            own, shared = _git_folders(folder) or (None, None)
+            if own and own != shared and _read(own / MARK) == task:
+                return Worktree(main.name, worktrees._branch(folder), main, folder)
+        return None
+
+    def _make(self, task: Row, main: Path, base: Base) -> Worktree:
+        # Its commit and not its name, as that could move meanwhile.
+        base = replace(base, main_ref=_tip(main, base.main_ref))
+        tree = worktrees.add(main, _name(task), base, self.tell)
+        (_own(tree) / MARK).write_text(task["id"], encoding="utf-8")
+        return tree
+
+    def _tree(self, work: workflow.Work, there: bool = True) -> Worktree:
+        if not work.task["base"]:
+            raise AeError("It has no worktree yet.")
+        main, folder = self._main(work.task), Path(work.task["worktree"])
+        tree = Worktree(main.name, work.task["branch"], main, folder, work.task["agreed"]["into"])
+        if there:
+            worktrees._must_be_ours(tree)
+        return tree
+
+    def _set_up(self, command: str, folder: Path, own: Path) -> None:
+        ran = checks.run(command, folder, own / CACHE, network=True, stop=self.stop)
+        if not ran.passed:
+            raise AeError(f"`{command}` didn't work. {ran.why}\n{_end_of(ran.said)}".strip())
+
+    # Looking.
+
+    def _look(self, work: workflow.Work) -> Row:
+        sha, why = self._there(self._tree(work))
+        return self.store.saw(work.task["id"], workflow.LOOK, sha, not why, {"why": why}, _last(work))
+
+    def _there(self, tree: Worktree) -> tuple[str, str]:
+        """The commit that's in the worktree, and why that isn't all of it."""
+        for _ in range(3):
+            own, branch, sha = worktrees._where_it_is(tree)
+            why = _what_is_loose(tree, own, branch)
+            if worktrees._where_it_is(tree) == (own, branch, sha):
+                return sha, why
+        raise AeError(f"{tree.folder} keeps changing.", "Something is still at work there.")
+
+    def _look_for_merge(self, work: workflow.Work) -> Row:
+        sha, main = work.last["sha"], self._main(work.task)
+        base = self._base(work.task, main)
+        told: dict[str, Any] = {}
+        merged = _contains(main, base.main_ref, sha)
+        if not merged and not base.local:
+            pull = next((one for one in _pulls(_repo_of(main), work.task, main) if _is_it_merged(one, sha)), None)
+            if pull:
+                merged, commit = True, (pull.get("mergeCommit") or {}).get("oid") or ""
+                told = {"pull": pull["number"], "commit": commit}
+                # Main can still move in the moment that GitHub takes to merge.
+                if commit and _tree_of(main, commit) != _tree_of(main, sha):
+                    told["also"] = f"Something else came onto {base.main} at the same moment, so it isn't only this."
+        return self.store.saw(work.task["id"], workflow.MERGED, sha, merged, told, work.last["id"])
+
+    # Main moved on.
+
+    def _catch_up(self, work: workflow.Work, base: Base) -> Row | None:
+        tree, task, last = self._tree(work), work.task["id"], _last(work)
+        main = tree.main
+        sha, loose = self._there(tree)
+        if sha != work.sha or loose:
+            # ae may have been killed right after it brought main in.
+            came = None if loose else _only_main_came(main, work.sha or "", sha, base.main_ref)
+            if came and not workflow.why_not_evidence(work, workflow.MAIN, last, sha, _from(work.sha, came)):
+                return self.store.saw(task, workflow.MAIN, sha, True, _from(work.sha, came), last)
+            return self._look(work)
+        now = _tip(main, base.main_ref)
+        before = work.seen(workflow.MAIN)
+        for known in (work.task["base"], *([before["data"]["main"]] if before and before["passed"] else [])):
+            if not _contains(main, now, known):
+                raise AeError(f"{base.main} no longer has the commit {known[:12]}, which this work began from. "
+                              "Merging it would bring that back.", "Look at what happened to it first.")
+        if _contains(main, sha, now):
+            return None
+        _refuse(workflow.why_not_evidence(work, workflow.MAIN, last, sha, _from(sha, now)))
+        if before and not before["passed"] and (before["sha"], before["data"]["main"]) == (sha, now):
+            return None  # it's known, and the owner can be asked
+        self.tell(f"There's something new on {base.main}, so that's brought in first.")
+        both, conflicts = _put_together(main, sha, now)
+        if conflicts:
+            return self.store.saw(task, workflow.MAIN, sha, False, {**_from(sha, now), "files": conflicts}, last)
+        self._get_what_is_new(work, tree, now)
+        new = _git(main, "commit-tree", both, "-p", sha, "-p", now, "-m", f"Bring in {base.main}")
+        _move_forward(tree.folder, new, _without_hooks(tree.folder, _own(tree)))
+        return self.store.saw(task, workflow.MAIN, new, True, _from(sha, now), last)
+
+    def _get_what_is_new(self, work: workflow.Work, tree: Worktree, now: str) -> None:
+        """Main may need something new. So the setup runs again, in a copy of main and never in what an
+        agent changed, for what it keeps in the cache. If it fails, the checks will tell."""
+        setup = _setup(work.task)
+        if not setup:
+            return
+        place = Path(tempfile.mkdtemp(prefix="ae-main-"))
+        try:
+            copy = place / tree.main.name
+            _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
+            _git(copy, "checkout", "--quiet", "--detach", now)
+            self._set_up(setup, copy, _own(tree))
+        except checks.Stopped:
+            raise
+        except AeError as error:
+            self.tell(f"What's new on main couldn't be got ready. {error}")
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+
+    # The merge.
+
+    def _try_to_land(self, attempt: str, work: workflow.Work, main: Path, base: Base, sha: str) -> AeError | None:
+        """What's in the way, if it's for the owner. How it ended is recorded."""
+        try:
+            if base.local:
+                _move_main(main, base.main, sha)
+            else:
+                self._land_on_github(work, main, base, sha)
+        except Moved as error:
+            self.store.ended(attempt, workflow.STOPPED, MOVED, str(error))
+        except checks.Stopped as error:
+            self.store.ended(attempt, workflow.STOPPED, why=str(error))
+            raise
+        except NoMachine as error:
+            self.store.ended(attempt, workflow.STOPPED, NO_MACHINE, str(error))
+            return error
+        except AeError as error:
+            self.store.ended(attempt, workflow.FAILED, why=str(error))
+            return error
+        except Exception as error:
+            self.store.ended(attempt, workflow.FAILED, why=f"Something went wrong in ae: {error}")
+            self._hold(work.task["id"], AeError(f"Something went wrong in ae: {error}"))
+            raise
+        else:
+            self.store.ended(attempt, workflow.FINISHED)
+        return None
+
+    def _hold(self, task: str, error: AeError) -> None:
+        """So that it isn't tried over and over. The owner lets it go on."""
+        self.store.hold(task, f"{error} {error.next_step or ''}".strip())
+
+    def _land_on_github(self, work: workflow.Work, main: Path, base: Base, sha: str) -> None:
+        task, repo = work.task, _repo_of(main)
+        pulls = _pulls(repo, task, main)
+        if any(_is_it_merged(one, sha) for one in pulls):
+            return
+        _push(main, task, sha)
+        pull = next((one for one in pulls if one["state"] == "OPEN"), None) or self._open(repo, task, main)
+        self._wait_for_checks(repo, pull["number"], base.main, sha, main)
+        # The wait can be long. GitHub itself only makes sure of the commit that's merged.
+        now = self._base(task, main)
+        if not _contains(main, sha, now.main_ref):
+            raise Moved(base.main)
+        self.tell(f"Merging pull request {pull['number']}.")
+        done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,
+                   "--author-email", _address(main), "--subject", f"{task['title']} (#{pull['number']})",
+                   "--body-file", "-", text=_about(task))
+        self._wait_until_merged(repo, pull["number"], main, _why(done) if done.returncode else "")
+
+    def _open(self, repo: str, task: Row, main: Path) -> Row:
+        done = _gh(main, "pr", "create", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
+                   "--title", task["title"], "--body-file", "-", text=_about(task))
+        until = self._clock() + SHOWS_WITHIN
+        while True:
+            # Asked for, whatever `gh` said: it may have been opened all the same.
+            found = next((one for one in _pulls(repo, task, main) if one["state"] == "OPEN"), None)
+            if found:
+                return found
+            if done.returncode or self._clock() > until:
+                raise AeError(f"The pull request couldn't be opened. {_why(done)}")
+            self._pause()
+
+    def _wait_for_checks(self, repo: str, number: int, into: str, sha: str, main: Path) -> None:
+        """Until GitHub would merge it. It never waits without an end."""
+        self.tell(f"Waiting for GitHub's checks of pull request {number}.")
+        began = changed = self._clock()
+        before, misses = None, 0
+        while True:
+            try:
+                pull = _view(repo, number, main)
+                misses = 0
+            except AeError:
+                misses += 1
+                if misses >= MISSES:
+                    raise
+                self._pause()
+                continue
+            now = self._clock()
+            if pull != before:
+                before, changed = pull, now
+            if _may_merge(pull, into, sha, now - began, now - changed):
+                return
+            if now - began > LONGEST:
+                raise AeError(f"GitHub's checks still weren't done after {LONGEST / 3600:g} hours.",
+                              f"Look at pull request {number}.")
+            self._pause()
+
+    def _wait_until_merged(self, repo: str, number: int, main: Path, why: str) -> None:
+        until = self._clock() + (0 if why else SETTLES_WITHIN)
+        while True:
+            if _view(repo, number, main)["state"] == "MERGED":
+                return
+            if self._clock() >= until:
+                raise AeError(f"GitHub hasn't merged pull request {number}. {why}".strip())
+            self._pause()
+
+    def _pause(self) -> None:
+        if self.stop.wait(ASKS_EVERY):
+            raise checks.Stopped
+
+
+# What was agreed.
+
+
+def _stays_here(task: Row) -> bool:
+    """Anything but GitHub does, so a word that isn't known never pushes."""
+    return task["agreed"]["lands"] != GITHUB
+
+
+def _setup(task: Row) -> str:
+    setup = task["agreed"].get("setup") or ""
+    if not isinstance(setup, str):
+        raise AeError("The setup should be one command, or empty.")
+    return setup.strip()
+
+
+def _name(task: Row) -> str:
+    """Its branch, such as 14-the-gate."""
+    words = re.findall(r"[^\W_]+", f"{task['ticket']} {task['title']}".lower())
+    name = words[0] if words else "work"
+    for word in words[1:]:
+        if len(name) + len(word) >= LONGEST_NAME:
+            break
+        name += f"-{word}"
+    return name[:LONGEST_NAME]
+
+
+def _about(task: Row) -> str:
+    """The text of the pull request and of its commit: only what the owner agreed to."""
+    agreed = task["agreed"]
+    return "\n".join([agreed["what"].strip(), "", "It's right when:", *(f"- {one}" for one in agreed["right"])])
+
+
+# git, in the worktree and in the main checkout.
+
+
+def _last(work: workflow.Work) -> str | None:
+    return work.last["id"] if work.last else None
+
+
+def _own(tree: Worktree) -> Path:
+    """Where git keeps this worktree's own things. No commit has them, and they go when it goes."""
+    return worktrees._where_it_is(tree)[0]
+
+
+def _read(file: Path) -> str:
+    try:
+        return file.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _tip(main: Path, ref: str) -> str:
+    """Its last commit, or empty if there's no such branch."""
+    return _ask(main, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip()
+
+
+def _tree_of(main: Path, commit: str) -> str:
+    return _ask(main, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}").stdout.strip()
+
+
+def _git_can_merge(main: Path) -> None:
+    if _ask(main, "merge-tree", "--write-tree", "HEAD", "HEAD").returncode:
+        raise AeError("ae needs git 2.38 or newer to merge.", "Update git: https://git-scm.com")
+
+
+def _what_is_loose(tree: Worktree, own: Path, branch: str) -> str:
+    """Why its commit isn't all that's there, or empty."""
+    if branch != tree.name:
+        return f"It's on {f'the branch {branch}' if branch else 'no branch'}, and not on {tree.name}."
+    going = next((what for name, what in UNFINISHED.items() if (own / name).exists()), "")
+    if going:
+        return f"{going[0].upper()}{going[1:]} isn't finished there."
+    # By its settings another repo in there could have git run something, so it doesn't look into those.
+    safe = (*_without_hooks(tree.folder, own), "-c", "core.fsmonitor=false")
+    said = _git(tree.folder, "--no-optional-locks", *safe, "status", "--porcelain", "-z", "--untracked-files=all",
+                "--no-renames", "--ignore-submodules=dirty")
+    names = [part[3:] for part in said.split("\0") if part]
+    if names:
+        return f"Not committed: {_listed(names)}."
+    marked = [line.split(" ", 1) for line in _git(tree.folder, "ls-files", "-v", "-z").split("\0") if line]
+    hidden = [name for tag, name in marked if (tag.islower() or tag == "S") and (tree.folder / name).exists()]
+    return f"git was told to overlook changes to {_listed(hidden)}." if hidden else ""
+
+
+def _listed(names: Sequence[str]) -> str:
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    return ", ".join(names[:NAMED]) + more
+
+
+def _from(sha: str | None, main: str) -> dict[str, Any]:
+    return {"from": sha, "main": main}
+
+
+def _put_together(main: Path, one: str, other: str) -> tuple[str, list[str]]:
+    """What a merge of these two would have in it, and the files in conflict. No file is touched."""
+    done = _ask(main, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", one, other)
+    tree, *files = [part for part in done.stdout.split("\0") if part] or [""]
+    if done.returncode == 0 and tree:
+        return tree, []
+    if done.returncode == 1 and files:
+        return "", files
+    raise AeError(f"git can't put this work and what's on main together. {_why(done)}")
+
+
+def _only_main_came(main: Path, before: str, sha: str, main_ref: str) -> str:
+    """The commit of main that this one brought in, if that's all it did to the one before."""
+    parents = _git(main, "rev-list", "--parents", "--max-count=1", sha).split()[1:]
+    if len(parents) != 2 or parents[0] != before or not _contains(main, main_ref, parents[1]):
+        return ""
+    both, _ = _put_together(main, *parents)
+    return parents[1] if both == _tree_of(main, sha) else ""
+
+
+def _move_forward(folder: Path, sha: str, first: Sequence[str] = ()) -> None:
+    """A checkout, to a later commit. git refuses if a file that isn't committed is in the way."""
+    # Without the second git replaces ignored files without a word, and with the owner's own setting
+    # for the first it would move their changes about.
+    done = _ask(folder, *first, "merge", "--quiet", "--ff-only", "--no-autostash", "--no-overwrite-ignore", sha)
+    if done.returncode:
+        raise AeError(f"git wouldn't change {folder}, so everything there is as it was. {_why(done)}")
+
+
+def _move_main(main: Path, into: str, sha: str) -> None:
+    """The laptop's own main, forward to this commit. Nothing leaves the laptop."""
+    ref = f"refs/heads/{into}"
+    where = None
+    for line in _git(main, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            where = Path(line[len("worktree "):])
+        elif line == f"branch {ref}":
+            break
+    else:
+        where = None
+    if where and not where.is_dir():
+        raise AeError(f"git still has {into} checked out in {where}, and that folder is gone.",
+                      f"If it was moved, put it back. If not, run `git worktree prune` in {main}.")
+    try:
+        if where:
+            _move_forward(where, sha)
+        else:
+            # Only forward, and not if a checkout is in the middle of something with it.
+            _git(main, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", ".",
+                 f"{sha}:{ref}")
+    except AeError as error:
+        if not _contains(main, sha, ref):
+            raise Moved(into) from error
+        raise
+
+
+# GitHub, through the owner's `gh`.
+
+
+def _push(main: Path, task: Row, sha: str) -> None:
+    """This one commit to this work's own branch, and nothing else. The only push there is here."""
+    if _stays_here(task):
+        raise AeError("This work stays on the laptop, so ae doesn't push it.")
+    branch = task["branch"]
+    if branch == task["agreed"]["into"] or worktrees.SHARED.fullmatch(branch):
+        raise AeError(f"{branch} is a branch that others start from, so ae doesn't push to it.")
+    done = _ask(main, "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "origin",
+                f"{sha}:refs/heads/{branch}", timeout=PUSHES_WITHIN)
+    if done.returncode:
+        raise AeError(f"{branch} couldn't be pushed. {_why(done)}")
+
+
+def _gh(main: Path, *args: str, text: str | None = None) -> Any:
+    return process.run(["gh", *args], cwd=main, text=text, timeout=FETCHES_WITHIN)
+
+
+def _told(main: Path, *args: str) -> Any:
+    done = _gh(main, *args)
+    if done.returncode:
+        raise AeError(f"GitHub can't be asked. {_why(done)}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError as error:
+        raise AeError("gh gave an answer ae doesn't understand.") from error
+
+
+def _repo_of(main: Path) -> str:
+    """The repo that `gh` works on there. With more than one remote, that may not be where ae pushes."""
+    repo = _told(main, "repo", "view", "--json", "nameWithOwner,url")
+    origin = _git(main, "config", "--get", "remote.origin.url")
+    name = "/".join(re.split(r"[/:]", re.sub(r"(\.git)?/*$", "", origin))[-2:])
+    if repo["nameWithOwner"].casefold() != name.casefold():
+        raise AeError(f"gh works on {repo['nameWithOwner']} there, but origin is {name}.",
+                      f"In {main}, run `gh repo set-default {name}`.")
+    return repo["url"]
+
+
+def _address(main: Path) -> str:
+    """The one that the owner's commits in this repo have."""
+    return _git(main, "var", "GIT_AUTHOR_IDENT").rpartition("<")[2].partition(">")[0]
+
+
+def _pulls(repo: str, task: Row, main: Path) -> list[Row]:
+    """This branch's pull requests into the agreed one. Not those from someone else's copy of the repo."""
+    found = _told(main, "pr", "list", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
+                  "--state", "all", "--limit", "100", "--json", "number,state,headRefOid,isCrossRepository,mergeCommit")
+    return [one for one in found if not one["isCrossRepository"]]
+
+
+def _is_it_merged(pull: Row, sha: str) -> bool:
+    return pull["state"] == "MERGED" and pull["headRefOid"] == sha
+
+
+def _view(repo: str, number: int, main: Path) -> Row:
+    return _told(main, "pr", "view", str(number), "--repo", repo, "--json",
+                 "state,headRefOid,baseRefName,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup")
+
+
+def _may_merge(pull: Row, into: str, sha: str, waited: float, steady: float) -> bool:
+    """Whether GitHub is done with it. Raises if it won't get any further by itself.
+
+    `waited` is since ae began to look, and `steady` since anything last changed.
+    """
+    if pull["state"] == "MERGED":
+        return pull["headRefOid"] == sha or _never("It was merged on GitHub, but as another commit.")
+    if pull["state"] != "OPEN":
+        _never("The pull request was closed on GitHub.")
+    if pull["baseRefName"] != into:
+        _never(f"The pull request goes into {pull['baseRefName']} now, and not into {into}.")
+    if pull["headRefOid"] != sha:
+        if waited > SHOWS_WITHIN:
+            _never("The pull request has another last commit than the one you approved.")
+        return False
+    if pull["isDraft"]:
+        _never("The pull request is a draft on GitHub.")
+    runs = _last_runs(pull["statusCheckRollup"] or [])
+    failed = [name for name, how in runs.items() if how == "failed"]
+    if failed:
+        _never(f"These checks failed on GitHub: {_listed(failed)}.")
+    waiting = [name for name, how in runs.items() if how == "waiting"]
+    if waiting or "going" in runs.values():
+        if "going" not in runs.values() and steady > MACHINE_WITHIN:
+            raise NoMachine(
+                f"GitHub has had no machine for {MACHINE_WITHIN / 60:g} minutes for: {_listed(waiting)}. "
+                "Nothing is known to be wrong with the work.", "Try again later.")
+        return False
+    if pull["reviewDecision"] in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"):
+        _never("GitHub wants someone to review the pull request first.")
+    if pull["mergeStateStatus"] in ("BEHIND", "DIRTY"):
+        raise Moved(into)
+    if pull["mergeStateStatus"] not in ("CLEAN", "UNSTABLE", "HAS_HOOKS"):
+        if steady > SETTLES_WITHIN:
+            _never("GitHub doesn't let the pull request be merged, though no check failed. "
+                   "One that it needs may never have begun.")
+        return False
+    return steady >= STEADY_FOR and (bool(runs) or waited >= SHOWS_WITHIN)
+
+
+def _never(why: str) -> NoReturn:
+    raise AeError(why)
+
+
+def _last_runs(rollup: Sequence[Row]) -> dict[str, str]:
+    """Each check by its name, and how its last run is: fine, failed, going or waiting for a machine."""
+    found: dict[str, str] = {}
+    # One that hasn't begun has no time, or one from long ago. It's the newest.
+    for one in sorted(rollup, key=lambda one: one.get("startedAt") or "9"):
+        if one.get("__typename") == "StatusContext":  # from another service
+            state = one["state"]
+            name = one["context"]
+            how = "fine" if state in FINE else "going" if state in ("PENDING", "EXPECTED") else "failed"
+        else:
+            name = " / ".join(filter(None, (one.get("workflowName"), one["name"])))
+            if one["status"] == "COMPLETED":
+                how = "fine" if one["conclusion"] in FINE else "failed"
+            else:
+                how = "going" if one["status"] == "IN_PROGRESS" else "waiting"
+        found[name] = how
+    return found
+
+
+def _nobody_to_ask(question: str, answer: str) -> None:
+    raise AeError(question)
+
+
+def _end_of(said: str) -> str:
+    return "\n".join(said.strip().splitlines()[-10:])
+
+
+def _refuse(why: str) -> None:
+    if why:
+        raise AeError(why)

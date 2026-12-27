@@ -324,6 +324,7 @@ def data(laptop):
     return laptop.home / ".local" / "share" / "ae"
 
 
+@pytest.mark.unheld
 def test_says_to_close_an_open_panel_and_changes_nothing(laptop, open_panel, data):
     program, note = open_panel(data)
 
@@ -357,6 +358,7 @@ def test_nor_is_another_program_that_has_its_number_now(laptop, data):
     assert done.returncode == 0, done.said
 
 
+@pytest.mark.unheld
 def test_looks_where_ae_was_told_to_keep_its_data(laptop, open_panel):
     open_panel(laptop.root / "my data")
     laptop.env["AE_DATA_DIR"] = str(laptop.root / "my data")

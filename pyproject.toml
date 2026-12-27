@@ -39,4 +39,5 @@ markers = [
   "git: real git throughout, which is slow on Windows. Runs there only with everything",
   "slow: takes over a second by nature. Not run for every pull request, but it is on Windows",
   "timing: depends on how fast things go. Runs several times over at night",
+  "unheld: looks at other programs, or has a sandbox of its own. Skipped inside a Mac's sandbox, which refuses both",
 ]

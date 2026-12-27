@@ -854,6 +854,7 @@ def test_an_agent_that_ends_by_itself_is_seen_to(open_agent, module, app):
     assert not module.is_open(window)
 
 
+@pytest.mark.unheld
 @on_a_mac
 def test_another_program_with_its_number_is_not_the_agent(open_agent, module, app):
     window = open_agent()

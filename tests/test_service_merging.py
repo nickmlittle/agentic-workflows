@@ -1,0 +1,1137 @@
+"""A piece of work from its worktree to main, with real git. The checks and GitHub are stand-ins.
+
+`origin` is a real repo in a folder. `GitHub` answers `gh` in its place, and merges in there.
+"""
+
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from ae import process, worktrees
+from ae.errors import AeError
+from ae.rules import workflow
+from ae.service import checks, merging
+from ae.service.merging import Merging
+from ae.service.store import Store
+from ae.settings import ProjectSettings, save_project
+
+pytestmark = pytest.mark.git
+
+AGREED = {
+    "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
+    "repo": "shop", "into": "main", "lands": "laptop",
+}
+AGENTS = {role: {"tool": "claude", "model": "big", "effort": "high"} for role in workflow.AGENTS}
+
+
+class Killed(BaseException):
+    """ae is gone from one moment to the next."""
+
+
+# What's outside of ae
+
+
+@pytest.fixture
+def commit(git):
+    def run(folder, name, text="x\n"):
+        (folder / name).write_text(text, encoding="utf-8")
+        git("add", "-f", name, cwd=folder)
+        git("commit", "-m", f"Change {name}", cwd=folder)
+        return git("rev-parse", "HEAD", cwd=folder)
+
+    return run
+
+
+class Programs(list):
+    """Every program that ae ran by `process.run`. It can be killed before or after one, or something
+    can happen just before one."""
+
+    def __init__(self):
+        self.kill, self.before = None, {}
+
+    def said(self, *words):
+        return [one for one in self if all(word in one for word in words)]
+
+
+@pytest.fixture
+def programs(monkeypatch):
+    calls, really_run = Programs(), process._execute
+
+    def execute(args, *rest):
+        calls.append(args)
+        for word in [word for word in calls.before if word in args]:
+            calls.before.pop(word)()
+        if calls.kill == ("before", len(calls)):
+            raise Killed
+        done = (calls.github.run(args[1:], rest[1]) if args[0] == "gh" else really_run(args, *rest))
+        if calls.kill == ("after", len(calls)):
+            raise Killed
+        return done
+
+    calls.github = None
+    monkeypatch.setattr(process, "_execute", execute)
+    return calls
+
+
+@pytest.fixture
+def ran(monkeypatch):
+    """The checks, and what they come to. `does` is what they do meanwhile."""
+    now = SimpleNamespace(commands=[], why="", does=lambda folder: None, networks=[])
+
+    def run(command, folder, cache, network=False, stop=None, **more):
+        now.commands.append((command, folder))
+        now.networks.append(network)
+        now.does(folder)
+        return checks.Ran(1 if now.why else 0, "what it said", 1.0, now.why)
+
+    monkeypatch.setattr(checks, "run", run)
+    return now
+
+
+class GitHub:
+    """Pull requests of one repo. It merges for real, by squashing, in the folder that is `origin`."""
+
+    def __init__(self, folder, git):
+        self.folder, self.git = folder, git
+        self.pulls, self.rollup, self.state = {}, [], "CLEAN"
+        self.name = "/".join(folder.as_posix().removesuffix(".git").split("/")[-2:])
+        self.asked, self.merges, self.down, self.loses = [], 0, "", ""
+        self.each_look = []  # what happens as ae looks at a pull request, one each time
+
+    def tip(self, branch):
+        return self.git("rev-parse", branch, cwd=self.folder)
+
+    def run(self, args, text):
+        self.asked.append((args, text))
+        what = " ".join(args[:2])
+        if self.down == what:
+            return subprocess.CompletedProcess("gh", 1, "", "no network\n")
+        given = dict(zip(args, args[1:]))
+        answer = getattr(self, "_" + what.replace(" ", "_"))(args, given, text)
+        if self.loses == what:  # it did it, but nobody hears
+            self.loses = ""
+            return subprocess.CompletedProcess("gh", 1, "", "timed out\n")
+        if isinstance(answer, str):
+            return subprocess.CompletedProcess("gh", 1, "", answer)
+        return subprocess.CompletedProcess("gh", 0, json.dumps(answer), "")
+
+    def _repo_view(self, args, given, text):
+        return {"nameWithOwner": self.name, "url": f"https://github.example/{self.name}"}
+
+    def _pr_create(self, args, given, text):
+        if any(one["state"] == "OPEN" for one in self.pulls.values()):
+            return "a pull request for that branch already exists"
+        number = len(self.pulls) + 1
+        self.pulls[number] = {
+            "number": number, "state": "OPEN", "branch": given["--head"], "baseRefName": given["--base"],
+            "isCrossRepository": False, "mergeCommit": None, "isDraft": False, "reviewDecision": "",
+            "title": given["--title"], "text": text, "at": None,
+        }
+        return {}
+
+    def _told(self, one):
+        head = one["at"] or self.tip(one["branch"])
+        return {**one, "headRefOid": head, "mergeStateStatus": self.state, "statusCheckRollup": self.rollup}
+
+    def _pr_list(self, args, given, text):
+        return [self._told(one) for one in self.pulls.values() if one["branch"] == given["--head"]]
+
+    def _pr_view(self, args, given, text):
+        if self.each_look:
+            self.each_look.pop(0)()
+        return self._told(self.pulls[int(args[2])])
+
+    def _pr_merge(self, args, given, text):
+        assert "--squash" in args and "--admin" not in args and "--auto" not in args
+        one = self.pulls[int(args[2])]
+        head, base = self.tip(one["branch"]), one["baseRefName"]
+        if one["state"] != "OPEN":
+            return "it was merged already"
+        if given["--match-head-commit"] != head:
+            return "Head branch was modified. Review and try the merge again."
+        both = self.git("merge-tree", "--write-tree", base, head, cwd=self.folder)
+        new = self.git("commit-tree", both, "-p", base, "-m", given["--subject"], "-m", text, cwd=self.folder)
+        self.git("update-ref", f"refs/heads/{base}", new, cwd=self.folder)
+        one.update(state="MERGED", mergeCommit={"oid": new}, at=head, address=given["--author-email"])
+        self.merges += 1
+        return {}
+
+
+@pytest.fixture
+def github(origin, repo, git, programs, monkeypatch):
+    git("config", "remote.origin.url", origin.as_posix(), cwd=repo)
+    programs.github = GitHub(origin, git)
+    return programs.github
+
+
+@pytest.fixture
+def colleague(home, origin, git):
+    """Another clone, for what others push."""
+    path = home / "colleague"
+    git("clone", str(origin), str(path), cwd=home)
+    return path
+
+
+# ae, driven as the engine will: whatever `next_step` names
+
+
+class Engine:
+    def __init__(self, path, repo, programs, commit):
+        self.path, self.repo, self.programs, self.commit = path, repo, programs, commit
+        self.time, self.said, self.each = 0.0, [], 10
+        self.says = {"work": "yes", "merge": "yes"}
+        self.builds = lambda folder, name: commit(folder, "gate.txt", "shut\n") if name == "build" else None
+        self.open()
+
+    def open(self):
+        self.store = Store(self.path)
+        self.store._db.execute("PRAGMA synchronous = OFF")
+        self.merging = Merging(self.store, self.said.append, clock=self.clock)
+
+    def clock(self):
+        """Each look at it is ten seconds later."""
+        self.time += self.each
+        return self.time
+
+    def again(self):
+        """ae starts once more, after it was killed."""
+        self.store.close()
+        self.open()
+
+    def propose(self, **more):
+        chat = self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"]
+        self.task = self.store.propose(
+            chat, ticket="14", title="The gate", agreed={**AGREED, **more}, agents=AGENTS)["id"]
+
+    @property
+    def work(self):
+        return self.store.work(self.task)
+
+    @property
+    def folder(self):
+        return self.repo.parent / "shop-14-the-gate"
+
+    @property
+    def held(self):
+        return self.work.task["held"]
+
+    def answer(self, kind, *choices, words=""):
+        (asked,) = [one for one in self.work.decisions if one["state"] == "open"]
+        assert asked["kind"] == kind
+        self.store.answer(asked["id"], list(choices), words)
+
+    def step(self):
+        store, work, task = self.store, self.work, self.task
+        now, last = workflow.next_step(work), work.last
+        if now.do == "ask":
+            if now.stage and self.merging.catch_up(task):
+                return now
+            store.ask_about(task, "merge" if now.stage else "work")
+        elif now.do == "owner" and not work.task["held"] and any(one["state"] == "open" for one in work.decisions):
+            kind = "merge" if now.stage else "work"
+            self.answer(kind, self.says[kind])
+        elif now.do == "place":
+            self.merging.place(task)
+        elif now.do == "start" and now.stage == "done":
+            self.merging.merge(task)
+        elif now.do == "start":
+            attempt = store.start(task, work.sha)
+            session = store.begin_session(store.talk_of(attempt["id"])["id"], "claude")["id"]
+            store.record(session, {"kind": "began", "session": attempt["id"]})
+            if attempt["role"] == "builder":
+                self.builds(self.folder, now.stage)
+            store.ended(attempt["id"], "finished")
+        elif now.do == "look":
+            self.merging.look(task)
+        elif now.do == "check":
+            self.merging.check(task)
+        elif now.do == "read":
+            store.reviewed(last["id"], work.sha, [], ready=True)
+        elif now.do == "finish":
+            store.finish(task, now.stage, last["sha"] if now.stage == "done" else work.sha)
+        elif now.do == "skip":
+            store.skip(task, now.stage)
+        else:
+            return None
+        return now
+
+    def go(self, until=""):
+        """On to the end, to a stage, or to where the owner has to look."""
+        for _ in range(60):
+            now = workflow.next_step(self.work)
+            if until and f"{now.do} {now.stage}" == until or not self.step():
+                return self
+        raise AssertionError("it never ends")
+
+    def approved(self):
+        """Up to the merge, which the owner just said yes to."""
+        self.go("ask done")
+        self.step()
+        self.answer("merge", "yes")
+        assert workflow.next_step(self.work) == workflow.Step("start", "done")
+        return self.work.sha
+
+
+@pytest.fixture
+def engine(home, repo, programs, commit, ran, monkeypatch):
+    monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
+    one = Engine(home / "service" / "ae.db", repo, programs, commit)
+    yield one
+    one.store.close()
+
+
+@pytest.fixture
+def here(engine):
+    """Work that stays on the laptop."""
+    engine.propose()
+    return engine
+
+
+@pytest.fixture
+def there(engine, github):
+    """Work that goes to GitHub."""
+    engine.propose(lands="github")
+    return engine
+
+
+def main_of(git, repo):
+    return git("rev-parse", "main", cwd=repo)
+
+
+# The worktree
+
+
+def test_work_begins_from_main_on_a_branch_of_its_own(here, git, repo, ran):
+    here.go("start build")
+    task = here.work.task
+    assert (task["worktree"], task["branch"]) == (str(here.folder), "14-the-gate")
+    assert task["base"] == main_of(git, repo) == git("rev-parse", "HEAD", cwd=here.folder)
+    assert ran.commands == []
+
+
+def test_no_worktree_without_the_owners_yes(here):
+    with pytest.raises(AeError, match="haven't approved"):
+        here.merging.place(here.task)
+    assert not here.folder.exists()
+
+
+def test_never_picks_up_a_branch_or_worktree_that_is_there(here, git, repo, commit):
+    git("branch", "14-the-gate", cwd=repo)
+    git("worktree", "add", "-b", "14-the-gate-2", str(repo.parent / "shop-14-the-gate-2"), cwd=repo)
+    here.go("start build")
+    assert here.work.task["branch"] == "14-the-gate-3"
+
+
+def test_the_setup_runs_before_any_agent_with_the_network(engine, ran, git):
+    engine.propose(setup="make ready")
+    engine.go("start build")
+    assert (ran.commands, ran.networks) == ([("make ready", engine.folder)], [True])
+
+
+def test_a_setup_that_fails_is_tried_again_in_the_same_worktree(engine, ran):
+    engine.propose(setup="make ready")
+    engine.go("place None")
+    ran.why = "It ended with 1."
+    with pytest.raises(AeError, match="what it said"):
+        engine.merging.place(engine.task)
+    assert not engine.work.task["base"]
+    ran.why = ""
+    engine.again()
+    engine.go("start build")
+    assert engine.work.task["branch"] == "14-the-gate"
+
+
+def test_a_setup_that_changes_the_project_is_refused(engine, ran):
+    engine.propose(setup="make ready")
+    engine.go("place None")
+    ran.does = lambda folder: (folder / "readme.txt").write_text("changed", encoding="utf-8")
+    with pytest.raises(AeError, match="readme.txt"):
+        engine.merging.place(engine.task)
+
+
+def test_says_that_git_is_too_old_before_any_work(here, monkeypatch):
+    here.go("place None")
+    really = process._execute
+    monkeypatch.setattr(process, "_execute", lambda args, *rest: subprocess.CompletedProcess(args, 129, "", "usage")
+                        if "merge-tree" in args else really(args, *rest))
+    with pytest.raises(AeError, match="2.38"):
+        here.merging.place(here.task)
+    assert not here.folder.exists()
+
+
+# Looking and checking
+
+
+def loose_file(folder, git):
+    (folder / "forgotten.txt").write_text("x", encoding="utf-8")
+
+
+def changed(folder, git):
+    (folder / "gate.txt").write_text("open\n", encoding="utf-8")
+
+
+def hidden(folder, git):
+    changed(folder, git)
+    git("update-index", "--assume-unchanged", "gate.txt", cwd=folder)
+
+
+def elsewhere(folder, git):
+    git("switch", "--quiet", "-c", "elsewhere", cwd=folder)
+
+
+def half_merged(folder, git):
+    git("switch", "--quiet", "-c", "other", "HEAD~1", cwd=folder)
+    git("commit", "--allow-empty", "-m", "Other", cwd=folder)
+    git("switch", "--quiet", "14-the-gate", cwd=folder)
+    git("merge", "--no-commit", "--no-ff", "other", cwd=folder)
+
+
+@pytest.mark.parametrize("how", [loose_file, changed, hidden, elsewhere, half_merged])
+def test_sees_what_no_commit_has(how, here, git):
+    here.go("look build")
+    how(here.folder, git)
+    seen = here.merging.look(here.task)
+    assert not seen["passed"] and seen["data"]["why"]
+
+
+def test_runs_nothing_that_an_agent_left_for_git(here, git, home):
+    """A hook of the project's own, and another repo in there with a program in its settings."""
+    here.go("look build")
+    folder, ran = here.folder, home / "it-ran"
+    git("config", "core.hooksPath", ".hooks", cwd=folder)
+    (folder / ".hooks").mkdir()
+    for name in ("post-index-change", "post-merge", "reference-transaction", "pre-push"):
+        (folder / ".hooks" / name).write_text(f'#!/bin/sh\ntouch "{ran.as_posix()}"\n', encoding="utf-8")
+        (folder / ".hooks" / name).chmod(0o755)
+    inner = folder / "inner"
+    git("init", "--quiet", str(inner), cwd=folder)
+    git("commit", "--allow-empty", "-m", "Inner", cwd=inner)
+    git("add", ".hooks", "inner", cwd=folder)
+    git("commit", "--no-verify", "-m", "With these", cwd=folder)
+    ran.unlink(missing_ok=True)  # git ran them for the commit
+    git("config", "core.fsmonitor", f'touch "{ran.as_posix()}"; false', cwd=inner)
+    (inner / "new.txt").write_text("x", encoding="utf-8")
+
+    here.merging.look(here.task)
+    here.go("ask done")
+    here.commit(here.repo, "new.txt")
+    ran.unlink(missing_ok=True)  # and in the main checkout, for that one
+    assert here.merging.catch_up(here.task)["passed"]
+    assert not ran.exists()
+
+
+def test_the_checks_are_kept_with_their_commit(here, ran, git):
+    here.go("check build")
+    sha = git("rev-parse", "HEAD", cwd=here.folder)
+    seen = here.merging.check(here.task)
+    assert (seen["sha"], seen["passed"], seen["data"]["said"]) == (sha, True, "what it said")
+    assert ran.commands == [("make check", here.folder)] and ran.networks == [False]
+    assert seen["data"]["held"] == (not checks.not_held())
+
+
+def test_the_checks_have_the_network_only_if_that_was_agreed(engine, ran):
+    engine.propose(network=True)
+    engine.go("start first review")
+    assert ran.networks == [True]
+
+
+def test_checks_that_fail_are_kept_too(here, ran):
+    here.go("check build")
+    ran.why = "It ended with 1."
+    seen = here.merging.check(here.task)
+    assert (seen["passed"], seen["data"]["why"]) == (False, "It ended with 1.")
+    assert workflow.next_step(here.work) == workflow.Step("start", "build")
+
+
+def test_checks_that_leave_something_behind_fail_and_say_what(here, ran, git):
+    here.go("check build")
+    ran.does = lambda folder: loose_file(folder, git)
+    seen = here.merging.check(here.task)
+    assert not seen["passed"] and "forgotten.txt" in seen["data"]["why"]
+    assert not here.work.look["passed"]
+
+
+def test_a_commit_while_the_checks_run_is_not_what_they_checked(here, ran):
+    here.go("check build")
+    before = here.work.sha
+    ran.does = lambda folder: here.commit(folder, "more.txt")
+    assert not here.merging.check(here.task)["passed"]
+    assert here.work.sha != before and not here.work.seen("checks", sha=here.work.sha)
+
+
+def test_checks_only_what_it_was_asked_to(here, ran):
+    here.go("check build")
+    new = here.commit(here.folder, "more.txt")
+    assert here.merging.check(here.task)["kind"] == "look"
+    assert ran.commands == [] and here.work.sha == new
+
+
+def test_stopping_during_the_checks_records_nothing(here, monkeypatch):
+    here.go("check build")
+
+    def stopped(*args, **more):
+        raise checks.Stopped
+
+    monkeypatch.setattr(checks, "run", stopped)
+    with pytest.raises(checks.Stopped):
+        here.merging.check(here.task)
+    assert not here.work.seen("checks")
+
+
+# Merging on the laptop
+
+
+def test_main_gets_exactly_the_approved_commit(here, git, repo):
+    sha = here.approved()
+    here.go()
+    assert here.work.task["state"] == "done"
+    assert main_of(git, repo) == sha
+    assert (repo / "gate.txt").read_text(encoding="utf-8") == "shut\n"
+    here.merging.tidy(here.task)
+    assert not here.folder.exists() and git("branch", "--list", "14-the-gate", cwd=repo) == ""
+
+
+def test_main_moves_when_it_is_not_checked_out(here, git, repo, commit):
+    sha = here.approved()
+    git("switch", "-c", "mine", cwd=repo)
+    mine = commit(repo, "mine.txt")
+    here.go()
+    assert main_of(git, repo) == sha
+    assert git("rev-parse", "HEAD", cwd=repo) == mine and not (repo / "gate.txt").exists()
+
+
+def test_main_moves_where_it_is_checked_out(here, git, repo, home):
+    sha = here.approved()
+    git("switch", "-c", "mine", cwd=repo)
+    git("worktree", "add", str(home / "beside"), "main", cwd=repo)
+    here.go()
+    assert git("rev-parse", "HEAD", cwd=home / "beside") == sha and (home / "beside" / "gate.txt").exists()
+
+
+def test_a_yes_with_words_merges_nothing(here, git, repo):
+    here.go("ask done")
+    here.step()
+    before = main_of(git, repo)
+    here.answer("merge", "yes", words="But paint it green first.")
+    with pytest.raises(AeError, match="haven't approved"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before
+
+
+def test_nothing_is_merged_before_the_owner_said_so(here, git, repo):
+    before = main_of(git, repo)
+    here.go("start build")
+    with pytest.raises(AeError, match="comes first"):
+        here.merging.merge(here.task)
+    here.go("ask done")
+    for _ in range(2):
+        with pytest.raises(AeError, match="haven't approved"):
+            here.merging.merge(here.task)
+        here.step()  # asked, and open
+    assert main_of(git, repo) == before
+
+
+def test_another_commit_than_the_approved_one_is_asked_about_again(here, git, repo):
+    here.approved()
+    before = main_of(git, repo)
+    new = here.commit(here.folder, "more.txt")
+    assert here.merging.merge(here.task) is False
+    assert main_of(git, repo) == before
+    assert here.work.sha == new and workflow.next_step(here.work).do == "check"
+    with pytest.raises(AeError):
+        here.merging.merge(here.task)
+
+
+@pytest.mark.parametrize("last", ["merge", "worktree"])
+def test_a_commit_at_the_last_moment_is_not_merged(last, here, git, repo, programs):
+    """It's merged by its id, so whatever the branch has by then stays out."""
+    sha = here.approved()
+    started = here.store.start
+
+    def start(*args):
+        programs.before[last] = lambda: here.commit(here.folder, "more.txt")
+        return started(*args)
+
+    here.store.start = start
+    assert here.merging.merge(here.task)
+    assert main_of(git, repo) == sha and not programs.before
+    here.go()
+    with pytest.raises(AeError, match="isn't merged"):  # so that commit isn't lost either
+        here.merging.tidy(here.task)
+    assert (here.folder / "more.txt").exists()
+
+
+# The owner's own files
+
+
+def own_change(repo, git):
+    (repo / "readme.txt").write_text("mine\n", encoding="utf-8")
+
+
+def own_staged(repo, git):
+    own_change(repo, git)
+    git("add", "readme.txt", cwd=repo)
+
+
+def own_hidden(repo, git):
+    own_change(repo, git)
+    git("update-index", "--assume-unchanged", "readme.txt", cwd=repo)
+
+
+def own_skipped(repo, git):
+    own_change(repo, git)
+    git("update-index", "--skip-worktree", "readme.txt", cwd=repo)
+
+
+def own_new(repo, git):
+    (repo / "gate.txt").write_text("mine\n", encoding="utf-8")
+
+
+def own_ignored(repo, git):
+    (repo / ".git" / "info" / "exclude").write_text("gate.txt\n", encoding="utf-8")
+    own_new(repo, git)
+
+
+def own_folder(repo, git):
+    (repo / ".git" / "info" / "exclude").write_text("gate.txt/\n", encoding="utf-8")
+    (repo / "gate.txt").mkdir()
+    (repo / "gate.txt" / "notes.txt").write_text("mine\n", encoding="utf-8")
+
+
+def files_of(folder):
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file() and ".git" not in path.parts}
+
+
+@pytest.mark.parametrize("autostash", [False, True])
+@pytest.mark.parametrize("own", [own_change, own_staged, own_hidden, own_skipped, own_new, own_ignored, own_folder])
+def test_the_owners_files_are_never_overwritten(own, autostash, here, git, repo, commit):
+    here.builds = lambda folder, name: name == "build" and (
+        commit(folder, "gate.txt"), commit(folder, "readme.txt", "theirs\n"))
+    here.approved()
+    before = main_of(git, repo)
+    git("config", "merge.autoStash", str(autostash).lower(), cwd=repo)
+    own(repo, git)
+    files, status = files_of(repo), git("status", "--short", cwd=repo)
+
+    assert here.merging.merge(here.task) is False
+
+    assert (files_of(repo), git("status", "--short", cwd=repo)) == (files, status)
+    assert main_of(git, repo) == before and git("stash", "list", cwd=repo) == ""
+    assert "as it was" in here.held and workflow.next_step(here.work).do == "owner"
+    # Once that's out of the way, the same yes is enough.
+    git("update-index", "--no-assume-unchanged", "readme.txt", cwd=repo)
+    git("update-index", "--no-skip-worktree", "readme.txt", cwd=repo)
+    git("reset", "--hard", cwd=repo)
+    shutil.rmtree(repo / "gate.txt", ignore_errors=True) if own is own_folder else (repo / "gate.txt").unlink(True)
+    here.store.carry_on(here.task)
+    here.go()
+    assert here.work.task["state"] == "done"
+
+
+def test_other_changes_of_the_owner_stay_and_do_not_stop_it(here, git, repo):
+    here.approved()
+    own_change(repo, git)
+    (repo / "notes.txt").write_text("mine\n", encoding="utf-8")
+    here.go()
+    assert here.work.task["state"] == "done"
+    assert (repo / "readme.txt").read_text(encoding="utf-8") == "mine\n" and (repo / "notes.txt").exists()
+
+
+def test_main_stays_while_the_owner_is_rebasing_it(here, git, repo, commit):
+    commit(repo, "one.txt")
+    here.approved()
+    before = main_of(git, repo)
+    git("-c", "sequence.editor=echo break >", "rebase", "-i", "HEAD~1", cwd=repo)
+    assert here.merging.merge(here.task) is False
+    assert main_of(git, repo) == before and here.held
+    git("rebase", "--abort", cwd=repo)
+
+
+# Main moved on
+
+
+def test_what_is_new_on_main_comes_in_and_the_owner_is_asked_again(here, git, repo, commit, ran):
+    sha = here.approved()
+    new = commit(repo, "new.txt")
+    ran.commands.clear()
+
+    assert here.merging.merge(here.task) is False
+
+    assert main_of(git, repo) == new
+    assert git("rev-parse", "HEAD^1", "HEAD^2", cwd=here.folder).split() == [sha, new]
+    assert (here.folder / "new.txt").exists()
+    assert workflow.next_step(here.work).do == "check"
+    here.go("owner done")
+    asked = here.work.decisions[-1]
+    assert asked["about"]["main"] == [new] and "only what was new on main came in" in asked["question"]
+    assert ran.commands == [("make check", here.folder)]
+    here.go()
+    assert main_of(git, repo) == here.work.stages[-1]["sha"] and here.work.task["state"] == "done"
+
+
+def test_main_that_moves_at_the_last_moment_is_not_merged_into(here, git, repo, commit, programs):
+    here.approved()
+    started = here.store.start
+
+    def start(*args):
+        programs.before["--ff-only"] = lambda: commit(repo, "new.txt")
+        here.store.start = started
+        return started(*args)
+
+    here.store.start = start
+    assert here.merging.merge(here.task) is False
+    assert not here.held and here.work.last["how"] == merging.MOVED
+    assert git("log", "-1", "--format=%s", "main", cwd=repo) == "Change new.txt"
+    here.go()
+    assert here.work.task["state"] == "done"
+    assert len([one for one in here.work.decisions if one["kind"] == "merge" and one["state"] == "answered"]) == 2
+
+
+def test_a_conflict_changes_nothing_and_offers_a_repair(here, git, repo, commit, ran):
+    sha = here.approved()
+    new = commit(repo, "gate.txt", "locked\n")
+    assert here.merging.merge(here.task) is False
+    assert git("rev-parse", "HEAD", cwd=here.folder) == sha and git("status", "--short", cwd=here.folder) == ""
+    seen = here.work.seen("main")
+    assert (seen["passed"], seen["data"]) == (False, {"from": sha, "main": new, "files": ["gate.txt"]})
+    assert here.merging.catch_up(here.task) is None and here.work.seen("main") == seen  # not once more
+    here.step()
+    assert [one["id"] for one in here.work.decisions[-1]["options"]] == ["round", "no"]
+
+
+def test_main_that_lost_what_the_work_began_from_is_for_the_owner(here, git, repo, commit):
+    """Moving it forward would bring back what they took out."""
+    commit(repo, "secret.txt")
+    here.approved()
+    git("reset", "--hard", "HEAD~1", cwd=repo)
+    before = main_of(git, repo)
+    assert here.merging.merge(here.task) is False
+    assert "no longer has" in here.held and main_of(git, repo) == before
+
+
+def test_a_merge_made_by_hand_counts_as_only_main_if_it_is(here, git, repo, commit):
+    here.go("ask done")
+    new = commit(repo, "new.txt")
+    git("merge", "--no-edit", "main", cwd=here.folder)
+    assert here.merging.catch_up(here.task)["kind"] == "main"
+    assert workflow.about(here.work, "merge")["main"] == [new]
+
+
+def test_a_merge_with_something_added_is_not_only_main(here, git, repo, commit):
+    here.go("ask done")
+    commit(repo, "new.txt")
+    git("merge", "--no-commit", "--no-ff", "main", cwd=here.folder)
+    commit(here.folder, "more.txt")
+    assert here.merging.catch_up(here.task)["kind"] == "look"
+    assert workflow.about(here.work, "merge")["main"] == []
+
+
+def test_the_setup_runs_again_on_the_new_main_and_not_on_what_an_agent_changed(engine, ran, commit, repo):
+    engine.propose(setup="make ready")
+    engine.go("ask done")
+    commit(repo, "new.txt")
+    ran.commands.clear()
+    seen = []
+    ran.does = lambda folder: seen.append(sorted(path.name for path in folder.iterdir()))
+    engine.merging.catch_up(engine.task)
+    ((command, folder),) = ran.commands
+    assert (command, seen) == ("make ready", [[".git", "new.txt", "readme.txt"]])
+    assert folder != engine.folder and not folder.exists()
+
+
+# Work that stays on the laptop is never pushed
+
+
+def refs(git, place):
+    return git("for-each-ref", "--format=%(refname) %(objectname)", cwd=place)
+
+
+@pytest.mark.parametrize("settings", [None, ProjectSettings(), ProjectSettings(local_main="main")])
+def test_origin_hears_nothing_of_work_that_stays_here(settings, here, github, origin, git, repo, commit, programs):
+    """Not while it's made, brought up to date, merged or tidied up. Also not if a branch called the
+    same is on origin, or the project's settings don't know that it stays."""
+    if settings:
+        save_project("shop", settings)
+    git("push", "origin", "main:14-the-gate", cwd=repo)
+    git("config", "push.default", "current", cwd=repo)
+    before = refs(git, origin)
+    here.go("ask done")
+    commit(repo, "new.txt")
+    here.go()
+    here.merging.tidy(here.task)
+    assert here.work.task["state"] == "done" and not here.folder.exists()
+    assert refs(git, origin) == before and github.asked == []
+    talks = {"push", "ls-remote", "pull", "send-pack"}
+    assert not [one for one in programs if talks & set(one) or ("fetch" in one and "." not in one)]
+
+
+def test_a_project_that_stays_here_is_not_pushed_though_the_work_says_so(there, origin, git):
+    save_project("shop", ProjectSettings(local_main="main"))
+    before = refs(git, origin)
+    there.go("place None")
+    with pytest.raises(AeError, match="stays on this laptop"):
+        there.merging.place(there.task)
+    assert refs(git, origin) == before
+
+
+def test_a_project_that_stays_here_from_now_on_is_not_pushed(there, origin, git):
+    there.approved()
+    before = refs(git, origin)
+    save_project("shop", ProjectSettings(local_main="main"))
+    assert there.merging.merge(there.task) is False
+    assert "stays on this laptop" in there.held and refs(git, origin) == before
+
+
+@pytest.mark.parametrize("lands", ["laptop", "", "gitlab"])
+def test_the_push_itself_refuses_what_is_not_for_github(lands, here, github, origin, git, repo):
+    sha = main_of(git, repo)
+    before = refs(git, origin)
+    with pytest.raises(AeError, match="doesn't push"):
+        merging._push(repo, {"branch": "14", "agreed": {**AGREED, "lands": lands}}, sha)
+    assert refs(git, origin) == before
+
+
+@pytest.mark.parametrize("branch", ["main", "develop", "release/2"])
+def test_never_pushes_to_a_branch_that_others_start_from(branch, github, origin, git, repo):
+    before = refs(git, origin)
+    with pytest.raises(AeError, match="others start from"):
+        merging._push(repo, {"branch": branch, "agreed": {**AGREED, "lands": "github"}}, main_of(git, repo))
+    assert refs(git, origin) == before
+
+
+# Merging on GitHub
+
+
+def check(name="Tests", status="COMPLETED", conclusion="SUCCESS", at="2026-01-01T10:00:00Z"):
+    return {"__typename": "CheckRun", "name": name, "workflowName": "Checks", "status": status,
+            "conclusion": conclusion, "startedAt": at}
+
+
+def test_github_gets_one_pull_request_and_squashes_it(there, github, git, origin, repo):
+    git("config", "user.email", "me@users.noreply.github.com", cwd=repo)
+    git("tag", "-a", "mine", "-m", "Mine", cwd=repo)
+    git("config", "push.followTags", "true", cwd=repo)
+    github.rollup = [check()]
+    before = github.tip("main")
+    sha = there.approved()
+    assert github.pulls == {} and "14-the-gate" not in refs(git, origin)  # not before the yes
+    there.go()
+    assert there.work.task["state"] == "done"
+    ((number, pull),) = github.pulls.items()
+    assert (pull["state"], pull["at"], pull["title"], github.merges) == ("MERGED", sha, "The gate", 1)
+    assert git("rev-parse", "main^", cwd=origin) == before
+    said = git("log", "-1", "--format=%B", "main", cwd=origin)
+    assert said.startswith("The gate (#1)\n\nThe gate shuts by itself.") and "claude" not in said.lower()
+    assert "mine" not in refs(git, origin)
+    there.merging.tidy(there.task)
+    assert not there.folder.exists() and "14-the-gate" not in refs(git, origin)
+    assert main_of(git, repo) == github.tip("main")  # the laptop's own came along
+
+
+def test_the_commit_has_the_address_of_this_repo(there, github, git, repo, monkeypatch):
+    monkeypatch.delenv("GIT_AUTHOR_EMAIL")
+    git("config", "user.email", "shop@users.noreply.github.com", cwd=repo)
+    there.approved()
+    there.go()
+    assert github.pulls[1]["address"] == "shop@users.noreply.github.com"
+
+
+def test_waits_for_the_checks(there, github):
+    there.approved()
+    github.rollup = [check(status="QUEUED", conclusion="", at=None), check("Lint")]
+    github.each_look = [
+        lambda: None,
+        lambda: github.rollup.__setitem__(0, check(status="IN_PROGRESS", conclusion="")),
+        lambda: github.merges and pytest.fail("merged too early"),
+        lambda: github.rollup.__setitem__(0, check()),
+    ]
+    assert there.merging.merge(there.task)
+    assert github.each_look == [] and github.merges == 1
+
+
+def test_checks_that_show_up_late_are_waited_for(there, github):
+    there.approved()
+    github.each_look = [lambda: None, lambda: github.rollup.append(check(conclusion="FAILURE"))]
+    assert there.merging.merge(there.task) is False
+    assert "Checks / Tests" in there.held and github.merges == 0
+
+
+def test_checks_that_never_get_a_machine_are_said_to_be_that(there, github):
+    there.approved()
+    github.rollup = [check(), check("Windows", "QUEUED", "", None)]
+    assert there.merging.merge(there.task) is False
+    assert "no machine" in there.held and "Checks / Windows" in there.held
+    assert "Nothing is known to be wrong" in there.held
+    assert there.work.last["how"] == merging.NO_MACHINE and github.merges == 0
+    # Later there is one, and the same yes is enough.
+    github.rollup = [check(), check("Windows")]
+    there.store.carry_on(there.task)
+    there.go()
+    assert there.work.task["state"] == "done" and len(github.pulls) == 1
+
+
+def test_checks_that_never_end_do_not_keep_it(there, github):
+    there.approved()
+    there.each = 300
+    github.rollup = [check(status="IN_PROGRESS", conclusion="")]
+    assert there.merging.merge(there.task) is False
+    assert "2 hours" in there.held
+
+
+def test_only_the_last_run_of_a_check_counts(there, github):
+    there.approved()
+    github.rollup = [check(at="2026-01-01T11:00:00Z"), check(conclusion="CANCELLED")]
+    assert there.merging.merge(there.task)
+
+
+@pytest.mark.parametrize("how, says", [
+    (lambda github: github.rollup.append(check(conclusion="FAILURE")), "failed on GitHub"),
+    (lambda github: github.rollup.append(
+        {"__typename": "StatusContext", "context": "Preview", "state": "ERROR", "startedAt": "2026"}), "Preview"),
+    (lambda github: github.pulls[1].update(state="CLOSED"), "closed"),
+    (lambda github: github.pulls[1].update(baseRefName="other"), "goes into other"),
+    (lambda github: github.pulls[1].update(isDraft=True), "draft"),
+    (lambda github: github.pulls[1].update(reviewDecision="REVIEW_REQUIRED"), "review"),
+    (lambda github: setattr(github, "state", "BLOCKED"), "doesn't let"),
+    (lambda github: setattr(github, "down", "pr view"), "no network"),
+])
+def test_says_why_github_would_not_merge_it(how, says, there, github):
+    there.approved()
+    github.each_look = [lambda: how(github)]
+    before = github.tip("main")
+    assert there.merging.merge(there.task) is False
+    assert says in there.held and github.tip("main") == before
+    assert workflow.next_step(there.work).do == "owner"
+
+
+def test_another_commit_on_the_pull_request_is_not_merged(there, github, colleague, git, commit):
+    there.approved()
+    before = github.tip("main")
+
+    def pushes():
+        git("fetch", cwd=colleague)
+        git("switch", "14-the-gate", cwd=colleague)
+        commit(colleague, "more.txt")
+        git("push", cwd=colleague)
+
+    github.each_look = [pushes]
+    assert there.merging.merge(there.task) is False
+    assert "another last commit" in there.held and github.tip("main") == before
+
+
+def test_another_commit_right_before_the_merge_is_not_merged(there, github, programs, colleague, git, commit):
+    there.approved()
+    before = github.tip("main")
+
+    def pushes():
+        git("fetch", cwd=colleague)
+        git("switch", "14-the-gate", cwd=colleague)
+        commit(colleague, "more.txt")
+        git("push", cwd=colleague)
+
+    programs.before["--match-head-commit"] = pushes
+    assert there.merging.merge(there.task) is False
+    assert "modified" in there.held and github.tip("main") == before
+
+
+def push_new(colleague, commit, git, name="new.txt"):
+    git("switch", "main", cwd=colleague)
+    new = commit(colleague, name)
+    git("push", cwd=colleague)
+    return new
+
+
+def test_main_on_github_that_moved_on_comes_in_first(there, github, colleague, git, commit):
+    there.approved()
+    new = push_new(colleague, commit, git)
+    assert there.merging.merge(there.task) is False
+    assert github.pulls == {} and not there.held
+    assert there.work.seen("main")["data"]["main"] == new
+    there.go()
+    assert there.work.task["state"] == "done" and github.merges == 1
+
+
+def test_main_that_moves_while_the_checks_run_is_asked_about_again(there, github, colleague, git, commit):
+    there.approved()
+    github.each_look = [lambda: push_new(colleague, commit, git)]
+    assert there.merging.merge(there.task) is False
+    assert (github.merges, there.held, there.work.last["how"]) == (0, "", merging.MOVED)
+    there.go()
+    assert there.work.task["state"] == "done" and len(github.pulls) == 1
+    assert len([one for one in there.work.decisions if one["kind"] == "merge" and one["state"] == "answered"]) == 2
+
+
+def test_says_so_if_something_else_came_onto_main_as_it_merged(there, github, programs, colleague, git, commit):
+    """GitHub itself only makes sure of the commit that's merged, not of what main has by then."""
+    there.approved()
+    programs.before["--match-head-commit"] = lambda: push_new(colleague, commit, git)
+    assert there.merging.merge(there.task)
+    assert "isn't only this" in there.work.seen("merged")["data"]["also"]
+
+
+def test_a_pull_request_from_someone_elses_copy_is_not_ours(there, github):
+    sha = there.approved()
+    github._pr_create([], {"--head": "14-the-gate", "--base": "main", "--title": "Not ours"}, "")
+    github.pulls[1].update(isCrossRepository=True, state="MERGED", at=sha)
+    assert there.merging.merge(there.task)
+    assert github.pulls[2]["state"] == "MERGED"
+
+
+def test_refuses_if_gh_works_on_another_repo_than_origin(there, github):
+    there.approved()
+    github.name = "someone-else/shop"
+    assert there.merging.merge(there.task) is False
+    assert "someone-else/shop" in there.held and github.pulls == {}
+
+
+@pytest.mark.parametrize("what", ["pr create", "pr merge"])
+def test_an_answer_that_is_lost_does_no_harm(what, there, github):
+    there.approved()
+    github.loses = what
+    there.go()
+    assert there.work.task["state"] == "done"
+    assert (len(github.pulls), github.merges) == (1, 1)
+
+
+def test_stopping_ae_while_it_waits_ends_the_wait(there, github):
+    there.approved()
+    github.rollup = [check(status="IN_PROGRESS", conclusion="")]
+    github.each_look = [there.merging.stop.set]
+    with pytest.raises(checks.Stopped):
+        there.merging.merge(there.task)
+    assert there.work.last["state"] == "stopped" and not there.held
+    github.rollup = []
+    there.again()
+    there.go()
+    assert there.work.task["state"] == "done" and github.merges == 1
+
+
+# Killed anywhere, and started again
+
+CHANGES = ("commit-tree", "merge", "push", "create", "update-ref", "remove", "-D")
+PARTS = 4  # side by side
+
+
+def changes_something(args):
+    return any(word in args for word in CHANGES) or ("fetch" in args and "." in args)
+
+
+def all_of_it(engine):
+    """Up to the end, and tidied up."""
+    engine.go()
+    assert engine.work.task["state"] == "done", engine.held
+    engine.merging.tidy(engine.task)
+
+
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("lands", ["laptop", "laptop, main elsewhere", "github"])
+def test_killed_at_any_moment_it_merges_once(lands, part, engine, github, git, repo, commit, colleague, programs,
+                                             home, origin):
+    """After each program that changes something, from when main moved on to the end. What's only read
+    in between makes no difference, so that's also right before the next one."""
+    far = lands == "github"
+    engine.propose(lands=lands.split(",")[0])
+    engine.go("ask done")
+    push_new(colleague, commit, git) if far else commit(repo, "new.txt")
+    if "elsewhere" in lands:
+        git("switch", "-c", "mine", cwd=repo)
+    engine.store.close()
+    kept = home / "kept"
+    places = [engine.path.parent, repo, engine.folder, origin]
+    for number, place in enumerate(places):
+        shutil.copytree(place, kept / str(number), symlinks=True)
+
+    def fresh():
+        engine.store.close()
+        for number, place in enumerate(places):
+            shutil.rmtree(place, ignore_errors=True)
+            shutil.copytree(kept / str(number), place, symlinks=True)
+        github.pulls, github.merges = {}, 0
+        programs.clear()
+        programs.kill = None
+        engine.open()
+
+    def is_right():
+        assert (len(github.pulls), github.merges) == ((1, 1) if far else (0, 0))
+        place = github.folder if far else repo
+        assert git("log", "--format=%s", "main", "--", "gate.txt", cwd=place).count("\n") == 0  # once
+        assert git("show", "main:gate.txt", cwd=place) == "shut" and git("show", "main:new.txt", cwd=place) == "x"
+        assert not engine.folder.exists() and "14-the-gate" not in git("branch", cwd=repo)
+
+    fresh()
+    all_of_it(engine)
+    is_right()
+    moments = [number for number, args in enumerate(programs, 1) if changes_something(args)]
+    assert len(moments) >= 5
+    for when in [("before", moments[0]), *(("after", number) for number in moments)][part::PARTS]:
+        fresh()
+        programs.kill = when
+        with pytest.raises(Killed):
+            all_of_it(engine)
+        programs.kill = None
+        engine.again()
+        if engine.work.task["state"] == "done":
+            engine.merging.tidy(engine.task)
+        else:
+            all_of_it(engine)
+        is_right()
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_killed_while_the_worktree_is_made_it_makes_one(when, here, git, repo, programs):
+    here.go("place None")
+    done = len(programs)
+    here.merging.place(here.task)
+    moments = [number for number, args in enumerate(programs[done:], 1) if "add" in args]
+    git("worktree", "remove", "--force", str(here.folder), cwd=repo)
+    git("branch", "-D", "14-the-gate", cwd=repo)
+    here.store._db.execute("UPDATE task SET base = NULL, worktree = NULL, branch = NULL")
+    programs.clear()
+    programs.kill = (when, *moments)
+    with pytest.raises(Killed):
+        here.merging.place(here.task)
+    programs.kill = None
+    here.again()
+    here.go("start build")
+    # Only in the moment before ae could mark it as its own is another one made.
+    assert here.work.task["branch"] == {"before": "14-the-gate", "after": "14-the-gate-2"}[when]
+
+
+# Tidying up
+
+
+def test_a_worktree_with_something_left_in_it_stays(here):
+    here.approved()
+    here.go()
+    (here.folder / "forgotten.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(AeError, match="forgotten.txt"):
+        here.merging.tidy(here.task)
+    assert (here.folder / "forgotten.txt").exists()
+
+
+def test_a_worktree_stays_until_its_work_is_merged(here):
+    here.go("ask done")
+    with pytest.raises(AeError, match="isn't merged"):
+        here.merging.tidy(here.task)
+    assert here.folder.exists()
+
+
+def test_a_checkout_of_main_that_is_gone_is_said_to_be_that(here, git, repo, home):
+    here.approved()
+    git("switch", "-c", "mine", cwd=repo)
+    git("worktree", "add", str(home / "beside"), "main", cwd=repo)
+    shutil.rmtree(home / "beside")
+    assert here.merging.merge(here.task) is False
+    assert "is gone" in here.held
+
+
+def test_the_ways_to_make_and_finish_for_the_terminal_are_as_they_were(repo, git, commit):
+    save_project("shop", ProjectSettings(local_main="main", install_dependencies=False))
+    tree = worktrees.make("shop", "by-hand", lambda line: None)
+    commit(tree.folder, "x.txt")
+    git("merge", "--ff-only", "by-hand", cwd=repo)
+    worktrees.finish(tree, lambda line: None, lambda question, answer: pytest.fail(question), lambda: None)
+    assert not tree.folder.exists()
