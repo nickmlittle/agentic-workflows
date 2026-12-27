@@ -14,6 +14,7 @@
   <header id="top">
     <h1><button type="button" id="home" aria-label="ae, every project">ae</button></h1>
     <p id="count"></p>
+    <button type="button" id="tray" hidden></button>
   </header>
   <nav id="places" aria-label="Projects"><div></div></nav>
   <main id="talk" hidden>
@@ -23,6 +24,7 @@
       <span class="kind" id="kind"></span>
       <p id="lead"></p>
     </header>
+    <button type="button" id="strip" hidden></button>
     <div id="scroll" tabindex="-1"><ol id="log" aria-label="The conversation"></ol></div>
     <div id="dock">
       <button type="button" id="latest" hidden></button>
@@ -35,6 +37,31 @@
         <button type="submit" id="send">Enter</button>
       </form>
       <div id="keys"></div>
+    </div>
+  </main>
+  <main id="desk" hidden>
+    <header id="deskhead">
+      <button type="button" id="deskback"></button>
+      <h2 id="deskname" tabindex="-1"></h2>
+      <span id="deskof"></span>
+      <p id="deskstate"></p>
+    </header>
+    <div id="pair">
+      <nav id="list"></nav>
+      <div id="part">
+        <div id="view" tabindex="-1"></div>
+        <p id="refused" role="status" hidden></p>
+        <div id="wdock" hidden>
+          <form id="wline">
+            <span id="wto" aria-hidden="true"></span>
+            <label for="wsay" id="wlabel" class="unseen"></label>
+            <textarea id="wsay" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+            <button type="button" id="wstop" hidden>Stop</button>
+            <button type="submit" id="wsend">Enter</button>
+          </form>
+          <div id="wkeys"></div>
+        </div>
+      </div>
     </div>
   </main>
 </div>

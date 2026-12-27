@@ -1,0 +1,80 @@
+// What the page draws with, and what only this page knows. Whatever an agent wrote goes in as text, never as HTML.
+
+import * as rules from './rules.js';
+
+export const $ = (id) => document.getElementById(id);
+export const small = matchMedia('(max-width: 699px)');
+
+/* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox */
+export const ui = { view: '', desk: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
+
+const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
+const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };
+const DRAFTS = 'ae-drafts', SEEN = 'ae-seen-work';
+export const drafts = remembered(DRAFTS, {});
+export function draft(key, words) { if (words) drafts[key] = words; else delete drafts[key]; remember(DRAFTS, drafts); }
+/** Merged work that the owner has looked at. It has no line above the conversation any more. */
+const looked = new Set(remembered(SEEN, []));
+export const hasSeen = (task) => looked.has(task);
+export function noteSeenWork(task) { if (!looked.has(task)) { looked.add(task); remember(SEEN, [...looked].slice(-200)); } }
+
+export function h(tag, props = {}, ...inside) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith('on')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
+  }
+  el.append(...inside.flat(9).filter((one) => one || one === 0));
+  return el;
+}
+export const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
+export const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
+export const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+const inline = (parts) => parts.map((one) => (one.code ? h('code', {}, one.code) : one.bold ? h('strong', {}, one.bold) : one.text));
+export const prose = (text) => h('div', { class: 'prose' }, rules.prose(text).map((part) => (part.list ? h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
+export const bullets = (list) => prose(list.map((one) => `- ${one.replace(/\s*\n\s*/g, ' ')}`).join('\n'));
+
+const DAY = 86400000;
+const midnight = (when) => new Date(when).setHours(0, 0, 0, 0);
+export const day = (when) => { const gone = Math.round((midnight(Date.now()) - midnight(when)) / DAY); return gone < 1 ? 'Today' : gone === 1 ? 'Yesterday' : new Date(when).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }); };
+export const clock = (when) => new Date(when).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+export const shortDay = (when) => (day(when) === 'Today' ? clock(when) : day(when) === 'Yesterday' ? 'Yesterday' : new Date(when).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''));
+/** The time, with its day if that isn't today. */
+export const when = (at) => (day(at) === 'Today' ? clock(at) : `${shortDay(at)}, ${clock(at)}`);
+export const homeless = (path) => path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Z]:\\Users\\[^\\]+(?=\\|$)/i, '~');
+
+export const after = { toggled() {} }; // what has to be done once something was opened or closed
+/** A line that opens for more, and stays open when it's drawn again. */
+export function opens(key, head, words, inside) {
+  const el = h('details', { open: ui.opened.has(key) }, h('summary', { 'data-f': key, onclick: () => { if (el.open) ui.opened.delete(key); else ui.opened.add(key); } }, h('span', {}, head), h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
+  el.ontoggle = () => { if (el.isConnected) after.toggled(); };
+  return el;
+}
+
+/** Words of the owner's own, kept until they're sent. */
+export function ownWords(key, label, name, take, one = false) {
+  const wrong = h('p', { role: 'alert' }), box = h(one ? 'input' : 'textarea', { ...(one ? { type: 'text', autocomplete: 'off' } : { rows: 2 }), 'data-f': `${key}words`, oninput: () => { draft(key, box.value); after.typed?.(); } });
+  box.value = drafts[key] || '';
+  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); if (!box.value.trim()) { wrong.textContent = 'There\'s nothing in it yet.'; return; } take(box.value.trim()); } }, h('label', {}, label, box), h('button', { type: 'submit', class: 'solid' }, name), wrong);
+}
+export const askKey = (id) => `ask-${id}`;
+/** Whether the box for own words is open under a question. It is if something was written in it. */
+export const turned = (id) => ui.own[id] ?? Boolean(drafts[askKey(id)]);
+
+let sigs = {};
+export const fresher = (key, what) => { const sig = JSON.stringify(what); if (sigs[key] === sig) return false; sigs[key] = sig; return true; };
+export const forget = () => { sigs = {}; };
+/** Draws again without losing where the keyboard is. */
+export function redraw(box, ...inside) {
+  const was = box.contains(document.activeElement) && document.activeElement, f = was && was.dataset.f, from = was && was.selectionStart, to = was && was.selectionEnd;
+  box.replaceChildren(...inside.flat(9).filter(Boolean));
+  const el = f && box.querySelector(`[data-f="${CSS.escape(f)}"]`);
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (el.tagName === 'TEXTAREA' || el.type === 'text') el.setSelectionRange(from, to);
+}
+/** While words come in, only the last part changes, so what's selected above it stays selected. */
+export function patch(old, fresh) {
+  const a = [...old.children], b = [...fresh.children];
+  b.forEach((el, i) => { if (!a[i]) old.append(el); else if (!a[i].isEqualNode(el)) a[i].replaceWith(el); });
+  a.slice(b.length).forEach((el) => el.remove());
+}

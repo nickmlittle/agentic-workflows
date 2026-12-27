@@ -19,7 +19,7 @@ export function trouble(entries) {
 
 /** What to draw, in order. Actions that follow each other are one line. */
 export function items(entries, decisions, working = false) {
-  const list = [];
+  const list = [], proposed = new Map(); // work -> where it was proposed, so that it stays there while only who does it changes
   for (const one of entries) {
     if (one.state === 'waiting' || one.data.how === TAKEN_BACK) continue;
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
@@ -30,9 +30,12 @@ export function items(entries, decisions, working = false) {
       if (before?.k === 'act') before.steps.push(step);
       else list.push({ ...base, k: 'act', steps: [step], secs: 0 });
     } else if (one.kind === 'question') {
-      const decision = decisions.get(one.decision);
-      if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept' }[decision.kind] || 'ask', decision });
-    } else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
+      const decision = decisions.get(one.decision), before = decision?.kind === 'work' ? proposed.get(decision.task) : undefined;
+      if (before?.decision.state === 'withdrawn' && sameProposal(before.decision, decision)) before.decision = decision;
+      else if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept', work: 'work' }[decision.kind] || 'ask', decision });
+      if (decision?.kind === 'work' && list.at(-1)?.decision === decision) proposed.set(decision.task, list.at(-1));
+    } else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });
+    else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
     else if (one.session || one.data.how === LIMIT) {
       if (one.data.how !== LIMIT || one.data.cut) list.push({ ...base, k: 'note', how: one.data.how, text: one.text });
     }
@@ -44,6 +47,12 @@ export function items(entries, decisions, working = false) {
   });
   if (working && !list.at(-1)?.live && !open(list)) list.push({ id: 'thinking', k: 'act', live: true, steps: [], at: list.at(-1)?.at || 0, place: Infinity });
   return list;
+}
+
+/** Whether two proposals are for the same work, whoever does it. */
+export function sameProposal(one, other) {
+  const said = ({ about: { title, agreed } }) => JSON.stringify([title, Object.entries(agreed).filter(([name]) => !['network', 'changed'].includes(name)).sort()]);
+  return said(one) === said(other);
 }
 
 /** The last thing that needs the owner. */
@@ -67,8 +76,8 @@ export function set(decision) {
   return { name: about.name, why: about.why, rows, state: standing, made: count('made'), failed: count('failed'), chosen: chosen.length };
 }
 
-export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up ticket changes', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', other: 'Used' };
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', work: 'Looking at the work', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', work: 'Work', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(steps) {
@@ -83,7 +92,8 @@ export function sumUp(steps) {
   if (count('helper')) words.push('asked a helper');
   if (count('asks')) words.push('wrote a question');
   if (count('writes')) words.push('wrote down what you agreed');
-  if (count('proposes')) words.push('wrote up ticket changes');
+  if (count('proposes')) words.push('wrote up a proposal');
+  if (count('work')) words.push('looked at the work');
   if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);
   const line = words.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
@@ -128,23 +138,26 @@ function inline(text) {
 export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Where one project stands, in a few words: what needs the owner first. */
-export function standing({ entries, list, session, seen, here, folder }) {
+export function standing({ entries, list, session, seen, here, folder, work }) {
   const ask = open(list);
-  if (ask) return { you: true, about: ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : '') };
+  const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : ''));
   const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.text) : '';
+  if (ask || work?.you) return { you: true, about: about || asks || folder || '' };
   if (session?.state === 'working') return { work: 'Working', about };
   if (session?.state === 'starting') return { work: 'Starting', about };
   const fresh = entries.filter((one) => one.place > seen && isNews(one)).length;
   if (fresh && !here) return { fresh, about };
+  if (work) return work;
   return { at: said?.at || 0, about: about || folder || 'Say hello to its lead' };
 }
 /** Something the owner may not have seen: not their own, and not what they were asked, which shows by itself. */
 export const isNews = (one) => one.by !== 'owner' && ((one.kind === 'message' && one.state !== 'going') || (one.kind === 'note' && !one.data.over && one.data.how !== 'fresh'));
 
-export function heading(decision) {
+/** A question's own words. A permission says who wants it. */
+export function heading(decision, who = 'the lead') {
   if (decision.kind !== 'permission') return decision.question;
   const what = { run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this' }[decision.about.what] || 'do this';
-  return `May the lead ${what}?`;
+  return `May ${who} ${what}?`;
 }
 
 /** A file in the folder that ae keeps for a project, without where that is. */
