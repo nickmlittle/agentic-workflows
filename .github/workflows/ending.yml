@@ -13,8 +13,13 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10"]
-        part: [joined-way, core-way, naps-way, broken]
-        source: [a2bdd61]
+        part: [core-way, waitlow-way, stoplow-way]
+        source: [a2bdd61, HEAD]
+        include:
+          - {python: "3.10", part: joined-way-dump, source: a2bdd61}
+          - {python: "3.10", part: joined-way-dump, source: HEAD}
+          - {python: "3.10", part: tests, source: HEAD}
+          - {python: "3.13", part: tests, source: HEAD}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +30,15 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: false
       - run: uv sync
+      - name: Tests of programs
+        if: matrix.part == 'tests'
+        run: |
+          uv run --no-sync pytest tests/test_session_programs.py --durations=5
+          git checkout -q a2bdd61 -- src/ae/sessions/program.py
+          Add-Content src/ae/sessions/program.py "READS_LATE = WINDOWS and sys.version_info < (3, 11)"
+          uv run --no-sync pytest tests/test_session_programs.py -k "ends_only_once or that_crashes"
       - name: Repeat, and look at each crash
+        if: matrix.part != 'tests'
         shell: bash
         run: |
           git worktree add ../after ${{ matrix.source }} >/dev/null 2>&1
@@ -38,7 +51,7 @@ jobs:
           url=$(uv python list --show-urls --only-downloads --all-versions ${{ matrix.python }} | grep -oE 'https://[^ ]*x86_64-pc-windows-msvc[^ ]*' | grep -v freethreaded | head -1)
           uv python list --all-versions --show-urls ${{ matrix.python }} | head -3
           .venv/Scripts/python -VV
-          .venv/Scripts/python scripts/ending/fast.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" ${{ matrix.part == 'broken' && 3 || 30 }} 10 "$(cygpath -m "$PWD/../after/src")" ${{ matrix.part }}
+          .venv/Scripts/python scripts/ending/fast.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" ${{ matrix.part == 'broken' && 3 || 50 }} 10 "$(cygpath -m "$PWD/../after/src")" ${{ matrix.part }}
           ls -la /d/dumps
           cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'
           ls "$cdb" || true
@@ -49,6 +62,6 @@ jobs:
             dirs=$(find /d/symbols -name '*.pdb' -printf '%h\n' | sort -u | xargs -r -n1 cygpath -w | paste -sd';')
             for dump in $(ls /d/dumps/*.dmp | head -3); do
               echo "=== $dump"
-              "$cdb" -z "$(cygpath -w $dump)" -y "$dirs;srv*D:\\ms*https://msdl.microsoft.com/download/symbols" -c ".ecxr; r; kn 30; ~*kn 12; lm m python*; q" 2>&1 | grep -v '^ModLoad' | head -260
+              "$cdb" -z "$(cygpath -w $dump)" -y "$dirs;srv*D:\\ms*https://msdl.microsoft.com/download/symbols" -c "$(.venv/Scripts/python scripts/ending/place.py $(cygpath -w $dump))" 2>&1 | grep -v -E '^ModLoad|Repos|Gallery|NatVis' | tail -45
             done
           fi

@@ -22,7 +22,6 @@ def begin(ended=lambda code: None, many=1):
 ONE_CORE = """
 import ctypes, random
 k = ctypes.WinDLL('kernel32', use_last_error=True)
-k.SetErrorMode(0)
 k.GetCurrentProcess.restype = k.GetCurrentThread.restype = ctypes.c_void_p
 k.SetProcessAffinityMask.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
 k.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
@@ -55,7 +54,8 @@ VARIANTS = {
     "alone": ONE_CORE + "one_core()",
 }
 VARIANTS.update({f"{name}-way": text.replace(ONE_CORE, ONE_CORE + GIVES_WAY) for name, text in VARIANTS.items()})
-VARIANTS["broken"] = ONE_CORE + "import faulthandler; faulthandler._read_null()"
+VARIANTS["joined-way-dump"] = VARIANTS["joined-way"].replace("def one_core", "k.SetErrorMode(0)\ndef one_core", 1)
+VARIANTS["broken"] = "import faulthandler; faulthandler._read_null()"
 root = Path(tempfile.mkdtemp())
 for name in variants:
     (root / f"v_{name}.py").write_text(START + VARIANTS[name] + "\n")
