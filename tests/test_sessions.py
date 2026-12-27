@@ -331,6 +331,9 @@ class TestClaude(SessionContract):
             tool.start(start)
         assert not program._running
 
+    def test_does_not_make_up_the_effort_that_it_was_not_told(self, open):
+        assert open().one("say hello", "used").effort == ""
+
 
 class TestCodex(SessionContract):
     @pytest.fixture
@@ -366,6 +369,13 @@ class TestCodex(SessionContract):
         assert (chosen["approvalPolicy"], chosen["sandbox"]) == ("on-request", "workspace-write")
         assert (chosen["model"], chosen["effort"]) == ("small", "low")
         assert "approvalsReviewer" not in chosen
+
+    def test_tells_the_model_and_effort_that_it_took_itself(self, open):
+        agent = open()
+        used = agent.one("say hello", "used")
+        assert (used.model, used.effort) == ("standin", "medium")
+        agent.session._notice("model/rerouted", {"toModel": "small"})  # such as when the other one is full
+        assert agent.one("say hello", "used").model == "small"
 
     def test_one_that_may_not_edit_is_refused_without_asking(self, open):
         agent = open(limits=sessions.Limits(edits=False), permissions="auto")

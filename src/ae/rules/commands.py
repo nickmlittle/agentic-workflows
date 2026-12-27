@@ -63,6 +63,7 @@ CHECKING = {
 }
 SCRIPTS = frozenset("npm pnpm yarn bun".split())  # `npm test`, or a name of the project's own after `run`
 TARGETS = frozenset("make just rake gradle mvn".split())  # each further word is one more thing to do
+TESTS = frozenset("pytest jest vitest test tests unit".split())  # of those that check, the ones that run tests
 LANGUAGES = frozenset("python python3 py node".split())
 CHECKS = frozenset("test tests check checks lint typecheck types unit".split())  # as a project calls them
 RUNS_ANOTHER = (("uv", "run"), ("poetry", "run"), ("python", "-m"), ("python3", "-m"), ("py", "-m"))
@@ -186,6 +187,17 @@ def stands(command: str, standing: Sequence[str]) -> bool:
     """Whether the owner has said yes to every command that starts like this one, and only checks."""
     start = may_stand(command)
     return bool(start) and start in standing
+
+
+def runs_tests(command: str, agreed: str = "") -> bool:
+    """Whether this surely runs a project's tests. `agreed` is the command that checks the work.
+
+    What it isn't sure of, such as one command after another, is only a command.
+    """
+    start = may_stand(command)
+    if not start:
+        return bool(command.strip()) and command.strip() == agreed.strip()
+    return start == may_stand(agreed) or start.split()[-1].split(":")[0] in TESTS
 
 
 def _checking(words: Sequence[str]) -> int:

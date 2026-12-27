@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -85,6 +86,8 @@ JSON = {
     "sessions", "said",
 }
 
+TURN = "session = ? AND kind = 'turn' AND how = 'going'"
+
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
@@ -97,6 +100,7 @@ class Store:
         self._changed = threading.Condition(threading.RLock())
         self._closed = False
         self._touched = False
+        self._cannot_time = False  # it said so
         self._db = schema.connect(path)
         try:
             self._rev = self._db.execute("SELECT rev FROM clock").fetchone()[0]
@@ -334,6 +338,9 @@ class Store:
                     self._put("session", session, state="ready")
             elif kind == "turn_began":
                 self._put("session", session, state="working")
+                self._span_begins("turn", session=session)
+            elif kind == "used":
+                self._aside(f"UPDATE span SET used = ? WHERE {TURN}", _json(_used(event)), session)
             elif kind in ("saying", "said"):
                 text, state = _text(event["text"]), "going" if kind == "saying" else "done"
                 if going is None:
@@ -353,7 +360,7 @@ class Store:
             elif kind == "did" and going:
                 data = {**going["data"], "output": event.get("output") or ""}
                 state = "done" if event.get("worked") else "failed"
-                self._put("entry", going["id"], data=data, state=state)
+                self._put("entry", going["id"], data=data, state=state, ended=_now())
             elif kind == "asks":
                 self._asks(conversation, session, id, event)
             elif kind == "settled":
@@ -363,11 +370,12 @@ class Store:
                 ):
                     self.told(one["id"])
                 self._nobody_waits(session, "The turn ended before you answered." if dropped
-                                   else "It was settled without your answer.", id)
+                                   else "It was settled without your answer.", id, _now())
             elif kind == "turn_ended":
                 how = event.get("how") or "failed"
-                self._stopped(session, "done" if how == "finished" else "cut off")
+                self._stopped(session, "done" if how == "finished" else "cut off", _now())
                 self._put("session", session, state="ready")
+                self._turn_is_over(session, how)
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
                     self.trouble(conversation, how, event.get("why") or "", event.get("until") or "",
                                  bool(event.get("cut")))
@@ -376,8 +384,9 @@ class Store:
                                {"how": how, "until": event.get("until") or ""})
             elif kind == "ended":
                 why = event.get("why") or ""
-                self._stopped(session, "cut off")
+                self._stopped(session, "cut off", _now())
                 self._put("session", session, state="ended", why=why, ended=_now())
+                self._turn_is_over(session, "stopped")
                 last = self._all("entry", "session = ?", session, order="place DESC LIMIT 1")
                 told = last and (last[0]["kind"], last[0]["text"]) == ("note", _text(why))
                 if why and not told:  # when a turn ended with it, that's been said
@@ -560,7 +569,7 @@ class Store:
             asked = self._one("decision", decision)
             if asked["state"] != "open":
                 return asked
-            return self._put("decision", decision, state="withdrawn", why=why)
+            return self._put("decision", decision, state="withdrawn", why=why, withdrawn=_now())
 
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
@@ -919,6 +928,30 @@ class Store:
                 order="rowid LIMIT 1",
             ))
 
+    # How long things take, if they have no record of their own. The work never depends on it: what can't be
+    # saved here is left out, and ae says so once. `ae.service.times` reads it.
+
+    def begins(
+        self, kind: str, what: str = "", *, project: str | None = None, task: str | None = None, began: str = ""
+    ) -> str:
+        """It begins now, or began then. Gives what to end it by."""
+        with self._not_needed():
+            with self._change():
+                return self._span_begins(kind, what, project=project, task=task, began=began)
+        return ""
+
+    def over(self, span: str, how: str) -> None:
+        """The first time counts."""
+        with self._not_needed():
+            with self._change():
+                self._aside("UPDATE span SET ended = ?, how = ? WHERE id = ? AND how = 'going'", _now(), how, span)
+
+    def cannot_time(self, error: Exception) -> None:
+        """The work goes on. It's said once, in the window that ae runs in."""
+        if not self._cannot_time:
+            self._cannot_time = True
+            print(f"ae can't keep how long things take. The work goes on without. {error}", file=sys.stderr)
+
     # For a page.
 
     def state(self) -> dict[str, Any]:
@@ -1022,6 +1055,39 @@ class Store:
                 self._rev += 1
                 self._changed.notify_all()
 
+    @contextmanager
+    def _not_needed(self) -> Iterator[None]:
+        try:
+            yield
+        except (AeError, sqlite3.Error) as error:
+            if not self._closed:
+                self.cannot_time(error)
+
+    def _aside(self, statement: str, *values: Any) -> None:
+        """One statement, which is saved with the rest of the change. If it can't be, the rest still is."""
+        try:
+            self._db.execute(statement, values)
+        except sqlite3.Error as error:
+            if not self._db.in_transaction:  # SQLite gave up on all of it, such as with a full disk
+                raise
+            self.cannot_time(error)
+
+    def _span_begins(
+        self, kind: str, what: str = "", *, project: str | None = None, task: str | None = None,
+        session: str | None = None, began: str = "",
+    ) -> str:
+        id = uuid.uuid4().hex
+        self._aside(
+            "INSERT INTO span (id, kind, what, project, task, stage, session, began, how) VALUES (?, ?, ?, "
+            "COALESCE(?, (SELECT project FROM task WHERE id = ?)), ?, "
+            "(SELECT id FROM stage WHERE task = ? AND state = 'going' ORDER BY rowid DESC LIMIT 1), ?, ?, 'going')",
+            id, kind, what, project, task, task, task, session, began or _now(),
+        )
+        return id
+
+    def _turn_is_over(self, session: str, how: str) -> None:
+        self._aside(f"UPDATE span SET ended = ?, how = ? WHERE {TURN}", _now(), how, session)
+
     def _all(self, table: str, where: str = "1", *values: Any, order: str = "rowid") -> list[Row]:
         columns = ", ".join(TOLD[table])
         rows = self._db.execute(
@@ -1106,7 +1172,8 @@ class Store:
             if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK and (
                 workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
             ):
-                self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.")
+                self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.",
+                          withdrawn=_now())
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
         work = self._work(task)
@@ -1204,15 +1271,16 @@ class Store:
             self.ask(conversation, _first(one.get("question"), unclear), about=about,
                      options=options, many=bool(one.get("many")), session=session, ask=id)
 
-    def _nobody_waits(self, session: str, why: str, ask: str | None = None) -> None:
+    def _nobody_waits(self, session: str, why: str, ask: str | None = None, when: str | None = None) -> None:
         for one in self._all("decision", "state = 'open' AND session = ?", session):
             if ask in (None, one["ask"]):
-                self._put("decision", one["id"], state="withdrawn", why=why)
+                self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=when)
 
-    def _stopped(self, session: str, state: str) -> None:
+    def _stopped(self, session: str, state: str, when: str | None = None) -> None:
+        """`when` is None if nobody knows."""
         for one in self._all("entry", "state = 'going' AND session = ?", session):
-            self._put("entry", one["id"], state=state)
-        self._nobody_waits(session, "The turn ended before you answered.")
+            self._put("entry", one["id"], state=state, ended=when)
+        self._nobody_waits(session, "The turn ended before you answered.", when=when)
 
     def _settle_what_was_going_on(self) -> None:
         """No session outlives the service. So what one was doing when it was killed has stopped."""
@@ -1224,6 +1292,7 @@ class Store:
                     self._note(session["conversation"], session["id"], "", {"how": "ae stopped"})
             for attempt in self._all("attempt", "state = 'going'"):
                 self._put("attempt", attempt["id"], state=workflow.LOST, why="ae stopped.", ended=_now())
+            self._aside("UPDATE span SET how = 'lost' WHERE how = 'going'")
 
 
 def _told(row: sqlite3.Row) -> Row:
@@ -1235,6 +1304,13 @@ def _told(row: sqlite3.Row) -> Row:
         if name in told:
             told[name] = bool(told[name])
     return told
+
+
+def _used(event: Mapping[str, Any]) -> Row:
+    """What a turn took, as far as the tool said. None of what isn't known, as that's not nothing."""
+    counted = bool(event.get("tokens_in") or event.get("tokens_out"))
+    kept = {name: event.get(name) for name in ("tokens_in", "tokens_cached", "tokens_out") if counted}
+    return {**kept, **{name: event[name] for name in ("model", "effort", "limits") if event.get(name)}}
 
 
 def _exactly(word: str) -> str:
@@ -1257,6 +1333,7 @@ def _json(value: Any) -> str:
 
 
 def _now() -> str:
+    """As all times are kept. They sort as text."""
     now = datetime.now(timezone.utc)
     return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03}Z"
 

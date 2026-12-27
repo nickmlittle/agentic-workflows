@@ -35,14 +35,14 @@ def turn(works: Iterable[Work]) -> Work | None:
     works = [one for one in works if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     begun = [one for one in works if has_begun(one)]
     ready = [one for one in works if workflow.approved(one)]
-    return min(begun or ready, key=_approved_at, default=None)
+    return min(begun or ready, key=approved_at, default=None)
 
 
 def has_begun(work: Work) -> bool:
     return bool(work.task["base"]) or work.task["state"] == workflow.GOING
 
 
-def _approved_at(work: Work) -> str:
+def approved_at(work: Work) -> str:
     return min((one["answered"] for one in work.decisions if one["kind"] == WORK and one["answered"]), default="~")
 
 

@@ -294,9 +294,15 @@ class SessionContract(Opens):
 
     def test_says_what_was_used(self, open):
         used = open().one("say hello", "used")
-        assert (used.tokens_in, used.tokens_out) == (60, 4)
+        assert (used.tokens_in, used.tokens_cached, used.tokens_out) == (60, 30, 4)
         assert [(one["hours"], one["used"]) for one in used.limits] == [(5, 0.25), (168, 0.5)]
         assert used.limits[0]["until"] == 1798373400
+
+    def test_says_which_model_and_effort_it_really_ran_with(self, open):
+        """Also if ae left the model to the tool."""
+        assert open().one("say hello", "used").model == "standin"
+        asked = open(model="big", effort="high").one("say hello", "used")
+        assert (asked.model, asked.effort) == ("standin", "high")
 
     # Actions and questions
 

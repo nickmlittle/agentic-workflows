@@ -12,6 +12,7 @@ from simulated_leads import Simulated
 
 from ae import sessions, tickets
 from ae.rules import workflow
+from ae.service import times
 from ae.service.desk import tickets_of
 from ae.service.store import Store
 from ae.service.work import Works
@@ -203,6 +204,14 @@ class Bench:
             for one in asked:
                 self.answer(one["kind"], *self.says[one["kind"]])
         assert self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def times_are_right(self):
+        """Now that all is over, everything has an end, or says why nobody knows it."""
+        rows = times.read(self.path)
+        assert {"work", "stage", "try", "session", "turn", "question", "worktree", "checks", "merge", "tidy"} <= {
+            one["kind"] for one in rows}
+        assert not [one for one in rows if one["how"] == "going"]
+        assert not [one for one in rows if one["seconds"] == "" and not one["note"].startswith((times.LOST, times.NOT_KEPT))]
 
     def says_a_bit(self, session):
         """Something, in the middle of its turn."""

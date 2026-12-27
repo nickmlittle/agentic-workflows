@@ -477,7 +477,7 @@ class Codex(Agent):
                     "code": -32600, "message": f"no rollout found for thread id {self.session}"}})
             named = (given.get("config") or {}).get("default_permissions")
             refused = (Path.home() / "no-sandbox").exists()
-            result = {"thread": {"id": self.session},
+            result = {"thread": {"id": self.session}, "model": "standin", "reasoningEffort": "medium",
                       "activePermissionProfile": {"id": named} if named and not refused else None}
         elif method == "config/read":
             settings = Path.home() / "codex-settings.json"
@@ -566,7 +566,7 @@ class Codex(Agent):
 
     def closes(self, error):
         for _ in range(2):  # it counts each time it asked its model
-            last = {"inputTokens": 30, "outputTokens": 2, "cachedInputTokens": 0}
+            last = {"inputTokens": 30, "outputTokens": 2, "cachedInputTokens": 15}
             self.about("thread/tokenUsage/updated", tokenUsage={"last": last, "total": last})
         self.tell("account/rateLimits/updated", rateLimits={
             "primary": {"usedPercent": 100 if error == "limit" else 25, "windowDurationMins": 300,

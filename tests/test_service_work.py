@@ -891,7 +891,8 @@ def test_a_database_from_step_1_is_brought_up_to_date_and_a_copy_kept(path, monk
         before = [tuple(row) for row in db.execute("SELECT * FROM entry ORDER BY rowid")]
         db.close()
     store = Store(path)
-    assert [tuple(row) for row in store._db.execute("SELECT * FROM entry ORDER BY rowid")] == before
+    # And one column more, for when an action was over.
+    assert [tuple(row) for row in store._db.execute("SELECT * FROM entry ORDER BY rowid")] == [(*row, None) for row in before]
     assert store.say("c", "Beans?", "o")["id"] == "e1"
     assert [one["id"] for one in store.conversation("c")["entries"]] == ["e1", "e2", "e3"]
     assert store.decision("d")["task"] is None

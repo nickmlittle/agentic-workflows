@@ -132,6 +132,15 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **A project has one lead at a time**, on the page or in a terminal, never both. While one is open, the other says so and waits until you close it.
 
+**`ae` keeps how long everything takes**, on this laptop only: each agent's turns and steps, the tests, the parts of a merge, and what waited for you, for a usage limit or for other work. To look at it with another program, such as Excel, run `ae app --times times.csv`. It writes a table and changes nothing else, also while `ae` runs. It never writes over a file that isn't such a table.
+
+- **Each row is one thing**, with its kind, when it began and ended, how many seconds that was, and how it ended. `inside` has the `id` of what it's a part of, so a turn is inside a session, and that inside a try at a stage. Don't add up rows that are inside one another. A turn goes on while the agent waits for your answer, and that has a row too: the question. A lead's session can be closed and picked up again, so look at its turns to see how long it worked.
+- **Two things at once** each have their own row. Add up `seconds` for the work done. For the time that passed, count each moment once.
+- **What isn't known is empty**, never zero, and `note` says why. That's so for what `ae` was killed in, and for some of what's from before `ae` kept this.
+- **An agent's command is called `tests`** only if it surely runs them. Otherwise it's `run`. The table has the names of your projects and the numbers of your tickets, and never what a command was or what anyone wrote.
+- **A turn** has its tokens, how much of your allowance was gone by then, and the model and effort it really ran with. Claude Code doesn't say its effort if you leave that to it.
+- **`ae` as a kind** is `ae` itself running, so you can tell a wait from a night in which it was off. If the laptop sleeps, that counts as time.
+
 If `ae` is killed outright instead of stopped, on a Mac what an agent had started may go on running. The next `ae app` ends what it finds. It can miss one of macOS's own programs, such as `tail`, that went off by itself. Windows ends all of it at once.
 
 ## Commands
@@ -144,7 +153,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop, and suggests tickets it already has on GitHub |
 | `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
 | `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. The panel's "Take a break" does both. `ae break shop` does it from anywhere |
-| `ae app` | Opens the page where you talk to your projects' leads in the browser |
+| `ae app` | Opens the page where you talk to your projects' leads in the browser. `--times <file>` only writes how long everything took to that file |
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
