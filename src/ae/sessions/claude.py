@@ -696,7 +696,8 @@ def _only_the_reason(why: str) -> str:
     """Without what it has of the command, and without what comes after it, as that can be how to write it differently."""
     why = re.sub(r"""(?<!\w)(?:'[^']+'|"[^"]+"|`[^`]+`|“[^”]+”)(?!\w)""", "…", " ".join(why.split()))
     first = re.split(r"(?<=[.!?…]) (?=[A-Z])", why, maxsplit=1)[0].rstrip(".")
-    return re.sub(r"[^\s…]*[/\\$<>*|;{}][^\s…]*", "…", first)[:LONGEST_REASON]
+    # Word by word, as one pattern for it all takes very long over a long word.
+    return re.sub(r"[^\s…]+", lambda word: "…" if re.search(r"[/\\$<>*|;{}]", word[0]) else word[0], first)[:LONGEST_REASON]
 
 
 def _action(tool: str, given: Mapping[str, Any]) -> tuple[str, str]:

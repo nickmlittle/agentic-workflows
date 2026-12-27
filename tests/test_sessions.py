@@ -215,6 +215,12 @@ class TestClaude(SessionContract):
         assert said.endswith(f"Claude Code asked because: {kept}")
         assert "loop" not in said and "plain command" not in said
 
+    def test_a_reason_with_a_very_long_word_takes_no_time(self, held):
+        """Claude Code waits for the answer, and so does all else in ae meanwhile."""
+        began = time.perf_counter()
+        assert held("Bash", self.LOOP, "a" * 80_000).endswith("a" * claude.LONGEST_REASON)
+        assert time.perf_counter() - began < 5
+
     def test_the_reason_of_what_was_refused_is_kept_with_the_step(self, open, box):
         agent = open(limits=sessions.Limits(sandbox=box))
         events = agent.turn("unsure for one in *; do ls $one; done")
