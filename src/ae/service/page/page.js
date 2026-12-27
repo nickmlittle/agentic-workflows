@@ -358,7 +358,7 @@ function rows(p) {
   return list;
 }
 function drawLog(p, all) {
-  const held = all && document.activeElement?.closest('#log .block') && document.activeElement.dataset.f; // a Copy button
+  const held = all && heldCopy(), was = held && held.getBoundingClientRect().top;
   if (all) { drawn = new Map(); $('log').replaceChildren(); }
   const list = rows(p), keep = new Set(list.map((it) => it.id)), end = p.list.at(-1);
   let grew = all, before = null;
@@ -380,18 +380,26 @@ function drawLog(p, all) {
     }
     before = had.el;
   }
-  if (held) $('log').querySelector(`[data-f="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  const again = held && $('log').querySelector(`[data-f="${CSS.escape(held.dataset.f)}"]`);
+  if (again) { again.focus({ preventScroll: true }); scroll.scrollTop += again.getBoundingClientRect().top - was; } // there may be less above it now
   if (grew) place();
 }
 let current = null; // the project on screen, as last drawn
 const tail = () => (current?.asks ? drawn.get(current.asks.id)?.el : null);
+/** The Copy button that has the keyboard. */
+const heldCopy = () => (document.activeElement?.closest('#log .block') ? document.activeElement : null);
+/** Scrolls there, but only as far as that button stays in view, unless they had scrolled on past it themselves. */
+function scrollsTo(to) {
+  const at = heldCopy()?.getBoundingClientRect(), view = scroll.getBoundingClientRect(), from = scroll.scrollTop - view.top;
+  scroll.scrollTop = at && at.bottom > view.top ? Math.min(Math.max(to, from + at.bottom + 14 - scroll.clientHeight), from + at.top - 14) : to;
+}
 /** Keeps to the end while they're there. A question taller than the window is shown from its top, once. */
 function place(force) {
   if (!ui.stuck && !force) { measure(); return; }
   const el = tail(), key = el && current.asks.id, news = ui.news && drawn.get('new')?.el;
-  if (el && el.offsetHeight > scroll.clientHeight - 60) { if (force || ui.placed !== key) scroll.scrollTop = el.offsetTop - 14; ui.placed = key; }
-  else if (news && ui.placed !== 'new' && scroll.scrollHeight - news.offsetTop > scroll.clientHeight) { scroll.scrollTop = news.offsetTop - 14; ui.placed = 'new'; }
-  else if (!(news && ui.placed === 'new')) scroll.scrollTop = scroll.scrollHeight;
+  if (el && el.offsetHeight > scroll.clientHeight - 60) { if (force || ui.placed !== key) scrollsTo(el.offsetTop - 14); ui.placed = key; }
+  else if (news && ui.placed !== 'new' && scroll.scrollHeight - news.offsetTop > scroll.clientHeight) { scrollsTo(news.offsetTop - 14); ui.placed = 'new'; }
+  else if (!(news && ui.placed === 'new')) scrollsTo(scroll.scrollHeight);
   measure();
 }
 function measure() {

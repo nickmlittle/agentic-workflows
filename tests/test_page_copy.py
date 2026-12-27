@@ -152,7 +152,7 @@ class El {
   querySelectorAll(what) { return this.all().filter((el) => what.split(', ').some((one) => { try { return el.matches(one); } catch { return false; } })); }
   querySelector(what) { return this.querySelectorAll(what)[0] || null; }
   getBoundingClientRect() { return { top: 0, bottom: 0 }; }
-  addEventListener() {} setSelectionRange() {} scrollIntoView() {}
+  addEventListener(name, run) { this[`hears_${name}`] = run; } setSelectionRange() {} scrollIntoView() {}
   focus() { document.activeElement = this; }
 }
 const root = new El('html');
@@ -241,6 +241,56 @@ def test_the_whole_page_drawing_again_keeps_the_place_and_the_word():
     """, one=said(TWO))
     assert before == ["Copy", "Copied"]
     assert after == [["Copy", "Copied"], True, True]
+
+
+# Every line in the log is 20 pixels high, and the window shows ten of them
+LAYOUT = r"""
+const scroll = document.getElementById('scroll'), high = (el) => (el.hidden ? 0 : el.childNodes ? el.childNodes.reduce((sum, one) => sum + high(one), 0) : el.textContent.split('\n').length * 20);
+const above = (el) => { let sum = 0; for (; el !== log; el = el.parent) for (const one of el.parent.childNodes) { if (one === el) break; sum += high(one); } return sum; };
+const whole = () => high(log);
+let top = 0;
+Object.defineProperties(scroll, {
+  clientHeight: { value: 200 }, scrollHeight: { get: whole },
+  scrollTop: { get: () => top, set: (to) => { top = Math.max(0, Math.min(to, whole() - 200)); } },
+});
+El.prototype.getBoundingClientRect = function () { if (this === scroll) return { top: 50, bottom: 250 }; if (!log.contains(this)) return { top: 0, bottom: 0 }; const at = 50 + above(this) - top; return { top: at, bottom: at + 20 }; };
+const inView = (el) => { const at = el.getBoundingClientRect(); return at.top >= 50 && at.bottom <= 250; };
+const atEnd = () => top === whole() - 200;
+const look = () => out.push([copies()[0].textContent, document.activeElement === copies()[0], inView(copies()[0]), atEnd()]);
+const lines = (n) => '\n```\n' + 'more\n'.repeat(n);
+scroll.scrollTop = 9999;
+"""
+LONG = "```\n" + "before\n" * 30 + "```\n"
+
+
+def test_a_long_continuation_does_not_scroll_the_focused_button_away():
+    got = page(LAYOUT + """
+        await says(one); await press(); look();
+        for (const n of [2, 40, 80]) { await says({ ...one, text: one.text + lines(n) }); look(); }
+    """, one=said(LONG, live=True))
+    assert got == [["Copied", True, True, True], ["Copied", True, True, True],
+                   ["Copied", True, True, False], ["Copied", True, True, False]]
+
+
+def test_the_page_drawing_again_keeps_the_focused_button_in_view():
+    """Also if there's more below it by then, and less above it."""
+    got = page(LAYOUT + """
+        await says(before, one); await press(); look();
+        await stops(); entries = [{ conversation: 'talk', ...one, text: one.text + lines(40) }];
+        await passes(1500); look();
+    """, before=said("```\n" + "earlier\n" * 50), one=said(LONG, live=True, place=2))
+    assert got == [["Copied", True, True, True], ["Copied", True, True, False]]
+
+
+@pytest.mark.parametrize("leaves", ["document.activeElement = document.body;",
+                                    "await says({ ...one, text: one.text + lines(12) }); "
+                                    "scroll.scrollTop = 9999; scroll.hears_scroll();"])
+def test_it_follows_the_lead_once_they_have_left_the_button(leaves):
+    got = page(LAYOUT + f"""
+        await says(one); await press(); {leaves}
+        await says({{ ...one, text: one.text + lines(60) }}); out.push(inView(copies()[0]), atEnd());
+    """, one=said(LONG, live=True))
+    assert got == [False, True]
 
 
 @pytest.mark.parametrize("how", ["clipboard.writeText = async () => { throw new Error('refused'); };",
