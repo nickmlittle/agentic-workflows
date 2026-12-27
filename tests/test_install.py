@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.system
+pytestmark = pytest.mark.skipif(sys.platform == "linux", reason="It installs on a Mac or Windows")
 
 WINDOWS = sys.platform == "win32"
 REPO = Path(__file__).resolve().parents[1]

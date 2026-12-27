@@ -554,7 +554,10 @@ def test_a_review_that_the_owner_asks_for_has_limits(ae, held_to, someone, monke
     assert held_to == {"shop-pr-31": Limits(main="main")}
 
 
-def test_the_owners_quick_task_has_none_when_it_goes_on(ae, held_to, someone, standin_tool):
+def test_the_owners_quick_task_has_none_when_it_goes_on(
+    ae, held_to, someone, standin_tool, monkeypatch
+):
+    monkeypatch.setattr(agents, "ENDS_WITHIN", 0)  # nothing here ends, so don't wait to see
     someone(terminal=True)
     ae("task", "tidy")
     talked = standin_tool.report("started", {"session": "talk-1"})

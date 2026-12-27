@@ -2,6 +2,7 @@
 
 import inspect
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,15 @@ NO_TIDYING = {
     "GIT_CONFIG_KEY_0": "maintenance.auto",
     "GIT_CONFIG_VALUE_0": "false",
 }
+
+
+OLD = re.compile(r"^pytestmark = \[?\s*pytest\.mark\.old\b", re.M)
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Without the terminal ae's tests, don't load them either: that takes seconds on GitHub."""
+    if "not old" in config.getoption("markexpr") and collection_path.suffix == ".py":
+        return bool(OLD.search(collection_path.read_text(encoding="utf-8"))) or None
 
 
 @pytest.hookimpl(tryfirst=True)  # before the marks are used to choose tests

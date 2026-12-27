@@ -40,7 +40,7 @@ A test without a mark runs in `Checks`. The marks:
 | Mark | For |
 | --- | --- |
 | `system` | What differs between systems. A test with `skipif` has it already |
-| `slow` | Over a second by nature. It's left out of `Checks`, so mark it `system` too if a change to what it tests needs Windows. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
+| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, so mark it `system` too if a change to what it tests needs Windows. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
 | `timing` | What depends on how fast things go |
 | `old` | What only protects the terminal ae. Not for new tests |
 
