@@ -21,6 +21,8 @@ from ae.settings import ProjectSettings, Settings, save_project, save_settings
 class Bench:
     """A store with a lead's runner, and a clock that only a test moves."""
 
+    WITHIN = 10  # seconds, for what other threads do
+
     def __init__(self, path):
         self.path, self.tool, self.now = path, Simulated(), 1000.0
         self.store = Store(path)
@@ -39,7 +41,7 @@ class Bench:
 
     def until(self, true, what="that"):
         """Waits for what other threads do."""
-        end = time.monotonic() + 10
+        end = time.monotonic() + self.WITHIN
         while time.monotonic() < end:
             found = true()
             if found:

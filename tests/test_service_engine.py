@@ -548,7 +548,7 @@ def test_the_merge_question_has_what_no_agent_was_left_to_hear(approved):
         now = approved.work
         return now.going and now.stage["name"] == "second review" and approved.tools.opened[-1].got
 
-    approved.until(is_at_the_second)
+    approved.until(is_at_the_second, 60)  # most of a piece of work, which takes 10 seconds on a slow Windows
     approved.works.hold(approved.task)
     talk = approved.store.talk_of(approved.work.last["id"])["id"]
     approved.store.say(talk, "Mind the paint.", "")

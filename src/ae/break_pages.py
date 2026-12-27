@@ -50,7 +50,8 @@ def _of(panel: Panel, folder: Path, lead: Agent | None) -> Break | None:
     job = of(panel).get(folder)
     if job is None or job.at not in NEEDS_OWNER:
         return job
-    is_over = lead.run != job.run if lead else job.at == NOTHING
+    # One without a window is still being opened. It may be the break's own, seen just before that failed.
+    is_over = lead.run != job.run and bool(lead.window) if lead else job.at == NOTHING
     if lead and job.at == NOTHING and not is_over:
         # It has gone on since, or has written something down after all.
         found = opening.handover_of(folder.name, lead)
