@@ -16,6 +16,8 @@ import uuid
 from pathlib import Path
 
 SLEEPS = "import time; time.sleep(60)"
+# What it starts can't have its own input: that's being read here, and Windows would wait for that.
+NOTHING = subprocess.DEVNULL
 
 
 class Stopped(Exception):
@@ -108,7 +110,7 @@ class Agent:
         id = self.new("action")
         self.runs(id, command)
         if self.allowed(id, command):
-            done = subprocess.run(command, shell=True, capture_output=True, text=True)
+            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
             self.ran(id, command, done.stdout, done.returncode)
             self.says("done")
         else:
@@ -126,7 +128,8 @@ class Agent:
             f"[sys.executable, '-c', {SLEEPS!r}], stdin=no, stdout=no, stderr=no).pid)"
         )
         own = {"creationflags": 0x8} if os.name == "nt" else {"start_new_session": True}
-        shell = subprocess.run([sys.executable, "-c", starts], stdout=subprocess.PIPE, text=True, **own)
+        shell = subprocess.run([sys.executable, "-c", starts], stdin=NOTHING, stdout=subprocess.PIPE,
+                               text=True, **own)
         self.says(shell.stdout.strip())
 
     def do_fail(self, _):
