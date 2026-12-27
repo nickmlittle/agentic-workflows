@@ -1006,7 +1006,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .sec { margin-top: 20px; }
 .sec > h4, .doing { margin: 0 0 4px; font: 700 14px/22px var(--ui); }
 .doing { margin-top: 20px; }
-.ask .body > .sec { margin-top: 8px; }
+.ask .body > .sec, .ask .body > div > .sec:first-child { margin-top: 6px; }
 .sec .muted { margin-top: 2px; }
 .sec .prose + .muted { margin-top: 6px; }
 .bad { color: var(--bad); }
@@ -1027,6 +1027,9 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .whole .files { padding: 0; }
 .whole { margin: 4px 0 8px; padding: 8px 14px; border-radius: 5px; background: var(--raised); }
 .whole .did, .whole .prose code { background: var(--page); }
+.net { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1ch; margin-top: 4px; border: 0; }
+.net .what b { font-weight: 400; }
+.net + .prose { margin-top: 6px; }
 .who { margin-top: 6px; border-top: 1px solid var(--fill); }
 .who > li { display: grid; grid-template-columns: 14ch minmax(0, 24ch) minmax(0, 1fr); gap: 2px 2ch; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--fill); }
 .who > li b { font-weight: 400; }
@@ -1330,6 +1333,7 @@ const SCENES = [
   ['limit', 'Usage limit reached', 'The builder waits, and so does the lead: both are Claude Code. Let Codex take over, or wait.', () => { working({}, () => W().findings.some((f) => f.came))(); const st = W().stages.fix; cutOff(st); st.state = 'held'; W().state = 'held'; W().held = 'Claude Code'; add(st, { k: 'note', text: 'Cut off by the usage limit. Its files are kept.' }); S.sys = 'limit'; }, work('fix')],
   ['out', 'Codex is signed out', 'ae asks. It never takes another AI tool by itself.', working({ out: 'first' }, isAsked('out')), work('first')],
   ['missing', 'Codex isn\'t on this laptop', 'The proposal says so, and can\'t be approved until you choose who reviews.', proposal({ missing: 'Codex', who: { build: 'opus', first: 'codex', second: 'codex' } }), talk],
+  ['loose', 'Claude Code can\'t be held in its folder', 'As on Windows: the proposal says so. Choose Codex for all three, and it goes.', proposal({ loose: 'Claude Code' }), talk],
   ['down', 'ae was stopped in the middle', 'Press Try again, as if ae was started. It looks at what\'s there before the builder goes on.', () => { working({}, halfway)(); S.sys = 'down'; }, work('build')],
   ['stopped', 'You stopped the builder', 'Carry on, tell it something first, or end the work.', () => { working({}, halfway)(); const st = W().stages.build; cutOff(st); st.state = 'stopped'; W().state = 'stopped'; add(st, { k: 'note', text: 'You stopped it, and everything it had started. Its files are kept.' }); }, work('build')],
 ];
@@ -1417,7 +1421,7 @@ const TOOLS = { opus: 'Claude Code, Opus', sonnet: 'Claude Code, Sonnet', codex:
 const maker = (tool) => (tool.startsWith('codex') ? 'Codex' : 'Claude Code');
 const FOLDER = '~/Projects/harbor-shop-31-no-plastic', BRANCH = '31-no-plastic';
 const AGREED = {
-  title: 'No plastic, please', brief: 'A tick box at the checkout, a line on the packing list and one in the order email.', ticket: 31, checks: 'npm test', words: '',
+  title: 'No plastic, please', brief: 'A tick box at the checkout, a line on the packing list and one in the order email.', ticket: 31, checks: 'npm test', words: '', net: false, loose: '',
   have: ['A tick box at the checkout, "No plastic, please". It\'s off at first.', 'The packing list says **NO PLASTIC** at the top, so that whoever packs can\'t miss it.', 'The order email repeats it, so that the buyer knows it was seen.'],
   right: ['Order with it ticked: the packing list says so at the top.', 'Order without it: nothing is different anywhere.', 'Open an order from before the change: it still prints.'],
   know: 'The parcel firm\'s own boxes can still have plastic in them. You may get an email about that.',
@@ -1461,13 +1465,13 @@ const nextCommit = () => { W().made = (W().made || 0) + 1; return COMMITS[(W().m
 /** In a project without tests, the workers don't talk about them. */
 const untested = (steps) => steps.filter((one) => !/^(tests\/|npm test)/.test(one.what || '')).map((one) => { const cut = (t) => t && t.replace(', and **all the tests pass**', '').replace(/,? (and there's|each with|with) a test[^.]*/g, ''); return { ...one, ...(one.text && { text: cut(one.text) }), ...(one.how && { how: cut(one.how) }) }; });
 const HOOKS = {
-  askRun(st) { const rest = st.run.steps; ask({ kind: 'run', stage: 'build', by: 'the builder', head: 'May the builder run this?', exact: 'npx playwright install chromium', why: 'It wants to look at the tick box in a real browser before it hands over.', where: `It downloads about 150 MB and runs in ${FOLDER}, as you. It can read and change files there.`, options: [['yes', 'Yes, this once'], ['no', 'No', 'It carries on without, and nobody will have seen it in a browser.']], rest }); },
+  askRun(st) { const rest = st.run.steps; ask({ kind: 'run', stage: 'build', by: 'the builder', head: 'May the builder run this?', exact: 'npx playwright install chromium', why: 'It wants to look at the tick box in a real browser before it hands over.', where: `It downloads about 150 MB${W().net ? '' : ', and the network is off for this work. A yes lets this one command use it'}. It runs in ${FOLDER}, as you.`, options: [['yes', 'Yes, this once'], ['no', 'No', 'It carries on without, and nobody will have seen it in a browser.']], rest }); },
   checks(st) {
     const w = W(), left = st.key === 'build' ? w.plot.fail || 0 : 0, n = { build: 214, fix: 218, final: 219, last: 219 }[st.key], none = !w.checks;
     w.commit = left ? '' : nextCommit();
     const two = st.tries.length === 0;
     st.checks = [];
-    st.run = { t0: now(), steps: [check('It changed files in its own folder only', 900), ...(left ? [check('npm test', 3600, `${two ? 2 : 1} of ${n} failed`, true, two ? '✗ an order without it is as before\n✗ orders from last year can be printed\n    TypeError: Cannot read properties of undefined\n\n212 passed, 2 failed' : '✗ orders from last year can be printed\n    TypeError: Cannot read properties of undefined\n\n213 passed, 1 failed')] : [...(none ? [] : [check('npm test', 3600, `${n} passed`, false, `${n} passed, 0 failed`)]), check(`Everything is in commit ${w.commit}`, 700)]), go(left ? 'failed' : 'worked')] };
+    st.run = { t0: now(), steps: [check('It made changes, all on a branch of its own', 900), ...(left ? [check('npm test', 3600, `${two ? 2 : 1} of ${n} failed`, true, two ? '✗ an order without it is as before\n✗ orders from last year can be printed\n    TypeError: Cannot read properties of undefined\n\n212 passed, 2 failed' : '✗ orders from last year can be printed\n    TypeError: Cannot read properties of undefined\n\n213 passed, 1 failed')] : [...(none ? [] : [check('npm test', 3600, `${n} passed`, false, `${n} passed, 0 failed`)]), check(`Everything is in commit ${w.commit}`, 700)]), go(left ? 'failed' : 'worked')] };
   },
   failed(st) {
     const one = st.checks.at(-1), n = st.tries.push({ words: one.words, out: one.out });
@@ -1955,9 +1959,15 @@ const theRest = (a) => opens(`${a.id}rest`, 'What\'s left out, and where it goes
 
 const whoLine = (who) => { const [b, one, two] = ['build', 'first', 'second'].map((role) => TOOLS[who[role]].split(',')[0]); return `${b} builds it. ${one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`}`; };
 const whoFolded = (a) => { const key = `${a.id}who`; if (a.what.missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); } return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, Object.values(a.what.who).some((tool) => maker(tool) === a.what.missing) ? h('span', { class: 'bad' }, `${a.what.missing} isn't on this laptop, so it can't review. Choose who does.`) : whoLine(a.what.who), 'Choose', h('div', {}, whoDoes(a), h('p', { class: 'muted' }, 'The stages: build, first review, fix, second review, final fixes, done. Both reviews always run.')))); };
+/** What the workers may reach. Only said when it can't be held to: that it stays in its folder. */
+function limits(a) {
+  const w = a.what, open = a.state === 'open', words = [h('b', {}, 'They may use the network'), h('span', { class: 'muted' }, w.net ? ' · on, for everyone who works on this' : ' · off, as nothing here needs it')];
+  return [open ? h('div', { class: 'changes net' }, h('label', {}, h('input', { type: 'checkbox', checked: w.net, 'data-f': `${a.id}net`, onchange: (e) => { w.net = e.target.checked; changed(); } }), h('span', { class: 'box', 'aria-hidden': 'true' }, w.net ? '[x]' : '[ ]'), h('span', { class: 'what' }, words))) : h('p', { class: 'muted' }, w.net ? 'They may use the network.' : 'They can\'t use the network.'),
+    w.loose && Object.values(w.who).some((tool) => maker(tool) === w.loose) && h('p', { class: 'prose' }, `On this laptop, ae can't hold ${w.loose} inside its folder. It's told to stay there, but nothing stops it.`)];
+}
 function drawPropose(a) {
   const gone = ['build', 'first', 'second'].some((role) => a.what.missing === maker(a.what.who[role]));
-  return [whatWas(a.what), whoFolded(a), theRest(a),
+  return [whatWas(a.what), h('div', {}, whoFolded(a), limits(a)), theRest(a),
     h('div', { class: 'do' }, button(gone ? 'Choose who reviews first' : 'Approve it', () => answerAsk(a, 'yes'), 'solid yes', { disabled: gone, 'data-f': `${a.id}yes` }), button('Not now', () => answerAsk(a, 'no'), 'solid'), !gone && button('Approve it, and add something', () => turn(a), 'plain', { 'aria-expanded': String(turned(a)) })),
     !gone && turned(a) && ownWords(a, 'What everyone who works on it should know', 'Approve it, with this', (words) => answerAsk(a, 'yes', words)),
     h('p', { class: 'muted' }, S.page === 'talk' ? 'Or tell the lead what to change, such as "leave out the email". Merging is asked separately.' : 'To change it, talk to the lead. Merging is asked separately.')];
@@ -2082,7 +2092,7 @@ function drawDesk(all) {
   if (all || partFor !== on) { partDrawn = new Map(); view.replaceChildren(); partFor = on; ui.follow = true; ui.whint = ''; view.scrollTop = 0; }
   const live = st && st.state === 'going' && w.now === st.key;
   let parts;
-  if (inboxed) { const one = items.find((x) => x.id === S.item); parts = [{ id: 'one', sig: JSON.stringify([one?.a || one?.it, one && ui.own[one.id], !one?.open && items.find((x) => x.open)?.id, S.sys]), make: () => drawInboxItem(one, items) }]; } else if (S.stage === 'agreed') { const a = S.asks.findLast((one) => one.kind === 'propose' && one.answer === 'yes'); parts = [{ id: 'agreed', sig: '1', make: () => [h('div', { class: 'stagehead' }, h('h3', {}, w.title), h('p', { class: 'muted' }, `Ticket ${w.ticket}. You approved this at ${clock(w.agreedAt)}. If it has to change, you're asked again.`)), w.words && sec('You added', h('p', { class: 'prose' }, w.words), h('p', { class: 'muted' }, 'The builder and every reviewer have it.')), whatWas(w), sec('Who does it', whoDoes(a)), theRest(a)] }]; } else parts = st ? stageParts(st) : [];
+  if (inboxed) { const one = items.find((x) => x.id === S.item); parts = [{ id: 'one', sig: JSON.stringify([one?.a || one?.it, one && ui.own[one.id], !one?.open && items.find((x) => x.open)?.id, S.sys]), make: () => drawInboxItem(one, items) }]; } else if (S.stage === 'agreed') { const a = S.asks.findLast((one) => one.kind === 'propose' && one.answer === 'yes'); parts = [{ id: 'agreed', sig: '1', make: () => [h('div', { class: 'stagehead' }, h('h3', {}, w.title), h('p', { class: 'muted' }, `Ticket ${w.ticket}. You approved this at ${clock(w.agreedAt)}. If it has to change, you're asked again.`)), w.words && sec('You added', h('p', { class: 'prose' }, w.words), h('p', { class: 'muted' }, 'The builder and every reviewer have it.')), whatWas(w), sec('Who does it', whoDoes(a), limits(a)), theRest(a)] }]; } else parts = st ? stageParts(st) : [];
   const grew = keyed(view, partDrawn, parts, (one) => (one.it ? DRAW[one.it.k](one.it, one.st) : one.make()));
   if (live && grew && ui.follow && st.items.length > 1) view.scrollTop = view.scrollHeight;
   const writes = st && ROLE[st.key] && (['going', 'stopped', 'held'].includes(st.state) && w.now === st.key && going() || (st.state === 'asks' && workAsk()?.kind === 'run') || Boolean(drafts[stageKey(st.key)]));
