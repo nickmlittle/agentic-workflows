@@ -82,7 +82,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}
-        part: [worktrees, tidying up, lead dev, control panel, merging, engine, the rest]
+        part: [worktrees, tidying up, lead dev, control panel, merging, engine, engine stopped, the rest]
         include:
           - part: worktrees
             files: tests/test_worktrees.py
@@ -95,7 +95,9 @@ jobs:
           - part: merging
             files: tests/test_service_merging.py
           - part: engine
-            files: tests/test_service_engine.py tests/test_service_engine_killed.py tests/test_service_engine_random.py
+            files: tests/test_service_engine.py
+          - part: engine stopped
+            files: tests/test_service_engine_ends.py tests/test_service_engine_killed.py tests/test_service_engine_random.py
           - part: the rest
             files: >-
               --ignore=tests/test_worktrees.py
@@ -105,6 +107,7 @@ jobs:
               --ignore=tests/test_setup_pages.py
               --ignore=tests/test_service_merging.py
               --ignore=tests/test_service_engine.py
+              --ignore=tests/test_service_engine_ends.py
               --ignore=tests/test_service_engine_killed.py
               --ignore=tests/test_service_engine_random.py
     steps:
