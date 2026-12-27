@@ -257,7 +257,7 @@ class Desk:
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
         made = self._works.change(task, title=title, agreed=agreed, agents=agents)
-        if made == before and self._asked_to_start(task) == asked:
+        if made["version"] == before["version"] and self._asked_to_start(task) == asked:
             return "That's how it is already, so nothing changed."
         return self._proposed(made)
 

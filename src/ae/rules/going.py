@@ -102,6 +102,12 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
     return "\n\n".join([*parts, *more])
 
 
+def told_before(said: Sequence[tuple[str, str]]) -> str:
+    """What the owner said to agents before this one, each with its stage. This one can't know."""
+    return _listed("The owner said this to the agents before you, and it counts as much:",
+                   [f"At the {stage}: {words.strip()}" for stage, words in said])
+
+
 def told_by_owner(words: str) -> str:
     return f"The owner says: {words.strip()}"
 

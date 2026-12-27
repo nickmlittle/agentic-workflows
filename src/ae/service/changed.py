@@ -115,6 +115,9 @@ def _diff(
     files = _files(_git(folder, *own, "diff", "--raw", "--no-abbrev", "-z", *PLAIN, *only).split("\0"))
     counts = _counts(_git(folder, *own, "diff", "--numstat", "-z", *PLAIN, *only).split("\0"))
     texts = _texts(_git(folder, *own, "diff", "--patch", *PLAIN, *only))
+    whole = iter(texts)
+    # git writes one that became a link, or was one, as two: the old one gone, and the new one there.
+    texts = ["\n".join(filter(None, (next(whole, "") for _ in range(2 if one.pop("letter") == "T" else 1)))) for one in files]
     for one, (added, removed), text in zip(files, counts, texts):
         one.update(added=added, removed=removed, binary=added is None, text=text[:LONGEST], cut=len(text) > LONGEST)
     return files
@@ -127,7 +130,7 @@ def _files(told: list[str]) -> list[dict[str, Any]]:
         how = told.pop(0).split()[-1][0]
         before = told.pop(0) if how in "RC" else ""
         found.append({"path": told.pop(0) if how in "RC" else before or told.pop(0), "how": HOW.get(how, "changed"),
-                      "before": before if how == "R" else ""})
+                      "before": before if how == "R" else "", "letter": how})
     return found
 
 
