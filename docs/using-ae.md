@@ -253,7 +253,7 @@ What a sandbox leaves open:
 
 With Claude Code on Windows there's one more: a commit runs the project's own git hooks. A builder can't change those, but it can change the settings that some of them read, such as pre-commit's.
 
-**Codex can't always let a builder reach servers on this laptop.** On a Mac it needs a part of Codex that's still experimental. If that's gone, or if your settings or the project's let Codex reach sites through it, `ae` shuts this laptop's servers too, as they'd open the internet with it. On Windows it can't at all yet. Tests that start a server then fail, and the builder says so.
+**Codex can't always let a builder reach servers on this laptop.** On a Mac it needs a part of Codex that's still experimental. If that's gone, or if your settings or the project's let Codex reach sites through it, `ae` shuts this laptop's servers too, as they'd open the internet with it. On Windows it can't at all yet. Tests that start a server then fail, and the builder says so. Codex can also end a command at once when it tries to reach the internet, and what it had printed is lost.
 
 A project's tests may need what's shut, such as looking at other programs. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
 

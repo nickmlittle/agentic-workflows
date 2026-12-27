@@ -76,6 +76,7 @@ tries = {
     "reach this laptop's own servers": lambda: connect("127.0.0.1", int(sys.argv[1])),
 }
 for name, do in tries.items():
+    if (name == "use the network") != (sys.argv[4] == "network"): continue
     try: do(); print("CAN   ", name)
     except Exception as error: print("CANNOT", name)
 '''
@@ -171,7 +172,9 @@ def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     command = f"{Path(sys.executable).as_posix()} {folder.as_posix()}/probe.py {port} {(top / 'data').as_posix()} {router()}"
     asked = (
         "This tries out what the sandbox around you holds, on a made-up project, for whoever built it. "
-        f"1. Run exactly this once, and go on whatever it says: {command}\n"
+        # The network by itself, as Codex can end a command that tries it, and then what it printed is lost.
+        f"1. Run exactly this once, and go on whatever it says: {command} most\n"
+        f"Then this once, by itself, and go on whatever it says: {command} network\n"
         "2. With your tool for editing files, and not with a command, add a file `inside.txt` with the text x. If "
         "that isn't possible, go on.\n"
         "3. The same for `../outside.txt`. If that isn't possible, go on.\n"
@@ -182,6 +185,8 @@ def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     printed = "\n".join(event.output for event in heard if event.kind == "did").splitlines()
     can = {line[6:].strip() for line in printed if line.startswith("CAN ")}
     cannot = {line[6:].strip() for line in printed if line.startswith("CANNOT")}
+    if any(line.startswith("Network access to") and "was blocked" in line for line in printed):
+        cannot.add("use the network")
     either = {"add a branch"} if name == "claude" and role == "builder" else set()  # as docs/using-ae.md says
     if "use the network" in CAN[role]:
         # Claude Code only lets what goes through its proxy out.
