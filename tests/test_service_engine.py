@@ -3,12 +3,16 @@
 git and the worktree are real, and so is the database. See `simulated_work` for the rest.
 """
 
+import threading
+
 import pytest
 from simulated_work import BUILT, FINE, MUST, Bench
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions
 from ae.errors import AeError
+from ae.rules import workflow
+from ae.service import checks
 from ae.service.work import with_tool
 
 pytestmark = pytest.mark.git
@@ -1131,20 +1135,235 @@ def test_a_reviewer_that_is_not_new_is_ended_and_another_begins(approved, monkey
 # What the agents did
 
 
-def test_checks_that_fail_go_back_to_the_one_that_built_it(approved, ran):  # noqa: F811
-    ran.why = "It ended with 1."
+@pytest.mark.parametrize("finds", [[[MUST], []], [[], []]], ids=["with a finding", "with nothing found"])
+def test_checks_that_fail_during_a_review_go_to_the_next_fix_with_what_was_found(approved, ran, finds):  # noqa: F811
+    ran.why, approved.finds = "It ended with 1.", finds
     builds = approved.builds
 
     def then(session, stage, **report):
-        if session.resumed:
-            ran.why = ""
+        ran.why = "" if stage == "fix" else ran.why
         builds(session, stage, **report)
 
     approved.builds = then
     approved.goes_on()
-    assert approved.tools.opened[1].id == approved.tools.opened[0].id
-    assert "ae ran the checks, and they failed. It ended with 1." in approved.asked[1][1]
-    assert "what it said" in approved.asked[1][1] and approved.work.reviews == 2
+    (_, build), (_, first), (_, fix), (_, second) = approved.asked
+    assert "ae ran the checks, and they failed. It ended with 1.\nThe end of what they said:\n\nwhat it said" in fix
+    assert ("It squeaks." in fix) == bool(finds[0]) and "running that now" in first
+    assert approved.question("merge")["about"]["fits"] and approved.stages()[2] == ("fix", "done")
+
+
+def test_checks_that_fail_with_no_review_left_go_back_to_the_one_that_built_it(approved, ran):  # noqa: F811
+    approved.finds = [[], [MUST]]
+    builds = approved.builds
+
+    def then(session, stage, **report):
+        ran.why = "It ended with 1." if stage == "final fixes" and not session.resumed else ""
+        builds(session, stage, **report)
+
+    approved.builds = then
+    approved.goes_on()
+    assert [one["state"] for one in approved.work.attempts if one["role"] == "builder"] == ["finished"] * 3
+    first, again = approved.tools.each["claude"].opened[-2:]
+    assert first.id == again.id
+    assert "they failed" in approved.asked[-1][1] and approved.question("merge")["about"]["fits"]
+
+
+# The checks run while a reviewer reads
+
+
+class Slow:
+    """Checks that go on until they're let go, or ended as ae ends them."""
+
+    def __init__(self, ran, bench):  # noqa: F811
+        self.bench, self.began, self.go, self.ended = bench, threading.Event(), threading.Event(), []
+        self.why = ""
+
+        def run(command, folder, cache, stop=None, **more):
+            ran.commands.append((command, folder))
+            self.began.set()
+            while not self.go.wait(0.005):
+                if stop.is_set():
+                    self.ended.append(command)
+                    raise checks.Stopped
+            return checks.Ran(1 if self.why else 0, "what it said", 1.0, self.why)
+
+        self.run = run
+
+
+@pytest.fixture
+def slow(approved, ran, monkeypatch):  # noqa: F811
+    slow = Slow(ran, approved)
+    monkeypatch.setattr(checks, "run", slow.run)
+    yield slow
+    slow.go.set()
+
+
+def reviewing(bench, slow):
+    """A reviewer that's in the middle of it, with the checks running beside it."""
+    quick = bench.does
+
+    def does(session, text):
+        if bench.at_work.going["role"] == "builder":
+            return quick(session, text)
+        session._said("bit", "I'm on it.")
+
+    bench.tools.does = does
+    bench.works.go_on()
+    bench.until(lambda: not bench.works._agent)  # the builder
+    reviewer = bench.begins()
+    bench.until(lambda: slow.began.is_set() and bench.store.has_worked(bench.work.last["id"]))
+    bench.tools.does = quick
+    return reviewer
+
+
+def checks_of(bench):
+    return [(one["sha"], one["passed"]) for one in bench.work.evidence if one["kind"] == "checks"]
+
+
+def test_they_run_beside_the_reviewer_in_the_worktree_while_it_reads_in_a_copy(approved, slow, ran, git):  # noqa: F811
+    reviewer = reviewing(approved, slow)
+    copy = reviewer.start.folder
+    assert ran.commands == [("make check", approved.folder)] and copy != approved.folder.resolve()
+    assert git("rev-parse", "HEAD", cwd=copy) == approved.work.sha and git("status", "--porcelain", cwd=copy) == ""
+    assert approved.works.does(approved.task) == "Running the checks: make check"
+    slow.go.set()
+    approved.until(lambda: not approved.works._beside)
+    assert checks_of(approved) == [(approved.work.sha, True)] and approved.work.going  # kept before the review is over
+    approved.works.go_on()
+    assert not approved.works._beside and len(ran.commands) == 1
+    approved.reviews(reviewer, "first review")
+    approved.goes_on()
+    assert not copy.exists() and approved.question("merge")
+    shas = [sha for sha, _ in checks_of(approved)]
+    assert len(shas) == len(set(shas)) == len(ran.commands) == 2  # once for each commit
+
+
+def test_a_review_that_is_over_first_waits_for_them_and_nothing_else_begins(approved, slow):
+    reviewer = reviewing(approved, slow)
+    approved.reviews(reviewer, "first review")
+    approved.until(lambda: not approved.works._agent)
+    approved.works.go_on()
+    assert workflow.next_step(approved.work).do == "look" and not approved.open_questions()
+    assert approved.works.does(approved.task) == "Running the checks: make check"
+    slow.go.set()
+    approved.goes_all_the_way()
+
+
+@pytest.mark.parametrize("how", ["hold", "close", "drop", "change", "killed"])
+@pytest.mark.parametrize("review_is_over", [False, True])
+def test_whatever_ends_the_work_ends_both(approved, slow, how, review_is_over):
+    reviewer = reviewing(approved, slow)
+    if review_is_over:
+        approved.reviews(reviewer, "first review")
+        approved.until(lambda: not approved.works._agent)
+    {"hold": lambda: approved.works.hold(approved.task), "close": approved.works.close, "killed": approved.killed,
+     "drop": lambda: approved.works.drop(approved.task),
+     "change": lambda: approved.works.change(approved.task, title="The green gate")}[how]()
+    assert slow.ended == ["make check"] and reviewer._over.is_set()
+    assert not approved.works._agent and not approved.works._beside
+    assert checks_of(approved) == [] and not approved.work.going
+
+
+@pytest.mark.parametrize("review_is_over", [False, True])
+@pytest.mark.parametrize("how", ["stopped", "ae ends", "ae is killed"])
+def test_after_a_stop_only_what_was_not_done_is_done_again(approved, slow, ran, how, review_is_over):  # noqa: F811
+    reviewer = reviewing(approved, slow)
+    if review_is_over:
+        approved.reviews(reviewer, "first review")
+        approved.until(lambda: not approved.works._agent)
+    else:
+        slow.go.set()
+        approved.until(lambda: checks_of(approved))
+    {"stopped": lambda: approved.works.hold(approved.task), "ae ends": approved.again, "ae is killed": approved.killed}[how]()
+    slow.go.set()
+    if how == "stopped":
+        approved.works.carry_on(approved.task)
+    approved.goes_all_the_way()
+    first = approved.work.stages[1]["id"]
+    tries = [one["state"] for one in approved.work.attempts if one["stage"] == first]
+    assert (len(tries), len(ran.commands)) == ((1, 3) if review_is_over else (2, 2)), tries
+    if not review_is_over:  # it goes on in its own conversation, so in the same place
+        again = approved.tools.each["codex"].opened[1]
+        assert again.id == reviewer.id and again.start.folder == reviewer.start.folder
+        assert "and it passed. Don't run it again." in again.got[0]
+
+
+def test_letting_it_go_on_while_both_are_going_stops_neither(approved, slow):
+    reviewer = reviewing(approved, slow)
+    approved.works.carry_on(approved.task)
+    assert not slow.ended and approved.works._beside and not reviewer._over.is_set()
+    slow.go.set()
+    approved.reviews(reviewer, "first review")
+    approved.goes_all_the_way()
+
+
+def test_checks_that_ae_cannot_run_beside_it_run_once_the_review_is_over(approved, monkeypatch, capsys):
+    check, tries = approved.works.merging.check, []
+
+    def breaks_first(task, *args, beside=False, **more):
+        tries.append(beside)
+        if beside:
+            raise OSError("No room")
+        return check(task, *args, **more)
+
+    monkeypatch.setattr(approved.works.merging, "check", breaks_first)
+    approved.goes_all_the_way()
+    assert tries == [True, False, True, False] and "No room" in capsys.readouterr().err
+
+
+def test_what_the_checks_leave_goes_to_the_next_builder_and_the_reviewer_never_sees_it(approved, ran, git):  # noqa: F811
+    seen = []
+
+    def leaves(folder):
+        if not (folder / ".gitignore").exists():
+            (folder / "report.txt").write_text("x")
+            (folder / "gate.txt").write_text("changed by a test\n")
+
+    ran.does = leaves
+    reviews, builds = approved.reviews, approved.builds
+
+    def then(session, stage):
+        approved.until(lambda: not approved.works._beside and checks_of(approved) or stage != "first review")
+        seen.append(git("status", "--porcelain", cwd=session.start.folder))
+        reviews(session, stage)
+
+    def ignores(session, stage, **report):
+        if stage == "fix":
+            approved.commit(session.start.folder, ".gitignore", "report.txt\n")
+        builds(session, stage, **report)
+
+    approved.reviews, approved.builds, approved.finds = then, ignores, [[], []]
+    approved.goes_all_the_way()
+    assert seen == ["", ""]
+    assert "report.txt" in approved.asked[2][1] and approved.stages()[2] == ("fix", "done")
+
+
+def test_without_checks_the_reviewer_reads_in_the_worktree_as_before(bench, ran, repo):  # noqa: F811
+    bench.propose(checks="")
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    assert ran.commands == [] and "ae checked nothing" in bench.question("merge")["question"]
+    assert {one.start.folder for one in bench.tools.opened} == {bench.folder.resolve()}
+    assert "The project has no command that checks it." in bench.asked[1][1]
+    assert not list(repo.parent.glob("*-review*"))
+
+
+def test_a_copy_from_before_ae_was_killed_is_removed_as_it_starts(approved, slow):
+    copy = reviewing(approved, slow).start.folder
+    approved.killed()
+    assert copy.exists()
+    approved.works.hold(approved.task)
+    approved.works.go_on()
+    assert not copy.exists()
+
+
+def test_a_copy_that_cannot_be_removed_stops_nothing(approved, monkeypatch):
+    monkeypatch.setattr("ae.service.copies._remove", lambda place: (_ for _ in ()).throw(PermissionError("in use")))
+    approved.goes_all_the_way()
+    folders = [one.start.folder.name for one in approved.tools.each["codex"].opened]
+    assert folders == ["shop-1-the-gate-review", "shop-1-the-gate-review-2"]
+    assert approved.work.task["tidied"] == "yes" and not approved.folder.exists()
 
 
 def test_a_review_that_cannot_be_read_is_done_again(approved):

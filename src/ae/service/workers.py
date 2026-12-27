@@ -68,6 +68,8 @@ class Job:
     merges: bool = False  # a builder may `git merge` into its own branch, to settle a conflict with main
     most: float = HOUR  # seconds, without those it waits for the owner
     session: str = ""  # the conversation to go on with
+    copy_of: Path | None = None  # the worktree, for a reviewer whose folder is a copy: see `copies`
+    python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
 
 
@@ -327,19 +329,22 @@ class Worker:
 
 def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
     folder = job.folder.resolve()
-    writes, keeps = _places(folder)
+    writes, keeps = _places(folder) if job.role == worker.BUILDER else ((), ())
+    # Its folder, and for a reviewer in a copy also the worktree, where links in the copy lead.
+    folders = (folder, *([job.copy_of.resolve()] if job.copy_of else []))
+    shared = [_git(one, "--git-common-dir") for one in folders]
     # Codex's sandbox on Windows runs programs from Codex's own folder, and nobody could try it without those.
     remembers = () if WINDOWS and job.tool == "codex" else worker.REMEMBERS
     box = sessions.Sandbox(
         writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else (temporary,),
         # What a tool lets everyone write in, such as the folder it's in, has to be shut by name.
-        keeps=keeps if job.role == worker.BUILDER else (folder, _git(folder, "--git-common-dir")),
+        keeps=keeps if job.role == worker.BUILDER else (*folders, *shared),
         hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
-               *env_files(folder)),
+               *(file for one in folders for file in env_files(one))),
         hides_named=worker.ENV_FILES,
         # Not in its temporary folder, as tests make such files. On Windows that's in the home folder, and
         # Codex goes through all of these each time there.
-        hides_in=(folder, _git(folder, "--git-common-dir").parent, *(() if WINDOWS else (Path.home(),))),
+        hides_in=(*folders, *(one.parent for one in shared), *(() if WINDOWS else (Path.home(),))),
         network=job.network,
         localhost=job.role == worker.BUILDER,  # as a project's tests can start a server and talk to it
     )
@@ -355,10 +360,16 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         instructions=worker.told(job.role, job.network, job.merges), tools=(report,),
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
-        env=_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
+        env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
+             **_found_first(job.python_path)},
         without=[name for name in back if not worker.is_a_proxy(name)],
         not_for_commands=[name for name in back if worker.is_a_proxy(name)],
     )
+
+
+def _found_first(places: Sequence[Path]) -> dict[str, str]:
+    already = os.environ.get("PYTHONPATH")
+    return {"PYTHONPATH": os.pathsep.join([*map(str, places), *([already] if already else [])])} if places else {}
 
 
 def cache_of(folder: Path) -> Path:

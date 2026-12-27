@@ -667,10 +667,10 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         return "That isn't the commit that's there."
     if nothing_to_fix(work):
         return "Nothing has to be fixed."
-    if stage["plan"]["role"] != BUILDER:
-        why = _why_not_checked(work)
-        if why:
-            return why
+    # A review can begin before the checks have passed, as they run while it reads. A merge can't.
+    why = _loose(work) if stage["plan"]["role"] == REVIEWER else _why_not_checked(work) if stage["plan"]["role"] == AE else ""
+    if why:
+        return why
     if stage["plan"]["role"] == AE:
         return _why_not_fit(work) or _why_not_merge(work)
     return _why_not_carry_on(work, carry_on) if carry_on else ""
@@ -706,7 +706,7 @@ def _why_not_looked_at(work: Work) -> str:
 
 
 def _why_not_checked(work: Work) -> str:
-    """Why what's there can't be reviewed or merged."""
+    """Why what's there can't be merged."""
     return _loose(work) or _passed(work, work.sha)
 
 
@@ -721,6 +721,23 @@ def _passed(work: Work, sha: str | None) -> str:
     return "" if ran["passed"] else "The checks failed for this commit."
 
 
+def _known_to_fail(work: Work) -> bool:
+    """Whether the agreed checks ran for the commit that's there, and failed the last time."""
+    return bool(work.task["agreed"]["checks"]) and _ran(work) and bool(_passed(work, work.sha))
+
+
+def _review_is_next(work: Work) -> bool:
+    """Whether a reviewer reads what this stage makes. The checks run meanwhile, so it needn't wait for them."""
+    left = [one for one in work.stages if one["state"] not in (DONE, SKIPPED)]
+    return len(left) > 1 and left[1]["plan"]["role"] == REVIEWER
+
+
+def checks_beside(work: Work) -> bool:
+    """Whether ae should run the checks now, while a reviewer reads the same commit."""
+    going = work.going
+    return bool(going) and going["role"] == REVIEWER and going["sha"] == work.sha and not work.task["held"] and not _ran(work)
+
+
 def _failures(work: Work) -> list[Row]:
     """The attempts that count against the stage. The last one too, if it has shown what it can."""
     return [
@@ -731,7 +748,11 @@ def _failures(work: Work) -> list[Row]:
 
 
 def nothing_to_fix(work: Work) -> bool:
-    """Whether this stage is a fix that nobody has to do."""
+    """Whether this stage is a fix that nobody has to do. Checks that failed have to be put right too."""
+    return _found_nothing(work) and not _known_to_fail(work)
+
+
+def _found_nothing(work: Work) -> bool:
     return bool(work.stage) and "answered" in work.stage["plan"]["shows"] and not work.tried and not work.to_fix
 
 
@@ -764,7 +785,7 @@ def _clean(work: Work, last: Row, sha: str) -> str:
     look = work.look
     if not look or look["attempt"] != last["id"] or look["sha"] != sha:
         return "ae hasn't seen that commit there."
-    return "" if look["passed"] else _not_committed(work)
+    return _loose(work)
 
 
 def _changed(work: Work, last: Row, sha: str) -> str:
@@ -782,7 +803,14 @@ def _was_reviewed(work: Work, last: Row, sha: str) -> str:
     review = work.seen(REVIEW, attempt=last["id"])
     if not review or review["sha"] != sha:
         return "There's no review of this commit."
-    return "" if review["passed"] else "The review couldn't be read."
+    if not review["passed"]:
+        return "The review couldn't be read."
+    # Passed or not: whoever fixes next gets both.
+    return "" if _ran(work) else "The checks haven't run for this commit."
+
+
+def _checked(work: Work, last: Row, sha: str) -> str:
+    return "" if _review_is_next(work) and not _ran(work) else _passed(work, sha)
 
 
 def _answered(work: Work, last: Row, sha: str) -> str:
@@ -799,7 +827,7 @@ def _is_merged(work: Work, last: Row, sha: str) -> str:
 
 
 SHOWS: dict[str, Callable[[Work, Row, str], str]] = {
-    "clean": _clean, "changed": _changed, "checks": lambda work, last, sha: _passed(work, sha),
+    "clean": _clean, "changed": _changed, "checks": _checked,
     "fits": lambda work, last, sha: _why_not_fit(work), "unchanged": _unchanged, "review": _was_reviewed, "answered": _answered, "merged": _is_merged,
 }
 
@@ -875,7 +903,9 @@ def why_not_evidence(
         return "" if sha == work.sha and "files" in data else "That isn't the commit that was merged."
     if work.task["state"] in (DONE, DROPPED) or not stage or not work.task["base"]:
         return "There's no work going for that."
-    if work.going:
+    # A reviewer changes nothing in the worktree, so the checks can run there meanwhile.
+    beside = kind == CHECKS and last and last["role"] == REVIEWER and last["sha"] == sha and not work.seen(LOOK, attempt=last["id"])
+    if work.going and not beside:
         return "An agent is still at work."
     if attempt != (last["id"] if last else None):
         return "That's too late: it's for an earlier try."
@@ -894,7 +924,7 @@ def why_not_evidence(
     if kind == CHECKS:
         if data.get("command") != work.task["agreed"]["checks"]:
             return "Those aren't the checks that were agreed."
-        return _why_not_looked_at(work) or _loose(work)
+        return "" if beside else _why_not_looked_at(work) or _loose(work)
     takes = {REVIEW: "review", ANSWERS: "answered"}.get(kind)
     if not takes or takes not in stage["plan"]["shows"] or not last or last["state"] != FINISHED:
         return "There's no such answer to be read now."
@@ -902,7 +932,17 @@ def why_not_evidence(
 
 
 def _loose(work: Work) -> str:
-    return _not_committed(work) if work.look and not work.look["passed"] else ""
+    """What isn't committed there. What the checks left doesn't hold up a review, as the reviewer reads
+    the commit in a copy. Whoever builds next is told of it."""
+    if not work.look or work.look["passed"]:
+        return ""
+    return "" if work.stage["plan"]["role"] == REVIEWER and _left_by_the_checks(work) else _not_committed(work)
+
+
+def _left_by_the_checks(work: Work) -> bool:
+    ran = work.seen(CHECKS, sha=work.sha)
+    left = ran["data"].get("left") if ran else ""
+    return bool(left) and left == work.look["data"].get("why")
 
 
 def _not_committed(work: Work) -> str:
@@ -1051,17 +1091,27 @@ def _unknown(work: Work) -> str:
         return LOOK_AT_IT
     if _loose(work) or (last and last["role"] != AE and last["state"] != FINISHED):
         return ""
-    # What's reviewed or merged has to have passed too, also if someone changed it since. After a try
-    # they run again, also for the same commit: they may have failed for something that's over.
-    if work.stage["plan"]["role"] != BUILDER and not _ran(work):
+    # What's merged has to have passed too, also if someone changed it since. And whether a fix has to be
+    # done goes by them as well, such as after a review that was skipped.
+    if work.stage["plan"]["role"] == AE or _found_nothing(work):
+        return "" if _ran(work) else CHECK
+    if last and "checks" in shows and _have_to_run(work):
         return CHECK
-    if last and "checks" in shows and work.task["agreed"]["checks"] and not work.seen(CHECKS, attempt=last["id"]):
-        return CHECK
-    if last and "review" in shows and work.sha == last["sha"] and not work.seen(REVIEW, attempt=last["id"]):
-        return READ
+    if last and "review" in shows and work.sha == last["sha"]:
+        review = work.seen(REVIEW, attempt=last["id"])
+        # They ran beside the review, unless ae was stopped in the middle of them.
+        return READ if not review else CHECK if review["passed"] and not _ran(work) else ""
     if last and "answered" in shows and not work.seen(ANSWERS, attempt=last["id"]):
         return READ
     return ""
+
+
+def _have_to_run(work: Work) -> bool:
+    """Whether ae has to run the checks before this stage can be over. After a try they run again also for
+    the same commit, if they failed: that may have been for something that's over."""
+    if not _ran(work):
+        return not _review_is_next(work)
+    return _known_to_fail(work) and not work.seen(CHECKS, attempt=work.last["id"])
 
 
 def _ran(work: Work) -> bool:

@@ -73,7 +73,9 @@ class Any(Bench):
         """As `goes_on`, but it doesn't wait for an agent that waits itself."""
         for _ in range(60):
             self.works.go_on()
-            agent = self.works._agent
+            agent, beside = self.works._agent, self.works._beside
+            if beside:
+                beside.join()
             if agent:
                 self.until(lambda: agent._worker.wait(0.005) or self.waits())
                 if not agent._worker.outcome:

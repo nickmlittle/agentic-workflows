@@ -58,7 +58,7 @@ STATES = {
     "merged": "Merged and tidied up",
     "untidy": "Merged, but not all tidied up",
     "inbox": "Several things need you, in three projects",
-    "fails": "The checks failed, and it went back to the builder",
+    "fails": "The checks failed while the reviewer read, and the builder gets both",
     "fails3": "The checks failed three times",
     "serious": "The second review found something serious",
     "unread": "Nobody reviewed the last changes, so there's no plain yes",
@@ -160,7 +160,7 @@ class World:
         self.state, self.still = state, still
         self.store = self.runner = None
         self.fast, self.held, self.over = True, threading.Event(), threading.Event()
-        self.fails = {"fails": 1, "fails3": 3}.get(state, 0)
+        self.fails = {"fails": 1, "fails3": 5}.get(state, 0)
         self.serious = state in ("serious", "unread", "inbox")
         self.once: set[str] = set()
         self.tools = {name: Made(self, name, label) for name, label in (("claude", "Claude Code"), ("codex", "Codex"))}
@@ -179,20 +179,15 @@ class World:
     def stage_of(self, session: SimulatedSession) -> tuple[str, dict]:
         for task in self.store.tasks():
             work = self.store.work(task["id"])
-            if work.going and Path(task["worktree"]) == session.start.folder:
+            # A reviewer reads in a copy beside the worktree. Only one piece of work goes on at a time.
+            if work.going and session.start.folder.name.startswith(Path(task["worktree"]).name):
                 return work.stage["name"], {"work": work, "tries": len(work.tried), "answer": len(work.to_answer)}
         return "", {}
 
     def steps(self, stage: str, how: dict, text: str) -> list[tuple]:
         """What an agent does at a stage. It begins there again if it was cut off."""
-        ran = 'python3 check.py'
+        ran = 'node --test tests/plastic.test.js'  # only what goes with it: ae runs all of them
         if stage == "build":
-            tries = sum(one["kind"] == "checks" and not one["passed"] for one in how["work"].evidence)
-            if tries:
-                self.fails -= 1
-                return [reads("what ae's own run of the checks said"), reads("src/packing/list.js"),
-                        ("write", "src/packing/list.js", (BAD if self.fails else GOOD)), ("commit", "Older orders have no wishes"),
-                        ("report", {"summary": "The packing list no longer breaks on it. Everything passes now."})]
             return [
                 reads("src/shop/checkout.js"), reads("src/packing/list.js"),
                 ("say", "The choice belongs to the order, so I'll keep it there. The packing list and the email can then both read it."),
@@ -200,7 +195,7 @@ class World:
                 *([("ask", COMMAND, "It wants to look at the tick box in a real browser before it hands over.")] if self.state == "asks" else []),
                 ("write", "src/packing/list.js", WORSE if self.fails else GOOD), ("write", "src/mail/order.js", MAILED),
                 ("write", "tests/plastic.test.js", "".join(f"test('no plastic {one}');\n" for one in range(1, 5))),
-                reads(ran, "run", "214 passed, 0 failed"), ("commit", "A tick box for no plastic"),
+                reads(ran, "run", "4 passed, 0 failed"), ("commit", "A tick box for no plastic"),
                 ("report", {"summary": "The checkout has the tick box, the packing list says **NO PLASTIC** at the top, and the order email repeats it. "
                             "Everything passes.", **ALWAYS_OUT}),
             ]
@@ -210,9 +205,14 @@ class World:
                         "came": "The address is lost there too, and always was. That needs a ticket of its own." if stage == "fix" and number == 2
                         else "Both lists read it from the order now." if stage != "fix" else "It reads the choice only if the order has one."}
                        for number in range(1, how["answer"] + 1)]
+            mended = []
+            if self.fails:
+                self.fails -= 1
+                mended = [reads("what ae's own run of the checks said"),
+                          ("write", "src/packing/list.js", f"{BAD}// {self.fails} to go\n" if self.fails else GOOD)]
             merged = [("merge",)] if stage.startswith("repair") or "main has moved" in text else []
             return [
-                reads("what the review found" if how["answer"] else "what's asked"), *merged, reads("src/packing/list.js"),
+                reads("what the review found" if how["answer"] else "what's asked"), *merged, *mended, reads("src/packing/list.js"),
                 ("write", f"src/packing/{'split' if names == 'final' else 'older'}.js", SPLIT if names == "final" else "export const wishes = "
                  "(order) => order.wishes ?? {};\n"),
                 ("write", f"tests/{names}.test.js", "".join(f"test('{names} {one}');\n" for one in range(1, 5 if names == "fix" else 2))),
@@ -274,12 +274,9 @@ class World:
     def _where(self, session: SimulatedSession, stage: str, number: int) -> None:
         """Whether this is the moment that was asked for."""
         want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
-                "first": ("first review", 5), "fix": ("fix", 4), "fails": ("build", 2), "limit": ("fix", 4),
+                "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
                 "serious": ("final fixes", 3)}.get(self.state)
         if want != (stage, number) or self.state in self.once:
-            return
-        tried = [one for one in self.store.tasks() for one in self.store.work(one["id"]).evidence if one["kind"] == "checks"]
-        if self.state == "fails" and not tried:
             return
         self.once.add(self.state)
         if self.state == "limit":

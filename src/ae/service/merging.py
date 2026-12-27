@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import checks, workers
+from ae.service import checks, copies, workers
 from ae.service.known import with_folders
 from ae.service.store import Store
 from ae.settings import load_project
@@ -128,10 +128,29 @@ class Merging:
                 return self._look_for_merge(work)
             return self._look(work)
 
-    def check(self, task: str) -> Row:
+    def copy(self, task: str) -> copies.Copy | None:
+        """A folder for the reviewer of the commit that's there. The checks run in the worktree meanwhile,
+        so without any it can read there."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            if not work.task["agreed"]["checks"]:
+                return None
+            tree = self._tree(work)
+            return copies.make(tree.main, tree.folder, work.sha, task)
+
+    def put_away(self, task: str) -> None:
+        """Nobody reads in the copy any more. If it can't go now, it does later."""
+        folder = self.store.work(task).task["worktree"]
+        if folder:
+            copies.clear(Path(folder), task)
+
+    def check(
+        self, task: str, stop: threading.Event | None = None, tell: Callable[[str], None] | None = None, beside: bool = False,
+    ) -> Row:
         """Run the agreed checks, on the commit that's there and nothing else.
 
-        It gives what was recorded: a look instead, if something else is there by now.
+        It gives what was recorded: a look instead, if something else is there by now. `beside` is for
+        while a reviewer is at work: what's there is looked at once that's over.
         """
         with self._locks[task]:
             work = self.store.work(task)
@@ -141,13 +160,15 @@ class Merging:
             tree, last = self._tree(work), _last(work)
             sha, loose = self._there(tree)
             if sha != work.sha or loose:
+                if beside:
+                    raise AeError("Something else is in the worktree by now, so the checks didn't run.")
                 return self._look(work)
             told = {"command": command}
             _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
-            self.tell(f"Running the checks: {command}")
+            (tell or self.tell)(f"Running the checks: {command}")
             ran = checks.run(
                 command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
-                stop=self.stop,
+                stop=stop or self.stop,
             )
             after, left = self._there(tree)
             why = [ran.why]
@@ -158,9 +179,9 @@ class Merging:
             why = " ".join(filter(None, why))
             seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
                 **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
-                "held": not checks.not_held(),
+                "held": not checks.not_held(), "left": left if after == sha else "",
             }, last)
-            if after != sha or left:
+            if (after != sha or left) and not beside:
                 self._look(self.store.work(task))
             return seen
 

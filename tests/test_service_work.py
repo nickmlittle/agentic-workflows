@@ -329,11 +329,20 @@ def test_an_agents_word_does_not_finish_a_stage(store, task):
     approve(store, task)
     attempt = store.start(task, BASE)
     store.ended(attempt["id"], "finished", said="All checks passed on " + ONE)
-    for kind, data in (("look", {}), ("checks", {"command": "make check"})):
-        with pytest.raises(AeError):
-            store.finish(task, "build", ONE)
-        store.saw(task, kind, ONE, True, data, attempt=attempt["id"])
+    with pytest.raises(AeError):
+        store.finish(task, "build", ONE)
+    store.saw(task, "look", ONE, True, attempt=attempt["id"])
     assert store.finish(task, "build", ONE)["state"] == "done"
+    review = store.start(task, ONE)
+    session = store.begin_session(store.talk_of(review["id"])["id"], "codex")["id"]
+    store.record(session, {"kind": "began", "session": "new"})
+    store.ended(review["id"], "finished", said="All checks passed on " + ONE)
+    store.saw(task, "look", ONE, True, attempt=review["id"])
+    store.reviewed(review["id"], ONE, [], ready=True)
+    with pytest.raises(AeError, match="haven't run"):
+        store.finish(task, "first review", ONE)
+    store.saw(task, "checks", ONE, True, {"command": "make check"}, attempt=review["id"])
+    assert store.finish(task, "first review", ONE)["state"] == "done"
 
 
 def test_a_reviewer_that_had_a_part_in_it_is_stopped(store, task):
