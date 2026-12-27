@@ -24,6 +24,7 @@ NO_NETWORK = (
     "say in `left` what it needs the network for: the owner can open it."
 )
 LONGEST_CHECKS = 8_000  # letters of what the checks said, from the end
+LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent gets it
 
 
 def turn(works: Iterable[Work]) -> Work | None:
@@ -74,6 +75,7 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
     if stage["plan"]["role"] == worker.BUILDER and not workflow.may_use_network(work):
         parts.append(NO_NETWORK)
     parts.append(_what_to_do(work, given))
+    parts += [_to_put_together(work)] if _reads_last(work) and _unchecked_before(work) else []
     parts += [_failed(given["checks"])] if "checks" in given and stage["plan"]["role"] == worker.BUILDER else []
     if given.get("before"):
         parts.append(f"Someone began on this before you. How that ended: {given['before']} Look at what's there first.")
@@ -239,6 +241,32 @@ def _findings(findings: Sequence[Row]) -> str:
         lines.append(f"{number}. ({one['weight']}{place}) {one['text']}")
         lines += [f"   They'd do this: {one['fix']}"] if one["fix"] else []
     return "\n".join(["Answer each of these by its number:", *lines])
+
+
+def _reads_last(work: Work) -> bool:
+    """Whether this is a review with no other after it, as far as anyone knows now."""
+    after = work.stages[[one["id"] for one in work.stages].index(work.stage["id"]) + 1:]
+    return work.stage["plan"]["role"] == worker.REVIEWER and not any(
+        one["plan"]["role"] == worker.REVIEWER and one["state"] != workflow.SKIPPED for one in after)
+
+
+def _unchecked_before(work: Work) -> list[str]:
+    """What those before this stage didn't check. The page counts them the same way, see `together` in `work-rules.js`."""
+    names = [one["name"] for one in work.stages]
+    before = names[:names.index(work.stage["name"])]
+    return [one["text"] for one in workflow.unchecked(work) if one["stage"] in before]
+
+
+def _to_put_together(work: Work) -> str:
+    """Several agents often say the same thing, each in its own words. The owner reads it as one point."""
+    before = _unchecked_before(work)
+    lines = [f"{number}. {' '.join(one.split())[:LONGEST_REMARK]}" for number, one in enumerate(before, 1)]
+    return "\n".join([
+        "This is what those before you say that they didn't check. It's information, so judge the work for yourself:", *lines,
+        "Whoever approves the merge reads all of it. So where several are about the same thing, put them together in "
+        f"`together`, by their numbers. What you put in `unchecked` yourself goes on from there: the first is {len(before) + 1}. "
+        "Use each number once, and leave out what stands by itself.",
+    ])
 
 
 def _listed(title: str, lines: Iterable[str]) -> str:

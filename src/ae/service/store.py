@@ -895,6 +895,16 @@ class Store:
             self._one("task", task)
             return self._put("task", task, **done)
 
+    def last_pass(self, project: str, kind: str, command: str) -> Row | None:
+        """The last time that this command passed, for any of the project's work. One that failed may have
+        ended at once, so it doesn't tell how long it takes."""
+        with self._reading():
+            return next(iter(self._all(
+                "evidence", "kind = ? AND passed AND json_extract(data, '$.command') = ? "
+                "AND task IN (SELECT id FROM task WHERE project = ?)", kind, command, project,
+                order="made DESC, rowid DESC LIMIT 1",
+            )), None)
+
     def talks(self, task: str) -> list[Row]:
         """The conversations with its agents, in the order they began."""
         with self._reading():

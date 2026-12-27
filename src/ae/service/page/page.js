@@ -129,6 +129,7 @@ async function answer(decision, choices, words = '') {
   const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
   if (!done) return; // what they wrote stays
   keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
+  work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
   changed();
   if (ui.desk) $('view').focus({ preventScroll: true }); else toBox();
@@ -186,7 +187,9 @@ function goDesk(desk, stay) {
   if (!same) ui.opened = new Set();
   changed(true);
   noteAddress(stay);
-  if (!same || small.matches) $('deskname').focus({ preventScroll: true }); else $('list').querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+  if (!same || (small.matches && desk.what === 'inbox')) $('deskname').focus({ preventScroll: true });
+  else if (small.matches) $('view').focus({ preventScroll: true });
+  else $(desk.what === 'inbox' ? 'list' : 'steps').querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
 }
 function go(id, stay) {
   ui.desk = null; ui.visit.clear();
@@ -506,8 +509,8 @@ small.addEventListener('change', () => { forget(); changed(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) changed(); });
 new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scroll);
 
-after.toggled = () => { if (current) measure(); };
-work.begin({ kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+after.toggled = () => { if (current) measure(); else work.toggled(); };
+work.begin({ kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

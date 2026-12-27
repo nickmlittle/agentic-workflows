@@ -907,6 +907,27 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     assert api(served, "work?id=nothing")[0] == 400
 
 
+def test_how_far_the_tests_are_is_told_with_what_they_took_the_last_time(served, chat, monkeypatch, tmp_path):
+    from ae.service import checks
+
+    task = propose(served, chat)
+    told = api(served, f"work?id={task}")[1]
+    assert (told["checking"], told["last_checks"]) == (None, None)
+
+    row = {**served.store.work(task).task, "worktree": str(tmp_path)}
+    monkeypatch.setattr(checks, "running", lambda folder: checks.Now("make check", 42.0, "[3/9]") if folder == tmp_path else None)
+    monkeypatch.setattr(served.store, "last_pass", lambda project, kind, command: (
+        {"data": {"seconds": 170.2, "said": "x" * 9_000 + "612 passed"}} if (project, kind, command) == (row["project"], "checks", "make check") else None))
+    told = web.Requests(served.store, served.runner)._checks(row)
+    assert told["checking"] == {"seconds": 42.0, "said": "[3/9]"}
+    assert told["last_checks"]["seconds"] == 170.2 and told["last_checks"]["said"].endswith("612 passed")
+    assert len(told["last_checks"]["said"]) == checks.SHOWN
+
+    # What gets the worktree ready runs in there too, and isn't the tests.
+    monkeypatch.setattr(checks, "running", lambda folder: checks.Now("make ready", 1.0, ""))
+    assert web.Requests(served.store, served.runner)._checks(row)["checking"] is None
+
+
 def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "hold", {"task": "t"})
     api(served, "carry_on", {"task": "t"})

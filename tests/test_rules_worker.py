@@ -34,7 +34,7 @@ def test_a_whole_report_is_read():
     assert worker.read("builder", {"summary": " Beans count once. ", "finished": True, "unchecked": ["Peas"]}) == (
         {"summary": "Beans count once.", "finished": True, "unchecked": ["Peas"], "seen": "", "left": [], "answers": []}, ())
     assert worker.read("reviewer", {"summary": "Fine", "unchecked": [], "findings": [FINDING, {**FINDING, "more": 1}]}) == (
-        {"summary": "Fine", "unchecked": [], "seen": "", "findings": [FINDING, FINDING]}, ())
+        {"summary": "Fine", "unchecked": [], "together": [], "seen": "", "findings": [FINDING, FINDING]}, ())
     without = {key: FINDING[key] for key in ("weight", "place", "text")}
     assert worker.read("reviewer", {"summary": "Fine", "unchecked": [], "findings": [without]})[0]["findings"] == [{**without, "fix": ""}]
 

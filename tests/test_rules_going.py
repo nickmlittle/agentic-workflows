@@ -252,6 +252,28 @@ def test_only_what_the_last_report_of_a_stage_left_out_is_shown():
     assert workflow.unchecked(one.work) == [{"stage": "build", "text": "The wind."}]
 
 
+def with_remarks(stage):
+    one = at(stage)
+    for last in one.attempts:
+        last["said"] = {"unchecked": {"build": ["No phone.", "The\n  wind. " + "x" * 900], "first review": ["A phone."]}.get(last["stage"], [])}
+    return one.work
+
+
+def test_the_last_reviewer_gets_what_others_did_not_check_by_number():
+    asked = going.asked(with_remarks("second review"))
+    assert "1. No phone.\n2. The wind. xxx" in asked and "\n3. A phone.\n" in asked and "x" * 700 not in asked
+    assert "the first is 4" in asked and "found" not in asked
+
+
+def test_an_earlier_reviewer_is_not_asked_to_put_them_together():
+    one = with_remarks("first review")
+    assert workflow.unchecked(one) and "`together`" not in going.asked(one)
+
+
+def test_without_remarks_there_is_nothing_to_put_together():
+    assert "`together`" not in going.asked(at("second review").work)
+
+
 # Who runs the checks
 
 

@@ -26,6 +26,7 @@ from ae.sessions.program import WINDOWS, Program
 MAC = sys.platform == "darwin"
 HOUR = 60 * 60
 KEPT = 30_000  # letters of what it said, from the end, where the reason is
+SHOWN = 2_000  # letters of that while it still runs
 LOOKS_EVERY = 0.2
 SANDBOX = "/usr/bin/sandbox-exec"
 
@@ -154,17 +155,42 @@ def _run(
     )
     one.watch(True)
     late = False
-    while not over.wait(LOOKS_EVERY):
-        late = time.monotonic() - began > within
-        if late or stop.is_set():
-            one.stop()
-            break
+    with _lock:
+        _running[folder] = (command, began, said)
+    try:
+        while not over.wait(LOOKS_EVERY):
+            late = time.monotonic() - began > within
+            if late or stop.is_set():
+                one.stop()
+                break
+    finally:
+        with _lock:
+            _running.pop(folder, None)
     if stop.is_set():
         raise Stopped
     took = time.monotonic() - began
     if late:
         return Ran(None, said.text(), took, f"It took longer than {within / 60:g} minutes, so ae ended it.")
     return Ran(codes[0], said.text(), took, f"It ended with {codes[0]}." if codes[0] else "")
+
+
+@dataclass(frozen=True)
+class Now:
+    """A command that's running."""
+
+    command: str
+    seconds: float  # so far
+    said: str  # the end of it. The project's own tests wrote it, so it can say anything
+
+
+def running(folder: Path) -> Now | None:
+    """What runs in this worktree right now. It's never kept, so nothing seems to run after ae was killed."""
+    with _lock:
+        now = _running.get(folder.resolve())
+    if not now:
+        return None
+    command, began, said = now
+    return Now(command, time.monotonic() - began, said.text()[-SHOWN:])
 
 
 class _End:
@@ -185,6 +211,10 @@ class _End:
     def text(self) -> str:
         with self._lock:
             return "\n".join(self._lines)[-KEPT:]
+
+
+_running: dict[Path, tuple[str, float, _End]] = {}  # by the worktree
+_lock = threading.Lock()
 
 
 def _held_in(command: str, folder: Path, cache: Path, temporary: Path, network: bool) -> list[str] | str:

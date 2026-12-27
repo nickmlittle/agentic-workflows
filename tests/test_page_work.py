@@ -108,7 +108,7 @@ def test_what_a_review_and_a_fix_came_to():
     assert stands(this, "fix")[1] == "1 fixed, 1 left. ae ran the checks: 218 passed"
     assert len(r("w.findingsOf(one, one.stages[2])", one=this)) == 3  # the small one too, or it looks as if it got lost
     assert stands(this, "second review")[1] == "Found nothing to fix"
-    assert stands(this, "final fixes") == ("skipped", "Skipped. The second review found nothing to fix")
+    assert stands(this, "final fixes") == ("skipped", "Skipped. The second review found nothing that has to be fixed, and the tests passed")
 
 
 def test_what_waits_for_the_owner_and_what_only_waits():
@@ -359,7 +359,7 @@ def test_checks_that_fail_are_told_as_what_ae_saw():
     this = work("build", [attempt("build", 1), attempt("build", 2, "going")],
                 [saw("look", "build", 1), saw("checks", "build", 1, False, command="make check", said="2 failed, 212 passed")])
     log = r("w.log(one, one.stages[0], () => [], new Map())", one=this)
-    assert log[0]["text"] == "ae ran make check itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
+    assert log[0]["text"] == "ae ran the tests itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
     assert r("w.failures(one, one.stages[0]).map((f) => f.words)", one=this) == ["2 failed, 212 passed"]
 
 
@@ -369,11 +369,11 @@ def test_what_is_built_counts_as_checked_only_once_the_checks_passed_on_that_com
     this = work("first review", tries, [saw("look", "build"), saw("checks", "build", sha=OLDER, command="make check")])
     assert stands(this, "build") == ("unsure", "ae hasn't finished the checks on it yet")
     checked = "w.checked(one, one.stages[0]).map((c) => [c.mark, c.text])"
-    assert ["-", "ae hasn't finished the checks on it yet"] in r(checked, one=this)
-    assert "make check" not in [text for _, text in r(checked, one=this)]
+    assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').how", one=this) == "waiting"
+    assert not [text for _, text in r(checked, one=this) if "test" in text or "make check" in text]
     this["evidence"].append(saw("checks", "first review", command="make check", said="214 passed"))  # the reviewer still reads
     assert stands(this, "build") == ("done", "ae ran the checks: 214 passed")
-    assert ["✓", "make check"] in r(checked, one=this)
+    assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').how", one=this) == "done"
 
 
 def test_what_the_checks_left_is_not_a_change_by_the_reviewer():
@@ -383,7 +383,7 @@ def test_what_the_checks_left_is_not_a_change_by_the_reviewer():
     cut = saw("checks", "first review", passed=False, command="make check", said="", left=why, cut=True)
     checked = "w.checked(one, one.stages[1]).map((c) => [c.mark, c.text])"
     this = work("fix", tries, [cut, look])
-    assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The checks left something behind. {why}"]]
+    assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The tests left something behind. {why}"]]
     assert stands(this, "build") == ("unsure", "ae ran the checks: stopped halfway")
     again = saw("checks", "fix", command="make check", said="214 passed", left="")  # the fix only removed the file
     assert r(checked, one=work("second review", [*tries, attempt("fix")], [cut, look, again]))[-2][1] == "It changed nothing"
@@ -400,7 +400,7 @@ def test_checks_that_fail_during_a_review_are_not_the_reviewers_failure():
     asks = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)
     assert (asks["head"], asks["exact"]) == ("The first review failed three times. What now?", "")
     log = r("w.log(one, one.stages[1], () => [], new Map())", one=this)
-    assert "ae ran make check itself: 2 failed. The builder gets that next." in [one["text"] for one in log]
+    assert not [one for one in log if "tests" in one["text"]]  # that's at the step for the tests
     assert not any("went back to the reviewer" in one["text"] for one in log)
 
 
@@ -424,7 +424,7 @@ def test_the_line_above_the_conversation():
 
 def test_names_of_the_stages_that_are_added():
     assert r("['first review', 'review 3', 'fixes 3', 'repair 1', 'repair 2', 'changes 1', 'review 4'].map(w.nameOf)") == [
-        "First review", "Third review", "Fixes after it", "Repair", "Second repair", "What you wanted first", "Fourth review"]
+        "First review", "Third review", "Fixes after it", "Repair", "Second repair", "What you wanted", "Fourth review"]
 
 
 @pytest.mark.parametrize("how, tries, head", [
@@ -447,3 +447,77 @@ def test_what_it_asks_when_it_cannot_go_on(how, tries, head):
     this["evidence"] = [saw("checks", "build")]
     if how == "signed out":
         assert r("w.heldAsks(d, one, tools).note", d=asked, one=this, tools=TOOLS).startswith("The build is finished and checked.")
+
+
+# What nobody checked, put together by the last reviewer
+
+
+def merging(together, *first, own=("Safari.",), after=()):
+    """The question about the merge. Those before the second review said `first`, each as (stage, text)."""
+    tries = [attempt("build"), attempt("first review"), attempt("fix"),
+             attempt("second review", said={"summary": "Fine.", "unchecked": list(own), "together": together})]
+    told = [{"stage": stage, "text": text} for stage, text in [*first, *(("second review", one) for one in own), *after]]
+    asked = question("merge", sha=SHA, reviewed=SHA, checked=True, fits=True, main=[], skipped=[], seen=[{"stage": "build", "text": "All of it"}], unchecked=told)
+    this = work("done", tries, [saw("checks", "second review")], decisions=[asked], do="owner", skipped=["final fixes"] if not after else [])
+    return r("w.mergeAsks(q, one).nobody", one=this, q={**asked, "options": [{"id": "yes", "label": "Yes"}]})
+
+
+FIRST = (("build", "I had no phone."), ("first review", "A real phone wasn't tried."), ("fix", "The clocks. No test for it."))
+
+
+def texts(points):
+    """Every remark on the screen, in the agents' own words."""
+    return sorted(text for one in points for text in ([each["text"] for each in one["said"]] if "said" in one
+                                                     else [f"{one['head']} {one['text']}".strip()]))
+
+
+EVERY = sorted([text for _, text in FIRST] + ["Safari."])
+
+
+def test_what_several_said_about_the_same_is_one_point_with_each_ones_own_words():
+    phone, *rest = merging([{"head": "On a real phone", "text": "Only a narrow window.", "of": ["1", "2"]}], *FIRST)
+    assert (phone["head"], phone["text"]) == ("On a real phone.", "Only a narrow window.")
+    assert phone["said"] == [{"by": "the builder", "at": "", "text": "I had no phone."},
+                             {"by": "the first reviewer", "at": "", "text": "A real phone wasn't tried."}]
+    assert [(one["head"], one["text"], one["by"]) for one in rest] == [
+        ("The clocks.", "No test for it.", "the builder"), ("", "Safari.", "the second reviewer")]
+
+
+def test_its_own_remarks_go_on_with_the_numbers():
+    (one, *_) = merging([{"head": "Browsers", "text": "", "of": ["3", "4"]}], *FIRST)
+    assert one["said"] == [{"by": "the builder", "at": "at the fix", "text": "The clocks. No test for it."},
+                           {"by": "the second reviewer", "at": "", "text": "Safari."}]
+
+
+@pytest.mark.parametrize("together", [
+    None, [], [{"head": "All", "text": "", "of": []}], [{"head": "Phone", "text": "", "of": ["99", "0", "-1", "one", "", "1.5"]}],
+    [{"head": "Phone", "text": "", "of": ["1", "2", "2", "1"]}, {"head": "Again", "text": "", "of": ["2", "#3.", "1"]}],
+    [{"head": "Phone", "text": "", "of": ["1", "2"]}, {"head": "Again", "text": "", "of": ["2", "1"]}],
+    [{"head": " ", "text": "", "of": ["1", "2", "3", "4"]}], [{"head": "All", "text": "", "of": ["1", "2", "3", "4", "5"]}],
+])
+def test_whatever_the_reviewer_makes_of_it_each_remark_is_there_exactly_once(together):
+    points = merging(together, *FIRST)
+    assert texts(points) == EVERY and all(one.get("said", True) for one in points)  # and no point without any
+
+
+@pytest.mark.parametrize("by, says", [
+    (["the builder"], "The one that can be opened is what the builder said, 1 time in all."),
+    (["the builder", "the first reviewer", "the second reviewer"],
+     "The one that can be opened is what the builder and both reviewers said, 3 times in all."),
+    (["the second reviewer", "the first reviewer"], "The one that can be opened is what both reviewers said, 2 times in all."),
+    (["the first reviewer", "the second reviewer", "the third reviewer"],
+     "The one that can be opened is what the first reviewer, the second reviewer and the third reviewer said, 3 times in all."),
+])
+def test_who_said_what_is_put_together(by, says):
+    assert r("w.toldBy(points)", points=[{"head": "How it looks."}, {"head": "Phone.", "said": [{"by": one} for one in by]}]) == says
+
+
+def test_what_came_after_that_review_stands_by_itself():
+    points = merging([{"head": "Phone", "text": "", "of": ["1", "2", "5"]}], *FIRST, after=[("final fixes", "The boxes.")])
+    assert texts(points) == sorted([*EVERY, "The boxes."]) and [one["text"] for one in points if "said" not in one][-1] == "The boxes."
+
+
+def test_the_same_words_from_two_are_shown_once_with_both():
+    points = merging(None, ("build", "A real payment."), ("fix", "A real payment."), ("first review", "A real payment."))
+    assert [(one["text"], one["by"]) for one in points][0] == ("A real payment.", "the builder and the first reviewer")
+    assert len(points) == 2

@@ -73,6 +73,25 @@ STATES = {
     "down": "ae stops in the middle, some seconds after the page is there. Start it again with --again",
     "again": "ae was stopped in the middle, and has just been started again",
     "stopped": "You stopped the builder",
+    "refused": "ae refused the builder a command, and it went on another way",
+    "both": "The first review and ae's tests at once",
+    "broken": "The tests failed while the reviewer reads on",
+    "counts": "Tests that say how many they are",
+    "nothing": "Tests that never ran here before",
+    "slow": "Tests that take longer than the last time",
+    "tests": "Only the tests are going, after the final fixes",
+    "back": "The last tests failed, and the builder is at it again",
+    "found": "What the first review found, while the fix is going on",
+    "fixed": "The fix is done",
+    "repair": "The work itself changed after your yes, and the builder repairs it",
+    "fine": "Nothing to fix, so steps are skipped",
+    "long": "A long line: you wanted something else first",
+}
+# In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
+# count, and what the last run took. All in seconds.
+PACES = {
+    "both": ("build", 170, 12, False, 170), "counts": ("build", 60, 14, True, 58), "nothing": ("build", 170, 8, False, 0),
+    "slow": ("build", 90, 14, False, 10), "tests": ("final", 170, 12, False, 170),
 }
 
 # ---- The made-up shop
@@ -96,14 +115,22 @@ MAIL = """export function orderMail(order) {
 }
 """
 CHECK = '''"""Stands in for the shop's tests: it looks at what's in the files."""
-import pathlib, sys
+import pathlib, sys, time
 
+SLOW, SECONDS, COUNTS = "", 0, False
 here = pathlib.Path(__file__).parent
 wrong = [name for name, text in (
     ("an order without it is as before", "NO PLASTIC') // always"),
     ("orders from last year can be printed", "order.wishes.noPlastic)"),
 ) if text in (here / "src/packing/list.js").read_text()]
 count = sum(path.read_text().count("test(") for path in (here / "tests").glob("*.js"))
+made = here / "tests"
+at = "final" if (made / "final.test.js").exists() else "fix" if (made / "fix.test.js").exists() else "build"
+if at == SLOW and (made / "plastic.test.js").exists():
+    for number in range(1, SECONDS * 2):
+        time.sleep(0.5)
+        done = number * count // (SECONDS * 2)
+        print(f"[{done}/{count}]" if COUNTS else f"\\u2713 {('shop', 'packing', 'mail')[number % 3]}, test {done}", flush=True)
 for one in wrong:
     print("\\u2717", one)
 if wrong:
@@ -147,6 +174,18 @@ MORE = {  # shown once the engine keeps them
 }
 COMMAND = "npx playwright install chromium"
 ALWAYS_OUT = {"unchecked": ["A real payment. The tests use a pretend one."]}
+# What each says that it didn't check, and how the last reviewer puts that together: by its number, in the order they said it.
+LEFT_OUT = {
+    "build": ["A real payment. The tests use a pretend one.", "I couldn't try the tick box on a real phone, only in a narrow window.",
+              "I only had Chrome here."],
+    "first review": ["How the box looks on an actual iPhone or Android phone.", "Safari draws tick boxes its own way. I couldn't check that."],
+    "fix": ["Orders from more than two years ago. There were none to try."],
+    "second review": ["Real phones.", "Firefox and Safari."],
+}
+TOGETHER = [
+    {"head": "On a real phone", "text": "It was only tried in a narrow window.", "of": ["2", "4", "7"]},
+    {"head": "Safari and Firefox", "text": "Only Chrome was used.", "of": ["3", "5", "8"]},
+]
 
 
 def reads(about: str, what: str = "read", out: str = "", ms: int = 1500) -> tuple:
@@ -160,8 +199,8 @@ class World:
         self.state, self.still = state, still
         self.store = self.runner = None
         self.fast, self.held, self.over = True, threading.Event(), threading.Event()
-        self.fails = {"fails": 1, "fails3": 5}.get(state, 0)
-        self.serious = state in ("serious", "unread", "inbox")
+        self.fails = {"fails": 1, "broken": 1, "fails3": 5}.get(state, 0)
+        self.serious = state in ("serious", "unread", "inbox", "tests", "back")
         self.once: set[str] = set()
         self.tools = {name: Made(self, name, label) for name, label in (("claude", "Claude Code"), ("codex", "Codex"))}
         if state == "loose":
@@ -193,6 +232,7 @@ class World:
                 ("say", "The choice belongs to the order, so I'll keep it there. The packing list and the email can then both read it."),
                 ("write", "src/shop/checkout.js", TICK),
                 *([("ask", COMMAND, "It wants to look at the tick box in a real browser before it hands over.")] if self.state == "asks" else []),
+                *([("no", "npm install --global playwright"), reads("npx playwright --version", "run", "Version 1.55.0")] if self.state == "refused" else []),
                 ("write", "src/packing/list.js", WORSE if self.fails else GOOD), ("write", "src/mail/order.js", MAILED),
                 ("write", "tests/plastic.test.js", "".join(f"test('no plastic {one}');\n" for one in range(1, 5))),
                 reads(ran, "run", "4 passed, 0 failed"), ("commit", "A tick box for no plastic"),
@@ -206,7 +246,10 @@ class World:
                         else "Both lists read it from the order now." if stage != "fix" else "It reads the choice only if the order has one."}
                        for number in range(1, how["answer"] + 1)]
             mended = []
-            if self.fails:
+            if self.state == "back" and names == "final":
+                self.once.add(f"final {how['tries']}")
+                mended = [("write", "src/packing/list.js", GOOD if how["tries"] > 1 else BAD)]
+            elif self.fails:
                 self.fails -= 1
                 mended = [reads("what ae's own run of the checks said"),
                           ("write", "src/packing/list.js", f"{BAD}// {self.fails} to go\n" if self.fails else GOOD)]
@@ -219,12 +262,13 @@ class World:
                 reads(ran, "run", "0 failed"), ("commit", "What the review found" if how["answer"] else "What was asked first"),
                 ("report", {"summary": "Done, each with a test. Everything passes.", "answers": settled, **ALWAYS_OUT}),
             ]
-        found = {"first review": FOUND, "second review": SERIOUS if self.serious else []}.get(stage, [])
+        out = {"together": TOGETHER} if self.state == "merge" and "`together`" in text else {}
+        found = {"first review": [] if self.state == "fine" else FOUND, "second review": SERIOUS if self.serious else []}.get(stage, [])
         return [
             reads("git diff main...HEAD", "run"), reads("src/packing/list.js"), reads("wishes", "search"),
             ("say", "It does what was asked. I'm going through the older orders now."), reads("src/shop/checkout.js"),
             ("report", {"summary": "I read everything that changed, and where it's used. " + ("What I found is on the list." if found else
-                        "It does what was agreed, and I found nothing to fix."), "findings": found}),
+                        "It does what was agreed, and I found nothing to fix."), "findings": found, **out}),
         ]
 
     def answer(self, session: SimulatedSession, text: str) -> None:
@@ -275,8 +319,10 @@ class World:
         """Whether this is the moment that was asked for."""
         want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
-                "serious": ("final fixes", 3)}.get(self.state)
-        if want != (stage, number) or self.state in self.once:
+                "serious": ("final fixes", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
+                "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
+                **dict.fromkeys(("both", "broken", "counts", "nothing", "slow"), ("first review", 5))}.get(self.state)
+        if want != (stage, number) or self.state in self.once or (self.state == "back" and "final 2" not in self.once):
             return
         self.once.add(self.state)
         if self.state == "limit":
@@ -296,6 +342,10 @@ class World:
             session._doing(id, what, about)
             self.pause(ms)
             session._did(id, True, out)
+        elif kind == "no":
+            session._doing(id, "run", given[0])
+            self.pause(2000)
+            session._did(id, False, "You can't do that here, and nobody can allow it.")
         elif kind == "say":
             self._says(session, given[0], ends=False)
         elif kind == "write":
@@ -334,6 +384,9 @@ class World:
                 self._does(session, reads(command, "run", "chromium is installed"))
         elif kind == "report":
             report = {"unchecked": [], **given[0]}
+            stage = self.stage_of(session)[0]
+            if self.state == "merge" and stage in LEFT_OUT:
+                report["unchecked"] = LEFT_OUT[stage]
             if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
                 report["finished"] = True
             worked, told = session.uses("report", **report)
@@ -444,13 +497,16 @@ def git(folder: Path, *words: str) -> str:
     return subprocess.run(["git", *words], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def make_projects(own: Path) -> None:
+def make_projects(own: Path, state: str) -> None:
     from ae.settings import Choice, ProjectSettings, Settings, ToolSettings, save_project, save_settings
 
     save_settings(Settings(tool="claude", projects_folder=str(own / "projects"), tools={
         "claude": ToolSettings(everyday=Choice("opus", "auto"), reviews=Choice("opus", "auto"))}))
     for name, files in (("harbor-shop", SHOP), ("tide-tables", {"README.md": "# Tide tables\n"}), ("recipe-box", {"README.md": "# Recipes\n"})):
         folder = own / "projects" / name
+        if state in PACES and "check.py" in files:
+            at, seconds, _, counts, _ = PACES[state]
+            files = {**files, "check.py": CHECK.replace('SLOW, SECONDS, COUNTS = "", 0, False', f'SLOW, SECONDS, COUNTS = "{at}", {seconds}, {counts}')}
         for path, text in files.items():
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
             (folder / path).write_text(text, encoding="utf-8")
@@ -542,6 +598,12 @@ class Drives:
         git(shop, "add", "-A")
         git(shop, "commit", "-qm", "Order email in the buyer's language")
 
+    def tests_go(self, state: str) -> bool:
+        from ae.service import checks
+
+        now = checks.running(Path(self.tasks()[0]["worktree"])) if self.tasks() and self.tasks()[0]["worktree"] else None
+        return bool(now) and now.seconds > PACES[state][2]
+
     def goes_to(self, state: str) -> None:
         if state in ("start", "inbox"):
             self.says("tide-tables", "Check every harbour, please.")
@@ -560,7 +622,7 @@ class Drives:
             self.question("permission")
         elif state in ("fails3", "out"):
             self.question("held")
-        elif state in ("merge", "inbox", "unread", "nochecks"):
+        elif state in ("merge", "inbox", "unread", "nochecks", "fine"):
             self.question("merge")
         elif state in ("moved", "clash"):
             first = self.question("merge")
@@ -582,9 +644,24 @@ class Drives:
                 merging.tidy = tidy
             self.answer("merge", "yes")
             self.until(lambda: self.tasks()[0]["tidied"], "it's tidied up")
+        elif state == "tests":
+            self.until(lambda: self.tests_go(state), "the tests")
         else:
+            if state == "long":
+                first = self.question("merge")
+                self.answer("merge", "first", words="Let the packing list say it in the buyer's language too.")
+                self.until(lambda: any(one["id"] != first["id"] for one in self.open("merge")), "another question")
+                self.answer("merge", "round")  # nobody has read that yet
+            if state == "repair":
+                self.question("merge")
+                self.main_moves(True)
+                self.answer("merge", "yes")
             if not self.world.held.wait(PATIENCE):
                 raise SystemExit("It never got there.")
+            if state in PACES:
+                self.until(lambda: self.tests_go(state), "the tests")
+            elif state == "broken":
+                self.until(lambda: any(one["kind"] == "checks" for one in self.store.work(self.tasks()[0]["id"]).evidence), "the tests")
             if state == "talking":
                 self.world.fast = True
                 self.says("harbor-shop", "What else is ready?")
@@ -626,11 +703,14 @@ def main(argv: list[str] | None = None) -> int:
 
     work.OFFERED = True  # only here: it's off in ae itself
     if not given.again:
-        make_projects(own)
+        make_projects(own, given.state)
         (own / "data" / "service").mkdir(parents=True, exist_ok=True)
         store = Store(own / "data" / "service" / "ae.db")
         make_talks(store)
         store.close()
+    if given.state in PACES:  # as if an earlier piece of work had them run
+        took = PACES[given.state][4]
+        Store.last_pass = lambda *_: {"data": {"command": WORK["checks"], "seconds": took, "said": "214 passed, 0 failed"}} if took else None
     page, world = Path(service.__file__).with_name("page"), World(given.state, given.still)
 
     def starts():

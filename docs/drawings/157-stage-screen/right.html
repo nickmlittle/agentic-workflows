@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "The stage screen: steps across the top, and one pane that follows the work",
+  "version": "v1 of ticket 153",
+  "page": "../153-stages-on-top/v1.html",
+  "finished": "4520c72",
+  "examples": [
+    {
+      "says": "A review and ae's tests going on at once stand in one frame, each with its own mark, and pressing one shows that one. \"Go there\" goes back to what's going on now.",
+      "mark": "same",
+      "how": "The last reviewer pressed through it in a running page, on laptop and phone size. Also a test.",
+      "note": ""
+    },
+    {
+      "says": "The tests show the time so far beside what the last run took, or the count if they print one. A first run shows only the time so far, and never a guess.",
+      "mark": "same",
+      "how": "The last reviewer saw each case in a running page. Also a test.",
+      "note": ""
+    },
+    {
+      "says": "A long and a short finding both have their label in the same place, in red, amber or grey, with the word. Once it's fixed the label is only an outline.",
+      "mark": "same",
+      "how": "The last reviewer looked at it in a running page. The first one measured it, also with a headline of over 200 letters.",
+      "note": ""
+    },
+    {
+      "says": "If the owner has scrolled up or begun to write, the pane stays where it is and a bar says what has begun. No draft is lost.",
+      "mark": "",
+      "how": "Tests, and tried in a running page after the last review.",
+      "note": "The last reviewer found: different. It was right for someone who wrote or scrolled up, but not after they had answered a question in the same step: then the pane moved on without a bar. The draft wasn't lost. That's put right since, with a test that fails without it, but no reviewer has looked at it again."
+    },
+    {
+      "says": "If the tests fail while the reviewer reads, Tests gets a ✗, the review goes on to its end, and the fix says that it has both.",
+      "mark": "same",
+      "how": "The last reviewer saw it in a running page up to the fix. Also a test.",
+      "note": ""
+    }
+  ],
+  "others": [
+    "If you stop the reviewer, ae's tests beside it stop too, and begin anew when you carry on. In the signed-off version they go on. That comes from how ae runs them (ticket 156), which this ticket may not change.",
+    "A count that isn't near the number of tests in the last run isn't used, such as [2/4] from an install. Then you see the time.",
+    "What the last reviewer didn't put together, such as what the builder says after that review, stands by itself in the list, with who said it. In the signed-off version all of it was grouped.",
+    "The merge question still names what was left as it is. The signed-off version only counts it.",
+    "A failed test has its name, and what all of them said can be opened once. The signed-off version had the file, the line and the words of each apart. ae can't know those for every tool.",
+    "If ae was stopped in the middle of the tests they get a small square and \"stopped halfway\", not a ✗. The signed-off version has no such case.",
+    "If the project has no checks, the line has no Tests, and what was built gets a \"?\". The signed-off version has no such case.",
+    "If the tests failed three times there's one more choice, \"Let this work use the network\", and what \"Have Codex go on with it\" does is said in more words. Both come from ae, as before.",
+    "In the list of what the builder did, it says how many passed and failed: \"218 passed, 1 failed\". Signed off was \"and one failed\".",
+    "Once it's merged, its folder and its branch have a line each. Signed off was one line."
+  ],
+  "pictures": [
+    {
+      "state": "A review and the tests at once",
+      "size": "1280 by 800",
+      "signedOff": "both-1280x800-signed-off.png",
+      "finished": "both-1280x800-finished.png"
+    },
+    {
+      "state": "A review and the tests at once",
+      "size": "390 by 844",
+      "signedOff": "both-390x844-signed-off.png",
+      "finished": "both-390x844-finished.png"
+    },
+    {
+      "state": "The tests beside it, pressed",
+      "size": "1280 by 800",
+      "signedOff": "both-tests-1280x800-signed-off.png",
+      "finished": "both-tests-1280x800-finished.png"
+    },
+    {
+      "state": "The tests beside it, pressed",
+      "size": "390 by 844",
+      "signedOff": "both-tests-390x844-signed-off.png",
+      "finished": "both-tests-390x844-finished.png"
+    },
+    {
+      "state": "Tests that say how many they are (here beside a review)",
+      "size": "1280 by 800",
+      "signedOff": "counts-1280x800-signed-off.png",
+      "finished": "counts-1280x800-finished.png"
+    },
+    {
+      "state": "Tests that say how many they are (here beside a review)",
+      "size": "390 by 844",
+      "signedOff": "counts-390x844-signed-off.png",
+      "finished": "counts-390x844-finished.png"
+    },
+    {
+      "state": "Tests that never ran before",
+      "size": "1280 by 800",
+      "signedOff": "nothing-1280x800-signed-off.png",
+      "finished": "nothing-1280x800-finished.png"
+    },
+    {
+      "state": "Tests that never ran before",
+      "size": "390 by 844",
+      "signedOff": "nothing-390x844-signed-off.png",
+      "finished": "nothing-390x844-finished.png"
+    },
+    {
+      "state": "Tests that take longer than last time (here beside a review)",
+      "size": "1280 by 800",
+      "signedOff": "slow-1280x800-signed-off.png",
+      "finished": "slow-1280x800-finished.png"
+    },
+    {
+      "state": "Tests that take longer than last time (here beside a review)",
+      "size": "390 by 844",
+      "signedOff": "slow-390x844-signed-off.png",
+      "finished": "slow-390x844-finished.png"
+    },
+    {
+      "state": "What the first review found",
+      "size": "1280 by 800",
+      "signedOff": "found-1280x800-signed-off.png",
+      "finished": "found-1280x800-finished.png"
+    },
+    {
+      "state": "What the first review found",
+      "size": "390 by 844",
+      "signedOff": "found-390x844-signed-off.png",
+      "finished": "found-390x844-finished.png"
+    },
+    {
+      "state": "The fix is done: labels as an outline (the tests beside the review are over already)",
+      "size": "1280 by 800",
+      "signedOff": "fixed-1280x800-signed-off.png",
+      "finished": "fixed-1280x800-finished.png"
+    },
+    {
+      "state": "The fix is done: labels as an outline (the tests beside the review are over already)",
+      "size": "390 by 844",
+      "signedOff": "fixed-390x844-signed-off.png",
+      "finished": "fixed-390x844-finished.png"
+    },
+    {
+      "state": "Something was written to the builder when the review began (the tests are over already)",
+      "size": "1280 by 800",
+      "signedOff": "held-1280x800-signed-off.png",
+      "finished": "held-1280x800-finished.png"
+    },
+    {
+      "state": "Something was written to the builder when the review began (the tests are over already)",
+      "size": "390 by 844",
+      "signedOff": "held-390x844-signed-off.png",
+      "finished": "held-390x844-finished.png"
+    },
+    {
+      "state": "The tests fail while the reviewer reads on",
+      "size": "1280 by 800",
+      "signedOff": "broken-1280x800-signed-off.png",
+      "finished": "broken-1280x800-finished.png"
+    },
+    {
+      "state": "The tests fail while the reviewer reads on",
+      "size": "390 by 844",
+      "signedOff": "broken-390x844-signed-off.png",
+      "finished": "broken-390x844-finished.png"
+    },
+    {
+      "state": "The fix gets both",
+      "size": "1280 by 800",
+      "signedOff": "broken-fix-1280x800-signed-off.png",
+      "finished": "broken-fix-1280x800-finished.png"
+    },
+    {
+      "state": "The fix gets both",
+      "size": "390 by 844",
+      "signedOff": "broken-fix-390x844-signed-off.png",
+      "finished": "broken-fix-390x844-finished.png"
+    },
+    {
+      "state": "The fix, while it goes on",
+      "size": "1280 by 800",
+      "signedOff": "fix-1280x800-signed-off.png",
+      "finished": "fix-1280x800-finished.png"
+    },
+    {
+      "state": "The fix, while it goes on",
+      "size": "390 by 844",
+      "signedOff": "fix-390x844-signed-off.png",
+      "finished": "fix-390x844-finished.png"
+    },
+    {
+      "state": "Only the tests are going",
+      "size": "1280 by 800",
+      "signedOff": "tests-1280x800-signed-off.png",
+      "finished": "tests-1280x800-finished.png"
+    },
+    {
+      "state": "Only the tests are going",
+      "size": "390 by 844",
+      "signedOff": "tests-390x844-signed-off.png",
+      "finished": "tests-390x844-finished.png"
+    },
+    {
+      "state": "The last tests fail: back to the builder",
+      "size": "1280 by 800",
+      "signedOff": "back-1280x800-signed-off.png",
+      "finished": "back-1280x800-finished.png"
+    },
+    {
+      "state": "The last tests fail: back to the builder",
+      "size": "390 by 844",
+      "signedOff": "back-390x844-signed-off.png",
+      "finished": "back-390x844-finished.png"
+    },
+    {
+      "state": "The tests failed three times",
+      "size": "1280 by 800",
+      "signedOff": "failed-1280x800-signed-off.png",
+      "finished": "failed-1280x800-finished.png"
+    },
+    {
+      "state": "The tests failed three times",
+      "size": "390 by 844",
+      "signedOff": "failed-390x844-signed-off.png",
+      "finished": "failed-390x844-finished.png"
+    },
+    {
+      "state": "A command that was refused",
+      "size": "1280 by 800",
+      "signedOff": "refused-1280x800-signed-off.png",
+      "finished": "refused-1280x800-finished.png"
+    },
+    {
+      "state": "A command that was refused",
+      "size": "390 by 844",
+      "signedOff": "refused-390x844-signed-off.png",
+      "finished": "refused-390x844-finished.png"
+    },
+    {
+      "state": "The builder needs you (another question)",
+      "size": "1280 by 800",
+      "signedOff": "needs-1280x800-signed-off.png",
+      "finished": "needs-1280x800-finished.png"
+    },
+    {
+      "state": "The builder needs you (another question)",
+      "size": "390 by 844",
+      "signedOff": "needs-390x844-signed-off.png",
+      "finished": "needs-390x844-finished.png"
+    },
+    {
+      "state": "Nothing to fix, so steps are skipped",
+      "size": "1280 by 800",
+      "signedOff": "fine-1280x800-signed-off.png",
+      "finished": "fine-1280x800-finished.png"
+    },
+    {
+      "state": "Nothing to fix, so steps are skipped",
+      "size": "390 by 844",
+      "signedOff": "fine-390x844-signed-off.png",
+      "finished": "fine-390x844-finished.png"
+    },
+    {
+      "state": "The merge question, at \"Nobody checked\" (here someone read the last changes, so there's a plain yes)",
+      "size": "1280 by 800",
+      "signedOff": "merge-1280x800-signed-off.png",
+      "finished": "merge-1280x800-finished.png"
+    },
+    {
+      "state": "The merge question, at \"Nobody checked\" (here someone read the last changes, so there's a plain yes)",
+      "size": "390 by 844",
+      "signedOff": "merge-390x844-signed-off.png",
+      "finished": "merge-390x844-finished.png"
+    },
+    {
+      "state": "Main moved on after your yes: a repair",
+      "size": "1280 by 800",
+      "signedOff": "repair-1280x800-signed-off.png",
+      "finished": "repair-1280x800-finished.png"
+    },
+    {
+      "state": "Main moved on after your yes: a repair",
+      "size": "390 by 844",
+      "signedOff": "repair-390x844-signed-off.png",
+      "finished": "repair-390x844-finished.png"
+    },
+    {
+      "state": "A long line",
+      "size": "1280 by 800",
+      "signedOff": "long-1280x800-signed-off.png",
+      "finished": "long-1280x800-finished.png"
+    },
+    {
+      "state": "A long line",
+      "size": "390 by 844",
+      "signedOff": "long-390x844-signed-off.png",
+      "finished": "long-390x844-finished.png"
+    },
+    {
+      "state": "Stopped by you (here the builder)",
+      "size": "1280 by 800",
+      "signedOff": "stopped-1280x800-signed-off.png",
+      "finished": "stopped-1280x800-finished.png"
+    },
+    {
+      "state": "Stopped by you (here the builder)",
+      "size": "390 by 844",
+      "signedOff": "stopped-390x844-signed-off.png",
+      "finished": "stopped-390x844-finished.png"
+    },
+    {
+      "state": "ae isn't running (here during the build)",
+      "size": "1280 by 800",
+      "signedOff": "down-1280x800-signed-off.png",
+      "finished": "down-1280x800-finished.png"
+    },
+    {
+      "state": "ae isn't running (here during the build)",
+      "size": "390 by 844",
+      "signedOff": "down-390x844-signed-off.png",
+      "finished": "down-390x844-finished.png"
+    },
+    {
+      "state": "Merged",
+      "size": "1280 by 800",
+      "signedOff": "merged-1280x800-signed-off.png",
+      "finished": "merged-1280x800-finished.png"
+    },
+    {
+      "state": "Merged",
+      "size": "390 by 844",
+      "signedOff": "merged-390x844-signed-off.png",
+      "finished": "merged-390x844-finished.png"
+    }
+  ],
+  "noPictures": "The signed-off version has its own made-up work, about delivery days. The finished one shows the made-up work of scripts/try_page.py, so the words and numbers differ. Where the state isn't quite the same one, it says so.",
+  "unchecked": [
+    "What was changed after the last review: the pane after an answer (example 4), the opened refused command on a phone, and how the line looks with odd records, such as a skipped fix or a change of what was agreed. There are tests for it, and the developer looked at it.",
+    "With a real Claude Code or Codex: nobody has seen whether a real reviewer puts the remarks together well. If it doesn't, each is shown by itself.",
+    "A real phone, and Safari or Firefox. It was looked at in Chromium.",
+    "With a screen reader. What it's told was looked at in the page's own text."
+  ],
+  "open": [
+    "In a terminal, in ae's own folder on the branch 157-stage-screen: uv run python scripts/try_page.py both. It opens the page in your browser. Press the line at the top of the talk.",
+    "Other states: put another name in place of \"both\", such as broken, found, tests, merge or long. With --list you see all of them. With --still nothing goes on by itself."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

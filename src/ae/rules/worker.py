@@ -81,6 +81,12 @@ TEXT = {"type": "string"}
 UNCHECKED = {"type": "array", "items": TEXT, "description":
              "What you didn't try or couldn't judge, each in one sentence. The owner sees these under “Nobody "
              "checked”. Empty only if there's nothing"}
+TOGETHER = {"type": "array", "description": "Only if you were given a numbered list of what others didn't check: what's about "
+            "the same thing, as one point. Leave out what stands by itself", "items": {
+                "type": "object", "required": ["head", "text", "of"], "properties": {
+                    "head": {"type": "string", "description": "What nobody checked, in a few words, such as: On a real phone"},
+                    "text": {"type": "string", "description": "In one sentence, what was done instead, or what's missing"},
+                    "of": {"type": "array", "items": TEXT, "description": "The numbers that it's about"}}}}
 SEEN = {"type": "string", "description": "Only if you looked at it on a screen, as someone who uses it would: what you "
         "looked at. Leave it out if you didn't"}
 REPORTS = {
@@ -99,6 +105,7 @@ REPORTS = {
     REVIEWER: {
         "summary": {"type": "string", "description": "What you looked at, and what you think of it"},
         "unchecked": UNCHECKED,
+        "together": TOGETHER,
         "seen": SEEN,
         "findings": {"type": "array", "description": "Empty if there are none", "items": {
             "type": "object", "required": ["weight", "place", "text"], "properties": {

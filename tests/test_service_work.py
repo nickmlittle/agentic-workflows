@@ -283,6 +283,23 @@ def test_changing_only_an_ai_tool_keeps_what_is_finished(store, task):
     assert store.work(task).attempts[0] == builder
 
 
+def test_the_last_run_that_passed_is_found_for_the_same_command_in_the_same_project(store, chat, task):
+    def last(command="make check", of=chat):
+        found = store.last_pass(store.project_of(of)["id"], rules.CHECKS, command)
+        return found and found["data"].get("seconds")
+
+    assert last() is None
+    World().go(store, task, until="done")
+    before = store.work(task).sha
+    store.saw(task, "look", THREE, True)
+    store.saw(task, "checks", THREE, True, {"command": "make check", "seconds": 170.2})
+    assert last() == 170.2 and before != THREE
+    store.saw(task, "look", TWO, True)
+    store.saw(task, "checks", TWO, False, {"command": "make check", "seconds": 0.4})  # it failed at once
+    assert last() == 170.2 and last("make other") is None
+    assert last(of=store.make_project("Kitchen")["conversation"]["id"]) is None
+
+
 def test_only_the_approved_commit_is_merged(store, task):
     world = World()
     world.go(store, task, until="done")
