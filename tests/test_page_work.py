@@ -400,7 +400,7 @@ def test_checks_that_fail_during_a_review_are_not_the_reviewers_failure():
     asks = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)
     assert (asks["head"], asks["exact"]) == ("The first review failed three times. What now?", "")
     log = r("w.log(one, one.stages[1], () => [], new Map())", one=this)
-    assert "ae ran the tests itself: 2 failed. The builder gets that next." in [one["text"] for one in log]
+    assert not [one for one in log if "tests" in one["text"]]  # that's at the step for the tests
     assert not any("went back to the reviewer" in one["text"] for one in log)
 
 
@@ -492,10 +492,24 @@ def test_its_own_remarks_go_on_with_the_numbers():
 @pytest.mark.parametrize("together", [
     None, [], [{"head": "All", "text": "", "of": []}], [{"head": "Phone", "text": "", "of": ["99", "0", "-1", "one", "", "1.5"]}],
     [{"head": "Phone", "text": "", "of": ["1", "2", "2", "1"]}, {"head": "Again", "text": "", "of": ["2", "#3.", "1"]}],
+    [{"head": "Phone", "text": "", "of": ["1", "2"]}, {"head": "Again", "text": "", "of": ["2", "1"]}],
     [{"head": " ", "text": "", "of": ["1", "2", "3", "4"]}], [{"head": "All", "text": "", "of": ["1", "2", "3", "4", "5"]}],
 ])
 def test_whatever_the_reviewer_makes_of_it_each_remark_is_there_exactly_once(together):
-    assert texts(merging(together, *FIRST)) == EVERY
+    points = merging(together, *FIRST)
+    assert texts(points) == EVERY and all(one.get("said", True) for one in points)  # and no point without any
+
+
+@pytest.mark.parametrize("by, says", [
+    (["the builder"], "The one that can be opened is what the builder said, 1 time in all."),
+    (["the builder", "the first reviewer", "the second reviewer"],
+     "The one that can be opened is what the builder and both reviewers said, 3 times in all."),
+    (["the second reviewer", "the first reviewer"], "The one that can be opened is what both reviewers said, 2 times in all."),
+    (["the first reviewer", "the second reviewer", "the third reviewer"],
+     "The one that can be opened is what the first reviewer, the second reviewer and the third reviewer said, 3 times in all."),
+])
+def test_who_said_what_is_put_together(by, says):
+    assert r("w.toldBy(points)", points=[{"head": "How it looks."}, {"head": "Phone.", "said": [{"by": one} for one in by]}]) == says
 
 
 def test_what_came_after_that_review_stands_by_itself():

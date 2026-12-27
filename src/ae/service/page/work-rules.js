@@ -107,7 +107,7 @@ export function stands(work, stage, { question, down, turn, until } = {}) {
 export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], halfway: ['■', ''], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
 
 /** The tries whose checks failed when ae ran them. During a review that says nothing of the reviewer. */
-export const failures = (work, stage) => (reviews(stage) ? [] : triesOf(work, stage)).map((one) => ({ ran: seen(work, 'checks', one), attempt: one })).filter(({ ran }) => ran && !ran.passed).map(({ ran, attempt }) => ({ id: ran.id, number: attempt.number, words: gave(ran), out: ran.data.said || ran.data.why || '' }));
+export const failures = (work, stage) => (reviews(stage) ? [] : triesOf(work, stage)).map((one) => ({ ran: seen(work, 'checks', one), attempt: one })).filter(({ ran }) => ran && !ran.passed && !ran.data.cut).map(({ ran, attempt }) => ({ id: ran.id, number: attempt.number, words: gave(ran), out: ran.data.said || ran.data.why || '' }));
 
 /** What ae saw itself of a stage: [mark, words]. Its tests have a step of their own. */
 export function checked(work, stage) {
@@ -163,7 +163,8 @@ export function log(work, stage, entriesOf, decisions, down = false) {
       if (there) tell('looked', `ae looked first. ${there.passed ? (there.sha === one.sha ? 'Nothing was changed yet.' : `Its changes are in commit ${short(there.sha)}.`) : end(there.data.why || 'Not everything is committed')} The ${role} goes on from there, and nothing is done twice.`);
     } else if (one.how === 'limit') { if (!drawn.some((it) => it.how === 'limit')) tell('limit', NOTES.limit); }
     else if (one.why && one.why !== STOPPED_BY_YOU && one.how !== 'lost') tell('why', one.why, one.state === 'failed');
-    if (ran && !ran.passed) tell('checks', `ae ran the tests itself: ${gave(ran)}.${reviews(stage) ? ' The builder gets that next.' : next || !isOver(stage) && one !== tries.at(-1) ? ` It went back to the ${role}.` : ''}`, true);
+    // Beside a review they have a step of their own, and it isn't the reviewer who failed.
+    if (ran && !ran.passed && !reviews(stage)) tell('checks', `ae ran the tests itself: ${gave(ran)}.${next || !isOver(stage) && one !== tries.at(-1) ? ` It went back to the ${role}.` : ''}`, true);
     if (next && next.tool !== one.tool) tell('other', `${TOOL[next.tool] || next.tool} took over, as you chose. It has the files as they are.`);
     else if (next && one.state === 'stopped' && one.why === STOPPED_BY_YOU) tell('on', 'It carries on from there.');
   });
@@ -220,11 +221,12 @@ export function brokenIn(ran) {
   const names = (ran.data.said || '').split('\n').map((line) => /^\s*(?:[✗✖×]|not ok \d+(?: -)?|FAILED)\s+(\S.*?)\s*$/.exec(line)?.[1]).filter(Boolean);
   return [...new Set(names)];
 }
-/** A count that the tests print as they go on: "[300/616]", or numbered lines as in TAP. */
-function counted(said) {
-  for (const line of said.split('\n').reverse()) {
-    const [, n, all] = /[[(]\s*(\d+)\/(\d+)\s*[\])]/.exec(line) || /^(?:not )?ok (\d+)\b/.exec(line) || [];
-    if (n && (!all || Number(n) <= Number(all))) return { n: Number(n), all: Number(all) || 0 };
+/** A count that the tests print as they go on: "[300/616]", or numbered lines as in TAP. Other things count too, such as
+ *  the steps of an install. So it only counts if it's about as many as there were `before`. */
+function counted(said, before) {
+  for (const line of before ? said.split('\n').reverse() : []) {
+    const [, n, all] = /[[(]\s*(\d+)\/(\d+)\s*[\])]/.exec(line) || /^(?:not )?ok (\d+)(?: - .*)?\s*$/.exec(line) || [];
+    if (n && (!all || (Number(n) <= Number(all) && all >= before / 2 && all <= before * 2))) return { n: Number(n), all: Number(all) || 0 };
   }
   return null;
 }
@@ -233,8 +235,8 @@ function counted(said) {
 export function far(work, now = work.asked) {
   const { checking, last_checks: last } = work, gone = checking.seconds + ((now - work.asked) || 0) / 1000;
   if (!last) return { part: null, short: `${tight(gone)} so far`, long: `${long(gone)} so far.`, by: 'It\'s the first time that ae runs them here, so nobody knows how long they take.' };
-  const ran = counted(checking.said), before = counts({ passed: true, data: last })?.all || 0, all = ran && (ran.all || before);
-  if (all) return { part: Math.min(1, ran.n / all), short: `${ran.n} of ${ran.all ? '' : '~'}${all}`, long: `${many(ran.n, 'test has', 'tests have')} run, in ${long(gone)}.`, by: before ? `There were ${before} in the last run.` : `They say that there are ${all}.` };
+  const before = counts({ passed: true, data: last })?.all || Number(/^[#ℹ] tests (\d+)\s*$/m.exec(last.said)?.[1]) || 0, ran = counted(checking.said, before), all = ran && (ran.all || before);
+  if (all) return { part: Math.min(1, ran.n / all), short: `${ran.n} of ${ran.all ? '' : '~'}${all}`, long: `${many(ran.n, 'test has', 'tests have')} run, in ${long(gone)}.`, by: `There were ${before} in the last run.` };
   if (gone > last.seconds) return { part: 1, short: `${tight(gone)}, slow`, long: `${long(gone)} so far, which is longer than the last run.`, by: `That took ${long(last.seconds)}.` };
   return { part: gone / last.seconds, short: `${tight(gone)} of ~${tight(last.seconds)}`, long: `${long(gone)} so far.`, by: `The last run took ${long(last.seconds)}.` };
 }
@@ -496,8 +498,9 @@ function together(work, all) {
 /** Under the list: which of them are several remarks put together, and whose. */
 export function toldBy(points) {
   const all = points.filter((one) => one.said), said = all.flatMap((one) => one.said);
-  const whose = and([...new Set(said.map((one) => one.by))]).replace('the first reviewer and the second reviewer', 'both reviewers');
-  return `${all.length === 1 ? 'The one that can be opened is' : `The ${all.length} that can be opened are`} what ${whose} said, ${many(said.length, 'time')} in all. The last reviewer put them together.`;
+  const names = [...new Set(said.map((one) => one.by))], readers = names.filter((one) => one !== 'the builder');
+  const whose = and(readers.length === 2 && readers.includes('the first reviewer') && readers.includes('the second reviewer') ? [...names.filter((one) => !readers.includes(one)), 'both reviewers'] : names);
+  return `${all.length === 1 ? 'The one that can be opened is' : `The ${all.length} that can be opened are`} what ${whose} said, ${many(said.length, 'time')} in all.`;
 }
 const reportOf = (work, stage) => triesOf(work, stage).findLast((one) => one.state === 'finished')?.said || {};
 

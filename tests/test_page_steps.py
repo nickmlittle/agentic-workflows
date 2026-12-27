@@ -89,10 +89,16 @@ def test_the_fix_has_both_what_was_found_and_what_failed():
     (42, "[300/616]", None, "0:42 so far", None),
     (200, "", {"seconds": 170, "said": "612 passed"}, "3:20, slow", 1),
     (42, "✓ one\n[300/616] shop", {"seconds": 170, "said": "612 passed"}, "300 of 616", 300 / 616),
-    (42, "( 300/616) shop\nsomething else 3/4", {"seconds": 170, "said": "passed"}, "300 of 616", 300 / 616),
+    (42, "( 300/616) shop\nsomething else 3/4", {"seconds": 170, "said": "612 passed"}, "300 of 616", 300 / 616),
     (42, "ok 306 - a day\n  more", {"seconds": 170, "said": "612 passed"}, "306 of ~612", 0.5),
     (42, "ok 700 - a day", {"seconds": 170, "said": "612 passed"}, "700 of ~612", 1),
     (42, "ok 306 - a day", {"seconds": 170, "said": "fine"}, "0:42 of ~2:50", 42 / 170),
+    (42, "[300/616]", {"seconds": 170, "said": "fine"}, "0:42 of ~2:50", 42 / 170),
+    (42, "ok 306 - a day", {"seconds": 170, "said": "# tests 612\n# pass 612"}, "306 of ~612", 0.5),
+    # Counts of something else
+    (42, "[1/4] Resolving packages\n[2/4] Fetching packages", {"seconds": 170, "said": "612 passed"}, "0:42 of ~2:50", 42 / 170),
+    (42, "[300/616]\nCompiling (3/10)", {"seconds": 170, "said": "612 passed"}, "300 of 616", 300 / 616),
+    (42, "ok 3 packages installed", {"seconds": 170, "said": "612 passed"}, "0:42 of ~2:50", 42 / 170),
     (42, "On 3/4/2026, and [9/3]", {"seconds": 170, "said": "612 passed"}, "0:42 of ~2:50", 42 / 170),
 ])
 def test_how_far_the_tests_are_goes_by_their_own_count_or_the_last_run_and_is_never_a_guess(seconds, said, last, short, part):

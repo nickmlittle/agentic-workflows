@@ -45,6 +45,8 @@ window.work = {
     }
   ],
   "others": [
+    "If you stop the reviewer, ae's tests beside it stop too, and begin anew when you carry on. In the signed-off version they go on. That comes from how ae runs them (ticket 156), which this ticket may not change.",
+    "A count that isn't near the number of tests in the last run isn't used, such as [2/4] from an install. Then you see the time.",
     "What the last reviewer didn't put together, such as what the builder says after that review, stands by itself in the list, with who said it. In the signed-off version all of it was grouped.",
     "The merge question still names what was left as it is. The signed-off version only counts it.",
     "A failed test has its name, and what all of them said can be opened once. The signed-off version had the file, the line and the words of each apart. ae can't know those for every tool.",
@@ -125,25 +127,25 @@ window.work = {
       "finished": "found-390x844-finished.png"
     },
     {
-      "state": "The fix is done: labels as an outline",
+      "state": "The fix is done: labels as an outline (the tests beside the review are over already)",
       "size": "1280 by 800",
       "signedOff": "fixed-1280x800-signed-off.png",
       "finished": "fixed-1280x800-finished.png"
     },
     {
-      "state": "The fix is done: labels as an outline",
+      "state": "The fix is done: labels as an outline (the tests beside the review are over already)",
       "size": "390 by 844",
       "signedOff": "fixed-390x844-signed-off.png",
       "finished": "fixed-390x844-finished.png"
     },
     {
-      "state": "Something was written to the builder when the review began",
+      "state": "Something was written to the builder when the review began (the tests are over already)",
       "size": "1280 by 800",
       "signedOff": "held-1280x800-signed-off.png",
       "finished": "held-1280x800-finished.png"
     },
     {
-      "state": "Something was written to the builder when the review began",
+      "state": "Something was written to the builder when the review began (the tests are over already)",
       "size": "390 by 844",
       "signedOff": "held-390x844-signed-off.png",
       "finished": "held-390x844-finished.png"
@@ -257,16 +259,28 @@ window.work = {
       "finished": "fine-390x844-finished.png"
     },
     {
-      "state": "The merge question, at \"Nobody checked\"",
+      "state": "The merge question, at \"Nobody checked\" (here someone read the last changes, so there's a plain yes)",
       "size": "1280 by 800",
       "signedOff": "merge-1280x800-signed-off.png",
       "finished": "merge-1280x800-finished.png"
     },
     {
-      "state": "The merge question, at \"Nobody checked\"",
+      "state": "The merge question, at \"Nobody checked\" (here someone read the last changes, so there's a plain yes)",
       "size": "390 by 844",
       "signedOff": "merge-390x844-signed-off.png",
       "finished": "merge-390x844-finished.png"
+    },
+    {
+      "state": "Main moved on after your yes: a repair",
+      "size": "1280 by 800",
+      "signedOff": "repair-1280x800-signed-off.png",
+      "finished": "repair-1280x800-finished.png"
+    },
+    {
+      "state": "Main moved on after your yes: a repair",
+      "size": "390 by 844",
+      "signedOff": "repair-390x844-signed-off.png",
+      "finished": "repair-390x844-finished.png"
     },
     {
       "state": "A long line",
@@ -293,13 +307,13 @@ window.work = {
       "finished": "stopped-390x844-finished.png"
     },
     {
-      "state": "ae isn't running",
+      "state": "ae isn't running (here during the build)",
       "size": "1280 by 800",
       "signedOff": "down-1280x800-signed-off.png",
       "finished": "down-1280x800-finished.png"
     },
     {
-      "state": "ae isn't running",
+      "state": "ae isn't running (here during the build)",
       "size": "390 by 844",
       "signedOff": "down-390x844-signed-off.png",
       "finished": "down-390x844-finished.png"

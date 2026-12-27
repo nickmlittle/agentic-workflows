@@ -178,4 +178,4 @@ def test_the_merge_question_has_each_point_with_the_words_of_whoever_said_so():
     on, point = screen("out.push(on(), view.querySelectorAll('.facts > li, .facts li').map((one) => one.textContent).find((one) => one.includes('On a real')));", this)
     assert on == "done"
     assert point == ("?On a real <b>phone</b>. Only a narrow window.2 said soClose"
-                     "The builder: No <i>phone</i>.The second reviewer: A phone.")
+                     "The builder: \"No <i>phone</i>.\"The second reviewer: \"A phone.\"")

@@ -83,6 +83,7 @@ STATES = {
     "back": "The last tests failed, and the builder is at it again",
     "found": "What the first review found, while the fix is going on",
     "fixed": "The fix is done",
+    "repair": "The work itself changed after your yes, and the builder repairs it",
     "fine": "Nothing to fix, so steps are skipped",
     "long": "A long line: you wanted something else first",
 }
@@ -319,7 +320,7 @@ class World:
         want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
                 "serious": ("final fixes", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
-                "back": ("final fixes", 3), "long": ("review 3", 4),
+                "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
                 **dict.fromkeys(("both", "broken", "counts", "nothing", "slow"), ("first review", 5))}.get(self.state)
         if want != (stage, number) or self.state in self.once or (self.state == "back" and "final 2" not in self.once):
             return
@@ -651,6 +652,10 @@ class Drives:
                 self.answer("merge", "first", words="Let the packing list say it in the buyer's language too.")
                 self.until(lambda: any(one["id"] != first["id"] for one in self.open("merge")), "another question")
                 self.answer("merge", "round")  # nobody has read that yet
+            if state == "repair":
+                self.question("merge")
+                self.main_moves(True)
+                self.answer("merge", "yes")
             if not self.world.held.wait(PATIENCE):
                 raise SystemExit("It never got there.")
             if state in PACES:
