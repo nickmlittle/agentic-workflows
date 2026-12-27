@@ -1,0 +1,174 @@
+"""The tables, and bringing a database from an older ae up to date."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ae.errors import AeError
+
+OURS = 0x61655F31  # written in the file, to tell it from another program's
+
+# Each step makes the next version. Never change one that people have: add another.
+STEPS: tuple[tuple[str, ...], ...] = (
+    (
+        """CREATE TABLE clock (rev INTEGER NOT NULL)""",
+        """INSERT INTO clock VALUES (0)""",
+        """CREATE TABLE project (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            folders TEXT NOT NULL,
+            settings TEXT UNIQUE,
+            made TEXT NOT NULL,
+            once TEXT UNIQUE,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE TABLE conversation (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            title TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE TABLE session (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            tool TEXT NOT NULL,
+            tool_id TEXT,
+            state TEXT NOT NULL CHECK (state IN ('starting', 'ready', 'working', 'ended')),
+            why TEXT NOT NULL,
+            began TEXT NOT NULL,
+            ended TEXT,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE TABLE decision (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            session TEXT REFERENCES session (id),
+            ask TEXT,
+            kind TEXT NOT NULL,
+            question TEXT NOT NULL,
+            about TEXT NOT NULL,
+            options TEXT NOT NULL,
+            many INTEGER NOT NULL,
+            pick TEXT NOT NULL,
+            pick_why TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'withdrawn')),
+            why TEXT NOT NULL,
+            choices TEXT,
+            words TEXT NOT NULL,
+            asked TEXT NOT NULL,
+            answered TEXT,
+            told TEXT,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE TABLE entry (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            place INTEGER NOT NULL,
+            session TEXT REFERENCES session (id),
+            event TEXT,
+            kind TEXT NOT NULL CHECK (kind IN ('message', 'activity', 'question', 'note')),
+            by TEXT NOT NULL CHECK (by IN ('owner', 'lead', 'ae')),
+            text TEXT NOT NULL,
+            data TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('waiting', 'going', 'done', 'failed', 'cut off')),
+            decision TEXT REFERENCES decision (id),
+            made TEXT NOT NULL,
+            once TEXT UNIQUE,
+            rev INTEGER NOT NULL,
+            UNIQUE (conversation, place)
+        )""",
+        """CREATE INDEX entry_rev ON entry (rev)""",
+        """CREATE INDEX entry_session ON entry (session, state)""",
+        """CREATE INDEX decision_rev ON decision (rev)""",
+        """CREATE INDEX decision_open ON decision (state) WHERE state = 'open'""",
+        """CREATE INDEX decision_ask ON decision (session, ask)""",
+    ),
+)
+
+
+PATIENCE = 2.0  # seconds
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    """Open the database at `path`, made or brought up to date first if it has to be."""
+    db = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        db, version = _first_look(path)
+        if version < len(STEPS):
+            if version:
+                _keep_a_copy(db, path, version)
+            _bring_up_to_date(db, version)
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA synchronous = FULL")
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+    except (sqlite3.Error, OSError) as error:
+        if db:
+            db.close()
+        raise AeError(f"Can't open {path}: {error}", "Nothing in it was changed.") from error
+
+
+def _first_look(path: Path) -> tuple[sqlite3.Connection, int]:
+    """The database and its version. Windows may still be letting go of one killed just now."""
+    end = time.monotonic() + PATIENCE
+    while True:
+        # Each thread has its turn: see `Store`. Nothing is begun or saved unless we say so.
+        db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        db.row_factory = sqlite3.Row
+        try:
+            return db, _version(db, path)
+        except BaseException as error:
+            db.close()
+            if not isinstance(error, sqlite3.OperationalError) or time.monotonic() > end:
+                raise
+        time.sleep(0.05)
+
+
+def _version(db: sqlite3.Connection, path: Path) -> int:
+    """How many steps it has had. 0 is a new one. Refuses any that isn't for this ae."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if db.execute("PRAGMA application_id").fetchone()[0] != OURS:
+        if version or db.execute("SELECT 1 FROM sqlite_master").fetchone():
+            raise AeError(f"{path} isn't ae's.", "Move it away and try again.")
+        return 0
+    if version > len(STEPS):
+        raise AeError(f"{path} was saved by a newer ae.", "Upgrade ae and try again.")
+    return version
+
+
+def _keep_a_copy(db: sqlite3.Connection, path: Path, version: int) -> None:
+    folder = path.parent / "older"
+    folder.mkdir(exist_ok=True, mode=0o700)
+    half = folder / "half"
+    if half.exists():  # from a copy that was stopped
+        half.unlink()
+    copy = sqlite3.connect(half)
+    try:
+        db.backup(copy)
+    finally:
+        copy.close()
+    now = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    os.replace(half, folder / f"{path.stem}-{version}-{now}.db")
+
+
+def _bring_up_to_date(db: sqlite3.Connection, version: int) -> None:
+    """All of it or nothing."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for step in STEPS[version:]:
+            for statement in step:
+                db.execute(statement)
+        db.execute(f"PRAGMA application_id = {OURS}")
+        db.execute(f"PRAGMA user_version = {len(STEPS)}")
+        db.execute("COMMIT")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise

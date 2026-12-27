@@ -1,0 +1,48 @@
+"""The projects ae has settings for, and where each project's folders are. It only reads."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ae import settings
+from ae.errors import AeError
+
+
+def names() -> list[str]:
+    try:
+        found = (settings.config_dir() / "projects").glob("*.json")
+        return sorted(file.stem for file in found if not file.name.startswith("."))
+    except OSError as error:
+        raise AeError(f"Can't look for ae's projects: {error}") from error
+
+
+def with_folders(projects: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    """The same projects with their folders as they are now, and what couldn't be read.
+
+    One that ae has settings for is in the projects folder too, wherever that is by now.
+    """
+    place, problem = None, ""
+    if any(project["settings"] for project in projects):
+        try:
+            place = settings.load_settings().projects_path
+        except AeError as error:
+            problem = f"{error} {error.next_step}".strip()
+    told = []
+    for project in projects:
+        folders = [Path(folder) for folder in project["folders"]]
+        if place and project["settings"]:
+            folders.insert(0, place / project["settings"])
+        told.append({**project, "folders": [_folder(folder) for folder in folders]})
+    return told, problem
+
+
+def _folder(path: Path) -> dict[str, Any]:
+    return {"path": str(path), "repository": _is_there(path / ".git"), "there": _is_there(path)}
+
+
+def _is_there(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # such as one that ae may not look in
+        return False
