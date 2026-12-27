@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import re
 import shlex
 import threading
 import time
@@ -20,11 +22,11 @@ from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
-    named, new_id, reason, use,
+    _real, named, new_id, reason, use,
 )
 from ae.rules import commands
 from ae.sessions import never
-from ae.sessions.program import Program
+from ae.sessions.program import WINDOWS, Program
 from ae.settings import AUTO
 
 ANSWERS_WITHIN = 30  # seconds
@@ -40,6 +42,10 @@ LIMITS = ("usageLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceed
           "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded")
 # Something in a message that isn't as this version of ae knows it. The rest may be fine.
 UNREADABLE = (AttributeError, KeyError, TypeError, ValueError)
+# How ae's sandbox is called in Codex's settings. While it has one of its own by name, a command that
+# the owner's rules always allow stays in it too. With `sandbox`, those get out.
+PROXY = "network_proxy"  # what holds an agent to this laptop. Codex calls it experimental
+PROFILE = "ae-worker"
 # The system's own. The agent can choose another, which can be a program it wrote itself.
 SHELLS = tuple(f"{folder}/{name}" for folder in ("/bin", "/usr/bin") for name in ("bash", "zsh", "sh"))
 
@@ -72,12 +78,14 @@ class CodexSession(Session):
         self._changes: dict[str, str] = {}  # of files, by the action that makes them
         self._changing: dict[str, tuple[str, ...]] = {}  # which files
         self._turn = ""
+        self._profile = f"{PROFILE}-{new_id()}"  # so that no settings are there for it already
         self._idle = threading.Event()
         self._sending = threading.Lock()
         self._tokens = [0, 0]
         self._limits: dict[int, dict[str, float]] = {}
         # What it says while it starts waits until the start is over.
-        self._program = Program([str(path), "app-server"], start.folder, start.name, self._hear, self._gone)
+        self._program = Program([str(path), "app-server"], start.folder, start.name, self._hear, self._gone,
+                                env={**_without(start), **start.env})
         try:
             self._starts(tool, start, session)
         except BaseException:
@@ -100,8 +108,14 @@ class CodexSession(Session):
             wanted["developerInstructions"] = start.instructions
         if not start.limits.edits:
             wanted["sandbox"] = "read-only"
-        if start.limits.never:
-            wanted["config"] = self._held(wanted)
+        if start.limits.sandbox:
+            self._sandbox_is_ready()
+            del wanted["sandbox"]
+            # It can't ask to get out of it. What it can't do in there, it can't do.
+            wanted.update(approvalPolicy="never", approvalsReviewer="user",
+                          config=self._sandbox(start, self._profile))
+        if start.limits.never or start.limits.sandbox:
+            wanted["config"] = {**wanted.get("config", {}), **self._held(wanted)}
         if session:
             try:
                 begun = self._request(
@@ -123,7 +137,45 @@ class CodexSession(Session):
         if start.limits.never and not self._hook(begun["thread"]["id"], "trusted"):
             raise AeError("This version of Codex can't be kept from what a lead may not do.",
                           "Update Codex, or choose Claude Code in `ae setup`.")
+        if start.limits.sandbox and (begun.get("activePermissionProfile") or {}).get("id") != self._profile:
+            raise AeError("Codex didn't take the sandbox that this agent needs.",
+                          "Update Codex, or choose Claude Code. A company's rules for Codex can refuse it too.")
+        if self._only_here(wanted) and not self._has_proxy(begun["thread"]["id"]):
+            raise AeError("Codex didn't keep the network shut for this agent.", "Update Codex, or choose Claude Code.")
+        if start.limits.sandbox and any(
+                hook["enabled"] and hook["trustStatus"] != "untrusted" for hook in self._others(begun["thread"]["id"])):
+            raise AeError("Codex didn't switch off the owner's hooks, which run outside of its sandbox.",
+                          "Update Codex, or choose Claude Code.")
         self._begins(begun["thread"]["id"])
+
+    def _sandbox_is_ready(self) -> None:
+        """On Windows somebody has to set it up once. The one that needs no setting up leaves the network
+        open, and can't keep an agent from reading anything."""
+        if WINDOWS and self._request("windowsSandbox/readiness", {}).get("status") != "ready":
+            raise AeError("Codex's sandbox isn't set up on this laptop, so an agent can't be held to its folder.",
+                          "Open `codex` in a terminal and choose the sandbox that needs an administrator.")
+
+    def _sandbox(self, start: Start, profile: str) -> dict[str, Any]:
+        """Codex adds the owner's settings and the project's to what ae gives. So what those open is shut here.
+
+        It only counts the project's once a conversation has begun there, so this looks at each by itself.
+        """
+        try:
+            told = self._request("config/read", {"cwd": str(start.folder), "includeLayers": True})
+            found = [_dict(layer["config"]) for layer in told["layers"]]
+            ruled = _dict(self._request("configRequirements/read", {}).get("requirements")).get("network")
+        except (Refused, KeyError, TypeError) as error:
+            raise AeError("ae can't see which settings Codex would add to an agent's sandbox.",
+                          "Update Codex, or choose Claude Code.") from error
+        proxies = [_dict(_dict(one.get("features")).get(PROXY)) for one in found]
+        lets_out = ruled or any(set(proxy) - {"enabled"} for proxy in proxies) or _has_network_rule(start.folder)
+        return {
+            **_profile(start, profile, here=not lets_out),
+            # The programs of add-ons run outside of the sandbox, and can be the project's own. Codex wants
+            # the rest of it too, as it doesn't know a project's yet.
+            "mcp_servers": {name: {**_dict(server), "enabled": False} for one in reversed(found)
+                            for name, server in _dict(one.get("mcp_servers")).items()},
+        }
 
     def _held(self, wanted: Mapping[str, Any]) -> dict[str, Any]:
         """Settings with a hook that refuses what this agent may never run, whatever the owner's rules allow.
@@ -132,12 +184,37 @@ class CodexSession(Session):
         a conversation, so this begins one that isn't kept. Trusting all hooks at once would be
         simpler, but the project can have some that the owner never looked at.
         """
-        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, self._start.limits.edits)]}]}
-        given = {**wanted, "ephemeral": True, "config": {"hooks": hooks}}
+        add_ons = self._start.limits.edits and not self._start.limits.sandbox
+        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, add_ons)]}]}
+        given = {**wanted, "ephemeral": True, "config": {**wanted.get("config", {}), "hooks": hooks}}
         first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
         ours = self._hook(first)
+        state: dict[str, Any] = {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}
+        if self._start.limits.sandbox:
+            # The owner's own run outside of it, and can run a script or settings that the agent may change.
+            state.update({hook["key"]: {"enabled": False} for hook in self._others(first)})
+        held = {"hooks": {**hooks, "state": state}}
+        if self._only_here(wanted) and not self._has_proxy(first):
+            profile = wanted["config"]["permissions"][self._profile]
+            held["permissions"] = {self._profile: {**profile, "network": {"enabled": False}}}
         self._request("thread/unsubscribe", {"threadId": first})
-        return {"hooks": {**hooks, "state": {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}}}
+        return held
+
+    def _only_here(self, wanted: Mapping[str, Any]) -> bool:
+        """Whether it gets this laptop's own servers and nothing beyond."""
+        config = wanted.get("config", {})
+        return bool(config.get("features", {}).get(PROXY)) and config["permissions"][self._profile]["network"]["enabled"]
+
+    def _has_proxy(self, thread: str) -> bool:
+        """Without it, what lets an agent reach this laptop lets it reach everything. Codex may still change it."""
+        listed = self._request("experimentalFeature/list", {"threadId": thread, "names": [PROXY]})["data"]
+        return any(one["name"] == PROXY and one["enabled"] for one in listed)
+
+    def _others(self, thread: str) -> list[dict[str, Any]]:
+        """Hooks that aren't from ae. A company's can't be switched off."""
+        listed = self._request("hooks/list", {"threadId": thread})["data"]
+        return [hook for each in listed for hook in each["hooks"]
+                if hook["source"] != "sessionFlags" and not hook.get("isManaged")]
 
     def _hook(self, thread: str, status: str = "") -> dict[str, Any] | None:
         """The one that ae gave, if this conversation has it and it's as wanted."""
@@ -357,6 +434,9 @@ class CodexSession(Session):
         if self._never(method, given):
             self._write({"id": id, "result": {"decision": "decline"}})
             return
+        if self._start.limits.sandbox and method == "item/permissions/requestApproval":
+            self._write({"id": id, "result": {"permissions": {}, "scope": "turn"}})
+            return
         asks = _question(method, given, self._folder, self._changes.get(given.get("itemId") or "", ""))
         if asks:
             with self._lock:
@@ -368,7 +448,6 @@ class CodexSession(Session):
             self._write({"id": id, "result": {"action": "decline", "content": None, "_meta": None}})
         else:  # such as for a token, which ae never handles
             self._write({"id": id, "error": {"code": -32601, "message": f"ae can't answer {method}"}})
-
 
     def _use(self, id: Any, name: str, given: Any) -> None:
         worked, said = use(self._start.tools, name, given)
@@ -384,9 +463,67 @@ class CodexSession(Session):
                 files = (*files, str(Path(given["grantRoot"], "any")))
             return not self._start.limits.may_change(self._folder, *files)
         command = _plain(str(given.get("command") or ""))
-        return method == "item/commandExecution/requestApproval" and commands.is_one_of(
-            command, self._start.limits.never
+        return method == "item/commandExecution/requestApproval" and (
+            # In a sandbox it only asks to get out of it.
+            bool(self._start.limits.sandbox) or commands.is_one_of(command, self._start.limits.never)
         )
+
+
+def _without(start: Start) -> dict[str, str]:
+    """An agent's commands can look at what Codex itself was started with. So it only gets what it signs in with:
+    its own, and what the owner's settings for it name."""
+    try:
+        named = (_home() / "config.toml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        named = ""
+    its = ("OPENAI_", "CODEX_", *(("AWS_",) if "amazon-bedrock" in named else ()))
+    return {name: "" for name in start.without
+            if not name.upper().startswith(its) and not re.search(rf"\b{re.escape(name)}\b", named)}
+
+
+def _dict(found: Any) -> dict[str, Any]:
+    return found if isinstance(found, dict) else {}
+
+
+def _home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _has_network_rule(folder: Path) -> bool:
+    """Whether the owner or the project allows Codex a site by a rule of its own, which counts in any sandbox."""
+    places = (_home(), Path("/etc/codex"), *(place / ".codex" for place in (folder, *folder.parents)))
+    try:
+        return any("network_rule" in rules.read_text(encoding="utf-8", errors="replace")
+                   for place in places for rules in place.glob("rules/*.rules"))
+    except OSError:
+        return True
+
+
+def _profile(start: Start, name: str, here: bool = True) -> dict[str, Any]:
+    """Codex's settings for the sandbox. What's named more exactly counts over what it's in.
+
+    `here` is whether servers on this laptop can be opened without opening more.
+    """
+    box = start.limits.sandbox
+    files = {str(_real(path)): "write" for path in box.writes}
+    files.update({str(_real(path)): "read" for path in box.keeps})
+    files.update({str(_real(path)): "deny" for path in box.hides})
+    for folder in box.hides_in:
+        files.update({f"{_real(folder).as_posix()}/**/{name}": "deny" for name in box.hides_named})
+    # Not tried on Windows, so not there.
+    here = here and box.localhost and not box.network and not WINDOWS
+    return {
+        **({"features": {PROXY: True}} if here else {}),
+        "default_permissions": name,
+        "permissions": {name: {
+            "extends": ":read-only", "filesystem": files, "network": {
+                "enabled": True, "allow_local_binding": True} if here else {"enabled": box.network}}},
+        "notify": [],  # a program of the owner's, which would run outside of it
+        # A login shell would read the owner's own settings again, with what `env` takes away.
+        "allow_login_shell": False,
+        "shell_environment_policy": {"inherit": "all", "exclude": list(start.without), "set": dict(start.env)},
+        **({"windows": {"sandbox": "elevated"}} if WINDOWS else {}),
+    }
 
 
 def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) -> Asks | None:

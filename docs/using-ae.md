@@ -223,6 +223,40 @@ An agent gets its rules when it's opened. After an upgrade, or after changing wh
 
 A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 
+### What holds an agent that `ae` runs for one piece of work
+
+This is a part of [where `ae` is going](../PRODUCT.md). Nothing starts these agents yet. A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
+
+What makes sure of that depends on the AI tool and the laptop:
+
+| | On a Mac | On Windows |
+| --- | --- | --- |
+| **Codex** | Its own sandbox. | Its own sandbox, once someone has set it up as an administrator. `ae` doesn't start one without it. |
+| **Claude Code** | Its own sandbox. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
+
+On Windows, choose Codex for work where that matters.
+
+**Your hooks in Claude Code and Codex are off for these agents,** as both tools run those outside their sandbox. If one of them formats code after each change, that doesn't happen here. Your add-ons (MCP servers) are off too.
+
+What a sandbox leaves open:
+
+- **What `ae` or you run later.** A builder writes the project's code and tests. Whoever runs those outside the sandbox runs what it wrote.
+- **What's new in the project's git folder, in Claude Code.** `ae` has to shut each thing there by name. A builder can't change a branch or worktree that's there when it starts, but it can make a branch, or change one made after that.
+- **git's store of files,** which all worktrees of a project share. A commit has to write in it.
+- **On Windows, what isn't there yet.** Codex's sandbox can only shut a file that exists, so a builder could add a new `.codex` or `.mcp.json`, or a branch next to its own. Look for those in what it changed.
+- **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
+- **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them, but not a proxy's. What Claude Code or Codex itself signs in with stays, so its commands can read that too. If a program of yours fetches a key for Claude Code (`apiKeyHelper`) and needs a variable for that, name the variable in that setting.
+- **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
+- **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
+- **Servers on this laptop,** for a builder, as a project's tests often start one. It can reach any that runs, such as a database without a password. If one of them passes things on to the internet, such as a proxy, that's a way out. The page of `ae` needs its key, which no agent gets. A server that a builder starts for the whole network may be open to it while it runs. A reviewer can't reach any unless the work has the network.
+- **What a project's checks have downloaded.** A builder can change the worktree's own copy of that, as it can change the code.
+
+With Claude Code on Windows there's one more: a commit runs the project's own git hooks. A builder can't change those, but it can change the settings that some of them read, such as pre-commit's.
+
+**Codex can't always let a builder reach servers on this laptop.** On a Mac it needs a part of Codex that's still experimental. If that's gone, or if your settings or the project's let Codex reach sites through it, `ae` shuts this laptop's servers too, as they'd open the internet with it. On Windows it can't at all yet. Tests that start a server then fail, and the builder says so. Codex can also end a command at once when it tries to reach the internet, and what it had printed is lost.
+
+A project's tests may need what's shut, such as looking at other programs. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
+
 ## Working on ae
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md).

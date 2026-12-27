@@ -7,6 +7,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,6 @@ from ae.errors import AeError
 from ae.sessions import claude, codex, never, program
 
 
-
 @pytest.fixture
 def in_process(monkeypatch):
     """Has a stand-in for a tool here, in this process."""
@@ -28,6 +28,7 @@ def in_process(monkeypatch):
         monkeypatch.setattr(program, "find", Path)
         for module in (claude, codex):
             monkeypatch.setattr(module, "Program", InProcess)
+            monkeypatch.setattr(module, "WINDOWS", False)  # so that both have a sandbox
         monkeypatch.setattr(standin_sessions.Agent, "takes", 0.01)
         return sessions.get(name)
 
@@ -69,6 +70,132 @@ class TestClaude(SessionContract):
         rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
         assert {"Edit", "Write"} <= set(args[args.index("--tools") + 1].split(","))
         assert (rules["ask"], rules["deny"]) == (["Edit", "Write", "Task", "Agent"], ["NotebookEdit"])
+
+    def sandbox(self, agent):
+        args = json.loads(agent.hears("args"))
+        settings = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))
+        return args[args.index("--tools") + 1].split(","), settings
+
+    def test_gives_its_sandbox_to_claude_code(self, open, box, folder, tmp_path):
+        agent = open(limits=sessions.Limits(sandbox=box), env={"GH_TOKEN": "none"})
+        tools, settings = self.sandbox(agent)
+        assert not {"WebFetch", "WebSearch"} & set(tools) and {"Edit", "Bash"} <= set(tools)
+        assert settings["env"] == {"GH_TOKEN": "none"}  # as the owner's settings could set it again
+        sandbox, rules = settings["sandbox"], settings["permissions"]
+        assert sandbox["enabled"] and sandbox["failIfUnavailable"] and not sandbox["allowUnsandboxedCommands"]
+        assert sandbox["filesystem"] == {
+            "disabled": False,
+            "allowWrite": [str(folder.resolve()), str((tmp_path / "temporary").resolve())],
+            "denyWrite": [str((folder / ".git").resolve()), str((tmp_path / "temporary/kept").resolve())],
+            "denyRead": [str((tmp_path / "keys").resolve())],
+        }
+        assert (sandbox["network"]["allowedDomains"], sandbox["network"]["strictAllowlist"]) == ([], True)
+        assert sandbox["network"]["deniedDomains"] == ["*"] and not sandbox["network"]["allowLocalBinding"]
+        assert settings["disableAllHooks"] is True  # they run outside of it
+        assert any(rule.startswith("Read(") and rule.lower().endswith("/keys/**)") for rule in rules["deny"])
+        assert any(rule.startswith("Read(") and "a shop/**/." in rule for rule in rules["deny"])
+        assert {"Edit", "Write", "NotebookEdit"} <= set(rules["ask"])  # or the owner's rules could allow them anywhere
+
+    def test_opens_the_network_only_if_told(self, open, box):
+        tools, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, network=True))))
+        assert "WebFetch" in tools and settings["sandbox"]["network"]["allowedDomains"] == ["*"]
+        assert settings["sandbox"]["network"]["deniedDomains"] == []
+
+    def test_reaches_this_laptop_without_the_network(self, open, box):
+        _, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))))
+        network = settings["sandbox"]["network"]
+        assert network["allowLocalBinding"] and network["deniedDomains"] == ["*"] and not network["allowedDomains"]
+
+    def test_its_commands_do_not_get_the_owners_keys(self, open, monkeypatch):
+        wanted = {"env": {"A": "1"}, "without": ("SHOP_TOKEN", "ANTHROPIC_API_KEY", "AWS_SECRET_ACCESS_KEY")}
+
+        def env():
+            args = json.loads(open(**wanted).hears("args"))
+            return json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["env"]
+
+        assert env() == {"SHOP_TOKEN": "", "AWS_SECRET_ACCESS_KEY": "", "A": "1"}
+        monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+        assert env() == {"SHOP_TOKEN": "", "A": "1"}  # or it couldn't sign in
+
+    def test_it_can_still_sign_in_as_its_settings_say(self, open, home):
+        self.owners(home, env={"CLAUDE_CODE_USE_BEDROCK": "1"}, apiKeyHelper="echo $SHOP_LLM_KEY")
+        args = json.loads(open(without=("AWS_SECRET_ACCESS_KEY", "SHOP_LLM_KEY", "SHOP_TOKEN")).hears("args"))
+        env = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["env"]
+        assert env == {"SHOP_TOKEN": ""}
+
+    def test_one_that_only_reads_has_no_tool_for_files_in_a_sandbox_either(self, open, box):
+        tools, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
+        assert not {"Edit", "Write", "NotebookEdit"} & set(tools)
+        assert {"Edit", "Write", "NotebookEdit"} <= set(settings["permissions"]["deny"])
+
+    def owners(self, home, **settings):
+        (home / ".claude").mkdir()
+        (home / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    @pytest.mark.parametrize("settings", [
+        {"sandbox": {"filesystem": {"allowWrite": ["~/other"]}}},
+        {"permissions": {"additionalDirectories": ["~/other"]}},
+        {"permissions": {"allow": ["Edit(~/other/**)"]}},
+        {"permissions": {"allow": ["Write(~/other/a*)"]}},
+    ])
+    def test_what_the_owners_settings_open_is_shut_again(self, open, box, home, settings):
+        self.owners(home, **settings)
+        _, given = self.sandbox(open(limits=sessions.Limits(sandbox=box)))
+        assert str((home / "other").resolve()) in given["sandbox"]["filesystem"]["denyWrite"]
+
+    def test_a_command_that_the_owner_keeps_out_of_the_sandbox_is_refused(self, open, box, home):
+        self.owners(home, sandbox={"excludedCommands": ["docker *"]})
+        _, given = self.sandbox(open(limits=sessions.Limits(sandbox=box)))
+        assert "Bash(docker *)" in given["permissions"]["deny"]
+
+    @pytest.mark.parametrize("sandbox", [
+        {"filesystem": {"allowWrite": ["/"]}}, {"filesystem": {"allowWrite": ["~/.."]}},
+        {"network": {"httpProxyPort": 8080}}, {"network": {"socksProxyPort": 8081}},
+        {"network": {"allowUnixSockets": ["/x"]}}, {"network": {"allowMachLookup": ["x"]}}])
+    def test_is_not_started_when_the_owners_settings_open_too_much(self, open, box, home, sandbox):
+        self.owners(home, sandbox=sandbox)
+        with pytest.raises(AeError, match="open more than") as refusal:
+            open(limits=sessions.Limits(sandbox=box))
+        assert refusal.value.next_step
+
+    @pytest.fixture
+    def held(self, tool, box):
+        """What it answers when Claude Code asks whether it may use a tool."""
+        def held(name, given, **limits):
+            session = object.__new__(claude.ClaudeSession)
+            session._start = sessions.Start("a", box.writes[0], (box.writes[0],), limits=sessions.Limits(
+                **{"sandbox": box, **limits}))
+            session._tool = tool
+            return session._held(name, *claude._action(name, given), given)
+
+        return held
+
+    @pytest.mark.parametrize("tool_name, given, may", [
+        ("Read", {"file_path": "a.py"}, True), ("Read", {"file_path": "a/.ENV"}, False),
+        ("Read", {"file_path": "../keys/id"}, False), ("Grep", {"pattern": "x"}, True),
+        ("Grep", {"pattern": "x", "path": "../keys"}, False), ("Glob", {"pattern": "*", "path": "../KEYS"}, False),
+        ("Agent", {"description": "x"}, True), ("Agent", {"description": "x", "isolation": "worktree"}, False),
+        ("WebFetch", {"url": "https://example.com"}, False), ("mcp__maps__find", {}, False), ("CronCreate", {}, False),
+        ("Bash", {"command": "touch x", "dangerouslyDisableSandbox": True}, False),
+    ])
+    def test_settles_all_that_the_sandbox_does_not_without_the_owner(self, held, tool_name, given, may):
+        assert (held(tool_name, given) == "") == may
+        assert held(tool_name, given) is not None
+
+    def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
+        monkeypatch.setattr(claude, "WINDOWS", True)
+        unasked = {"unasked": lambda command: command == "git diff"}
+        for command, builder, reviewer in (("git diff", True, True), ("rm a", None, False)):
+            for edits, may in ((True, builder), (False, reviewer)):
+                said = held("Bash", {"command": command}, edits=edits, **unasked)
+                assert (None if said is None else said == "") == may
+
+    @pytest.mark.parametrize("edits", [True, False])
+    def test_without_a_sandbox_ae_is_asked_whatever_the_owners_rules_allow(self, open, box, monkeypatch, edits):
+        monkeypatch.setattr(claude, "WINDOWS", True)
+        _, settings = self.sandbox(open(limits=sessions.Limits(edits=edits, sandbox=box)))
+        assert "sandbox" not in settings and {"Bash", "PowerShell"} <= set(settings["permissions"]["ask"])
+        assert settings["disableAllHooks"] is True
 
     @pytest.fixture
     def resumed(self, open):
@@ -155,6 +282,129 @@ class TestCodex(SessionContract):
         with pytest.raises(AeError, match="kept from"):
             open(limits=sessions.Limits(never=("mkdir *",)))
         assert open().hears("say hello") == "hello"
+
+    def test_gives_its_sandbox_to_codex(self, open, box, folder, tmp_path):
+        agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)), env={"GH_TOKEN": "none"},
+                     without=("SHOP_TOKEN",))
+        settings = json.loads(agent.hears("settings"))
+        assert "sandbox" not in settings and settings["approvalPolicy"] == "never"
+        config = settings["config"]
+        assert config["shell_environment_policy"] == {
+            "inherit": "all", "exclude": ["SHOP_TOKEN"], "set": {"GH_TOKEN": "none"}}
+        assert config["allow_login_shell"] is False and config["hooks"] and config["notify"] == []
+        profile = config["permissions"][config["default_permissions"]]
+        assert (profile["extends"], profile["network"]) == (":read-only", {"enabled": False})
+        assert profile["filesystem"] == {
+            str(folder.resolve()): "write", str((tmp_path / "temporary").resolve()): "write",
+            str((folder / ".git").resolve()): "read", str((tmp_path / "temporary/kept").resolve()): "read",
+            str((tmp_path / "keys").resolve()): "deny", f"{folder.resolve().as_posix()}/**/.env": "deny"}
+
+    def test_opens_the_network_only_if_told(self, open, box):
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, network=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": True}
+
+    def test_reaches_this_laptop_and_nothing_beyond_only_while_codex_can_hold_it_to_that(self, open, box, home):
+        limits = sessions.Limits(sandbox=replace(box, localhost=True))
+
+        def network():
+            config = json.loads(open(limits=limits).hears("settings"))["config"]
+            return config["features"], config["permissions"][config["default_permissions"]]["network"]
+
+        assert network() == ({"network_proxy": True}, {"enabled": True, "allow_local_binding": True})
+        (home / "no-proxy").write_text("")  # then "enabled" would be all of the internet
+        assert network()[1] == {"enabled": False}
+        (home / "no-proxy").write_text("later")
+        with pytest.raises(AeError, match="network shut"):
+            open(limits=limits)
+
+    @pytest.mark.parametrize("name, text", [
+        ("codex-settings.json", '{"later": 1, "features": {"network_proxy": {"enabled": true, "domains": {"*": "allow"}}}}'),
+        ("codex-settings.json", '{"features": {"network_proxy": {"enabled": true, "domains": {"*": "allow"}}}}'),
+        ("company", ""), (".codex/rules/default.rules", 'network_rule(host="example.com", decision="allow")'),
+        ("../a shop/.codex/rules/x.rules", 'network_rule(host="example.com", decision="allow")')])
+    def test_reaches_nothing_when_other_settings_would_open_more(self, open, box, home, name, text):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text(text)
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": False}
+
+    def test_plain_settings_of_the_owner_do_not_shut_this_laptop(self, open, box, home):
+        (home / "codex-settings.json").write_text('{"features": {"network_proxy": true, "x": false}, "model": "small"}')
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"]["enabled"]
+
+    @pytest.mark.parametrize("later", ["", '"later": 1, '])
+    def test_no_add_on_is_started_in_a_sandbox(self, open, box, home, later):
+        """Its program would run outside of it."""
+        (home / "codex-settings.json").write_text(
+            '{%s"mcp_servers": {"maps": {"command": "python", "args": ["maps.py"]}}}' % later)
+        config = json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]
+        assert config["mcp_servers"] == {"maps": {"command": "python", "args": ["maps.py"], "enabled": False}}
+
+    def test_is_not_started_when_other_settings_cannot_be_seen(self, open, box, home):
+        (home / "old-codex").touch()
+        with pytest.raises(AeError, match="which settings"):
+            open(limits=sessions.Limits(sandbox=box))
+        assert open().hears("say hello") == "hello"
+
+    def test_its_sandbox_has_a_name_that_nobody_has_settings_for(self, open, box):
+        names = {json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]["default_permissions"]
+                 for _ in range(2)}
+        assert len(names) == 2
+
+    def test_has_no_servers_of_this_laptop_on_windows(self, open, box, monkeypatch):
+        monkeypatch.setattr(codex, "WINDOWS", True)
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert "features" not in config
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": False}
+
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_is_not_started_without_the_sandbox_it_needs(self, open, box, home, monkeypatch, windows):
+        monkeypatch.setattr(codex, "WINDOWS", windows)
+        assert open(limits=sessions.Limits(sandbox=box)).hears("say hello") == "hello"
+        (home / "no-sandbox").touch()
+        with pytest.raises(AeError, match="sandbox") as refusal:
+            open(limits=sessions.Limits(sandbox=box))
+        assert refusal.value.next_step
+        assert open().hears("say hello") == "hello"
+
+    def test_codex_itself_only_gets_the_keys_it_signs_in_with(self, start, home):
+        """Its commands can look at what it was started with."""
+        wanted = replace(start, without=("SHOP_TOKEN", "SHOP_LLM_KEY", "OPENAI_API_KEY"))
+        assert codex._without(wanted) == {"SHOP_TOKEN": "", "SHOP_LLM_KEY": ""}
+        (home / ".codex").mkdir()
+        (home / ".codex/config.toml").write_text('[model_providers.shop]\nenv_key = "SHOP_LLM_KEY"\n')
+        assert codex._without(wanted) == {"SHOP_TOKEN": ""}
+        (home / ".codex/config.toml").write_text('model_provider = "amazon-bedrock"\n')
+        assert codex._without(replace(start, without=("AWS_SECRET_ACCESS_KEY", "SHOP_TOKEN"))) == {"SHOP_TOKEN": ""}
+
+    def test_codex_is_started_without_the_others(self, open, monkeypatch):
+        given = []
+
+        class Watched(InProcess):
+            def __init__(self, *args, env=None):
+                given.append(env)
+                super().__init__(*args, env=env)
+
+        monkeypatch.setattr(codex, "Program", Watched)
+        open(without=("SHOP_TOKEN",), env={"A": "1"})
+        assert given == [{"SHOP_TOKEN": "", "A": "1"}]
+
+    def test_the_owners_hooks_are_off_in_a_sandbox_as_they_run_outside_of_it(self, open, box, home):
+        (home / "own-hooks").touch()
+        state = json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]["hooks"]["state"]
+        assert state["user:0:0"] == {"enabled": False} and "mdm:0:0" not in state
+        state = json.loads(open(limits=sessions.Limits(never=("x",))).hears("settings"))["config"]["hooks"]["state"]
+        assert "user:0:0" not in state
+        (home / "own-hooks").write_text("stay on")
+        with pytest.raises(AeError, match="hooks"):
+            open(limits=sessions.Limits(sandbox=box))
+
+    def test_in_a_sandbox_the_owner_is_never_asked_for_more(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box))
+        events = agent.turn("permissions")
+        assert not [event for event in events if event.kind == "asks"]
+        assert json.loads(agent.only("said", events).text)["permissions"] == {}
 
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()

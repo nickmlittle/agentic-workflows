@@ -198,3 +198,21 @@ def gh(monkeypatch):
 
     monkeypatch.setattr(process, "_execute", execute)
     return stand_in
+
+
+@pytest.fixture
+def tree(tmp_path, home):
+    """A worktree of a repo called `shop`, on the branch task/one."""
+    main, tree = tmp_path / "shop", tmp_path / "shop-1"
+
+    def git(*words, at=main):
+        return subprocess.run(["git", *words], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
+
+    main.mkdir()
+    git("init", "-qb", "main")
+    git("commit", "-qm", "First", "--allow-empty")
+    git("branch", "packed")
+    git("pack-refs", "--all")
+    git("branch", "loose")
+    git("worktree", "add", "-q", str(tree), "-b", "task/one")
+    return tree
