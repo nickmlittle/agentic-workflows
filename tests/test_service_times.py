@@ -5,6 +5,8 @@ import datetime
 import shutil
 import sqlite3
 import sys
+import threading
+import time
 
 import pytest
 from simulated_work import Bench
@@ -464,6 +466,26 @@ def test_an_end_counts_once(store, path):
     store.over(span, "finished")
     store.over(span, "failed")
     assert [one["how"] for one in times.read(path)] == ["finished"]
+
+
+def test_a_turn_that_is_seen_to_be_over_has_its_time(store, talk, monkeypatch):
+    """Whoever sees the end goes on with it, so nothing about the turn may still have to be saved."""
+    saves, seen = store._time, []
+
+    def slowly(*what):
+        time.sleep(0.2)
+        saves(*what)
+
+    monkeypatch.setattr(store, "_time", slowly)
+    ends = threading.Thread(target=store.record, args=(talk, {"kind": "turn_ended", "how": "finished"}))
+    ends.start()
+    chat = store.state()["conversations"][0]["id"]
+    until = time.monotonic() + 10
+    while time.monotonic() < until and not seen:
+        if store.last_session(chat)["state"] == "ready":
+            seen = [one["how"] for one in store._db.execute("SELECT how FROM span WHERE kind = 'turn'")]
+    ends.join()
+    assert seen == ["finished"]
 
 
 def test_a_full_disk_takes_the_time_and_leaves_the_work(store, talk, capsys):

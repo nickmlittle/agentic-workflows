@@ -326,8 +326,8 @@ class Store:
 
     def record(self, session: str, event: Mapping[str, Any]) -> None:
         """What a session reports, as in `ae.sessions`. A kind that isn't kept is passed over."""
+        self._keep_turn(session, event)  # first, as whoever sees that a turn is over goes on at once
         self._record(session, event)
-        self._keep_turn(session, event)
 
     def _record(self, session: str, event: Mapping[str, Any]) -> None:
         kind, id = event.get("kind"), str(event.get("id") or "")
@@ -959,7 +959,7 @@ class Store:
             self._time(f"UPDATE span SET ended = ?, how = ? WHERE {TURN}", _now(), how, session)
 
     def _time(self, statement: str, *values: Any) -> None:
-        """In a change of its own, after the work's. SQLite can drop all of a change, such as with a full disk."""
+        """In a change of its own, not the work's. SQLite can drop all of a change, such as with a full disk."""
         try:
             with self._change():
                 self._db.execute(statement, values)
