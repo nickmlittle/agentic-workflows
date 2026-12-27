@@ -28,6 +28,12 @@ k.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
 def one_core(): assert k.SetProcessAffinityMask(k.GetCurrentProcess(), 1 << random.randrange(os.cpu_count()))
 def low(*_): k.SetThreadPriority(k.GetCurrentThread(), -2)
 """
+# After Python has freed its own memory, and before the program is gone: let another thread have a turn.
+GIVES_WAY = """
+turn = ctypes.cast(ctypes.WinDLL('kernel32').SwitchToThread, ctypes.c_void_p)
+ctypes.pythonapi.Py_AtExit.argtypes = (ctypes.c_void_p,)
+for _ in range(8): assert ctypes.pythonapi.Py_AtExit(turn) == 0
+"""
 STOP_LOW = """
 stop = program.Program.stop
 def slowly(self): low(); stop(self)
@@ -47,6 +53,8 @@ VARIANTS = {
     # the same without any thread
     "alone": ONE_CORE + "one_core()",
 }
+VARIANTS.update({f"{name}-way": text.replace(ONE_CORE, ONE_CORE + GIVES_WAY) for name, text in VARIANTS.items()})
+VARIANTS["broken"] = "import faulthandler; faulthandler._read_null()"
 root = Path(tempfile.mkdtemp())
 for name in variants:
     (root / f"v_{name}.py").write_text(START + VARIANTS[name] + "\n")

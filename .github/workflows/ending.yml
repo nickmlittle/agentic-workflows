@@ -13,12 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-        part: [core, waitlow, stoplow, joined naps alone]
+        part: [core-way, waitlow-way, stoplow-way, joined-way, naps-way alone-way, broken]
         source: [a2bdd61]
         include:
-          - {python: "3.10", part: core, source: d45c745}
-          - {python: "3.10", part: waitlow, source: d45c745}
-          - {python: "3.10", part: stoplow, source: d45c745}
+          - {python: "3.10", part: core-way, source: d45c745}
+          - {python: "3.10", part: waitlow-way, source: d45c745}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +40,7 @@ jobs:
           url=$(uv python list --show-urls --only-downloads --all-versions ${{ matrix.python }} | grep -oE 'https://[^ ]*x86_64-pc-windows-msvc[^ ]*' | grep -v freethreaded | head -1)
           uv python list --all-versions --show-urls ${{ matrix.python }} | head -3
           .venv/Scripts/python -VV
-          .venv/Scripts/python scripts/ending/fast.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" 60 10 "$(cygpath -m "$PWD/../after/src")" ${{ matrix.part }}
+          .venv/Scripts/python scripts/ending/fast.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" ${{ matrix.part == 'broken' && 3 || 45 }} 10 "$(cygpath -m "$PWD/../after/src")" ${{ matrix.part }}
           ls -la /d/dumps
           cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'
           ls "$cdb" || true
