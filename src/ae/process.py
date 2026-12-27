@@ -139,3 +139,4 @@ else:
         # The same wherever the laptop is, and in whatever language.
         ask = ["env", "TZ=UTC0", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)]
         return "-".join(run(ask, timeout=QUICK).stdout.split())
+# Trial
