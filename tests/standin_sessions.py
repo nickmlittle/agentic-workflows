@@ -2,6 +2,7 @@
 
     python standin_sessions.py claude|codex <what it's started with>
 
+Most tests have them in their own process instead: see `InProcess` in `session_contract.py`.
 What they were sent decides what they do, the same for both. See `Agent`. The shapes are those
 of Claude Code 2.1.358 and Codex 0.180.0, as they came out of the real ones.
 """
@@ -34,21 +35,30 @@ class Agent:
     always COMMAND  (Codex: one that the owner's own rules allow, so it doesn't ask)
     """
 
-    def __init__(self):
-        self.lock = threading.Lock()
+    takes = 0.05  # seconds, for a turn to begin
+
+    def __init__(self, out, folder):
+        """`out` gets each line it says. `folder` is only given to one without its own program."""
+        self.out, self.folder, self.gone = out, folder, False
         self.stopped, self.busy = threading.Event(), threading.Event()
         self.answers, self.waiting = {}, {}
         self.deaf = False
         self.added = []
 
     def put(self, message):
-        with self.lock:
-            sys.stdout.write(json.dumps(message) + "\n")
-            sys.stdout.flush()
+        self.out(json.dumps(message))
 
-    def main(self):
-        for line in sys.stdin:
-            self.take(json.loads(line))
+    def end(self):
+        """In a program of its own, this is for the system to do."""
+        self.gone = True
+        self.stopped.set()
+
+    def really_begins(self):
+        """An interrupt before this is lost."""
+        time.sleep(self.takes)
+        self.stopped.clear()
+        if self.gone:
+            self.stopped.set()
 
     def begin(self, text):
         self.busy.set()
@@ -118,8 +128,7 @@ class Agent:
         id = self.new("action")
         self.runs(id, command)
         if self.allowed(id, command):
-            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
-            self.ran(id, command, done.stdout, done.returncode)
+            self.ran(id, command, *self.runs_it(command))
             self.says("done")
         else:
             self.says("not done")
@@ -132,6 +141,15 @@ class Agent:
         worked, said = self.use(name, json.loads(given))
         self.says(f"{'worked' if worked else 'failed'}: {said}")
 
+    def runs_it(self, command):
+        if self.folder is None:
+            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
+            return done.stdout, done.returncode
+        word, _, rest = command.partition(" ")
+        if word == "mkdir":
+            (self.folder / rest).mkdir()
+        return (rest, 0) if word == "echo" else ("", int(rest) if word == "exit" else 0)
+
     def do_loud(self, _):
         id = self.new("action")
         self.runs(id, "loud")
@@ -139,6 +157,8 @@ class Agent:
 
     def do_leave(self, _):
         """As a command does that starts a server and goes. It says the server's number."""
+        if self.folder is not None:
+            return self.says("nothing real")
         starts = (
             "import subprocess, sys; no = subprocess.DEVNULL; print(subprocess.Popen("
             f"[sys.executable, '-c', {SLEEPS!r}], stdin=no, stdout=no, stderr=no).pid)"
@@ -165,8 +185,8 @@ class Agent:
 
 
 class Claude(Agent):
-    def __init__(self, args):
-        super().__init__()
+    def __init__(self, args, out, folder=None):
+        super().__init__(out, folder)
         self.args, self.left = args, False
         self.sent, self.own_is_over = threading.Event(), threading.Event()
         self.used = {"input_tokens": 10, "cache_creation_input_tokens": 20,
@@ -176,12 +196,16 @@ class Claude(Agent):
             self.left = self.memory().exists() and '"leave"' in self.memory().read_text(encoding="utf-8")
             if not self.memory().exists():
                 error = f"No conversation found with session ID: {self.session}"
-                print(error, flush=True)
+                self.out(error)
                 self.result(is_error=True, subtype="error_during_execution", errors=[error],
                             startup_failure_reason="resume_target_not_found")
                 sys.exit(1)
         else:
             self.session = args[args.index("--session-id") + 1]
+
+    def end(self):
+        super().end()
+        self.own_is_over.set()
 
     def new(self, kind):
         return ("toolu_" if kind == "action" else "msg_") + uuid.uuid4().hex
@@ -224,7 +248,7 @@ class Claude(Agent):
         wait for a message. Here it does for a moment, so that a test knows which comes first."""
         self.sent.wait(1)
         self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
-        time.sleep(0.05)
+        time.sleep(self.takes)
         about = {"origin": {"kind": "task-notification"}}
         if (Path.home() / "answers-in-its-own-turn").exists():
             self.says("both at once")
@@ -275,8 +299,7 @@ class Claude(Agent):
         if self.left:
             self.own_is_over.wait()
             self.left = False
-        time.sleep(0.05)  # it takes a moment, and an interrupt before that is lost
-        self.stopped.clear()
+        self.really_begins()
         self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": os.getcwd()})
 
     def closes(self, error):
@@ -366,12 +389,14 @@ class Claude(Agent):
         yes = answer["behavior"] == "allow"
         self.says(f"chosen: {answer['updatedInput']['answers']['Which colour?']}" if yes else "none chosen")
 
+    def do_args(self, _):
+        self.says(json.dumps(self.args))
+
     def do_odd(self, _):
         """What this version of ae doesn't know, and what it can't read."""
         self.put({"type": "something_new", "x": 1})
         self.put({"type": "assistant", "message": {"content": None}})
-        with self.lock:
-            print("not a message", flush=True)
+        self.out("not a message")
         self.says("still here")
 
     def do_helper(self, _):
@@ -386,8 +411,8 @@ class Claude(Agent):
 
 
 class Codex(Agent):
-    def __init__(self, args):
-        super().__init__()
+    def __init__(self, args, out, folder=None):
+        super().__init__(out, folder)
         assert args == ["app-server"], args
         self.session, self.name, self.asked = "", "", 0
         self.dropped = []
@@ -472,16 +497,14 @@ class Codex(Agent):
         id = self.new("action")
         if not self.refused(id, command):
             self.runs(id, command)
-            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
-            self.ran(id, command, done.stdout, done.returncode)
+            self.ran(id, command, *self.runs_it(command))
 
     def drop(self, id):
         self.dropped.append(id)  # it only says so after the turn
 
     def opens(self):
         self.about("turn/started", turn={"id": self.name, "status": "inProgress"})
-        time.sleep(0.05)
-        self.stopped.clear()
+        self.really_begins()
         for id in self.dropped:
             self.about("serverRequest/resolved", requestId=id)
         self.dropped.clear()
@@ -568,8 +591,7 @@ class Codex(Agent):
         self.about("something/new", x=1)
         self.item(False, type="somethingNew", id="n")
         self.about("item/agentMessage/delta")  # without what it's about
-        with self.lock:
-            print("not a message", flush=True)
+        self.out("not a message")
         self.says("still here")
 
     def do_helper(self, _):
@@ -618,8 +640,24 @@ class Codex(Agent):
         self.says(answer["action"])
 
 
+TOOLS = {"claude": Claude, "codex": Codex}
+
+
+def main():
+    lock = threading.Lock()
+
+    def out(line):
+        with lock:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+    agent = TOOLS[sys.argv[1]](sys.argv[2:], out)
+    for line in sys.stdin:
+        agent.take(json.loads(line))
+
+
 if __name__ == "__main__":
     if "--version" in sys.argv:
         print("9.9.9 (Stand-in)" if sys.argv[1] == "claude" else "codex-cli 9.9.9")
     else:
-        {"claude": Claude, "codex": Codex}[sys.argv[1]](sys.argv[2:]).main()
+        main()
