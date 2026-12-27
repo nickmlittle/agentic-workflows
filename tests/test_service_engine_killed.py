@@ -12,6 +12,7 @@ import copy
 import datetime
 import os
 import shutil
+import stat
 import sqlite3
 import threading
 
@@ -29,6 +30,12 @@ EVERY = 1 if os.environ.get("AE_EVERY_MOMENT") else 40
 PARTS = 4 if EVERY == 1 else 2  # side by side
 
 
+def _also_read_only(remove, path, _):
+    """git's objects are, and Windows doesn't delete those."""
+    os.chmod(path, stat.S_IWRITE)
+    remove(path)
+
+
 class Moments:
     """Copies all there is, each time that something is about to change."""
 
@@ -44,11 +51,12 @@ class Moments:
             self.names.append(what)
             number = len(self.names)
             if self.mine(number):
-                shutil.copytree(self.home, self.kept / str(number), symlinks=True)
+                # sqlite makes `-shm` anew when it's killed. On Windows it can't be read while it's in use.
+                shutil.copytree(self.home, self.kept / str(number), symlinks=True, ignore=shutil.ignore_patterns("*-shm"))
                 self.taken.append((number, what, self.bench.outside()))
 
     def back_to(self, number):
-        shutil.rmtree(self.home)
+        shutil.rmtree(self.home, onerror=_also_read_only)
         shutil.copytree(self.kept / str(number), self.home, symlinks=True)
 
 
@@ -250,6 +258,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     bench.close()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("part", range(PARTS))
 @pytest.mark.parametrize("lands", ["laptop", "github", "eventful"])
 def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
