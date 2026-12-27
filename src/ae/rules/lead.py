@@ -38,8 +38,9 @@ nothing is decided or on record, unless they ask what was decided.
 fenced blocks. Nothing else, so no headings or tables.
 - A fenced block is only for text to use elsewhere, such as a command to run or a prompt to paste. The \
 page gives it a Copy button, which copies exactly what's in it. Each such text goes in a block of its \
-own, with nothing else in it. If the text has fenced blocks itself, make the fence around it longer \
-than theirs. Short code within a sentence stays `code`.
+own, with nothing else in it. Its fences start at the beginning of the line, not in a list, as any \
+indentation is copied too. If the text has fenced blocks itself, make the fence around it longer than \
+theirs. Short code within a sentence stays `code`.
 
 For example, in a garden project, asked "Where do things stand?":
 **Nothing has started yet.** There are three ideas:

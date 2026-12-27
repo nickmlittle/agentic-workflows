@@ -110,6 +110,7 @@ export function answered(decision) {
 const FENCE = /^((?:\s*(?:[-*]|\d+[.)])\s+)?[ \t]*)(`{3,}(?!.*`)|~{3,})/;
 
 /** What a lead wrote, as parts: paragraphs, lists and blocks, with bold and code in the first two. Never HTML.
+    A block has its lines just as they were written, also if its fence is indented.
     While it's `live`, the last line can still grow, so a fence there closes nothing yet. */
 export function prose(text, live = false) {
   const parts = [], lines = text.split('\n'), whole = live ? lines.length - 1 : lines.length;
@@ -118,23 +119,19 @@ export function prose(text, live = false) {
     const [, before, fence] = lines[i].match(FENCE) || [];
     if (!fence) continue;
     addWords(parts, lines.slice(from, i).join('\n'));
-    const ends = new RegExp(`^[ \\t]{0,${before.length + 3}}${fence[0]}{${fence.length},}\\s*$`);
+    const indent = `^[ \\t]{0,${before.length + 3}}`, begins = new RegExp(`${indent}${fence[0]}+$`);
+    const ends = new RegExp(`${indent}${fence[0]}{${fence.length},}\\s*$`);
     let end = i + 1;
     while (end < whole && !ends.test(lines[end])) end++;
-    const closed = end < whole, inside = lines.slice(i + 1, closed ? end : lines.length);
-    if (live && !closed && new RegExp(`^\\s*${fence[0]}+\\s*$`).test(inside.at(-1) || '')) inside.pop(); // most likely its end
-    parts.push({ block: inside.map((line) => unindented(line, before.replace(/\S/g, ' '))).join('\n'), closed });
+    const closed = end < whole, inside = lines.slice(i + 1, closed ? end : lines.length), last = inside.at(-1) || '';
+    if (live && !closed && (begins.test(last) || ends.test(last))) inside.pop(); // it can still become the end
+    const block = inside.join('\n');
+    parts.push({ block: closed ? block.replace(/\r$/, '') : block, closed }); // the line break before the end isn't part of it
     i = closed ? end : lines.length;
     from = i + 1;
   }
   addWords(parts, lines.slice(from).join('\n'));
   return parts;
-}
-/** A line of a block, without the indentation that its fence has too. */
-function unindented(line, indent) {
-  let n = 0;
-  while (n < indent.length && line[n] === indent[n]) n++;
-  return line.slice(n);
 }
 function addWords(parts, text) {
   for (const block of text.split(/\n\s*\n/)) {

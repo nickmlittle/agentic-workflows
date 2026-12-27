@@ -53,8 +53,11 @@ def test_a_command_and_a_prompt_are_each_one_block_exactly_as_written():
     ("```\na\n`````", "a"),  # a longer fence closes it too
     ("```\na\n``` b\n```", "a\n``` b"),  # words after a fence: it isn't the end
     ("```\n        ```\n```", "        ```"),  # nor is one that's far in
-    ("1. Do this:\n   ```sh\n   if a\n     b\n\n  c\n   ```\n2. More", "if a\n  b\n\nc"),  # in a list, without its indentation
-    ("- ```\n  a\n    b\n  ```", "a\n  b"),
+    ("1. Do this:\n   ```sh\n   if a\n     b\n\n  c\n   ```\n2. More", "   if a\n     b\n\n  c"),  # in a list
+    ("- ```\n  a\n    b\n  ```", "  a\n    b"),
+    ("  ```\n  a\n    b\n  ```", "  a\n    b"),  # an indented fence takes nothing from the text
+    ("```\r\na\r\n\r\n  b\r\n```\r\n", "a\r\n\r\n  b"),  # the line break before the end isn't the text's own
+    ("```\r\na\r\n\r\n```", "a\r\n"),
     ("```\n```", ""),
 ])
 def test_where_a_block_begins_and_ends(text, found):
@@ -77,6 +80,14 @@ def test_a_fence_that_can_still_grow_closes_nothing():
     assert blocks("```\na\n```", live=True) == blocks("```\na\n``", live=True) == [("a", False)]
     assert blocks("```\na\n```\n", live=True) == blocks("```\na\n```") == [("a", True)]
     assert blocks("```\na\n```sh", live=True) == [("a\n```sh", False)]
+
+
+@pytest.mark.parametrize("line, shows", [
+    ("```", False), ("````", False), ("```` ", False), ("   ```", False),
+    ("``` ", True), ("```\r", True), ("```sh", True), ("    ````", True), ("~~~", True),
+])
+def test_a_last_line_is_left_out_only_while_it_can_become_the_end(line, shows):
+    assert blocks(f"````\na\n{line}", live=True) == [(f"a\n{line}" if shows else "a", False)]
 
 
 def test_every_way_of_coming_in_gives_the_same_blocks_once_closed():
@@ -243,6 +254,21 @@ def test_it_says_at_the_block_that_it_could_not_copy(how):
     """, one=said(TWO))
     assert refused == [["Copy", ""], ["Copy", COULDNT]] and told == COULDNT
     assert again == [["Copy", ""], ["Copied", ""]]
+
+
+def test_only_the_last_press_counts():
+    """Also if an earlier one is done later, or was done just before."""
+    got = page("""
+        const waits = []; clipboard.writeText = () => new Promise((then, fail) => waits.push({ then, fail }));
+        const look = () => out.push([shown().map((one) => [one.button, one.wrong]), tell.textContent]);
+        await says(one); await press(1); await press(1);
+        waits[1].fail(new Error('refused')); await settle(); await passes(100); look();
+        waits[0].then(); await settle(); await passes(100); look();
+        await press(1); waits[2].then(); await settle(); await press(1); await passes(100); look();
+        waits[3].fail(new Error('refused')); await settle(); await passes(3000); look();
+    """, one=said(TWO))
+    failed = [[["Copy", ""], ["Copy", COULDNT]], COULDNT]
+    assert got == [failed, failed, [[["Copy", ""], ["Copied", ""]], ""], failed]
 
 
 def test_no_button_until_the_block_is_closed_and_html_stays_text():

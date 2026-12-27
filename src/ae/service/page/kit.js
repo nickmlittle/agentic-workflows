@@ -37,6 +37,7 @@ export const bullets = (list) => prose(list.map((one) => `- ${one.replace(/\s*\n
 const COPIED = 2000; // ms that the button says so
 const COULDNT = 'Couldn\'t copy. Select the text to copy it yourself.';
 const copies = new Map(); // what came of pressing Copy, by the button's `data-f`. It's kept here, as the button may be drawn again
+const presses = new Map(); // the last press on each, as an earlier one may be done later
 /** A text to use elsewhere. Until it's closed it has no button, so that nobody copies half of it. */
 function drawBlock({ block, closed }, key) {
   const can = Boolean(key && closed), el = h('div', { class: 'block' }, h('pre', {}, block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
@@ -50,12 +51,14 @@ function showCopied(key, within = document) {
   pressed.nextElementSibling.hidden = how !== 'failed';
 }
 async function copy(key, text) {
-  const now = { how: 'copied' };
+  const now = { how: 'copied' }, isLast = () => presses.get(key) === now;
+  presses.set(key, now);
   say(''); // or the same words wouldn't be read out a second time
   try { await navigator.clipboard.writeText(text); } catch { now.how = 'failed'; } // also if there's no clipboard
+  if (!isLast()) return;
   copies.set(key, now);
   showCopied(key);
-  setTimeout(() => say(now.how === 'copied' ? 'Copied.' : COULDNT), 50);
+  setTimeout(() => { if (isLast()) say(now.how === 'copied' ? 'Copied.' : COULDNT); }, 50);
   if (now.how === 'copied') setTimeout(() => { if (copies.get(key) === now) { copies.delete(key); showCopied(key); } }, COPIED);
 }
 /** For screen readers. */
