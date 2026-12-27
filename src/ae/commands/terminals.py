@@ -179,6 +179,18 @@ def open_lead(
     conversation, if there is one. Without an answer, the owner is asked in the terminal. A new
     conversation takes over from the handover, if the last lead left one.
     """
+    with agents.only_lead(project) as free:
+        if not free:
+            raise AeError(
+                f"The lead of {project} is open on ae's page in the browser.",
+                "Talk to it there. For one here, first stop `ae app` with Ctrl-C in its window.",
+            )
+        return _open_lead(project, tell, about, pick_up, go_there)
+
+
+def _open_lead(
+    project: str, tell: worktrees.Tell, about: str, pick_up: Optional[bool], go_there: bool
+) -> str:
     chosen, tool, terminal = _choices()
     name = f"{project}-{agents.LEAD}"
     task = agents.has_name(name, agents.LEAD)

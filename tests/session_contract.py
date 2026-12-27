@@ -169,6 +169,67 @@ class SessionContract(Opens):
             assert data.pop("kind") == event.kind
             assert json.loads(json.dumps(data)) == json.loads(json.dumps(asdict(event)))
 
+    # What ae gives it and what it can't do
+
+    @pytest.fixture
+    def beans(self):
+        def grow(given):
+            if given["kind"] == "stones":
+                raise AeError("Stones don't grow.", "Try beans.")
+            if given["kind"] == "none":
+                raise KeyError("none")
+            return f"{given['kind']} in {threading.current_thread() is threading.main_thread()}"
+
+        takes = {"type": "object", "properties": {"kind": {"type": "string"}}, "required": ["kind"]}
+        return sessions.Tool("grow", "Grows “things”", takes, grow, what="garden", names="kind")
+
+    def test_gets_its_instructions_whole(self, open, start):
+        long = 'Grow “beans” & "peas".\n%PATH% $HOME `ls`\n' * 1000
+        agent = open(instructions=long)
+        assert agent.hears("told") == long
+        agent.session.stop()
+        assert open(agent.session.id, instructions=long).hears("told") == long
+
+    def test_knows_the_tools_of_ae(self, open, beans):
+        assert json.loads(open(tools=(beans,)).hears("tools")) == [[beans.name, beans.about, beans.takes]]
+
+    def test_uses_a_tool_of_ae(self, open, beans):
+        agent = open(tools=(beans,))
+        events = agent.turn('use grow {"kind": "beans"}')
+        doing, did = agent.only("doing", events), agent.only("did", events)
+        assert (doing.what, doing.about) == ("garden", "beans")
+        assert (did.id, did.worked, did.output) == (doing.id, True, "beans in False")
+        assert agent.only("said", events).text == "worked: beans in False"
+        assert not [event for event in events if event.kind == "asks"]
+
+    @pytest.mark.parametrize("kind, said", [("stones", "Stones don't grow. Try beans."), ("none", "KeyError")])
+    def test_a_tool_of_ae_that_fails_tells_the_agent(self, open, beans, kind, said):
+        agent = open(tools=(beans,))
+        events = agent.turn(f'use grow {{"kind": "{kind}"}}')
+        assert not agent.only("did", events).worked
+        assert agent.only("said", events).text.startswith("failed: ") and said in agent.only("said", events).text
+        assert agent.hears("say hello") == "hello"
+
+    def test_one_that_may_not_run_a_command_is_refused_without_asking(self, open, folder):
+        agent = open(limits=sessions.Limits(never=("git push *",)))
+        agent.answer = sessions.Answer(yes=True)
+        events = agent.turn("run echo hi && git push")
+        assert not [event for event in events if event.kind == "asks" or event.kind == "did" and event.worked]
+        assert [event.text for event in agent.turn("run echo hi") if event.kind == "asks"] == ["echo hi"]
+
+    def test_one_that_may_write_in_one_folder_asks_there_and_is_refused_elsewhere(self, open, folder):
+        (folder / "notes").mkdir()
+        agent = open(limits=sessions.Limits(edits=False, writes_in=folder / "notes"))
+        agent.answer = sessions.Answer(yes=True)
+        for file in ("prices.txt", str(folder / "prices.txt"), "notes/../prices.txt", "notes"):
+            events = agent.turn(f"edit {file}")
+            assert not [event for event in events if event.kind == "asks"], file
+            assert not agent.only("did", events).worked
+        for file in ("notes/prices.txt", str(folder / "notes" / "new" / "prices.txt")):
+            events = agent.turn(f"edit {file}")
+            assert agent.only("asks", events).text == file
+            assert agent.only("did", events).worked
+
     def test_nothing_is_not_sent(self, open):
         agent = open()
         with pytest.raises(AeError):

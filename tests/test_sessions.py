@@ -3,7 +3,9 @@
 What needs a real program is in `test_session_programs.py`.
 """
 
+import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +15,8 @@ import standin_sessions
 from session_contract import InProcess, SessionContract
 
 from ae import sessions
-from ae.sessions import claude, codex, program
+from ae.errors import AeError
+from ae.sessions import claude, codex, never, program
 
 
 
@@ -46,6 +49,26 @@ class TestClaude(SessionContract):
         chosen = args(model="haiku", effort="low", permissions="auto")
         for option, value in (("--model", "haiku"), ("--effort", "low"), ("--permission-mode", "auto")):
             assert chosen[chosen.index(option) + 1] == value
+
+    def test_one_that_may_not_edit_has_no_tool_for_it(self, open, folder):
+        notes = folder / "notes.txt"
+        notes.touch()
+        agent = open(limits=sessions.Limits(edits=False, never=("git push *",), may_read=(folder, notes)))
+        args = json.loads(agent.hears("args"))
+        assert not {"Edit", "Write", "NotebookEdit"} & set(args[args.index("--tools") + 1].split(","))
+        assert "--strict-mcp-config" in args  # nor one of an add-on
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
+        assert {"Edit", "Write", "NotebookEdit", "Bash(git push *)", "PowerShell(git push *)"} <= set(rules["deny"])
+        assert [rule.endswith(end) for rule, end in zip(rules["allow"], ("a shop/**)", "a shop/notes.txt)"))]
+        agent.session.stop()
+        assert not Path(args[args.index("--settings") + 1]).exists()
+
+    def test_one_that_may_write_in_one_folder_is_always_asked(self, open, folder):
+        agent = open(limits=sessions.Limits(edits=False, writes_in=folder))
+        args = json.loads(agent.hears("args"))
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
+        assert {"Edit", "Write"} <= set(args[args.index("--tools") + 1].split(","))
+        assert (rules["ask"], rules["deny"]) == (["Edit", "Write", "Task", "Agent"], ["NotebookEdit"])
 
     @pytest.fixture
     def resumed(self, open):
@@ -110,6 +133,29 @@ class TestCodex(SessionContract):
         assert (chosen["model"], chosen["effort"]) == ("small", "low")
         assert "approvalsReviewer" not in chosen
 
+    def test_one_that_may_not_edit_is_refused_without_asking(self, open):
+        agent = open(limits=sessions.Limits(edits=False), permissions="auto")
+        assert json.loads(agent.hears("settings"))["sandbox"] == "read-only"
+        events = agent.turn("edit beans.txt")
+        assert not [event for event in events if event.kind == "asks"]
+        assert not agent.only("did", events).worked
+
+    def test_the_owners_own_rules_do_not_let_it_run_what_it_may_never(self, open, folder):
+        """Codex doesn't ask ae about what those allow, so only its hook can refuse it."""
+        agent = open(limits=sessions.Limits(never=("mkdir *",)))
+        assert "blocked" in agent.hears("always mkdir beans")
+        assert not (folder / "beans").exists()
+        assert agent.only("did", agent.turn("always echo hi")).worked
+        agent.session.stop()
+        again = open(agent.session.id, limits=sessions.Limits(never=("mkdir *",)))
+        assert "blocked" in again.hears("always mkdir beans")
+
+    def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home):
+        (home / "no-hooks").touch()
+        with pytest.raises(AeError, match="kept from"):
+            open(limits=sessions.Limits(never=("mkdir *",)))
+        assert open().hears("say hello") == "hello"
+
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()
         events = agent.turn("secret")
@@ -139,8 +185,8 @@ class TestCodex(SessionContract):
 
 
 @pytest.mark.parametrize("tool, given, text, detail", [
-    ("Write", {"file_path": "a.txt", "content": "all of it"}, "a.txt", "all of it"),
-    ("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": "x = 1"}, "a.ipynb", "x = 1"),
+    ("Write", {"file_path": "a.txt", "content": "all of it"}, "a.txt", "+all of it"),
+    ("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": "x = 1"}, "a.ipynb", "+x = 1"),
     ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b"}, "a.txt", "-a\n+b"),
     ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b", "replace_all": True},
      "a.txt", "Everywhere in the file:\n-a\n+b"),
@@ -184,3 +230,32 @@ def test_codex_says_when_a_yes_counts_for_more_than_one_file(tmp_path):
     asks = codex._question("item/fileChange/requestApproval", given, tmp_path, "a.txt\n-a\n+b")
     assert asks.text == "a.txt"
     assert asks.detail == "A yes may also count for later changes in /another\n-a\n+b"
+
+
+@pytest.mark.parametrize("told, refused", [
+    ({"tool_name": "Bash", "tool_input": {"command": "cd x && git push origin main"}}, True),
+    ({"tool_name": "Bash", "tool_input": {"command": ["git", "push"]}}, True),
+    ({"tool_name": "Bash", "tool_input": {"command": "git status"}}, False),
+    ({"tool_name": "apply_patch", "tool_input": {"command": "+Run git push afterwards"}}, False),
+    ({"tool_name": "look_up", "tool_input": {"words": "git push"}}, False),
+    ({"tool_name": "look_up"}, False),
+])
+def test_what_codex_is_told_before_each_step(told, refused):
+    assert bool(never.refusal(told, ["git push *"])) == refused
+
+
+def test_codex_lets_a_lead_use_none_of_the_owners_add_ons():
+    told = {"tool_name": "mcp__github__merge_pull_request", "tool_input": {"number": 3}}
+    assert "deny" in never.refusal(told, [], add_ons=False)
+    assert not never.refusal(told, [], add_ons=True)
+    assert not never.refusal({"tool_name": "look_up", "tool_input": {}}, [], add_ons=False)
+    command = never.hook(["git push *"], add_ons=False)["command"]
+    done = subprocess.run(command, shell=True, input=json.dumps(told), capture_output=True, text=True)
+    assert '"deny"' in done.stdout
+
+
+def test_a_claude_helper_of_one_that_may_not_edit_works_only_here():
+    held = SimpleNamespace(_start=SimpleNamespace(limits=sessions.Limits(edits=False)))
+    asked = {given: asyncio.run(claude.ClaudeSession._may_it(held, "Agent", {"prompt": "x", **more}, None))
+             for given, more in (("plain", {}), ("cloud", {"isolation": "remote"}), ("copy", {"isolation": "worktree"}))}
+    assert {name: how.behavior for name, how in asked.items()} == {"plain": "allow", "cloud": "deny", "copy": "deny"}

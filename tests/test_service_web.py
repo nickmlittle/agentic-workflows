@@ -41,6 +41,18 @@ class StandIn(service.Runner):
     def stop(self, conversation):
         self._note("stop", conversation)
 
+    def opened(self, conversation):
+        self._note("opened", conversation)
+
+    def again(self, conversation):
+        self._note("again", conversation)
+
+    def fresh(self, conversation):
+        self._note("fresh", conversation)
+
+    def retry(self, decision, part):
+        self._note("retry", decision, part)
+
     def close(self):
         # Its agents' last words can still be saved.
         self.told.append(("close", self.store.state()["rev"]))
@@ -126,15 +138,25 @@ EVERY_REQUEST = [
     ("POST", "say", {"conversation": "{chat}", "text": "Beans", "once": "1"}),
     ("POST", "answer", {"decision": "{decision}", "words": "yes"}),
     ("POST", "stop", {"conversation": "{chat}"}),
+    ("GET", "folders", None),
+    ("POST", "take_back", {"entry": "{entry}"}),
+    ("POST", "seen", {"conversation": "{chat}", "place": 1}),
+    ("POST", "opened", {"conversation": "{chat}"}),
+    ("POST", "again", {"conversation": "{chat}"}),
+    ("POST", "fresh", {"conversation": "{chat}"}),
+    ("POST", "retry", {"decision": "{decision}", "part": "1"}),
 ]
 
 
 @pytest.fixture(params=EVERY_REQUEST, ids=[f"{one[0]} {one[1].split('?')[0]}" for one in EVERY_REQUEST])
 def request_of(request, served, chat):
     """Each request there is, as (path, body, headers) that would work."""
-    decision = served.store.ask(chat, "Beans?")["id"]
-    method, path, body = json.loads(
-        json.dumps(request.param).replace("{chat}", chat).replace("{decision}", decision))
+    decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
+    given = {"{chat}": chat, "{decision}": decision, "{entry}": entry}
+    text = json.dumps(request.param)
+    for name, id in given.items():
+        text = text.replace(name, id)
+    method, path, body = json.loads(text)
     return method, path, body
 
 
@@ -719,3 +741,116 @@ def test_closing_ends_it_for_a_page_that_is_connected_or_waiting(home, page):
         ask(served.url)
     idle.close()
     waits.close()
+
+
+# Opening the page, without the key.
+
+
+def key_for(served, code, **headers):
+    answer = ask(f"{here(served)}/api/key", "POST", {"code": code}, **headers)
+    return answer.status, json.loads(answer.body)
+
+
+def code_of(url):
+    return url.split("#code=")[1]
+
+
+@pytest.fixture
+def shown(served):
+    """The addresses that were opened in the owner's browser."""
+    shown = []
+    served.open_page = shown.append
+    return shown
+
+
+def ask_to_open(served, body=None, **headers):
+    headers = {"X_AE_Open": "1", **headers}
+    return ask(f"{here(served)}/api/open", "POST", {} if body is None else body, **headers)
+
+
+def test_a_code_gives_the_page_its_key_once(served):
+    url = served.one_time_url()
+    assert key_of(served) not in url
+    assert key_for(served, code_of(url), Origin=here(served)) == (200, {"key": key_of(served)})
+    assert key_for(served, code_of(url))[0] == 403
+
+
+def test_a_late_code_is_refused(served, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(served.server.codes, "_clock", lambda: now[0])
+    code = code_of(served.one_time_url())
+    now[0] += web.CODE_LASTS
+    assert key_for(served, code)[0] == 403
+    now[0] -= 1
+    assert key_for(served, code)[0] == 403  # the late use was its one use
+
+
+def test_a_guess_is_refused_and_does_not_keep_the_owner_out(served):
+    for guess in ("", "x", "é", "x" * 43):
+        assert key_for(served, guess)[0] in (400, 403)  # also before there is one
+    code = code_of(served.one_time_url())
+    for guess in ("x", code[:-1], code + "x", code.swapcase()):
+        status, answer = key_for(served, guess)
+        assert (status, list(answer)) == (403, ["error"])
+    assert key_for(served, code)[0] == 200
+
+
+def test_only_the_last_code_works(served):
+    first, second = code_of(served.one_time_url()), code_of(served.one_time_url())
+    assert key_for(served, first)[0] == 403
+    assert key_for(served, second)[0] == 200
+
+
+def test_a_code_is_not_a_key_and_does_not_work_elsewhere(served):
+    code = code_of(served.one_time_url())
+    assert api(served, "state", X_AE_Key=code)[0] == 403
+    assert key_for(served, code, Origin="https://evil.example")[0] == 403
+    assert key_for(served, code, Host="evil.example")[0] == 403
+    assert ask(f"{here(served)}/api/key?code={code}").status == 403
+    assert key_for(served, code)[0] == 200
+
+
+def test_asking_for_the_page_opens_it_and_tells_nothing(served, shown):
+    answer = ask_to_open(served)
+    assert (answer.status, answer.body) == (200, b"{}")
+    (url,) = shown
+    everything = answer.body.decode() + str(answer.getheaders())
+    assert code_of(url) not in everything and key_of(served) not in everything and "code" not in everything
+    assert key_for(served, code_of(url))[0] == 200
+
+
+def test_the_page_is_not_opened_again_and_again(served, shown):
+    for _ in range(5):
+        assert ask_to_open(served).status == 200
+    assert len(shown) == 1
+
+
+@pytest.mark.parametrize("wrong", [
+    {"X_AE_Open": []}, {"X_AE_Open": "2"}, {"Origin": "https://evil.example"}, {"Host": "evil.example"},
+    {"Content_Type": "text/plain"}, {"body": {"url": "https://evil.example"}},
+])
+def test_another_site_cannot_have_the_page_opened(served, shown, wrong):
+    assert ask_to_open(served, wrong.pop("body", None), **wrong).status in (400, 403)
+    assert ask(f"{here(served)}/api/open", X_AE_Open="1").status in (403, 404)
+    assert shown == []
+
+
+def test_folders_to_choose_from_are_those_no_project_has(served, repo):
+    assert api(served, "folders")[1] == {"folders": [{"name": repo.name, "path": str(repo)}]}
+    api(served, "project", {"name": "Shop", "folders": [str(repo)], "once": "1"})
+    assert api(served, "folders")[1] == {"folders": []}
+
+
+def test_what_the_page_asks_of_a_lead_is_passed_on(served, chat):
+    for name in ("opened", "again", "fresh"):
+        assert api(served, name, {"conversation": chat}) == (200, {})
+        assert api(served, name, {"conversation": "nowhere"})[0] == 400
+    one = served.store.ask(chat, "Beans?")["id"]
+    assert api(served, "retry", {"decision": one, "part": "2"})[0] == 200
+    assert served.runner.told == [("opened", chat), ("again", chat), ("fresh", chat), ("retry", one, "2")]
+
+
+def test_what_was_seen_is_kept(served, chat):
+    api(served, "say", {"conversation": chat, "text": "Beans", "once": "1"})
+    assert api(served, "seen", {"conversation": chat, "place": 1})[0] == 200
+    assert api(served, "state")[1]["conversations"][0]["seen"] == 1

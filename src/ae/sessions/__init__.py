@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from queue import SimpleQueue
-from typing import Any, ClassVar, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Callable, ClassVar, Iterable, Iterator, Mapping, Sequence
 
 from ae import process
 from ae.errors import AeError
@@ -62,6 +62,41 @@ class Closed(AeError):
 
 
 @dataclass(frozen=True)
+class Tool:
+    """Something that ae does for the agent, in this program. So the agent needs no key for it."""
+
+    name: str
+    about: str  # for the agent: when to use it
+    takes: Mapping[str, Any]  # a JSON Schema of what it's given
+    # What the agent is told. An `AeError` is told too, as a tool that failed. In a thread of its own.
+    does: Callable[[Mapping[str, Any]], str]
+    what: str = OTHER  # how `Doing` names it, and which of the things it's given says more
+    names: str = ""
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What an agent can't do, whatever it's told. This catches slips. It isn't a sandbox.
+
+    `never` are commands as Claude Code's rules write them: `*` stands for anything.
+    """
+
+    edits: bool = True  # without, it gets no tool that changes files. A command still could
+    never: Sequence[str] = ()
+    may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
+    writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time
+
+    def may_change(self, folder: Path, *files: str) -> bool:
+        """Whether it may ask the owner to change these. They can be written from `folder` on."""
+        if self.edits:
+            return True
+        if not self.writes_in or not files:
+            return False
+        inside = self.writes_in.resolve()  # wherever a link in it leads
+        return all(file and inside in (folder / file).resolve().parents for file in files)
+
+
+@dataclass(frozen=True)
 class Start:
     name: str  # what other agents call it. It's how `ae` knows that an agent runs it
     folder: Path
@@ -71,6 +106,9 @@ class Start:
     model: str = AUTO
     effort: str = AUTO
     permissions: str = "ask"
+    instructions: str = ""  # kept for the whole conversation, also when the tool shortens that
+    tools: Sequence[Tool] = ()
+    limits: Limits = Limits()
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:
@@ -162,6 +200,7 @@ class Asks(Event):
     detail: str = ""  # the change to a file, or its reason
     # For a choice: {"question", "options": [{"label", "detail"}], "many"}. Own words will do too.
     questions: tuple[Mapping[str, Any], ...] = ()
+    usual: bool = True  # for a command: it begins by itself, in the session's own folder
 
 
 @dataclass(frozen=True)
@@ -435,6 +474,28 @@ def stop_all() -> None:
 
 def get(name: str) -> SessionTool:
     return load(__name__, NAMES, name, "an AI tool")()
+
+
+def use(tools: Iterable[Tool], name: str, given: Any) -> tuple[bool, str]:
+    """Whether it worked, and what to tell the agent."""
+    for tool in tools:
+        if tool.name == name:
+            try:
+                return True, tool.does(given if isinstance(given, dict) else {})
+            except AeError as error:
+                return False, f"{error} {error.next_step}".strip()
+            except Exception as error:  # the agent can go on without it
+                return False, f"That didn't work: {type(error).__name__}: {error}"
+    return False, f"There's no {name}."
+
+
+def named(tools: Iterable[Tool], name: str, given: Any) -> tuple[str, str]:
+    """How `Doing` tells of one."""
+    for tool in tools:
+        if tool.name == name:
+            more = given.get(tool.names) if isinstance(given, dict) else None
+            return tool.what, str(more or "")
+    return OTHER, name
 
 
 def new_id() -> str:

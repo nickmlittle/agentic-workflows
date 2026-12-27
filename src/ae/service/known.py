@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ae import settings
+from ae import settings, worktrees
 from ae.errors import AeError
 
 
@@ -15,6 +15,25 @@ def names() -> list[str]:
         return sorted(file.stem for file in found if not file.name.startswith("."))
     except OSError as error:
         raise AeError(f"Can't look for ae's projects: {error}") from error
+
+
+def in_terminal(folders: list[str]) -> str:
+    """What the terminal ae calls a project with these folders: it knows the repos in the projects folder.
+
+    So its tickets are the same in both, and it can't have a lead in each.
+    """
+    try:
+        found = worktrees.main_checkouts() if folders else []
+    except (AeError, OSError):
+        return ""
+    return next((path.name for path in found if _same(path, folders[0])), "")
+
+
+def _same(path: Path, folder: str) -> bool:
+    try:
+        return path.samefile(folder)
+    except OSError:
+        return False
 
 
 def with_folders(projects: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
@@ -32,7 +51,8 @@ def with_folders(projects: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
     for project in projects:
         folders = [Path(folder) for folder in project["folders"]]
         if place and project["settings"]:
-            folders.insert(0, place / project["settings"])
+            main = place / project["settings"]
+            folders = [main, *(folder for folder in folders if not _same(main, str(folder)))]
         told.append({**project, "folders": [_folder(folder) for folder in folders]})
     return told, problem
 
@@ -46,3 +66,13 @@ def _is_there(path: Path) -> bool:
         return path.exists()
     except OSError:  # such as one that ae may not look in
         return False
+
+
+def not_yet(projects: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The repositories in the projects folder that aren't anyone's yet, to choose from."""
+    taken = {Path(one["path"]) for project in with_folders(projects)[0] for one in project["folders"]}
+    try:
+        found = worktrees.main_checkouts()
+    except (AeError, OSError):
+        return []
+    return [{"name": path.name, "path": str(path)} for path in sorted(found) if path not in taken]

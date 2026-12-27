@@ -10,21 +10,25 @@ import asyncio
 import contextlib
 import json
 import logging
+import shutil
+import tempfile
 import threading
 import uuid
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as TooLate
 from pathlib import Path
-from typing import Any, AsyncIterator, Mapping
+from typing import Any, AsyncIterator, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN, SEARCH,
-    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
-    new_id, reason,
+    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Tool,
+    Used, named, new_id, reason, use,
 )
+from ae.rules import commands
 from ae.sessions.program import Program
 from ae.settings import AUTO
+from ae.tools.claude import _commands, _inside, _place
 
 ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
 
@@ -44,6 +48,13 @@ DOES = {
     "Agent": (HELPER, "description"),
 }
 ASKS = "AskUserQuestion"
+OURS = "ae"  # what ae's own tools are kept under
+# What one that may not edit has besides ae's own. No other of its tools, and no add-ons of the
+# owner's, as those could change something too.
+ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent",
+              "Skill", "TaskStop")
+WRITES = ("Edit", "Write")
+HELPERS = ("Task", "Agent")
 # How long each part of the allowance is for, in hours.
 ALLOWANCES = {"five_hour": 5, "seven_day": 168}
 
@@ -73,6 +84,7 @@ class ClaudeSession(Session):
         # Without this, Python prints what the SDK logs.
         logging.getLogger("claude_agent_sdk").addHandler(logging.NullHandler())
         self._tool = tool
+        self._start = start
         self._waiting: dict[str, asyncio.Future] = {}  # questions
         self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
         self._message = ""  # the one it's writing
@@ -89,7 +101,14 @@ class ClaudeSession(Session):
         wanted = session or str(uuid.uuid4())
         self._loop = asyncio.new_event_loop()
         self._ready: Future[None] = Future()
-        self._transport = _transport(_command(path, start, session, wanted), start, self._loop, self)
+        self._files = Path(tempfile.mkdtemp(prefix="ae-session-"))  # for as long as it runs
+        try:
+            command = _command(path, start, session, wanted, self._files)
+            self._transport = _transport(command, start, self._loop, self)
+        except BaseException:
+            self._loop.close()
+            shutil.rmtree(self._files, ignore_errors=True)
+            raise
         self._program = self._transport.program
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -127,6 +146,7 @@ class ClaudeSession(Session):
                 self._ready.set_exception(error)
         finally:
             self._program.stop()
+            shutil.rmtree(self._files, ignore_errors=True)
             self._ends(why)
             with contextlib.suppress(Exception):
                 self._loop.run_until_complete(self._loop.shutdown_asyncgens())
@@ -136,7 +156,10 @@ class ClaudeSession(Session):
     async def _talk(self) -> str:
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ClaudeSDKError
 
-        self._client = ClaudeSDKClient(ClaudeAgentOptions(can_use_tool=self._may_it), self._transport)
+        options = ClaudeAgentOptions(can_use_tool=self._may_it)
+        if self._start.tools:
+            options.mcp_servers = {OURS: _server(self._start.tools)}
+        self._client = ClaudeSDKClient(options, self._transport)
         await self._client.connect()
         try:
             account = (await self._client.get_server_info() or {}).get("account") or {}
@@ -222,6 +245,20 @@ class ClaudeSession(Session):
     # What it says
 
     async def _may_it(self, tool: str, given: dict[str, Any], context: Any) -> Any:
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+        # Its rules have refused these by now, unless a company's policy keeps ae's from counting.
+        command = str(given.get("command") or "") if _action(tool, given)[0] == RUN else ""
+        if commands.is_one_of(command, self._start.limits.never):
+            return PermissionResultDeny(message="You can't do that yourself.")
+        what, about = _action(tool, given)
+        if what == EDIT and not self._start.limits.may_change(self._start.folder, about):
+            return PermissionResultDeny(message="You can't change that file.")
+        if tool in HELPERS and not self._start.limits.edits:
+            # In a copy of the project, or in the cloud, it would have limits of its own.
+            if given.get("isolation"):
+                return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
+            return PermissionResultAllow(updated_input=given)
         id = new_id()
         waiting = self._waiting[id] = self._loop.create_future()
         self._given[id] = given
@@ -258,7 +295,11 @@ class ClaudeSession(Session):
                     self._has_said = True
                     self._said(id, block.text)
                 elif isinstance(block, sdk.ToolUseBlock) and block.name != ASKS:  # that's told as a question
-                    what, about = _action(block.name, block.input)
+                    ours = block.name.removeprefix(f"mcp__{OURS}__")
+                    what, about = (
+                        named(self._start.tools, ours, block.input) if ours != block.name
+                        else _action(block.name, block.input)
+                    )
                     self._doing(block.id, what, about)
         elif isinstance(message, sdk.UserMessage):
             for block in message.content if isinstance(message.content, list) else []:
@@ -346,8 +387,12 @@ class ClaudeSession(Session):
                 self._turn_ends(FAILED, why)
 
 
-def _command(path: Path, start: Start, session: str, wanted: str) -> list[str]:
-    """What the SDK itself would run. "default" is passed too, as it may otherwise start in auto mode."""
+def _command(path: Path, start: Start, session: str, wanted: str, files: Path) -> list[str]:
+    """What the SDK itself would run. "default" is passed too, as it may otherwise start in auto mode.
+
+    Longer things go in `files`, as Windows takes only so much in a command, and `claude` can be a
+    .cmd there, to which some characters mean something else.
+    """
     mode = {"ask": "default", "auto": "auto"}[start.permissions]
     command = [str(path), "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]
     command += ["--include-partial-messages", "--permission-prompt-tool", "stdio"]
@@ -356,7 +401,51 @@ def _command(path: Path, start: Start, session: str, wanted: str) -> list[str]:
         command += ["--model", start.model]
     if start.effort != AUTO:
         command += ["--effort", start.effort]
+
+    def in_file(name: str, text: str) -> str:
+        (files / name).write_text(text, encoding="utf-8", newline="\n")
+        return str(files / name)
+
+    if start.instructions:
+        command += ["--append-system-prompt-file", in_file("instructions.txt", start.instructions)]
+    if start.tools:
+        servers = {"mcpServers": {OURS: {"type": "sdk", "name": OURS}}}
+        command += ["--mcp-config", in_file("tools.json", json.dumps(servers))]
+    if not start.limits.edits:
+        also = WRITES if start.limits.writes_in else ()
+        command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
+    rules = _rules(start)
+    if rules:
+        command += ["--settings", in_file("settings.json", json.dumps({"permissions": rules}))]
     return command
+
+
+def _rules(start: Start) -> dict[str, list[str]]:
+    """Those that refuse count over any of the owner's that allow."""
+    allow = [f"mcp__{OURS}"] if start.tools else []
+    for place in start.limits.may_read:
+        allow.append(f"Read({_inside(place) if place.is_dir() else _place(place)})")
+    deny = _commands(*start.limits.never)
+    if not start.limits.edits:
+        deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
+    # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
+    ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
+    ask += [] if start.limits.edits else HELPERS  # for `_may_it`
+    return {name: rules for name, rules in (("allow", allow), ("deny", deny), ("ask", ask)) if rules}
+
+
+def _server(tools: Sequence[Tool]) -> Any:
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+
+    def made(one: Tool) -> Any:
+        @tool(one.name, one.about, dict(one.takes))
+        async def run(given: dict[str, Any]) -> dict[str, Any]:
+            worked, said = await asyncio.to_thread(use, tools, one.name, given)
+            return {"content": [{"type": "text", "text": said}], "is_error": not worked}
+
+        return run
+
+    return create_sdk_mcp_server(OURS, tools=[made(one) for one in tools])
 
 
 def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop, session: ClaudeSession):
@@ -435,7 +524,7 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
     if tool == "ExitPlanMode":
         return Asks(id, PERMISSION, what, "Go ahead with this plan", str(given.get("plan") or ""))
     if tool in ("Write", "NotebookEdit"):
-        detail = str(given.get("content") or given.get("new_source") or "")
+        detail = "\n".join(f"+{line}" for line in str(given.get("content") or given.get("new_source") or "").splitlines())
     elif tool == "Edit":
         old, new = (str(given.get(name) or "").splitlines() for name in ("old_string", "new_string"))
         detail = "\n".join([*(f"-{line}" for line in old), *(f"+{line}" for line in new)])

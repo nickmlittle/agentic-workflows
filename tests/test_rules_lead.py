@@ -1,0 +1,131 @@
+"""What a lead may do, what a new one is told, and what ae does next with it."""
+
+import pytest
+
+from ae.rules import commands, lead
+from ae.rules.lead import Now
+
+
+@pytest.mark.parametrize("command", [
+    "git commit -m x", "git -C . commit", "git push", "git merge beans", "gh pr merge 3", "gh pr create",
+    "ae ticket new Beans", "ae ticket status 3 done", "gh issue close 3", "ae send shop-lead hi",
+])
+def test_a_lead_never_does_these(command):
+    assert commands.is_one_of(command, lead.NEVER)
+
+
+@pytest.mark.parametrize("command", ["git log", "git diff", "ae ticket show 3", "ae ticket list", "gh issue view 3",
+                                     "npm test"])
+def test_a_lead_may_ask_for_these(command):
+    assert not commands.is_one_of(command, lead.NEVER)
+
+
+@pytest.mark.parametrize("now, step", [
+    (Now(has_words=False), lead.WAIT),
+    (Now(has_words=False, wanted=True), lead.START),
+    (Now(has_words=True), lead.START),
+    (Now(has_words=True, known=True), lead.RESUME),
+    (Now(has_words=True, running=True), lead.SEND),
+    (Now(has_words=False, wanted=True, running=True), lead.WAIT),
+    (Now(has_words=True, running=True, busy=True), lead.WAIT),
+    (Now(has_words=True, trust=None), lead.ASK_TRUST),
+    (Now(has_words=True, trust=None, asked_trust=True), lead.WAIT),
+    (Now(has_words=True, trust=False), lead.WAIT),
+    (Now(has_words=True, trust=False, asked_trust=True), lead.WAIT),
+    (Now(has_words=True, running=True, held_until=9, time=5), lead.WAIT),
+    (Now(has_words=True, running=True, held_until=9, time=9), lead.SEND),
+])
+def test_what_comes_next(now, step):
+    assert lead.next_step(now) == step
+
+
+def row(id, question, choices=("1",), **more):
+    return {"id": id * 4, "question": question, "kind": "question", "state": "answered", "words": "", "about": {},
+            "options": [{"id": "1", "label": "Beans"}, {"id": "2", "label": "Peas"}],
+            "choices": list(choices) if choices is not None else None, "pick_why": "", "replaces": None,
+            "replaces_why": "", "asked": "2026-03-01T10", "answered": "2026-03-02T10", "outcome": {}, **more}
+
+
+TICKET = {"id": "7", "title": "Water", "type": "feature", "priority": "high", "status": "idea", "parent": "",
+          "blocked_by": ("3",)}
+
+
+def part(text, title):
+    return next(one for one in text.split("\n\n") if one.startswith(title))
+
+
+def test_a_new_lead_is_told_how_each_decision_stands():
+    rows = [
+        row("a1", "What first?", pick_why="They grow fast"),
+        row("b2", "What after all?", ["2"], replaces="a1" * 4, replaces_why="Slugs ate the beans"),
+        row("c3", "Which bed?", None, state="open", answered=None),
+        row("d4", "Run ls", kind="permission"), row("e5", "Gone?", None, state="withdrawn"),
+    ]
+    told = lead.briefing("Garden", rows, [TICKET], [])
+    counts, replaced = part(told, "Decided"), part(told, "Replaced")
+    assert "b2b2b2b2 (counts now, 2026-03-02): What after all? The owner chose: Peas. Not chosen: Beans" in counts
+    assert "Replaces a1a1a1a1. Why it was asked: Slugs ate the beans" in counts
+    assert "a1a1a1a1 (replaced" in replaced and "Replaced by b2b2b2b2, because: Slugs ate the beans" in replaced
+    assert "They grow fast" in replaced
+    assert "Which bed? Not answered yet. The choices: Beans; Peas" in part(told, "Still open")
+    assert "Run ls" not in told and "Gone?" not in told
+    assert "- 7 Water (feature, high, idea, waits for 3)" in part(told, "Open tickets")
+
+
+def test_a_contradiction_is_shown_and_not_settled():
+    told = lead.briefing("Garden", [row("a1", "What first?"), row("b2", "What first?", ["2"])], [], [])
+    against = part(told, "These contradict")
+    assert "a1a1a1a1 says “Beans” and b2b2b2b2 says “Peas”" in against and "Nothing on record says which" in against
+    assert "contradict" not in lead.briefing("Garden", [row("a1", "What first?")], [], [])
+
+
+def test_nothing_on_record_says_so():
+    told = lead.briefing("Garden", [], [], [])
+    assert told.count("- Nothing.") == 5
+
+
+def test_what_the_owner_agreed_to_and_what_they_refused():
+    changes = [{"id": "1", "what": "Raise 7", "title": "Water"}, {"id": "2", "what": "Close 8", "title": "Weed"}]
+    rows = [
+        row("a1", "Beans go first", None, kind="said", words="beans first", options=[]),
+        row("b2", "Tidy up", ["1"], kind="tickets", about={"name": "Tidy up", "changes": changes}),
+    ]
+    told = lead.briefing("Garden", rows, [], [])
+    assert "The owner said, without being asked: “beans first”" in told
+    assert "Approved: Raise 7. Refused: Close 8" in told
+
+
+def test_it_stays_short():
+    rows = [row(f"{number:02}", f"Question {number}?") for number in range(90)]
+    messages = [{"by": "owner", "text": "word " * 9000, "made": "2026-03-01"}] * 90
+    tickets = [{**TICKET, "id": str(number)} for number in range(200)]
+    told = lead.briefing("Garden", rows, tickets, messages)
+    assert "50 older decisions aren't here" in told and "And 140 more" in told
+    assert "Question 89?" in told and "Question 49?" not in told
+    assert len(told) < 30_000
+
+
+def test_tickets_that_cannot_be_read_are_not_said_to_be_none():
+    assert "couldn't read them: No network" in lead.briefing("Garden", [], [], [], problem="No network")
+
+
+def test_an_answer_for_the_lead():
+    assert lead.answer_told(row("a1", "What first?", words="in May")) == (
+        "The owner answered your question a1a1a1a1, “What first?”: Beans: in May")
+    replaced = row("b2", "Change?", ["2"], replaces="a1" * 4, replaces_why="x")
+    assert lead.answer_told(replaced).endswith("a1a1a1a1 is replaced by this one.")
+    kept = {**replaced, "options": [*replaced["options"], {"id": "keep", "label": "Keep it"}], "choices": ["keep"]}
+    assert lead.answer_told(kept).endswith("a1a1a1a1 still counts.")
+
+
+def test_what_came_of_a_set_for_the_lead():
+    changes = [{"id": str(number), "what": what, "title": "t"} for number, what in enumerate("abcd")]
+    one = row("b2", "Tidy", ["0", "1", "2"], kind="tickets", about={"name": "Tidy", "changes": changes},
+              words="Not d", outcome={"0": {"state": "made", "made": ["12"]}, "1": {"state": "failed", "why": "No"}})
+    assert lead.answer_told(one).splitlines() == [
+        "The owner decided on your ticket changes “Tidy”.", "- a, t: made as 12", "- b, t: failed: No",
+        "- c, t: not made yet", "- d, t: not approved", "The owner added: Not d"]
+
+
+def test_what_ae_says_comes_first_and_is_marked():
+    assert lead.together(["Hi", "There"], ["Made."]) == "[from ae] Made.\n\nHi\n\nThere"

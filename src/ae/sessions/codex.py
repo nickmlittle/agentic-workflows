@@ -20,8 +20,10 @@ from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
-    new_id, reason,
+    named, new_id, reason, use,
 )
+from ae.rules import commands
+from ae.sessions import never
 from ae.sessions.program import Program
 from ae.settings import AUTO
 
@@ -61,12 +63,14 @@ class CodexSession(Session):
 
     def __init__(self, tool: Codex, path: Path, start: Start, session: str) -> None:
         super().__init__()
+        self._start = start
         self._folder = start.folder
         self._effort = {} if start.effort == AUTO else {"effort": start.effort}
         self._requests: dict[int, Future] = {}
         self._last = 0
         self._asked: dict[str, tuple[Any, str, Mapping[str, Any]]] = {}  # question -> its own id for it
         self._changes: dict[str, str] = {}  # of files, by the action that makes them
+        self._changing: dict[str, tuple[str, ...]] = {}  # which files
         self._turn = ""
         self._idle = threading.Event()
         self._sending = threading.Lock()
@@ -83,7 +87,7 @@ class CodexSession(Session):
     def _starts(self, tool: Codex, start: Start, session: str) -> None:
         self._request("initialize", {
             "clientInfo": {"name": "ae", "title": "ae", "version": metadata.version("agentic-workflows")},
-            "capabilities": {"experimentalApi": False, "requestAttestation": False},
+            "capabilities": {"experimentalApi": bool(start.tools), "requestAttestation": False},
         }, STARTS_WITHIN)
         self._write({"method": "initialized"})
         account = self._request("account/read", {"refreshToken": False})
@@ -92,6 +96,12 @@ class CodexSession(Session):
         wanted = {"cwd": str(start.folder), **PERMISSIONS[start.permissions]}
         if start.model != AUTO:
             wanted["model"] = start.model
+        if start.instructions:
+            wanted["developerInstructions"] = start.instructions
+        if not start.limits.edits:
+            wanted["sandbox"] = "read-only"
+        if start.limits.never:
+            wanted["config"] = self._held(wanted)
         if session:
             try:
                 begun = self._request(
@@ -102,8 +112,40 @@ class CodexSession(Session):
                     raise NoSuchSession(f"Codex doesn't have the conversation {session}.") from error
                 raise
         else:
-            begun = self._request("thread/start", wanted, STARTS_WITHIN)
+            # It keeps these with the conversation, for when that's resumed.
+            tools = [
+                {"type": "function", "name": one.name, "description": one.about, "inputSchema": dict(one.takes)}
+                for one in start.tools
+            ]
+            begun = self._request(
+                "thread/start", {**wanted, **({"dynamicTools": tools} if tools else {})}, STARTS_WITHIN
+            )
+        if start.limits.never and not self._hook(begun["thread"]["id"], "trusted"):
+            raise AeError("This version of Codex can't be kept from what a lead may not do.",
+                          "Update Codex, or choose Claude Code in `ae setup`.")
         self._begins(begun["thread"]["id"])
+
+    def _held(self, wanted: Mapping[str, Any]) -> dict[str, Any]:
+        """Settings with a hook that refuses what this agent may never run, whatever the owner's rules allow.
+
+        Codex runs a hook only once it's trusted, by a number for what's in it. It gives that number in
+        a conversation, so this begins one that isn't kept. Trusting all hooks at once would be
+        simpler, but the project can have some that the owner never looked at.
+        """
+        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, self._start.limits.edits)]}]}
+        given = {**wanted, "ephemeral": True, "config": {"hooks": hooks}}
+        first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
+        ours = self._hook(first)
+        self._request("thread/unsubscribe", {"threadId": first})
+        return {"hooks": {**hooks, "state": {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}}}
+
+    def _hook(self, thread: str, status: str = "") -> dict[str, Any] | None:
+        """The one that ae gave, if this conversation has it and it's as wanted."""
+        listed = self._request("hooks/list", {"threadId": thread})["data"]
+        for one in (hook for each in listed for hook in each["hooks"]):
+            if one["source"] == "sessionFlags" and one["enabled"] and status in ("", one["trustStatus"]):
+                return one
+        return None
 
     def _gone(self, code: int) -> None:
         why = f"Codex ended by itself. {reason(self._program.complaints, f'Its exit code was {code}.')}"
@@ -257,15 +299,19 @@ class CodexSession(Session):
                 self._said(id, item["text"])
             return
         action = _action(item)
+        if kind == "dynamicToolCall":
+            action = named(self._start.tools, item["tool"], item.get("arguments"))
         if action is None:
             return
         if kind == "fileChange":
             self._changes[id] = _changes(item)
+            self._changing[id] = _all_files(item)
         with self._lock:
             if id not in self._actions and (action[1] or over):  # a search has no words at first
                 self._doing(id, *action)
             if over:
                 self._changes.pop(id, None)
+                self._changing.pop(id, None)
                 worked = item.get("status", "completed") == "completed" and not item.get("exitCode")
                 self._did(id, worked, _output(item))
 
@@ -305,6 +351,12 @@ class CodexSession(Session):
             self._idle.set()
 
     def _is_asked(self, id: Any, method: str, given: Mapping[str, Any]) -> None:
+        if method == "item/tool/call":  # not in this thread, as it can take a while
+            threading.Thread(target=self._use, args=(id, given["tool"], given["arguments"]), daemon=True).start()
+            return
+        if self._never(method, given):
+            self._write({"id": id, "result": {"decision": "decline"}})
+            return
         asks = _question(method, given, self._folder, self._changes.get(given.get("itemId") or "", ""))
         if asks:
             with self._lock:
@@ -316,6 +368,25 @@ class CodexSession(Session):
             self._write({"id": id, "result": {"action": "decline", "content": None, "_meta": None}})
         else:  # such as for a token, which ae never handles
             self._write({"id": id, "error": {"code": -32601, "message": f"ae can't answer {method}"}})
+
+
+    def _use(self, id: Any, name: str, given: Any) -> None:
+        worked, said = use(self._start.tools, name, given)
+        with contextlib.suppress(AeError):  # it has gone meanwhile
+            self._write({"id": id, "result": {
+                "contentItems": [{"type": "inputText", "text": said}], "success": worked}})
+
+    def _never(self, method: str, given: Mapping[str, Any]) -> bool:
+        """What this agent can't do, so the owner isn't asked."""
+        if method == "item/fileChange/requestApproval":
+            files = self._changing.get(given.get("itemId") or "", ())
+            if given.get("grantRoot"):  # a yes would count for more in there
+                files = (*files, str(Path(given["grantRoot"], "any")))
+            return not self._start.limits.may_change(self._folder, *files)
+        command = _plain(str(given.get("command") or ""))
+        return method == "item/commandExecution/requestApproval" and commands.is_one_of(
+            command, self._start.limits.never
+        )
 
 
 def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) -> Asks | None:
@@ -333,7 +404,7 @@ def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) 
         if given.get("cwd") and not _same(given["cwd"], folder):
             notes.append(f"In another folder: {given['cwd']}")
         text = command or "Something that Codex doesn't name"
-        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))))
+        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))), usual=not notes)
     if method == "item/fileChange/requestApproval":
         files, _, detail = change.partition("\n")
         if given.get("grantRoot"):
@@ -404,6 +475,12 @@ def _files(item: Mapping[str, Any]) -> str:
     return ", ".join(str(one["path"]) for one in item.get("changes") or [])
 
 
+def _all_files(item: Mapping[str, Any]) -> tuple[str, ...]:
+    """Also where one is moved to."""
+    kinds = [(one, one.get("kind") or {}) for one in item.get("changes") or []]
+    return tuple(str(file) for one, kind in kinds for file in (one["path"], kind.get("move_path")) if file)
+
+
 def _changes(item: Mapping[str, Any]) -> str:
     """The files, and then what changes in them."""
     changes = item.get("changes") or []
@@ -416,6 +493,8 @@ def _changes(item: Mapping[str, Any]) -> str:
 def _output(item: Mapping[str, Any]) -> str:
     if item["type"] == "commandExecution":
         return str(item.get("aggregatedOutput") or "")
+    if item["type"] == "dynamicToolCall":
+        return "\n".join(str(part.get("text") or "") for part in item.get("contentItems") or [])
     if item["type"] == "mcpToolCall":
         if item.get("error"):
             return str(item["error"].get("message") or "")

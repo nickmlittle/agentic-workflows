@@ -131,6 +131,33 @@ def test_ends_a_program_of_macos_that_a_command_cut_loose(tmp_path):
     assert ended and soon(lambda: not process.is_running(number))
 
 
+@pytest.mark.skipif(WINDOWS, reason="Windows ends it together with ae")
+def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path):
+    """Nothing can tidy up when ae itself is killed outright."""
+    code = (
+        "import sys, time; from pathlib import Path; from ae.sessions import program\n"
+        "waits = 'import os, time; print(os.getpid(), flush=True); time.sleep(60)'\n"
+        "program.Program([sys.executable, '-c', waits], Path.cwd(), 'a', lambda line: print(line, flush=True), print)\n"
+        "time.sleep(60)\n"
+    )
+    aes = [subprocess.Popen([sys.executable, "-c", code], cwd=tmp_path, stdout=subprocess.PIPE, text=True)
+           for _ in range(2)]
+    killed, alive = aes
+    theirs, others = (int(one.stdout.readline()) for one in aes)
+    try:
+        killed.kill()
+        killed.wait()
+        assert process.is_running(theirs)
+        program.end_leftovers()
+        assert soon(lambda: not process.is_running(theirs))
+        assert process.is_running(others)  # its ae still runs
+    finally:
+        alive.kill()
+        alive.wait()
+        program.end_leftovers()
+        assert soon(lambda: not process.is_running(others))
+
+
 @pytest.mark.skipif(WINDOWS, reason="Windows has no such groups")
 def test_leaves_a_group_that_someone_else_has_by_now(tmp_path):
     other = subprocess.Popen(["sleep", "30"], start_new_session=True)

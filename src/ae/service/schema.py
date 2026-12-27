@@ -89,6 +89,18 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """CREATE INDEX decision_open ON decision (state) WHERE state = 'open'""",
         """CREATE INDEX decision_ask ON decision (session, ask)""",
     ),
+    (
+        # Which earlier decision this one would replace, and why. Only the owner's answer does it.
+        """ALTER TABLE decision ADD COLUMN replaces TEXT REFERENCES decision (id)""",
+        """ALTER TABLE decision ADD COLUMN replaces_why TEXT NOT NULL DEFAULT ''""",
+        # What came of it, for one that ae carries out: how far each part is.
+        """ALTER TABLE decision ADD COLUMN outcome TEXT NOT NULL DEFAULT '{}'""",
+        """CREATE INDEX decision_project ON decision (project)""",
+        # The last place that was on the owner's screen.
+        """ALTER TABLE conversation ADD COLUMN seen INTEGER NOT NULL DEFAULT 0""",
+        # What a new lead was told when it began.
+        """ALTER TABLE session ADD COLUMN briefing TEXT NOT NULL DEFAULT ''""",
+    ),
 )
 
 

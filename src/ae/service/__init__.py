@@ -42,6 +42,25 @@ class Runner:
         """Stop what the agent is doing. The conversation goes on."""
         raise AeError("No agent is working here.")
 
+    def opened(self, conversation: str) -> None:
+        """The owner has it on the screen, so the agent can get ready."""
+
+    def again(self, conversation: str) -> None:
+        """Try once more, whatever was in the way: the owner says it's gone."""
+        raise AeError("No agent works here.")
+
+    def fresh(self, conversation: str) -> None:
+        """Let a new agent take over, with what's on record and nothing else."""
+        raise AeError("No agent works here.")
+
+    def take_back(self, entry: str) -> dict[str, Any]:
+        """The owner doesn't want to send that message any more. Refuse it if an agent has it."""
+        return self.store.take_back(entry)
+
+    def retry(self, decision: str, part: str) -> None:
+        """Try a part of what the owner approved once more. It failed before."""
+        raise AeError("No agent works here.")
+
     def close(self) -> None:
         """End every agent. What they still say can be saved until this is done, and not after.
 
@@ -50,9 +69,15 @@ class Runner:
 
 
 class Service:
-    """It's running from the moment it's made. `url` has the key: never log it or pass it on."""
+    """It's running from the moment it's made. `url` has the key: never log it or pass it on.
 
-    def __init__(self, page: Path, make_runner: Callable[[Store], Runner], port: int) -> None:
+    To open the page in a browser, use `one_time_url`: other programs can see what one is given.
+    """
+
+    def __init__(
+        self, page: Path, make_runner: Callable[[Store], Runner], port: int, open_page: Callable[[str], Any]
+    ) -> None:
+        self.open_page = open_page
         with ExitStack() as opened:
             folder = settings.data_dir() / "service"
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -63,7 +88,7 @@ class Service:
             opened.callback(self.store.close)
             self.runner = make_runner(self.store)
             opened.callback(self.runner.close)
-            self.server = Server(page, self.store, self.runner, port)
+            self.server = Server(page, self.store, self.runner, port, self._show)
             opened.callback(self.server.close)
             self.server.start()
             self._opened = opened.pop_all()
@@ -72,8 +97,14 @@ class Service:
     def url(self) -> str:
         return f"{self.server.address}/#key={self.server.key}"
 
+    def one_time_url(self) -> str:
+        return f"{self.server.address}/#code={self.server.codes.new()}"
+
     def close(self) -> None:
         self._opened.close()
+
+    def _show(self) -> None:
+        self.open_page(self.one_time_url())
 
     def __enter__(self) -> Service:
         return self
@@ -82,6 +113,14 @@ class Service:
         self.close()
 
 
-def start(page: Path, make_runner: Callable[[Store], Runner] = Runner, port: int = PORT) -> Service:
-    """Serve the page in that folder. If the port is taken, a later one. 0 is any that's free."""
-    return Service(page, make_runner, port)
+def start(
+    page: Path,
+    make_runner: Callable[[Store], Runner] = Runner,
+    port: int = PORT,
+    open_page: Callable[[str], Any] = lambda url: None,
+) -> Service:
+    """Serve the page in that folder. If the port is taken, a later one. 0 is any that's free.
+
+    `open_page` shows an address to the owner, when they run `ae app` once more.
+    """
+    return Service(page, make_runner, port, open_page)

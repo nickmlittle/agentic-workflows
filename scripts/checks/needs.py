@@ -33,7 +33,7 @@ RULES = [
         ("install.sh", "install.ps1", "bin/ae", "pyproject.toml", ".gitignore"),
         (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
-    (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
+    (("scripts/try_sessions.py", "scripts/try_lead.py"), (WINDOWS, INSTALL), "tried where ae is installed"),
     (
         (
             "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
@@ -44,8 +44,8 @@ RULES = [
     # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
     (("src/ae/rules/*",), (), "the new engine's rules"),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
-    (("src/ae/service/known.py",), (), "the new engine"),
-    (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
+    (("src/ae/service/page/*", "src/ae/service/known.py"), (), "the new engine"),
+    (("src/ae/service/*", "src/ae/commands/app.py"), (WINDOWS,), "files, locks and the local web server"),
     (("src/ae/files.py", "src/ae/tickets/files.py"), (WINDOWS,), "files and locks"),
     (("src/ae/clock.py",), (WINDOWS,), "time"),
     (("src/ae/cli.py",), (WINDOWS,), "how ae starts, and text encoding"),
@@ -86,7 +86,7 @@ RULES = [
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
     (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
-    (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
+    (("tests/standin_sessions.py", "tests/simulated_leads.py", "tests/fake_github.py"), (), "for tests"),
 ]
 
 # In the changed lines of code. `(?<!a)b` is a b, but not after an a, and `b(?!c)` not before a c.

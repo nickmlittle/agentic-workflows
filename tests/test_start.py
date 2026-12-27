@@ -247,6 +247,15 @@ def test_an_open_lead_is_gone_to_and_not_opened_twice(ae, started, terminal):
     assert terminal.opened[terminal.focused].agent == "shop-lead"
 
 
+def test_a_lead_on_the_page_in_the_browser_is_the_only_one(ae, shop, terminal, owner_here):
+    with agents.only_lead("shop"):
+        result = ae("start")
+    assert result.exit_code == 1 and terminal.opened == {}
+    assert "in the browser" in result.stderr and "ae app" in result.stderr
+
+    assert ae("start").exit_code == 0
+
+
 def test_an_open_lead_is_gone_to_before_any_question(ae, started, terminal, monkeypatch):
     monkeypatch.setattr(projects, "settings_for", lambda project: pytest.fail("It asked"))
 

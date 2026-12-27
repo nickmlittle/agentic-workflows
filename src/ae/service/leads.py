@@ -1,0 +1,549 @@
+"""Runs a lead for each conversation: starts it, passes on what's said both ways, and ends it.
+
+What to do next is in `ae.rules.lead`. This does it, in one thread for each conversation and one
+more that listens to its session.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import traceback
+from contextlib import ExitStack, suppress
+from pathlib import Path
+from typing import Any, Callable
+
+from ae import agents, files, process, sessions, settings
+from ae.errors import AeError
+from ae.rules import commands, decisions, lead
+from ae.service import Runner, making
+from ae.service.desk import Desk, as_row, tickets_of
+from ae.service.known import with_folders
+from ae.service.store import Store
+from ae.status import STOPPED
+
+Row = dict[str, Any]
+
+USUAL = "claude"  # when the owner has chosen no AI tool yet
+IDLE = 15 * 60  # seconds, before a lead that does nothing is ended. The next message resumes it
+UNUSED = 2 * 60  # the same for one that was only got ready
+UNTIL_ASKED = float("inf")
+LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
+
+AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae was killed
+
+# Why there's no lead, as the page knows them. A limit and signed out come from `ae.sessions` too.
+MISSING, SIGNED_OUT, NO_FOLDER, ELSEWHERE, CANT_START = (
+    "missing", sessions.SIGNED_OUT, "no folder", "elsewhere", "can't start"
+)
+
+
+class Trouble(AeError):
+    def __init__(self, how: str, why: str) -> None:
+        super().__init__(why)
+        self.how = how
+
+
+class Leads(Runner):
+    def __init__(
+        self,
+        store: Store,
+        tool: Callable[[str], sessions.SessionTool] = sessions.get,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        super().__init__(store)
+        self.tool, self.clock = tool, clock
+        self._leads: dict[str, Lead] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+        state = store.state()
+        for conversation in state["conversations"]:
+            unfinished = [
+                one["id"] for one in store.untold(conversation["id"])
+                if one["kind"] == decisions.TICKETS and not making.is_finished(one)
+            ]
+            if (
+                unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"])
+                or store.cut_off_until(conversation["id"]) is not None
+            ):
+                one = self._of(conversation["id"])
+                for decision in unfinished:
+                    one.make(decision)
+                one.wake()
+
+    def said(self, conversation: str) -> None:
+        self._of(conversation).wake(again=True)
+
+    def answered(self, decision: Row) -> None:
+        self._of(decision["conversation"]).answered(decision)
+
+    def stop(self, conversation: str) -> None:
+        self._of(conversation).interrupt()
+
+    def opened(self, conversation: str) -> None:
+        """The owner looks at it, so the lead gets ready. That takes nothing of their allowance."""
+        self._of(conversation).opened()
+
+    def again(self, conversation: str) -> None:
+        """Whatever was in the way, the owner says to try once more."""
+        self._of(conversation).again()
+
+    def fresh(self, conversation: str) -> None:
+        self._of(conversation).fresh()
+
+    def take_back(self, entry: str) -> Row:
+        return self._of(self.store.conversation_of(entry)).take_back(entry)
+
+    def retry(self, decision: str, part: str) -> None:
+        making.again(self.store, decision, part)
+        self._of(self.store.decision(decision)["conversation"]).make(decision)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            leads = list(self._leads.values())
+        for one in leads:
+            one.closing()
+        sessions.stop_all()  # also one that's still starting
+        for one in leads:
+            one.join()
+
+    def _of(self, conversation: str) -> Lead:
+        with self._lock:
+            if self._closed:
+                raise AeError("ae is stopping.")
+            if conversation not in self._leads:
+                self._leads[conversation] = Lead(self, conversation)
+            return self._leads[conversation]
+
+
+class Lead:
+    """The lead of one conversation, whether it runs or not."""
+
+    def __init__(self, leads: Leads, conversation: str) -> None:
+        self._leads, self._store, self._conversation = leads, leads.store, conversation
+        self._lock = threading.RLock()  # for all below, and so that what's sent is noted before what comes back
+        self._new = threading.Condition(self._lock)
+        self._woken = self._closing = self._wanted = self._start_over = self._ask_anew = False
+        self._held_until = 0.0
+        self._session: sessions.Session | None = None
+        self._row = ""  # its session in the store
+        self._busy = False
+        self._since = leads.clock()  # it's idle
+        self._given: list[str] = []  # messages, in this turn
+        self._told: list[str] = []  # and answers
+        self._spoke = self._used = self._goes_on = False
+        until = self._store.cut_off_until(conversation)
+        self._cut_off = until is not None  # by a limit, and it goes on by itself
+        self._held_until = until or 0.0
+        self._has_place = ExitStack()
+        self._making = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._run(self._work)
+
+    # What others ask of it. Each returns at once, except `interrupt`.
+
+    def wake(self, again: bool = False) -> None:
+        with self._new:
+            if again and self._held_until == UNTIL_ASKED:
+                self._held_until = 0
+            self._woken = True
+            self._new.notify_all()
+
+    def opened(self) -> None:
+        with self._new:
+            self._wanted = True
+        self.wake()
+
+    def again(self) -> None:
+        with self._new:
+            self._held_until = 0
+            self._wanted = self._ask_anew = True
+        self.wake()
+
+    def fresh(self) -> None:
+        with self._new:
+            if self._busy:
+                raise AeError("The lead is working.", "Stop it first.")
+            self._start_over = True
+            self._held_until = 0
+        self.wake()
+
+    def interrupt(self) -> None:
+        with self._lock:
+            session = self._session
+        if session:
+            session.interrupt()
+
+    def take_back(self, entry: str) -> Row:
+        with self._lock:  # not while it's being sent
+            return self._store.take_back(entry)
+
+    def answered(self, one: Row) -> None:
+        if one["kind"] == decisions.TICKETS:
+            return self.make(one["id"])
+        if one["kind"] == decisions.TRUST:
+            self._store.told(one["id"])
+            with self._lock:
+                self._wanted = True
+        elif one["session"]:
+            answers = self._store.answers(one["session"], one["ask"])
+            with self._lock:
+                session = self._session if self._row == one["session"] else None
+            if session and answers:
+                try:
+                    session.answer(one["ask"], _as_answer(answers))
+                except (sessions.Closed, sessions.Over):
+                    pass  # it's told as news, if it still matters
+        self.wake(again=True)
+
+    def make(self, decision: str) -> None:
+        def run() -> None:
+            with self._making:  # one set after another
+                if not self._closing:
+                    making.make(self._store, tickets_of(self._project()), decision)
+            self.wake(again=True)
+
+        self._run(run)
+
+    def closing(self) -> None:
+        with self._new:
+            self._closing = True
+            self._new.notify_all()
+            if self._session:
+                self._run(self._session.stop)
+
+    def join(self) -> None:
+        for thread in list(self._threads):
+            thread.join()
+        self._has_place.close()
+
+    # Its own thread.
+
+    def _run(self, what: Callable[..., None], *given: Any) -> None:
+        def run() -> None:
+            try:
+                what(*given)
+            except Exception:
+                if not self._closing:  # or the store may have gone
+                    traceback.print_exc()
+
+        thread = threading.Thread(target=run, daemon=True)
+        self._threads = [one for one in self._threads if one.is_alive()] + [thread]
+        thread.start()
+
+    def _work(self) -> None:
+        while True:
+            with self._new:
+                self._new.wait_for(lambda: self._woken or self._closing, self._patience())
+                if self._closing:
+                    return
+                self._woken = False
+            try:
+                self._step()
+            except Trouble as trouble:
+                self._hold(trouble.how, str(trouble))
+            except Exception as error:
+                if self._closing:
+                    return
+                if not isinstance(error, AeError):
+                    traceback.print_exc()
+                self._hold(CANT_START, f"{error} {getattr(error, 'next_step', '')}".strip())
+
+    def _patience(self) -> float | None:
+        """Until there's something to do without being woken."""
+        now, ends = self._leads.clock(), []
+        if self._held_until not in (0, UNTIL_ASKED):
+            ends.append(self._held_until)
+        if self._session and not self._busy:
+            ends.append(self._since + self._idle_for())
+        return max(0.05, min(ends) - now) if ends else None
+
+    def _idle_for(self) -> float:
+        return IDLE if self._used else UNUSED
+
+    def _hold(self, how: str, why: str) -> None:
+        with self._lock:
+            self._held_until = UNTIL_ASKED
+            self._wanted = False
+        self._store.trouble(self._conversation, how, why)
+
+    def _step(self) -> None:
+        if self._start_over:
+            self._end_session()
+            self._begin_row()
+            with self._lock:
+                self._start_over, self._wanted = False, True
+        project = self._project()
+        folder = self._folder(project)
+        if self._ask_anew:
+            self._ask_anew = False
+            if self._trust(folder, project) is False:
+                self._ask_trust(folder)
+        words, news = self._store.waiting(self._conversation), self._news()
+        row = self._store.last_session(self._conversation)
+        with self._lock:
+            if self._held_until <= self._leads.clock():
+                self._held_until = 0
+            now = lead.Now(
+                has_words=bool(words or news or self._cut_off), wanted=self._wanted, running=self._session is not None,
+                busy=self._busy, known=bool(row and row["tool_id"]), trust=self._trust(folder, project),
+                asked_trust=self._trust_is_asked(), held_until=self._held_until, time=self._leads.clock(),
+            )
+        step = lead.next_step(now)
+        if step == lead.SEND:
+            self._send(news)
+        elif step == lead.ASK_TRUST:
+            self._ask_trust(folder)
+        elif step in (lead.START, lead.RESUME):
+            self._open(project, folder, row)
+            self.wake()
+        elif self._session and not self._busy and self._leads.clock() - self._since >= self._idle_for():
+            self._end_session()
+
+    def _send(self, news: list[Row]) -> None:
+        told = [lead.answer_told(one) for one in news]
+        with self._lock:
+            words = self._store.waiting(self._conversation)  # as it is now: one may have been taken back
+            if self._session is None or not (words or news or self._cut_off):
+                return
+            text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
+            self._given, self._spoke, self._busy = [one["id"] for one in words], False, True
+            self._told, self._goes_on = [one["id"] for one in news], self._cut_off
+            self._cut_off, self._used = False, True
+            try:
+                self._session.send(text)
+            except BaseException:
+                self._busy, self._cut_off = False, self._goes_on
+                raise
+            for one in words:
+                self._store.given(one["id"], self._row)
+            for one in news:
+                self._store.told(one["id"])
+
+    def _news(self) -> list[Row]:
+        """The answers it doesn't have yet. Not those that its session still waits for itself."""
+        return [
+            one for one in self._store.untold(self._conversation)
+            if (one["kind"] != decisions.TICKETS or making.is_finished(one))
+            and not (one["session"] and one["session"] == self._row and self._session)
+        ]
+
+    # Starting and ending.
+
+    def _open(self, project: Row, folder: Path, row: Row | None) -> None:
+        self._take_place(project)
+        chosen = settings.load_settings()
+        name = chosen.tool if chosen.tool in sessions.NAMES else USUAL
+        if row and row["tool_id"] and row["tool"] != name:
+            row = None  # another tool can't go on with it
+        tool = self._leads.tool(name)
+        if row is None or not row["tool_id"]:
+            row = self._begin_row(name) if row is None else row
+        kept = chosen.for_tool(name)
+        start = sessions.Start(
+            name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
+            model=kept.everyday.model, effort=kept.everyday.effort,
+            permissions="ask",  # whatever the settings say, as a command could change files
+            instructions="\n\n".join([
+                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"])), self._store.briefing(row["id"]) or self._briefing()]),
+            tools=Desk(self._store, project, self._conversation).tools(),
+            limits=sessions.Limits(
+                edits=False, never=(*lead.NEVER, *_aliases(folder)), may_read=self._may_read(project),
+                writes_in=None if with_folders([project])[0][0]["folders"] else folder),
+        )
+        if row["state"] != "starting":
+            self._store.resume_session(row["id"])
+        try:
+            session = tool.resume(start, row["tool_id"]) if row["tool_id"] else tool.start(start)
+        except sessions.NoSuchSession:
+            self._store.record(row["id"], {"kind": "ended"})
+            if not self._store.forget(row["id"]):
+                self._begin_row(name)
+            return  # and once more
+        except Exception as error:
+            self._store.record(row["id"], {"kind": "ended"})
+            self._has_place.close()
+            if isinstance(error, sessions.SignedOut):
+                raise Trouble(SIGNED_OUT, str(error)) from error
+            if isinstance(error, AeError) and tool.find() is None:
+                raise Trouble(MISSING, str(error)) from error
+            raise
+        with self._lock:
+            self._session, self._row, self._busy = session, row["id"], False
+            self._since, self._wanted, self._used = self._leads.clock(), False, False
+        self._store.trouble_over(self._conversation)
+        self._run(self._listen, session, row["id"])
+        if self._closing:
+            session.stop()
+
+    def _begin_row(self, tool: str = "") -> Row:
+        self._cut_off = False  # a new one has said nothing yet
+        if not tool:
+            chosen = settings.load_settings().tool
+            tool = chosen if chosen in sessions.NAMES else USUAL
+        return self._store.begin_session(self._conversation, tool, self._briefing())
+
+    def _briefing(self) -> str:
+        project, problem, open_tickets = self._project(), "", []
+        try:
+            open_tickets = [as_row(one) for one in tickets_of(project).open_tickets()]
+        except AeError as error:
+            problem = str(error)
+        notes = str(settings.project_notes_path(project["settings"])) if project["settings"] else ""
+        return lead.briefing(
+            project["name"], self._store.decisions(project["id"]), open_tickets,
+            self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
+        )
+
+    def _end_session(self) -> None:
+        with self._lock:
+            session = self._session
+        if session:
+            session.stop()
+            with self._new:
+                self._new.wait_for(lambda: self._session is not session, sessions.ENDS_WITHIN)
+
+    def _take_place(self, project: Row) -> None:
+        """A project's lead is here or in a terminal, never in both."""
+        name = project["settings"]
+        self._has_place.close()
+        if not name:
+            return
+        if not self._has_place.enter_context(agents.only_lead(name)):
+            raise Trouble(ELSEWHERE, "This project's lead is being opened in a terminal.")
+        other = agents.lead_of(name)
+        if other and other.status != STOPPED:
+            self._has_place.close()
+            raise Trouble(ELSEWHERE, "This project's lead is open in a terminal. Close that one first.")
+
+    # Its session.
+
+    def _listen(self, session: sessions.Session, row: str) -> None:
+        for event in session.events():
+            try:
+                with self._lock:
+                    self._hear(session, row, event)
+            except Exception as error:  # such as a full disk
+                if not self._closing:
+                    traceback.print_exc()
+                    self._lose(session, row, error)
+                return
+
+    def _lose(self, session: sessions.Session, row: str, error: Exception) -> None:
+        """Nobody hears this session any more, so it can't go on. The next message resumes it."""
+        session.stop()
+        with self._lock:
+            self._session, self._row, self._busy = None, "", False
+            self._has_place.close()
+            self._new.notify_all()
+        try:
+            self._store.record(row, {"kind": "ended"})
+        finally:
+            self._hold(CANT_START, f"Something went wrong in ae: {error}")
+
+    def _hear(self, session: sessions.Session, row: str, event: sessions.Event) -> None:
+        if isinstance(event, sessions.Asks) and self._stands(event):
+            with suppress(sessions.Closed, sessions.Over):  # it was stopped just now
+                session.answer(event.id, sessions.Answer(yes=True))
+            return
+        told = event.as_data()
+        if self._closing:  # so it's ae that stopped it, and nobody else
+            if isinstance(event, sessions.TurnEnded) and event.how in (sessions.INTERRUPTED, sessions.FAILED):
+                told.update(how=AE_STOPPED, why="")
+            elif isinstance(event, sessions.Ended):
+                told["why"] = ""
+        if isinstance(event, sessions.TurnEnded):
+            told["cut"] = self._spoke or self._goes_on
+        self._store.record(row, told)
+        if isinstance(event, sessions.TurnBegan):
+            self._busy = True
+        elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
+            self._spoke = True
+        elif isinstance(event, sessions.TurnEnded):
+            self._busy, self._since = False, self._leads.clock()
+            if event.how in (sessions.LIMIT, sessions.SIGNED_OUT):
+                if self._spoke:
+                    self._cut_off = event.how == sessions.LIMIT
+                else:
+                    self._store.give_back(self._given, self._told)
+                    self._cut_off = self._goes_on
+                self._held_until = UNTIL_ASKED
+                if event.how == sessions.LIMIT:
+                    self._held_until = event.until or self._leads.clock() + LIMIT_AGAIN
+            elif event.how == sessions.FINISHED:
+                self._store.trouble_over(self._conversation)
+            self._given, self._told = [], []
+            self.wake()
+        elif isinstance(event, sessions.Ended):
+            self._session, self._row, self._busy = None, "", False
+            self._has_place.close()
+            self.wake()
+
+    def _stands(self, asks: sessions.Asks) -> bool:
+        """The owner said yes to this one for good, in this project."""
+        if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN) or not asks.usual:
+            return False
+        made = self._store.decisions(self._project()["id"])
+        return commands.stands(asks.text, decisions.standing_yeses(made))
+
+    # Where it works.
+
+    def _project(self) -> Row:
+        return self._store.project_of(self._conversation)
+
+    def _folder(self, project: Row) -> Path:
+        """Its first folder. One without any works in a folder that ae keeps for it."""
+        found = with_folders([project])[0][0]["folders"]
+        if found:
+            there = [Path(one["path"]) for one in found if one["there"]]
+            if not there:
+                raise Trouble(NO_FOLDER, f"The folder {found[0]['path']} isn't there.")
+            return there[0]
+        own = settings.data_dir() / "service" / "places" / project["id"]
+        own.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return own
+
+    def _may_read(self, project: Row) -> tuple[Path, ...]:
+        folders = tuple(Path(one["path"]) for one in with_folders([project])[0][0]["folders"])
+        return (*folders, settings.project_notes_path(project["settings"])) if project["settings"] else folders
+
+    def _trust(self, folder: Path, project: Row) -> bool | None:
+        if not with_folders([project])[0][0]["folders"]:
+            return True  # nobody else puts anything in there
+        return decisions.trusted(self._store.decisions(project["id"])).get(str(folder))
+
+    def _trust_is_asked(self) -> bool:
+        made = self._store.decisions(self._project()["id"])
+        return any(one["kind"] == decisions.TRUST and one["state"] == "open" for one in made)
+
+    def _ask_trust(self, folder: Path) -> None:
+        if not self._trust_is_asked():
+            self._store.ask(
+                self._conversation, "Do you trust this folder?", kind=decisions.TRUST,
+                about={"folders": [str(folder)]},
+                options=[{"id": decisions.YES, "label": "Yes, I trust it"},
+                         {"id": decisions.NO, "label": "No, don't start a lead here"}],
+            )
+
+
+def _aliases(folder: Path) -> tuple[str, ...]:
+    """What the owner's own git calls the things a lead never does."""
+    with suppress(AeError, OSError):  # without git there are none
+        told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
+        return commands.aliases(told.stdout, lead.NEVER)
+    return ()
+
+
+def _as_answer(answers: list[Row]) -> sessions.Answer:
+    first = answers[0]
+    if first["kind"] == decisions.PERMISSION:
+        return sessions.Answer(yes=first["choices"] != [decisions.NO], note=first["words"])
+    labels = {one["question"]: {o["id"]: o["label"] for o in one["options"]} for one in answers}
+    return sessions.Answer(choices={
+        one["question"]: [
+            *(labels[one["question"]][choice] for choice in one["choices"] or ()),
+            *filter(None, [one["words"].strip()]),
+        ]
+        for one in answers
+    })

@@ -1,8 +1,10 @@
 """Serves the page's files, and its requests as JSON, to this laptop only.
 
 Any site that's open in the browser can reach this address, and so can any program here. So each
-request needs the key, comes under this address's own name, and from ae's own page. The page's own
-files are the exception: they hold nothing private, and a browser can't send a key for them.
+request needs the key, comes under this address's own name, and from ae's own page. There are three
+exceptions. The page's own files: they hold nothing private, and a browser can't send a key for
+them. `key` gives the page its key, for a code that works once and for a few seconds. And `open` has
+ae open one more page in the owner's browser. It tells whoever asks nothing.
 """
 
 from __future__ import annotations
@@ -41,7 +43,6 @@ KINDS = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
-    ".woff2": "font/woff2",
 }
 POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -65,19 +66,52 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "state": ({}, {}),
     "conversation": ({"id": TEXT}, {"before": NUMBER, "most": NUMBER}),
     "changes": ({"after": NUMBER}, {}),
+    "folders": ({}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
     "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {}),
     "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT}),
     "stop": ({"conversation": TEXT}, {}),
+    "take_back": ({"entry": TEXT}, {}),
+    "seen": ({"conversation": TEXT, "place": NUMBER}, {}),
+    "opened": ({"conversation": TEXT}, {}),
+    "again": ({"conversation": TEXT}, {}),
+    "fresh": ({"conversation": TEXT}, {}),
+    "retry": ({"decision": TEXT, "part": TEXT}, {}),
 }
+# Without the key.
+OPEN, KEY = "/api/open", "/api/key"
+OPEN_HEADER = "X-AE-Open"  # another site can't send this without the browser asking us first
+CODE_LASTS = 30  # seconds, as a browser can be slow to start
+OPENS_AGAIN = 2  # seconds
 
 
 class Refused(Exception):
     def __init__(self, status: int, why: str) -> None:
         super().__init__(why)
         self.status = status
+
+
+class Codes:
+    """Each works once, for a few seconds, and only the last one made."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock, self._lock = clock, threading.Lock()
+        self._code, self._until = "", 0.0
+
+    def new(self) -> str:
+        with self._lock:
+            self._code, self._until = secrets.token_urlsafe(32), self._clock() + CODE_LASTS
+            return self._code
+
+    def use(self, code: str) -> bool:
+        with self._lock:
+            good = bool(self._code) and hmac.compare_digest(code.encode(), self._code.encode())
+            in_time = self._clock() < self._until
+            if good:  # a wrong guess doesn't use it up, or anyone could keep the owner out
+                self._code = ""
+            return good and in_time
 
 
 class Requests:
@@ -104,7 +138,9 @@ class Requests:
         return {**changes, "projects": known.with_folders(changes["projects"])[0]}
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
-        made = self.store.make_project(name, folders, once)
+        # As people write them. From `~` on, it's this laptop's own user.
+        folders = [os.path.expanduser(folder) for folder in folders]
+        made = self.store.make_project(name, folders, once, known.in_terminal(folders))
         return {**made, "project": known.with_folders([made["project"]])[0][0]}
 
     def say(self, conversation: str, text: str, once: str) -> dict:
@@ -120,6 +156,36 @@ class Requests:
     def stop(self, conversation: str) -> dict:
         self.store.conversation(conversation, most=1)  # refuses one that isn't there
         self.runner.stop(conversation)
+        return {}
+
+    def folders(self) -> dict:
+        return {"folders": known.not_yet(self.store.state()["projects"])}
+
+    def take_back(self, entry: str) -> dict:
+        return {"entry": self.runner.take_back(entry)}
+
+    def seen(self, conversation: str, place: int) -> dict:
+        self.store.see(conversation, place)
+        return {}
+
+    def opened(self, conversation: str) -> dict:
+        self.store.conversation(conversation, most=1)
+        self._tell(self.runner.opened, conversation)
+        return {}
+
+    def again(self, conversation: str) -> dict:
+        self.store.conversation(conversation, most=1)
+        self.runner.again(conversation)
+        return {}
+
+    def fresh(self, conversation: str) -> dict:
+        self.store.conversation(conversation, most=1)
+        self.runner.fresh(conversation)
+        return {}
+
+    def retry(self, decision: str, part: str) -> dict:
+        self.store.decision(decision)
+        self.runner.retry(decision, part)
         return {}
 
     def _tell(self, runner: Callable[[Any], None], what: Any) -> None:
@@ -153,9 +219,29 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(name, _fitting(_query(query, {**takes[0], **takes[1]}), *takes))
 
     def _post(self) -> None:
+        if self.path == OPEN:
+            return self._open()
+        if self.path == KEY:
+            return self._give_key()
         self._must_have_key()
         name, takes = self._request(self.path, POSTS)
         self._reply(name, _fitting(self._body(), *takes))
+
+    def _open(self) -> None:
+        """One more page. Whoever asks learns nothing: the code goes to the owner's browser alone."""
+        if self.headers.get_all(OPEN_HEADER) != ["1"] or self.headers.get_all("Origin"):
+            raise Refused(403, "Only `ae app` may ask that.")
+        if self._body() != {}:
+            raise Refused(400, "That has something this doesn't take.")
+        self.server.show_page()
+        self._send_json(200, {})
+
+    def _give_key(self) -> None:
+        self._must_be_our_page()
+        given = _fitting(self._body(), {"code": TEXT}, {})
+        if not self.server.codes.use(given["code"]):
+            raise Refused(403, "That address works once, and only for a moment. Run `ae app` again.")
+        self._send_json(200, {"key": self.server.key})
 
     def _reply(self, name: str, given: dict[str, Any]) -> None:
         self._send_json(200, getattr(self.server.requests, name)(**given))
@@ -192,6 +278,9 @@ class Handler(BaseHTTPRequestHandler):
         ours = self.server.key.encode()
         if len(given) != 1 or not hmac.compare_digest(given[0].encode("utf-8", "replace"), ours):
             raise Refused(403, "This page is from an earlier start of ae. Open it again.")
+        self._must_be_our_page()
+
+    def _must_be_our_page(self) -> None:
         if self.headers.get_all("Origin") not in (None, [self.server.address]):
             raise Refused(403, "Only ae's own page may ask that.")
 
@@ -255,7 +344,11 @@ class Server(ThreadingHTTPServer):
     # So that a second one is told the port is taken, rather than sharing it.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, page: Path, store: Store, runner: Any, port: int) -> None:
+    def __init__(
+        self, page: Path, store: Store, runner: Any, port: int, show: Callable[[], Any] = lambda: None
+    ) -> None:
+        self.codes, self._show, self._shown = Codes(), show, float("-inf")
+        self._showing = threading.Lock()
         self.page, self.closed = page, False
         self.requests = Requests(store, runner)
         self.key = secrets.token_urlsafe(32)
@@ -285,6 +378,14 @@ class Server(ThreadingHTTPServer):
 
     def start(self) -> None:
         self._thread.start()
+
+    def show_page(self) -> None:
+        """Not many at once, whoever keeps asking."""
+        with self._showing:
+            if time.monotonic() - self._shown < OPENS_AGAIN:
+                return
+            self._shown = time.monotonic()
+        self._show()
 
     def close(self) -> None:
         """It ends also for a page that's connected or waits for a change.

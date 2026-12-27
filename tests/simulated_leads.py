@@ -1,0 +1,86 @@
+"""An AI tool that lives in the tests' own process, for what ae does with one.
+
+Whether a real tool's program is started, heard and ended as it should be is in `test_sessions.py`.
+"""
+
+from ae import sessions
+from ae.modules import Found
+
+
+class Simulated(sessions.SessionTool):
+    """It answers each message with `answer(session, text)`, which can use what a session has below."""
+
+    name, label, command, how_to_install = "claude", "Claude Code", "claude", "Install it"
+
+    def __init__(self):
+        self.opened, self.fails, self.there, self.lost = [], [], True, False
+        self.answer = lambda session, text: session.says(f"You said: {text}")
+
+    def find(self):
+        return Found("claude") if self.there else None
+
+    def _open(self, start, session):
+        sessions._check_trust(start)
+        if self.fails:
+            raise self.fails.pop(0)
+        if session and self.lost:
+            raise sessions.NoSuchSession("Gone")
+        opened = SimulatedSession(self, start, session or f"tool-{len(self.opened) + 1}", bool(session))
+        self.opened.append(opened)
+        sessions._going.add(opened)
+        return opened
+
+    def _begin(self, path, start, session):
+        raise NotImplementedError
+
+    @property
+    def last(self):
+        return self.opened[-1]
+
+
+class SimulatedSession(sessions.Session):
+    label = "Claude Code"
+
+    def __init__(self, tool, start, id, resumed):
+        super().__init__()
+        self.tool, self.start, self.resumed = tool, start, resumed
+        self.got, self.answered, self.number = [], [], 0
+        self._begins(id)
+
+    # What a test has it do
+
+    def says(self, text):
+        self.number += 1
+        self._saying(f"{self.id}-m{self.number}", text)
+        self._said(f"{self.id}-m{self.number}", text)
+        self.ends()
+
+    def ends(self, how=sessions.FINISHED, why="", until=0):
+        self._turn_ends(how, why, until)
+
+    def asks(self, command):
+        self.number += 1
+        self._ask(sessions.Asks(f"{self.id}-q{self.number}", sessions.PERMISSION, sessions.RUN, command))
+
+    def uses(self, tool, /, **given):
+        """One of ae's own tools, as the agent would. Gives whether it worked, and what it's told."""
+        return sessions.use(self.start.tools, tool, given)
+
+    def crashes(self, why="It crashed."):
+        self._ends(why)
+
+    # What ae does with it
+
+    def _send(self, text):
+        self.got.append(text)
+        self.tool.answer(self, text)
+
+    def _answer(self, asked, answer):
+        self.answered.append((asked.text, answer.yes, answer.note))
+
+    def _interrupt(self):
+        self.ends(sessions.INTERRUPTED)
+
+    def stop(self):
+        self._stopping = True
+        self._ends("")

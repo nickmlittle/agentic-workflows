@@ -68,7 +68,7 @@ def test_what_a_file_needs(name, needed):
 # What may be in `src/ae/rules/`, where nothing needs more than the fast check.
 PLAIN = {
     "__future__", "abc", "ae.errors", "ae.rules", "collections", "collections.abc", "dataclasses", "enum",
-    "functools", "itertools", "json", "math", "operator", "re", "string", "types", "typing",
+    "fnmatch", "functools", "itertools", "json", "math", "operator", "re", "shlex", "string", "types", "typing",
 }
 OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "breakpoint", "__import__", "__builtins__"}
 
