@@ -140,7 +140,11 @@ class Worker:
         session.answer(question, answer)
 
     def stop(self) -> None:
-        """End it and all it started. Its files stay as they are. Returns once it's over."""
+        """End it and all it started. Its files stay as they are.
+
+        Returns once the outcome was told, so don't hold on to anything that `tell` waits for. If the
+        tool is still starting, it's ended when that's done, which can take a minute.
+        """
         self._end(STOPPED)
         if threading.current_thread() is not self._thread:
             self._thread.join()
@@ -174,9 +178,10 @@ class Worker:
             self._tell(outcome)
         except Exception:
             traceback.print_exc()
-        with self._new:
-            self.outcome = outcome
-            self._over.set()
+        finally:
+            with self._new:
+                self.outcome = outcome
+                self._over.set()
 
     def _ended(self, how: str, error: Exception) -> Outcome:
         with self._lock:
@@ -336,6 +341,7 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env=_environment(temporary, job.network),
+        without=[name for name, value in os.environ.items() if worker.is_a_key(name, value)],
     )
 
 
@@ -378,7 +384,11 @@ def _places(folder: Path) -> tuple[list[Path], list[Path]]:
     branches = (ref.parent, log.parent) if WINDOWS else (
         file.with_name(file.name + end) for file in (ref, log) for end in ("", ".lock"))
     writes = [folder, own, common / "objects", *branches]
+    # The project can keep its hooks in the worktree. husky's own are in a folder of that.
+    hooks = _git(folder, "--git-path", "hooks")
+    hooks = hooks.parent if hooks.name == "_" else hooks
     keeps = [
+        *(() if hooks == folder or hooks in folder.parents else (hooks,)),
         folder / ".git", *(folder / name for name in worker.SETS_UP_TOOLS),
         # What sends git to other settings, which can make it run something.
         *(own / name for name in ("commondir", "gitdir", "config.worktree")),
@@ -404,8 +414,8 @@ def _beside(folder: Path, open: Sequence[Path]) -> list[Path]:
     return found
 
 
-def _git(folder: Path, what: str) -> Path:
-    return (folder / _ask(folder, "rev-parse", what)).resolve()
+def _git(folder: Path, *what: str) -> Path:
+    return (folder / _ask(folder, "rev-parse", *what)).resolve()
 
 
 def _ask(folder: Path, *what: str) -> str:

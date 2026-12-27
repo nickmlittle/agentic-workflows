@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -58,6 +59,12 @@ WRITES = ("Edit", "Write")
 HELPERS = ("Task", "Agent")
 SHELLS = ("Bash", "PowerShell")
 ON_THE_WEB = ("WebFetch", "WebSearch")
+# Where it can get Claude from instead, and what the variables for that begin with.
+PROVIDERS = {
+    "CLAUDE_CODE_USE_BEDROCK": ("AWS_",),
+    "CLAUDE_CODE_USE_VERTEX": ("GOOGLE_", "CLOUDSDK_"),
+    "CLAUDE_CODE_USE_FOUNDRY": ("AZURE_",),
+}
 # How long each part of the allowance is for, in hours.
 ALLOWANCES = {"five_hour": 5, "seven_day": 168}
 
@@ -455,8 +462,11 @@ def _command(
         command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
     rules = _rules(start, no_sandbox)
     settings: dict[str, Any] = {"permissions": rules} if rules else {}
-    if start.env:  # also here, as the owner's own settings can set them again
-        settings["env"] = dict(start.env)
+    if start.env or start.without:  # also here, as the owner's own settings can set them again
+        settings["env"] = _variables(start)
+    if box:
+        # They run outside of the sandbox, and can run a script or settings that the agent may change.
+        settings["disableAllHooks"] = True
     if box and not no_sandbox:
         opened, commands_out = _opened(start)
         rules["deny"] += commands_out
@@ -464,6 +474,13 @@ def _command(
     if settings:
         command += ["--settings", in_file("settings.json", json.dumps(settings))]
     return command
+
+
+def _variables(start: Start) -> dict[str, str]:
+    """An empty one counts as not set. What Claude Code signs in with stays, so its commands have that too."""
+    its = ("ANTHROPIC_", "CLAUDE_", *(
+        prefix for name, prefixes in PROVIDERS.items() if os.environ.get(name) for prefix in prefixes))
+    return {**{name: "" for name in start.without if not name.upper().startswith(its)}, **start.env}
 
 
 def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:
@@ -484,6 +501,8 @@ def _sandbox(start: Start, opened: Sequence[Path]) -> dict[str, Any]:
         "network": {
             "allowedDomains": ["*"] if box.network else [],
             "strictAllowlist": not box.network,
+            # Also what the owner allowed for themselves, as Claude Code adds those up.
+            "deniedDomains": [] if box.network else ["*"],
             "allowAllUnixSockets": False,
             "allowLocalBinding": False,
         },
@@ -554,7 +573,7 @@ def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
         deny += [] if start.limits.edits else [*WRITES, "NotebookEdit"]
         # So that `_may_it` is asked, also about what the owner's own rules allow anywhere.
         ask = [*WRITES, "NotebookEdit", *HELPERS]
-        if no_sandbox and not start.limits.edits:
+        if no_sandbox:
             ask += SHELLS
         return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
@@ -589,7 +608,7 @@ def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop
             self.lines: asyncio.Queue[str | None] = asyncio.Queue()
             self.program = Program(
                 command, start.folder, start.name, self._put, self._ended,
-                env={**start.env, "CLAUDE_CODE_ENTRYPOINT": "sdk-py"},
+                env={**_variables(start), "CLAUDE_CODE_ENTRYPOINT": "sdk-py"},
             )
 
         def _put(self, line: str | None) -> None:

@@ -155,6 +155,8 @@ class Start:
     tools: Sequence[Tool] = ()
     limits: Limits = Limits()
     env: Mapping[str, str] = field(default_factory=dict)  # over what ae itself has
+    # Variables with a sign-in, which the agent's commands don't get. The tool may still need one for itself.
+    without: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         if self.permissions not in ALLOWED["permissions"]:

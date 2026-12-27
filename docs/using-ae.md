@@ -231,17 +231,25 @@ What makes sure of that depends on the AI tool and the laptop:
 
 | | On a Mac | On Windows |
 | --- | --- | --- |
-| **Codex** | Its own sandbox holds all of it. | Its own sandbox, once someone has set it up as an administrator. `ae` doesn't start one without it. |
-| **Claude Code** | Its own sandbox holds all of it. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
+| **Codex** | Its own sandbox. | Its own sandbox, once someone has set it up as an administrator. `ae` doesn't start one without it. |
+| **Claude Code** | Its own sandbox. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
 
-On Windows, choose Codex for work where that matters. What a sandbox leaves open:
+On Windows, choose Codex for work where that matters.
+
+**Your hooks in Claude Code and Codex are off for these agents,** as both tools run those outside their sandbox. If one of them formats code after each change, that doesn't happen here.
+
+What a sandbox leaves open:
 
 - **What `ae` or you run later.** A builder writes the project's code and tests. Whoever runs those outside the sandbox runs what it wrote.
 - **What's new in the project's git folder, in Claude Code.** `ae` has to shut each thing there by name. A builder can't change a branch or worktree that's there when it starts, but it can make a branch, or change one made after that.
 - **git's store of files,** which all worktrees of a project share. A commit has to write in it.
 - **On Windows, what isn't there yet.** Codex's sandbox can only shut a file that exists, so a builder could add a new `.codex` or `.mcp.json`, or a branch next to its own. Look for those in what it changed.
+- **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
+- **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them. If you sign in to Claude Code itself with a key in a variable, its commands can read that one.
 - **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
 - **Servers on this laptop,** once the work has the network. The page of `ae` needs its key, which no agent gets.
+
+With Claude Code on Windows there's one more: a commit runs the project's own git hooks. A builder can't change those, but it can change the settings that some of them read, such as pre-commit's.
 
 A project's tests may need what's shut, such as a port on this laptop. Then the agent says in its report what it couldn't try.
 

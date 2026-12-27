@@ -90,6 +90,8 @@ class TestClaude(SessionContract):
             "denyRead": [str((tmp_path / "keys").resolve())],
         }
         assert (sandbox["network"]["allowedDomains"], sandbox["network"]["strictAllowlist"]) == ([], True)
+        assert sandbox["network"]["deniedDomains"] == ["*"]
+        assert settings["disableAllHooks"] is True  # they run outside of it
         assert any(rule.startswith("Read(") and rule.lower().endswith("/keys/**)") for rule in rules["deny"])
         assert any(rule.startswith("Read(") and "a shop/**/." in rule for rule in rules["deny"])
         assert {"Edit", "Write", "NotebookEdit"} <= set(rules["ask"])  # or the owner's rules could allow them anywhere
@@ -97,6 +99,18 @@ class TestClaude(SessionContract):
     def test_opens_the_network_only_if_told(self, open, box):
         tools, settings = self.sandbox(open(limits=sessions.Limits(sandbox=replace(box, network=True))))
         assert "WebFetch" in tools and settings["sandbox"]["network"]["allowedDomains"] == ["*"]
+        assert settings["sandbox"]["network"]["deniedDomains"] == []
+
+    def test_its_commands_do_not_get_the_owners_keys(self, open, monkeypatch):
+        wanted = {"env": {"A": "1"}, "without": ("SHOP_TOKEN", "ANTHROPIC_API_KEY", "AWS_SECRET_ACCESS_KEY")}
+
+        def env():
+            args = json.loads(open(**wanted).hears("args"))
+            return json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["env"]
+
+        assert env() == {"SHOP_TOKEN": "", "AWS_SECRET_ACCESS_KEY": "", "A": "1"}
+        monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+        assert env() == {"SHOP_TOKEN": "", "A": "1"}  # or it couldn't sign in
 
     def test_one_that_only_reads_has_no_tool_for_files_in_a_sandbox_either(self, open, box):
         tools, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
@@ -164,10 +178,12 @@ class TestClaude(SessionContract):
                 said = held("Bash", {"command": command}, edits=edits, **unasked)
                 assert (None if said is None else said == "") == may
 
-    def test_without_a_sandbox_the_owners_rules_let_a_reader_run_nothing(self, open, box, monkeypatch):
+    @pytest.mark.parametrize("edits", [True, False])
+    def test_without_a_sandbox_ae_is_asked_whatever_the_owners_rules_allow(self, open, box, monkeypatch, edits):
         monkeypatch.setattr(claude, "WINDOWS", True)
-        _, settings = self.sandbox(open(limits=sessions.Limits(edits=False, sandbox=box)))
+        _, settings = self.sandbox(open(limits=sessions.Limits(edits=edits, sandbox=box)))
         assert "sandbox" not in settings and {"Bash", "PowerShell"} <= set(settings["permissions"]["ask"])
+        assert settings["disableAllHooks"] is True
 
     @pytest.fixture
     def resumed(self, open):
@@ -256,11 +272,13 @@ class TestCodex(SessionContract):
         assert open().hears("say hello") == "hello"
 
     def test_gives_its_sandbox_to_codex(self, open, box, folder, tmp_path):
-        agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)), env={"GH_TOKEN": "none"})
+        agent = open(limits=sessions.Limits(sandbox=box, never=("git push *",)), env={"GH_TOKEN": "none"},
+                     without=("SHOP_TOKEN",))
         settings = json.loads(agent.hears("settings"))
         assert "sandbox" not in settings and settings["approvalPolicy"] == "never"
         config = settings["config"]
-        assert config["shell_environment_policy"] == {"inherit": "all", "set": {"GH_TOKEN": "none"}}
+        assert config["shell_environment_policy"] == {
+            "inherit": "all", "exclude": ["SHOP_TOKEN"], "set": {"GH_TOKEN": "none"}}
         assert config["allow_login_shell"] is False and config["hooks"]
         profile = config["permissions"][config["default_permissions"]]
         assert (profile["extends"], profile["network"]) == (":read-only", {"enabled": False})
@@ -282,6 +300,16 @@ class TestCodex(SessionContract):
             open(limits=sessions.Limits(sandbox=box))
         assert refusal.value.next_step
         assert open().hears("say hello") == "hello"
+
+    def test_the_owners_hooks_are_off_in_a_sandbox_as_they_run_outside_of_it(self, open, box, home):
+        (home / "own-hooks").touch()
+        state = json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]["hooks"]["state"]
+        assert state["user:0:0"] == {"enabled": False} and "mdm:0:0" not in state
+        state = json.loads(open(limits=sessions.Limits(never=("x",))).hears("settings"))["config"]["hooks"]["state"]
+        assert "user:0:0" not in state
+        (home / "own-hooks").write_text("stay on")
+        with pytest.raises(AeError, match="hooks"):
+            open(limits=sessions.Limits(sandbox=box))
 
     def test_in_a_sandbox_the_owner_is_never_asked_for_more(self, open, box):
         agent = open(limits=sessions.Limits(sandbox=box))

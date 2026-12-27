@@ -133,6 +133,9 @@ def test_waiting_for_the_owner_takes_none_of_its_time(run, name):
     one = run("choose", most=100, clock=lambda: now[0])
     assert soon(lambda: heard(one, "asks"))
     now[0] = 1000.0
+    with one._new:  # so that it looks at the clock again
+        one._new.notify_all()
+    assert not one._over.wait(0.1)
     asks = heard(one, "asks")[0]
     one.answer(asks.id, sessions.Answer(choices={"Which colour?": ["Red"]}))
     assert soon(lambda: "chosen: Red" in [event.text for event in heard(one, "said")])
@@ -189,6 +192,36 @@ def test_can_be_stopped_before_it_has_begun(run):
         one = run("long")
         one.stop()
         assert one.outcome.how == "stopped"
+
+
+def test_is_stopped_when_that_was_asked_while_it_started(run, name, monkeypatch):
+    starting, go_on = threading.Event(), threading.Event()
+    kind = type(sessions.get(name))
+    start = kind.start
+
+    def slow(self, *given):
+        starting.set()
+        go_on.wait(5)
+        return start(self, *given)
+
+    monkeypatch.setattr(kind, "start", slow)
+    one = run("long")
+    assert starting.wait(5)
+    stopping = threading.Thread(target=one.stop)
+    stopping.start()
+    assert soon(lambda: one._ending)
+    go_on.set()
+    stopping.join(5)
+    assert one.outcome.how == "stopped" and not heard(one, "saying")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_is_over_whatever_becomes_of_its_outcome(run):
+    def tell(event):
+        if event.kind == "outcome":
+            raise SystemExit
+
+    assert run("limit", tell=tell).wait(20).how == "limit"
 
 
 def test_goes_on_with_its_conversation(run):
@@ -267,7 +300,7 @@ def test_a_reviewer_changes_nothing(start, tree):
 def test_neither_reads_sign_ins_keys_or_what_ae_keeps(start, role, home, tree):
     box = start(role).limits.sandbox
     outside = () if sys.platform == "win32" else (home / "other/.env.local",)
-    for path in (*outside, home / ".ssh/id", home / ".config/gh/hosts.yml", home / ".git-credentials", home / ".aws/credentials",
+    for path in (*outside, home / ".ssh/id", home / ".config/gh/hosts.yml", home / ".git-credentials", home / "Library/Keychains/login.keychain-db", home / ".aws/credentials",
                  settings.config_dir() / "settings.json", settings.data_dir() / "service/ae.db", tree / ".env",
                  tree / "deep/.ENV", tree / ".env.a.local"):
         assert not box.may_read(path), path
@@ -318,6 +351,26 @@ def test_a_git_sign_in_is_not_used(start, tree, home):
     assert "password=secret" in before.stdout  # so that this test means something
     after = subprocess.run(["git", "credential", "fill"], **asks, env={**program.environment("a", "b"), **start().env})
     assert "secret" not in after.stdout
+
+
+def test_ssh_uses_none_of_the_owners_keys(start, tree):
+    said = start().env["GIT_SSH_COMMAND"]
+    assert said.startswith("ssh -F none ")
+    for option in ("IdentityAgent=none", "IdentityFile=none", "BatchMode=yes"):
+        assert f"-o {option}" in said
+
+
+def test_its_commands_do_not_get_the_owners_keys(start, role, monkeypatch):
+    monkeypatch.setenv("SHOP_TOKEN", "made-up")
+    monkeypatch.setenv("SHOP_URL", "https://me:made-up@shop/x")
+    assert {"SHOP_TOKEN", "SHOP_URL"} <= set(start(role).without) and "PATH" not in start(role).without
+
+
+@pytest.mark.parametrize("hooks, kept", [(".githooks", ".githooks/pre-commit"), (".husky/_", ".husky/pre-commit")])
+def test_the_projects_own_git_hooks_stay_as_they_are(start, tree, hooks, kept):
+    subprocess.run(["git", "config", "core.hooksPath", hooks], cwd=tree, check=True)
+    box = start().limits.sandbox
+    assert not box.may_change(tree / kept) and box.may_change(tree / "till.py")
 
 
 def test_network_only_if_the_work_says_so(start, role):

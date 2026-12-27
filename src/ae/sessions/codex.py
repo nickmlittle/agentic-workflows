@@ -109,7 +109,7 @@ class CodexSession(Session):
             del wanted["sandbox"]
             # It can't ask to get out of it. What it can't do in there, it can't do.
             wanted.update(approvalPolicy="never", approvalsReviewer="user", config=_profile(start))
-        if start.limits.never:
+        if start.limits.never or start.limits.sandbox:
             wanted["config"] = {**wanted.get("config", {}), **self._held(wanted)}
         if session:
             try:
@@ -135,6 +135,10 @@ class CodexSession(Session):
         if start.limits.sandbox and (begun.get("activePermissionProfile") or {}).get("id") != PROFILE:
             raise AeError("Codex didn't take the sandbox that this agent needs.",
                           "Update Codex, or choose Claude Code. A company's rules for Codex can refuse it too.")
+        if start.limits.sandbox and any(
+                hook["enabled"] and hook["trustStatus"] != "untrusted" for hook in self._others(begun["thread"]["id"])):
+            raise AeError("Codex didn't switch off the owner's hooks, which run outside of its sandbox.",
+                          "Update Codex, or choose Claude Code.")
         self._begins(begun["thread"]["id"])
 
     def _sandbox_is_ready(self) -> None:
@@ -156,8 +160,18 @@ class CodexSession(Session):
         given = {**wanted, "ephemeral": True, "config": {**wanted.get("config", {}), "hooks": hooks}}
         first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
         ours = self._hook(first)
+        state: dict[str, Any] = {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}
+        if self._start.limits.sandbox:
+            # The owner's own run outside of it, and can run a script or settings that the agent may change.
+            state.update({hook["key"]: {"enabled": False} for hook in self._others(first)})
         self._request("thread/unsubscribe", {"threadId": first})
-        return {"hooks": {**hooks, "state": {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}}}
+        return {"hooks": {**hooks, "state": state}}
+
+    def _others(self, thread: str) -> list[dict[str, Any]]:
+        """Hooks that aren't from ae. A company's can't be switched off."""
+        listed = self._request("hooks/list", {"threadId": thread})["data"]
+        return [hook for each in listed for hook in each["hooks"]
+                if hook["source"] != "sessionFlags" and not hook.get("isManaged")]
 
     def _hook(self, thread: str, status: str = "") -> dict[str, Any] | None:
         """The one that ae gave, if this conversation has it and it's as wanted."""
@@ -426,7 +440,7 @@ def _profile(start: Start) -> dict[str, Any]:
             "extends": ":read-only", "filesystem": files, "network": {"enabled": box.network}}},
         # A login shell would read the owner's own settings again, with what `env` takes away.
         "allow_login_shell": False,
-        "shell_environment_policy": {"inherit": "all", "set": dict(start.env)},
+        "shell_environment_policy": {"inherit": "all", "exclude": list(start.without), "set": dict(start.env)},
         **({"windows": {"sandbox": "elevated"}} if WINDOWS else {}),
     }
 

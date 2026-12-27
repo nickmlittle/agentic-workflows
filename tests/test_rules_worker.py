@@ -61,7 +61,7 @@ def test_one_that_cannot_be_read_says_what_is_wrong(role, given, wrong):
 
 @pytest.mark.parametrize("command", [
     "git status", "git diff main..HEAD", "git log --oneline -5", "git show HEAD~1", "git diff main...task/one -- src/till.py",
-    "cat till.py", "ls src", "grep -n beans till.py", "head -20 src/till.py", "pwd", "git ls-files", "git show HEAD~1:src/till.py", "git log --oneline -3 && git status --short; echo \"exit=$?\"", "ls -la", "git branch --show-current", "git diff main..HEAD 2>&1 | head -50",
+    "cat till.py", "ls src", "grep -n beans till.py", "head -20 src/till.py", "pwd", "git ls-files", "git show HEAD~1:src/till.py", "git log --oneline -3 && git status --short; echo \"exit=$?\"", "ls -la", "git branch --show-current", "git diff main..HEAD 2>&1 | head -50", "cat a 2>/dev/null; cat b 2>/dev/null",
     'grep -n "two words" till.py', "git status\ngit diff", "Get-Content till.py",
 ])
 def test_what_only_looks_needs_no_yes(command):
@@ -75,6 +75,9 @@ def test_what_only_looks_needs_no_yes(command):
     "cat /etc/hosts", "cat ../shop/x", "cat a/../../x", "cat C:/secret", "ls ~", "cat ~/.ssh/id", "cat a > b", "cat a | sh", "git grep x\nsh a", "echo x > a", "echo $(rm a)", "grep -r SECRET .", "ls -la & rm a", "(rm a)", "git status && rm a",
     "cat a; rm a", "cat $(rm a)", "cat `rm a`", "cat $HOME", "find . -delete", "git log\nrm a", "git branch", "tail -f x", "./cat a", "",
     "git diff --no-index /etc/hosts a", "git diff --o=x", "git log --outpu=x", "sort -o a b", "git blame --contents=/etc/hosts a",
+    # What a shell reads in another way than it looks.
+    "echo hi #'\ntouch x\n#'", 'echo "a”; New-Item x; echo “b"', "echo ‘a’", "cat a,.env", "cat a,~/.ssh/id", "ls env:",
+    "echo hi\rrm a", "echo hi\u2028rm a", "echo hi\x00", "cat a > echo", "cat a 2>/dev/nullx", "cat a 2>b", "cat a >/dev/null/../x", "cat < a", "echo a >> pwd",
     "git diff C:/a C:/b", "git show HEAD:../x", "git diff /etc/hosts a",
 ])
 def test_what_could_do_more_than_look_does(command):
@@ -98,6 +101,17 @@ def test_only_a_builder_commits_without_a_yes(command):
 ])
 def test_a_commit_with_more_to_it_needs_one(command):
     assert not worker.needs_no_yes("builder", command)
+
+
+@pytest.mark.parametrize("name, value, is_one", [
+    ("GITHUB_TOKEN", "x", True), ("AWS_SECRET_ACCESS_KEY", "x", True), ("AWS_ACCESS_KEY_ID", "x", True),
+    ("npm_token", "x", True), ("DB_PASSWORD", "x", True), ("TOKEN", "x", True), ("GITHUB_PAT", "x", True),
+    ("DATABASE_URL", "postgres://shop:made-up@db/shop", True), ("DATABASE_URL", "postgres://db:5432/shop", False),
+    ("HTTPS_PROXY", "http://me:made-up@proxy:8080", False), ("PATH", "/bin", False), ("KEYBOARD", "x", False),
+    ("PATTERN", "x", False), ("GIT_CONFIG_KEY_0", "gc.auto", False),
+])
+def test_knows_a_key_by_its_name_or_a_password_in_it(name, value, is_one):
+    assert worker.is_a_key(name, value) == is_one
 
 
 def test_what_cannot_be_read_is_asked_about():

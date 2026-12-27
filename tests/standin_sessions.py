@@ -491,11 +491,18 @@ class Codex(Agent):
         """The one that ae gave. A real one's number is of what's in it."""
         config = {} if (Path.home() / "no-hooks").exists() else (self.settings.get("config") or {}).get("hooks", {})
         given = config.get("PreToolUse")
+        others = []
+        if (Path.home() / "own-hooks").exists():  # the owner has one that they trusted, and their company too
+            wanted = config.get("state", {}).get("user:0:0", {}).get("enabled", True)
+            on = wanted or (Path.home() / "own-hooks").read_text() == "stay on"
+            others = [{"key": f"{source}:0:0", "currentHash": "sha256:1", "source": source, "enabled": on or managed,
+                       "isManaged": managed, "trustStatus": "managed" if managed else "trusted",
+                       "is": {"command": "exit 0"}} for source, managed in (("user", False), ("mdm", True))]
         if not given:
-            return []
+            return others
         key, now = "flags:0:0", f"sha256:{hash(json.dumps(given))}"
         trusted = config.get("state", {}).get(key, {}).get("trusted_hash") == now
-        return [{"key": key, "currentHash": now, "source": "sessionFlags", "enabled": True,
+        return [*others, {"key": key, "currentHash": now, "source": "sessionFlags", "enabled": True,
                  "trustStatus": "trusted" if trusted else "untrusted", "is": given[0]["hooks"][0]}]
 
     def refused(self, id, command):
