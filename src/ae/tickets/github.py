@@ -1,8 +1,8 @@
 """Tickets as GitHub Issues, through `gh`.
 
 Type, priority and status are plain labels, and a closed issue is done, or dropped if it
-has that label and wasn't closed as completed. What a ticket touches is the last line of its text. The rest is GitHub's own: sub-issues for the
-parent, and "blocked by".
+has that label and wasn't closed as completed. What a ticket touches is the last line of
+its text. The rest is GitHub's own: sub-issues for the parent, and "blocked by".
 """
 
 from __future__ import annotations

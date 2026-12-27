@@ -16,6 +16,7 @@ from ae.tickets import PRIORITIES, STATUSES, TYPES, Changes, Draft, Store, Ticke
 from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
+FOR_NEW = tuple(status for status in STATUSES if status != "dropped")
 PARENT = typer.Option(
     None, "--parent", metavar="TICKET", help="The ticket this one is part of."
 )
@@ -113,7 +114,7 @@ def new(
     text: str = typer.Option("", "--text", help=FROM_INPUT),
     type: str = typer.Option(Draft.type, "--type", help=", ".join(TYPES)),
     priority: str = typer.Option(Draft.priority, "--priority", help=", ".join(PRIORITIES)),
-    status: str = typer.Option(Draft.status, "--status", help=", ".join(s for s in STATUSES if s != "dropped")),
+    status: str = typer.Option(Draft.status, "--status", help=", ".join(FOR_NEW)),
     touches: str = typer.Option("", "--touches", help="What the work will change."),
     parent: Optional[str] = PARENT,
     blocked_by: Optional[List[str]] = BLOCKED_BY,
