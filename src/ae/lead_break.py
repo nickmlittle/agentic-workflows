@@ -78,7 +78,7 @@ class Break:
     def go_on_without(self) -> None:
         """What the lead didn't write down is lost."""
         self._handed_over = False
-        self.at = CLOSING
+        self.at, self.problem = CLOSING, ""
         self._start(self._only_change)
 
     def try_again(self) -> None:
@@ -270,6 +270,12 @@ def where_it_stands(one: Break) -> str:
     """For when ae is closed before it's over. Empty if there's nothing to say."""
     name = plain(one.project)
     again = "Take a break in ae again to go on."
+    failed = one.at == FAILED or bool(one.problem)  # the page only has it after one more look
+    if failed and one.closed:
+        return (f"The last lead of {name} is closed, and its handover is kept. "
+                "Start a fresh lead in ae to go on.")
+    if failed:
+        return f"The break for {name} wasn't taken, and its lead stays open."
     if one.at == WAITING:
         return f"The break for {name} hasn't begun: its lead was busy, and stays open. {again}"
     if one.at == WRITING:
@@ -277,9 +283,4 @@ def where_it_stands(one: Break) -> str:
                 f"and stays open. {again}")
     if one.at == NOTHING:
         return f"The break for {name} wasn't taken: its lead wrote nothing down, and stays open."
-    if one.at == FAILED and one.closed:
-        return (f"The last lead of {name} is closed, and its handover is kept. "
-                "Start a fresh lead in ae to go on.")
-    if one.at == FAILED:
-        return f"The break for {name} wasn't taken, and its lead stays open."
     return ""

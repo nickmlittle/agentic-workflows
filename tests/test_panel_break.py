@@ -617,6 +617,37 @@ def test_a_fresh_lead_that_stops_at_once_can_be_tried_again_too(lead, terminal):
     here.sees("The fresh lead stopped at once.", "Try again")
 
 
+def test_ae_closed_while_the_fresh_lead_does_not_open_says_that_there_is_none(lead, terminal, monkeypatch):
+    """Also before the panel has looked again, which can take seconds."""
+    fails, left = threading.Event(), threading.Event()
+
+    def does_not_open(_):
+        assert fails.wait(10)
+        raise AeError("It didn't answer.")
+
+    monkeypatch.setattr(terminal, "open", does_not_open)
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    write_handover()
+    hear(LEAD, "finished")
+    here.sees("now Open a fresh lead")
+    here.panel.close()
+    here.panel.look = lambda: left.wait(10)
+    (job,) = breaks_in(here)
+    fails.set()
+    end = time.monotonic() + 10
+    while not (here.closed and job.problem):
+        assert time.monotonic() < end
+        while not here.posted.empty():
+            here.posted.get()()
+        time.sleep(0.01)
+
+    said = pages.goodbye(here.panel)
+    left.set()
+
+    assert "The last lead of shop is closed, and its handover is kept. Start a fresh lead" in said
+
+
 def test_one_that_failed_is_forgotten_once_the_owner_has_opened_a_lead(lead, terminal, monkeypatch):
     test_if_the_lead_writes_no_handover_it_stays_open_and_nothing_is_lost(lead, terminal)
     here = on_its_page().choose("Take the break")
