@@ -139,7 +139,8 @@ class Requests:
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
         # As people write them. From `~` on, it's this laptop's own user.
-        made = self.store.make_project(name, [os.path.expanduser(folder) for folder in folders], once)
+        folders = [os.path.expanduser(folder) for folder in folders]
+        made = self.store.make_project(name, folders, once, known.in_terminal(folders))
         return {**made, "project": known.with_folders([made["project"]])[0][0]}
 
     def say(self, conversation: str, text: str, once: str) -> dict:

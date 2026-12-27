@@ -36,7 +36,8 @@ def test_a_new_ticket():
 @pytest.mark.parametrize("change, what", [
     ({"priority": "high"}, "Raise 7 to high"), ({"priority": "low"}, "Lower 7 to low"),
     ({"status": "ready"}, "Set 7 to ready"), ({"text": "New"}, "Rewrite 7"), ({"title": "New"}, "Rewrite 7"),
-    ({"comment": "Beans"}, "Add to 7"), ({"priority": "low", "status": "later"}, "Change 7"),
+    ({"comment": "Beans"}, "Add to 7"), ({"priority": "low", "status": "later"}, "Change 7, and set it to later"),
+    ({"text": "New", "status": "done"}, "Rewrite 7, and set it to done"),
     ({"parent": "8"}, "Add to 7"),
 ])
 def test_an_edit_is_called_what_it_does(change, what):
@@ -84,6 +85,8 @@ def test_splitting_adds_the_new_ones_before_it_makes_this_one_smaller():
     assert row["what"] == "Split 7 in two"
     assert [step["do"] for step in row["steps"]] == ["new", "edit"]
     assert "New: Second half" in row["then"]
+    row = plan(kind="split", ticket="7", text="First half", status="done", parts=[{"title": "Second half"}])
+    assert row["what"] == "Split 7 in two, and set it to done"
 
 
 @pytest.mark.parametrize("change", [

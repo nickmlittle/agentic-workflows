@@ -89,11 +89,18 @@ def standing_yeses(decisions: Iterable[Row]) -> list[str]:
 
 
 def really_said(quote: str, messages: Sequence[Row]) -> Row | None:
-    """The owner's latest message with these words in it. Capitals, spaces and quotes don't matter."""
+    """The owner's latest message with these words in it. Capitals, spaces and quotes don't matter.
+
+    One or two words, such as "yes", have to be all of it, as they could be about anything.
+    """
     wanted = _words(quote)
     if not wanted:
         return None
-    return next((one for one in reversed(messages) if f" {wanted} " in f" {_words(one['text'])} "), None)
+    few = len(wanted.split()) < 3
+    return next((
+        one for one in reversed(messages)
+        if (wanted == _words(one["text"]) if few else f" {wanted} " in f" {_words(one['text'])} ")
+    ), None)
 
 
 def _same(one: str, other: str) -> bool:

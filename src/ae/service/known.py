@@ -17,6 +17,25 @@ def names() -> list[str]:
         raise AeError(f"Can't look for ae's projects: {error}") from error
 
 
+def in_terminal(folders: list[str]) -> str:
+    """What the terminal ae calls a project with these folders: it knows the repos in the projects folder.
+
+    So its tickets are the same in both, and it can't have a lead in each.
+    """
+    try:
+        found = worktrees.main_checkouts() if folders else []
+    except (AeError, OSError):
+        return ""
+    return next((path.name for path in found if _same(path, folders[0])), "")
+
+
+def _same(path: Path, folder: str) -> bool:
+    try:
+        return path.samefile(folder)
+    except OSError:
+        return False
+
+
 def with_folders(projects: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
     """The same projects with their folders as they are now, and what couldn't be read.
 
@@ -32,7 +51,8 @@ def with_folders(projects: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
     for project in projects:
         folders = [Path(folder) for folder in project["folders"]]
         if place and project["settings"]:
-            folders.insert(0, place / project["settings"])
+            main = place / project["settings"]
+            folders = [main, *(folder for folder in folders if not _same(main, str(folder)))]
         told.append({**project, "folders": [_folder(folder) for folder in folders]})
     return told, problem
 

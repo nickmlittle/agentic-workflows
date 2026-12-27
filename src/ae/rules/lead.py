@@ -18,7 +18,7 @@ BY_HAND = (
     "gh issue delete *", "gh pr create *",
 )
 # Whatever the owner's own settings allow. What isn't here and isn't only looking is asked.
-NEVER = (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, *commands.COMMITTING, *BY_HAND)
+NEVER = (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, *commands.COMMITTING, *commands.CHANGING, *BY_HAND)
 
 ROLE = """\
 You are the lead of the project {project}. The owner talks to you on a page in the browser, run by \

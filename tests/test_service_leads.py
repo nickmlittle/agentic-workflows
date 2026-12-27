@@ -12,6 +12,7 @@ from ae.rules import backlog
 from ae.rules import lead as lead_rules
 from ae.service import leads as leads_file
 from ae.service.desk import tickets_of
+from ae.service.known import in_terminal, with_folders
 from ae.service.leads import Leads
 from ae.service.store import Store
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
@@ -690,3 +691,134 @@ def test_it_ends_with_no_thread_left(bench, chat, lead):
     assert not [one for one in threading.enumerate() if "_work" in str(getattr(one, "_target", ""))]
     with pytest.raises(AeError):
         bench.leads.said(chat)
+
+
+# What goes wrong at a bad moment.
+
+
+def limit(bench, *words):
+    def answer(session, text):
+        for one in words:
+            session._saying("m-1", one)
+        session.ends(sessions.LIMIT, "", bench.now + 100)
+
+    return answer
+
+
+def later(bench, chat):
+    bench.now += 200
+    bench.leads._of(chat).wake()
+
+
+def test_an_answer_that_met_the_limit_is_told_again(bench, chat):
+    bench.say(chat, "Hi")
+    bench.hears(chat, "Hi")
+    bench.idle()
+    assert bench.tool.last.uses("ask_owner", question="Beans or peas?", options=[
+        {"label": "Beans"}, {"label": "Peas"}])[0]
+    bench.tool.answer = limit(bench)
+    bench.answer(bench.question("question"), ["1"])
+    bench.note(chat, "limit")
+    assert len(bench.store.untold(chat)) == 1
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    later(bench, chat)
+    bench.hears(chat, "Beans or peas?")
+    bench.idle()
+    assert bench.store.untold(chat) == []
+
+
+@pytest.mark.parametrize("meanwhile", ["limit", "restart"])
+def test_what_a_limit_cut_off_goes_on_by_itself_whatever_comes_between(bench, chat, meanwhile):
+    bench.tool.answer = limit(bench, "Half an ans")
+    bench.say(chat, "Tell me")
+    bench.note(chat, "limit")
+    if meanwhile == "restart":
+        bench.restart()
+        assert len(bench.tool.opened) == 1  # not before the limit is over
+    else:
+        bench.tool.answer = limit(bench)
+        later(bench, chat)
+        bench.until(lambda: len(bench.tool.last.got) == 2 and bench.idle() is None, "the second limit")
+    bench.tool.answer = lambda session, text: session.says("The rest")
+    later(bench, chat)
+    bench.hears(chat, "The rest")
+    assert bench.tool.last.got[-1] == f"[from ae] {lead_rules.GO_ON}"
+
+
+def test_a_standing_yes_to_what_was_just_stopped_harms_nothing(bench, asking):
+    chat = asking
+    bench.say(chat, "npm test")
+    bench.answer(bench.question("permission"), ["always"])
+    bench.until(lambda: bench.tool.last.answered, "the yes")
+    session = bench.tool.last
+    session.says("Done")
+    bench.idle()
+    with bench.leads._of(chat)._lock:  # it hears all of this only afterwards
+        session._turn_begins()
+        session.asks("npm test")
+        session._drop(f"{session.id}-q{session.number}")
+        session.ends(sessions.INTERRUPTED)
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    bench.say(chat, "Still there?")
+    bench.hears(chat, "Still there?")
+
+
+def test_a_yes_for_good_is_not_one_for_another_folder(bench, asking):
+    bench.say(asking, "npm test")
+    bench.answer(bench.question("permission"), ["always"])
+    bench.until(lambda: bench.tool.last.answered, "the yes")
+    session = bench.tool.last
+    session._ask(sessions.Asks("elsewhere", sessions.PERMISSION, sessions.RUN, "npm test", usual=False))
+    asked = bench.until(lambda: [one for one in bench.store.state()["decisions"] if one["state"] == "open"], "it")
+    assert "always" not in [one["id"] for one in asked[0]["options"]]
+
+
+def test_what_cannot_be_saved_is_told_and_the_next_message_goes_on(bench, chat, monkeypatch, capfd):
+    bench.say(chat, "Hi")
+    bench.hears(chat, "Hi")
+    bench.idle()
+    really, fails = bench.store.record, [AeError("The disk is full.")]
+
+    def record(session, event):
+        if event["kind"] == "saying" and fails:
+            raise fails.pop()
+        return really(session, event)
+
+    monkeypatch.setattr(bench.store, "record", record)
+    bench.say(chat, "One")
+    assert "The disk is full." in bench.note(chat, "can't start")["text"]
+    bench.say(chat, "Two")
+    bench.hears(chat, "Two")
+    assert "The disk is full." in capfd.readouterr().err
+
+
+def test_when_ae_stops_it_does_not_say_that_the_owner_did(bench, chat):
+    bench.tool.answer = lambda session, text: session._saying("m", "Half of")
+    bench.say(chat, "Beans?")
+    bench.until(lambda: any(one["by"] == "lead" for one in bench.entries(chat)), "half")
+    bench.restart()
+    assert [one["data"]["how"] for one in bench.entries(chat) if one["kind"] == "note"] == ["ae stopped"]
+
+
+def test_a_repo_that_the_terminal_knows_is_the_same_project_there(bench, repo):
+    assert in_terminal([str(repo)]) == repo.name
+    made = bench.store.make_project("Shop", [str(repo)], settings=in_terminal([str(repo)]))
+    project = made["project"]
+    tickets_of(project).new(tickets.Draft("From the page"))
+    there = tickets.open_store(repo.name, ProjectSettings())
+    assert [one.title for one in there.open_tickets()] == ["From the page"]
+    assert [one["path"] for one in with_folders([project])[0][0]["folders"]] == [str(repo)]
+    lead = bench.leads._of(made["conversation"]["id"])
+    lead._take_place(project)
+    with agents.only_lead(repo.name, 0) as free:
+        assert not free
+    bench.store.know([repo.name])
+    assert len(bench.store.state()["projects"]) == 1
+    with pytest.raises(AeError, match="already"):
+        bench.store.make_project("Again", [str(repo)], settings=repo.name)
+
+
+def test_any_other_folder_is_only_on_the_page(home, repo, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    for folders in ([], [str(tmp_path / "elsewhere")], [str(repo / "gone")]):
+        assert in_terminal(folders) == ""

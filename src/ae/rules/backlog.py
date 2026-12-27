@@ -146,14 +146,18 @@ def _edit(change, tickets, allowed, why) -> Row:
 
 def _edit_named(id: str, ticket: Mapping[str, Any], fields: Mapping[str, str], count: int) -> str:
     if "text" in fields or "title" in fields:
-        return f"Rewrite {id}"
+        return f"Rewrite {id}{_and_status(fields)}"
     if count == 1 and "priority" in fields:
         was, to = ticket["priority"], fields["priority"]
         if was in PRIORITIES and to in PRIORITIES:
             return f"{'Raise' if PRIORITIES.index(to) > PRIORITIES.index(was) else 'Lower'} {id} to {to}"
     if count == 1 and "status" in fields:
         return f"Set {id} to {fields['status']}"
-    return f"Change {id}" if fields or count > 1 else f"Add to {id}"
+    return f"Change {id}{_and_status(fields)}" if fields or count > 1 else f"Add to {id}"
+
+
+def _and_status(fields: Mapping[str, str]) -> str:
+    return f", and set it to {fields['status']}" if "status" in fields else ""
 
 
 def _drop(change, tickets, allowed, why) -> Row:
@@ -195,7 +199,8 @@ def _split(change, tickets, allowed, why) -> Row:
     drafts = [_draft(one, tickets, allowed) for one in parts]
     first = _edit({**change, "comment": ""}, tickets, allowed, why)
     number = NUMBERS.get(len(drafts) + 1, str(len(drafts) + 1))
-    return {"what": f"Split {ticket['id']} in {number}", "title": ticket["title"],
+    status = {step["do"]: step["status"] for step in first["steps"] if step["do"] == "status"}
+    return {"what": f"Split {ticket['id']} in {number}{_and_status(status)}", "title": ticket["title"],
             "now": first["now"], "then": "\n".join([first["then"], *(f"New: {_described(one)}" for one in drafts)]),
             # The new ones first, so that nothing's lost if it stops halfway.
             "steps": [*({"do": "new", "draft": one} for one in drafts), *first["steps"]], "saw": first["saw"]}

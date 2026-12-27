@@ -61,7 +61,7 @@ def test_the_page_has_only_files_that_can_be_served(home):
 
 @pytest.mark.slow
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows can't ask a program to end like this")
-@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+@pytest.mark.parametrize("how", ["SIGTERM", "SIGINT", "SIGHUP"])  # the last isn't there on Windows
 def test_it_stops_when_it_is_told_to(home, how):
     code = (
         "import webbrowser\nfrom ae.commands import app\n"
@@ -73,7 +73,7 @@ def test_it_stops_when_it_is_told_to(home, how):
     while "open" not in run.stdout.readline():
         assert run.poll() is None
     begun = time.monotonic()
-    run.send_signal(how)
+    run.send_signal(getattr(signal, how))
     said = run.stdout.read()
     late.cancel()
     assert run.wait() == 0 and "ended" in said

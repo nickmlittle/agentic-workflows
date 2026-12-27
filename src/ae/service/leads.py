@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,6 +29,8 @@ IDLE = 15 * 60  # seconds, before a lead that does nothing is ended. The next me
 UNUSED = 2 * 60  # the same for one that was only got ready
 UNTIL_ASKED = float("inf")
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
+
+AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae was killed
 
 # Why there's no lead, as the page knows them. A limit and signed out come from `ae.sessions` too.
 MISSING, SIGNED_OUT, NO_FOLDER, ELSEWHERE, CANT_START = (
@@ -60,7 +62,10 @@ class Leads(Runner):
                 one["id"] for one in store.untold(conversation["id"])
                 if one["kind"] == decisions.TICKETS and not making.is_finished(one)
             ]
-            if unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"]):
+            if (
+                unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"])
+                or store.cut_off_until(conversation["id"]) is not None
+            ):
                 one = self._of(conversation["id"])
                 for decision in unfinished:
                     one.make(decision)
@@ -126,7 +131,11 @@ class Lead:
         self._busy = False
         self._since = leads.clock()  # it's idle
         self._given: list[str] = []  # messages, in this turn
-        self._spoke = self._cut_off = self._used = False
+        self._told: list[str] = []  # and answers
+        self._spoke = self._used = self._goes_on = False
+        until = self._store.cut_off_until(conversation)
+        self._cut_off = until is not None  # by a limit, and it goes on by itself
+        self._held_until = until or 0.0
         self._has_place = ExitStack()
         self._making = threading.Lock()
         self._threads: list[threading.Thread] = []
@@ -300,11 +309,12 @@ class Lead:
                 return
             text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
             self._given, self._spoke, self._busy = [one["id"] for one in words], False, True
+            self._told, self._goes_on = [one["id"] for one in news], self._cut_off
             self._cut_off, self._used = False, True
             try:
                 self._session.send(text)
             except BaseException:
-                self._busy = False
+                self._busy, self._cut_off = False, self._goes_on
                 raise
             for one in words:
                 self._store.given(one["id"], self._row)
@@ -410,14 +420,39 @@ class Lead:
 
     def _listen(self, session: sessions.Session, row: str) -> None:
         for event in session.events():
-            with self._lock:
-                self._hear(session, row, event)
+            try:
+                with self._lock:
+                    self._hear(session, row, event)
+            except Exception as error:  # such as a full disk
+                if not self._closing:
+                    traceback.print_exc()
+                    self._lose(session, row, error)
+                return
+
+    def _lose(self, session: sessions.Session, row: str, error: Exception) -> None:
+        """Nobody hears this session any more, so it can't go on. The next message resumes it."""
+        session.stop()
+        with self._lock:
+            self._session, self._row, self._busy = None, "", False
+            self._has_place.close()
+            self._new.notify_all()
+        try:
+            self._store.record(row, {"kind": "ended"})
+        finally:
+            self._hold(CANT_START, f"Something went wrong in ae: {error}")
 
     def _hear(self, session: sessions.Session, row: str, event: sessions.Event) -> None:
         if isinstance(event, sessions.Asks) and self._stands(event):
-            session.answer(event.id, sessions.Answer(yes=True))
+            with suppress(sessions.Closed, sessions.Over):  # it was stopped just now
+                session.answer(event.id, sessions.Answer(yes=True))
             return
-        self._store.record(row, event.as_data())
+        told = event.as_data()
+        if self._closing:  # so it's ae that stopped it, and nobody else
+            if isinstance(event, sessions.TurnEnded) and event.how in (sessions.INTERRUPTED, sessions.FAILED):
+                told.update(how=AE_STOPPED, why="")
+            elif isinstance(event, sessions.Ended):
+                told["why"] = ""
+        self._store.record(row, told)
         if isinstance(event, sessions.TurnBegan):
             self._busy = True
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
@@ -428,13 +463,14 @@ class Lead:
                 if self._spoke:
                     self._cut_off = event.how == sessions.LIMIT
                 else:
-                    self._store.give_back(self._given)
+                    self._store.give_back(self._given, self._told)
+                    self._cut_off = self._goes_on and event.how == sessions.LIMIT
                 self._held_until = UNTIL_ASKED
                 if event.how == sessions.LIMIT:
                     self._held_until = event.until or self._leads.clock() + LIMIT_AGAIN
             elif event.how == sessions.FINISHED:
                 self._store.trouble_over(self._conversation)
-            self._given = []
+            self._given, self._told = [], []
             self.wake()
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy = None, "", False
@@ -443,7 +479,7 @@ class Lead:
 
     def _stands(self, asks: sessions.Asks) -> bool:
         """The owner said yes to this one for good, in this project."""
-        if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN):
+        if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN) or not asks.usual:
             return False
         made = self._store.decisions(self._project()["id"])
         return commands.stands(asks.text, decisions.standing_yeses(made))

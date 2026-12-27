@@ -200,6 +200,7 @@ class Asks(Event):
     detail: str = ""  # the change to a file, or its reason
     # For a choice: {"question", "options": [{"label", "detail"}], "many"}. Own words will do too.
     questions: tuple[Mapping[str, Any], ...] = ()
+    usual: bool = True  # for a command: it begins by itself, in the session's own folder
 
 
 @dataclass(frozen=True)

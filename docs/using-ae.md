@@ -122,7 +122,7 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **What was said is kept on this laptop**, with your decisions and what the lead did. If `ae` stops in the middle of an answer, the page shows how far it came, and "Carry on" goes on from there.
 
-**A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It asks you before it runs anything that isn't just looking. A command you say yes to, such as the tests, runs as you, so that can change files. Building still starts from the panel or the terminal: `ae start`, then ask that lead.
+**A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It can't use your add-ons (MCP servers) either. It asks you before it runs anything that isn't just looking, unless you have allowed that command for good in the tool's own settings. A command you say yes to, such as the tests, runs as you, so that can change files. Building still starts from the panel or the terminal: `ae start`, then ask that lead.
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 

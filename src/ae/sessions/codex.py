@@ -132,7 +132,7 @@ class CodexSession(Session):
         a conversation, so this begins one that isn't kept. Trusting all hooks at once would be
         simpler, but the project can have some that the owner never looked at.
         """
-        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never)]}]}
+        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, self._start.limits.edits)]}]}
         given = {**wanted, "ephemeral": True, "config": {"hooks": hooks}}
         first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
         ours = self._hook(first)
@@ -404,7 +404,7 @@ def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) 
         if given.get("cwd") and not _same(given["cwd"], folder):
             notes.append(f"In another folder: {given['cwd']}")
         text = command or "Something that Codex doesn't name"
-        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))))
+        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))), usual=not notes)
     if method == "item/fileChange/requestApproval":
         files, _, detail = change.partition("\n")
         if given.get("grantRoot"):

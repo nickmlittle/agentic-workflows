@@ -54,6 +54,7 @@ OURS = "ae"  # what ae's own tools are kept under
 ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent",
               "Skill", "TaskStop")
 WRITES = ("Edit", "Write")
+HELPERS = ("Task", "Agent")
 # How long each part of the allowance is for, in hours.
 ALLOWANCES = {"five_hour": 5, "seven_day": 168}
 
@@ -244,7 +245,7 @@ class ClaudeSession(Session):
     # What it says
 
     async def _may_it(self, tool: str, given: dict[str, Any], context: Any) -> Any:
-        from claude_agent_sdk import PermissionResultDeny
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
         # Its rules have refused these by now, unless a company's policy keeps ae's from counting.
         command = str(given.get("command") or "") if _action(tool, given)[0] == RUN else ""
@@ -253,6 +254,11 @@ class ClaudeSession(Session):
         what, about = _action(tool, given)
         if what == EDIT and not self._start.limits.may_change(self._start.folder, about):
             return PermissionResultDeny(message="You can't change that file.")
+        if tool in HELPERS and not self._start.limits.edits:
+            # In a copy of the project, or in the cloud, it would have limits of its own.
+            if given.get("isolation"):
+                return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
+            return PermissionResultAllow(updated_input=given)
         id = new_id()
         waiting = self._waiting[id] = self._loop.create_future()
         self._given[id] = given
@@ -424,6 +430,7 @@ def _rules(start: Start) -> dict[str, list[str]]:
         deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
     # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
     ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
+    ask += [] if start.limits.edits else HELPERS  # for `_may_it`
     return {name: rules for name, rules in (("allow", allow), ("deny", deny), ("ask", ask)) if rules}
 
 

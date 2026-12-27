@@ -80,8 +80,13 @@ class Store:
 
     # Projects and conversations.
 
-    def make_project(self, name: str, folders: Iterable[str] = (), once: str = "") -> Row:
-        """A project with a conversation. With the `once` of an earlier one, that one."""
+    def make_project(
+        self, name: str, folders: Iterable[str] = (), once: str = "", settings: str = ""
+    ) -> Row:
+        """A project with a conversation. With the `once` of an earlier one, that one.
+
+        `settings` is what the terminal ae calls it, if that can have it too.
+        """
         name = name.strip()
         if not name or len(name) > LONGEST_NAME or not name.isprintable():
             raise AeError(f"A project's name is one line of up to {LONGEST_NAME} characters.")
@@ -91,7 +96,9 @@ class Store:
             if before is None:
                 for folder in folders:
                     _must_be_a_folder(folder)
-                return self._add_project(name, folders, once=once or None)
+                if settings and self._all("project", "settings = ?", settings):
+                    raise AeError(f"{settings} is one of your projects already.")
+                return self._add_project(name, folders, once=once or None, settings=settings or None)
             if (before["name"], before["folders"]) != (name, folders):
                 raise AeError("Another project was made with that id.", "Try again.")
             conversation = self._all("conversation", "project = ?", before["id"])[0]
@@ -151,12 +158,14 @@ class Store:
                 place = self._last_place(found["conversation"]) + 1 if later else found["place"]
                 self._put("entry", entry, state="done", session=session, place=place)
 
-    def give_back(self, entries: Iterable[str]) -> None:
-        """No session did anything with these after all, so they wait again."""
+    def give_back(self, entries: Iterable[str], answers: Iterable[str] = ()) -> None:
+        """No session did anything with these messages and answers after all, so they wait again."""
         with self._change():
             for entry in entries:
                 if self._one("entry", entry)["state"] == "done":
                     self._put("entry", entry, state="waiting", session=None)
+            for answer in answers:
+                self._put("decision", answer, told=None)
 
     def take_back(self, entry: str) -> Row:
         """The owner doesn't want to send it any more."""
@@ -191,6 +200,15 @@ class Store:
             else:
                 self.trouble_over(conversation)
                 self._add_entry(conversation, "note", "ae", why, data=data)
+
+    def cut_off_until(self, conversation: str) -> float | None:
+        """If an answer was cut off by a limit that isn't known to be over: when it will be, or 0."""
+        with self._reading():
+            now = self._trouble_now(conversation)
+            if not now or now["data"]["how"] != "limit" or not now["data"].get("cut"):
+                return None
+            until = now["data"].get("until")
+            return float(until) if isinstance(until, (int, float)) else 0.0
 
     def trouble_over(self, conversation: str) -> None:
         with self._change():
@@ -644,7 +662,7 @@ class Store:
         about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
         if event.get("about") == "permission":
             options = YES_OR_NO
-            always = commands.may_stand(text) if about["what"] == "run" else ""
+            always = commands.may_stand(text) if about["what"] == "run" and event.get("usual", True) else ""
             if always:
                 about["always"] = always
                 more = {"id": decisions.ALWAYS, "label": f"Yes, and stop asking about {always} here"}

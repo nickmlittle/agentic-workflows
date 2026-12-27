@@ -1,5 +1,6 @@
 """Claude Code and Codex run by ae itself, with stand-ins that speak their protocols."""
 
+import asyncio
 import json
 import os
 import shutil
@@ -75,7 +76,7 @@ class TestClaude(SessionContract):
         args = json.loads(agent.hears("env"))["args"]
         rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
         assert {"Edit", "Write"} <= set(args[args.index("--tools") + 1].split(","))
-        assert (rules["ask"], rules["deny"]) == (["Edit", "Write"], ["NotebookEdit"])
+        assert (rules["ask"], rules["deny"]) == (["Edit", "Write", "Task", "Agent"], ["NotebookEdit"])
 
     @pytest.fixture
     def resumed(self, open):
@@ -381,3 +382,20 @@ def test_reads_how_old_a_program_is():
 ])
 def test_what_codex_is_told_before_each_step(told, refused):
     assert bool(never.refusal(told, ["git push *"])) == refused
+
+
+def test_codex_lets_a_lead_use_none_of_the_owners_add_ons():
+    told = {"tool_name": "mcp__github__merge_pull_request", "tool_input": {"number": 3}}
+    assert "deny" in never.refusal(told, [], add_ons=False)
+    assert not never.refusal(told, [], add_ons=True)
+    assert not never.refusal({"tool_name": "look_up", "tool_input": {}}, [], add_ons=False)
+    command = never.hook(["git push *"], add_ons=False)["command"]
+    done = subprocess.run(command, shell=True, input=json.dumps(told), capture_output=True, text=True)
+    assert '"deny"' in done.stdout
+
+
+def test_a_claude_helper_of_one_that_may_not_edit_works_only_here():
+    held = SimpleNamespace(_start=SimpleNamespace(limits=sessions.Limits(edits=False)))
+    asked = {given: asyncio.run(claude.ClaudeSession._may_it(held, "Agent", {"prompt": "x", **more}, None))
+             for given, more in (("plain", {}), ("cloud", {"isolation": "remote"}), ("copy", {"isolation": "worktree"}))}
+    assert {name: how.behavior for name, how in asked.items()} == {"plain": "allow", "cloud": "deny", "copy": "deny"}
