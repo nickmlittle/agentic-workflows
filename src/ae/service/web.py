@@ -16,6 +16,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import traceback
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ from ae.service.store import Store
 HERE = "127.0.0.1"
 WAIT = 20  # seconds, for something to change
 BIGGEST = 1_000_000  # bytes in a request
+LINGER = 1.0  # seconds, for one that's refused to stop sending
 
 KINDS = {
     ".html": "text/html; charset=utf-8",
@@ -305,8 +307,16 @@ class Server(ThreadingHTTPServer):
         super().process_request(request, client_address)
 
     def shutdown_request(self, request: Any) -> None:
-        super().shutdown_request(request)
+        """Hang up, but not on someone who's still sending: they'd lose the answer too."""
+        with suppress(OSError):
+            request.shutdown(socket.SHUT_WR)
+            end = time.monotonic() + LINGER
+            while not self.closed and (left := end - time.monotonic()) > 0:
+                request.settimeout(left)
+                if not request.recv(65536):
+                    break
         self._connected.discard(request)
+        self.close_request(request)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):

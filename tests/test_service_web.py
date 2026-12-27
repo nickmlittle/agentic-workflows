@@ -539,6 +539,29 @@ def test_a_huge_or_unmeasured_body_is_refused_unread(served):
     assert api(served, "say", b"0\r\n\r\n", Content_Length=[], Transfer_Encoding="chunked")[0] == 400
 
 
+def test_a_refusal_is_heard_by_one_who_is_still_sending(served):
+    """Hanging up on what isn't read yet can take the answer away with it."""
+    at = urlsplit(served.url)
+    with socket.create_connection((at.hostname, at.port), timeout=10) as link:
+        link.sendall(f"POST /api/say HTTP/1.1\r\nHost: {at.netloc}\r\n"
+                     "Content-Length: 500000\r\n\r\n".encode())
+        for _ in range(5):
+            link.sendall(b"x" * 100_000)
+            time.sleep(0.01)
+        assert link.recv(65536).startswith(b"HTTP/1.1 403 ")
+
+
+def test_one_who_never_stops_sending_is_hung_up_on(served, monkeypatch):
+    monkeypatch.setattr(web, "LINGER", 0.05)
+    at = urlsplit(served.url)
+    with socket.create_connection((at.hostname, at.port), timeout=10) as link:
+        link.sendall(b"NONSENSE\r\n\r\n")
+        with pytest.raises(OSError):
+            for _ in range(500):
+                link.sendall(b"x")
+                time.sleep(0.01)
+
+
 def test_what_follows_a_refused_request_is_not_taken_for_another(served, chat):
     """A body with a whole request in it, which has the key."""
     host = urlsplit(served.url).netloc
