@@ -84,7 +84,7 @@ class Sandbox:
     about, or refused if it only reads.
     """
 
-    writes: Sequence[Path] = ()  # folders, and nowhere else
+    writes: Sequence[Path] = ()  # folders and files, and nowhere else
     keeps: Sequence[Path] = ()  # what stays as it is in there, also if it isn't there yet
     hides: Sequence[Path] = ()  # what it can't read
     hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything

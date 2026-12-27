@@ -5,6 +5,7 @@ What it can't do is tried with the simulated tools here, and with the real ones 
 """
 
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -33,24 +34,6 @@ def name(request):
 @pytest.fixture(params=worker.ROLES)
 def role(request):
     return request.param
-
-
-@pytest.fixture
-def tree(tmp_path, home):
-    """A worktree of a repo called `shop`, on the branch task/one."""
-    main, tree = tmp_path / "shop", tmp_path / "shop-1"
-
-    def git(*words, at=main):
-        return subprocess.run(["git", *words], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
-
-    main.mkdir()
-    git("init", "-qb", "main")
-    git("commit", "-qm", "First", "--allow-empty")
-    git("branch", "packed")
-    git("pack-refs", "--all")
-    git("branch", "loose")
-    git("worktree", "add", "-q", str(tree), "-b", "task/one")
-    return tree
 
 
 @pytest.fixture
@@ -193,6 +176,14 @@ def test_is_stopped_with_its_files_as_they_are(run, tree):
             late()
 
 
+def test_is_stopped_and_not_failed_when_ae_itself_stops(run):
+    one = run("long")
+    assert soon(lambda: heard(one, "saying"))
+    sessions.stop_all()
+    outcome = ended(one)
+    assert (outcome.how, outcome.why) == ("stopped", "") and outcome.session
+
+
 def test_can_be_stopped_before_it_has_begun(run):
     for _ in range(5):
         one = run("long")
@@ -253,6 +244,13 @@ def test_a_builder_changes_its_worktree_and_what_a_commit_there_needs(start, tre
         assert not box.may_change(path), path
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a sandbox can only open the folder there")
+def test_a_branch_that_is_made_later_is_not_the_builders_either(start, tree):
+    common = tree.parent / "shop" / ".git"
+    for path in ("refs/heads/task/two", "logs/refs/heads/task/two", "refs/heads/task/one/x.lock/../../two"):
+        assert not start().limits.sandbox.may_change(common / path)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a link needs more rights there")
 def test_a_link_does_not_lead_out(start, tree):
     (tree / "out").symlink_to(tree.parent)
@@ -295,6 +293,20 @@ def test_has_no_sign_in_for_github_and_not_the_key_of_the_page(start, role, monk
     done = subprocess.run(["git", "config", "--get-all", "credential.helper"], env=env, capture_output=True, text=True)
     assert done.stdout.splitlines()[-1] == ""
     assert "key" not in json.dumps(sorted(start(role).__dict__["env"])).lower().replace("git_config_key", "")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="those shells aren't there")
+@pytest.mark.parametrize("shell", ["zsh", "bash"])
+def test_the_owners_shell_does_not_bring_a_sign_in_back(start, home, monkeypatch, shell):
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    (home / ".zshenv").write_text("export GH_TOKEN=secret\n")
+    monkeypatch.setenv("BASH_ENV", str(home / ".zshenv"))
+    says = [shell, "-c", "echo $GH_TOKEN"]
+    before = subprocess.run(says, capture_output=True, text=True, env=program.environment("a", "b"))
+    assert before.stdout == "secret\n"  # so that this test means something
+    after = subprocess.run(says, capture_output=True, text=True, env={**program.environment("a", "b"), **start().env})
+    assert after.stdout == "none\n"
 
 
 def test_a_git_sign_in_is_not_used(start, tree, home):

@@ -19,7 +19,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from ae import process, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, worker
+from ae.rules import worker
+from ae.service.leads import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
 
@@ -59,7 +60,7 @@ class Job:
     network: bool = False  # only if the work that the owner approved says so
     most: float = HOUR  # seconds, without those it waits for the owner
     session: str = ""  # the conversation to go on with
-    standing: Sequence[str] = ()  # commands the owner has a standing yes for, as in `commands.stands`
+    standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
 
 
 @dataclass(frozen=True)
@@ -210,7 +211,7 @@ class Worker:
 
     def _listen(self, session: sessions.Session) -> Outcome:
         sent = False
-        ended = sessions.TurnEnded(sessions.FAILED, "It ended without a word.")
+        why = ""
         for event in session.events():
             if isinstance(event, sessions.Began):
                 self._id = event.session
@@ -222,12 +223,12 @@ class Worker:
                 with suppress(sessions.Over):  # it was stopped just now
                     session.send(self.job.asked)
             if isinstance(event, sessions.TurnEnded):
-                ended = event
                 self._turn_ended(session, event)
+            elif isinstance(event, sessions.Ended):
+                why = event.why
         with self._lock:
-            how, why = self._ending or FAILED, self._why
-            if how == FAILED and not why:
-                why = event.why or ended.why
+            # It only ends without saying why if ae had it end, such as when ae itself is stopped.
+            how, why = (self._ending, self._why) if self._ending else (FAILED if why else STOPPED, why)
             report = self._report if how == REPORTED else {}
             return Outcome(how, why, report, self._until, self._id)
 
@@ -251,8 +252,10 @@ class Worker:
                 self._end(UNREADABLE, "It ended without a report that ae can read.")
         elif event.how in (LIMIT, SIGNED_OUT):
             self._end(event.how, event.why)
+        elif event.how == sessions.INTERRUPTED:
+            self._end(STOPPED)
         else:
-            self._end(FAILED, event.why or "It was interrupted.")
+            self._end(FAILED, event.why or "It didn't say why.")
 
     def _reports(self, given: Mapping[str, Any]) -> str:
         found, wrong = worker.read(self.job.role, given)
@@ -331,7 +334,7 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         permissions="ask",  # whatever the owner's settings say
         instructions=worker.told(job.role, job.network), tools=(report,),
         limits=sessions.Limits(
-            edits=job.role == worker.BUILDER, never=(*never, *_aliases(folder, never)), sandbox=box, unasked=unasked),
+            edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env=_environment(temporary, job.network),
     )
 
@@ -344,6 +347,8 @@ def _environment(temporary: Path, network: bool) -> dict[str, str]:
     for number, (name, value) in enumerate(GIT_SETTINGS.items(), count):
         git.update({f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value})
     own = {
+        # Where a shell looks for the owner's own settings, which could set a sign-in again.
+        "ZDOTDIR": place, "BASH_ENV": "", "ENV": "",
         "TMPDIR": place, "TMP": place, "TEMP": place, "CLAUDE_CODE_TMPDIR": place,
         # The usual ones are outside of what it can write. uv doesn't even start without one.
         "UV_CACHE_DIR": str(temporary / "uv"), "PIP_CACHE_DIR": str(temporary / "pip"),
@@ -369,7 +374,10 @@ def _places(folder: Path) -> tuple[list[Path], list[Path]]:
     ref, log = common / branch, common / "logs" / branch
     for place in (ref.parent, log.parent):  # git takes an empty one away, and a sandbox can't open what isn't there
         place.mkdir(parents=True, exist_ok=True)
-    writes = [folder, own, common / "objects", ref.parent, log.parent]
+    # Only this branch, so not one that's made later either. On Windows a sandbox can only open a folder.
+    branches = (ref.parent, log.parent) if WINDOWS else (
+        file.with_name(file.name + end) for file in (ref, log) for end in ("", ".lock"))
+    writes = [folder, own, common / "objects", *branches]
     keeps = [
         folder / ".git", *(folder / name for name in worker.SETS_UP_TOOLS),
         # What sends git to other settings, which can make it run something.
@@ -405,9 +413,3 @@ def _ask(folder: Path, *what: str) -> str:
     if done.returncode:
         raise AeError(f"git can't tell about {folder}: {done.stderr.strip() or 'it said nothing'}")
     return done.stdout.strip()
-
-
-def _aliases(folder: Path, never: Sequence[str]) -> tuple[str, ...]:
-    """What the owner's own git calls the things a worker never does."""
-    told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
-    return commands.aliases(told.stdout, never)

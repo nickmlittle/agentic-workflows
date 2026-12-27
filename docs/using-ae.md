@@ -223,6 +223,28 @@ An agent gets its rules when it's opened. After an upgrade, or after changing wh
 
 A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 
+### What holds an agent that `ae` runs for one piece of work
+
+This is a part of [where `ae` is going](../PRODUCT.md). Nothing starts these agents yet. A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket, use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
+
+What makes sure of that depends on the AI tool and the laptop:
+
+| | On a Mac | On Windows |
+| --- | --- | --- |
+| **Codex** | Its own sandbox holds all of it. | Its own sandbox, once someone has set it up as an administrator. `ae` doesn't start one without it. |
+| **Claude Code** | Its own sandbox holds all of it. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
+
+On Windows, choose Codex for work where that matters. What a sandbox leaves open:
+
+- **What `ae` or you run later.** A builder writes the project's code and tests. Whoever runs those outside the sandbox runs what it wrote.
+- **What's new in the project's git folder, in Claude Code.** `ae` has to shut each thing there by name. A builder can't change a branch or worktree that's there when it starts, but it can make a branch, or change one made after that.
+- **git's store of files,** which all worktrees of a project share. A commit has to write in it.
+- **On Windows, what isn't there yet.** Codex's sandbox can only shut a file that exists, so a builder could add a new `.codex` or `.mcp.json`, or a branch next to its own. Look for those in what it changed.
+- **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
+- **Servers on this laptop,** once the work has the network. The page of `ae` needs its key, which no agent gets.
+
+A project's tests may need what's shut, such as a port on this laptop. Then the agent says in its report what it couldn't try.
+
 ## Working on ae
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md).
