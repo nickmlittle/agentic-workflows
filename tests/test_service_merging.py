@@ -3,6 +3,7 @@
 `origin` is a real repo in a folder. `GitHub` answers `gh` in its place, and merges in there.
 """
 
+import itertools
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ import pytest
 from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import checks, merging
+from ae.service import checks, merging, workers
 from ae.service.merging import Merging
 from ae.service.store import Store
 from ae.settings import ProjectSettings, save_project
@@ -792,6 +793,24 @@ def test_the_second_setup_gets_nothing_that_the_checks_could_change(engine, ran,
     assert ran.caches[2:] == [[], ["of 3"]]  # and the checks have what it fetched
 
 
+def test_a_cache_that_cannot_be_deleted_is_replaced_all_the_same(engine, ran, commit, repo, git):
+    engine.propose(setup="make ready")
+    engine.go("ask done")
+    shut = workers.cache_of(engine.folder) / "shut"
+    shut.mkdir()
+    (shut / "file").touch()
+    (shut / "file").chmod(0o444)  # which is enough on Windows
+    shut.chmod(0o555)
+    commit(repo, "new.txt")
+    try:
+        engine.merging.catch_up(engine.task)
+        engine.merging.check(engine.task)
+        assert ran.caches[-1] == ["of 3"]
+    finally:
+        for place in shut.parent.parent.rglob("shut"):
+            place.chmod(0o755)
+
+
 def test_a_second_setup_that_fails_leaves_the_cache_as_it_was(engine, ran, commit, repo):
     engine.propose(setup="make ready")
     engine.go("ask done")
@@ -897,6 +916,7 @@ def test_github_gets_one_pull_request_and_squashes_it(there, github, git, origin
 def test_the_commit_has_the_address_of_this_repo(there, github, git, repo, monkeypatch):
     monkeypatch.delenv("GIT_AUTHOR_EMAIL")
     git("config", "user.email", "shop@users.noreply.github.com", cwd=repo)
+    git("config", "user.email", "github@users.noreply.github.com", cwd=github.folder)
     there.approved()
     there.go()
     assert github.pulls[1]["address"] == "shop@users.noreply.github.com"
@@ -1249,7 +1269,7 @@ def test_killed_at_any_moment_it_merges_once(lands, part, engine, github, git, r
     if "elsewhere" in lands:
         git("switch", "-c", "mine", cwd=repo)
     engine.store.close()
-    kept = home / "kept"
+    kept, times = home / "kept", itertools.count()
     places = [engine.path.parent, repo, engine.folder, origin]
     for number, place in enumerate(places):
         shutil.copytree(place, kept / str(number), symlinks=True)
@@ -1257,7 +1277,8 @@ def test_killed_at_any_moment_it_merges_once(lands, part, engine, github, git, r
     def fresh():
         engine.store.close()
         for number, place in enumerate(places):
-            shutil.rmtree(place, ignore_errors=True)
+            if place.exists():  # git's own files are read-only, which Windows doesn't delete
+                place.rename(kept / f"{number}, before {next(times)}")
             shutil.copytree(kept / str(number), place, symlinks=True)
         github.pulls, github.merges = {}, 0
         programs.clear()

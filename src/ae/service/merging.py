@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -370,11 +371,12 @@ class Merging:
             _git(copy, "checkout", "--quiet", "--detach", now)
             self._set_up(setup, copy, place / "cache")
             cache = workers.cache_of(tree.folder)
-            if cache.is_symlink():
-                cache.unlink()
-            elif cache.exists():
-                shutil.rmtree(cache)
+            # Moved away before it's deleted, as something in there may refuse that.
+            old = Path(tempfile.mkdtemp(prefix="old-", dir=cache.parent))
+            if os.path.lexists(cache):
+                cache.rename(old / "cache")
             shutil.move(str(place / "cache"), str(cache))
+            shutil.rmtree(old, ignore_errors=True)
         except checks.Stopped:
             raise
         except (AeError, OSError) as error:
