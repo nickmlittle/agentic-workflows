@@ -13,6 +13,8 @@ from ae.settings import ProjectSettings, Settings, save_project, save_settings
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 from ae.tools import OPEN
 
+pytestmark = pytest.mark.old
+
 NOW = 1_900_000_000
 
 

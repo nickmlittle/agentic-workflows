@@ -32,4 +32,11 @@ no-binary-package = ["claude-agent-sdk"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # In parallel, but not on every core: several agents may be testing on one laptop.
-addopts = "-n auto --maxprocesses 8"
+addopts = "-n auto --maxprocesses 8 --strict-markers"
+# Which tests run where on GitHub. One without a mark runs for every pull request.
+markers = [
+  "old: only protects the terminal ae. Runs when that changes, and after merging",
+  "git: real git throughout, which is slow on Windows. Runs there only with everything",
+  "slow: takes over a second by nature. Not run for every pull request, but it is on Windows",
+  "timing: depends on how fast things go. Runs several times over at night",
+]

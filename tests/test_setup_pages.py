@@ -21,6 +21,8 @@ from ae.settings import (
     save_settings, settings_path,
 )
 
+pytestmark = pytest.mark.old
+
 
 @pytest.fixture(autouse=True)
 def gh_answers(gh):

@@ -36,6 +36,8 @@ from ae.errors import AeError
 from ae.plain import width
 from ae.settings import save_project
 
+pytestmark = pytest.mark.old
+
 NAME = "ae-lead-dev"
 
 

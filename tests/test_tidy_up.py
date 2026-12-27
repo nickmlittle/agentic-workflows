@@ -31,6 +31,8 @@ from ae.errors import AeError
 from ae.plain import width
 from ae.settings import ProjectSettings, save_project
 
+pytestmark = pytest.mark.old
+
 
 class GitHub:
     """The pull requests `gh pr list` gives, for every repo."""

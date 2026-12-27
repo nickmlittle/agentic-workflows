@@ -4,15 +4,56 @@ The design is in `docs/superpowers/specs/2026-12-24-ae-design.md`.
 
 ## Checks
 
-GitHub runs these on macOS and Windows. Run them before pushing:
+Run these before pushing. They are all the tests, also the ones GitHub leaves for later:
 
 ```sh
-uv run pytest
 uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-Starting git is slow on Windows. So there the tests run in parts, which `checks.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
+Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`.
+
+| When | What runs |
+| --- | --- |
+| Every pull request | `Checks`, on Linux: the privacy check, then the tests. For documents only, just the privacy check |
+| It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too, with the same tests and the slow ones, but not those marked `git` |
+| It touches installing | `Windows`, and the real installer there |
+| It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Windows`, and `Everything`: the tests that `Checks` and `Windows` leave out, the installer and the real VS Code |
+| After merging | `Everything`: all tests on Linux and Windows, the installer and the real VS Code there |
+| Each night, if main changed | The same, on Macs and the newest Python too, and the tests marked `timing` five times over |
+| A tag such as `v1.2` | The same as at night, and an upgrade from the release before |
+
+Each test runs once on each system, on Python 3.10, the oldest that the new engine runs on. Only a night and a release also use the newest.
+
+**No pull request waits for a Mac,** as GitHub's can take long to come. The full tests on the owner's Mac, on the exact commit that merges and with the latest main in it, stand in for them. That's a habit and not enforced: GitHub can't tell whether it was done, so whoever asks for the merge makes sure of it. Those tests try the Mac's installer with a stand-in for `uv`. The real one runs at night.
+
+**A night that failed** puts no cross on main. To see how the last one went: `gh run list --workflow Nightly --limit 1`. To try all of it again, or before a night: `gh workflow run everything.yml -f thorough=true`.
+
+To see what your change needs, once it's committed: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
+
+`Ready to merge` says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning.
+
+A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
+
+### Tests for the new engine
+
+- **The budget** on GitHub is 20 seconds for the tests in `Checks` and 30 for the whole job, without the wait for a machine. The job's summary has both, and the slowest tests.
+- **Rules apart from the outside.** Stages, decisions and permissions are plain code, tested without a process, the network or a real wait. Hand the time in, and never sleep.
+- **Simulate the AI tools in the same process** for nearly everything. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed.
+- **The real Claude Code and Codex never run on GitHub,** as they need the owner's sign-in.
+
+A test without a mark runs in `Checks`. The marks:
+
+| Mark | For |
+| --- | --- |
+| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but `Windows` runs it. One that guards against lost work or a wrong approval stays in `Checks`, however slow, and so does one that Windows skips |
+| `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on Windows only in `Everything` |
+| `timing` | What depends on how fast things go |
+| `old` | What only protects the terminal ae. Not for new tests |
+
+### Writing tests
+
+Starting git is slow on Windows. So in `Everything` the tests run there in parts, which `everything.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
 
 Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
 

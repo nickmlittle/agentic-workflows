@@ -10,6 +10,8 @@ from ae.errors import AeError
 from ae.settings import Choice, Settings, ToolSettings, save_settings
 from ae.status import STOPPED
 
+pytestmark = pytest.mark.old
+
 
 @pytest.fixture
 def shop(repo, origin, monkeypatch):

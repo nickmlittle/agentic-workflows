@@ -13,6 +13,8 @@ from ae.errors import AeError
 from ae.settings import ProjectSettings, Settings, handover_path, save_project, save_settings
 from ae.status import DONE, STOPPED
 
+pytestmark = pytest.mark.old
+
 DOWN, ENTER = "\x1b[B", "\r"
 LEAD = "shop-lead"
 

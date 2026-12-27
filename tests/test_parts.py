@@ -7,7 +7,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_every_file_is_in_exactly_one_part():
-    checks = (REPO / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    checks = (REPO / ".github" / "workflows" / "everything.yml").read_text(encoding="utf-8")
     job = checks.split("\n  windows-tests:\n")[1].split("\n    steps:\n")[0]
     (names,) = re.findall(r"^ +part: \[(.+)\]$", job, re.M)
     parts = dict(re.findall(r"^ +- part: (.+)\n((?:(?! +- part:).*\n?)+)", job, re.M))

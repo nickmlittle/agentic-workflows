@@ -35,6 +35,8 @@ from ae.plain import width
 from ae.settings import ProjectSettings, Settings, load_project, save_project, save_settings
 from ae.status import DONE, NEEDS_YOU, STOPPED, WORKING
 
+pytestmark = pytest.mark.old
+
 LOCAL = ProjectSettings(local_main="main", install_dependencies=False)
 NAMES = ("harbor-shop", "tide-tables", "recipe-box", "night-bus", "seed-swap", "ferry-times",
          "little-library", "choir-rota", "lost-gloves", "bake-sale")

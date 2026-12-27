@@ -1,0 +1,34 @@
+name: Release
+
+# Everything on a tag such as v1.2, and an upgrade from the release before it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  everything:
+    name: Everything
+    uses: ./.github/workflows/everything.yml
+    with:
+      thorough: true
+
+  upgrade:
+    name: Upgrade (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # for the release before this one
+          persist-credentials: false
+      - name: Upgrade from the release before
+        shell: bash
+        run: bash scripts/checks/upgrade.sh "${{ github.sha }}"

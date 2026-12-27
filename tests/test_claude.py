@@ -14,6 +14,8 @@ from ae.settings import data_dir
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 from ae.tools import Start, claude
 
+pytestmark = pytest.mark.old
+
 HELPER = {"agent_id": "a6afbd897ef0fdf54", "agent_type": "general-purpose"}
 HELPER_AT_WORK = {"id": "a6afbd897ef0fdf54", "type": "subagent", "status": "running"}
 SERVER_RUNNING = {"id": "b1", "type": "shell", "status": "running", "command": "serve"}

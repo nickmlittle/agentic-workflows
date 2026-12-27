@@ -23,6 +23,8 @@ from test_tidy_up import (  # noqa: F401
 
 from ae import agents, tidy_pages
 
+pytestmark = pytest.mark.old
+
 SMALL = pytest.mark.parametrize("size", SIZES, ids=str)
 
 

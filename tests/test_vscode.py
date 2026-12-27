@@ -25,9 +25,12 @@ from ae.terminals import vscode
 NODE = shutil.which("node")
 STANDIN = Path(__file__).with_name("standin_vscode.js")
 
-pytestmark = pytest.mark.skipif(
-    NODE is None and not os.environ.get("CI"), reason="These need Node.js"
-)
+pytestmark = [
+    pytest.mark.old,
+    pytest.mark.skipif(
+        NODE is None and not os.environ.get("CI"), reason="These need Node.js"
+    ),
+]
 
 
 class StandInWindow:

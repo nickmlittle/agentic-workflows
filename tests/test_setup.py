@@ -12,7 +12,7 @@ from ae.errors import AeError
 from ae.modules import Found
 from ae.settings import Choice, Settings, ToolSettings, load_settings, save_settings, settings_path
 
-pytestmark = pytest.mark.usefixtures("only_standins")
+pytestmark = [pytest.mark.old, pytest.mark.usefixtures("only_standins")]
 DOWN, ENTER = "\x1b[B", "\r"
 
 
