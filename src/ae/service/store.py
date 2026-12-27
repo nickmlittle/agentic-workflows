@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
@@ -326,6 +326,10 @@ class Store:
 
     def record(self, session: str, event: Mapping[str, Any]) -> None:
         """What a session reports, as in `ae.sessions`. A kind that isn't kept is passed over."""
+        self._record(session, event)
+        self._keep_turn(session, event)
+
+    def _record(self, session: str, event: Mapping[str, Any]) -> None:
         kind, id = event.get("kind"), str(event.get("id") or "")
         with self._change():
             conversation = self._one("session", session)["conversation"]
@@ -338,9 +342,6 @@ class Store:
                     self._put("session", session, state="ready")
             elif kind == "turn_began":
                 self._put("session", session, state="working")
-                self._span_begins("turn", session=session)
-            elif kind == "used":
-                self._aside(f"UPDATE span SET used = ? WHERE {TURN}", _json(_used(event)), session)
             elif kind in ("saying", "said"):
                 text, state = _text(event["text"]), "going" if kind == "saying" else "done"
                 if going is None:
@@ -375,7 +376,6 @@ class Store:
                 how = event.get("how") or "failed"
                 self._stopped(session, "done" if how == "finished" else "cut off", _now())
                 self._put("session", session, state="ready")
-                self._turn_is_over(session, how)
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
                     self.trouble(conversation, how, event.get("why") or "", event.get("until") or "",
                                  bool(event.get("cut")))
@@ -386,7 +386,6 @@ class Store:
                 why = event.get("why") or ""
                 self._stopped(session, "cut off", _now())
                 self._put("session", session, state="ended", why=why, ended=_now())
-                self._turn_is_over(session, "stopped")
                 last = self._all("entry", "session = ?", session, order="place DESC LIMIT 1")
                 told = last and (last[0]["kind"], last[0]["text"]) == ("note", _text(why))
                 if why and not told:  # when a turn ended with it, that's been said
@@ -932,25 +931,48 @@ class Store:
     # saved here is left out, and ae says so once. `ae.service.times` reads it.
 
     def begins(
-        self, kind: str, what: str = "", *, project: str | None = None, task: str | None = None, began: str = ""
+        self, kind: str, what: str = "", *, project: str | None = None, task: str | None = None,
+        session: str | None = None, began: str = "",
     ) -> str:
         """It begins now, or began then. Gives what to end it by."""
-        with self._not_needed():
-            with self._change():
-                return self._span_begins(kind, what, project=project, task=task, began=began)
-        return ""
+        id = uuid.uuid4().hex
+        self._time(
+            "INSERT INTO span (id, kind, what, project, task, stage, session, began, how) VALUES (?, ?, ?, "
+            "COALESCE(?, (SELECT project FROM task WHERE id = ?)), ?, "
+            "(SELECT id FROM stage WHERE task = ? AND state = 'going' ORDER BY rowid DESC LIMIT 1), ?, ?, 'going')",
+            id, kind, what, project, task, task, task, session, began or _now(),
+        )
+        return id
 
     def over(self, span: str, how: str) -> None:
         """The first time counts."""
-        with self._not_needed():
+        self._time("UPDATE span SET ended = ?, how = ? WHERE id = ? AND how = 'going'", _now(), how, span)
+
+    def _keep_turn(self, session: str, event: Mapping[str, Any]) -> None:
+        kind = event.get("kind")
+        if kind == "turn_began":
+            self.begins("turn", session=session)
+        elif kind == "used":
+            self._time(f"UPDATE span SET used = ? WHERE {TURN}", _json(_used(event)), session)
+        elif kind in ("turn_ended", "ended"):
+            how = event.get("how") or "failed" if kind == "turn_ended" else "stopped"
+            self._time(f"UPDATE span SET ended = ?, how = ? WHERE {TURN}", _now(), how, session)
+
+    def _time(self, statement: str, *values: Any) -> None:
+        """In a change of its own, after the work's. SQLite can drop all of a change, such as with a full disk."""
+        try:
             with self._change():
-                self._aside("UPDATE span SET ended = ?, how = ? WHERE id = ? AND how = 'going'", _now(), how, span)
+                self._db.execute(statement, values)
+        except (AeError, sqlite3.Error) as error:
+            if not self._closed:
+                self.cannot_time(error)
 
     def cannot_time(self, error: Exception) -> None:
         """The work goes on. It's said once, in the window that ae runs in."""
         if not self._cannot_time:
             self._cannot_time = True
-            print(f"ae can't keep how long things take. The work goes on without. {error}", file=sys.stderr)
+            with suppress(Exception):  # that window may be gone
+                print(f"ae can't keep how long things take. The work goes on without. {error}", file=sys.stderr)
 
     # For a page.
 
@@ -1054,39 +1076,6 @@ class Store:
             if self._touched:
                 self._rev += 1
                 self._changed.notify_all()
-
-    @contextmanager
-    def _not_needed(self) -> Iterator[None]:
-        try:
-            yield
-        except (AeError, sqlite3.Error) as error:
-            if not self._closed:
-                self.cannot_time(error)
-
-    def _aside(self, statement: str, *values: Any) -> None:
-        """One statement, which is saved with the rest of the change. If it can't be, the rest still is."""
-        try:
-            self._db.execute(statement, values)
-        except sqlite3.Error as error:
-            if not self._db.in_transaction:  # SQLite gave up on all of it, such as with a full disk
-                raise
-            self.cannot_time(error)
-
-    def _span_begins(
-        self, kind: str, what: str = "", *, project: str | None = None, task: str | None = None,
-        session: str | None = None, began: str = "",
-    ) -> str:
-        id = uuid.uuid4().hex
-        self._aside(
-            "INSERT INTO span (id, kind, what, project, task, stage, session, began, how) VALUES (?, ?, ?, "
-            "COALESCE(?, (SELECT project FROM task WHERE id = ?)), ?, "
-            "(SELECT id FROM stage WHERE task = ? AND state = 'going' ORDER BY rowid DESC LIMIT 1), ?, ?, 'going')",
-            id, kind, what, project, task, task, task, session, began or _now(),
-        )
-        return id
-
-    def _turn_is_over(self, session: str, how: str) -> None:
-        self._aside(f"UPDATE span SET ended = ?, how = ? WHERE {TURN}", _now(), how, session)
 
     def _all(self, table: str, where: str = "1", *values: Any, order: str = "rowid") -> list[Row]:
         columns = ", ".join(TOLD[table])
@@ -1292,7 +1281,7 @@ class Store:
                     self._note(session["conversation"], session["id"], "", {"how": "ae stopped"})
             for attempt in self._all("attempt", "state = 'going'"):
                 self._put("attempt", attempt["id"], state=workflow.LOST, why="ae stopped.", ended=_now())
-            self._aside("UPDATE span SET how = 'lost' WHERE how = 'going'")
+        self._time("UPDATE span SET how = 'lost' WHERE how = 'going'")
 
 
 def _told(row: sqlite3.Row) -> Row:

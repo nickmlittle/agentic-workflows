@@ -4,6 +4,7 @@ import csv
 import datetime
 import shutil
 import sqlite3
+import sys
 
 import pytest
 from simulated_work import Bench
@@ -273,18 +274,24 @@ def test_every_part_of_a_merge_on_github_is_kept(bench, github, path, tmp_path, 
     landing = [one["kind"] for one in rows if one["kind"] in ("push", "pull request", "github", "merge", "tidy")]
     assert landing == ["push", "pull request", "github", "merge", "tidy"]
     assert of(rows, "fetch") and all(one["ended"] for one in rows)
+    (own,) = of(rows, "try", agent="ae")
+    assert {one["inside"] for kind in ("push", "pull request", "github", "merge") for one in of(rows, kind)} == {own["id"]}
+    assert {one["inside"] for one in of(rows, "fetch")} > {own["id"], bench.task}  # not all were in it
 
 
 @pytest.mark.git
 def test_what_is_new_on_main_and_a_conflict_are_kept(bench, repo, commit, path, tmp_path):  # noqa: F811
-    bench.propose()
+    bench.propose(setup="make ready")
     bench.goes_on()
     bench.answer("work", "yes")
     bench.goes_on()
     commit(repo, "new.txt")
     bench.answer("merge", "yes")
     bench.goes_on()
-    assert [one["how"] for one in of(table(path, tmp_path), "main")] == ["finished"]
+    rows = table(path, tmp_path)
+    (main,) = of(rows, "main")
+    assert main["how"] == "finished"
+    assert [one["inside"] for one in of(rows, "setup")] == [bench.task, main["id"]]  # the second is in its time
     commit(repo, "gate.txt", "theirs\n")
     bench.answer("merge", "yes")
     bench.goes_on()
@@ -326,6 +333,21 @@ def test_checks_that_ae_stopped_are_kept_too(bench, monkeypatch, path, tmp_path)
 
 
 @pytest.mark.git
+def test_work_that_the_owner_stopped_at_a_limit_waits_for_them(bench, path, tmp_path):
+    bench.propose()
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.tools.does = lambda session, text: session.ends(sessions.LIMIT, "", 5000)
+    bench.goes_on()
+    bench.works.hold(bench.task)
+    bench.goes_on()
+    first, second = of(table(path, tmp_path), "question", what="held")
+    assert times.BY_ITSELF in first["note"] and second["note"] == times.STILL
+    (waits,) = of(table(path, tmp_path), "wait")
+    assert waits["ended"]
+
+
+@pytest.mark.git
 def test_waiting_for_a_limit_is_kept(bench, clock, path, tmp_path):
     bench.propose()
     bench.goes_on()
@@ -342,6 +364,11 @@ def test_waiting_for_a_limit_is_kept(bench, clock, path, tmp_path):
     bench.goes_on()
     (waits,) = of(table(path, tmp_path), "wait")
     assert (waits["how"], waits["seconds"]) == ("finished", "4500.0")
+    rows = table(path, tmp_path)
+    # They could choose not to wait, but it didn't wait for them. And not all that they were asked is like that.
+    (asked,), (start,) = of(rows, "question", what="held"), of(rows, "question", what="work")
+    assert times.BY_ITSELF in asked["note"] and asked["ended"] == waits["ended"] and not start["note"]
+    assert passed([asked], without=[waits]) == 0
 
 
 @pytest.mark.git
@@ -439,6 +466,34 @@ def test_an_end_counts_once(store, path):
     assert [one["how"] for one in times.read(path)] == ["finished"]
 
 
+def test_a_full_disk_takes_the_time_and_leaves_the_work(store, talk, capsys):
+    chat = store.state()["conversations"][0]["id"]
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    pages = store._db.execute("PRAGMA page_count").fetchone()[0]
+    store._db.execute(f"PRAGMA max_page_count = {pages}")
+    for _ in range(200):  # until there's no room for one more
+        store.record(talk, {"kind": "turn_began"})
+        assert store.last_session(chat)["state"] == "working"
+        store.record(talk, {"kind": "turn_ended", "how": "finished"})
+        assert store.last_session(chat)["state"] == "ready"
+    assert "full" in capsys.readouterr().err
+    store._db.execute(f"PRAGMA max_page_count = {pages + 100}")
+    store.say(chat, "Beans?", "")
+    store.record(talk, {"kind": "turn_began"})
+    assert [one["how"] for one in store._db.execute("SELECT how FROM span ORDER BY rowid DESC LIMIT 1")] == ["going"]
+
+
+def test_a_window_that_is_gone_does_not_stop_the_work(store, talk, monkeypatch):
+    class Gone:
+        def write(self, _):
+            raise OSError("gone")
+
+    monkeypatch.setattr(sys, "stderr", Gone())
+    store._db.execute("DROP TABLE span")
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    assert store.last_session(store.state()["conversations"][0]["id"])["state"] == "ready"
+
+
 # What isn't known.
 
 
@@ -495,6 +550,54 @@ def test_a_clock_that_was_put_back_gives_no_time(store, clock, path):
     store.over(span, "finished")
     (one,) = times.read(path)
     assert (one["seconds"], one["note"]) == ("", times.CLOCK)
+
+
+@pytest.mark.parametrize("said", [
+    "Command running in background with ID: b1. Output is being written to: /tmp/b1.output",
+    "Command did not complete within its 120s timeout and was moved to the background (ID: b1).",
+    "Async agent launched successfully.",
+])
+def test_what_went_on_in_the_background_did_not_take_no_time(store, talk, path, said):
+    for id, output in (("1", said), ("2", f"3 passed. {said}")):
+        store.record(talk, {"kind": "doing", "id": id, "what": "run", "about": "npm test"})
+        store.record(talk, {"kind": "did", "id": id, "worked": True, "output": output})
+    first, second = of(times.read(path), "step")
+    assert (first["what"], first["ended"], first["seconds"], first["note"]) == ("tests", "", "", times.WENT_ON)
+    assert second["seconds"] == 0 and second["note"] == ""
+
+
+def test_a_step_that_waited_for_a_yes_says_so(store, talk, clock, path):
+    clock.at("22:00")
+    store.record(talk, {"kind": "doing", "id": "1", "what": "run", "about": "npm test"})
+    store.record(talk, {"kind": "asks", "id": "q", "about": "permission", "what": "run", "text": "npm test"})
+    clock.at("23:55")
+    store.answer(store.state()["decisions"][0]["id"], ["yes"])
+    clock.at("23:56")
+    store.record(talk, {"kind": "did", "id": "1", "worked": True})
+    store.record(talk, {"kind": "doing", "id": "2", "what": "read", "about": "gate.py"})
+    store.record(talk, {"kind": "did", "id": "2", "worked": True})
+    waited, read = of(times.read(path), "step")
+    assert waited["note"] == times.WAITED and read["note"] == ""
+    asked = of(times.read(path), "question")
+    assert passed([waited], without=asked) == 1
+    # One that nobody knows the end of isn't taken to go on for good.
+    store._db.execute("UPDATE decision SET state = 'withdrawn', answered = NULL")
+    assert [one["note"] for one in of(times.read(path), "step")] == ["", ""]
+
+
+def test_a_leads_session_says_that_it_may_have_been_picked_up_again(store, talk, path):
+    (session,) = of(times.read(path), "session")
+    assert session["note"].startswith(times.STILL) and session["note"].endswith(times.PICKED_UP)
+
+
+def test_a_question_about_work_that_changed_says_when_it_was_withdrawn(store, clock, path):
+    task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
+    clock.at("9:00")
+    store.ask_about(task, "work")
+    clock.at("9:20")
+    store.change(task, title="The other gate")
+    (asked,) = of(times.read(path), "question")
+    assert (asked["how"], asked["seconds"]) == ("withdrawn", 1200)
 
 
 def test_a_question_that_was_withdrawn_says_when(store, talk, clock, path):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from contextlib import closing, suppress
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from ae.errors import AeError
-from ae.rules import commands
+from ae.rules import commands, decisions, workflow
 from ae.service import checks, schema
 from ae.service.store import Store
 from ae.settings import AUTO
@@ -29,15 +30,22 @@ FINISHED, FAILED, STOPPED = "finished", "failed", "stopped"
 LIMIT, OTHER_WORK = "limit", "other work"  # what work waits for, besides the owner
 
 # `inside` is the id of what it's a part of. So what's inside of one another can't be added up.
+IN_BACKGROUND = ("Command running in background with ID:", "Async agent launched")  # as Claude Code says it
+MOVED = re.compile(r"\ACommand did not complete within .{0,40} timeout and was moved to the background\b")
+IN_THE_MERGE = ("fetch", "push", "pull request", "github", "merge")  # during ae's own try at the last stage
 COLUMNS = (
     "kind", "what", "project", "ticket", "stage", "try", "agent", "tool", "model", "effort", "began", "ended", "seconds",
     "how", "tokens_in", "tokens_cached", "tokens_out", "allowance", "note", "work", "id", "inside",
 )
 STILL = "It hasn't ended, as far as ae knows."
-LOST = "ae was killed, so nobody knows when it ended."
+LOST = "ae was killed or couldn't save it, so nobody knows when it ended."
 NOT_KEPT = "When it ended isn't known: ae was killed, or didn't keep that yet."
 CLOCK = "The laptop's clock was changed meanwhile, so nobody knows how long it took."
 BEFORE = "It began before ae kept turns, waits and the parts of a merge, so those may be missing."
+BY_ITSELF = "It waited for the usage limit, and would go on by itself. So the owner held up nothing."
+WAITED = "The time that it waited for the owner's answer is in it. The question has a row of its own."
+WENT_ON = "It went on in the background, so nobody knows how long it took."
+PICKED_UP = "It may have been closed and picked up again in between. Its turns say how long it worked."
 ASKED_FOR = "The model is what ae asked for. The tool didn't say what it took."
 
 
@@ -118,10 +126,47 @@ def read(database: Path) -> list[Row]:
 def rows(db: sqlite3.Connection) -> list[Row]:
     """Everything that took time, in the order it began."""
     found = [{**dict.fromkeys(COLUMNS, ""), **one} for one in _Records(db).all()]
+    _put_inside(found)
+    _say_what_waited(found)
     for one in found:
         one["seconds"], note = _took(one)
         one["note"] = " ".join(filter(None, (note, one["note"])))
     return sorted(found, key=lambda one: one["began"])
+
+
+def _put_inside(found: list[Row]) -> None:
+    """What went on in the middle of something else that ae did for the same work, and not beside it."""
+    around: dict[tuple[str, str], list[Row]] = {}
+    for one in found:
+        if one["kind"] == "main" or (one["kind"], one["agent"]) == ("try", "ae"):
+            around.setdefault((one["kind"], one["work"]), []).append(one)
+    for one in found:
+        kind = "main" if one["kind"] == "setup" else "try" if one["kind"] in IN_THE_MERGE else ""
+        for other in around.get((kind, one["work"]), ()):
+            if _during(one, other):
+                one["inside"] = other["id"]
+
+
+def _during(one: Row, other: Row) -> bool:
+    return other["began"] <= one["began"] and (not other["ended"] or (one["ended"] or one["began"]) <= other["ended"])
+
+
+def _say_what_waited(found: list[Row]) -> None:
+    """The steps that have the time in them that the owner took to answer."""
+    asked: dict[str, list[Row]] = {}
+    for one in found:
+        if (one["kind"], one["what"]) == ("question", "permission"):
+            asked.setdefault(one["inside"], []).append(one)
+    for one in found:
+        if one["kind"] == "step" and any(
+            one["began"] < _until(other) and other["began"] < _until(one) for other in asked.get(one["inside"], ())
+        ):
+            one["note"] = f"{one['note'] or ('' if one['ended'] else STILL)} {WAITED}".strip()
+
+
+def _until(one: Row) -> str:
+    """If nobody knows when it ended, only its beginning is sure."""
+    return one["ended"] or ("~" if one["how"] in ("open", "going") else one["began"])
 
 
 def _took(one: Row) -> tuple[Any, str]:
@@ -138,6 +183,11 @@ def _time(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _went_on(output: str) -> bool:
+    """Whether the tool only said that it began. What a shell itself leaves running can't be told."""
+    return output.startswith(IN_BACKGROUND) or bool(MOVED.match(output))
+
+
 class _Records:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
@@ -145,7 +195,7 @@ class _Records:
         self._tasks = self._by_id("SELECT id, project, ticket, state, made, ended, agreed FROM task")
         self._stages = self._by_id("SELECT id, task, name, state, began, ended FROM stage")
         self._attempts = self._by_id(
-            "SELECT id, task, stage, number, role, tool, model, effort, state, how, began, ended FROM attempt")
+            "SELECT id, task, stage, number, role, tool, model, effort, state, how, why, began, ended FROM attempt")
         self._talks = self._by_id("SELECT id, project, attempt FROM conversation")
         self._sessions = self._by_id("SELECT id, conversation, tool, state, why, began, ended FROM session")
         self._spans = self._by_id("SELECT * FROM span ORDER BY rowid")
@@ -173,8 +223,11 @@ class _Records:
         for one in self._sessions.values():
             # Only a start after a kill writes this. One that ended as it should says something else, or nothing.
             lost = one["why"] == "ae stopped."
-            yield {**self._of_talk(one["conversation"]), "kind": "session", "tool": one["tool"], "id": one["id"],
-                   **self._from_to(one, lost=lost), "how": "lost" if lost else one["state"]}
+            whose, times = self._of_talk(one["conversation"]), self._from_to(one, lost=lost)
+            if whose["agent"] == "lead":
+                times["note"] = f"{times['note']} {PICKED_UP}".strip()
+            yield {**whose, "kind": "session", "tool": one["tool"], "id": one["id"], **times,
+                   "how": "lost" if lost else one["state"]}
         yield from self._questions()
         yield from self._steps()
         for one in self._spans.values():
@@ -203,29 +256,39 @@ class _Records:
     def _questions(self) -> Iterator[Row]:
         """What the owner was asked. Until it's answered or withdrawn, something may wait for them."""
         for one in self._db.execute(
-            "SELECT id, conversation, session, task, kind, state, asked, answered, withdrawn FROM decision "
+            "SELECT id, conversation, session, task, kind, about, state, asked, answered, withdrawn FROM decision "
             "WHERE kind != 'said'"
         ):
+            by_itself = one["kind"] == decisions.HELD and self._is_for_a_limit(one)
             whose = self._of_task(one["task"]) if one["task"] else self._of_talk(one["conversation"])
             ended = one["answered"] or one["withdrawn"] or ""
+            note = "" if ended else STILL if one["state"] == "open" else NOT_KEPT
             yield {**whose, "kind": "question", "what": one["kind"], "id": one["id"],
                    "inside": one["session"] or one["task"] or "", "began": one["asked"], "ended": ended, "how": one["state"],
-                   "note": "" if ended or one["state"] == "open" else NOT_KEPT}
+                   "note": f"{note} {BY_ITSELF if by_itself else ''}".strip()}
+
+    def _is_for_a_limit(self, asked: sqlite3.Row) -> bool:
+        """Whether only a usage limit was in the way. They were asked in case they'd rather not wait."""
+        before = [one for one in self._attempts.values() if one["task"] == asked["task"] and one["began"] <= asked["asked"]]
+        why = str(json.loads(asked["about"]).get("why") or "")
+        return bool(before) and before[-1]["how"] == LIMIT and why.startswith(before[-1]["why"] or workflow.LIMIT_REACHED)
 
     def _steps(self) -> Iterator[Row]:
         """An agent's actions. While one asks the owner first, that's in its time too."""
         for one in self._db.execute(
             "SELECT id, conversation, session, text, data, state, made, ended FROM entry WHERE kind = 'activity'"
         ):
-            whose, what = self._of_talk(one["conversation"]), json.loads(one["data"]).get("what") or "other"
+            whose, data = self._of_talk(one["conversation"]), json.loads(one["data"])
+            what, went_on = data.get("what") or "other", _went_on(str(data.get("output") or ""))
             task = self._tasks.get(whose.get("work") or "")
             agreed = str(json.loads(task["agreed"]).get("checks") or "") if task else ""
             if what == "run" and commands.runs_tests(one["text"], agreed):
                 what = "tests"
             session = self._sessions.get(one["session"] or "")
             yield {**whose, "kind": "step", "what": what, "tool": session["tool"] if session else "", "id": one["id"],
-                   "inside": one["session"] or "", "began": one["made"], "ended": one["ended"] or "", "how": one["state"],
-                   "note": "" if one["ended"] or one["state"] == "going" else NOT_KEPT}
+                   "inside": one["session"] or "", "began": one["made"], "ended": "" if went_on else one["ended"] or "",
+                   "how": one["state"],
+                   "note": WENT_ON if went_on else "" if one["ended"] or one["state"] == "going" else NOT_KEPT}
 
     # What it belongs to.
 

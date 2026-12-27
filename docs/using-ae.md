@@ -134,10 +134,11 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **`ae` keeps how long everything takes**, on this laptop only: each agent's turns and steps, the tests, the parts of a merge, and what waited for you, for a usage limit or for other work. To look at it with another program, such as Excel, run `ae app --times times.csv`. It writes a table and changes nothing else, also while `ae` runs. It never writes over a file that isn't such a table.
 
-- **Each row is one thing**, with its kind, when it began and ended, how many seconds that was, and how it ended. `inside` has the `id` of what it's a part of, so a turn is inside a session, and that inside a try at a stage. Don't add up rows that are inside one another. A turn goes on while the agent waits for your answer, and that has a row too: the question. A lead's session can be closed and picked up again, so look at its turns to see how long it worked.
+- **Each row is one thing**, with its kind, when it began and ended, how many seconds that was, and how it ended. `inside` has the `id` of what it's a part of, so a turn is inside a session, and that inside a try at a stage. Don't add up rows that are inside one another. A turn or a step goes on while the agent waits for your answer, and that has a row too: the question. A lead's session can be closed and picked up again, so look at its turns to see how long it worked.
+- **Waiting for you** is the rows of the kind `question`. When a usage limit is reached you're asked too, but the work goes on by itself afterwards: leave those out. Their `note` says so.
 - **Two things at once** each have their own row. Add up `seconds` for the work done. For the time that passed, count each moment once.
 - **What isn't known is empty**, never zero, and `note` says why. That's so for what `ae` was killed in, and for some of what's from before `ae` kept this.
-- **An agent's command is called `tests`** only if it surely runs them. Otherwise it's `run`. The table has the names of your projects and the numbers of your tickets, and never what a command was or what anyone wrote.
+- **An agent's command is called `tests`** only if it surely runs them, so that's the least it can be. Otherwise it's `run`, such as when it's one of several commands on a line. The table has the names of your projects and the numbers of your tickets, and never what a command was or what anyone wrote.
 - **A turn** has its tokens, how much of your allowance was gone by then, and the model and effort it really ran with. Claude Code doesn't say its effort if you leave that to it.
 - **`ae` as a kind** is `ae` itself running, so you can tell a wait from a night in which it was off. If the laptop sleeps, that counts as time.
 

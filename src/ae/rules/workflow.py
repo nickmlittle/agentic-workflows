@@ -31,6 +31,7 @@ WAITING, SKIPPED = "waiting", "skipped"
 FINISHED, FAILED, STOPPED, LOST = "finished", "failed", "stopped", "lost"
 ENDS = (FINISHED, FAILED, STOPPED)
 LIMIT, SIGNED_OUT, NOT_NEW = "limit", "signed out", "not new"
+LIMIT_REACHED = "The AI tool's usage limit is reached."
 NOT_ITS_FAULT = (LIMIT, SIGNED_OUT)
 UNFINISHED = "unfinished"  # the builder itself says so
 TOLD_MORE = "told more"  # the owner said something that it hadn't heard yet
@@ -1060,7 +1061,7 @@ def _why_it_waits(work: Work) -> str:
     if now.do in (LOOK_AT_IT, READ, FINISH, SKIP_IT, ADD_ROUND):
         return held  # ae tried, and couldn't
     if at_limit(work) and now.do == START:
-        return work.last["why"] or "The AI tool's usage limit is reached."
+        return work.last["why"] or LIMIT_REACHED
     if now.do != OWNER or not (work.task["base"] or held):  # one that's only proposed is the lead's to change
         return ""
     return now.why
