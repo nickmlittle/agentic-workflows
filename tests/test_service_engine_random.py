@@ -178,6 +178,7 @@ class Any(Bench):
         assert not self.store._db.execute("PRAGMA foreign_key_check").fetchall()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("part", range(PARTS))
 def test_whatever_happens_only_what_was_approved_is_merged_once(part, tmp_path, home, repo, commit, programs, ran, git,  # noqa: F811
                                                                  monkeypatch):

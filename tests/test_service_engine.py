@@ -785,6 +785,7 @@ def never_hears_the_owner(bench, session):
     session.ends()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("stage", ["build", "first review", "fix", "changes 1", "repair 1"])
 @pytest.mark.parametrize("ends", [
     ends_by_a_limit_that_is_over, never_hears_the_owner,

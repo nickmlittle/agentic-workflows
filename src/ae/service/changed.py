@@ -76,7 +76,8 @@ def _with_loose(folder: Path, since: str, head: str, names: Sequence[str]) -> li
         _git(folder, "init", "--quiet", "--bare", "--template=", place)
         info = Path(place, "objects", "info")
         info.mkdir(parents=True, exist_ok=True)
-        (info / "alternates").write_text(f"{(shared / 'objects').as_posix()}\n", encoding="utf-8")
+        # As bytes: with Windows' ends of lines, git would look for a folder that isn't there.
+        (info / "alternates").write_bytes(f"{(shared / 'objects').as_posix()}\n".encode())
         own = (f"--git-dir={place}", f"--work-tree={folder}", "-c", "core.bare=false", "-c", "core.hooksPath=/dev/null",
                "-c", "core.fsmonitor=false")
         _git(folder, *own, "read-tree", head)
