@@ -98,30 +98,27 @@ export function stands(work, stage, { question, down, turn, until } = {}) {
   if (turn) return { how: 'turn', words: `Waits until "${turn}" is over` };
   return { how: 'going', words: 'Going on now' };
 }
-export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
+export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], halfway: ['■', ''], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
 
 /** The tries whose checks failed when ae ran them. During a review that says nothing of the reviewer. */
 export const failures = (work, stage) => (reviews(stage) ? [] : triesOf(work, stage)).map((one) => ({ ran: seen(work, 'checks', one), attempt: one })).filter(({ ran }) => ran && !ran.passed).map(({ ran, attempt }) => ({ id: ran.id, number: attempt.number, words: gave(ran), out: ran.data.said || ran.data.why || '' }));
 
-/** What ae saw itself of a stage: [mark, words, what they gave, all they said]. */
+/** What ae saw itself of a stage: [mark, words]. Its tests have a step of their own. */
 export function checked(work, stage) {
   const last = triesOf(work, stage).at(-1), list = [], add = (mark, text, more = {}) => list.push({ mark, text, ...more });
   if (!last) return list;
-  const there = seen(work, 'look', last), done = stage.state === 'done', ran = done ? sawFor(work, stage.sha) : seen(work, 'checks', last);
+  const there = seen(work, 'look', last), done = stage.state === 'done';
   if (reviews(stage)) {
     if (last.sessions?.length && last.how !== 'not new') add('✓', 'This reviewer had no part in the work before');
     add('✓', `It was given exactly ${short(last.sha)}`);
     const left = there?.data.why && sawFor(work, last.sha)?.data.left === there.data.why, same = there?.sha === last.sha && (there.passed || left);
     if (there) add(same ? '✓' : '!', same ? 'It changed nothing' : 'The work changed during the review');
-    if (same && left) add('!', oneLine(`The checks left something behind. ${there.data.why}`));
+    if (same && left) add('!', oneLine(`The tests left something behind. ${there.data.why}`));
     return list;
   }
   const from = triesOf(work, stage)[0].sha;
   if (there) add(there.sha === from ? '-' : '✓', there.sha === from ? 'It committed nothing new' : 'It made changes, all on a branch of its own');
   if (there && !there.passed) add('!', oneLine(there.data.why || 'Not everything is committed.'));
-  if (ran) add(ran.passed ? '✓' : '!', ran.data.command, { code: true, words: gave(ran), out: ran.data.said || '' });
-  else if (done && commandOf(work)) add('-', NOT_YET);
-  if (ran && ran.data.held === false) add('?', 'Nothing held the checks in their folder on this system');
   if (there?.passed && done) add('✓', `Everything is in commit ${short(stage.sha)}`);
   return list;
 }
@@ -131,6 +128,7 @@ export function landed(work) {
   if (!merged?.passed) return list;
   const { data } = merged, { task } = work;
   add('✓', `${short(merged.sha)} is the commit you approved`);
+  if (sawFor(work, merged.sha)?.passed) add('✓', `It had passed all the tests${counts(sawFor(work, merged.sha)) ? `: ${counts(sawFor(work, merged.sha)).all}` : ''}`);
   add('✓', `Merged into ${task.agreed.into}`, [data.commit && data.commit !== merged.sha && `as ${short(data.commit)}`, data.pull && `pull request ${data.pull}`].filter(Boolean).join(', '));
   if (data.also) add('!', oneLine(data.also));
   if (task.ticket_is === 'done') add('✓', `Ticket ${task.ticket} is done`); else if (task.tidied) add('!', `Ticket ${task.ticket} isn't marked as done yet`, 'ae tries again');
@@ -145,7 +143,7 @@ export function log(work, stage, entriesOf, decisions, down = false) {
   const tries = triesOf(work, stage), role = roleOf(stage), list = [];
   tries.forEach((one, i) => {
     const entries = entriesOf(one), next = tries[i + 1], tell = (id, text, bad = false) => list.push({ id: `${one.id}-${id}`, k: 'said', text, bad, at: Date.parse(one.ended || one.began) });
-    const drawn = items(entries, decisions, one.state === 'going' && !down), NOTES = { interrupted: 'You stopped it, and everything it had started. Its files are kept.', 'ae stopped': 'Cut off when ae stopped.', limit: 'Cut off by the usage limit. Its files are kept.' };
+    const drawn = items(entries, decisions, one.state === 'going' && !down).flatMap(withoutRefused), NOTES = { interrupted: 'You stopped it, and everything it had started. Its files are kept.', 'ae stopped': 'Cut off when ae stopped.', limit: 'Cut off by the usage limit. Its files are kept.' };
     let cut = false;
     for (const it of drawn) {
       if (it.k !== 'note') { list.push(it.id === 'thinking' ? { ...it, id: `thinking-${one.id}` } : it); continue; }
@@ -159,13 +157,43 @@ export function log(work, stage, entriesOf, decisions, down = false) {
       if (there) tell('looked', `ae looked first. ${there.passed ? (there.sha === one.sha ? 'Nothing was changed yet.' : `Its changes are in commit ${short(there.sha)}.`) : end(there.data.why || 'Not everything is committed')} The ${role} goes on from there, and nothing is done twice.`);
     } else if (one.how === 'limit') { if (!drawn.some((it) => it.how === 'limit')) tell('limit', NOTES.limit); }
     else if (one.why && one.why !== STOPPED_BY_YOU && one.how !== 'lost') tell('why', one.why, one.state === 'failed');
-    if (ran && !ran.passed) tell('checks', `ae ran ${ran.data.command} itself: ${gave(ran)}.${reviews(stage) ? ' The builder gets that next.' : next || !isOver(stage) && one !== tries.at(-1) ? ` It went back to the ${role}.` : ''}`, true);
+    if (ran && !ran.passed) tell('checks', `ae ran the tests itself: ${gave(ran)}.${reviews(stage) ? ' The builder gets that next.' : next || !isOver(stage) && one !== tries.at(-1) ? ` It went back to the ${role}.` : ''}`, true);
     if (next && next.tool !== one.tool) tell('other', `${TOOL[next.tool] || next.tool} took over, as you chose. It has the files as they are.`);
     else if (next && one.state === 'stopped' && one.why === STOPPED_BY_YOU) tell('on', 'It carries on from there.');
   });
   return list;
 }
 const TOOL = { claude: 'Claude Code', codex: 'Codex' };
+
+/* What ae refuses an agent, in ae's own words as `sessions/claude.py` and `sessions/never.py` say them, and why, for the
+   owner. A test fails if there's one that isn't here. */
+export const REFUSED = {
+  'You can\'t do that here, and nobody can allow it.': 'Its AI tool asked before it did this, and ae never says yes to that by itself.',
+  'You can\'t do that yourself.': 'No agent may do that, such as merging or pushing.',
+  'You can\'t change that file.': 'This work may not change that file.',
+  'You can\'t read that.': 'That\'s shut for whoever works on this.',
+  'A helper can only work here, without `isolation`.': 'A helper may only work in the same folder.',
+  'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',
+  'The owner\'s add-ons aren\'t for you.': 'Your add-ons aren\'t for whoever works on this.',
+};
+/** Why ae refused a step, or nothing if it didn't. */
+export const refusal = (step) => (step.state === 'failed' && step.out.length < 1000 && Object.entries(REFUSED).find(([words]) => step.out.includes(words))?.[1]) || '';
+/** Takes what was refused out of a line of actions. Nothing is wrong and nobody has to do anything about it, so it gets a
+ *  quiet line of its own, with what the agent did instead. */
+function withoutRefused(it, i, list) {
+  if (it.k !== 'act' || !it.steps.some(refusal)) return [it];
+  const parts = [], after = list[i + 1];
+  let rest = null;
+  it.steps.forEach((step, n) => {
+    const why = refusal(step);
+    if (!why) { if (!rest) parts.push(rest = { ...it, id: n ? `${it.id}-${n}` : it.id, steps: [], secs: 0, live: false }); rest.steps.push(step); return; }
+    rest = null;
+    const next = it.steps[n + 1], at = next?.at ?? (after?.k === 'lead' ? after.at : 0);
+    parts.push({ id: `${it.id}-no${n}`, k: 'no', at: step.at, what: step.what, about: step.about, why, on: Boolean(next || after?.k === 'lead'), instead: next ? { what: next.what, about: next.about } : null, lost: at ? Math.max(1, Math.round((at - step.at) / 1000)) : 0 });
+  });
+  if (it.live) { if (!rest) parts.push(rest = { ...it, id: `${it.id}-${it.steps.length}`, steps: [], secs: 0 }); rest.live = true; }
+  return parts;
+}
 
 /* ---- the line of steps: each stage, and each of ae's own runs of all the tests ---- */
 const secsOf = (from, to) => Math.max(0, (Date.parse(to) - Date.parse(from)) / 1000);
@@ -174,7 +202,7 @@ export const long = (secs) => { const s = Math.max(0, Math.round(secs)), m = Mat
 /** "2:50". */
 const tight = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs) % 60).padStart(2, '0')}`;
 /** "42 s", "3 min", "2 hours". */
-export const about = (secs) => { const mins = Math.round(secs / 60); return secs < 59.5 ? `${Math.round(secs)} s` : mins < 90 ? `${mins} min` : `${Math.round(mins / 60)} hours`; };
+export const about = (some) => { const secs = Math.max(1, some), mins = Math.round(secs / 60); return secs < 59.5 ? `${Math.round(secs)} s` : mins < 90 ? `${mins} min` : `${Math.round(mins / 60)} hours`; };
 
 /** How many passed and failed, if they said so at the end. Null if they didn't. */
 export function counts(ran) {
@@ -230,9 +258,9 @@ function testsOf(work) {
   return [...built, ...mains];
 }
 function testsStep(work, its, down) {
-  const { after, runs } = its, last = runs.at(-1), step = { id: its.id, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed).length, why: '', sha: its.on || last?.sha || '' };
+  const { after, runs } = its, last = runs.at(-1), step = { id: its.id, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed && !one.data.cut).length, why: '', sha: its.on || last?.sha || '' };
   if (its.now) return { ...step, how: down ? 'cut' : 'going' };
-  if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : 'failed' };
+  if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : last.data.cut ? 'halfway' : 'failed' };
   const before = after && work.stages.slice(0, work.stages.indexOf(after)).findLast((one) => builds(one) && one.state === 'done');
   if (after?.state === 'skipped' || after?.state === 'done' && before?.sha === after.sha && sawFor(work, after.sha)?.passed) return { ...step, how: 'skipped', why: before ? `Nothing is different since the tests passed on ${short(before.sha)}, so ae doesn't run them again.` : 'Nothing was built here.' };
   return { ...step, how: 'waiting' };
@@ -257,6 +285,8 @@ function howStage(work, stage, more, all) {
   if (how === 'going' && all.some((one) => one.now)) return stage.plan.role === 'ae' ? 'waiting' : last && last.state !== 'going' ? 'done' : how;
   return how;
 }
+/** Whether ae runs the tests while someone reads, or is about to. No change says how far they are, so it has to be asked. */
+export const testsBeside = (work) => Boolean(work.checking) || stepsOf(work).some((one) => one.length > 1 && one[0].how === 'going' && one[1].how === 'waiting');
 /** The step that the work is at. With a review and the tests at once it's the review: somebody can be talked to there,
  *  and what it found stays on screen until both are over. */
 export function stepNow(work, columns) {
@@ -282,7 +312,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '' } =
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : saidYes(work) ? 'going on' : 'getting ready'];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
   if (how === 'going') return [tries.length ? `${about(Math.max(0, at - Date.parse(tries.at(-1).began)) / 1000)}${again}` : 'starting'];
-  if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => one.state === 'open' || cameOf(work, one).again) ? `${found.length} to fix` : `found ${found.length}`]; }
+  if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => !cameOf(work, one).over) ? `${found.length} to fix` : `found ${found.length}`]; }
   return [`${about(spent(work, stage))}${again}`];
 }
 
@@ -302,7 +332,7 @@ export const weightOf = (weight) => WEIGHTS[weight] || [weight, ''];
 export function cameOf(work, finding) {
   const by = work.attempts.find((one) => one.id === finding.settled_by), its = by && stageOf(work, by.stage);
   if (finding.state === 'fixed') {
-    if (its && stepsOf(work).flat().find((one) => one.after === its)?.how === 'failed') return { over: false, head: '', text: 'The builder said that it\'s fixed, but a test still fails.', again: true };
+    if (its && stepsOf(work).flat().find((one) => one.after === its)?.how === 'failed') return { over: false, head: '', text: 'The builder said that it\'s fixed, but a test still fails.' };
     const read = readSince(work, finding);
     return { over: true, head: 'Fixed', text: [finding.came, read && `The ${read} has read it since.`].filter(Boolean).join(' ') };
   }
@@ -350,7 +380,7 @@ function heldHead(decision, work, tools) {
   const stage = current(work), name = small(nameOf(stage.name)), tool = TOOL[stage.plan.tool], why = whyHeld(decision, work, tools), times = NUMBERS[Number(/^It failed (\d+)/.exec(decision.about.why)?.[1])] || 'several';
   return {
     'signed out': `${tool} is signed out, so the ${name} can't ${triesOf(work, stage).length > 1 ? 'go on' : 'start'}`, missing: `${tool} isn't on this laptop, so the ${name} can't start`,
-    failed: failures(work, stage).length ? `The checks failed ${times} times. What now?` : `The ${name} failed ${times} times. What now?`,
+    failed: failures(work, stage).length ? `The tests failed ${times} times. What now?` : `The ${name} failed ${times} times. What now?`,
     unfinished: `The ${roleOf(stage)} says that it isn't finished. What now?`,
   }[why] || (roleOf(stage) ? `The ${name} can't go on. What now?` : `"${work.task.title}" can't go on. What now?`);
 }
@@ -393,8 +423,8 @@ const MERGES = 'It\'s merged then, as you said yes to that.'; // letting it go o
 /** The choices at the start of the work. */
 export const START = { yes: { id: 'yes', name: 'Approve it' }, no: { id: 'no', name: 'Not now' } };
 /** Why nothing can be said to whoever does this stage. Empty if it can. */
-export function whyNotTell(work, stage, question) {
-  if (over(work) || stage !== current(work)) return `The ${roleOf(stage) || 'worker'} has finished, so it can't be sent. You can tell the lead instead.`;
+export function whyNotTell(work, stage, question, finished = false) {
+  if (finished || over(work) || stage !== current(work)) return `The ${roleOf(stage) || 'worker'} has finished, so it can't be sent. You can tell the lead instead.`;
   return question && !quiet(question, work) ? 'It waits for your answer above. Answer that first, with its own choices.' : '';
 }
 /** What the owner said that nobody has done anything about, as the question tells it. */

@@ -25,7 +25,7 @@ export function items(entries, decisions, working = false) {
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
     if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going' });
     else if (one.kind === 'activity') {
-      const step = { what: one.data.what, about: one.text, out: one.data.output || '', state: one.state };
+      const step = { what: one.data.what, about: one.text, out: one.data.output || '', state: one.state, at: base.at };
       const before = list.at(-1);
       if (before?.k === 'act') before.steps.push(step);
       else list.push({ ...base, k: 'act', steps: [step], secs: 0 });

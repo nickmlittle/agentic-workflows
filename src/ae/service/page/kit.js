@@ -27,6 +27,8 @@ export function h(tag, props = {}, ...inside) {
   return el;
 }
 export const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
+/** What's going on in the line of steps. The turning line looks like "not needed" whenever it's level. */
+export const ring = () => h('span', { class: 'ring', 'aria-hidden': 'true' });
 export const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
 export const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
 const inline = (parts) => parts.map((one) => (one.code ? h('code', {}, one.code) : one.bold ? h('strong', {}, one.bold) : one.text));

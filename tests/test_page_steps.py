@@ -109,6 +109,14 @@ def test_the_time_goes_on_between_two_times_that_the_page_asked():
     assert r("w.far(one, 19_000).short", one=this) == "1:00 so far"
 
 
+def test_tests_that_were_cut_off_have_not_failed():
+    this = reading(evidence=[saw("look", "build"), saw("checks", "first review", passed=False, command="make check", said="",
+                                                       cut=True, left="Not committed: a.tmp.", code=None)])
+    assert flat(line(this))["tests after build"] == ("halfway", "stopped halfway")
+    assert r("w.MARKS.halfway") == ["■", ""]
+    assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').fails", one=this) == 0
+
+
 def test_only_the_tests_are_going_after_the_final_fixes():
     this = work("final fixes", [attempt("final fixes")], [saw("look", "final fixes")])
     this["checking"] = running()

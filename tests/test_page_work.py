@@ -359,7 +359,7 @@ def test_checks_that_fail_are_told_as_what_ae_saw():
     this = work("build", [attempt("build", 1), attempt("build", 2, "going")],
                 [saw("look", "build", 1), saw("checks", "build", 1, False, command="make check", said="2 failed, 212 passed")])
     log = r("w.log(one, one.stages[0], () => [], new Map())", one=this)
-    assert log[0]["text"] == "ae ran make check itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
+    assert log[0]["text"] == "ae ran the tests itself: 2 failed, 212 passed. It went back to the builder." and log[0]["bad"]
     assert r("w.failures(one, one.stages[0]).map((f) => f.words)", one=this) == ["2 failed, 212 passed"]
 
 
@@ -369,7 +369,7 @@ def test_what_is_built_counts_as_checked_only_once_the_checks_passed_on_that_com
     this = work("first review", tries, [saw("look", "build"), saw("checks", "build", sha=OLDER, command="make check")])
     assert stands(this, "build") == ("unsure", "ae hasn't finished the checks on it yet")
     checked = "w.checked(one, one.stages[0]).map((c) => [c.mark, c.text])"
-    assert ["-", "ae hasn't finished the checks on it yet"] in r(checked, one=this)
+    assert r("w.stepsOf(one).flat().find((s) => s.kind === 'tests').how", one=this) == "waiting"
     assert "make check" not in [text for _, text in r(checked, one=this)]
     this["evidence"].append(saw("checks", "first review", command="make check", said="214 passed"))  # the reviewer still reads
     assert stands(this, "build") == ("done", "ae ran the checks: 214 passed")
@@ -383,7 +383,7 @@ def test_what_the_checks_left_is_not_a_change_by_the_reviewer():
     cut = saw("checks", "first review", passed=False, command="make check", said="", left=why, cut=True)
     checked = "w.checked(one, one.stages[1]).map((c) => [c.mark, c.text])"
     this = work("fix", tries, [cut, look])
-    assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The checks left something behind. {why}"]]
+    assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The tests left something behind. {why}"]]
     assert stands(this, "build") == ("unsure", "ae ran the checks: stopped halfway")
     for evidence in ([look], [{**cut, "data": {**cut["data"], "left": "Something else"}}, look]):
         assert r(checked, one=work("fix", tries, evidence))[-1] == ["!", "The work changed during the review"]
@@ -398,7 +398,7 @@ def test_checks_that_fail_during_a_review_are_not_the_reviewers_failure():
     asks = r("w.heldAsks(d, one, tools)", d=asked, one=this, tools=TOOLS)
     assert (asks["head"], asks["exact"]) == ("The first review failed three times. What now?", "")
     log = r("w.log(one, one.stages[1], () => [], new Map())", one=this)
-    assert "ae ran make check itself: 2 failed. The builder gets that next." in [one["text"] for one in log]
+    assert "ae ran the tests itself: 2 failed. The builder gets that next." in [one["text"] for one in log]
     assert not any("went back to the reviewer" in one["text"] for one in log)
 
 
@@ -422,7 +422,7 @@ def test_the_line_above_the_conversation():
 
 def test_names_of_the_stages_that_are_added():
     assert r("['first review', 'review 3', 'fixes 3', 'repair 1', 'repair 2', 'changes 1', 'review 4'].map(w.nameOf)") == [
-        "First review", "Third review", "Fixes after it", "Repair", "Second repair", "What you wanted first", "Fourth review"]
+        "First review", "Third review", "Fixes after it", "Repair", "Second repair", "What you wanted", "Fourth review"]
 
 
 @pytest.mark.parametrize("how, tries, head", [
