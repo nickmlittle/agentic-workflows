@@ -1,0 +1,180 @@
+name: Everything
+
+# Every test, the terminal ae's too, on both systems and both Pythons. After merging, by hand, and
+# whenever another workflow calls it: each night, for a release, or for a change that needs it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      again:
+        description: Also run the tests that depend on timing several times over
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The oldest supported Python and a recent one. Runs on main are never cancelled.
+jobs:
+  linux:
+    name: Tests (Linux, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests
+        run: uv run --no-sync pytest -m "not old" --durations=15 # the terminal ae never ran on Linux
+
+  mac:
+    name: Tests (macOS, Python ${{ matrix.python }})
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests
+        run: uv run --no-sync pytest --durations=15
+
+  # In parts side by side, as starting git is slow on Windows. The last part is every file that
+  # isn't in another, so a new one is always in one. tests/test_parts.py checks that.
+  windows-tests:
+    name: Tests (Windows, Python ${{ matrix.python }}, ${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+        part: [worktrees, tidying up, lead dev, control panel, the rest]
+        include:
+          - part: worktrees
+            files: tests/test_worktrees.py
+          - part: tidying up
+            files: tests/test_tidy_up.py
+          - part: lead dev
+            files: tests/test_lead_dev.py
+          - part: control panel
+            files: tests/test_panel.py tests/test_setup_pages.py
+          - part: the rest
+            files: >-
+              --ignore=tests/test_worktrees.py
+              --ignore=tests/test_tidy_up.py
+              --ignore=tests/test_lead_dev.py
+              --ignore=tests/test_panel.py
+              --ignore=tests/test_setup_pages.py
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests
+        run: uv run --no-sync pytest --durations=15 ${{ matrix.files }}
+      - name: Press keys in the control panel
+        if: matrix.part == 'control panel'
+        run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
+
+  timing:
+    name: Timing (${{ matrix.os }})
+    if: inputs.again
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      WHICH: ${{ matrix.os == 'ubuntu-latest' && 'timing and not old' || 'timing' }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Tests, five times over
+        shell: bash
+        run: for time in 1 2 3 4 5; do uv run --no-sync pytest -m "$WHICH"; done
+
+  install:
+    name: Install
+    uses: ./.github/workflows/install.yml
+
+  vscode:
+    name: The real VS Code (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - name: Get what the tests need
+        run: uv sync
+      - name: Get VS Code
+        run: choco install vscode --yes --no-progress
+      - name: Try it
+        run: uv run --no-sync python scripts/try_vscode.py
+
+  # A pull request has had this already. But what it's called when it merges is new.
+  privacy:
+    name: Nothing personal
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' # not for a tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FROM: ${{ github.event.before }}
+      TO: ${{ github.sha }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Nothing personal
+        run: python3 scripts/privacy_check.py "$FROM..$TO"

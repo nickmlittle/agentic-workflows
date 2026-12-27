@@ -20,6 +20,8 @@ from ae.settings import (
     save_settings,
 )
 
+pytestmark = pytest.mark.old
+
 ENTER = "\r"
 LOCAL = ProjectSettings(local_main="main", install_dependencies=False)
 

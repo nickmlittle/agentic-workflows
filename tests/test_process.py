@@ -16,6 +16,8 @@ def test_gives_back_what_the_program_said_in_any_language():
     assert (done.returncode, done.stdout) == (3, "é—✓")
 
 
+@pytest.mark.slow
+@pytest.mark.timing
 def test_a_program_that_hangs_is_stopped_with_what_it_started():
     """The one it started holds the output open, as a program behind a `.cmd` does."""
     waits = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -28,6 +30,8 @@ def test_a_program_that_hangs_is_stopped_with_what_it_started():
     assert time.monotonic() - began < 20
 
 
+@pytest.mark.slow
+@pytest.mark.timing
 @pytest.mark.skipif(sys.platform != "win32", reason="Only Windows needs taskkill")
 def test_a_program_that_hangs_is_stopped_even_when_taskkill_is_blocked(monkeypatch):
     def blocked(*_, **__):
@@ -103,6 +107,8 @@ def test_a_program_cannot_go_round_to_the_terminal_itself(tmp_path):
     assert "returncode=1" in said and "stdout=''" in said, said
 
 
+@pytest.mark.slow
+@pytest.mark.timing
 @needs_a_terminal
 def test_ctrl_c_stops_everything_and_lets_it_tidy_up(tmp_path):
     """Otherwise git leaves its lock behind, and an installer's children carry on."""

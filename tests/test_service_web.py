@@ -249,6 +249,7 @@ def test_an_id_that_looks_like_a_number_is_still_an_id(served):
     assert api(served, "conversation?id=12345") == (400, {"error": "There's no such conversation."})
 
 
+@pytest.mark.timing
 def test_changes_come_as_they_happen(served, chat):
     rev = api(served, "state")[1]["rev"]
     got = []
@@ -539,6 +540,7 @@ def test_a_huge_or_unmeasured_body_is_refused_unread(served):
     assert api(served, "say", b"0\r\n\r\n", Content_Length=[], Transfer_Encoding="chunked")[0] == 400
 
 
+@pytest.mark.timing
 def test_a_refusal_is_heard_by_one_who_is_still_sending(served):
     """Hanging up on what isn't read yet can take the answer away with it."""
     at = urlsplit(served.url)
@@ -551,6 +553,7 @@ def test_a_refusal_is_heard_by_one_who_is_still_sending(served):
         assert link.recv(65536).startswith(b"HTTP/1.1 403 ")
 
 
+@pytest.mark.timing
 def test_one_who_never_stops_sending_is_hung_up_on(served, monkeypatch):
     monkeypatch.setattr(web, "LINGER", 0.05)
     at = urlsplit(served.url)
@@ -581,6 +584,7 @@ def test_what_follows_a_refused_request_is_not_taken_for_another(served, chat):
 # One at a time, and closing.
 
 
+@pytest.mark.timing
 def test_one_service_for_each_data_folder(served, home, page, monkeypatch):
     with pytest.raises(AeError, match="already"):
         service.start(page, StandIn, port=0)
@@ -601,6 +605,7 @@ input()
 """
 
 
+@pytest.mark.timing
 def test_one_that_was_killed_is_not_in_the_way(home, page):
     """Nor is a program it had started, which outlives it here."""
     from ae import process
@@ -625,6 +630,7 @@ def test_a_port_that_is_taken_is_passed_over(served, home, page, monkeypatch):
         assert api(served, "state", X_AE_Key=key_of(other))[0] == 403
 
 
+@pytest.mark.timing
 def test_a_connected_page_hears_at_once_that_ae_has_closed(home, page):
     with service.start(page, StandIn, port=0) as served:
         at = urlsplit(served.url)

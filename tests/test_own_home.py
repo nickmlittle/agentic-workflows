@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+# It keeps an owner's laptop safe from the tests, so it's left to when these files change.
+pytestmark = pytest.mark.slow
+
 START = """
 import os, shutil, threading, time
 from pathlib import Path
@@ -120,6 +123,7 @@ def test_a_stray():
     assert "test_a_stray would have used" in done.said
 
 
+@pytest.mark.timing
 def test_a_test_waits_for_its_threads_with_its_own_settings_still_there(run, tmp_path):
     """As when the panel goes to an agent: the test has seen enough before its record is saved."""
     done = run("""

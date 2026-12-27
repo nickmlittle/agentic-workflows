@@ -35,6 +35,8 @@ from ae.settings import handover_path
 from ae.status import DONE, NEEDS_YOU, STARTING, UNKNOWN
 from ae.tickets import Draft
 
+pytestmark = pytest.mark.old
+
 SIZES = [(45, 20), (38, 20)]
 SHOP = Path("/work/harbor-shop")
 

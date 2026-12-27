@@ -15,6 +15,8 @@ from ae.errors import AeError
 from ae.settings import ProjectSettings
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
 
+pytestmark = pytest.mark.old
+
 
 @pytest.fixture(autouse=True)
 def deliver_at_once(monkeypatch):
@@ -584,6 +586,7 @@ def test_a_question_from_a_helper_holds_messages_after_the_turn_has_ended(ae, la
     assert typed() == []
 
 
+@pytest.mark.timing
 def test_a_question_that_appears_while_typing_waits_its_turn(launch, hear, standin_terminal):
     """The hook before a step waits for the typing, so the question can't come up under it."""
     launch()
@@ -608,6 +611,7 @@ def test_a_question_that_appears_while_typing_waits_its_turn(launch, hear, stand
     assert order == ["typed", "step"]
 
 
+@pytest.mark.timing
 def test_a_step_waits_for_one_message_at_most(launch, hear, typed, standin_terminal, monkeypatch):
     """A hook that waited for a whole queue would give up with typing still to come."""
     launch()
@@ -822,6 +826,7 @@ def test_a_delivery_that_died_halfway_is_done_again(ae, launch, hear, typed, sta
     assert agents.find("shop-login").held == []
 
 
+@pytest.mark.timing
 def test_two_senders_at_once_are_both_typed_once(launch, hear, typed):
     launch()
     hear("started")
@@ -1100,6 +1105,7 @@ def test_wait_returns_when_one_is_done_stopped_or_needs_the_owner(
     assert (agent["name"], agent["status"]) == ("shop-login", wanted)
 
 
+@pytest.mark.timing
 def test_wait_sees_a_change_while_it_waits(ae, launch, hear, quick):
     launch()
     hear("asked")

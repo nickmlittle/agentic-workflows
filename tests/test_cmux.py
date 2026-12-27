@@ -20,6 +20,8 @@ from ae.errors import AeError
 from ae.settings import data_dir
 from ae.terminals import cmux
 
+pytestmark = pytest.mark.old
+
 on_a_mac = pytest.mark.skipif(sys.platform == "win32", reason="cmux only runs on macOS")
 
 # Says what reached it, then stays open as an AI tool does.

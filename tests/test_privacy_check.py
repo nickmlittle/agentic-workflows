@@ -173,6 +173,7 @@ def test_a_range_that_does_not_exist_is_a_failure(repo):
     assert check(repo, "nowhere..HEAD").returncode not in (0, 1)
 
 
+@pytest.mark.slow  # on GitHub it's a step of its own
 def test_this_repo_passes():
     result = check(CHECK.parent)
 

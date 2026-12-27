@@ -4,6 +4,8 @@ import pytest
 
 from ae.terminals.input_box import half_typed
 
+pytestmark = pytest.mark.old
+
 KEYS = "\x1b]4;0;rgb:28/2c/34\x1b\\\x1b[?1049h\x1b[?2004h\x1b[3g\x1b[9G\x1bH\r"
 RULE = f"\x1b[0m\x1b[38;2;136;136;136m{'─' * 80}\x1b[0m"
 NAMED = f"\x1b[0m\x1b[38;2;136;136;136m{'─' * 68} shop-lead ─\x1b[0m"

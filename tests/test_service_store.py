@@ -683,6 +683,7 @@ for number in range(100000):
 """
 
 
+@pytest.mark.timing
 def test_a_real_kill_loses_nothing_that_was_saved(path):
     for lines in (1, 7, 23):
         child = subprocess.Popen([sys.executable, "-c", KILLED, str(path)],

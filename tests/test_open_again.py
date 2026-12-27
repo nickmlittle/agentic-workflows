@@ -17,6 +17,8 @@ from ae.settings import (
 )
 from ae.status import STARTING, STOPPED
 
+pytestmark = pytest.mark.old
+
 DOWN, ENTER = "\x1b[B", "\r"
 KINDS = {
     "everyday": Choice("small"),

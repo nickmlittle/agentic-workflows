@@ -18,6 +18,8 @@ from ae.settings import (
 )
 from ae.status import NEEDS_YOU, STARTING, STOPPED
 
+pytestmark = pytest.mark.old
+
 DOWN, ENTER = "\x1b[B", "\r"
 
 
