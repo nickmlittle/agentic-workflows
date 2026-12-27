@@ -201,6 +201,20 @@ def test_a_repair_says_what_clashed_and_that_nobody_reviewed_it():
     assert "checks failed" in asks["since"] and asks["before"] == ""
 
 
+def test_something_else_first_that_changed_nothing_says_so_with_the_builders_words():
+    """The question comes again for the same commit then, and it has to be clear why."""
+    first = {**question("merge", "answered", ["first"], "Make it green", sha=SHA), "id": "q-first"}
+    asked = merge()
+    this = work("done", [attempt("second review"), {**attempt("changes 1"), "said": {"summary": "It's green already."}}],
+                [saw("checks", "fix")], decisions=[first, asked], more=["changes 1"])
+    asks = r("w.mergeAsks(d, one)", d=asked, one=this)
+    assert asks["since"] == 'You wanted this first: "Make it green" Nothing is different since then.'
+    assert asks["answered"] == "It's green already." and not asks["changedSince"]
+    # A new commit is a change, and the reports are at the stages.
+    other = r("w.mergeAsks(d, one)", d=asked, one={**this, "decisions": [{**first, "about": {"sha": OLDER}}, asked]})
+    assert other["since"] == 'You wanted this first: "Make it green"' and not other["answered"] and other["changedSince"] == OLDER
+
+
 def test_what_an_agent_saw_on_a_screen_is_its_word():
     asks = the_merge(merge(seen=[{"stage": "build", "text": "The tick box, wide and narrow."}]))
     assert not any("screen" in one["text"] for one in asks["nobody"])

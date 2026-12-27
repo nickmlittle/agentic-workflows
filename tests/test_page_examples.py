@@ -8,7 +8,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from simulated_work import MUST
+from simulated_work import BUILT, MUST
 from test_page_rules import NODE, RULES, js
 from test_page_work import r
 from test_service_engine import approved, bench  # noqa: F401
@@ -133,6 +133,26 @@ def test_asking_for_something_else_at_the_merge_merges_nothing(approved, git, re
     assert again["about"]["sha"] != asked["about"]["sha"] and not asks["plain"]
     assert asks["since"] == 'You wanted this first: "Paint it green"'
     assert r("w.stands(one, one.stages.find((s) => s.name === 'changes 1')).how", one=told(approved)) == "done"
+
+
+def test_what_changed_nothing_is_asked_again_with_what_the_builder_said(approved):  # noqa: F811
+    """4, if there was nothing to do: the same commit, and no more agents by themselves."""
+    approved.goes_on()
+    asked, does = approved.question("merge"), approved.tools.does
+
+    def nothing(session, text):
+        if approved.at_work.stage["name"] == "changes 1":
+            approved.reports(session, {**BUILT, "summary": "It's green already."})
+        else:
+            does(session, text)
+
+    approved.tools.does = nothing
+    approved.answer("merge", "first", words="Paint it green")
+    approved.goes_on()
+    again = approved.question("merge")
+    assert again["id"] != asked["id"] and again["about"]["sha"] == asked["about"]["sha"]
+    asks = r("w.mergeAsks(d, one)", d=again, one=told(approved))
+    assert "Nothing is different since then." in asks["since"] and asks["answered"] == "It's green already."
 
 
 @pytest.mark.parametrize("how", ["killed", "again"])
