@@ -1,0 +1,54 @@
+name: Ending (temporary, 137)
+on:
+  push:
+    branches: [137-windows-end]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    name: Python ${{ matrix.python }}, ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - run: uv sync
+      - name: Repeat, and look at each crash
+        shell: bash
+        run: |
+          git worktree add ../before d45c745 >/dev/null 2>&1
+          git worktree add ../after a2bdd61 >/dev/null 2>&1
+          key='HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          mkdir -p /d/dumps /d/symbols
+          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpFolder /t REG_SZ /d 'D:\dumps' /f
+          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpType /t REG_DWORD /d 2 /f
+          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpCount /t REG_DWORD /d 5 /f
+          url=$(uv python list --show-urls --all-versions ${{ matrix.python }} | grep -oE 'https://[^ ]*x86_64-pc-windows-msvc[^ ]*' | grep -v freethreaded | head -1)
+          uv python list --all-versions --show-urls ${{ matrix.python }} | head -3
+          .venv/Scripts/python -VV
+          before=$(cygpath -m "$PWD/../before/src"); after=$(cygpath -m "$PWD/../after/src")
+          .venv/Scripts/python scripts/ending/repeat.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" 90 10 before=$before after=$after
+          ls -la /d/dumps
+          cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'
+          ls "$cdb" || true
+          if ls /d/dumps/*.dmp >/dev/null 2>&1; then
+            full=$(echo "$url" | sed -E 's/install_only(_stripped)?\.tar\.gz/pgo-full.tar.zst/')
+            echo "symbols: $full"
+            curl -sfL "$full" -o /d/full.tar.zst && 7z x -y -o/d/full /d/full.tar.zst >/dev/null && 7z x -y -o/d/symbols /d/full/*.tar '*.pdb' -r >/dev/null
+            dirs=$(find /d/symbols -name '*.pdb' -printf '%h\n' | sort -u | xargs -r -n1 cygpath -w | paste -sd';')
+            for dump in $(ls /d/dumps/*.dmp | head -3); do
+              echo "=== $dump"
+              "$cdb" -z "$(cygpath -w $dump)" -y "$dirs;srv*D:\\ms*https://msdl.microsoft.com/download/symbols" -c ".ecxr; r; kn 40; ~*kn 25; lm; q" 2>&1 | grep -v '^ModLoad' | head -260
+            done
+          fi
