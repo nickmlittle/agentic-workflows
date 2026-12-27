@@ -24,9 +24,11 @@ Main asks for one check on GitHub, `Ready to merge`. It passes once every job th
 | Each night, if main changed | The same, and the tests marked `timing` five times over |
 | A tag such as `v1.2` | The same, and an upgrade from the release before |
 
-To see what your change needs: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
+To see what your change needs, once it's committed: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
 
 `Ready to merge` says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning.
+
+A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
 
 ### Tests for the new engine
 

@@ -38,6 +38,7 @@ def test_every_file_has_a_rule(git):
         ("install.sh", {"windows", "mac", "install"}),
         ("pyproject.toml", {"windows", "mac", "install"}),
         ("src/ae/worktrees.py", {"everything"}),
+        ("src/ae/projects.py", {"everything"}),  # what the owner agreed to, tested in Setup
         ("src/ae/terminals/cmux.py", {"everything"}),
         (".github/workflows/checks.yml", {"windows", "mac", "everything"}),
         ("scripts/checks/needs.py", {"windows", "mac", "everything"}),
@@ -59,6 +60,8 @@ def test_a_file_with_no_rule_says_so():
     [
         ("def test_a(): pass", set()),
         ("@pytest.mark.slow", {"windows"}),
+        ('[pytest.mark.slow, pytest.mark.skipif(sys.platform == "win32")]', {"windows", "mac"}),
+        ('pytestmark = pytest.mark.skipif(sys.platform == "linux")', {"windows", "mac"}),
         ("pytestmark = pytest.mark.git", {"everything"}),
         ("@pytest.mark.skipif(True, reason='x')", {"windows"}),
         ("pytestmark = [pytest.mark.slow, pytest.mark.old]", {"everything"}),
@@ -77,6 +80,9 @@ def test_a_test_file_goes_by_its_marks(text, needed):
         "time.sleep(1)", "server.shutdown()", 'if sys.platform == "win32":', "print('✓')",
         "run(['git', 'status'])", "if path.exists():", "new.replace(old)", "sleep(5)",
         "HTTPServer(at, Handler)", "server.bind(at)", "import msvcrt", "import ctypes",
+        "_git(folder, 'status')", "folder.touch()", "shlex.split(command)", "sys.stdout.isatty()",
+        "date.today()", "Path(text).is_absolute()", "path.relative_to(home)", "import termios",
+        "locale.getlocale()", "perf_counter()", "said = 'a\\r\\n'",
         'print("\\u2713")', "git('worktree', 'add')", "ThreadingHTTPServer(('127.0.0.1', 0))",
     ],
 )
@@ -93,8 +99,19 @@ def test_ending_programs_and_what_only_a_mac_does_need_a_mac(line):
     assert look("src/ae/errors.py", "", [line])[0] == {"windows", "mac"}
 
 
-def test_changing_words_in_a_text_needs_nothing_more():
-    assert look("src/ae/errors.py", "", ["said = said.replace('a', 'b')"])[0] == set()
+@pytest.mark.parametrize("line", ["said.replace('a', 'b')", "# a significant block", "clock = signed"])
+def test_words_that_only_look_alike_need_nothing_more(line):
+    assert look("src/ae/errors.py", "", [line])[0] == set()
+
+
+def test_words_in_what_agents_read_need_nothing_more():
+    assert look("src/ae/skill/ae-lead/SKILL.md", "", ["Each task has a worktree"])[0] == set()
+
+
+def test_the_installers_own_tests_need_a_mac_and_windows():
+    """Linux skips all of them, and Windows those of the Mac's script."""
+    text = (REPO / "tests" / "test_install.py").read_text(encoding="utf-8")
+    assert look("tests/test_install.py", text, [])[0] == {"windows", "mac"}
 
 
 def test_words_in_a_document_need_nothing():

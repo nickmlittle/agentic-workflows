@@ -47,18 +47,22 @@ RULES = [
     (("src/ae/clock.py",), (WINDOWS,), "time"),
     (("src/ae/cli.py",), (WINDOWS,), "how ae starts, and text encoding"),
     (("src/ae/owner.py", "src/ae/settings.py"), (WINDOWS,), "the terminal, and the environment"),
-    # Some of the rules that keep work from being lost are only tested with the old Tidy up, and
-    # some of those on what agents may do with how Claude Code is opened in a terminal.
+    # Some of the rules that keep work from being lost are only tested with the old Tidy up, some
+    # of those on what agents may do with how Claude Code is opened in a terminal, and some of
+    # those on what the owner has to agree to with the old Setup.
     (
-        ("src/ae/worktrees.py", "src/ae/commands/worktrees.py", "src/ae/tools/*"),
+        (
+            "src/ae/worktrees.py", "src/ae/commands/worktrees.py", "src/ae/tools/*",
+            "src/ae/projects.py",
+        ),
         (EVERYTHING,), "the terminal ae's tests guard it too",
     ),
     (
         (
             "src/ae/__init__.py", "src/ae/briefing.py", "src/ae/commands/__init__.py",
             "src/ae/commands/tickets.py", "src/ae/errors.py", "src/ae/modules.py",
-            "src/ae/plain.py", "src/ae/projects.py", "src/ae/skill/*",
-            "src/ae/tickets/__init__.py", "src/ae/tickets/github.py", "scripts/privacy_check.py",
+            "src/ae/plain.py", "src/ae/skill/*", "src/ae/tickets/__init__.py",
+            "src/ae/tickets/github.py", "scripts/privacy_check.py",
         ),
         (), "meant to last",
     ),
@@ -82,22 +86,25 @@ RULES = [
     (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
 ]
 
-# In the changed lines of anything but documents.
+# In the changed lines of code.
 WORDS = [
-    (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|[\"']git[\"']"),
-    (WINDOWS, "shutting down", r"signal|\bSIG[A-Z]+\b|atexit|KeyboardInterrupt|shutdown|thread"),
+    (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|shlex"
+     r"|[\"']git[\"']|\b_?git\("),
+    (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown|thread"),
     (
         WINDOWS, "files and locks",
-        r"\bos\.|lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        r"\bos\.|(?<![bc])lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
         r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree"
-        r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|\.replace\([^,]*\)",  # with one, a path's
+        r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|touch\(|is_absolute|relative_to|samefile"
+        r"|\.replace\([^,]*\)",  # with one, a path's
     ),
     (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
     (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
-    (WINDOWS, "text encoding", r"encod|decod|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
-    (WINDOWS, "time", r"\btime\b|sleep|datetime|timezone|zoneinfo|strftime|monotonic|\btz"),
+    (WINDOWS, "text encoding", r"encod|decod|locale|\\r|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
+    (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz"),
     (WINDOWS, "networking", r"socket|http|server|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
-    (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg|fcntl"),
+    (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
+     r"|fcntl|termios|\bpty\b|isatty"),
     (
         MAC, "ending programs on a Mac",
         r"popen|os\.kill|killpg|setsid|getpgid|setpgid|start_new_session|\bSIG(?:KILL|TERM|INT|HUP)\b"
@@ -124,7 +131,11 @@ def by_its_marks(name, text):
         return (EVERYTHING,), "tests of the terminal ae"
     if re.search(r"\bmark\.git\b", text):
         return (EVERYTHING,), "tests with real git, which only that runs on Windows"
-    if re.search(r"\bmark\.(skipif|slow)\b", text):
+    skips, slow = re.search(r"\bmark\.skipif\b", text), re.search(r"\bmark\.slow\b", text)
+    # Some of these may run on neither Linux nor Windows.
+    if skips and (slow or re.search(r"[\"']linux[\"']", text)):
+        return (WINDOWS, MAC), "tests that Linux leaves out, and maybe Windows too"
+    if skips or slow:
         return (WINDOWS,), "tests that Linux leaves out"
     return (), "tests"
 
@@ -133,7 +144,9 @@ def look(name, text, lines):
     """What one changed file needs, and why. `text` is all of it, `lines` what changed in it."""
     needs, why = rule_for(name) or by_its_marks(name, text) or ((EVERYTHING,), NO_RULE)
     needs, whys = set(needs), [why]
-    if why != DOCUMENT and EVERYTHING not in needs:
+    # What agents read is tested, but its words say nothing of how ae itself works.
+    in_code = why != DOCUMENT and not fnmatchcase(name, "src/ae/skill/*.md")
+    if in_code and EVERYTHING not in needs:
         for job, about, words in WORDS:
             if job not in needs and any(words.search(line) for line in lines):
                 needs.add(job)

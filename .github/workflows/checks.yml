@@ -3,8 +3,6 @@ name: Checks
 # What a pull request has to pass before it can merge. CONTRIBUTING.md says what runs when.
 on:
   pull_request:
-    # Also when it's edited, as it may then go to another branch, and what it needs depends on that.
-    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -123,8 +121,10 @@ jobs:
 
   # The only check that main asks for. It has to run whatever happened to the others, as GitHub
   # lets a skipped check pass. tests/test_workflows.py checks that it waits for every job.
+  # A check stays with its commit. So into another branch it has another name, or it would still
+  # count once the pull request goes to main, where it may need more.
   ready:
-    name: Ready to merge
+    name: ${{ github.base_ref == 'main' && 'Ready to merge' || 'Ready, but not for main' }}
     needs: [checks, windows, mac, install, everything]
     if: ${{ always() }}
     runs-on: ubuntu-latest

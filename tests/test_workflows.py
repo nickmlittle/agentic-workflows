@@ -43,9 +43,8 @@ def test_ready_to_merge_waits_for_every_job_and_always_runs():
 
 
 def test_the_jobs_are_called_what_ready_to_merge_looks_for():
-    names = {**ready["NAMES"], "ready": ready["OWN_NAME"]}
-    for name, job in CHECKS.items():
-        assert re.search(r"^    name: (.+)$", job, re.M)[1] == names[name]
+    for name, called in ready["NAMES"].items():
+        assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] == called
 
 
 @pytest.mark.parametrize("name", [name for name in CHECKS if name not in ("checks", "ready")])
@@ -62,10 +61,14 @@ def test_checks_leaves_out_its_tests_only_at_a_clear_no():
 
 def test_every_pull_request_is_checked():
     text = (FOLDER / "checks.yml").read_text(encoding="utf-8")
-    trigger = text.split("\non:\n")[1].split("\n\n")[0]
-    assert re.sub(r" +#.*\n", "", trigger) == (  # with no branches or paths left out
-        "  pull_request:\n    types: [opened, synchronize, reopened, edited]"  # `edited`: another base
-    )
+    assert "\non:\n  pull_request:\n\n" in text  # with no branches or paths left out
+
+
+def test_only_a_pull_request_into_main_gets_the_name_that_main_asks_for():
+    """A check stays with its commit, so one for another branch would count for main later."""
+    main, other = ready["OWN_NAMES"]
+    name = f"${{{{ github.base_ref == 'main' && '{main}' || '{other}' }}}}"
+    assert main == "Ready to merge" and f"\n    name: {name}\n" in "\n" + CHECKS["ready"]
 
 
 @pytest.mark.parametrize("job", EVERY_JOB)

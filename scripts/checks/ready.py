@@ -21,7 +21,7 @@ NAMES = {
     "install": "Install",
     "everything": "Everything",
 }
-OWN_NAME = "Ready to merge"
+OWN_NAMES = ("Ready to merge", "Ready, but not for main")  # the second into another branch
 
 # The steps that only fetch things. `tests/test_workflows.py` checks that they do nothing else.
 GETTING_READY = {"Get the code", "Get uv", "Get what the tests need", "Get VS Code"}
@@ -85,7 +85,7 @@ def add_up(results, jobs, notes_of):
     told = results.get("checks", {}).get("outputs") or {}
     may_be_ours = {"yes": True, "no": False}.get(told.get("getting_ready"))
     red = [job for job in jobs if job.get("conclusion") not in ("success", "skipped", "neutral")]
-    red = [job for job in red if job["name"] != OWN_NAME]
+    red = [job for job in red if job["name"] not in OWN_NAMES]
 
     def why(name):
         """How the jobs of this name ended, for those that went wrong."""
@@ -152,8 +152,8 @@ def ask_github():
     run = "repos/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}/attempts/{GITHUB_RUN_ATTEMPT}/jobs"
     for _ in range(5):
         jobs = ask(run.format(**os.environ) + "?per_page=100")["jobs"]
-        open_ones = [job for job in jobs if job["status"] != "completed" and job["name"] != OWN_NAME]
-        if not open_ones:
+        others = [job for job in jobs if job["name"] not in OWN_NAMES]
+        if all(job["status"] == "completed" for job in others):
             break
         time.sleep(2)
     return jobs

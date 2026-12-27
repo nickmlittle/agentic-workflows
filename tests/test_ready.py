@@ -170,6 +170,7 @@ def test_each_part_of_everything_is_named():
         job("Everything / Tests (Linux, Python 3.13)", Tests="failure"),
         job("Everything / Tests (Linux, Python 3.10)", "success"),
         job("Ready to merge", None),
+        job("Ready, but not for main", None),
     )
     assert kinds(came_to, *jobs) == [
         (TROUBLE, "Everything / Tests (macOS, Python 3.13)"),
