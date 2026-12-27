@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -130,7 +131,8 @@ def started(script, checkout, home, monkeypatch):
 
     monkeypatch.setattr(owner, "is_here", lambda *streams: not os.environ.get("AE_AGENT"))
     monkeypatch.delenv("AE_AGENT", raising=False)
-    monkeypatch.setattr(sys, "platform", "darwin")
+    # Only for the script: on Windows, Python wouldn't find git if it took it for a Mac.
+    monkeypatch.setattr(script, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(sys, "argv", ["try_real.py"])
     monkeypatch.setattr("builtins.input", step("enter"))
     monkeypatch.setattr(script, "try_the_checks", step("checks"))
