@@ -126,11 +126,30 @@ def find(name: str) -> Worktree:
     return next(iter(found))
 
 
-def finish(tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None]) -> None:
-    """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost."""
+def add(main: Path, wanted: str, base: Base, tell: Tell) -> Worktree:
+    """A new worktree beside this checkout, for a piece of work of ae's own. It isn't got ready.
+
+    Its branch is new too, so it never goes on from someone else's. `base` says where it starts, and
+    nothing else is asked: not the settings, and not origin.
+    """
+    if not can_be_named(wanted):
+        raise AeError(f"{wanted!r} can't be the name of a branch and a folder.")
+    name = _free_name(main, wanted, [*_branches(main), *base.branches, base.main])
+    tree = Worktree(main.name, name, main, main.with_name(folder_for(main.name, name)), base.main)
+    _add(tree, base, tell)
+    return tree
+
+
+def finish(
+    tree: Worktree, tell: Tell, confirm: Confirm, close_agent: Callable[[], None], base: Base | None = None
+) -> None:
+    """Remove a worktree whose work is on main, and its branch. Refuse if anything could be lost.
+
+    Without a `base`, the project's settings say where that is.
+    """
     _must_be_ours(tree)
     branch, tip = _nothing_left_over(tree)
-    base = _on_this_laptop(tree) or _fetch(tree.main)
+    base = base or _on_this_laptop(tree) or _fetch(tree.main)
     _must_be_merged(tree, branch, tip, base, confirm)
 
     _fast_forward(tree.main, base, tell)
@@ -613,7 +632,7 @@ def _commit_all(found: Found) -> None:
         raise AeError(f"Not committed, as {why}.")
     folder, (own, _, _) = found.tree.folder, _where_it_is(found.tree)
     _must_know_who(folder)
-    no_hooks = _without_hooks(folder, own)
+    no_hooks = _without_hooks(folder)
     index, expected = own / "index", set(_names_changed(folder, no_hooks))
     before = index.read_bytes() if index.exists() else None
     tip = _ask(folder, "rev-parse", "HEAD").stdout
@@ -643,10 +662,13 @@ def _commit_all(found: Found) -> None:
         raise
 
 
-def _without_hooks(folder: Path, own: Path) -> tuple[str, ...]:
+def _without_hooks(folder: Path) -> tuple[str, ...]:
     """What to give git so that it runs no hook: none from a folder, nor from its settings, which
-    can have some since git 2.54."""
-    off = ["-c", f"core.hooksPath={own / 'no-hooks'}"]
+    can have some since git 2.54.
+
+    An agent that was there may have left some. So the folder is one where nobody can put any.
+    """
+    off = ["-c", "core.hooksPath=/dev/null"]  # git knows it on Windows too
     done = _ask(folder, "config", "-z", "--name-only", "--get-regexp", r"^hook\.")
     if done.returncode not in (0, 1):  # 1 is none
         raise AeError(f"Can't tell which hooks git has. {_why(done)}")
@@ -1153,7 +1175,8 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
     _not_in_it_or_locked(tree, own)
     # Said outright, because the owner's git settings may hide untracked files.
     changes = _git(
-        tree.folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"
+        tree.folder, *_without_hooks(tree.folder), "status", "--porcelain", "--untracked-files=normal",
+        "--ignore-submodules=none",
     )
     if changes:
         files = changes.splitlines()
@@ -1372,7 +1395,7 @@ def _merged_tips(main: Path, branch: str, into: str) -> dict[str, int] | str:
 def _remove(tree: Worktree, tell: Tell, *how: str) -> None:
     own, _ = _git_folders(tree.folder) or (None, None)
     # git looks for changes once more itself, so it too must be told to see them all.
-    show_all = ("-c", "status.showUntrackedFiles=normal")
+    show_all = (*_without_hooks(tree.folder), "-c", "status.showUntrackedFiles=normal")
     removed = _ask(tree.main, *show_all, "worktree", "remove", *how, str(tree.folder))
     if own is not None and own.exists():
         raise AeError(f"git wouldn't remove {tree.folder}. {_why(removed)}")
@@ -1450,12 +1473,17 @@ def free_name(
 ) -> str:
     """The name wanted, or with a number after it, so that nothing older is picked up under it."""
     main = main_checkout(project)
+    return _free_name(main, wanted, [*_branches(main), *base_of(project).branches], is_taken)
+
+
+def _free_name(
+    main: Path, wanted: str, branches: list[str], is_taken: Callable[[str], bool] = lambda name: False
+) -> str:
     listed = _git(main, "worktree", "list", "--porcelain").splitlines()
     folders = {Path(line[9:]).name.casefold() for line in listed if line[:9] == "worktree "}
-    branches = [*_branches(main), *base_of(project).branches]
 
     def is_free(name: str) -> bool:
-        folder = main.with_name(folder_for(project, name))
+        folder = main.with_name(folder_for(main.name, name))
         if folder.name.casefold() in folders or folder.exists() or _aside(folder).exists():
             return False
         # git keeps branches as files, so one can't be called what others have before a slash.
@@ -1866,7 +1894,8 @@ def _branches(folder: Path) -> list[str]:
 def _git(folder: Path, *args: str, timeout: float | None = None) -> str:
     done = _ask(folder, *args, timeout=timeout)
     if done.returncode:
-        raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
+        words = [word for before, word in zip(("", *args), args) if "-c" not in (before, word)]
+        raise AeError(f"git {words[0]} failed in {folder}. {_why(done)}")
     return done.stdout.strip("\r\n")  # a file's name may begin with a space
 
 

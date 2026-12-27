@@ -1,5 +1,6 @@
 """Every test gets its own home, settings and data folder, never the owner's."""
 
+import functools
 import os
 import re
 import shutil
@@ -47,6 +48,22 @@ def pytest_ignore_collect(collection_path, config):
     """Without the terminal ae's tests, don't load them either: that takes seconds on GitHub."""
     if "not old" in config.getoption("markexpr") and collection_path.suffix == ".py":
         return bool(OLD.search(collection_path.read_text(encoding="utf-8"))) or None
+
+
+@functools.lru_cache(maxsize=None)
+def is_held():
+    """Whether these tests run in a Mac's sandbox, as when ae checks a change to itself."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return bool(subprocess.run(["/bin/ps", "-p", "1"], capture_output=True).returncode)
+    except PermissionError:
+        return True
+
+
+def pytest_runtest_setup(item):
+    if item.get_closest_marker("unheld") and is_held():
+        pytest.skip("a Mac's sandbox doesn't let it look at other programs, or have a sandbox of its own")
 
 
 @pytest.fixture(autouse=True)

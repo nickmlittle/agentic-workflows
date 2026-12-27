@@ -629,6 +629,7 @@ def test_an_agent_is_not_taken_for_ended_where_ps_cannot_run(open_agent, module,
     assert window.do("terminals") == []
 
 
+@pytest.mark.unheld
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't say it in words")
 def test_when_a_process_began_is_the_same_in_every_time_zone(monkeypatch):
     began = set()
@@ -639,6 +640,7 @@ def test_when_a_process_began_is_the_same_in_every_time_zone(monkeypatch):
     assert len(began) == 1 and began != {""}
 
 
+@pytest.mark.unheld
 def test_another_program_with_the_same_number_is_not_the_agent(open_agent, module, code, shop):
     """As after the laptop restarts."""
     window, tab, _, began = open_agent().split("/")

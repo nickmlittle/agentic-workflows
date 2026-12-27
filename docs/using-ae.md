@@ -257,6 +257,41 @@ With Claude Code on Windows there's one more: a commit runs the project's own gi
 
 A project's tests may need what's shut, such as looking at other programs. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
 
+### What holds a project's checks
+
+This too is a part of [where `ae` is going](../PRODUCT.md), and nothing starts it yet. `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
+
+**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files with the usual names, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
+
+**On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can. `ae` keeps that with each result.
+
+What the sandbox leaves open:
+
+- **Servers on this laptop.** Many tests start one and talk to it, and the sandbox can't tell whose a server is. So they can also reach others that run here, such as a database without a password. The page of `ae` is one too, but it takes its key, which they don't get.
+- **Your other files.** They can be read, but not changed. That includes a key that you keep in an unusual place. Without the network they can't be sent beyond this laptop, unless a server that runs here passes them on.
+- **What git ignores in the worktree,** such as installed packages. An agent may have changed those too, so checks can pass there and fail elsewhere.
+
+Some of what git does with a project isn't held either, as `ae` runs git itself:
+
+- **Filters in your own git settings.** If one runs a script from the project, `ae` runs it too when it looks at a worktree, as an agent may have changed it. Git LFS isn't like that.
+- **Hooks that the project keeps in git.** `ae` runs none in a worktree. But when work lands on this laptop, git runs yours in the main checkout as always, and that includes a hook that came with the work you approved.
+
+If your checks need something that's shut, they fail and say so. That goes for a `.env` file, a private package server that you sign in to, and `ps`. Files that they leave behind have to be ignored by git, or they count as failed.
+
+When something new comes onto main with a new package, `ae` gets that ready in a copy of main. Tools that keep packages in the worktree itself, such as npm in `node_modules`, don't have it there yet. Then the checks fail, and the work needs the network to go on. The same goes for uv if the setup uses another version of Python than the checks, so give both the same one.
+
+### How finished work lands
+
+- `ae` merges the commit you said yes to, by its number. Anything that's committed later stays out, and if it's there before the merge begins, you're asked again.
+- If main moved on, `ae` brings that in, runs the checks again and asks again. If it can't without a conflict, it changes nothing and says so.
+- Work that stays on this laptop is never pushed, and nothing is asked of `origin`.
+- git refuses to touch a file of yours that isn't committed. If one is in the way, nothing is merged, and `ae` says which.
+- On GitHub it opens one pull request, waits for its checks and squashes it. If GitHub has no machine for a check in 20 minutes, or never begins one that the repo has for each pull request, it says that and stops waiting. If Actions is switched off for the repo, merge it by hand.
+- If you merge it by hand meanwhile, `ae` sees that and doesn't merge it again.
+- GitHub only makes sure of the commit that's merged. If someone else's lands in the same second, both are on main, and `ae` says so afterwards. To rule that out, have GitHub require that a branch is up to date before it merges.
+
+It needs git 2.38 or newer.
+
 ## Working on ae
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md).

@@ -71,16 +71,20 @@ class Program:
 
     `ended` is called once, after everything it started has gone too, with its exit code. Both
     are called in threads of this program.
+
+    One that isn't `spoken_to` has nothing to read, and `heard` gets its complaints too. On Windows
+    `command` can be one text, for `cmd`, which has rules of its own for quotes.
     """
 
     def __init__(
         self,
-        command: Sequence[str],
+        command: Sequence[str] | str,
         folder: Path,
         name: str,
         heard: Callable[[str], None],
         ended: Callable[[int], None],
         env: Mapping[str, str] | None = None,
+        spoken_to: bool = True,
     ) -> None:
         self.complaints: collections.deque[str] = collections.deque(maxlen=20)
         self._mark = f"{os.getpid()}-{uuid.uuid4().hex}"
@@ -91,17 +95,19 @@ class Program:
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW | HELD} if WINDOWS else {"start_new_session": True}
         try:
             self._process = subprocess.Popen(
-                list(command), cwd=folder, env={**environment(name, self._mark), **(env or {})},
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags,
+                command if isinstance(command, str) else list(command), cwd=folder,
+                env={**environment(name, self._mark), **(env or {})}, stdout=subprocess.PIPE,
+                stdin=subprocess.PIPE if spoken_to else subprocess.DEVNULL,
+                stderr=subprocess.PIPE if spoken_to else subprocess.STDOUT, **flags,
             )
             self._family = Family(self._process, self._mark)
         except OSError as error:
-            raise AeError(f"This laptop wouldn't run {command[0]}: {error}") from error
+            program = command if isinstance(command, str) else command[0]
+            raise AeError(f"This laptop wouldn't run {program}: {error}") from error
+        streams = [(self._process.stdout, heard), (self._process.stderr, self.complaints.append)]
         self._readers = [
-            threading.Thread(target=self._read, args=(self._process.stdout, heard), daemon=True),
-            threading.Thread(
-                target=self._read, args=(self._process.stderr, self.complaints.append), daemon=True
-            ),
+            threading.Thread(target=self._read, args=(stream, tell), daemon=True)
+            for stream, tell in streams if stream
         ]
         for thread in (*self._readers, threading.Thread(target=self._wait, daemon=True)):
             thread.start()
@@ -134,13 +140,17 @@ class Program:
     def _ask_to_end(self) -> None:
         # Closing its input isn't enough by itself: Claude Code then waits for what it left running.
         if WINDOWS:  # which can't ask
-            with contextlib.suppress(OSError, ValueError):
-                self._process.stdin.close()
+            self._close_input()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self._process.wait(THE_REST_WITHIN)
             self._family.end(set())
         else:
             self._process.terminate()
+
+    def _close_input(self) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            if self._process.stdin:
+                self._process.stdin.close()
 
     def _read(self, stream, tell: Callable[[str], None]) -> None:
         with contextlib.suppress(OSError, ValueError), stream:
@@ -153,8 +163,7 @@ class Program:
         self._family.end(self._known)
         for reader in self._readers:
             reader.join(THE_REST_WITHIN)
-        with contextlib.suppress(OSError, ValueError):
-            self._process.stdin.close()
+        self._close_input()
         _running.discard(self)
         self._gone.set()
         self._ended(code)

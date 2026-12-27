@@ -69,6 +69,7 @@ class TestCodex(ProgramContract):
 # A worker, which is one of these with a job
 
 
+@pytest.mark.unheld
 @pytest.mark.parametrize("name", sessions.NAMES)
 def test_stopping_a_worker_ends_all_it_started_and_keeps_its_files(standin, tree, name, monkeypatch):
     monkeypatch.setattr(sessions.codex, "WINDOWS", False)
@@ -95,6 +96,7 @@ def test_a_worker_whose_tool_breaks_says_why(standin, tree, name, monkeypatch):
 # Ending all that a program started
 
 
+@pytest.mark.unheld
 @pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")
 def test_ends_what_loses_its_parent_when_the_tool_ends(tmp_path):
     """It's in a group of its own, wasn't watched, and a Mac doesn't show the mark in `tail`."""
@@ -110,6 +112,7 @@ def test_ends_what_loses_its_parent_when_the_tool_ends(tmp_path):
     assert soon(lambda: not process.is_running(int(heard[0])))
 
 
+@pytest.mark.unheld
 def test_ends_what_is_left_whatever_the_path_is(standin, tmp_path, monkeypatch):
     tool = standin("claude")
     monkeypatch.setenv("PATH", str(tool.find().path.parent))
@@ -133,6 +136,7 @@ def test_more_groups_can_be_noted_while_it_goes_through_them(monkeypatch):
     assert len(family._groups) == 2
 
 
+@pytest.mark.unheld
 @pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")
 @pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac tells what's cut loose without its mark")
 def test_ends_a_program_of_macos_that_a_command_cut_loose(tmp_path):
@@ -158,6 +162,7 @@ def test_ends_a_program_of_macos_that_a_command_cut_loose(tmp_path):
     assert ended and soon(lambda: not process.is_running(number))
 
 
+@pytest.mark.unheld
 @pytest.mark.skipif(WINDOWS, reason="Windows ends it together with ae")
 def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path):
     """Nothing can tidy up when ae itself is killed outright."""
