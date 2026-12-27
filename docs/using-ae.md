@@ -283,6 +283,7 @@ What a sandbox leaves open:
 - **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
 - **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
 - **What browsers, shells and AI tools keep, with Codex on Windows.** Only Codex's and Claude Code's sign-ins are shut there. Codex's sandbox needs some of Codex's own folder, and nobody could try yet what it does without the rest.
+- **Linux.** Nobody tried any of this there, with either tool. Codex may also miss something of its own folder, which is shut there.
 - **What an AI tool keeps somewhere else,** if you moved its folder with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
 - **Servers on this laptop,** for a builder, as a project's tests often start one. It can reach any that runs, such as a database without a password. If one of them passes things on to the internet, such as a proxy, that's a way out. The page of `ae` needs its key, which no agent gets. A server that a builder starts for the whole network may be open to it while it runs. A reviewer can't reach any unless the work has the network.
 - **What a project's checks have downloaded.** A builder can change the worktree's own copy of that, as it can change the code.
@@ -292,6 +293,8 @@ With Claude Code on Windows there's one more: a commit runs the project's own gi
 **Codex can't always let a builder reach servers on this laptop.** On a Mac it needs a part of Codex that's still experimental. If that's gone, or if your settings or the project's let Codex reach sites through it, `ae` shuts this laptop's servers too, as they'd open the internet with it. On Windows it can't at all yet. Tests that start a server then fail, and the builder says so. Codex can also end a command at once when it tries to reach the internet, and what it had printed is lost.
 
 A project's tests may need what's shut, such as looking at other programs or opening a terminal of their own. Installing packages can too, if that sets up git hooks. Then the agent says in its report what it couldn't try.
+
+**With Codex on a Mac, a builder can't rename or delete a folder,** only files. That comes with how its sandbox keeps `.env` files shut. So for work that moves folders around, or checks that clear one, choose Claude Code.
 
 ### What holds a project's checks
 

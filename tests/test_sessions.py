@@ -117,11 +117,13 @@ class TestClaude(SessionContract):
         monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
         assert env() == {"SHOP_TOKEN": "", "A": "1"}  # or it couldn't sign in
 
-    def test_only_the_tool_itself_gets_the_owners_proxy(self, open, box):
+    @pytest.mark.parametrize("keys", [(), ("SHOP_TOKEN",)])
+    def test_only_the_tool_itself_gets_the_owners_proxy(self, open, box, keys):
         """Its sandbox gives commands a proxy of its own in place of the usual ones. So only others are taken away."""
         _, settings = self.sandbox(open(
-            limits=sessions.Limits(sandbox=box), not_for_commands=("HTTPS_PROXY", "no_proxy", "npm_config_https_proxy")))
-        assert settings["env"] == {"npm_config_https_proxy": ""}
+            limits=sessions.Limits(sandbox=box), without=keys,
+            not_for_commands=("HTTPS_PROXY", "no_proxy", "npm_config_https_proxy")))
+        assert settings["env"] == {"npm_config_https_proxy": "", **dict.fromkeys(keys, "")}
 
     def test_it_can_still_sign_in_as_its_settings_say(self, open, home):
         self.owners(home, env={"CLAUDE_CODE_USE_BEDROCK": "1"}, apiKeyHelper="echo $SHOP_LLM_KEY")

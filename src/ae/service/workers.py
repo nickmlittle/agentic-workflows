@@ -377,7 +377,7 @@ def _made(cache: Path) -> Path:
 def env_files(folder: Path) -> list[Path]:
     """Those in a worktree that git doesn't keep. What's shut by its own place keeps the folders it's in where they
     are too. By its name alone it could be read once one of those was moved to where the names aren't shut."""
-    listed = _ask(folder, "ls-files", "--others", "-z", "--", *(f":(icase,glob)**/{name}" for name in worker.ENV_FILES))
+    listed = _told(folder, "ls-files", "--others", "-z", "--", *(f":(icase,glob)**/{name}" for name in worker.ENV_FILES))
     # A package's own is no secret, and the package has to be able to go.
     return [folder / name for name in listed.split("\0") if name and "node_modules" not in Path(name).parts]
 
@@ -464,7 +464,11 @@ def _git(folder: Path, *what: str) -> Path:
 
 
 def _ask(folder: Path, *what: str) -> str:
+    return _told(folder, *what).strip()
+
+
+def _told(folder: Path, *what: str) -> str:
     done = process.run(["git", *what], folder, timeout=process.QUICK)
     if done.returncode:
         raise AeError(f"git can't tell about {folder}: {done.stderr.strip() or 'it said nothing'}")
-    return done.stdout.strip()
+    return done.stdout

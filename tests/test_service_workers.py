@@ -325,13 +325,13 @@ def test_reads_no_env_file_by_any_of_its_usual_names(start, role, tree, name):
 def test_an_env_file_is_shut_by_its_own_place_too(start, tree):
     """The tools then keep the folders it's in where they are. In its temporary folder the names aren't shut."""
     (tree / ".gitignore").write_text(".env*\n", encoding="utf-8")
-    for name in ("in/deep/.env", "é/.ENV.uat", "node_modules/a/.env", "in/.env.test", "in/.env.example"):
+    for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat", "node_modules/a/.env", "in/.env.test", "in/.env.example"):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text("A=made-up", encoding="utf-8")
     subprocess.run(["git", "add", "-f", "in/.env.test"], cwd=tree, check=True)
     hides = [path for path in start().limits.sandbox.hides if tree.resolve() in path.parents]
     # A package's own can go with its folder, and what git has can be read there anyway.
-    assert sorted(hides) == sorted([tree.resolve() / "in/deep/.env", tree.resolve() / "é/.ENV.uat"])
+    assert sorted(hides) == sorted(tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat"))
 
 
 @pytest.mark.parametrize("place", [
