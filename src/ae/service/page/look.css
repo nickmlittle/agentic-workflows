@@ -411,6 +411,34 @@ code, pre {
   color: var(--quiet);
   font-family: var(--mono);
 }
+
+/* A text to use elsewhere. The button's place is there before the button is, so the text doesn't move */
+.block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  gap: 0 10px;
+  align-items: start;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+}
+.block pre {
+  min-height: 32px;
+  padding: 5px 0;
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.block .plain {
+  font: 14px/24px var(--ui);
+  text-align: end;
+}
+.block p {
+  grid-column: 1 / -1;
+  color: var(--bad);
+  font: var(--small);
+}
 .note {
   color: var(--quiet);
   font: var(--small);
@@ -874,6 +902,13 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   }
   .prose {
     font-size: 16px;
+  }
+  .block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .block .plain {
+    justify-self: end;
+    min-width: 64px;
   }
   #scroll {
     padding-block: 14px 18px;

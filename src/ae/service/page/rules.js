@@ -106,11 +106,39 @@ export function answered(decision) {
   return [chosen, decision.words.trim()].filter(Boolean).join(': ');
 }
 
-/** What a lead wrote, as parts: paragraphs and lists, with bold and code in them. Never HTML. */
-export function prose(text) {
-  const parts = [];
+// How a fenced block begins, also as the first thing in a point of a list. What's before the fence is its indentation.
+const FENCE = /^((?:\s*(?:[-*]|\d+[.)])\s+)?[ \t]*)(`{3,}(?!.*`)|~{3,})/;
+
+/** What a lead wrote, as parts: paragraphs, lists and blocks, with bold and code in the first two. Never HTML.
+    While it's `live`, the last line can still grow, so a fence there closes nothing yet. */
+export function prose(text, live = false) {
+  const parts = [], lines = text.split('\n'), whole = live ? lines.length - 1 : lines.length;
+  let from = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const [, before, fence] = lines[i].match(FENCE) || [];
+    if (!fence) continue;
+    addWords(parts, lines.slice(from, i).join('\n'));
+    const ends = new RegExp(`^[ \\t]{0,${before.length + 3}}${fence[0]}{${fence.length},}\\s*$`);
+    let end = i + 1;
+    while (end < whole && !ends.test(lines[end])) end++;
+    const closed = end < whole, inside = lines.slice(i + 1, closed ? end : lines.length);
+    if (live && !closed && new RegExp(`^\\s*${fence[0]}+\\s*$`).test(inside.at(-1) || '')) inside.pop(); // most likely its end
+    parts.push({ block: inside.map((line) => unindented(line, before.replace(/\S/g, ' '))).join('\n'), closed });
+    i = closed ? end : lines.length;
+    from = i + 1;
+  }
+  addWords(parts, lines.slice(from).join('\n'));
+  return parts;
+}
+/** A line of a block, without the indentation that its fence has too. */
+function unindented(line, indent) {
+  let n = 0;
+  while (n < indent.length && line[n] === indent[n]) n++;
+  return line.slice(n);
+}
+function addWords(parts, text) {
   for (const block of text.split(/\n\s*\n/)) {
-    let list = null;
+    let list = null, words = null;
     for (const line of block.split('\n')) {
       const point = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
       if (point) {
@@ -118,14 +146,13 @@ export function prose(text) {
         list.list.push(inline(point[1]));
       } else if (list && /^\s+\S/.test(line)) list.list.at(-1).push(...inline(` ${line.trim()}`));
       else if (line.trim()) {
-        const words = inline(line.replace(/^#+\s+/, '')), before = parts.at(-1);
-        if (before?.words && before.block === block) before.words.push({ text: ' ' }, ...words);
-        else parts.push({ words, block });
+        const more = inline(line.replace(/^#+\s+/, ''));
+        if (words && !list) words.push({ text: ' ' }, ...more);
+        else parts.push({ words: words = more });
         list = null;
       }
     }
   }
-  return parts.map(({ words, list }) => (list ? { list } : { words }));
 }
 function inline(text) {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean).map((part) => {
@@ -141,7 +168,7 @@ export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ')
 export function standing({ entries, list, session, seen, here, folder, work }) {
   const ask = open(list);
   const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : ''));
-  const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.text) : '';
+  const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.k === 'lead' ? said.text.replace(/^\s*(`{3,}|~{3,})[^`\n]*$/gm, '') : said.text) : '';
   if (ask || work?.you) return { you: true, about: about || asks || folder || '' };
   if (session?.state === 'working') return { work: 'Working', about };
   if (session?.state === 'starting') return { work: 'Starting', about };

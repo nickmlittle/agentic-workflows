@@ -30,8 +30,37 @@ export const button = (name, press, cls = 'plain', more = {}) => h('button', { t
 export const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
 export const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
 const inline = (parts) => parts.map((one) => (one.code ? h('code', {}, one.code) : one.bold ? h('strong', {}, one.bold) : one.text));
-export const prose = (text) => h('div', { class: 'prose' }, rules.prose(text).map((part) => (part.list ? h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
+/** What an agent wrote. With `copy`, the id of the message, each block in it gets a Copy button. */
+export const prose = (text, { copy = '', live = false } = {}) => h('div', { class: 'prose' }, rules.prose(text, live).map((part, i) => ('block' in part ? drawBlock(part, copy && `copy-${copy}-${i}`) : part.list ?h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
 export const bullets = (list) => prose(list.map((one) => `- ${one.replace(/\s*\n\s*/g, ' ')}`).join('\n'));
+
+const COPIED = 2000; // ms that the button says so
+const COULDNT = 'Couldn\'t copy. Select the text to copy it yourself.';
+const copies = new Map(); // what came of pressing Copy, by the button's `data-f`. It's kept here, as the button may be drawn again
+/** A text to use elsewhere. Until it's closed it has no button, so that nobody copies half of it. */
+function drawBlock({ block, closed }, key) {
+  const can = Boolean(key && closed), el = h('div', { class: 'block' }, h('pre', {}, block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
+  el.holds = JSON.stringify([block, can && key]);
+  if (can) showCopied(key, el);
+  return el;
+}
+function showCopied(key, within = document) {
+  const pressed = within.querySelector(`[data-f="${CSS.escape(key)}"]`), how = copies.get(key)?.how;
+  if (!pressed) return; // it isn't on screen any more
+  pressed.textContent = how === 'copied' ? 'Copied' : 'Copy';
+  pressed.nextElementSibling.hidden = how !== 'failed';
+}
+async function copy(key, text) {
+  const now = { how: 'copied' };
+  say(''); // or the same words wouldn't be read out a second time
+  try { await navigator.clipboard.writeText(text); } catch { now.how = 'failed'; } // also if there's no clipboard
+  copies.set(key, now);
+  showCopied(key);
+  setTimeout(() => say(now.how === 'copied' ? 'Copied.' : COULDNT), 50);
+  if (now.how === 'copied') setTimeout(() => { if (copies.get(key) === now) { copies.delete(key); showCopied(key); } }, COPIED);
+}
+/** For screen readers. */
+export const say = (words) => { $('tell').textContent = words; };
 
 const DAY = 86400000;
 const midnight = (when) => new Date(when).setHours(0, 0, 0, 0);
@@ -72,9 +101,10 @@ export function redraw(box, ...inside) {
   el.focus({ preventScroll: true });
   if (el.tagName === 'TEXTAREA' || el.type === 'text') el.setSelectionRange(from, to);
 }
-/** While words come in, only the last part changes, so what's selected above it stays selected. */
+/** While words come in, only the last part changes, so what's selected above it stays selected.
+    A block with the same text stays too, with the keyboard's place and whatever its button says. */
 export function patch(old, fresh) {
   const a = [...old.children], b = [...fresh.children];
-  b.forEach((el, i) => { if (!a[i]) old.append(el); else if (!a[i].isEqualNode(el)) a[i].replaceWith(el); });
+  b.forEach((el, i) => { if (!a[i]) old.append(el); else if (a[i].holds ? a[i].holds !== el.holds : !a[i].isEqualNode(el)) a[i].replaceWith(el); });
   a.slice(b.length).forEach((el) => el.remove());
 }

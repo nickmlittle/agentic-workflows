@@ -1,7 +1,7 @@
 // The page: draws what ae keeps, and passes on what the owner says and chooses.
 
 import * as api from './api.js';
-import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, shortDay, small, spin, turned, ui } from './kit.js';
+import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, say, shortDay, small, spin, turned, ui } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
@@ -91,7 +91,6 @@ function announce(changes) {
   for (const one of changes.decisions) if (one.state === 'open' && !announced.has(one.id)) { announced.add(one.id); const it = work.waiting().find((each) => each.decision.id === one.id); if (one.conversation === ui.view && !ABOUT_WORK.includes(one.kind)) say(`The lead asks: ${rules.heading(one)}`); else if (it) say(`Needs you: ${work.headOf(it)}`); }
   for (const one of changes.sessions) if (one.conversation === ui.view && one.state === 'ready' && kept.sessions.get(one.id)?.state === 'working') say('The lead has answered.');
 }
-const say = (words) => { $('tell').textContent = words; };
 
 /** Asks ae for something. Says in the hint what went wrong. */
 async function tell(name, given) {
@@ -217,13 +216,14 @@ function noteSeen() {
 const until = (trouble) => (trouble?.until ? clock(trouble.until * 1000) : '');
 
 const NOTES = { interrupted: ['-', 'You stopped it.'], failed: ['!', 'Claude Code stopped before it had answered. What you wrote is kept.'], 'ae stopped': ['!', 'Cut off when ae stopped. What you wrote is kept.'], ended: ['!', 'Claude Code closed before it had answered. What you wrote is kept.'], limit: ['-', 'Cut off by the usage limit. It carries on from here afterwards.'] };
+const fromLead = (it) => prose(it.text, { copy: it.id, live: it.live });
 const DRAW = {
   day: (it) => h('div', { class: 'day' }, it.text),
   new: () => h('div', { class: 'new' }, 'New'),
   earlier: (it) => h('div', { class: 'note' }, it.n ? `${many(it.n, 'earlier message')}.` : 'There\'s more before this.', button(`Show ${it.n ? Math.min(it.n, 60) : 60} more`, () => earlier()), it.n > 60 && button('From the beginning', () => earlier(true))),
   empty: (it) => h('div', {}, banner(), h('div', { class: 'prose' }, h('p', {}, it.text))),
   me: (it) => h('div', { class: 'said me', title: clock(it.at) }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text)),
-  lead: (it) => h('div', { class: 'said', title: clock(it.at) }, h('span'), prose(it.text)),
+  lead: (it, p, its) => h('div', { class: 'said', title: clock(it.at) }, h('span'), its?.worker ? prose(it.text, { live: it.live }) : fromLead(it)),
   act(it, p, its) {
     const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : '✓'); // ✓ at a piece of work is for what ae checked
     if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
@@ -358,6 +358,7 @@ function rows(p) {
   return list;
 }
 function drawLog(p, all) {
+  const held = all && document.activeElement?.closest('#log .block') && document.activeElement.dataset.f; // a Copy button
   if (all) { drawn = new Map(); $('log').replaceChildren(); }
   const list = rows(p), keep = new Set(list.map((it) => it.id)), end = p.list.at(-1);
   let grew = all, before = null;
@@ -374,11 +375,12 @@ function drawLog(p, all) {
     if (before ? before.nextSibling !== had.el : $('log').firstChild !== had.el) { if (before) before.after(had.el); else $('log').prepend(had.el); }
     if (had.sig !== sig) {
       const old = it.k === 'lead' && had.el.querySelector('.prose');
-      if (old) patch(old, prose(it.text)); else redraw(had.el, DRAW[it.k](it, p));
+      if (old) patch(old, fromLead(it)); else redraw(had.el, DRAW[it.k](it, p));
       had.sig = sig; grew = true;
     }
     before = had.el;
   }
+  if (held) $('log').querySelector(`[data-f="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
   if (grew) place();
 }
 let current = null; // the project on screen, as last drawn
