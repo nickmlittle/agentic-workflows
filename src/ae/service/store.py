@@ -202,7 +202,9 @@ class Store:
                 why = event.get("why") or ""
                 self._stopped(session, "cut off")
                 self._put("session", session, state="ended", why=why, ended=_now())
-                if why:
+                last = self._all("entry", "session = ?", session, order="place DESC LIMIT 1")
+                told = last and (last[0]["kind"], last[0]["text"]) == ("note", _text(why))
+                if why and not told:  # when a turn ended with it, that's been said
                     self._note(conversation, session, why, {"how": "ended"})
 
     # Decisions.
@@ -238,11 +240,11 @@ class Store:
                 "decision",
                 project=self._one("conversation", conversation)["project"],
                 conversation=conversation, session=session, ask=ask, kind=kind,
-                question=_text(question), about=about or {}, options=[
+                question=question, about=about or {}, options=[
                     {"id": o["id"], "label": o["label"], "detail": o.get("detail") or ""}
                     for o in options
                 ],
-                many=many, pick=list(pick), pick_why=_text(pick_why), state="open", why="",
+                many=many, pick=list(pick), pick_why=pick_why, state="open", why="",
                 words="", asked=_now(),
             )
             self._add_entry(
@@ -312,7 +314,10 @@ class Store:
             }
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict[str, Any]:
-        """Its last entries, or the last ones before a place, and the decisions among them."""
+        """Its last entries, or the last ones before a place, and the decisions among them.
+
+        There's no `rev` to go on from, as other things may have changed too: that's `state`'s.
+        """
         most = max(1, min(most, MOST))
         with self._reading():
             self._one("conversation", id)
@@ -322,7 +327,6 @@ class Store:
             )
             entries = found[:most][::-1]
             return {
-                "rev": self._rev,
                 "entries": entries,
                 "decisions": [
                     self._one("decision", one["decision"]) for one in entries if one["decision"]
@@ -411,7 +415,8 @@ class Store:
     def _write(self, statement: str, values: Row, id: str) -> None:
         values = {**values, "rev": self._rev + 1}
         kept = [
-            _json(value) if name in JSON and value is not None else value
+            _json(value) if name in JSON and value is not None
+            else _text(value) if isinstance(value, str) else value
             for name, value in values.items()
         ]
         marks = ", ".join("?" * len(kept))
@@ -433,7 +438,7 @@ class Store:
         ).fetchone()[0]
         return self._add(
             "entry", conversation=conversation, place=(last or 0) + 1, kind=kind, by=by,
-            text=_text(text), data=data or {}, state=state, made=_now(), **more,
+            text=text, data=data or {}, state=state, made=_now(), **more,
         )
 
     def _note(self, conversation: str, session: str, text: str, data: Row) -> None:

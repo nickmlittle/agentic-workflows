@@ -250,6 +250,15 @@ def test_a_conversation_goes_through_several_sessions(store, chat, session):
         session, second]
 
 
+def test_an_agent_that_crashes_in_a_turn_is_told_of_once(store, chat, session):
+    store.record(session, {"kind": "turn_began"})
+    store.record(session, {"kind": "turn_ended", "how": "failed", "why": "It crashed."})
+    store.record(session, {"kind": "ended", "why": "It crashed."})
+    assert [one["data"]["how"] for one in entries(store, chat)] == ["failed"]
+    store.record(session, {"kind": "ended", "why": "Something else."})
+    assert [one["text"] for one in entries(store, chat)] == ["It crashed.", "Something else."]
+
+
 def test_a_session_that_ended_can_be_resumed_and_then_counts_as_the_same(store, session):
     store.record(session, {"kind": "began", "session": "tool-7"})
     store.record(session, {"kind": "ended", "why": ""})
@@ -263,6 +272,8 @@ def test_an_agents_broken_characters_do_not_stop_it(store, chat, session):
     store.record(session, {"kind": "doing", "id": "t1", "what": "run", "about": "\udcff"})
     store.record(session, {"kind": "did", "id": "t1", "worked": True, "output": "\udcff"})
     assert [one["text"] for one in entries(store, chat)] == ["a?b", "?"]
+    store.record(session, {"kind": "ended", "why": "\ud800"})
+    assert store.state()["sessions"][0]["why"] == "?"
 
 
 # Decisions.
@@ -514,6 +525,14 @@ def test_waiting_ends_with_the_next_change_or_when_the_store_closes(store, chat)
         assert not waiting.is_alive()
         rev = got[-1]["rev"]
     assert [len(one["entries"]) for one in got] == [1, 0]
+
+
+def test_only_what_covers_everything_gives_a_place_to_go_on_from(store, chat):
+    """A page that went on from a conversation's would miss what changed elsewhere before it."""
+    rev = store.state()["rev"]
+    store.make_project("Orchard")
+    assert "rev" not in store.conversation(chat)
+    assert [one["name"] for one in store.changes(rev)["projects"]] == ["Orchard"]
 
 
 def test_a_page_that_is_ahead_is_told_to_load_again(store):
@@ -800,3 +819,27 @@ def test_a_closed_store_says_so(store, chat):
     store.close()
     with pytest.raises(AeError):
         store.say(chat, "One", "1")
+
+
+def test_two_conversations_at_once_stay_apart(store):
+    chats = [store.make_project(name)["conversation"]["id"] for name in ("Garden", "Orchard")]
+    one, two = (store.begin_session(chat, "standin")["id"] for chat in chats)
+    for chat, session in zip(chats, (one, two)):
+        store.say(chat, chat, chat)
+        store.record(session, {"kind": "saying", "id": "m1", "text": session})
+        for ask in ("q1", "q2"):
+            store.record(session, permission(ask))
+    assert [e["text"] for e in store.waiting(chats[0])] == [chats[0]]
+    going = [e["text"] for chat in chats for e in entries(store, chat) if e["state"] == "going"]
+    assert going == [one, two]
+    made = {(d["session"], d["ask"]): d["id"] for d in store.state()["decisions"]}
+    for key in ((one, "q1"), (one, "q2"), (two, "q1")):
+        store.answer(made[key], ["yes"])
+    assert [d["id"] for d in store.answers(one, "q1")] == [made[one, "q1"]]
+    store.record(one, {"kind": "settled", "id": "q1", "how": "yes"})
+    assert [d["id"] for d in store.untold(chats[0])] == [made[one, "q2"]]
+    assert [d["id"] for d in store.untold(chats[1])] == [made[two, "q1"]]
+    store.record(two, {"kind": "settled", "id": "q1", "how": "yes"})
+    assert [d["id"] for d in store.state()["decisions"]] == [made[two, "q2"]]
+    store.record(one, {"kind": "turn_ended", "how": "finished"})
+    assert [e["text"] for e in entries(store, chats[1]) if e["state"] == "going"] == [two]
