@@ -203,6 +203,18 @@ class TestClaude(SessionContract):
         assert held("Bash", self.LOOP).endswith("Claude Code didn't say why it asked.")
         assert "CronCreate wasn't used" in held("CronCreate", {}) and "edit tool" not in held("CronCreate", {})
 
+    @pytest.mark.parametrize("why, kept", [
+        ("Output redirection to '/tmp/a shop/it.py' was blocked. For security, it may only write elsewhere.", "Output redirection to … was blocked"),
+        ("It can't read \"$TMPDIR/x\" or /tmp/x. Put a space after them.", "It can't read … or …"),
+        ("Part of this comes from a $(cat <<EOF) here-document. Write that text into the command itself.", "Part of this comes from a … … here-document"),
+        ("A variable in this command can't be checked before it runs", "A variable in this command can't be checked before it runs"),
+        ("It can't be checked.", "It can't be checked"),
+    ])
+    def test_the_reason_has_nothing_of_the_command_and_no_advice_on_writing_it_differently(self, held, why, kept):
+        said = held("Bash", self.LOOP, why)
+        assert said.endswith(f"Claude Code asked because: {kept}")
+        assert "loop" not in said and "plain command" not in said
+
     def test_the_reason_of_what_was_refused_is_kept_with_the_step(self, open, box):
         agent = open(limits=sessions.Limits(sandbox=box))
         events = agent.turn("unsure for one in *; do ls $one; done")

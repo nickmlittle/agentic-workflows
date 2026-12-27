@@ -677,18 +677,26 @@ def _asked_first(tool: str, what: str, edits: bool, why: str) -> str:
     """The no to what Claude Code asks about in its sandbox, which is also all that's kept of it.
 
     There it asks about a command if it can't tell beforehand which files that touches, such as in a loop or
-    with `> $TMPDIR/x <<EOF`. The page finds the reason by the words before it.
+    with `> $TMPDIR/x <<EOF`. An agent isn't to look for a way around a no, so this only names its usual tools,
+    never another way to write the command. The page finds the reason by the words before it.
     """
     said = ["You can't do that here, and nobody can allow it."]
     if what == RUN:
         said.append("The command wasn't run.")
         said += ["To change a file, use your edit tool."] if edits else []
-        said.append("To look at something, use a plain command, without a loop.")
+        said.append("To read or search files, use your tools for that.")
     else:
         said.append(f"{tool} wasn't used.")
-    why = " ".join(why.split())[:LONGEST_REASON]
+    why = _only_the_reason(why)
     said.append(f"Claude Code asked because: {why}" if why else "Claude Code didn't say why it asked.")
     return " ".join(said)
+
+
+def _only_the_reason(why: str) -> str:
+    """Without what it has of the command, and without what comes after it, as that can be how to write it differently."""
+    why = re.sub(r"""(?<!\w)(?:'[^']+'|"[^"]+"|`[^`]+`|“[^”]+”)(?!\w)""", "…", " ".join(why.split()))
+    first = re.split(r"(?<=[.!?…]) (?=[A-Z])", why, maxsplit=1)[0].rstrip(".")
+    return re.sub(r"[^\s…]*[/\\$<>*|;{}][^\s…]*", "…", first)[:LONGEST_REASON]
 
 
 def _action(tool: str, given: Mapping[str, Any]) -> tuple[str, str]:

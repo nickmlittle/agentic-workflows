@@ -305,7 +305,7 @@ def test_a_command_that_was_refused_is_a_quiet_line_of_its_own_with_what_came_in
     assert len({first["id"], no["id"], after["id"]}) == 3
 
 
-@pytest.mark.parametrize("why, told", [("It can't be checked", True), ("a <b> " * 500, True), ("", False)])
+@pytest.mark.parametrize("why, told", [("It can't be checked", True), ("a long one " * 500, True), ("", False)])
 def test_what_was_refused_says_what_the_ai_tool_gave_as_its_reason(why, told):
     out = claude._asked_first("Bash", "run", True, why)
     (no,) = [one for one in acts(("run", "for one in *; do ls $one; done", out, "failed")) if one["k"] == "no"]
