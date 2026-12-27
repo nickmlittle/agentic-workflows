@@ -12,10 +12,21 @@ import typer
 from ae import commands
 from ae.errors import AeError
 from ae.settings import ProjectSettings, load_project, load_settings
-from ae.tickets import PRIORITIES, STATUSES, TYPES, Changes, Draft, Store, Ticket, open_store
+from ae.tickets import (
+    PRIORITIES,
+    STATUSES,
+    TYPES,
+    Changes,
+    Draft,
+    Store,
+    Ticket,
+    check_status,
+    open_store,
+)
 from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
+FOR_NEW = tuple(status for status in STATUSES if status != "dropped")
 PARENT = typer.Option(
     None, "--parent", metavar="TICKET", help="The ticket this one is part of."
 )
@@ -66,7 +77,7 @@ def text_last(args: list[str], with_values: set[str]) -> list[str]:
 
 
 def list_tickets(as_json: bool = commands.JSON) -> None:
-    """Show the tickets that aren't done."""
+    """Show the tickets that aren't done or dropped."""
     tickets = _store().open_tickets()
     if as_json:
         # No comments: a store may leave them out here, and none would look like an answer.
@@ -113,7 +124,7 @@ def new(
     text: str = typer.Option("", "--text", help=FROM_INPUT),
     type: str = typer.Option(Draft.type, "--type", help=", ".join(TYPES)),
     priority: str = typer.Option(Draft.priority, "--priority", help=", ".join(PRIORITIES)),
-    status: str = typer.Option(Draft.status, "--status", help=", ".join(STATUSES)),
+    status: str = typer.Option(Draft.status, "--status", help=", ".join(FOR_NEW)),
     touches: str = typer.Option("", "--touches", help="What the work will change."),
     parent: Optional[str] = PARENT,
     blocked_by: Optional[List[str]] = BLOCKED_BY,
@@ -186,12 +197,45 @@ def comment(
 def status(
     ticket: str,
     status: str = typer.Argument(..., help=", ".join(STATUSES)),
+    reason: Optional[str] = typer.Option(
+        None, "--reason", help=f"Why it's dropped, which must be given. {FROM_INPUT}"
+    ),
+    replaced_by: Optional[List[str]] = typer.Option(
+        None,
+        "--replaced-by",
+        metavar="TICKET",
+        help="A ticket that replaces a dropped one. Repeat for more.",
+    ),
     as_json: bool = commands.JSON,
 ) -> None:
-    """Change a ticket's status. To drop one, comment why, then make it done."""
+    """Change a ticket's status. Done is delivered. What won't be is dropped, with a reason."""
     ticket = _id(ticket)
+    check_status(status)
+    if status == "dropped":
+        _drop(ticket, _text(reason or ""), _ids(replaced_by), as_json)
+        return
+    if reason is not None or replaced_by:
+        raise AeError(
+            "--reason and --replaced-by are only for a ticket that's dropped.",
+            f"For anything else, use `ae ticket comment {ticket}`.",
+        )
     _store().set_status(ticket, status)
     _done(as_json, f"Ticket {ticket} is now: {status}.", {"id": ticket, "status": status})
+
+
+def _drop(ticket: str, reason: str, replaced_by: tuple[str, ...], as_json: bool) -> None:
+    """And name what waited for it, as nothing else would say that it no longer does."""
+    store = _store()
+    # Looked up first, so that a failure here can't seem to be about the ticket.
+    waited = [other for other in store.open_tickets() if ticket in other.blocked_by]
+    store.drop(ticket, reason, replaced_by)
+    lines = [f"Ticket {ticket} is now: dropped."]
+    if waited:
+        lines.append("It no longer holds up what waited for it:")
+        lines += [f"  {other.id}  {other.title}" for other in waited]
+        lines.append("Link each to what it waits for now, if anything, with `ae ticket link`.")
+    answer = {"id": ticket, "status": "dropped", "waited": [other.id for other in waited]}
+    _done(as_json, "\n".join(lines), answer)
 
 
 def link(

@@ -42,6 +42,7 @@ class FakeGitHub:
             body=body,
             labels=list(labels),
             state="CLOSED" if closed else "OPEN",
+            reason="COMPLETED" if closed else None,
             parent=None,
             blocked_by=[],
             comments=[],
@@ -140,6 +141,7 @@ class FakeGitHub:
             "title": issue.title,
             "body": issue.body,
             "state": issue.state,
+            "stateReason": issue.reason,
             "repository": {"nameWithOwner": REPO},
             "labels": {"nodes": [{"name": name} for name in issue.labels]},
             "parent": self._other(issue.parent),
@@ -169,7 +171,10 @@ class FakeGitHub:
             issue.labels = payload["labels"]
         issue.title = payload.get("title", issue.title)
         issue.body = payload.get("body", issue.body)
-        issue.state = payload.get("state", issue.state).upper()
+        state = payload.get("state", issue.state).upper()
+        if state != issue.state:  # or GitHub ignores the reason
+            why = payload.get("state_reason", "completed" if state == "CLOSED" else "reopened")
+            issue.state, issue.reason = state, why.upper()
         labels = [{"name": name} for name in issue.labels]
         return self._reply(
             {"number": issue.number, "node_id": f"I_{issue.number}", "labels": labels}
