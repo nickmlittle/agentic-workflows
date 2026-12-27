@@ -17,6 +17,7 @@ from xml.parsers.expat import ExpatError
 from ae import files, hook, process, skill, worktrees
 from ae.errors import AeError
 from ae.modules import Found
+from ae.rules.commands import ANY_MERGE, ANY_PUSH, MERGING
 from ae.settings import AUTO, config_dir, data_dir
 from ae.status import DONE, NEEDS_YOU, READY, STOPPED, WORKING
 from ae.tools import MAY_COME, NONE, OPEN, Launch, Limits, Reads, Report, Start, Tool
@@ -69,20 +70,6 @@ HARMLESS = (
 )
 OPENING = ("ae open *", "ae task *", "ae review *")  # a lead may too
 # Those that ask or refuse match a command's text, wherever it is in a longer one.
-MERGING = (
-    "gh pr merge *",
-    "gh api *pulls/*/merge",
-    "gh api *pulls/*/merge *",
-    "gh api */merges",
-    "gh api */merges *",
-    "gh api *mergePullRequest*",
-    "gh api *PullRequestAutoMerge*",
-)
-# Options can come before the command too, as in `git -C folder push`. `-*` can also stand for
-# another command and what it's given, as in `git -C folder commit -m "Mend push"`. Asking once
-# too often does no harm, but refusing does. So a refusal looks for the name of the remote too.
-ANY_MERGE = ("gh pr -* merge *", "git merge *", "git -* merge *", "git pull * *", "git -* pull * *")
-ANY_PUSH = ("git push *", "git -* push", "git -* push *")
 PUSH = ("git push ", "git -* push *origin")
 # Main as the last word or before more, by its name or as the target of another branch.
 TO_MAIN = [

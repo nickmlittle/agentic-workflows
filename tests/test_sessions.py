@@ -56,6 +56,19 @@ class TestClaude(SessionContract):
         for option, value in (("--model", "haiku"), ("--effort", "low"), ("--permission-mode", "auto")):
             assert chosen[chosen.index(option) + 1] == value
 
+    def test_one_that_may_not_edit_has_no_tool_for_it(self, open, folder):
+        notes = folder / "notes.txt"
+        notes.touch()
+        agent = open(limits=sessions.Limits(edits=False, never=("git push *",), may_read=(folder, notes)))
+        args = json.loads(agent.hears("env"))["args"]
+        assert not {"Edit", "Write", "NotebookEdit"} & set(args[args.index("--tools") + 1].split(","))
+        assert "--strict-mcp-config" in args  # nor one of an add-on
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
+        assert {"Edit", "Write", "NotebookEdit", "Bash(git push *)", "PowerShell(git push *)"} <= set(rules["deny"])
+        assert [rule.endswith(end) for rule, end in zip(rules["allow"], ("a shop/**)", "a shop/notes.txt)"))]
+        agent.session.stop()
+        assert not Path(args[args.index("--settings") + 1]).exists()
+
     @pytest.fixture
     def resumed(self, open):
         """After something it left running was ended, so that it has a turn of its own first."""
@@ -124,6 +137,13 @@ class TestCodex(SessionContract):
         assert (chosen["approvalPolicy"], chosen["sandbox"]) == ("on-request", "workspace-write")
         assert (chosen["model"], chosen["effort"]) == ("small", "low")
         assert "approvalsReviewer" not in chosen
+
+    def test_one_that_may_not_edit_is_refused_without_asking(self, open):
+        agent = open(limits=sessions.Limits(edits=False), permissions="auto")
+        assert json.loads(agent.hears("settings"))["sandbox"] == "read-only"
+        events = agent.turn("edit beans.txt")
+        assert not [event for event in events if event.kind == "asks"]
+        assert not agent.only("did", events).worked
 
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()

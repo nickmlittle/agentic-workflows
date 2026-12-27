@@ -1,0 +1,666 @@
+"""What ae does with a project's lead, with an AI tool that's simulated in this process."""
+
+import threading
+import time
+
+import pytest
+from simulated_leads import Simulated
+
+from ae import agents, files, sessions, tickets
+from ae.errors import AeError
+from ae.rules import backlog
+from ae.service import leads as leads_file
+from ae.service.desk import tickets_of
+from ae.service.leads import Leads, lock_for
+from ae.service.store import Store
+from ae.settings import ProjectSettings, Settings, save_project, save_settings
+
+
+class Bench:
+    """A store with a lead's runner, and a clock that only a test moves."""
+
+    def __init__(self, path):
+        self.path, self.tool, self.now = path, Simulated(), 1000.0
+        self.store = Store(path)
+        self.leads = Leads(self.store, lambda name: self.tool, lambda: self.now)
+        self.chats = {}
+
+    def project(self, name="Garden", folders=()):
+        made = self.store.make_project(name, [str(one) for one in folders])
+        self.chats[name] = made["conversation"]["id"]
+        return made["conversation"]["id"]
+
+    def say(self, chat, text):
+        entry = self.store.say(chat, text, "")
+        self.leads.said(chat)
+        return entry
+
+    def until(self, true, what="that"):
+        """Waits for what other threads do."""
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            found = true()
+            if found:
+                return found
+            self.store.changes(self.store.state()["rev"], 0.01)
+        raise AssertionError(f"{what} never came. {self.told()}")
+
+    def told(self):
+        return [self.texts(chat) for chat in self.chats.values()]
+
+    def texts(self, chat):
+        return [(one["by"], one["text"] or one["data"].get("how") or one["kind"], one["state"])
+                for one in self.entries(chat)]
+
+    def entries(self, chat):
+        return self.store.conversation(chat)["entries"]
+
+    def hears(self, chat, text):
+        return self.until(lambda: [one for one in self.entries(chat) if one["by"] == "lead" and text in one["text"]
+                                   and one["state"] == "done"], text)
+
+    def note(self, chat, how):
+        return self.until(lambda: [one for one in self.entries(chat) if one["data"].get("how") == how], how)[-1]
+
+    def question(self, kind):
+        return self.until(lambda: [one for one in self.store.state()["decisions"] if one["kind"] == kind], kind)[-1]
+
+    def answer(self, one, choices, words=""):
+        self.leads.answered(self.store.answer(one["id"], choices, words))
+
+    def idle(self):
+        self.until(lambda: self.store.state()["sessions"][-1]["state"] == "ready", "the end of the turn")
+
+    def restart(self):
+        self.leads.close()
+        self.store.close()
+        self.store = Store(self.path)
+        self.leads = Leads(self.store, lambda name: self.tool, lambda: self.now)
+
+    def close(self):
+        self.leads.close()
+        self.store.close()
+
+
+@pytest.fixture
+def bench(home):
+    bench = Bench(home / "service" / "ae.db")
+    yield bench
+    bench.close()
+
+
+@pytest.fixture
+def chat(bench):
+    return bench.project()
+
+
+# Talking
+
+
+def test_a_message_gets_an_answer(bench, chat):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "You said: Beans?")
+    assert bench.texts(chat) == [("owner", "Beans?", "done"), ("lead", "You said: Beans?", "done")]
+    bench.say(chat, "Peas?")
+    bench.hears(chat, "You said: Peas?")
+    assert len(bench.tool.opened) == 1
+
+
+def test_a_lead_is_started_with_its_role_its_records_and_its_limits(bench, chat):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    start = bench.tool.last.start
+    assert "You are the lead of the project Garden" in start.instructions
+    assert "What ae has on record for Garden" in start.instructions
+    assert not start.limits.edits and "git push *" in start.limits.never
+    assert start.permissions == "ask"
+    assert {tool.name for tool in start.tools} == {
+        "look_up", "tickets", "ask_owner", "write_down", "propose_tickets"}
+
+
+def test_it_asks_even_if_the_owner_lets_other_agents_go_ahead(bench, chat):
+    from ae.settings import ToolSettings
+
+    save_settings(Settings(tool="claude", terminal="cmux", tools={"claude": ToolSettings(permissions="auto")}))
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    assert bench.tool.last.start.permissions == "ask"
+
+
+def test_messages_sent_while_it_works_wait_and_go_together(bench, chat):
+    bench.tool.answer = lambda session, text: None  # it goes on working
+    bench.say(chat, "One")
+    bench.until(lambda: bench.tool.opened and bench.tool.last.got, "One")
+    bench.say(chat, "Two")
+    three = bench.say(chat, "Three")
+    bench.say(chat, "Four")
+    bench.store.take_back(three["id"])
+    assert [one["text"] for one in bench.store.waiting(chat)] == ["Two", "Four"]
+    bench.tool.last.says("Done")
+    bench.until(lambda: len(bench.tool.last.got) == 2, "the rest")
+    assert bench.tool.last.got == ["One", "Two\n\nFour"]
+
+
+def test_two_projects_have_a_lead_each(bench, chat):
+    other = bench.project("Orchard")
+    bench.say(chat, "Beans?")
+    bench.say(other, "Apples?")
+    bench.hears(chat, "Beans?")
+    bench.hears(other, "Apples?")
+    assert len(bench.tool.opened) == 2
+
+
+def test_stopping_ends_the_turn_and_not_the_conversation(bench, chat):
+    bench.tool.answer = lambda session, text: session._saying("m", "Half of")
+    bench.say(chat, "Beans?")
+    bench.until(lambda: any(one["by"] == "lead" for one in bench.entries(chat)), "half")
+    bench.leads.stop(chat)
+    bench.note(chat, "interrupted")
+    assert ("lead", "Half of", "cut off") in bench.texts(chat) or ("lead", "Half of", "done") in bench.texts(chat)
+    bench.tool.answer = lambda session, text: session.says("The rest")
+    bench.say(chat, "Carry on")
+    bench.hears(chat, "The rest")
+    assert len(bench.tool.opened) == 1
+
+
+def test_stopping_when_nothing_goes_on_does_nothing(bench, chat):
+    bench.leads.stop(chat)
+    assert bench.entries(chat) == []
+
+
+# Stopping ae, and what's wrong
+
+
+def test_after_a_restart_the_conversation_goes_on_and_nothing_is_lost(bench, chat):
+    bench.tool.answer = lambda session, text: session._saying("m", "Half of")
+    bench.say(chat, "Beans?")
+    bench.until(lambda: any(one["by"] == "lead" for one in bench.entries(chat)), "half")
+    bench.say(chat, "And peas?")
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    bench.restart()
+    bench.hears(chat, "You said: And peas?")
+    said = [one["text"] for one in bench.entries(chat) if one["kind"] == "message"]
+    assert said == ["Beans?", "Half of", "And peas?", "You said: And peas?"] or said == [
+        "Beans?", "And peas?", "Half of", "You said: And peas?"] or "Half of" in said
+    assert (bench.tool.last.resumed, bench.tool.last.id) == (True, "tool-1")
+    assert not [one for one in bench.entries(chat) if one["data"].get("how") == "fresh"]
+
+
+def test_a_restart_with_nothing_to_say_starts_nobody(bench, chat):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    bench.idle()
+    bench.restart()
+    assert len(bench.tool.opened) == 1
+
+
+def test_a_crash_is_told_and_the_next_message_resumes(bench, chat):
+    bench.tool.answer = lambda session, text: session.crashes()
+    bench.say(chat, "Beans?")
+    bench.note(chat, "failed")
+    bench.tool.answer = lambda session, text: session.says("Back")
+    bench.say(chat, "There?")
+    bench.hears(chat, "Back")
+    assert bench.tool.last.resumed
+
+
+def test_a_conversation_the_tool_lost_goes_to_a_fresh_lead(bench, chat):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    bench.idle()
+    bench.tool.lost = True
+    bench.tool.last.crashes()
+    bench.say(chat, "Peas?")
+    bench.hears(chat, "Peas?")
+    assert not bench.tool.last.resumed
+    assert "owner: Beans?" in bench.note(chat, "fresh")["data"]["told"]
+
+
+@pytest.mark.parametrize("error, there, how", [
+    (sessions.SignedOut("Sign in."), True, "signed out"),
+    (AeError("Not installed."), False, "missing"),
+    (AeError("Something else."), True, "can't start"),
+    (RuntimeError("A bug"), True, "can't start"),
+])
+def test_what_is_wrong_is_told_and_the_message_waits(bench, chat, error, there, how, capfd):
+    bench.tool.fails, bench.tool.there = [error], there
+    bench.say(chat, "Beans?")
+    bench.note(chat, how)
+    assert [one["text"] for one in bench.store.waiting(chat)] == ["Beans?"]
+    bench.tool.there = True
+    bench.leads.again(chat)
+    bench.hears(chat, "Beans?")
+    assert bench.note(chat, how)["data"]["over"]
+
+
+def test_it_does_not_keep_trying_by_itself(bench, chat):
+    bench.tool.fails = [AeError("No")] * 5
+    bench.say(chat, "Beans?")
+    bench.note(chat, "can't start")
+    time.sleep(0.15)
+    assert len(bench.tool.fails) == 4
+
+
+def test_a_usage_limit_holds_messages_until_it_is_over(bench, chat):
+    bench.tool.answer = lambda session, text: session.ends(sessions.LIMIT, "Enough", 1600.0)
+    bench.say(chat, "Beans?")
+    note = bench.note(chat, "limit")
+    assert note["data"]["until"] == 1600.0
+    bench.until(lambda: bench.store.waiting(chat), "the message back")
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    bench.say(chat, "Peas?")
+    time.sleep(0.1)
+    assert len(bench.tool.last.got) == 1
+    bench.now = 1601.0
+    bench.leads._of(chat).wake()  # the clock here doesn't wake anyone
+    bench.hears(chat, "You said: Beans?\n\nPeas?")
+    bench.until(lambda: bench.note(chat, "limit")["data"].get("over"), "the end of it")
+
+
+def test_a_message_that_was_answered_in_part_is_not_sent_twice(bench, chat):
+    def answer(session, text):
+        session._saying("m", "Half")
+        session.ends(sessions.LIMIT, "Enough", 1600.0)
+
+    bench.tool.answer = answer
+    bench.say(chat, "Beans?")
+    bench.note(chat, "limit")
+    assert bench.store.waiting(chat) == []
+    bench.tool.answer = lambda session, text: session.says(text)
+    bench.now = 1601.0
+    bench.leads._of(chat).wake()
+    bench.hears(chat, "Carry on where you were cut off")  # by itself
+
+
+def test_a_lead_gets_ready_when_the_owner_looks_and_not_for_long(bench, chat):
+    bench.leads.opened(chat)
+    bench.until(lambda: bench.tool.opened, "it")
+    bench.idle()
+    assert bench.tool.last.got == []
+    bench.now += leads_file.UNUSED
+    bench.leads._of(chat).wake()
+    bench.until(lambda: bench.store.state()["sessions"][0]["state"] == "ended", "its end")
+    bench.tool.lost = True  # Claude Code keeps no conversation in which nothing was said
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    assert not [one for one in bench.entries(chat) if one["data"].get("how") == "fresh"]
+
+
+def test_looking_does_not_start_one_after_a_no_or_when_something_is_wrong(bench, chat, tmp_path):
+    bench.tool.fails = [AeError("No")] * 3
+    bench.say(chat, "Beans?")
+    bench.note(chat, "can't start")
+    bench.leads.opened(chat)
+    other = bench.project("Shop", [tmp_path])
+    bench.leads.opened(other)
+    bench.answer(bench.question("trust"), ["no"])
+    bench.leads.opened(other)
+    time.sleep(0.1)
+    assert len(bench.tool.fails) == 2 and bench.store.state()["decisions"] == []
+
+
+def test_a_lead_that_does_nothing_for_long_is_ended_and_comes_back(bench, chat):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    bench.idle()
+    bench.now += leads_file.IDLE
+    bench.leads._of(chat).wake()
+    bench.until(lambda: bench.store.state()["sessions"][0]["state"] == "ended", "its end")
+    bench.say(chat, "Peas?")
+    bench.hears(chat, "Peas?")
+    assert bench.tool.last.resumed
+
+
+# The folder
+
+
+@pytest.fixture
+def shop(tmp_path):
+    folder = tmp_path / "shop"
+    folder.mkdir()
+    return folder
+
+
+def test_a_folder_needs_a_yes_first(bench, shop):
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, "Beans?")
+    asked = bench.question("trust")
+    assert asked["about"]["folders"] == [str(shop)] and bench.tool.opened == []
+    bench.say(chat, "yes")  # which answers nothing
+    assert len(bench.store.state()["decisions"]) == 1
+    bench.answer(asked, ["yes"])
+    bench.hears(chat, "Beans?\n\nyes")
+    assert bench.tool.last.start.folder == shop
+    bench.restart()
+    bench.say(chat, "Peas?")
+    bench.hears(chat, "Peas?")
+    assert bench.store.state()["decisions"] == []
+
+
+def test_a_no_to_the_folder_stands_until_the_owner_wants_to_be_asked_again(bench, shop):
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, "Beans?")
+    bench.answer(bench.question("trust"), ["no"])
+    bench.say(chat, "Peas?")
+    time.sleep(0.1)
+    assert bench.store.state()["decisions"] == [] and bench.tool.opened == []
+    bench.leads.again(chat)
+    bench.answer(bench.question("trust"), ["yes"])
+    bench.hears(chat, "Beans?\n\nPeas?")
+
+
+def test_a_folder_that_has_gone(bench, shop):
+    chat = bench.project("Shop", [shop])
+    shop.rmdir()
+    bench.say(chat, "Beans?")
+    assert str(shop) in bench.note(chat, "no folder")["text"]
+    shop.mkdir()
+    bench.leads.again(chat)
+    bench.question("trust")
+
+
+def test_a_project_without_a_folder_works_in_one_that_ae_keeps(bench, chat, home):
+    bench.say(chat, "Beans?")
+    bench.hears(chat, "Beans?")
+    folder = bench.tool.last.start.folder
+    assert folder.is_dir() and home in folder.parents and list(folder.iterdir()) == []
+
+
+# Permissions
+
+
+@pytest.fixture
+def asking(bench, chat):
+    bench.tool.answer = lambda session, text: session.asks(text)
+    return chat
+
+
+def test_a_permission_waits_for_the_owner(bench, asking):
+    bench.say(asking, "rm beans")
+    one = bench.question("permission")
+    assert one["question"] == "rm beans" and bench.tool.last.answered == []
+    bench.answer(one, ["no"], "Keep them")
+    assert bench.tool.last.answered == [("rm beans", False, "Keep them")]
+    bench.tool.last.says("Fine")
+    bench.hears(asking, "Fine")
+    assert bench.store.untold(asking) == []
+    assert len(bench.tool.last.got) == 1  # it isn't told once more
+
+
+def test_a_yes_for_good_covers_the_same_command_in_this_project_only(bench, asking):
+    bench.say(asking, "npm test")
+    bench.answer(bench.question("permission"), ["always"])
+    bench.tool.last.asks("npm test -- beds")
+    bench.until(lambda: len(bench.tool.last.answered) == 2, "the second yes")
+    assert bench.tool.last.answered == [("npm test", True, ""), ("npm test -- beds", True, "")]
+    assert len(bench.store.decisions(bench.store.project_of(asking)["id"])) == 1
+    bench.tool.last.asks("npm test && rm -rf beds")
+    assert bench.question("permission")["question"] == "npm test && rm -rf beds"
+    other = bench.project("Orchard")
+    bench.say(other, "npm test")
+    bench.until(lambda: len(bench.store.state()["decisions"]) == 2, "a question there too")
+
+
+def test_a_plain_yes_covers_one_time(bench, asking):
+    bench.say(asking, "npm test")
+    bench.answer(bench.question("permission"), ["yes"])
+    bench.tool.last.asks("npm test")
+    assert bench.question("permission")["question"] == "npm test"
+
+
+# What the lead asks and writes down
+
+
+def test_an_answer_goes_to_the_lead_when_it_is_ready(bench, chat):
+    bench.tool.answer = lambda session, text: None
+    bench.say(chat, "What first?")
+    bench.until(lambda: bench.tool.opened and bench.tool.last.got, "it")
+    worked, said = bench.tool.last.uses(
+        "ask_owner", question="Beans or peas?", options=[{"label": "Beans"}, {"label": "Peas"}], pick="Beans",
+        pick_why="They grow fast")
+    assert worked and "End your turn" in said
+    one = bench.question("question")
+    assert (one["pick"], one["pick_why"]) == (["1"], "They grow fast")
+    bench.answer(one, ["2"], "for soup")
+    assert len(bench.tool.last.got) == 1  # it's working
+    bench.tool.last.says("I asked.")
+    bench.until(lambda: len(bench.tool.last.got) == 2, "the answer")
+    assert bench.tool.last.got[1] == (
+        f"[from ae] The owner answered your question {one['id'][:8]}, “Beans or peas?”: Peas: for soup")
+    assert bench.store.untold(chat) == []
+    assert [one["text"] for one in bench.entries(chat) if one["by"] == "owner"] == ["What first?"]
+
+
+def test_an_answer_reaches_the_lead_also_after_a_restart(bench, chat):
+    one = bench.store.ask(chat, "Beans?")
+    bench.store.answer(one["id"], None, "Yes, beans")
+    bench.restart()
+    bench.until(lambda: bench.tool.opened and bench.tool.last.got, "it")
+    assert "“Beans?”: Yes, beans" in bench.tool.last.got[0]
+
+
+@pytest.fixture
+def lead(bench, chat):
+    """One that's there, after the owner said something."""
+    bench.say(chat, "Yes, beans in the first bed")
+    bench.hears(chat, "beans")
+    bench.idle()
+    return bench.tool.last
+
+
+@pytest.mark.parametrize("name, given", [
+    ("ask_owner", {"question": " "}), ("ask_owner", {"question": "x?", "options": [{}]}),
+    ("ask_owner", {"question": "x?", "options": [{"label": "a"}], "pick": "b"}),
+    ("ask_owner", {"question": "x?", "options": [{"label": "a"}], "replaces": "12345678", "replaces_why": "y"}),
+    ("write_down", {"what": "Peas", "quote": "peas in the first bed"}), ("write_down", {"what": "", "quote": "beans"}),
+    ("look_up", {"decision": "1"}), ("tickets", {"ticket": "99"}), ("propose_tickets", {"name": "x", "changes": []}),
+    ("propose_tickets", {"name": " ", "changes": [{"kind": "add", "title": "x", "why": "y"}]}),
+])
+def test_what_a_lead_gets_wrong_changes_nothing(bench, chat, lead, name, given):
+    before = bench.store.state()["rev"]
+    worked, said = lead.uses(name, **given)
+    assert not worked and said
+    assert bench.store.state()["rev"] == before
+
+
+def test_a_lead_can_look_up_what_was_said_and_decided(bench, chat, lead):
+    assert lead.uses("write_down", what="Beans go in bed 1", quote="beans in the first bed")[0]
+    one = bench.store.ask(chat, "Which soup?", options=[{"id": "a", "label": "Pea", "detail": "Green"}])
+    found = lead.uses("look_up", words="beans")[1]
+    assert "Beans go in bed 1" in found and "owner: Yes, beans in the first bed" in found and "soup" not in found
+    assert "Not answered yet" in lead.uses("look_up", words="soup")[1]
+    assert "Choice: Pea. Green" in lead.uses("look_up", decision=one["id"][:8])[1]
+    assert lead.uses("look_up", words="corn")[1].count("Nothing on record") == 2
+    assert "Beans go in bed 1" in lead.uses("look_up")[1] and "Which soup?" in lead.uses("look_up")[1]
+
+
+# A fresh lead
+
+
+def test_a_fresh_lead_has_the_records_and_not_the_conversation(bench, chat, lead):
+    one = bench.store.ask(chat, "Which bed?", options=[{"id": "1", "label": "One"}, {"id": "2", "label": "Two"}])
+    bench.answer(one, ["2"])
+    bench.until(lambda: not bench.store.untold(chat), "it told")
+    bench.idle()
+    bench.leads.fresh(chat)
+    note = bench.note(chat, "fresh")
+    assert "Which bed? The owner chose: Two" in note["data"]["told"]
+    bench.until(lambda: len(bench.tool.opened) == 2, "the new one")
+    assert not bench.tool.last.resumed and bench.tool.last.id != lead.id
+    assert note["data"]["told"] in bench.tool.last.start.instructions
+    assert lead._over.is_set()
+    bench.say(chat, "Hello?")
+    bench.hears(chat, "Hello?")
+    assert bench.tool.last.got == ["Hello?"]
+
+
+def test_a_fresh_lead_does_not_cut_off_one_that_works(bench, chat):
+    bench.tool.answer = lambda session, text: None
+    bench.say(chat, "Beans?")
+    bench.until(lambda: bench.tool.opened and bench.tool.last.got, "it")
+    with pytest.raises(AeError, match="working"):
+        bench.leads.fresh(chat)
+
+
+# One lead at a time
+
+
+@pytest.fixture
+def known(bench, home, monkeypatch):
+    """A project that ae has settings for, whose folder the owner trusts."""
+    (home / "Projects" / "shop").mkdir(parents=True)
+    save_settings(Settings(projects_folder=str(home / "Projects")))
+    save_project("shop", ProjectSettings())
+    bench.store.know(["shop"])
+    chat = bench.store.state()["conversations"][-1]["id"]
+    bench.chats["shop"] = chat
+    bench.say(chat, "Beans?")
+    asked = bench.question("trust")
+    return chat, asked
+
+
+def test_its_lead_is_here_or_in_a_terminal_never_in_both(bench, known, monkeypatch):
+    chat, asked = known
+
+    class Open:
+        status = "working"
+
+    monkeypatch.setattr(agents, "lead_of", lambda project: Open)
+    bench.answer(asked, ["yes"])
+    assert "terminal" in bench.note(chat, "elsewhere")["text"]
+    assert bench.tool.opened == []
+    monkeypatch.setattr(agents, "lead_of", lambda project: None)
+    bench.leads.again(chat)
+    bench.hears(chat, "Beans?")
+    with files.lock(lock_for("shop"), 0) as free:
+        assert not free
+    bench.idle()
+    bench.now += leads_file.IDLE
+    bench.leads._of(chat).wake()
+
+    def let_go():
+        with files.lock(lock_for("shop"), 0) as free:
+            return free
+
+    bench.until(let_go, "its place")
+
+
+# Changes to tickets
+
+
+@pytest.fixture
+def tracker(bench, chat):
+    tracker = tickets_of(bench.store.project_of(chat))
+    for title in ("Water", "Weed", "Sow"):
+        tracker.new(tickets.Draft(title, text=f"{title} it"))
+    return tracker
+
+
+CHANGES = [
+    {"kind": "edit", "ticket": "1", "priority": "high", "why": "It's dry"},
+    {"kind": "drop", "ticket": "2", "why": "No weeds"},
+    {"kind": "add", "title": "Harvest", "why": "It's ripe"},
+]
+
+
+def propose(bench, lead, changes=CHANGES, name="Tidy up"):
+    worked, said = lead.uses("propose_tickets", name=name, changes=changes)
+    assert worked, said
+    return bench.question("tickets")
+
+
+def made(bench, one):
+    return bench.until(lambda: (now := bench.store.decision(one["id"]))["told"] and now, "all of it")
+
+
+def test_nothing_changes_before_the_owner_approved(bench, chat, lead, tracker):
+    before = [tracker.show(str(number)) for number in (1, 2, 3)]
+    one = propose(bench, lead)
+    bench.say(chat, "yes, do it all")
+    bench.hears(chat, "yes, do it all")
+    assert [tracker.show(str(number)) for number in (1, 2, 3)] == before
+    assert len(tracker.open_tickets()) == 3
+    assert one["pick"] == ["1", "2", "3"]  # all ticked at first
+
+
+def test_exactly_what_was_ticked_is_made(bench, chat, lead, tracker):
+    one = propose(bench, lead)
+    bench.answer(one, ["1", "3"])
+    outcome = made(bench, one)["outcome"]
+    assert {id: how["state"] for id, how in outcome.items()} == {"1": "made", "3": "made"}
+    assert outcome["3"]["made"] == ["4"]
+    assert tracker.show("1").priority == "high"
+    assert (tracker.show("2").status, tracker.show("2").comments) == ("idea", [])
+    assert [one.title for one in tracker.open_tickets()] == ["Water", "Weed", "Sow", "Harvest"]
+    assert "Close 2 as dropped, Weed: not approved" in lead.got[-1]
+
+
+def test_none_of_them_changes_nothing(bench, chat, lead, tracker):
+    one = propose(bench, lead)
+    bench.answer(one, [], "Not now")
+    assert made(bench, one)["outcome"] == {}
+    assert len(tracker.open_tickets()) == 3 and "Not now" in lead.got[-1]
+
+
+def test_a_newer_set_takes_the_place_of_an_open_one(bench, lead, tracker):
+    first = propose(bench, lead)
+    second = propose(bench, lead, CHANGES[:1], "Less")
+    assert bench.store.decision(first["id"])["state"] == "withdrawn"
+    assert second["about"]["name"] == "Less"
+    with pytest.raises(AeError):
+        bench.store.answer(first["id"], ["1"])
+
+
+def test_one_that_fails_says_why_and_can_be_tried_again(bench, lead, tracker, monkeypatch):
+    really, fails = type(tracker).set_status, [AeError("No network.")]
+
+    def status(self, *given):
+        if fails:
+            raise fails.pop()
+        really(self, *given)
+
+    monkeypatch.setattr(type(tracker), "set_status", status)
+    one = propose(bench, lead)
+    bench.answer(one, ["1", "2", "3"])
+    outcome = made(bench, one)["outcome"]
+    assert (outcome["2"]["state"], outcome["2"]["why"]) == ("failed", "No network.")
+    assert outcome["1"]["state"] == outcome["3"]["state"] == "made"
+    bench.leads.retry(one["id"], "2")
+    bench.until(lambda: bench.store.decision(one["id"])["outcome"]["2"]["state"] == "made", "the second try")
+    closed = tracker.show("2")
+    assert closed.status == "done"
+    assert [comment.text for comment in closed.comments] == ["Dropped, not delivered: No weeds"]  # once
+    assert len(tracker.open_tickets()) == 3
+    with pytest.raises(AeError):
+        bench.leads.retry(one["id"], "2")
+
+
+def test_a_ticket_that_changed_meanwhile_is_left_alone(bench, lead, tracker):
+    one = propose(bench, lead)
+    tracker.edit("1", tickets.Changes(priority="low"))
+    bench.answer(one, ["1", "2"])
+    outcome = made(bench, one)["outcome"]
+    assert outcome["1"]["state"] == "failed" and "has changed" in outcome["1"]["why"]
+    assert tracker.show("1").priority == "low" and outcome["2"]["state"] == "made"
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_killed_while_it_makes_them_each_is_made_once(bench, chat, lead, tracker, taken):
+    """`taken`: whether it got as far as making the ticket, but not as far as noting that."""
+    one = propose(bench, lead)
+    bench.store.answer(one["id"], ["2", "3"])
+    bench.store.outcome(one["id"], "3", {"state": backlog.GOING, "step": 0, "made": [], "why": ""})
+    if taken:
+        tracker.new(tickets.Draft("Harvest"))
+    bench.restart()
+    outcome = made(bench, one)["outcome"]
+    assert {how["state"] for how in outcome.values()} == {"made"} and outcome["3"]["made"] == ["4"]
+    assert [one.title for one in tracker.open_tickets()] == ["Water", "Sow", "Harvest"]
+
+
+def test_it_ends_with_no_thread_left(bench, chat, lead):
+    bench.leads.close()
+    assert lead._over.is_set()
+    assert not [one for one in threading.enumerate() if "_work" in str(getattr(one, "_target", ""))]
+    with pytest.raises(AeError):
+        bench.leads.said(chat)

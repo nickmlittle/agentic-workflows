@@ -20,8 +20,9 @@ from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
-    new_id, reason,
+    named, new_id, reason, use,
 )
+from ae.rules import commands
 from ae.sessions.program import Program
 from ae.settings import AUTO
 
@@ -61,6 +62,7 @@ class CodexSession(Session):
 
     def __init__(self, tool: Codex, path: Path, start: Start, session: str) -> None:
         super().__init__()
+        self._start = start
         self._folder = start.folder
         self._effort = {} if start.effort == AUTO else {"effort": start.effort}
         self._requests: dict[int, Future] = {}
@@ -83,7 +85,7 @@ class CodexSession(Session):
     def _starts(self, tool: Codex, start: Start, session: str) -> None:
         self._request("initialize", {
             "clientInfo": {"name": "ae", "title": "ae", "version": metadata.version("agentic-workflows")},
-            "capabilities": {"experimentalApi": False, "requestAttestation": False},
+            "capabilities": {"experimentalApi": bool(start.tools), "requestAttestation": False},
         }, STARTS_WITHIN)
         self._write({"method": "initialized"})
         account = self._request("account/read", {"refreshToken": False})
@@ -92,6 +94,10 @@ class CodexSession(Session):
         wanted = {"cwd": str(start.folder), **PERMISSIONS[start.permissions]}
         if start.model != AUTO:
             wanted["model"] = start.model
+        if start.instructions:
+            wanted["developerInstructions"] = start.instructions
+        if not start.limits.edits:
+            wanted["sandbox"] = "read-only"
         if session:
             try:
                 begun = self._request(
@@ -102,7 +108,14 @@ class CodexSession(Session):
                     raise NoSuchSession(f"Codex doesn't have the conversation {session}.") from error
                 raise
         else:
-            begun = self._request("thread/start", wanted, STARTS_WITHIN)
+            # It keeps these with the conversation, for when that's resumed.
+            tools = [
+                {"type": "function", "name": one.name, "description": one.about, "inputSchema": dict(one.takes)}
+                for one in start.tools
+            ]
+            begun = self._request(
+                "thread/start", {**wanted, **({"dynamicTools": tools} if tools else {})}, STARTS_WITHIN
+            )
         self._begins(begun["thread"]["id"])
 
     def _gone(self, code: int) -> None:
@@ -257,6 +270,8 @@ class CodexSession(Session):
                 self._said(id, item["text"])
             return
         action = _action(item)
+        if kind == "dynamicToolCall":
+            action = named(self._start.tools, item["tool"], item.get("arguments"))
         if action is None:
             return
         if kind == "fileChange":
@@ -305,6 +320,12 @@ class CodexSession(Session):
             self._idle.set()
 
     def _is_asked(self, id: Any, method: str, given: Mapping[str, Any]) -> None:
+        if method == "item/tool/call":  # not in this thread, as it can take a while
+            threading.Thread(target=self._use, args=(id, given["tool"], given["arguments"]), daemon=True).start()
+            return
+        if self._never(method, given):
+            self._write({"id": id, "result": {"decision": "decline"}})
+            return
         asks = _question(method, given, self._folder, self._changes.get(given.get("itemId") or "", ""))
         if asks:
             with self._lock:
@@ -316,6 +337,22 @@ class CodexSession(Session):
             self._write({"id": id, "result": {"action": "decline", "content": None, "_meta": None}})
         else:  # such as for a token, which ae never handles
             self._write({"id": id, "error": {"code": -32601, "message": f"ae can't answer {method}"}})
+
+
+    def _use(self, id: Any, name: str, given: Any) -> None:
+        worked, said = use(self._start.tools, name, given)
+        with contextlib.suppress(AeError):  # it has gone meanwhile
+            self._write({"id": id, "result": {
+                "contentItems": [{"type": "inputText", "text": said}], "success": worked}})
+
+    def _never(self, method: str, given: Mapping[str, Any]) -> bool:
+        """What this agent can't do, so the owner isn't asked."""
+        if method == "item/fileChange/requestApproval":
+            return not self._start.limits.edits
+        command = _plain(str(given.get("command") or ""))
+        return method == "item/commandExecution/requestApproval" and commands.is_one_of(
+            command, self._start.limits.never
+        )
 
 
 def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) -> Asks | None:
@@ -416,6 +453,8 @@ def _changes(item: Mapping[str, Any]) -> str:
 def _output(item: Mapping[str, Any]) -> str:
     if item["type"] == "commandExecution":
         return str(item.get("aggregatedOutput") or "")
+    if item["type"] == "dynamicToolCall":
+        return "\n".join(str(part.get("text") or "") for part in item.get("contentItems") or [])
     if item["type"] == "mcpToolCall":
         if item.get("error"):
             return str(item["error"].get("message") or "")

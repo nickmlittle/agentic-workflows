@@ -844,3 +844,195 @@ def test_two_conversations_at_once_stay_apart(store):
     assert [d["id"] for d in store.state()["decisions"]] == [made[two, "q2"]]
     store.record(one, {"kind": "turn_ended", "how": "finished"})
     assert [e["text"] for e in entries(store, chats[1]) if e["state"] == "going"] == [two]
+
+
+# What the lead page needs
+
+
+def choices(*labels):
+    return [{"id": str(number), "label": label} for number, label in enumerate(labels, 1)]
+
+
+def test_only_the_owners_answer_replaces_a_decision(store, chat):
+    old = asked(store, chat)
+    store.answer(old["id"], ["a"])
+    new = store.ask(chat, "Plant later?", options=choices("After the frost"), replaces=old["id"], replaces_why="Frost")
+    assert [one["label"] for one in new["options"]] == ["After the frost", "Keep it as it is"]
+    with pytest.raises(AeError, match="choices"):
+        store.answer(new["id"], None, "yes, later")  # words would leave ae to guess
+    other = store.ask(chat, "Or never?", options=choices("Never"), replaces=old["id"], replaces_why="Slugs")
+    answered = store.answer(new["id"], ["1"], "please")
+    assert (answered["replaces"], answered["replaces_why"]) == (old["id"], "Frost")
+    assert store.decision(other["id"])["state"] == "withdrawn"
+    with pytest.raises(AeError, match="count"):
+        store.ask(chat, "Again?", options=choices("Now"), replaces=old["id"], replaces_why="x")
+
+
+def test_keeping_a_decision_leaves_other_questions_about_it_open(store, chat):
+    old = asked(store, chat)
+    store.answer(old["id"], ["a"])
+    one, other = (store.ask(chat, "Later?", options=choices(label), replaces=old["id"], replaces_why="x")
+                  for label in ("May", "June"))
+    store.answer(one["id"], ["keep"])
+    assert store.decision(other["id"])["state"] == "open"
+
+
+@pytest.mark.parametrize("more", [
+    {"options": []}, {"options": choices("Later"), "many": True}, {"options": choices("Later"), "replaces_why": " "},
+    {"options": choices("Later"), "replaces": "nothing"},
+])
+def test_a_replacement_that_makes_no_sense_is_refused(store, chat, more):
+    old = asked(store, chat)
+    store.answer(old["id"], ["a"])
+    with pytest.raises(AeError):
+        store.ask(chat, "Later?", **{"replaces": old["id"], "replaces_why": "Frost", **more})
+
+
+def test_an_open_or_passing_decision_cannot_be_replaced(store, chat):
+    still_open = asked(store, chat)
+    other = store.make_project("Orchard")["conversation"]["id"]
+    elsewhere = asked(store, other)
+    store.answer(elsewhere["id"], ["a"])
+    passing = asked(store, chat, kind="trust")
+    store.answer(passing["id"], ["a"])
+    for one in (still_open, elsewhere, passing):
+        with pytest.raises(AeError):
+            store.ask(chat, "Later?", options=choices("Later"), replaces=one["id"], replaces_why="x")
+
+
+def test_what_was_agreed_needs_the_owners_own_words(store, chat, session):
+    said = store.say(chat, "Yes, beans in the first bed. Peas can wait.", "1")
+    with pytest.raises(AeError, match="didn't say"):
+        store.agreed(chat, "Beans first", "beans in the first bed")  # it's still waiting
+    store.given(said["id"], session)
+    with pytest.raises(AeError, match="didn't say"):
+        store.agreed(chat, "Beans first", "beans everywhere")
+    store.record(session, {"kind": "said", "id": "m", "text": "Corn in the third bed"})
+    with pytest.raises(AeError, match="didn't say"):
+        store.agreed(chat, "Corn", "corn in the third bed")  # those are the lead's
+    made = store.agreed(chat, "Beans go in the first bed", "beans in the first bed")
+    assert (made["kind"], made["state"], made["words"]) == ("said", "answered", "beans in the first bed")
+    assert made["about"]["entry"] == said["id"]
+    assert store.untold(chat) == []
+
+
+def test_a_waiting_message_can_be_taken_back_once(store, chat, session):
+    one, two = store.say(chat, "One", "1"), store.say(chat, "Two", "2")
+    store.take_back(one["id"])
+    store.take_back(one["id"])
+    assert [entry["text"] for entry in store.waiting(chat)] == ["Two"]
+    store.given(one["id"], session)
+    assert store.conversation(chat)["entries"][0]["state"] == "cut off"
+    store.given(two["id"], session)
+    with pytest.raises(AeError):
+        store.take_back(two["id"])
+
+
+def test_messages_nobody_did_anything_with_wait_again(store, chat, session):
+    one = store.say(chat, "One", "1")
+    store.given(one["id"], session)
+    store.give_back([one["id"]])
+    assert [entry["text"] for entry in store.waiting(chat)] == ["One"]
+
+
+def test_what_was_seen_never_goes_back_or_past_the_end(store, chat):
+    store.say(chat, "One", "1")
+    store.say(chat, "Two", "2")
+
+    def seen():
+        return store.state()["conversations"][0]["seen"]
+
+    assert seen() == 0
+    for place, now in ((1, 1), (2, 2), (1, 2), (99, 2)):
+        store.see(chat, place)
+        assert seen() == now
+    rev = store.state()["rev"]
+    store.see(chat, 2)
+    assert store.state()["rev"] == rev
+
+
+def test_trouble_is_noted_once_while_it_lasts(store, chat, session):
+    store.trouble(chat, "missing", "Not here.")
+    store.trouble(chat, "missing", "Still not here.")
+    (note,) = entries(store, chat)
+    assert (note["text"], note["data"]["how"]) == ("Still not here.", "missing")
+    store.record(session, {"kind": "turn_ended", "how": "limit", "why": "Enough.", "until": 99})
+    assert [one["data"].get("over") for one in entries(store, chat)] == [True, None]
+    store.trouble_over(chat)
+    store.trouble_over(chat)
+    assert [one["data"].get("over") for one in entries(store, chat)] == [True, True]
+    store.trouble(chat, "missing")
+    assert len(entries(store, chat)) == 3
+
+
+def test_a_new_lead_says_that_it_took_over_and_from_what(store, chat, session):
+    assert store.last_session(chat)["id"] == session
+    assert entries(store, chat) == []  # there was none before
+    second = store.begin_session(chat, "standin", "Beans go first.")
+    (note,) = entries(store, chat)
+    assert (note["data"]["how"], note["data"]["told"]) == ("fresh", "Beans go first.")
+    assert store.briefing(second["id"]) == "Beans go first."
+    assert store.last_session(chat)["id"] == second["id"]
+
+
+def test_what_came_of_each_part_is_kept(store, chat):
+    made = asked(store, chat, many=True)
+    store.answer(made["id"], ["a", "b"])
+    store.outcome(made["id"], "a", {"state": "made"})
+    store.outcome(made["id"], "b", {"state": "failed"})
+    assert store.decision(made["id"])["outcome"] == {"a": {"state": "made"}, "b": {"state": "failed"}}
+
+
+@pytest.mark.parametrize("command, always", [("npm test -- beds", "npm test"), ("rm beds", None)])
+def test_a_yes_for_good_is_offered_only_where_it_can_stand(store, session, command, always):
+    store.record(session, {"kind": "asks", "id": "p", "about": "permission", "what": "run", "text": command})
+    (one,) = store.state()["decisions"]
+    assert one["about"].get("always") == always
+    assert ("always" in [option["id"] for option in one["options"]]) == bool(always)
+
+
+def test_messages_are_found_by_all_the_words(store, chat, session):
+    for number, text in enumerate(("Beans in bed 1", "100% beans", "Peas_and beans!", "Peas")):
+        store.given(store.say(chat, text, str(number))["id"], session)
+    store.say(chat, "Beans that wait", "w")
+
+    def found(*words, most=9):
+        return [one["text"] for one in store.find_messages(chat, words, most)]
+
+    assert found("beans") == ["Beans in bed 1", "100% beans", "Peas_and beans!"]
+    assert found("beans", most=1) == ["Peas_and beans!"]
+    assert found("beans", "peas") == ["Peas_and beans!"]
+    assert (found("0%"), found("s_a"), found("s!"), found("_"), found("corn")) == (
+        ["100% beans"], ["Peas_and beans!"], ["Peas_and beans!"], ["Peas_and beans!"], [])
+    assert [one["text"] for one in store.messages(chat, 2)] == ["Peas_and beans!", "Peas"]
+
+
+def test_a_database_from_the_first_version_works_as_before(path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "STEPS", schema.STEPS[:1])
+        db = schema.connect(path)
+        for statement in (
+            "INSERT INTO project VALUES ('p', 'Garden', '[]', NULL, 'then', NULL, 1)",
+            "INSERT INTO conversation VALUES ('c', 'p', '', 'then', 1)",
+            "INSERT INTO session VALUES ('s', 'c', 'claude', 't', 'ended', '', 'then', 'then', 1)",
+            "INSERT INTO decision VALUES ('d', 'p', 'c', NULL, NULL, 'question', 'Beans?', '{}', '[]', 0, '[]', "
+            "'', 'answered', '', NULL, 'Yes', 'then', 'then', NULL, 1)",
+        ):
+            db.execute(statement)
+        db.close()
+    store = Store(path)
+    assert store.decision("d")["replaces"] is None and store.decision("d")["outcome"] == {}
+    assert store.state()["conversations"][0]["seen"] == 0
+    assert store.briefing("s") == ""
+    store.close()
+
+
+def test_a_message_that_waited_comes_after_what_was_said_meanwhile(store, chat, session):
+    store.given(store.say(chat, "One", "1")["id"], session)
+    two, three = store.say(chat, "Two", "2"), store.say(chat, "Three", "3")
+    store.record(session, {"kind": "said", "id": "m", "text": "About one"})
+    for one in (two, three):
+        store.given(one["id"], session)
+    assert [one["text"] for one in entries(store, chat)] == ["One", "About one", "Two", "Three"]
+    assert store.conversation(chat, most=2)["earlier"] == 2
+    assert store.conversation(chat)["earlier"] == 0

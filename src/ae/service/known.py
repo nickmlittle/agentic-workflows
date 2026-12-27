@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ae import settings
+from ae import settings, worktrees
 from ae.errors import AeError
 
 
@@ -46,3 +46,13 @@ def _is_there(path: Path) -> bool:
         return path.exists()
     except OSError:  # such as one that ae may not look in
         return False
+
+
+def not_yet(projects: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The repositories in the projects folder that aren't anyone's yet, to choose from."""
+    taken = {Path(one["path"]) for project in with_folders(projects)[0] for one in project["folders"]}
+    try:
+        found = worktrees.main_checkouts()
+    except (AeError, OSError):
+        return []
+    return [{"name": path.name, "path": str(path)} for path in sorted(found) if path not in taken]

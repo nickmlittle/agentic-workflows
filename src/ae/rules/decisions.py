@@ -1,0 +1,104 @@
+"""Decisions: which counts now, which was replaced, which is still open, and which can't both hold.
+
+They're the rows of the service's `decision` table, as dictionaries. All of it follows from what the
+owner answered, and never from what someone wrote about it.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable, Mapping, Sequence
+
+Row = Mapping[str, Any]
+
+PERMISSION, TRUST, TICKETS, QUESTION, SAID = "permission", "trust", "tickets", "question", "said"
+# What the owner is asked about one thing the lead wants to do. They say nothing about the project.
+PASSING = (PERMISSION, TRUST)
+# With these, words alone would leave ae to guess whether it was a yes.
+ONLY_CHOICES = (PERMISSION, TRUST, TICKETS)
+
+COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
+KEEP = "keep"  # the choice that leaves what a question would replace as it is
+YES, ALWAYS, NO = "yes", "always", "no"
+
+
+def standing(decisions: Iterable[Row]) -> dict[str, str]:
+    """How each one stands."""
+    decisions = list(decisions)
+    replaced = {one["replaces"] for one in decisions if replaces(one)}
+    states = {"open": OPEN, "withdrawn": CLOSED}
+    return {
+        one["id"]: states.get(one["state"]) or (REPLACED if one["id"] in replaced else COUNTS)
+        for one in decisions
+    }
+
+
+def replaces(one: Row) -> bool:
+    """Whether the owner's answer put this in the place of another."""
+    return bool(one["replaces"]) and one["state"] == "answered" and KEEP not in (one["choices"] or ())
+
+
+def replaced_by(decisions: Iterable[Row], id: str) -> Row | None:
+    return next((one for one in decisions if one["replaces"] == id and replaces(one)), None)
+
+
+def contradictions(decisions: Iterable[Row]) -> list[tuple[Row, Row]]:
+    """Two that count now and give another answer to the same question.
+
+    Only what's certain. Two can also say the opposite in other words, which only a reader sees.
+    """
+    decisions = list(decisions)
+    how = standing(decisions)
+    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS)]
+    return [
+        (one, other)
+        for number, one in enumerate(counting)
+        for other in counting[number + 1 :]
+        if _same(one["question"], other["question"]) and answer_to(one) != answer_to(other)
+    ]
+
+
+def answer_to(one: Row) -> str:
+    """The owner's answer: what they chose, and what they wrote. For `SAID`, only what they wrote."""
+    labels = {option["id"]: option["label"] for option in one["options"]}
+    chosen = ", ".join(labels[choice] for choice in one["choices"] or () if choice in labels)
+    if one["choices"] == []:
+        chosen = "None of them"
+    return ": ".join(filter(None, [chosen, one["words"].strip()]))
+
+
+def needs_choice(one: Row) -> bool:
+    """Whether words alone can't answer it."""
+    return one["kind"] in ONLY_CHOICES or bool(one["replaces"])
+
+
+def trusted(decisions: Iterable[Row]) -> dict[str, bool]:
+    """Folder -> what the owner said last about trusting it."""
+    asked = [one for one in decisions if one["kind"] == TRUST and one["state"] == "answered"]
+    asked.sort(key=lambda one: one["answered"])
+    return {folder: one["choices"] == [YES] for one in asked for folder in one["about"]["folders"]}
+
+
+def standing_yeses(decisions: Iterable[Row]) -> list[str]:
+    """How the commands begin that the owner has said yes to for good."""
+    return [
+        one["about"]["always"]
+        for one in decisions
+        if one["kind"] == PERMISSION and one["choices"] == [ALWAYS] and one["about"].get("always")
+    ]
+
+
+def really_said(quote: str, messages: Sequence[Row]) -> Row | None:
+    """The owner's latest message with these words in it. Capitals, spaces and quotes don't matter."""
+    wanted = _words(quote)
+    if not wanted:
+        return None
+    return next((one for one in reversed(messages) if f" {wanted} " in f" {_words(one['text'])} "), None)
+
+
+def _same(one: str, other: str) -> bool:
+    return _words(one) == _words(other)
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))

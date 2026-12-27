@@ -1,0 +1,944 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("JetBrainsMono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Onest";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("Onest.woff2") format("woff2");
+}
+/* The Mixed look: short things in the terminal's typeface, anything longer than a line in Onest.
+   Amber means "this needs you", and nothing else has it. */
+:root {
+  color-scheme: dark;
+  --page: #141412;
+  --raised: #1e1e1b;
+  --fill: #2b2b27;
+  --line: #3f3f39;
+  --edge: #88877b;
+  --quiet: #adab9d;
+  --ink: #eeece2;
+  --deep: #0d0d0b;
+  --needs-you: #ffb84d;
+  --on-needs-you: #2a1a00;
+  --bad: #ff9c8c;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --words: "Onest", system-ui, sans-serif;
+  --term: 400 15px/24px var(--mono);
+  --prose: 400 16px/25px var(--words);
+  --small: 400 14px/21px var(--words);
+  --gutter: 28px;
+  --row: 36px;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+  font-variant-ligatures: none !important;
+}
+
+/* a command is shown as it is, so "--" stays two dashes */
+html, body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--page);
+  color: var(--ink);
+  font: var(--term);
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+button, textarea, input, select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--ink);
+  color: var(--page);
+}
+p, h1, h2, h3, ol, ul, pre {
+  margin: 0;
+  padding: 0;
+}
+ol, ul {
+  list-style: none;
+}
+code, pre {
+  font-family: var(--mono);
+}
+
+/* The frame */
+#app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+#app[data-view="talk"] {
+  grid-template-columns: 276px minmax(0, 1fr);
+}
+#top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 50px;
+  padding: 0 var(--gutter);
+  background: var(--deep);
+  border-bottom: 1px solid var(--fill);
+}
+#top h1 {
+  font: 800 19px/24px var(--mono);
+}
+#top h1 button {
+  min-height: 40px;
+}
+#count {
+  color: var(--quiet);
+}
+#count b {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+
+/* The projects: the whole page at first, then a column beside the conversation */
+#places {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+}
+#places > div {
+  max-width: 916px;
+  padding: 34px var(--gutter);
+}
+.banner {
+  margin-bottom: 26px;
+  font: 14px/17px var(--mono);
+}
+#places h2 {
+  margin-bottom: 8px;
+  font: 700 16px/24px var(--mono);
+}
+.place {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  gap: 0 1ch;
+  width: calc(100% + 20px);
+  margin-inline: -10px;
+  padding: 11px 10px;
+  border-radius: 5px;
+}
+.place:hover {
+  background: var(--raised);
+}
+.place .n {
+  color: var(--quiet);
+}
+.place .name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.place .name small {
+  margin-inline-start: 1ch;
+  color: var(--quiet);
+  font: 400 14px/24px var(--mono);
+}
+.place .state {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.place .state.fresh {
+  color: var(--ink);
+  font-weight: 700;
+}
+.place .state.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+.place .last {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--quiet);
+  font: var(--small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.place .last.wants {
+  color: var(--ink);
+}
+#app[data-view="talk"] #places {
+  background: var(--deep);
+  border-inline-end: 1px solid var(--fill);
+}
+#app[data-view="talk"] #places > div {
+  padding: 14px 18px;
+}
+#app[data-view="talk"] :is(.banner, #places h2, .place .n, .place .last, #add, .place small) {
+  display: none;
+}
+#app[data-view="talk"] .place {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 7px 10px;
+}
+#app[data-view="talk"] .place[aria-current] {
+  background: var(--fill);
+}
+#add {
+  margin-top: 14px;
+}
+.plain {
+  min-height: 32px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+.plain:hover {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 2px;
+}
+#add .prose {
+  margin-bottom: 14px;
+  max-width: 62ch;
+}
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 6px 0 10px 3ch;
+}
+.field label {
+  flex: 1 1 260px;
+  color: var(--quiet);
+  font: var(--small);
+}
+.field input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--deep);
+  color: var(--ink);
+  font: var(--term);
+}
+.field p {
+  flex-basis: 100%;
+  color: var(--bad);
+  font: var(--small);
+}
+.solid {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.solid:hover {
+  border-color: var(--ink);
+  background: var(--raised);
+}
+.solid.yes {
+  border-color: var(--needs-you);
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+.solid.yes:hover {
+  background: #ffc870;
+}
+.solid:disabled {
+  border-color: var(--line);
+  background: none;
+  color: var(--quiet);
+  font-weight: 400;
+  cursor: default;
+}
+
+/* The conversation */
+#talk {
+  position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+#head {
+  display: flex;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 46px;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--fill);
+}
+#head h2:focus {
+  outline: none;
+}
+#head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: 700 16px/24px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#head .kind {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+#lead.bad {
+  color: var(--bad);
+}
+#back {
+  display: none;
+}
+#scroll {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 20px var(--gutter) 22px;
+  scrollbar-color: var(--line) transparent;
+  outline: none;
+  overflow-anchor: none;
+}
+#log {
+  width: 100%;
+  max-width: 860px;
+  margin-top: auto;
+}
+#log > li {
+  overflow-wrap: anywhere;
+}
+.said {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 4px 0;
+}
+.mark {
+  color: var(--quiet);
+}
+.mark.you {
+  color: var(--needs-you);
+}
+.mark.bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.day {
+  margin: 20px 0 6px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#log > .day:first-child {
+  margin-top: 0;
+}
+.new {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.new::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--edge);
+}
+.me {
+  margin-top: 16px;
+}
+.me .words {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: -1ch;
+  padding: 0 1ch;
+  background: var(--fill);
+  white-space: pre-wrap;
+}
+.prose {
+  max-width: 68ch;
+  font: var(--prose);
+}
+.prose > * + * {
+  margin-top: 10px;
+}
+.prose code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--raised);
+  font-size: 14px;
+}
+.prose ul > li, .prose ol > li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+.prose li + li {
+  margin-top: 5px;
+}
+.prose li::before {
+  content: "-";
+  color: var(--quiet);
+  font-family: var(--mono);
+}
+.note {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+.note .plain {
+  margin-inline-start: 1ch;
+  font: 14px/24px var(--mono);
+}
+.spin {
+  display: inline-block;
+  width: 1ch;
+}
+.spin::before {
+  content: "|";
+  animation: spin .9s steps(1) infinite;
+}
+@keyframes spin {
+  0% {
+    content: "|";
+  }
+  25% {
+    content: "/";
+  }
+  50% {
+    content: "-";
+  }
+  75% {
+    content: "\\";
+  }
+}
+
+/* What it's doing: one line, that opens */
+details > summary {
+  min-height: 28px;
+  color: var(--quiet);
+  font: 14px/26px var(--mono);
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary .more {
+  margin-inline-start: 1.5ch;
+  white-space: nowrap;
+  font: 14px/24px var(--mono);
+  color: var(--quiet);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+summary:hover, summary:hover .more {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+details[open] > summary .shut, details:not([open]) > summary .open {
+  display: none;
+}
+.did {
+  margin: 2px 0 8px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: 14px/23px var(--mono);
+}
+.did > li {
+  display: grid;
+  grid-template-columns: 9ch minmax(0, 1fr);
+  gap: 0 1ch;
+}
+.did > li > span {
+  color: var(--quiet);
+}
+.did pre {
+  color: var(--quiet);
+  white-space: pre-wrap;
+}
+.brief {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+  max-width: 74ch;
+}
+.brief h3 {
+  font: 700 14px/22px var(--mono);
+}
+
+/* What needs you */
+.ask {
+  margin-top: 14px;
+}
+.ask h3 {
+  font: 700 16px/24px var(--mono);
+}
+.ask .body {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+.exact {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.exact .plus::before {
+  content: "+ ";
+  color: var(--quiet);
+}
+.exact .minus {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+.exact .minus::before {
+  content: "- ";
+}
+.exact span {
+  display: block;
+}
+.muted {
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices {
+  display: grid;
+  margin: 2px 0 0 -10px;
+}
+.choices button {
+  display: grid;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  width: 100%;
+  min-height: var(--row);
+  padding: 6px 10px;
+  border-radius: 4px;
+}
+.choices small {
+  display: block;
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices button::before {
+  content: "-";
+  color: var(--quiet);
+}
+.choices button:is(:hover, :focus-visible) {
+  background: var(--fill);
+  outline-offset: -2px;
+}
+.choices button:is(:hover, :focus-visible)::before {
+  content: ">";
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* A named set of ticket changes */
+.changes {
+  border-top: 1px solid var(--fill);
+}
+.changes > li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--fill);
+}
+.changes label {
+  display: contents;
+  cursor: pointer;
+}
+.changes input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.box {
+  font-weight: 700;
+  white-space: pre;
+}
+.changes label:hover .box, .changes label:hover .what {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.changes input:focus-visible + .box {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.changes .off .what {
+  color: var(--quiet);
+}
+.changes .what b {
+  font-weight: 700;
+}
+.changes .rest {
+  grid-column: 2;
+}
+.changes summary {
+  padding: 0;
+  color: var(--ink);
+  font: 400 15px/24px var(--words);
+}
+.res {
+  color: var(--quiet);
+}
+.res.bad {
+  color: var(--bad);
+}
+.was {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr);
+  gap: 4px 1ch;
+  margin: 2px 0 6px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+}
+.was dt {
+  color: var(--quiet);
+  font: 14px/21px var(--mono);
+}
+.was dd {
+  margin: 0;
+}
+.do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* What's always at hand: what's wrong, what's waiting to go, and the box */
+#dock {
+  padding: 0 var(--gutter) 8px;
+}
+#dock > * {
+  max-width: 860px;
+}
+#latest {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  left: 50%;
+  z-index: 1;
+  min-height: 36px;
+  padding: 0 14px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#latest.you {
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+#dock {
+  position: relative;
+}
+.wrong {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+}
+.wrong h3 {
+  font: 700 15px/24px var(--mono);
+}
+.wrong p {
+  max-width: 68ch;
+  font: var(--small);
+}
+.wrong code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--deep);
+  font-size: 13px;
+}
+.wrong .solid {
+  min-height: 36px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+#places .wrong {
+  margin-bottom: 22px;
+}
+#app[data-view="talk"] #places .wrong {
+  display: none;
+}
+.waits {
+  display: flex;
+  align-items: baseline;
+  gap: 0 2ch;
+  margin-bottom: 6px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+.waits span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.waits span + span {
+  flex: none;
+  font: var(--small);
+}
+.waits .plain {
+  flex: none;
+  margin-inline-start: auto;
+}
+#line {
+  display: flex;
+  align-items: flex-end;
+  gap: 1ch;
+  padding: 11px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--deep);
+}
+#line:focus-within {
+  border-color: var(--ink);
+}
+#line > span {
+  align-self: flex-start;
+}
+#say {
+  flex: 1;
+  min-width: 0;
+  max-height: 192px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  caret-color: var(--needs-you);
+  font: var(--term);
+}
+#say:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#say::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+#line button {
+  min-height: 36px;
+  margin-block: -6px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--quiet);
+}
+#line button:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+#line button:disabled {
+  cursor: default;
+  opacity: .7;
+}
+#stop {
+  color: var(--ink);
+}
+#keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 34px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#keys button {
+  min-height: 32px;
+}
+#keys button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#hint {
+  margin-inline-start: auto;
+  font: var(--small);
+}
+#hint.loud {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  color: var(--ink);
+}
+@media (max-width: 899px) {
+  #app[data-view="talk"] {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+@media (max-width: 699px) {
+  :root {
+    --gutter: 14px;
+    --row: 44px;
+    --term: 400 14px/23px var(--mono);
+  }
+  /* One thing at a time: the projects, or a conversation */
+  #app[data-view="talk"] {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  #app[data-view="talk"] :is(#top, #places) {
+    display: none;
+  }
+  #places > div {
+    padding-block: 18px;
+  }
+  .banner {
+    display: none;
+  }
+  .place {
+    padding-block: 13px;
+  }
+  .place .name small {
+    display: block;
+    margin: 0;
+  }
+  #head {
+    gap: 0 1.5ch;
+    min-height: 52px;
+  }
+  #head .kind {
+    display: none;
+  }
+  #back {
+    display: block;
+    flex: none;
+    min-height: 44px;
+    margin-inline-start: -6px;
+    padding: 0 6px;
+    color: var(--quiet);
+  }
+  #back.you {
+    color: var(--needs-you);
+    font-weight: 700;
+  }
+  #lead {
+    font-size: 13px;
+  }
+  .prose {
+    font-size: 16px;
+  }
+  #scroll {
+    padding-block: 14px 18px;
+  }
+  .plain, details > summary, .choices button {
+    min-height: 44px;
+  }
+  details > summary {
+    padding-block: 9px;
+  }
+  .said:has(> div > details) > .mark {
+    line-height: 44px;
+  }
+  .note .plain {
+    min-height: 44px;
+  }
+  #say {
+    font-size: 16px;
+  }
+  #line button {
+    min-height: 44px;
+    margin-block: -10px;
+  }
+  #keys button {
+    min-height: 44px;
+  }
+  #keys:not(:has(.loud)) #hint {
+    display: none;
+  }
+  .do .solid {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  .wrong .solid {
+    min-height: 44px;
+  }
+  .did > li {
+    grid-template-columns: 8ch minmax(0, 1fr);
+  }
+  .changes > li {
+    padding-block: 10px;
+  }
+  .changes summary {
+    padding-block: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin::before {
+    animation: none;
+    content: "-";
+  }
+}
+
+/* A question that takes words or several choices, and what was asked before it */
+.ask .field { margin: 0; }
+.ask .field + .choices, .choices + .field { margin-top: 0; }
+.choices .pick { color: var(--quiet); font: var(--small); }

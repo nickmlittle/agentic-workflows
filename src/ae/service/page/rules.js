@@ -1,0 +1,152 @@
+// What the page makes of what ae keeps. It touches nothing: no page, no network and no clock.
+// Everything here takes rows as `ae.service.store` tells of them.
+
+export const TAKEN_BACK = 'taken back';
+// Why there's no lead. They last until `over`, and are shown above the box, not in the conversation.
+export const TROUBLES = ['missing', 'signed out', 'limit', 'no folder', 'elsewhere', "can't start"];
+const LIMIT = 'limit';
+
+export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** The owner's messages that no lead has yet. */
+export const waiting = (entries) => entries.filter((one) => one.state === 'waiting');
+
+/** What's in the way of this conversation now, if anything is. */
+export function trouble(entries) {
+  const last = entries.findLast((one) => one.kind === 'note' && !one.session);
+  return last && TROUBLES.includes(last.data.how) && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
+}
+
+/** What to draw, in order. Actions that follow each other are one line. */
+export function items(entries, decisions, working = false) {
+  const list = [];
+  for (const one of entries) {
+    if (one.state === 'waiting' || one.data.how === TAKEN_BACK) continue;
+    const base = { id: one.id, at: Date.parse(one.made), place: one.place };
+    if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going' });
+    else if (one.kind === 'activity') {
+      const step = { what: one.data.what, about: one.text, out: one.data.output || '', state: one.state };
+      const before = list.at(-1);
+      if (before?.k === 'act') before.steps.push(step);
+      else list.push({ ...base, k: 'act', steps: [step], secs: 0 });
+    } else if (one.kind === 'question') {
+      const decision = decisions.get(one.decision);
+      if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept' }[decision.kind] || 'ask', decision });
+    } else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
+    else if (one.session || one.data.how === LIMIT) {
+      const before = list.at(-1);
+      if (one.data.how !== LIMIT || before?.k === 'lead') list.push({ ...base, k: 'note', how: one.data.how, text: one.text });
+    }
+  }
+  list.forEach((it, i) => {
+    if (it.k !== 'act') return;
+    it.live = it.steps.some((step) => step.state === 'going') || (working && i === list.length - 1);
+    if (list[i + 1]) it.secs = Math.max(1, Math.round((list[i + 1].at - it.at) / 1000));
+  });
+  if (working && !list.at(-1)?.live && !open(list)) list.push({ id: 'thinking', k: 'act', live: true, steps: [], at: list.at(-1)?.at || 0, place: Infinity });
+  return list;
+}
+
+/** The last thing that needs the owner. */
+export const open = (list) => list.findLast((it) => it.decision?.state === 'open');
+
+/** Whether what the owner typed looks like an answer. It never is one: only a question's own choices are. */
+export const likeAnAnswer = (words) => /^(y|yes|yep|ok|okay|sure|no|n|nope|approve( all| it)?|go ahead|do it|\d)[.! ]*$/i.test(words.trim());
+
+/** What the lead was cut off in, so that the owner can have it carry on. */
+export const canCarryOn = (list, it) => it.k === 'note' && it === list.at(-1) && it.how !== LIMIT;
+
+/** How a set of ticket changes stands: open, none, replaced, making or done, and each change in it. */
+export function set(decision) {
+  const { about, choices, outcome, state } = decision;
+  const rows = about.changes.map((row) => {
+    const chosen = Boolean(choices?.includes(row.id)), how = outcome[row.id] || {};
+    return { ...row, chosen, res: chosen ? how.state || 'going' : '', problem: how.why || '', made: how.made || [] };
+  });
+  const chosen = rows.filter((row) => row.chosen), count = (res) => chosen.filter((row) => row.res === res).length;
+  const standing = { open: 'open', withdrawn: 'replaced' }[state] || (!chosen.length ? 'none' : count('going') ? 'making' : 'done');
+  return { name: about.name, why: about.why, rows, state: standing, made: count('made'), failed: count('failed'), chosen: chosen.length };
+}
+
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up ticket changes', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', other: 'Used' };
+
+/** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
+export function sumUp(steps) {
+  const count = (what) => steps.filter((step) => step.what === what).length, words = [];
+  if (count('records')) words.push('went over the record');
+  if (count('tickets')) words.push('read the tickets');
+  if (count('search')) words.push('searched');
+  if (count('read')) words.push(`read ${many(count('read'), 'file')}`);
+  if (count('run')) words.push(`ran ${many(count('run'), 'command')}`);
+  if (count('edit')) words.push(`changed ${many(count('edit'), 'file')}`);
+  if (count('web')) words.push('looked on the web');
+  if (count('helper')) words.push('asked a helper');
+  if (count('asks')) words.push('wrote a question');
+  if (count('writes')) words.push('wrote down what you agreed');
+  if (count('proposes')) words.push('wrote up ticket changes');
+  if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);
+  const line = words.join(', ');
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+/** The answer to a question, in a few words. */
+export function answered(decision) {
+  const labels = Object.fromEntries(decision.options.map((one) => [one.id, one.label]));
+  const chosen = decision.choices?.length ? decision.choices.map((id) => labels[id]).join(', ') : decision.choices ? 'None of them' : '';
+  return [chosen, decision.words.trim()].filter(Boolean).join(': ');
+}
+
+/** What a lead wrote, as parts: paragraphs and lists, with bold and code in them. Never HTML. */
+export function prose(text) {
+  const parts = [];
+  for (const block of text.split(/\n\s*\n/)) {
+    let list = null;
+    for (const line of block.split('\n')) {
+      const point = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
+      if (point) {
+        if (!list) parts.push(list = { list: [] });
+        list.list.push(inline(point[1]));
+      } else if (list && /^\s+\S/.test(line)) list.list.at(-1).push(...inline(` ${line.trim()}`));
+      else if (line.trim()) {
+        const words = inline(line.replace(/^#+\s+/, '')), before = parts.at(-1);
+        if (before?.words && before.block === block) before.words.push({ text: ' ' }, ...words);
+        else parts.push({ words, block });
+        list = null;
+      }
+    }
+  }
+  return parts.map(({ words, list }) => (list ? { list } : { words }));
+}
+function inline(text) {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean).map((part) => {
+    if (/^`[^`]+`$/.test(part)) return { code: part.slice(1, -1) };
+    if (/^\*\*[^*]+\*\*$/.test(part)) return { bold: part.slice(2, -2) };
+    return { text: part };
+  });
+}
+
+export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Where one project stands, in a few words: what needs the owner first. */
+export function standing({ entries, list, session, seen, here, folder }) {
+  const ask = open(list);
+  if (ask) return { you: true, about: ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : '') };
+  const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.text) : '';
+  if (session?.state === 'working') return { work: 'Working', about };
+  if (session?.state === 'starting' && waiting(entries).length) return { work: 'Starting', about };
+  const fresh = entries.filter((one) => one.place > seen && isNews(one)).length;
+  if (fresh && !here) return { fresh, about };
+  return { at: said?.at || 0, about: about || folder || 'Say hello to its lead' };
+}
+/** Something the owner may not have seen: not their own, and not what they were asked, which shows by itself. */
+export const isNews = (one) => one.by !== 'owner' && ((one.kind === 'message' && one.state !== 'going') || (one.kind === 'note' && !one.data.over && one.data.how !== 'fresh'));
+
+export function heading(decision) {
+  if (decision.kind !== 'permission') return decision.question;
+  const what = { run: 'run this', edit: 'change this file', web: 'look at this address', read: 'read this' }[decision.about.what] || 'do this';
+  return `May the lead ${what}?`;
+}
+
+/** The last part of a path, on a Mac or Windows. */
+export const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || '';

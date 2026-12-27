@@ -12,7 +12,7 @@ except ModuleNotFoundError:
     sys.stderr.write(f"ae needs Typer. Run {repo}/install.sh to finish setup.\n")
     raise SystemExit(1)
 
-from ae.commands import Command, Group, agents, menu, setup, terminals, tickets, worktrees
+from ae.commands import Command, Group, agents, app as app_command, menu, setup, terminals, tickets, worktrees
 
 
 def _group(help_text: str) -> typer.Typer:
@@ -38,6 +38,7 @@ COMMANDS = {"send": agents.SendCommand, "hook": agents.HookCommand}
 for name, function in {
     "setup": setup.setup,
     "doctor": setup.doctor,
+    "app": app_command.app,
     "start": terminals.start,
     "break": terminals.take_a_break,
     "task": terminals.task,

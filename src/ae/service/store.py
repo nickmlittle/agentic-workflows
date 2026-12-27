@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
+from ae.rules import commands, decisions
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -26,7 +27,7 @@ Row = dict[str, Any]
 # What's told of each. The rest is only for the database.
 TOLD = {
     "project": ("id", "name", "folders", "settings", "made", "rev"),
-    "conversation": ("id", "project", "title", "made", "rev"),
+    "conversation": ("id", "project", "title", "made", "seen", "rev"),
     "session": (
         "id", "conversation", "tool", "tool_id", "state", "why", "began", "ended", "rev",
     ),
@@ -37,7 +38,7 @@ TOLD = {
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
         "many", "pick", "pick_why", "state", "why", "choices", "words", "asked", "answered",
-        "told", "rev",
+        "told", "replaces", "replaces_why", "outcome", "rev",
     ),
 }
 LISTS = {
@@ -47,12 +48,13 @@ LISTS = {
     "entries": "entry",
     "decisions": "decision",
 }
-JSON = {"folders", "data", "about", "options", "pick", "choices"}
+JSON = {"folders", "data", "about", "options", "pick", "choices", "outcome"}
 
 YES_OR_NO = ({"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"})
 LONGEST_NAME = 100
 LONGEST_ONCE = 100
 MOST = 500  # entries at once
+TAKEN_BACK = "taken back"
 
 
 class Store:
@@ -95,6 +97,10 @@ class Store:
             conversation = self._all("conversation", "project = ?", before["id"])[0]
             return {"project": before, "conversation": conversation}
 
+    def project_of(self, conversation: str) -> Row:
+        with self._reading():
+            return self._one("project", self._one("conversation", conversation)["project"])
+
     def know(self, names: Iterable[str]) -> None:
         """Projects that ae has settings for. Those it doesn't have yet are added."""
         with self._change():
@@ -131,18 +137,96 @@ class Store:
     def given(self, entry: str, session: str) -> None:
         with self._change():
             self._one("session", session)
-            if self._one("entry", entry)["state"] == "waiting":
-                self._put("entry", entry, state="done", session=session)
+            found = self._one("entry", entry)
+            if found["state"] == "waiting":
+                # It comes after what the agent said while it waited.
+                later = self._all(
+                    "entry", "conversation = ? AND place > ? AND state != 'waiting'",
+                    found["conversation"], found["place"],
+                )
+                place = self._last_place(found["conversation"]) + 1 if later else found["place"]
+                self._put("entry", entry, state="done", session=session, place=place)
+
+    def give_back(self, entries: Iterable[str]) -> None:
+        """No session did anything with these after all, so they wait again."""
+        with self._change():
+            for entry in entries:
+                if self._one("entry", entry)["state"] == "done":
+                    self._put("entry", entry, state="waiting", session=None)
+
+    def take_back(self, entry: str) -> Row:
+        """The owner doesn't want to send it any more."""
+        with self._change():
+            found = self._one("entry", entry)
+            if found["data"].get("how") == TAKEN_BACK:
+                return found  # sent again
+            if found["state"] != "waiting":
+                raise AeError("The lead has that message already.")
+            return self._put("entry", entry, state="cut off", data={"how": TAKEN_BACK})
+
+    def see(self, conversation: str, place: int) -> None:
+        """The owner had this on the screen. It never goes back, and answers nothing."""
+        with self._change():
+            last = self._last_place(conversation)
+            if min(place, last) > self._one("conversation", conversation)["seen"]:
+                self._put("conversation", conversation, seen=min(place, last))
+
+    def trouble(self, conversation: str, how: str, why: str = "", until: float | str = "") -> None:
+        """Why no agent works here now. The same again, with nothing in between, is noted once."""
+        data = {"how": how, "until": until}
+        with self._change():
+            now = self._trouble_now(conversation)
+            if now and now["data"]["how"] == how:
+                self._put("entry", now["id"], text=why, data={**data, "again": _now()})
+            else:
+                self.trouble_over(conversation)
+                self._add_entry(conversation, "note", "ae", why, data=data)
+
+    def trouble_over(self, conversation: str) -> None:
+        with self._change():
+            now = self._trouble_now(conversation)
+            if now:
+                self._put("entry", now["id"], data={**now["data"], "over": True})
+
+    def _trouble_now(self, conversation: str) -> Row | None:
+        found = self._all(
+            "entry", "conversation = ? AND kind = 'note' AND session IS NULL", conversation,
+            order="place DESC LIMIT 1",
+        )
+        return found[0] if found and not found[0]["data"].get("over") else None
 
     # Sessions.
 
-    def begin_session(self, conversation: str, tool: str) -> Row:
+    def begin_session(self, conversation: str, tool: str, briefing: str = "") -> Row:
+        """A new agent. If there was one before, the conversation says that this one took over."""
         with self._change():
+            earlier = self._all("session", "conversation = ?", conversation)
             self._one("conversation", conversation)
-            return self._add(
+            made = self._add(
                 "session", conversation=conversation, tool=tool, state="starting", why="",
-                began=_now(),
+                briefing=briefing, began=_now(),
             )
+            if earlier:
+                self._note(conversation, made["id"], "", {"how": "fresh", "told": briefing})
+            return made
+
+    def forget(self, session: str) -> bool:
+        """The tool doesn't have its conversation. If nothing was said in it, it can begin anew."""
+        with self._change():
+            if self._all("entry", "session = ? AND kind = 'message'", session):
+                return False
+            self._put("session", session, tool_id=None)
+            return True
+
+    def last_session(self, conversation: str) -> Row | None:
+        with self._reading():
+            found = self._all("session", "conversation = ?", conversation, order="rowid DESC LIMIT 1")
+            return found[0] if found else None
+
+    def briefing(self, session: str) -> str:
+        with self._reading():
+            found = self._db.execute("SELECT briefing FROM session WHERE id = ?", (session,)).fetchone()
+            return found[0]
 
     def resume_session(self, session: str) -> Row:
         with self._change():
@@ -195,7 +279,9 @@ class Store:
                 how = event.get("how") or "failed"
                 self._stopped(session, "done" if how == "finished" else "cut off")
                 self._put("session", session, state="ready")
-                if how != "finished":
+                if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
+                    self.trouble(conversation, how, event.get("why") or "", event.get("until") or "")
+                elif how != "finished":
                     self._note(conversation, session, event.get("why") or "",
                                {"how": how, "until": event.get("until") or ""})
             elif kind == "ended":
@@ -222,12 +308,19 @@ class Store:
         pick_why: str = "",
         session: str | None = None,
         ask: str | None = None,
+        replaces: str | None = None,
+        replaces_why: str = "",
     ) -> Row:
         """A question for the owner. It never changes: to ask something else, ask anew.
 
         With a `session`, that one is held up by it, so it's withdrawn if the session goes on
         or ends. `ask` is the session's own id for what it asked.
+
+        `replaces` is a decision that counts now, and would no longer if the owner chooses
+        anything but to keep it.
         """
+        if replaces and not any(option.get("id") == decisions.KEEP for option in options):
+            options = [*options, {"id": decisions.KEEP, "label": "Keep it as it is"}]
         ids = [option.get("id") for option in options]
         if not question.strip():
             raise AeError("There's no question in that.")
@@ -236,9 +329,12 @@ class Store:
         if not set(pick) <= set(ids):
             raise AeError("The pick isn't one of the options.")
         with self._change():
+            project = self._one("conversation", conversation)["project"]
+            if replaces:
+                self._can_be_replaced(replaces, project, options, many, replaces_why)
             made = self._add(
                 "decision",
-                project=self._one("conversation", conversation)["project"],
+                project=project, replaces=replaces, replaces_why=replaces_why,
                 conversation=conversation, session=session, ask=ask, kind=kind,
                 question=question, about=about or {}, options=[
                     {"id": o["id"], "label": o["label"], "detail": o.get("detail") or ""}
@@ -264,10 +360,72 @@ class Store:
             if asked["state"] == "withdrawn":
                 raise AeError(f"That question is closed. {asked['why']}")
             _must_fit(asked, choices, words)
-            return self._put(
+            answered = self._put(
                 "decision", decision, state="answered", choices=choices, words=words,
                 answered=_now(),
             )
+            if decisions.replaces(answered):
+                for other in self._all("decision", "state = 'open' AND replaces = ?", asked["replaces"]):
+                    self.withdraw(other["id"], "What it would replace has been replaced.")
+            return answered
+
+    def agreed(self, conversation: str, what: str, quote: str) -> Row:
+        """Something the owner said without being asked, in their own words. It replaces nothing."""
+        if not what.strip():
+            raise AeError("Say what was agreed.")
+        with self._change():
+            project = self._one("conversation", conversation)["project"]
+            said = decisions.really_said(quote, self._all(
+                "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done'",
+                conversation, order="place",
+            ))
+            if said is None:
+                raise AeError(
+                    "The owner didn't say that in this conversation, word for word.",
+                    "Quote them exactly, or ask them.",
+                )
+            now = _now()
+            made = self._add(
+                "decision", project=project, conversation=conversation, kind=decisions.SAID,
+                question=what, about={"entry": said["id"], "said": said["made"]}, options=[], many=False,
+                pick=[], pick_why="", state="answered", why="", words=quote.strip(), asked=now,
+                answered=now, told=now,
+            )
+            self._add_entry(conversation, "question", "lead", "", decision=made["id"])
+            return made
+
+    def outcome(self, decision: str, part: str, how: Row) -> Row:
+        """How far ae is with a part of what the owner approved."""
+        with self._change():
+            before = self._one("decision", decision)
+            return self._put("decision", decision, outcome={**before["outcome"], part: how})
+
+    def decision(self, id: str) -> Row:
+        with self._reading():
+            return self._one("decision", id)
+
+    def decisions(self, project: str) -> list[Row]:
+        """All of a project's, in the order they were asked."""
+        with self._reading():
+            return self._all("decision", "project = ?", project, order="asked, rowid")
+
+    def messages(self, conversation: str, most: int) -> list[Row]:
+        """The last ones, in order. Not what's waiting or was taken back."""
+        with self._reading():
+            return self._all(
+                "entry", "conversation = ? AND kind = 'message' AND state = 'done'", conversation,
+                order=f"place DESC LIMIT {int(most)}",
+            )[::-1]
+
+    def find_messages(self, conversation: str, words: Sequence[str], most: int) -> list[Row]:
+        """The last ones that have every one of these words, in order."""
+        with self._reading():
+            has = "".join(" AND text LIKE ? ESCAPE '!'" for _ in words)
+            like = [f"%{_exactly(word)}%" for word in words]
+            return self._all(
+                "entry", f"conversation = ? AND kind = 'message' AND state = 'done'{has}", conversation,
+                *like, order=f"place DESC LIMIT {int(most)}",
+            )[::-1]
 
     def answers(self, session: str, ask: str) -> list[Row] | None:
         """The answers to what a session asked at once, or None while one is still missing."""
@@ -332,6 +490,10 @@ class Store:
                     self._one("decision", one["decision"]) for one in entries if one["decision"]
                 ],
                 "more": len(found) > most,
+                "earlier": self._db.execute(
+                    "SELECT COUNT(*) FROM entry WHERE conversation = ? AND kind = 'message' AND place < ?",
+                    (id, entries[0]["place"] if entries else 0),
+                ).fetchone()[0],
             }
 
     def changes(self, after: int, wait: float = 0) -> dict[str, Any]:
@@ -433,13 +595,28 @@ class Store:
         self, conversation: str, kind: str, by: str, text: str, *,
         data: Row | None = None, state: str = "done", **more: Any,
     ) -> Row:
-        last = self._db.execute(
-            "SELECT MAX(place) FROM entry WHERE conversation = ?", (conversation,)
-        ).fetchone()[0]
         return self._add(
-            "entry", conversation=conversation, place=(last or 0) + 1, kind=kind, by=by,
+            "entry", conversation=conversation, place=self._last_place(conversation) + 1, kind=kind, by=by,
             text=text, data=data or {}, state=state, made=_now(), **more,
         )
+
+    def _last_place(self, conversation: str) -> int:
+        return self._db.execute(
+            "SELECT MAX(place) FROM entry WHERE conversation = ?", (conversation,)
+        ).fetchone()[0] or 0
+
+    def _can_be_replaced(
+        self, id: str, project: str, options: Sequence[Mapping[str, str]], many: bool, why: str
+    ) -> None:
+        found = self._all("decision", "id = ? AND project = ?", id, project)
+        if not found or found[0]["kind"] not in (decisions.QUESTION, decisions.SAID):
+            raise AeError("There's no such decision to replace.")
+        if decisions.standing(self._all("decision", "project = ?", project))[id] != decisions.COUNTS:
+            raise AeError("That decision doesn't count now, so there's nothing to replace.")
+        if len(options) < 2 or many:
+            raise AeError("To replace a decision, give the owner the new choices, to take one of.")
+        if not why.strip():
+            raise AeError("Say why it should be replaced.")
 
     def _note(self, conversation: str, session: str, text: str, data: Row) -> None:
         self._add_entry(conversation, "note", "ae", text, data=data, session=session)
@@ -454,7 +631,13 @@ class Store:
         text = _first(event.get("text"), event.get("what"), unclear)
         about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
         if event.get("about") == "permission":
-            self.ask(conversation, text, kind="permission", about=about, options=YES_OR_NO,
+            options = YES_OR_NO
+            always = commands.may_stand(text) if about["what"] == "run" else ""
+            if always:
+                about["always"] = always
+                more = {"id": decisions.ALWAYS, "label": f"Yes, and stop asking about {always} here"}
+                options = (options[0], more, options[1])
+            self.ask(conversation, text, kind="permission", about=about, options=options,
                      session=session, ask=id)
             return
         for one in event.get("questions") or [{"question": text}]:
@@ -499,6 +682,11 @@ def _told(row: sqlite3.Row) -> Row:
     return told
 
 
+def _exactly(word: str) -> str:
+    """For LIKE, where some characters stand for others."""
+    return "".join(f"!{one}" if one in "!%_" else one for one in word)
+
+
 def _first(*texts: str | None) -> str:
     """The first that says something."""
     return next(text for text in texts if text and text.strip())
@@ -529,8 +717,8 @@ def _must_be_a_folder(folder: str) -> None:
 
 def _must_fit(asked: Row, choices: list[str] | None, words: str) -> None:
     if choices is None:
-        if asked["kind"] == "permission":
-            raise AeError("Choose yes or no.")  # words alone would leave ae to guess
+        if decisions.needs_choice(asked):
+            raise AeError("Take one of its choices.")  # words alone would leave ae to guess
         if not words.strip():
             raise AeError("There's no answer in that.")
         return

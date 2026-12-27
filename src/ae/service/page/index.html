@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<title>ae</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="look.css">
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<div id="app" data-view="home">
+  <header id="top">
+    <h1><button type="button" id="home" aria-label="ae, every project">ae</button></h1>
+    <p id="count"></p>
+  </header>
+  <nav id="places" aria-label="Projects"><div></div></nav>
+  <main id="talk" hidden>
+    <header id="head">
+      <button type="button" id="back"></button>
+      <h2 id="name" tabindex="-1"></h2>
+      <span class="kind" id="kind"></span>
+      <p id="lead"></p>
+    </header>
+    <div id="scroll" tabindex="-1"><ol id="log" aria-label="The conversation"></ol></div>
+    <div id="dock">
+      <button type="button" id="latest" hidden></button>
+      <div id="above"></div>
+      <form id="line">
+        <span aria-hidden="true">&gt;</span>
+        <label for="say" class="unseen">Say something to the lead</label>
+        <textarea id="say" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+        <button type="button" id="stop" hidden>Stop</button>
+        <button type="submit" id="send">Enter</button>
+      </form>
+      <div id="keys"></div>
+    </div>
+  </main>
+</div>
+<p id="tell" class="unseen" aria-live="polite"></p>
+</body>
+</html>

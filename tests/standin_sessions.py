@@ -30,7 +30,7 @@ class Agent:
     say TEXT        long            run COMMAND     edit FILE       choose
     leave           fail            limit           signed out      crash
     odd             helper          loud            recall          env
-    deaf
+    deaf            told            tools           use TOOL {...}
     """
 
     def __init__(self):
@@ -122,6 +122,14 @@ class Agent:
             self.says("done")
         else:
             self.says("not done")
+
+    def do_told(self, _):
+        self.says(self.instructions())
+
+    def do_use(self, text):
+        name, _, given = text.partition(" ")
+        worked, said = self.use(name, json.loads(given))
+        self.says(f"{'worked' if worked else 'failed'}: {said}")
 
     def do_loud(self, _):
         id = self.new("action")
@@ -226,6 +234,41 @@ class Claude(Agent):
 
     def drop(self, id):
         self.put({"type": "control_cancel_request", "request_id": id})
+
+    def file(self, option):
+        return Path(self.args[self.args.index(option) + 1]).read_text(encoding="utf-8")
+
+    def instructions(self):
+        return self.file("--append-system-prompt-file")
+
+    def ours(self, method, **params):
+        """A message to ae's own tools. The first is a handshake."""
+        id = str(uuid.uuid4())
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not method.startswith("notifications/"):
+            message["id"] = id
+        answer = self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
+            "subtype": "mcp_message", "server_name": "ae", "message": message}}))
+        return answer["mcp_response"].get("result")
+
+    def meets_ours(self):
+        assert json.loads(self.file("--mcp-config")) == {"mcpServers": {"ae": {"type": "sdk", "name": "ae"}}}
+        self.ours("initialize", protocolVersion="2025-06-18", capabilities={},
+                  clientInfo={"name": "standin", "version": "1"})
+        self.ours("notifications/initialized")
+        return self.ours("tools/list")["tools"]
+
+    def do_tools(self, _):
+        self.says(json.dumps([[one["name"], one["description"], one["inputSchema"]] for one in self.meets_ours()]))
+
+    def use(self, name, given):
+        self.meets_ours()
+        id = self.new("action")
+        self.uses(id, f"mcp__ae__{name}", given)
+        result = self.ours("tools/call", name=name, arguments=given)
+        said, bad = result["content"][0]["text"], bool(result.get("isError"))
+        self.used_it(id, said, bad=bad)
+        return not bad, said
 
     def opens(self):
         if self.left:
@@ -500,6 +543,22 @@ class Codex(Agent):
                   item={"type": "agentMessage", "id": "h", "text": "a helper's own words"})
         self.tell("turn/completed", threadId="another", turn={"id": "t", "status": "completed"})
         self.item(True, **item, status="completed")
+
+    def instructions(self):
+        return self.settings["developerInstructions"]
+
+    def do_tools(self, _):
+        self.says(json.dumps([
+            [one["name"], one["description"], one["inputSchema"]] for one in self.settings["dynamicTools"]]))
+
+    def use(self, name, given):
+        id = self.new("action")
+        item = {"type": "dynamicToolCall", "id": id, "tool": name, "arguments": given}
+        self.item(False, **item, status="inProgress")
+        answer = self.requests("item/tool/call", callId=id, tool=name, arguments=given)
+        self.item(True, **item, status="completed" if answer["success"] else "failed", success=answer["success"],
+                  contentItems=answer["contentItems"])
+        return answer["success"], answer["contentItems"][0]["text"]
 
     def do_settings(self, _):
         self.says(json.dumps({**self.settings, "effort": self.effort}))

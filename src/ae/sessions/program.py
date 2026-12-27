@@ -37,6 +37,7 @@ KEPT = frozenset((
 STAND_INS = re.compile(r"[/\\](cmux-cli-shims([/\\].*)?|cmux-tui[/\\]builds[/\\][^/\\]+[/\\]shims)[/\\]?$")
 
 MARK = "AE_SESSION"  # how to recognise what a session started
+OF_AE = re.compile(rf"\b{MARK}=(\d+)-[0-9a-f]{{32}}\b")
 ENDS_WITHIN = 5  # seconds, for the tool to end by itself
 THE_REST_WITHIN = 2
 LOOKS_EVERY = 0.05
@@ -82,7 +83,7 @@ class Program:
         env: Mapping[str, str] | None = None,
     ) -> None:
         self.complaints: collections.deque[str] = collections.deque(maxlen=20)
-        self._mark = uuid.uuid4().hex
+        self._mark = f"{os.getpid()}-{uuid.uuid4().hex}"
         self._heard, self._ended = heard, ended
         self._write_lock, self._stop_lock = threading.Lock(), threading.Lock()
         self._gone = threading.Event()
@@ -174,6 +175,25 @@ def stop_all() -> None:
     for thread in threads:
         with contextlib.suppress(RuntimeError):
             thread.join()
+
+
+def end_leftovers() -> None:
+    """End what an agent left running when its own ae was killed. On Windows that has ended by itself.
+
+    It's found by the mark in its environment, which has the number of the ae that started it. macOS
+    doesn't show that for its own programs, such as `tail`, so those are missed unless they share a
+    group with one that's found.
+    """
+    if WINDOWS:
+        return
+    rows, ours = _everything(), {os.getpid(), os.getppid(), 0, 1}
+    marked = {pid: int(found[1]) for pid, *_, line in rows if (found := OF_AE.search(line))}
+    left = {pid for pid, ae in marked.items() if not _is_there(ae)}
+    groups = {group for pid, _, group, _, _ in rows if pid in left} - {os.getpgrp()}
+    left |= {pid for pid, _, group, _, _ in rows if group in groups and pid not in marked}
+    for pid in left - ours:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
 
 
 if WINDOWS:
