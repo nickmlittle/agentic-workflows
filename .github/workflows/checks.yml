@@ -17,7 +17,7 @@ jobs:
   # limit is far above that, so that a slow machine isn't taken for a test that hangs.
   checks:
     name: Checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm # a third faster than ubuntu-latest, which Everything uses
     timeout-minutes: 3
     outputs:
       needed: ${{ steps.needs.outputs.needed }}
@@ -54,7 +54,7 @@ jobs:
         if: steps.needs.outputs.tests != 'no'
         run: |
           result=0
-          uv run --no-sync pytest -m "not old and not slow" --junitxml=report.xml || result=$?
+          uv run --no-sync pytest -n 6 -m "not old and not slow" --junitxml=report.xml || result=$?
           echo "took=$SECONDS" >> "$GITHUB_OUTPUT"
           exit $result
       - name: How long it took
