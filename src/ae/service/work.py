@@ -85,6 +85,8 @@ class Works:
     def take_back(self, entry: str) -> Row:
         agent = self._agent_in(self.store.conversation_of(entry))
         with agent.sending if agent else nullcontext():  # not while it's being sent
+            if agent and entry in agent.sent:
+                raise AeError("The agent has that message already.")
             return self.store.take_back(entry)
 
     def task_of(self, conversation: str) -> str:
@@ -353,7 +355,8 @@ class Works:
         if not asked or asked[-1]["told"]:
             return False
         one = asked[-1]
-        if one["about"] == workflow.about(work, decisions.HELD):  # or it's no longer about this
+        # Stopping it counts whatever became of it. Anything else only for the stage that they were asked about.
+        if one["choices"] == [workflow.DROP] or workflow.still_about(work, one):
             try:
                 self._do_as_chosen(work, one)
             except checks.Stopped:
@@ -365,6 +368,12 @@ class Works:
 
     def _do_as_chosen(self, work: workflow.Work, asked: Row) -> None:
         task, (chose,) = work.task["id"], asked["choices"]
+        if work.going:  # it had just gone on by itself
+            if chose == workflow.AGAIN:
+                return
+            self._stop_agent(task, "You chose something else.")
+            self._look_if_needed(task)
+            work = self.store.work(task)
         if chose == workflow.DROP:
             self._drop(task, "You stopped it.")
         elif chose == decisions.SKIP:
@@ -421,6 +430,8 @@ class Works:
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
+        known = [] if before else self._told_before(work)
+        more = [*([going.told_before(known)] if known else []), *more]
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         attempt = self.store.start(task, work.sha, before)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
@@ -462,6 +473,16 @@ class Works:
             [one for talk in talks for one in self.store.waiting(talk)],
             [one for talk in talks for one in self.store.untold(talk)],
         )
+
+    def _told_before(self, work: workflow.Work) -> list[tuple[str, str]]:
+        """What the owner said and answered to other agents at this work, as it's agreed now."""
+        names, found = {one["id"]: one["name"] for one in work.stages}, []
+        for one in work.attempts:
+            if one["role"] != workflow.AE and one["stage"] in names:
+                said, answered = self.store.heard(one["id"])
+                found += [(names[one["stage"]], each) for each in (
+                    *(entry["text"] for entry in said), *(_answer_told(answer) for answer in answered))]
+        return found
 
     def _agent_in(self, conversation: str) -> Agent | None:
         with self._new:
@@ -562,7 +583,8 @@ class Agent:
         self.task, self.attempt, self.role = work.task["id"], attempt["id"], attempt["role"]
         self.talk = self._store.talk_of(attempt["id"])["id"]
         self._row = self._store.begin_session(self.talk, attempt["tool"], asked)["id"]
-        self._entries, self._answers = entries, answers  # from before, which it's told as it begins
+        self._entries, self._answers = entries, answers  # what it was told, and may not have heard yet
+        self.sent: list[str] = []  # of what the owner said since it began
         self.sending = threading.Lock()
         self._there = threading.Event()  # its worker
         self._worker: workers.Worker | None = None
@@ -593,11 +615,14 @@ class Agent:
         """What the owner has said to it since it began."""
         with self.sending:
             for one in self._store.waiting(self.talk):
+                if one["id"] in self.sent:
+                    continue
                 try:
                     self._worker.say(one["text"])
                 except AeError:  # it isn't there yet, or just ended. Then it goes with what's next
                     return
-                self._store.given(one["id"], self._row)
+                self.sent.append(one["id"])
+                self._entries = [*self._entries, one["id"]]
 
     def answer(self, decision: Row) -> None:
         answers = self._store.answers(decision["session"], decision["ask"])
@@ -635,11 +660,12 @@ class Agent:
             self.pass_on()
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)) and (self._entries or self._answers):
             # Only now it's sure that it heard them.
-            for one in self._entries:
-                self._store.given(one, self._row)
-            for one in self._answers:
-                self._store.told(one)
-            self._entries = self._answers = ()
+            with self.sending:
+                for one in self._entries:
+                    self._store.given(one, self._row)
+                for one in self._answers:
+                    self._store.told(one)
+                self._entries = self._answers = ()
 
     def _ended(self, outcome: workers.Outcome) -> None:
         works = self._works

@@ -19,7 +19,7 @@ import pytest
 from simulated_work import BUILT, Bench
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
-from ae import process
+from ae import process, sessions
 from ae.rules import workflow
 from ae.service import merging
 
@@ -136,8 +136,88 @@ class Killable(Bench):
             assert git("rev-parse", "1-the-gate", cwd=self.repo) == work.task["base"]
 
 
+class Eventful(Killable):
+    """With all that can come up on the way. Codex is signed out for one review, and the owner has the
+    other tool do it. At the merge they want something else first. Main clashes with that, so it's
+    repaired. And someone leaves a file in the folder."""
+
+    clashes = "build.txt"
+
+    def open(self):
+        super().open()
+        merge = self.works.merging.merge
+
+        def leaves_a_file(task):
+            done = merge(task)
+            if self.work.last and self.work.last["role"] == "ae" and self.folder.exists():
+                (self.folder / "notes.txt").write_text("mine\n")
+            return done
+
+        self.works.merging.merge = leaves_a_file
+
+    def reviews(self, session, stage):
+        if stage == "first review" and self.at_work.going["tool"] == "codex":
+            return session.ends(sessions.SIGNED_OUT, "Codex isn't signed in.")
+        super().reviews(session, stage)
+
+    def builds(self, session, stage, **report):
+        folder = session.start.folder
+        if stage.startswith("repair"):
+            self.moments("a repair begins")
+            process.run(["git", "merge", "--abort"], cwd=folder)  # if it was cut off in the middle
+            if process.run(["git", "merge-base", "--is-ancestor", "main", "HEAD"], cwd=folder).returncode:
+                self.git("merge", "-X", "ours", "-m", "Bring in main", "main", cwd=folder)
+        super().builds(session, stage, **report)
+
+    def goes_all_the_way(self):
+        for _ in range(40):
+            self.goes_on()
+            asked = self.open_questions()
+            if not asked:
+                break
+            for one in asked:
+                self.moments("the owner answers")
+                self.answers(one)
+        assert self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def answers(self, one):
+        kind, ids = one["kind"], [each["id"] for each in one["options"]]
+        if kind == "held":
+            assert one["about"]["stage"] == "first review", one["question"]
+            self.answer(kind, "use claude")
+        elif kind == "merge" and not one["about"]["firsts"]:
+            self.answer(kind, "first", words="Paint it green.")
+        elif kind == "merge":
+            if self.git("log", "--format=%s", "main", cwd=self.repo).count("\n") < 1:
+                self.commit(self.repo, self.clashes, "theirs\n")
+            self.answer(kind, next(id for id in ("yes", "unreviewed") if id in ids))
+        else:
+            self.answer(kind, {"work": "yes", "folder": "delete"}[kind])
+
+    def is_right(self):
+        work, git = self.work, self.git
+        assert self.stages() == [
+            ("build", "done"), ("first review", "done"), ("fix", "done"), ("second review", "done"),
+            ("final fixes", "skipped"), ("changes 1", "done"), ("repair 1", "done"), ("done", "done")]
+        finished = [(one["role"], one["tool"]) for one in work.attempts if one["state"] == "finished"]
+        assert finished == [("builder", "claude"), ("reviewer", "claude"), ("builder", "claude"), ("reviewer", "codex"),
+                            ("builder", "claude"), ("builder", "claude"), ("ae", "ae")]
+        reviewed = [set(one["sessions"]) for one in work.attempts if one["role"] == "reviewer" and one["state"] == "finished"]
+        built = {id for one in work.attempts if one["role"] == "builder" for id in one["sessions"]}
+        assert all(reviewed) and not reviewed[0] & reviewed[1] and not set.union(*reviewed) & built
+        assert git("show", "main:build.txt", cwd=self.repo) == "shut"
+        assert {"build.txt", "fix.txt", "changes-1.txt", "repair-1.txt"} <= set(
+            git("ls-tree", "--name-only", "main", cwd=self.repo).split())
+        merged = [one["about"]["sha"] for one in work.decisions if one["kind"] == "merge" and one["choices"] == ["unreviewed"]]
+        assert merged[-1] == work.stages[-1]["sha"]
+        git("merge-base", "--is-ancestor", merged[-1], "main", cwd=self.repo)
+        assert "notes.txt" not in git("ls-tree", "--name-only", "main", cwd=self.repo)
+        assert not work.going and not self.open_questions() and not work.task["held"]
+        assert self.ticket.status == "done" and work.task["tidied"] == "yes" and not self.folder.exists()
+
+
 @pytest.fixture
-def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch):  # noqa: F811
+def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, lands):  # noqa: F811
     moments = Moments(home, tmp_path / "kept", lambda number: False)
     Killable.moments, Killable.git = moments, staticmethod(git)
     connect, execute = sqlite3.connect, process._execute
@@ -158,7 +238,8 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch):  # 
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    bench = moments.bench = Killable(home / "service" / "ae.db", repo, commit)
+    kind = Eventful if lands == "eventful" else Killable
+    bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
             moments("an agent starts")
@@ -169,14 +250,14 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch):  # 
 
 
 @pytest.mark.parametrize("part", range(PARTS))
-@pytest.mark.parametrize("lands", ["laptop", "github"])
+@pytest.mark.parametrize("lands", ["laptop", "github", "eventful"])
 def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
     today = datetime.date.today().toordinal()
     moments = killable.moments
     moments.mine = lambda number: (number + today) % EVERY == 0 and number // EVERY % PARTS == part
     killable.begin(lands, github if lands == "github" else None)
     moments.on = True
-    killable.propose(lands=lands)
+    killable.propose(lands="github" if lands == "github" else "laptop")
     killable.goes_all_the_way()
     moments.on = False
     killable.is_right()

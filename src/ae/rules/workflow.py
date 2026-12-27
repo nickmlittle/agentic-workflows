@@ -177,9 +177,16 @@ def why_not_swap(work: Work, asked: Row) -> str:
     chose = asked["choices"] or []
     if asked["kind"] != HELD or asked["state"] != "answered" or len(chose) != 1 or not chose[0].startswith(USE):
         return "You haven't chosen another AI tool."
-    if asked["about"] != about(work, HELD):
+    if asked["told"] or not still_about(work, asked):
         return "The work changed after you chose that."
     return _why_not_now(work) or _why_not_looked_at(work)
+
+
+def still_about(work: Work, asked: Row) -> bool:
+    """Whether what the owner chose when it waited still fits. Why it waited can be over by now, such as
+    a limit, but they chose this for the same stage of the same work."""
+    now = about(work, HELD)
+    return all(asked["about"][name] == now[name] for name in now if name != "why")
 
 
 def swapped(work: Work, asked: Row) -> dict[str, dict[str, Any]]:
@@ -336,6 +343,8 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         **this, "sha": work.sha, "checked": bool(task["agreed"]["checks"]), "fits": not _why_not_fit(work),
         "reviewed": reviewed,
         "main": came_in, "rounds": work.reviews,
+        # So that an answer counts once, also if nothing came of it.
+        "firsts": sum("wanted" in one["plan"]["given"] for one in work.stages),
         "findings": [
             one["id"] for one in work.findings
             if one["stage"] in mine and one["weight"] in MATTERS and one["state"] != FIXED
@@ -412,7 +421,7 @@ def question(work: Work, kind: str) -> str:
     said = [f"Merge {title}, as it is in commit {work.sha[:12]}?"]
     if not now["fits"]:
         said = [f"{title} can't be merged as it is. {_why_not_fit(work)} Have it repaired, and reviewed again?"]
-    for one in now["repaired"]:
+    for one in now["repaired"] if now["fits"] else ():
         clashed = f"{', '.join(one['files'])} clashed with it" if one["files"] else "the checks failed with it"
         said.append(f"Main had moved on, and {clashed}. An agent repaired that.")
     if not now["checked"]:
@@ -446,7 +455,8 @@ def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, A
         return [
             {"id": KEEP, "label": "Keep the folder", "detail": "And its branch. ae leaves both alone from now on."},
             {"id": DELETE, "label": f"Delete the folder, with {'the file' if count == 1 else f'the {count} files'}",
-             "detail": "They can't be got back. If there's anything else in it by then, you're asked again."},
+             "detail": "They can't be got back. What git ignores in it goes too. If there's another file by then, or "
+                       "one of these changed, you're asked again."},
         ]
     if _why_not_fit(work):
         return [{"id": ROUND, "label": "Repair it, then another review"}, no]
@@ -490,10 +500,11 @@ def _went_wrong(work: Work) -> bool:
 
 
 def may_use_network(work: Work) -> bool:
-    """Whether the owner let this work use it: when they approved it, or later when it was needed."""
+    """Whether the owner let this work use it: when they approved it, or later when it was needed. What
+    is proposed after that says so itself."""
     agreed = work.task["agreed"]
     return agreed.get("network") is True or any(
-        one["kind"] == HELD and one["choices"] == [NETWORK] and same_work(one["about"]["agreed"], agreed)
+        one["kind"] == HELD and one["choices"] == [NETWORK] and one["about"]["version"] == work.task["version"]
         for one in work.decisions
     )
 
@@ -947,6 +958,14 @@ def next_step(work: Work) -> Step:
 
 def why_it_waits(work: Work) -> str:
     """Why it can't go on until the owner says how. Empty if it can, or if another question is open."""
+    why, asked = _why_it_waits(work), _asked(work, SKIP) if work.stage else None
+    if why and asked and asked["state"] == "answered" and _says(asked["words"]) and not _chose(work, SKIP):
+        said = decisions.answer_to({"options": (), **asked})
+        return f"{why} You were asked about skipping it, and said: {said} That's no plain yes, so it wasn't skipped."
+    return why
+
+
+def _why_it_waits(work: Work) -> str:
     now, held = next_step(work), work.task["held"]
     if any(_is_open(work, kind) for kind in (WORK, SKIP, MERGE)):
         return ""

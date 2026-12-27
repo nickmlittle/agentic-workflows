@@ -188,6 +188,17 @@ class Store:
                 "entry", "state = 'waiting' AND conversation = ?", conversation, order="place"
             )
 
+    def heard(self, attempt: str) -> tuple[list[Row], list[Row]]:
+        """What the owner said to the agent of an attempt, and answered it, that it knows."""
+        with self._reading():
+            whose = "conversation = (SELECT id FROM conversation WHERE attempt = ?)"
+            return (
+                self._all("entry", f"by = 'owner' AND kind = 'message' AND state = 'done' AND {whose}", attempt,
+                          order="place"),
+                self._all("decision", f"kind = 'question' AND state = 'answered' AND told IS NOT NULL AND {whose}",
+                          attempt, order="answered, rowid"),
+            )
+
     def given(self, entry: str, session: str) -> None:
         with self._change():
             self._one("session", session)
@@ -602,7 +613,9 @@ class Store:
             work = self._work(task)
             before = work.task
             title = before["title"] if title is None else title
-            agreed = before["agreed"] if agreed is None else agreed
+            # The network may have been opened since. A new yes is for how it really is.
+            open_now = {**before["agreed"], "network": True} if workflow.may_use_network(work) else before["agreed"]
+            agreed = open_now if agreed is None else agreed
             stages = before["workflow"] if agents is None else workflow.plan(agents)
             _must_describe(before["ticket"], title, agreed)
             # The owner may have chosen another AI tool for some of it since. Only what's left can change.
@@ -610,7 +623,7 @@ class Store:
                 workflow.agent_of(one, stages).items() <= one["plan"].items() for one in work.stages
                 if one["plan"]["role"] != workflow.AE and one["state"] in (workflow.WAITING, workflow.GOING)
             )
-            if same and (title, agreed, stages) == (before["title"], before["agreed"], before["workflow"]):
+            if same and (title, agreed, stages) == (before["title"], open_now, before["workflow"]):
                 return before
             _refuse(workflow.why_not_change(work))
             version = before["version"] + 1
@@ -618,8 +631,7 @@ class Store:
                 "task", task, title=title, agreed=agreed, workflow=stages, version=version,
                 state=workflow.PROPOSED, held="",
             )
-            open_now = {**before["agreed"], "network": workflow.may_use_network(work)}
-            if not (workflow.same_work(agreed, before["agreed"]) or workflow.same_work(agreed, open_now)):
+            if not workflow.same_work(agreed, open_now):
                 why = "What was agreed changed."
                 for one in work.stages:
                     if one["state"] in (workflow.WAITING, workflow.GOING):

@@ -39,6 +39,20 @@ def test_each_kind_of_change(repo, git, since):
     assert files[f"{ODD}.txt"]["how"] == "added"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a right there")
+def test_a_file_that_became_a_link_does_not_shift_the_others(repo, git, since):
+    (repo / "readme.txt").unlink()
+    (repo / "readme.txt").symlink_to("long.txt")
+    (repo / "s.txt").write_text("this is s\n")
+    (repo / "z.txt").write_text("this is z\n")
+    now = {one["path"]: one["text"] for one in changed.so_far(repo, repo, since)["files"]}
+    git("add", ".", cwd=repo)
+    git("commit", "-m", "All", cwd=repo)
+    files = {one["path"]: one["text"] for one in changed.between(repo, since, "HEAD")["files"]}
+    assert files == now and "+long.txt" in files["readme.txt"] and "-" in files["readme.txt"]
+    assert "+this is s" in files["s.txt"] and "+this is z" in files["z.txt"]
+
+
 def test_a_lot_is_cut_and_says_so(repo, git, since, monkeypatch):
     monkeypatch.setattr(changed, "LONGEST", 50)
     monkeypatch.setattr(changed, "MOST", 2)

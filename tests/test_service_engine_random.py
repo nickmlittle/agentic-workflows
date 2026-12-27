@@ -5,6 +5,7 @@ what the owner approved is on main, once, with two reviews by someone new.
 """
 
 import datetime
+import shutil
 import os
 import random
 
@@ -182,7 +183,9 @@ def test_whatever_happens_only_what_was_approved_is_merged_once(part, tmp_path, 
                                                                  monkeypatch):
     first = datetime.date.today().toordinal() * 1000
     for seed in range(first, first + SEEDS)[part::PARTS]:
-        bench = Any(home / "service" / f"{seed}.db", repo, commit)
+        own = tmp_path / str(seed) / repo.name  # or what one leaves on main is there for the next
+        shutil.copytree(repo, own, symlinks=True)
+        bench = Any(home / "service" / f"{seed}.db", own, commit)
         bench.begin(seed, git, ran)
         try:
             bench.propose(f"Gate {seed}")
