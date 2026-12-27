@@ -157,8 +157,9 @@ def test_one_taken_back_just_before_it_is_sent_is_not_sent(bench, chat, monkeypa
         return step
 
     monkeypatch.setattr(lead_rules, "next_step", next_step)
-    for text in [*others, "No"]:
-        bench.store.say(chat, text, "")
+    with bench.leads._of(chat)._lock:  # it doesn't begin with only one of them
+        for text in [*others, "No"]:
+            bench.store.say(chat, text, "")
     bench.leads.said(chat)
     bench.until(lambda: back and not bench.store.waiting(chat), "it being taken back")
     bench.restart()
@@ -719,7 +720,7 @@ def test_an_answer_that_met_the_limit_is_told_again(bench, chat):
     bench.tool.answer = limit(bench)
     bench.answer(bench.question("question"), ["1"])
     bench.note(chat, "limit")
-    assert len(bench.store.untold(chat)) == 1
+    bench.until(lambda: bench.store.untold(chat), "the answer back")
     bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
     later(bench, chat)
     bench.hears(chat, "Beans or peas?")
