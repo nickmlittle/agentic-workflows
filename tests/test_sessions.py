@@ -256,6 +256,24 @@ class TestClaude(SessionContract):
         with pytest.raises(program.NotTaken):
             agent.session._send("say lost")
 
+    @pytest.mark.parametrize("closed", [False, True])
+    def test_an_answer_that_nobody_passes_on_any_more_did_not_go_in(self, open, monkeypatch, closed):
+        """The SDK has let go, or its loop has closed just now. The program still runs."""
+        agent = open()
+        agent.session.send("choose")
+        asks = agent.until("asks")
+
+        def refuses(*_):
+            raise RuntimeError("Event loop is closed")
+
+        with monkeypatch.context() as ending:
+            if closed:
+                ending.setattr(agent.session._loop, "call_soon_threadsafe", refuses)
+            else:
+                ending.setattr(agent.session, "_talks", False)
+            with pytest.raises(program.NotTaken):
+                agent.session._answer(asks, sessions.Answer(choices={"Which colour?": ["Red"]}))
+
     @pytest.fixture
     def handed(self, monkeypatch):
         """Once something was handed to the thread of the SDK."""

@@ -133,6 +133,7 @@ class Lead:
         self._session: sessions.Session | None = None
         self._row = ""  # its session in the store
         self._missed: sessions.Session | None = None  # the last one that was over before it got anything
+        self._asks: set[str] = set()  # the questions that it still waits for itself
         self._busy = False
         self._since = leads.clock()  # it's idle
         self._given: list[str] = []  # messages, in this turn
@@ -333,11 +334,11 @@ class Lead:
 
     def _news(self) -> list[Row]:
         """The answers it doesn't have yet. Not those that its session still waits for itself."""
-        return [
-            one for one in self._store.untold(self._conversation)
-            if (one["kind"] != decisions.TICKETS or making.is_finished(one))
-            and not (one["session"] and one["session"] == self._row and self._session)
-        ]
+        with self._lock:  # or it could get one after this has seen that it doesn't have it
+            return [
+                one for one in self._store.untold(self._conversation)
+                if (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+            ]
 
     # Starting and ending.
 
@@ -445,7 +446,7 @@ class Lead:
         """Nobody hears this session any more, so it can't go on. The next message resumes it."""
         session.stop()
         with self._lock:
-            self._session, self._row, self._busy = None, "", False
+            self._session, self._row, self._busy, self._asks = None, "", False, set()
             self._has_place.close()
             self._new.notify_all()
         try:
@@ -467,7 +468,11 @@ class Lead:
         if isinstance(event, sessions.TurnEnded):
             told["cut"] = self._spoke or self._goes_on
         self._store.record(row, told)
-        if isinstance(event, sessions.TurnBegan):
+        if isinstance(event, sessions.Asks):
+            self._asks.add(event.id)
+        elif isinstance(event, sessions.Settled):
+            self._asks.discard(event.id)
+        elif isinstance(event, sessions.TurnBegan):
             self._busy = True
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
             self._spoke = True

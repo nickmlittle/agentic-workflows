@@ -515,9 +515,10 @@ class SessionContract(Opens):
 
 @pytest.fixture
 def knows_late(monkeypatch):
-    """A session only hears that its program has gone once that didn't take something."""
+    """A session only hears that its program has gone once that was given something."""
     refused = threading.Event()
     end, write = sessions.program.Family.end, sessions.program.Program.write
+    has_gone = sessions.program.Program.has_gone
 
     def ends(family, known):
         refused.wait(20)
@@ -530,6 +531,12 @@ def knows_late(monkeypatch):
             refused.set()
             raise
 
+    def tells(program):
+        if has_gone(program):
+            refused.set()
+        return has_gone(program)
+
+    monkeypatch.setattr(sessions.program.Program, "has_gone", tells)
     monkeypatch.setattr(sessions.program.Family, "end", ends)
     monkeypatch.setattr(sessions.program.Program, "write", writes)
 

@@ -123,6 +123,27 @@ def test_a_message_to_a_lead_that_has_only_just_gone_goes_to_the_next_by_itself(
         bench.close()
 
 
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_an_answer_to_a_lead_that_has_only_just_gone_is_told_to_the_next_once(standin, home, name, knows_late):  # noqa: F811
+    bench = Bench(home / "service" / "ae.db")
+    try:
+        bench.tool = standin(name)
+        chat = bench.project()
+        bench.say(chat, "vanish")
+        one = bench.question("question")
+        its = bench.leads._of(chat)._session._program
+        assert soon(lambda: its._process.poll() is not None)
+        bench.answer(one, None, "Green")
+        bench.until(lambda: not bench.store.untold(chat), "the mark that it has it")
+        bench.idle()
+        bench.say(chat, "recall")
+        (told,) = bench.hears(chat, "vanish / ")
+        assert told["text"].count("The owner answered your question") == told["text"].count("Green") == 1
+        assert cant_start(bench, chat) == []
+    finally:
+        bench.close()
+
+
 # What went in
 
 
