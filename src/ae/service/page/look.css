@@ -1165,7 +1165,7 @@ select:hover { border-color: var(--ink); }
 .sec .facts + .prose { margin-top: 8px; }
 .stagehead + .muted .plain, .beside .plain { font: inherit; }
 #agreed[aria-current="true"] { color: var(--ink); font-weight: 700; }
-.refused { margin: 2px 0 8px; } .refused dt { color: var(--quiet); font: var(--small); } .refused dd { margin: 0 0 6px; } .refused pre { white-space: pre-wrap; }
+.refused.refused { grid-template-columns: 9ch minmax(0, 1fr); margin: 2px 0 8px; } .refused dt { color: var(--quiet); font: var(--small); } .refused dd { margin: 0 0 6px; } .refused pre { white-space: pre-wrap; }
 #pair[data-what="work"] { grid-template-columns: minmax(0, 1fr); }
 
 @media (max-width: 1099px) { #pair:not([data-what="work"]) { grid-template-columns: 230px minmax(0, 1fr); } #deskof { display: none; } .who > li { grid-template-columns: 14ch minmax(0, 1fr); } .who > li .muted { grid-column: 2; } }

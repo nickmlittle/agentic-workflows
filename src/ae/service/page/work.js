@@ -298,9 +298,9 @@ let was = {}, goesOn = false;
 const openOnes = () => [...$('view').querySelectorAll('details')].some((one) => one.open);
 /** They scrolled up, opened something or began to write. */
 const busy = (step) => !ui.follow || openOnes() || Boolean(step?.stage && drafts[workerKey(step.stage)]) || [...$('view').querySelectorAll('textarea')].some((one) => one.value.trim());
-/** They answered, so whatever comes next may take the place of it. */
+/** They answered, so whatever comes next may take the place of it, until they're busy with something again. */
 export const letGo = () => { if (ui.desk?.what === 'work') { goesOn = true; ui.follow = true; ui.desk.stage = ''; ui.desk.held = false; } };
-export const toggled = () => { if (deskWork()) ui.follow = !openOnes() && atEnd(); };
+export const toggled = () => { if (openOnes()) goesOn = false; if (deskWork()) ui.follow = !openOnes() && atEnd(); };
 const TOLD = { going: 'has begun', done: 'is done', failed: 'failed', halfway: 'stopped halfway', skipped: 'isn\'t needed', stopped: 'is stopped', limit: 'waits', cut: 'has stopped' };
 function keepUp(one, columns) {
   const { desk } = ui, now = work.stepNow(one, columns), all = columns.flat(), hows = Object.fromEntries(all.map((each) => [each.id, each.how]));
@@ -365,7 +365,7 @@ function drawMeanwhile(one, columns, now) {
   box.hidden = !desk.stage;
   if (!desk.stage) return;
   const words = asks ? `${name} needs you` : now.kind === 'agent' && now.how === 'done' && tests ? `${name} is done: ${work.under(one, now, given(one))[0]}. ae's tests are still running` : one.task.state === 'done' ? 'It\'s merged' : one.task.state === 'dropped' ? 'You ended this work' : ui.down ? 'ae isn\'t running' : now.how === 'stopped' ? `${name} is stopped` : now.how === 'refused' ? 'You said no to the merge' : now.how === 'limit' ? `${name} waits for the usage limit` : now.how === 'turn' ? `${name} waits its turn`
-    : desk.held ? `${name}${tests ? ' and the tests have' : ' has'} begun. You're still here, as you were busy with this` : `Now: ${name}${tests ? ' and the tests' : ''}`;
+    : desk.held ? `${name}${tests ? ' and the tests have' : now.kind === 'tests' ? ' have' : ' has'} begun. You're still here, as you were busy with this` : `Now: ${name}${tests ? ' and the tests' : ''}`;
   box.className = asks ? 'you' : '';
   if (fresher('meanwhile', [one.task.id, words])) redraw(box, h('span', {}, words), button(asks ? 'Answer it' : 'Go there', () => choose(''), 'plain', { 'data-f': 'now' }));
 }
@@ -395,7 +395,7 @@ function testsParts(one, step, columns) {
     how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ae runs all the tests itself${after ? ` after ${work.called(step).replace('Tests, after ', '')}` : ''}${beside ? ', while the reviewer reads' : ''}. Nothing is merged without a full pass on exactly that commit.`),
     how === 'skipped' && h('p', { class: 'prose' }, `Not needed. ${step.why}`)));
   if (how === 'cut') part('down', [ui.trying], () => page.wrong({ how: ui.down }));
-  if (beside && beside.how === 'going') part('beside', [], () => h('p', { class: 'muted' }, 'The reviewer reads the same commit at the same time. ', see(beside)));
+  if (beside && beside.how === 'going') part('beside', [], () => h('p', { class: 'muted' }, `${work.byline(beside.stage).replace(/^t/, 'T')} reads the same commit at the same time. `, see(beside)));
   if (how === 'going') part('far', [], () => [howFar(one), sec('The last it said', h('pre', { class: 'exact tail' }, tailOf(one)))]);
   if (['failed', 'halfway'].includes(how)) {
     const next = beside ? one.stages[one.stages.indexOf(beside.stage) + 1] : null;
@@ -619,7 +619,7 @@ function stopWorker() {
 export function wire() {
   $('part').addEventListener('click', () => { ui.hint = ''; $('refused').hidden = true; }, true); // why the last press was refused
   after.typed = () => { if (ui.desk?.what === 'inbox') drawList(inbox()); };
-  said.oninput = () => { draft(said.dataset.for, said.value); grow(); if (ui.whint) { ui.whint = ''; page.changed(); } };
+  said.oninput = () => { goesOn = false; draft(said.dataset.for, said.value); grow(); if (ui.whint) { ui.whint = ''; page.changed(); } };
   $('wline').onsubmit = async (e) => {
     e.preventDefault();
     const words = said.value, key = said.dataset.for;
@@ -634,8 +634,10 @@ export function wire() {
     if (v.scrollTop === scrolled) return;
     scrolled = -1;
     const step = deskWork() && stepOn(deskWork());
+    if (!atEnd()) goesOn = false;
     ui.follow = atEnd() || (v.scrollTop < 8 && step?.kind !== 'agent');
   }, { passive: true });
+  $('view').addEventListener('input', () => { goesOn = false; });
   $('steps').addEventListener('scroll', edges, { passive: true });
   addEventListener('resize', () => { if (deskWork()) edges(); });
   $('agreed').onclick = () => choose(ui.desk.stage === 'agreed' ? '' : 'agreed');

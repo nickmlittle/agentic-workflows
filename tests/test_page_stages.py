@@ -179,3 +179,19 @@ def test_the_merge_question_has_each_point_with_the_words_of_whoever_said_so():
     assert on == "done"
     assert point == ("?On a real <b>phone</b>. Only a narrow window.2 said soClose"
                      "The builder: \"No <i>phone</i>.\"The second reviewer: \"A phone.\"")
+
+
+@pytest.mark.parametrize("busy", ["$$('wsay').value = 'Mind the email'; $$('wsay').oninput(); await settle();", AWAY])
+def test_an_answer_lets_the_pane_go_on_only_until_they_are_busy_again(busy):
+    asked = {**question("permission"), "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}], "question": "May it?", "about": {"command": "ls"}, "pick": [], "many": False, "context": "", "rev": 1}
+    after = [{**one, "decisions": [{**asked, "rev": 9, "state": "answered", "choices": ["yes"]}]} for one in (BUILDING, READING)]
+    asks = work("build", [attempt("build", state="going")], decisions=[asked], do="owner")
+    answer = """
+        let answered = 0; const clock = Date.now; Date.now = () => clock() + 5000; // a question that only just came can't be answered yet
+        answers.answer = () => { answered += 1; return { decision: ones[1].decisions[0] }; };
+        view.querySelectorAll('.choices button').find((one) => one.textContent.includes('Yes')).onclick(); await settle(); await goesOn(1);
+    """
+    quiet = screen(f"{answer} out.push(answered); await goesOn(2); out.push(on(), bar());", asks, *after)
+    assert quiet == [1, "first review", ""]
+    assert screen(f"{answer} {busy} await goesOn(2); out.push(on(), bar());", asks, *after) == [
+        "build", "First review has begun. You're still here, as you were busy with this"]

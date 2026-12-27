@@ -332,3 +332,64 @@ def test_a_fix_that_was_not_needed_says_that_the_tests_passed_too_only_if_they_d
     assert r(words, one=this) == "Skipped. The first review found nothing that has to be fixed"
     this["evidence"] = [saw("checks", "first review", **PASSED)]
     assert r(words, one=this) == "Skipped. The first review found nothing that has to be fixed, and the tests passed"
+
+
+# Odd records
+
+
+def test_runs_from_before_what_was_agreed_changed_are_not_in_the_line():
+    this = work("build", [attempt("build", state="going")], [{**saw("checks", "build", passed=False, sha=OLDER, **FAILED), "attempt": "old-1", "stage": "old"}])
+    assert [id for column in line(this) for id, *_ in column][0] == "build"
+    assert r("w.gotBroken(one, one.stages[0])", one=this) is None
+
+
+def test_a_build_whose_commit_had_passed_before_is_done_with_that_run():
+    this = work("done", [attempt("second review")], [{**saw("checks", "build", **PASSED), "attempt": "old-1", "stage": "old"}],
+                skipped=["first review", "fix", "final fixes"])
+    assert flat(line(this))["tests after build"] == ("done", "612 passed")
+
+
+def test_a_fix_that_was_skipped_after_tests_that_failed_does_not_say_that_they_passed():
+    this = work("second review", [attempt("build"), attempt("first review"), attempt("second review", state="going")],
+                [saw("checks", "first review", passed=False, **FAILED)], skipped=["fix"])
+    assert r("w.stepsOf(one).flat().find((s) => s.id === 'tests after fix').why", one=this) == (
+        "Nothing was built here, so there's nothing new to run them on.")
+
+
+def test_what_a_fix_made_before_it_was_skipped_has_its_tests_beside_the_next_review():
+    this = work("done", [attempt("build"), attempt("first review"), attempt("fix", state="stopped"), attempt("second review")],
+                [saw("checks", "first review", sha=OLDER, **PASSED), saw("checks", "second review", passed=False, sha=SHA, **FAILED)],
+                skipped=["fix", "final fixes"])
+    this["stages"][0]["sha"] = OLDER
+    columns = line(this)
+    assert ["second review", "tests after fix"] in [[id for id, *_ in column] for column in columns]
+    assert flat(columns)["tests after build"] == ("done", "612 passed") and flat(columns)["tests after fix"] == ("failed", "2 failed")
+
+
+@pytest.mark.parametrize("began", [None, "2026-03-01T11:00:00Z"])
+def test_a_repair_comes_after_the_tests_with_main_that_it_is_for_also_once_a_merge_had_begun(began):
+    failed = {**saw("checks", "done", sha=NEWER, passed=False, **FAILED), "made": "2026-03-01T10:30:00Z"}
+    this = work("repair 1", [attempt("second review"), attempt("done", state="stopped")], [saw("checks", "second review", **PASSED), failed],
+                skipped=["fix", "final fixes"], more=["repair 1"])
+    this["stages"][-2]["began"] = began
+    assert [[id for id, *_ in column] for column in line(this)][-4:] == [["tests with main 1"], ["repair 1"], ["tests after repair 1"], ["done"]]
+    assert r("w.gotBroken(one, one.stages.at(-2)).sha", one=this) == NEWER
+
+
+def test_nobody_is_at_a_fix_that_has_not_begun_while_the_tests_run():
+    this = work("fix", [attempt("build")], [saw("look", "build")], skipped=["first review"])
+    this["checking"] = running()
+    assert flat(line(this))["fix"] == ("waiting", "if needed") and at(this) == "tests after build"
+
+
+def test_a_review_no_longer_has_something_to_fix_once_the_builder_is_done_with_it():
+    this = work("final fixes", [attempt("second review"), attempt("final fixes")], [saw("look", "final fixes")], [finding("second review")])
+    assert flat(line({**this, "checking": running()}))["second review"] == ("done", "found 1")
+    came = r("w.cameOf(one, one.findings[0])", one={**this, "checking": running()})
+    assert came == {"over": False, "head": "", "text": "The builder is done. What came of it is shown after the tests."}
+
+
+def test_tests_that_were_cut_off_are_none_of_the_times_that_they_failed():
+    this = work("fix", [attempt("fix"), attempt("fix", 2)], [
+        saw("checks", "fix", passed=False, **FAILED), saw("checks", "fix", 2, passed=False, command="make check", said="", cut=True)])
+    assert r("w.failures(one, one.stages[2]).length", one=this) == 1

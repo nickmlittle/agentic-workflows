@@ -251,17 +251,18 @@ function testsOf(work) {
   if (!commandOf(work)) return [];
   const { stages } = work, now = current(work), mains = [];
   const built = stages.filter(builds).map((after) => ({ id: `tests after ${after.name}`, after, runs: [], now: false }));
-  const whose = ({ stage, sha, at }) => {
-    const from = stages.findIndex((one) => one.id === at), its = built.findLast((one) => one.after.state !== 'skipped' && stages.indexOf(one.after) <= from);
+  // One that was skipped halfway may have made something too.
+  const whose = ({ stage, sha, at, made }) => {
+    const from = stages.findIndex((one) => one.id === at), its = built.findLast((one) => (one.after.state !== 'skipped' || triesOf(work, one.after).length) && stages.indexOf(one.after) <= from);
     if (its && !(stageOf(work, stage)?.plan.role === 'ae' && its.after.sha !== sha)) return its;
     let main = mains.find((one) => one.sha === sha);
-    if (!main) mains.push(main = { id: `tests with main ${mains.length + 1}`, after: null, sha, before: stages.slice(from + 1).find((one) => one.state !== 'skipped') || stages.at(-1), runs: [], now: false });
+    if (!main) mains.push(main = { id: `tests with main ${mains.length + 1}`, after: null, sha, before: stages.find((one, i) => one.state !== 'skipped' && (i > from || !one.began || Date.parse(one.began) >= Date.parse(made))) || stages.at(-1), runs: [], now: false });
     return main;
   };
-  for (const ran of work.evidence) if (ran.kind === 'checks') whose({ stage: ran.stage, sha: ran.sha, at: whileAt(work, ran) }).runs.push(ran);
+  for (const ran of work.evidence) if (ran.kind === 'checks' && stageOf(work, whileAt(work, ran))) whose({ stage: ran.stage, sha: ran.sha, at: whileAt(work, ran), made: ran.made }).runs.push(ran); // not from before what was agreed changed
   if (work.checking) {
-    const last = work.attempts.at(-1), there = work.evidence.findLast((one) => one.kind === 'look' || one.kind === 'main' && one.passed);
-    Object.assign(whose({ stage: now.id, sha: there?.sha, at: last?.stage || now.id }), { now: true, at: last?.stage || now.id, on: there?.sha });
+    const last = work.attempts.at(-1), at = stageOf(work, last?.stage)?.id || now.id, there = work.evidence.findLast((one) => one.kind === 'look' || one.kind === 'main' && one.passed);
+    Object.assign(whose({ stage: now.id, sha: there?.sha, at }), { now: true, at, on: there?.sha });
   }
   return [...built, ...mains];
 }
@@ -270,7 +271,9 @@ function testsStep(work, its, down) {
   if (its.now) return { ...step, how: down ? 'cut' : 'going' };
   if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : last.data.cut ? 'halfway' : 'failed' };
   const before = after && work.stages.slice(0, work.stages.indexOf(after)).findLast((one) => builds(one) && one.state === 'done');
-  if (after?.state === 'skipped' || after?.state === 'done' && before?.sha === after.sha && sawFor(work, after.sha)?.passed) return { ...step, how: 'skipped', why: before ? `Nothing is different since the tests passed on ${short(before.sha)}, so ae doesn't run them again.` : 'Nothing was built here.' };
+  const known = after?.state === 'done' && sawFor(work, after.sha), passed = before && sawFor(work, before.sha)?.passed;
+  if (after?.state === 'skipped' || known?.passed && before?.sha === after.sha) return { ...step, how: 'skipped', why: passed ? `Nothing is different since the tests passed on ${short(before.sha)}, so ae doesn't run them again.` : 'Nothing was built here, so there\'s nothing new to run them on.' };
+  if (known) return { ...step, last: known, sha: known.sha, how: known.passed ? 'done' : 'failed' };
   return { ...step, how: 'waiting' };
 }
 /** The line: a list of columns, each with what goes on at the same time. `more` is as for `stands`. */
@@ -290,7 +293,7 @@ function howStage(work, stage, more, all) {
   if (stage.state === 'done') return builds(stage) && !commandOf(work) ? 'unsure' : 'done'; // whether it works is at the tests
   const { how } = stands(work, stage, more), last = triesOf(work, stage).at(-1);
   // Whoever was at it is done, and only the tests aren't.
-  if (how === 'going' && all.some((one) => one.now)) return stage.plan.role === 'ae' ? 'waiting' : last && last.state !== 'going' ? 'done' : how;
+  if (how === 'going' && all.some((one) => one.now)) return stage.plan.role === 'ae' || !last ? 'waiting' : last.state !== 'going' ? 'done' : how;
   return how;
 }
 /** Whether ae runs the tests while someone reads, or is about to. No change says how far they are, so it has to be asked. */
@@ -310,6 +313,8 @@ const theStage = (stage) => (stage.name === 'final fixes' ? 'the final fixes' : 
 /** How long whoever did a stage was at it, without the time in between. */
 export const spent = (work, stage) => triesOf(work, stage).reduce((sum, one) => sum + (one.ended && one.state !== 'going' ? secsOf(one.began, one.ended) : 0), 0);
 
+/** Whether whoever fixes what this review found is done, and only the tests aren't. */
+const handedIn = (work, stage) => { const now = current(work); return onlyTests(work) && answers(now) && reviewBefore(work, now) === stage; };
 /** The few words under a step's name: [words, how]. `at` is now. */
 export function under(work, step, { at = Date.now(), until, clock = () => '' } = {}) {
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
@@ -320,7 +325,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '' } =
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : saidYes(work) ? 'going on' : 'getting ready'];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
   if (how === 'going') return [tries.length ? `${about(Math.max(0, at - Date.parse(tries.at(-1).began)) / 1000)}${again}` : 'starting'];
-  if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => !cameOf(work, one).over) ? `${found.length} to fix` : `found ${found.length}`]; }
+  if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => !cameOf(work, one).over) && !handedIn(work, stage) ? `${found.length} to fix` : `found ${found.length}`]; }
   return [`${about(spent(work, stage))}${again}`];
 }
 
@@ -349,7 +354,7 @@ export function cameOf(work, finding) {
   }
   if (finding.state === 'left') return { over: true, head: 'Left as it is', text: finding.came };
   const now = current(work), at = answers(now) && !isOver(now) && triesOf(work, now).length && reviewBefore(work, now)?.id === finding.stage;
-  return { over: false, head: '', text: finding.weight === 'note' ? 'Too small to have it fixed.' : at ? 'The builder is at it now.' : 'Nothing has been done about it yet.' };
+  return { over: false, head: '', text: finding.weight === 'note' ? 'Too small to have it fixed.' : at ? (triesOf(work, now).at(-1).state === 'finished' ? 'The builder is done. What came of it is shown after the tests.' : 'The builder is at it now.') : 'Nothing has been done about it yet.' };
 }
 /** "1 must fix, 2 should fix and 1 observation". */
 export function sumOf(list) {
@@ -477,7 +482,7 @@ export function mergeAsks(decision, work) {
     first: has('first') ? { id: 'first', name: 'I want something else first', detail: 'Then it isn\'t merged. You\'re asked again afterwards.', label: 'What do you want first?', go: 'Don\'t merge, do this first' } : null,
   };
 }
-const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(stage.name)).replace('review', 'reviewer') : 'builder'}`;
+export const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(stage.name)).replace('review', 'reviewer') : 'builder'}`;
 
 /** What nobody checked, by what it's about. The last reviewer says which remarks belong together, by the numbers it was
  *  given: those of the stages before it, and then its own. That's an agent's word, so whatever it leaves out, gets wrong or
