@@ -1,6 +1,6 @@
 # Working on ae
 
-The design is in `docs/superpowers/specs/2026-12-24-ae-design.md`.
+The target is [PRODUCT.md](PRODUCT.md). The older design is in `docs/superpowers/specs/2026-12-24-ae-design.md`: where they differ, PRODUCT.md wins.
 
 ## Checks
 
