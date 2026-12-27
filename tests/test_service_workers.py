@@ -430,6 +430,31 @@ def test_what_it_may_never_run_is_refused_without_asking(run, tree, home, role, 
     assert not [event for event in heard(one, "did") if event.worked]
 
 
+def test_a_builder_settles_a_conflict_with_main_only_if_its_job_says_so(run, start, tree, home):
+    main, started = tree.parent / "shop", start(merges=True)
+
+    def git(*words, at=tree):
+        return subprocess.run(["git", *words], cwd=at, capture_output=True, text=True,
+                              env={**program.environment("a", "b"), **started.env})
+
+    git("config", "--global", "rerere.enabled", "true")  # which writes in the project's own git folder
+    for at in (main, tree):
+        (at / "till.py").write_text(f"in {at.name}", encoding="utf-8")
+        git("add", ".", at=at), git("commit", "-qm", "Till", at=at)
+    for merges in (False, True):
+        one = run("run git merge main", merges=merges)
+        outcome = ended(one)
+        assert not heard(one, "asks") and outcome.how == "unreadable"
+        assert ("done" in [event.text for event in heard(one, "said")]) == merges
+
+    assert git("merge", "main").returncode == 1
+    (tree / "till.py").write_text("both", encoding="utf-8")
+    git("add", "till.py")
+    assert git("merge", "--continue").returncode == 0  # without an editor
+    assert len(git("log", "-1", "--format=%P").stdout.split()) == 2
+    assert not (main / ".git/rr-cache").exists()
+
+
 def test_a_builder_edits_in_its_worktree_without_asking_and_nowhere_else(run, tree, role):
     for file, may in (("till.py", role == "builder"), ("../shop/till.py", False), (".claude/settings.json", False),
                       (".git", False)):

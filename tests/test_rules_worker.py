@@ -57,6 +57,19 @@ def test_one_that_cannot_be_read_says_what_is_wrong(role, given, wrong):
     assert worker.read(role, given) == ({}, wrong)
 
 
+def test_only_a_builder_that_is_told_to_merges_and_only_into_its_own_branch():
+    def refused(command, *given):
+        return commands.is_one_of(command, worker.never(*given))
+
+    for command in ("git merge main", "git merge --no-edit 1a2b3c", "git -c a.b=c merge main"):
+        assert refused(command, "builder") and refused(command, "reviewer") and refused(command, "reviewer", True)
+        assert not refused(command, "builder", True)
+    for command in ("gh pr merge 3", "gh -R a/b pr merge 3", "git pull origin main", "git push", "ae ticket status 1 done"):
+        assert refused(command, "builder", True), command
+    assert "`git merge`" in worker.told("builder", False, True) and "`git merge`" not in worker.told("builder", False)
+    assert not worker.needs_no_yes("builder", "git merge main")  # without a sandbox it's asked about
+
+
 # Without a sandbox
 
 @pytest.mark.parametrize("command", [

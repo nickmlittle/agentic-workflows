@@ -37,13 +37,14 @@ LIMIT, SIGNED_OUT = sessions.LIMIT, sessions.SIGNED_OUT
 # first over what it kept in the system's own store. A git without helpers doesn't ask those either.
 NOT_SIGNED_IN = {
     "GH_TOKEN": "none", "GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "none", "GITHUB_ENTERPRISE_TOKEN": "",
-    "SSH_AUTH_SOCK": "", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+    "SSH_AUTH_SOCK": "", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GCM_INTERACTIVE": "never",
     "GIT_SSH_COMMAND": "ssh -F none -o BatchMode=yes -o IdentityAgent=none -o IdentityFile=none",
 }
 GIT_SETTINGS = {
     "credential.helper": "",  # which forgets all that were named before
     "core.askPass": "",
     "gc.auto": "0", "maintenance.auto": "false",  # it can't tidy up the repository
+    "rerere.enabled": "false",  # it's kept with the project, which is shut
     "commit.gpgSign": "false", "tag.gpgSign": "false",  # it doesn't get the owner's key
 }
 
@@ -64,6 +65,7 @@ class Job:
     model: str = AUTO
     effort: str = AUTO
     network: bool = False  # only if the work that the owner approved says so
+    merges: bool = False  # a builder may `git merge` into its own branch, to settle a conflict with main
     most: float = HOUR  # seconds, without those it waits for the owner
     session: str = ""  # the conversation to go on with
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
@@ -342,11 +344,11 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
     def unasked(command: str) -> bool:
         return worker.needs_no_yes(job.role, command, job.standing, lambda place: box.may_read(folder / place))
 
-    never = worker.NEVER[job.role]
+    never = worker.never(job.role, job.merges)
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network), tools=(report,),
+        instructions=worker.told(job.role, job.network, job.merges), tools=(report,),
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env=_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),

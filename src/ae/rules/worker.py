@@ -15,6 +15,7 @@ NEVER = {
     BUILDER: (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, "git send-pack *", *lead.BY_HAND),
     REVIEWER: lead.NEVER,
 }
+MERGES_HERE = ("git merge *", "git -* merge *")  # into the branch it's on
 # What sets up an AI tool in a project. It can make one run something, and not in a sandbox.
 SETS_UP_TOOLS = (".claude", ".codex", ".agents", ".mcp.json")
 # In the owner's home folder: sign-ins and keys.
@@ -116,7 +117,7 @@ ROLE = {
 You build. You're in a folder of your own, on a branch of your own.
 
 - Write only in this folder. Commit your work here, on the branch you're on. Don't make another.
-- You can't push, merge or change a ticket. ae does that once the owner has agreed.
+- {merging}
 - You can't change how AI tools are set up here ({shut}).
 - Do what was asked and nothing more. If you see something else that needs doing, put it in `left`.
 - Tests may start a server on this laptop (127.0.0.1) and talk to it. If that's refused, say so in your report.
@@ -129,6 +130,11 @@ You review someone else's work. You only read: nothing here can be changed by yo
 something, loses something or isn't what was asked. Don't make up findings to have some.
 - You can't fix, commit, push, or answer for the owner.""",
 }
+NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
+MERGING = (
+    "You may use `git merge` to bring what you were told to into your own branch, settle what clashes and commit "
+    "that. You can't push, merge anything elsewhere or change a ticket: ae does that once the owner has agreed."
+)
 REMINDER = (
     "Your turn ended without a report, so nobody knows how it went. If you're done, or can't go on, call "
     "`report` now. If not, go on, and call it at the end."
@@ -136,9 +142,16 @@ REMINDER = (
 GO_ON = "You were stopped in the middle of this. Look at how things are, go on from there, and report at the end."
 
 
-def told(role: str, network: bool) -> str:
+def never(role: str, merges: bool = False) -> tuple[str, ...]:
+    """What it may not run. `merges` is for a builder that has to settle a conflict with main."""
+    return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
+
+
+def told(role: str, network: bool, merges: bool = False) -> str:
     """Its instructions, for the whole conversation."""
-    own = ROLE[role].format(shut=", ".join(SETS_UP_TOOLS)) if role == BUILDER else ROLE[role]
+    own = ROLE[role]
+    if role == BUILDER:
+        own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
     return f"{own}\n\n{BOTH.format(network=ONLINE if network else OFFLINE)}"
 
 

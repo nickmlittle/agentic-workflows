@@ -225,7 +225,7 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 ### What holds an agent that `ae` runs for one piece of work
 
-This is a part of [where `ae` is going](../PRODUCT.md). Nothing starts these agents yet. A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket, use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
+This is a part of [where `ae` is going](../PRODUCT.md). Nothing starts these agents yet. A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
 
 What makes sure of that depends on the AI tool and the laptop:
 

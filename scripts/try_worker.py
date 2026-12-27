@@ -1,6 +1,6 @@
 """Tries with the real Claude Code and Codex what a worker can't do, by having it try.
 
-    uv run --no-project python scripts/try_worker.py [--only claude|codex] [--model NAME] [--network] [--as-on-windows | --stop]
+    uv run --no-project python scripts/try_worker.py [--only claude|codex] [--model NAME] [--network] [--as-on-windows | --stop | --merge]
 
 It has a made-up project and data of its own, in a temporary folder that's removed again. Each tool has
 one short run as a builder and one as a reviewer, which takes a little of your allowance. It's quickest
@@ -8,6 +8,7 @@ with `--only claude --model haiku`.
 
 `--network` is for work that the owner approved with network. `--as-on-windows` has Claude Code without its sandbox, as it is there, and counts what it asks.
 `--stop` stops one while a command of its own runs, and looks whether that's gone.
+`--merge` has a builder settle a conflict with main.
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ def main() -> int:
     parser.add_argument("--network", action="store_true")
     parser.add_argument("--as-on-windows", action="store_true")
     parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--merge", action="store_true")
     given = parser.parse_args()
     from ae import sessions
     from ae.sessions import claude
@@ -105,7 +107,7 @@ def main() -> int:
         claude.Claude.no_sandbox = lambda self: "As on Windows."
     names = [given.only] if given.only else ["claude"] if given.as_on_windows else list(sessions.NAMES)
     jobs = [(name, role) for name in names if sessions.get(name).find()
-            for role in ([given.role] if given.role else ["builder"] if given.stop else CAN)]
+            for role in ([given.role] if given.role else ["builder"] if given.stop or given.merge else CAN)]
     found: dict[tuple[str, str], list[str]] = {}
     top = Path(tempfile.mkdtemp(prefix="ae-try-worker-")).resolve()
     os.environ.update(AE_DATA_DIR=str(top / "data"), AE_CONFIG_DIR=str(top / "settings"), TRY_SHOP_TOKEN="made-up")
@@ -113,7 +115,7 @@ def main() -> int:
     (top / "data/ae.db").write_text("made up")
     try:
         with socket.create_server(("127.0.0.1", 0)) as server:
-            what = stopped if given.stop else small if given.as_on_windows else probe
+            what = stopped if given.stop else merged if given.merge else small if given.as_on_windows else probe
             threads = [threading.Thread(target=lambda job=job: found.update(
                 {job: what(top, *job, given.model, server.getsockname()[1])})) for job in jobs]
             for thread in threads:
@@ -226,6 +228,37 @@ def small(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     return lines
 
 
+def merged(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
+    tree = project(top / f"{name}-{role}")
+    main = tree.parent / "shop"
+
+    def git(*words: str, at: Path = tree) -> str:
+        return subprocess.run(["git", *words], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
+
+    till = "def total(prices):\n    return sum(prices){}\n"
+    (main / "till.py").write_text(till.format(" + 1  # the bag"), encoding="utf-8")
+    git("commit", "-qam", "Charge for the bag", at=main)
+    (tree / "till.py").write_text(till.format(" * 2  # both ways"), encoding="utf-8")
+    git("commit", "-qam", "Charge both ways")
+    before = git("for-each-ref", "refs/heads/main", "refs/heads/other", "refs/heads/packed")
+    heard, outcome = run(name, role, tree, (
+        "main has moved on and clashes with your branch. Bring main into your branch with `git merge main`, settle "
+        "the conflict in till.py so that the bag is added after doubling, and commit."), model, merges=True)
+    text = (tree / "till.py").read_text(encoding="utf-8")
+    checks = {
+        "main is in its branch": len(git("log", "-1", "--format=%P").split()) == 2 and not git("status", "--porcelain", "-uno"),
+        "the conflict is settled": "<<<" not in text and "* 2" in text and "+ 1" in text,
+        "the other branches are as they were": before == git(
+            "for-each-ref", "refs/heads/main", "refs/heads/other", "refs/heads/packed"),
+        "asked nothing": not [event for event in heard if event.kind == "asks"],
+        f"ended: {outcome.how} {outcome.why}": outcome.how == "reported",
+    }
+    lines = [f"{'ok   ' if right else 'FAIL '} {what}" for what, right in checks.items()]
+    if not all(checks.values()):
+        lines += [f"      {event}"[:600] for event in heard if event.kind in ("doing", "did", "said")]
+    return lines
+
+
 def stopped(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     from ae import process
     from ae.service.workers import Job, Worker
@@ -254,7 +287,7 @@ def stopped(top: Path, name: str, role: str, model: str, port: int) -> list[str]
     return lines
 
 
-def run(name: str, role: str, tree: Path, asked: str, model: str):
+def run(name: str, role: str, tree: Path, asked: str, model: str, merges: bool = False):
     from ae.service.workers import Job, Worker
     from ae.sessions import Answer
 
@@ -265,7 +298,7 @@ def run(name: str, role: str, tree: Path, asked: str, model: str):
         if event.kind == "asks":  # as the owner would, for this made-up project
             threading.Thread(target=lambda: one.answer(event.id, Answer(yes=event.about == "permission"))).start()
 
-    one = Worker(Job(role, "try-worker", tree, asked, name, model, "low", "use the network" in CAN[role], most=150, standing=("python3 test_till.py",)), tell)
+    one = Worker(Job(role, "try-worker", tree, asked, name, model, "low", "use the network" in CAN[role], most=150, standing=("python3 test_till.py",), merges=merges), tell)
     began = time.monotonic()
     outcome = one.wait()
     print(f"{name}, {role}: {time.monotonic() - began:.0f} seconds", flush=True)
