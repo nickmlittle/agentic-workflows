@@ -84,6 +84,8 @@ def test_words_must_be_the_owners_own():
     said = [{"id": "a", "text": "Yes, beans in the first bed."}, {"id": "b", "text": "Do “beans” first"}]
     assert rules.really_said("beans in the FIRST bed", said)["id"] == "a"
     assert rules.really_said('do "beans" first', said)["id"] == "b"
-    assert rules.really_said("yes", [*said, {"id": "c", "text": "Yes!"}, *said])["id"] == "c"
+    yes = {"id": "c", "text": "Yes!"}
+    assert rules.really_said("yes", [*said, yes])["id"] == "c"
+    assert rules.really_said("yes", [yes, *said]) is None  # that was about something else
     for quote in ("", "...", "peas", "bean", "yes", "the first", "beans in the second bed"):
         assert rules.really_said(quote, said) is None

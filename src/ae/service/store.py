@@ -305,12 +305,11 @@ class Store:
                                    else "It was settled without your answer.", id)
             elif kind == "turn_ended":
                 how = event.get("how") or "failed"
-                last = self._all("entry", "session = ?", session, order="place DESC LIMIT 1")
-                cut = bool(last) and last[0]["by"] == "lead" and last[0]["kind"] in ("message", "activity")
                 self._stopped(session, "done" if how == "finished" else "cut off")
                 self._put("session", session, state="ready")
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
-                    self.trouble(conversation, how, event.get("why") or "", event.get("until") or "", cut)
+                    self.trouble(conversation, how, event.get("why") or "", event.get("until") or "",
+                                 bool(event.get("cut")))
                 elif how != "finished":
                     self._note(conversation, session, event.get("why") or "",
                                {"how": how, "until": event.get("until") or ""})

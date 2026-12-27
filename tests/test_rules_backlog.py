@@ -36,12 +36,18 @@ def test_a_new_ticket():
 @pytest.mark.parametrize("change, what", [
     ({"priority": "high"}, "Raise 7 to high"), ({"priority": "low"}, "Lower 7 to low"),
     ({"status": "ready"}, "Set 7 to ready"), ({"text": "New"}, "Rewrite 7"), ({"title": "New"}, "Rewrite 7"),
-    ({"comment": "Beans"}, "Add to 7"), ({"priority": "low", "status": "later"}, "Change 7, and set it to later"),
+    ({"comment": "Beans"}, "Add to 7"), ({"priority": "low", "status": "later"}, "Lower 7 to low, and set it to later"),
     ({"text": "New", "status": "done"}, "Rewrite 7, and set it to done"),
-    ({"parent": "8"}, "Add to 7"),
+    ({"parent": "8"}, "Add to 7"), ({"touches": "beds"}, "Change 7"),
+    ({"text": "New", "priority": "high", "comment": "x"}, "Rewrite 7, and raise it to high, and add to it"),
 ])
 def test_an_edit_is_called_what_it_does(change, what):
     assert plan(kind="edit", ticket="7", **change)["what"] == what
+
+
+def test_taking_something_away_is_not_called_adding():
+    assert plan(kind="edit", ticket="8", blocked_by=[])["what"] == "Change what 8 belongs to or waits for"
+    assert plan(kind="edit", ticket="9", parent="")["what"] == "Change what 9 belongs to or waits for"
 
 
 def test_an_edit_shows_all_that_it_does_and_does_no_more():

@@ -230,7 +230,7 @@ def test_an_id_that_comes_back_later_is_something_else(store, chat, session):
 def test_a_turn_that_did_not_finish_says_so_and_keeps_its_words(store, chat, session, how):
     store.record(session, {"kind": "turn_began"})
     store.record(session, {"kind": "saying", "id": "m1", "text": "Half a"})
-    store.record(session, {"kind": "turn_ended", "how": how, "why": "Because.", "until": "18:00"})
+    store.record(session, {"kind": "turn_ended", "how": how, "why": "Because.", "until": "18:00", "cut": True})
     half, note = entries(store, chat)
     assert (half["text"], half["state"]) == ("Half a", "cut off")
     assert (note["kind"], note["by"], note["text"]) == ("note", "ae", "Because.")

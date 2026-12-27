@@ -13,7 +13,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any, Callable
 
-from ae import agents, files, sessions, settings
+from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, lead
 from ae.service import Runner, making
@@ -349,7 +349,7 @@ class Lead:
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"])), self._store.briefing(row["id"]) or self._briefing()]),
             tools=Desk(self._store, project, self._conversation).tools(),
             limits=sessions.Limits(
-                edits=False, never=lead.NEVER, may_read=self._may_read(project),
+                edits=False, never=(*lead.NEVER, *_aliases(folder)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder),
         )
         if row["state"] != "starting":
@@ -378,6 +378,7 @@ class Lead:
             session.stop()
 
     def _begin_row(self, tool: str = "") -> Row:
+        self._cut_off = False  # a new one has said nothing yet
         if not tool:
             chosen = settings.load_settings().tool
             tool = chosen if chosen in sessions.NAMES else USUAL
@@ -452,6 +453,8 @@ class Lead:
                 told.update(how=AE_STOPPED, why="")
             elif isinstance(event, sessions.Ended):
                 told["why"] = ""
+        if isinstance(event, sessions.TurnEnded):
+            told["cut"] = self._spoke or self._goes_on
         self._store.record(row, told)
         if isinstance(event, sessions.TurnBegan):
             self._busy = True
@@ -464,7 +467,7 @@ class Lead:
                     self._cut_off = event.how == sessions.LIMIT
                 else:
                     self._store.give_back(self._given, self._told)
-                    self._cut_off = self._goes_on and event.how == sessions.LIMIT
+                    self._cut_off = self._goes_on
                 self._held_until = UNTIL_ASKED
                 if event.how == sessions.LIMIT:
                     self._held_until = event.until or self._leads.clock() + LIMIT_AGAIN
@@ -522,6 +525,14 @@ class Lead:
                 options=[{"id": decisions.YES, "label": "Yes, I trust it"},
                          {"id": decisions.NO, "label": "No, don't start a lead here"}],
             )
+
+
+def _aliases(folder: Path) -> tuple[str, ...]:
+    """What the owner's own git calls the things a lead never does."""
+    with suppress(AeError, OSError):  # without git there are none
+        told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
+        return commands.aliases(told.stdout, lead.NEVER)
+    return ()
 
 
 def _as_answer(answers: list[Row]) -> sessions.Answer:

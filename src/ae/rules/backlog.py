@@ -137,27 +137,31 @@ def _edit(change, tickets, allowed, why) -> Row:
         then.append(f"A comment: {comment}")
     if "status" in fields:
         steps.append({"do": "status", "ticket": id, "status": fields["status"]})
+    fewer = bool(edit["not_blocked_by"] or edit["no_parent"] or link["parent"] and ticket["parent"])
     if not steps:
         raise AeError(f"That leaves ticket {id} as it is.")
     saw = {field: value for field, value in saw.items() if field in fields or field in LINKS}
-    return {"what": _edit_named(id, ticket, fields, len(then)), "title": ticket["title"],
+    return {"what": _edit_named(ticket, fields, fewer, bool(comment or link["parent"] or link["blocked_by"])), "title": ticket["title"],
             "now": "\n".join(now) or "Without that comment.", "then": "\n".join(then), "steps": steps, "saw": {id: saw}}
 
 
-def _edit_named(id: str, ticket: Mapping[str, Any], fields: Mapping[str, str], count: int) -> str:
+def _edit_named(ticket: Mapping[str, Any], fields: Mapping[str, str], fewer: bool, more: bool) -> str:
+    """All that it does, as the owner may not open the exact change."""
+    was, to, does = ticket["priority"], fields.get("priority"), []
     if "text" in fields or "title" in fields:
-        return f"Rewrite {id}{_and_status(fields)}"
-    if count == 1 and "priority" in fields:
-        was, to = ticket["priority"], fields["priority"]
-        if was in PRIORITIES and to in PRIORITIES:
-            return f"{'Raise' if PRIORITIES.index(to) > PRIORITIES.index(was) else 'Lower'} {id} to {to}"
-    if count == 1 and "status" in fields:
-        return f"Set {id} to {fields['status']}"
-    return f"Change {id}{_and_status(fields)}" if fields or count > 1 else f"Add to {id}"
-
-
-def _and_status(fields: Mapping[str, str]) -> str:
-    return f", and set it to {fields['status']}" if "status" in fields else ""
+        does.append("rewrite {}")
+    if to and was in PRIORITIES and to in PRIORITIES:
+        does.append(f"{'raise' if PRIORITIES.index(to) > PRIORITIES.index(was) else 'lower'} {{}} to {to}")
+    elif to or "type" in fields or "touches" in fields:
+        does.append("change {}")
+    if fewer:
+        does.append("change what {} belongs to or waits for")
+    elif more:
+        does.append("add to {}")
+    if "status" in fields:
+        does.append(f"set {{}} to {fields['status']}")
+    first, *others = [one.format(ticket["id"] if not number else "it") for number, one in enumerate(does)]
+    return ", and ".join([first[0].upper() + first[1:], *others])
 
 
 def _drop(change, tickets, allowed, why) -> Row:
@@ -199,8 +203,8 @@ def _split(change, tickets, allowed, why) -> Row:
     drafts = [_draft(one, tickets, allowed) for one in parts]
     first = _edit({**change, "comment": ""}, tickets, allowed, why)
     number = NUMBERS.get(len(drafts) + 1, str(len(drafts) + 1))
-    status = {step["do"]: step["status"] for step in first["steps"] if step["do"] == "status"}
-    return {"what": f"Split {ticket['id']} in {number}{_and_status(status)}", "title": ticket["title"],
+    status = [f", and set it to {step['status']}" for step in first["steps"] if step["do"] == "status"]
+    return {"what": "".join([f"Split {ticket['id']} in {number}", *status]), "title": ticket["title"],
             "now": first["now"], "then": "\n".join([first["then"], *(f"New: {_described(one)}" for one in drafts)]),
             # The new ones first, so that nothing's lost if it stops halfway.
             "steps": [*({"do": "new", "draft": one} for one in drafts), *first["steps"]], "saw": first["saw"]}

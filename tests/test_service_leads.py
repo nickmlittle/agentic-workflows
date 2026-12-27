@@ -721,6 +721,7 @@ def test_an_answer_that_met_the_limit_is_told_again(bench, chat):
     bench.answer(bench.question("question"), ["1"])
     bench.note(chat, "limit")
     bench.until(lambda: bench.store.untold(chat), "the answer back")
+    assert not bench.note(chat, "limit")["data"]["cut"]  # the lead had said all it wanted to
     bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
     later(bench, chat)
     bench.hears(chat, "Beans or peas?")
@@ -744,6 +745,47 @@ def test_what_a_limit_cut_off_goes_on_by_itself_whatever_comes_between(bench, ch
     later(bench, chat)
     bench.hears(chat, "The rest")
     assert bench.tool.last.got[-1] == f"[from ae] {lead_rules.GO_ON}"
+
+
+@pytest.mark.parametrize("how", ["fresh", "lost"])
+def test_a_new_lead_does_not_go_on_with_what_another_was_saying(bench, chat, how):
+    bench.tool.answer = limit(bench, "Half an ans")
+    bench.say(chat, "Tell me")
+    bench.note(chat, "limit")
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    if how == "fresh":
+        bench.leads.fresh(chat)
+    else:
+        bench.leads._of(chat)._end_session()
+        bench.tool.lost = True
+        later(bench, chat)
+    bench.note(chat, "fresh")
+    bench.say(chat, "Hello")
+    bench.now += 200
+    bench.leads._of(chat).wake()
+    bench.hears(chat, "Hello")
+    assert bench.tool.last.got == ["Hello"]
+
+
+def test_what_was_cut_off_goes_on_after_signing_in_too(bench, chat):
+    bench.tool.answer = limit(bench, "Half an ans")
+    bench.say(chat, "Tell me")
+    bench.note(chat, "limit")
+    bench.tool.answer = lambda session, text: session.ends(sessions.SIGNED_OUT)
+    later(bench, chat)
+    bench.note(chat, "signed out")
+    bench.tool.answer = lambda session, text: session.says("The rest")
+    bench.leads.again(chat)
+    bench.hears(chat, "The rest")
+
+
+def test_a_lead_never_has_the_owners_own_names_for_a_commit(bench, git, repo):
+    git("config", "alias.ci", "commit -v", cwd=repo)
+    chat = bench.project("Shop", [repo])
+    bench.leads.opened(chat)
+    bench.answer(bench.question("trust"), ["yes"])
+    bench.until(lambda: bench.tool.opened, "the lead")
+    assert "git ci *" in bench.tool.last.start.limits.never
 
 
 def test_a_standing_yes_to_what_was_just_stopped_harms_nothing(bench, asking):
