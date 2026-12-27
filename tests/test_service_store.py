@@ -12,8 +12,6 @@ from ae.errors import AeError
 from ae.service import schema
 from ae.service.store import Store
 
-pytestmark = pytest.mark.system
-
 
 @pytest.fixture
 def path(home):

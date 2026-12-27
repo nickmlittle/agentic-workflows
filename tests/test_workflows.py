@@ -1,9 +1,11 @@
 """What the workflows on GitHub have to keep to, for `Ready to merge` to be right."""
 
+import ast
 import re
 import runpy
 from pathlib import Path
 
+import conftest
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -54,13 +56,16 @@ def test_each_job_runs_when_the_sorting_says_so_and_only_then(name):
 
 def test_checks_leaves_out_its_tests_only_at_a_clear_no():
     conditions = re.findall(r"^        if: (.+)$", CHECKS["checks"], re.M)
-    assert set(conditions) == {"steps.needs.outputs.tests != 'no'", "${{ !cancelled() }}"}
+    assert set(conditions) == {"steps.needs.outputs.tests != 'no'", "${{ !cancelled() && steps.needs.outcome == 'success' }}"}
     assert "\n    if:" not in CHECKS["checks"] and "continue-on-error" not in "".join(CHECKS.values())
 
 
 def test_every_pull_request_is_checked():
     text = (FOLDER / "checks.yml").read_text(encoding="utf-8")
-    assert "\non:\n  pull_request:\n\n" in text  # with no branches or paths left out
+    trigger = text.split("\non:\n")[1].split("\n\n")[0]
+    assert re.sub(r" +#.*\n", "", trigger) == (  # with no branches or paths left out
+        "  pull_request:\n    types: [opened, synchronize, reopened, edited]"  # `edited`: another base
+    )
 
 
 @pytest.mark.parametrize("job", EVERY_JOB)
@@ -103,6 +108,30 @@ def test_what_others_wrote_is_pinned_and_gets_no_password(path):
         assert action.startswith("./.github/workflows/") or re.search(r"@[0-9a-f]{40}$", action)
     assert text.count("actions/checkout@") == text.count("persist-credentials: false")
     assert "pull_request_target" not in text and "secrets" not in text and ": write" not in text
+
+
+@pytest.mark.parametrize("job", ["windows", "mac"])
+def test_what_checks_leaves_out_runs_on_the_other_systems(job):
+    """So a change to a slow test can count on these: see `by_its_marks`."""
+    assert re.findall(r'pytest .*-m "(.+?)"', CHECKS["checks"]) == ["not old and not slow"]
+    assert re.findall(r'pytest .*-m "(.+?)"', CHECKS[job]) == ["not old and not git"]
+
+
+def test_only_a_real_mark_keeps_a_file_from_being_loaded():
+    """`conftest.py` goes by the text, which is quick. Here it's compared with the code."""
+    for path in (REPO / "tests").glob("test_*.py"):
+        text = path.read_text(encoding="utf-8")
+        marks = [
+            ast.unparse(line.value) for line in ast.parse(text).body
+            if isinstance(line, ast.Assign) and ast.unparse(line.targets[0]) == "pytestmark"
+        ]
+        assert bool(conftest.OLD.search(text)) == ("pytest.mark.old" in " ".join(marks)), path.name
+
+
+def test_the_privacy_check_after_merging_is_not_for_a_tag():
+    """A new tag has no commit before it to start from."""
+    job = jobs(FOLDER / "everything.yml")["privacy"]
+    assert "\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in job
 
 
 def test_everything_leaves_out_no_test():

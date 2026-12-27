@@ -58,9 +58,10 @@ def test_a_file_with_no_rule_says_so():
     ("text", "needed"),
     [
         ("def test_a(): pass", set()),
-        ("pytestmark = pytest.mark.system", {"windows"}),
+        ("@pytest.mark.slow", {"windows"}),
+        ("pytestmark = pytest.mark.git", {"everything"}),
         ("@pytest.mark.skipif(True, reason='x')", {"windows"}),
-        ("pytestmark = [pytest.mark.system, pytest.mark.old]", {"everything"}),
+        ("pytestmark = [pytest.mark.slow, pytest.mark.old]", {"everything"}),
     ],
 )
 def test_a_test_file_goes_by_its_marks(text, needed):
@@ -74,6 +75,8 @@ def test_a_test_file_goes_by_its_marks(text, needed):
         "signal.signal(signal.SIGBREAK, stop)", "file.chmod(0o600)", "import subprocess",
         "with files.lock(path):", "os.replace(new, old)", "datetime.now(timezone.utc)",
         "time.sleep(1)", "server.shutdown()", 'if sys.platform == "win32":', "print('✓')",
+        "run(['git', 'status'])", "if path.exists():", "new.replace(old)", "sleep(5)",
+        "HTTPServer(at, Handler)", "server.bind(at)", "import msvcrt", "import ctypes",
         'print("\\u2713")', "git('worktree', 'add')", "ThreadingHTTPServer(('127.0.0.1', 0))",
     ],
 )
@@ -88,6 +91,10 @@ def test_words_that_differ_between_systems_need_windows(line):
 )
 def test_ending_programs_and_what_only_a_mac_does_need_a_mac(line):
     assert look("src/ae/errors.py", "", [line])[0] == {"windows", "mac"}
+
+
+def test_changing_words_in_a_text_needs_nothing_more():
+    assert look("src/ae/errors.py", "", ["said = said.replace('a', 'b')"])[0] == set()
 
 
 def test_words_in_a_document_need_nothing():
@@ -120,13 +127,13 @@ def pull_request(repo, git, tmp_path):
         git("merge", "--no-ff", "-m", "Merge", "change", cwd=repo)
         return run(repo)
 
-    def run(folder):
+    def run(folder, *args):
         output = tmp_path / "output"
         output.write_text("", encoding="utf-8")
         env = {**os.environ, "GITHUB_OUTPUT": str(output)}
         env.pop("GITHUB_STEP_SUMMARY", None)
         done = subprocess.run(
-            [sys.executable, str(SCRIPT)], cwd=folder, env=env, capture_output=True, encoding="utf-8"
+            [sys.executable, str(SCRIPT), *args], cwd=folder, env=env, capture_output=True, encoding="utf-8"
         )
         told = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
         return done, told
@@ -183,6 +190,16 @@ def test_a_test_that_was_deleted_goes_by_the_marks_it_had(pull_request, repo, gi
     commit(git, repo, {"tests/test_a.py": "pytestmark = pytest.mark.old\n"})
     _, told = pull_request({"tests/test_a.py": None})
     assert json.loads(told["needed"]) == ["checks", "everything"]
+
+
+def test_before_pushing_it_goes_by_what_was_committed_here(pull_request, repo, git):
+    git("branch", "there", cwd=repo)
+    pull_request({"src/ae/process.py": "x = 1\n"})
+    git("switch", "there", cwd=repo)
+    commit(git, repo, {"something.new": "x\n"})  # main moved on
+    git("switch", "change", cwd=repo)
+    _, told = pull_request.run(repo, "there")
+    assert json.loads(told["needed"]) == ["checks", "windows", "mac"]
 
 
 def test_an_awkward_name_is_still_seen(pull_request):

@@ -3,6 +3,8 @@ name: Checks
 # What a pull request has to pass before it can merge. CONTRIBUTING.md says what runs when.
 on:
   pull_request:
+    # Also when it's edited, as it may then go to another branch, and what it needs depends on that.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -44,7 +46,7 @@ jobs:
         if: steps.needs.outputs.tests != 'no'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.10" # the oldest that ae runs on
+          python-version: "3.10" # the oldest that the new engine runs on
           enable-cache: false
       - name: Get what the tests need
         if: steps.needs.outputs.tests != 'no'
@@ -59,7 +61,7 @@ jobs:
           exit $result
       - name: How long it took
         id: times
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.needs.outcome == 'success' }}
         env:
           TESTS: ${{ steps.tests.outputs.took }}
         run: python3 scripts/checks/times.py report.xml
@@ -84,7 +86,7 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "system and not old" --durations=15
+        run: uv run --no-sync pytest -m "not old and not git" --durations=15
 
   mac:
     name: Mac
@@ -105,7 +107,7 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "system and not old" --durations=15
+        run: uv run --no-sync pytest -m "not old and not git" --durations=15
 
   install:
     name: Install

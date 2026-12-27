@@ -1,9 +1,9 @@
 """What a pull request has to pass, by what it changes.
 
-    python scripts/checks/needs.py [from] [to]
+    python scripts/checks/needs.py [main]
 
-Without them it looks at the merge that GitHub made to try the pull request: what that adds to
-main. It prints each file with what it needs and why. On GitHub it also tells the workflow,
+With a main branch, such as `origin/main`, it looks at what was committed here since. Without,
+at the merge that GitHub made to try the pull request: what that adds to main. It prints each file with what it needs and why. On GitHub it also tells the workflow,
 and `ready.py` goes by that. If it can't tell what changed it fails, and then nothing can merge.
 
 A file goes by the first rule here that names it. What no rule names needs everything, and
@@ -78,24 +78,26 @@ RULES = [
     ),
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
-    (("tests/standins.py", "tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
+    (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
+    (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
 ]
 
 # In the changed lines of anything but documents.
 WORDS = [
-    (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate"),
+    (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|[\"']git[\"']"),
     (WINDOWS, "shutting down", r"signal|\bSIG[A-Z]+\b|atexit|KeyboardInterrupt|shutdown|thread"),
     (
         WINDOWS, "files and locks",
         r"\bos\.|lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
-        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree",
+        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree"
+        r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|\.replace\([^,]*\)",  # with one, a path's
     ),
     (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
     (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
     (WINDOWS, "text encoding", r"encod|decod|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
-    (WINDOWS, "time", r"\btime\b|datetime|timezone|zoneinfo|strftime|monotonic|\btz"),
-    (WINDOWS, "networking", r"socket|https?\b|urllib|localhost|127\.0\.0\.1|\bports?\b"),
-    (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name"),
+    (WINDOWS, "time", r"\btime\b|sleep|datetime|timezone|zoneinfo|strftime|monotonic|\btz"),
+    (WINDOWS, "networking", r"socket|http|server|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
+    (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg|fcntl"),
     (
         MAC, "ending programs on a Mac",
         r"popen|os\.kill|killpg|setsid|getpgid|setpgid|start_new_session|\bSIG(?:KILL|TERM|INT|HUP)\b"
@@ -120,8 +122,10 @@ def by_its_marks(name, text):
         return None
     if re.search(r"\bmark\.old\b", text):
         return (EVERYTHING,), "tests of the terminal ae"
-    if re.search(r"\bmark\.(system|skipif)\b", text):
-        return (WINDOWS,), "tests that differ between systems"
+    if re.search(r"\bmark\.git\b", text):
+        return (EVERYTHING,), "tests with real git, which only that runs on Windows"
+    if re.search(r"\bmark\.(skipif|slow)\b", text):
+        return (WINDOWS,), "tests that Linux leaves out"
     return (), "tests"
 
 
@@ -166,7 +170,7 @@ def changes(before, after):
 
 
 def main(args):
-    before, after = args or merged()
+    before, after = (git("merge-base", args[0], "HEAD").strip(), "HEAD") if args else merged()
     looked = [(name, *look(name, text, lines)) for name, text, lines in changes(before, after)]
     if not looked:
         raise SystemExit("Can't tell what changed: there's no difference with main.")

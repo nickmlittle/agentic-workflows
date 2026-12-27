@@ -97,6 +97,14 @@ def test_a_download_that_failed_is_githubs_trouble(step):
     assert kinds(results(("checks", "windows"), windows="failure"), failed) == [(TROUBLE, "Windows")]
 
 
+@pytest.mark.parametrize("step", ["Set up job", "Get the code"])
+def test_nor_is_it_a_regression_if_checks_could_not_even_begin(step):
+    came_to = results(checks="failure")
+    came_to["checks"]["outputs"] = {}
+    ((kind, _, what),) = add_up(came_to, job("Checks", **{step: "failure"}))[0]
+    assert kind == TROUBLE and "unless this change is to the workflows" in what
+
+
 @pytest.mark.parametrize("told", ["yes", "", None])
 def test_unless_this_change_may_have_caused_it(told):
     failed = job("Windows", Get_what_the_tests_need="failure")
@@ -128,6 +136,13 @@ def test_one_stopped_at_its_limit_may_hang_so_it_is_not_githubs_trouble():
     slow = job("Checks", "cancelled", Set_up_job="success", Tests="cancelled")
     ((kind, _, what),) = add_up(results(checks="cancelled"), slow, notes=NO_TIME)[0]
     assert kind == REGRESSION and "time limit" in what and "A test may hang" in what
+
+
+def test_one_that_was_cut_off_may_hang_too_if_github_does_not_say_why():
+    came_to = results(("checks", "mac"), mac="cancelled")
+    cut = job("Mac", "cancelled", Set_up_job="success", Tests="cancelled")
+    ((kind, _, what),) = ready["add_up"](came_to, [cut], lambda job: None)[0]
+    assert kind == REGRESSION and "didn't say why" in what
 
 
 def test_but_it_is_if_no_test_had_begun():

@@ -164,7 +164,7 @@ jobs:
   # A pull request has had this already. But what it's called when it merges is new.
   privacy:
     name: Nothing personal
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' # not for a tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

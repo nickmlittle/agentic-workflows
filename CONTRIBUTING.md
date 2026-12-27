@@ -17,14 +17,14 @@ Main asks for one check on GitHub, `Ready to merge`. It passes once every job th
 | When | What runs |
 | --- | --- |
 | Every pull request | `Checks`, on Linux: the privacy check, then the tests. For documents only, just the privacy check |
-| It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too: the tests marked `system` |
+| It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too, with the same tests and the slow ones, but not those marked `git` |
 | It touches installing, starting and stopping programs, or what only a Mac does | `Mac` too, with the same tests. For installing, the real installers on both |
 | It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Everything` |
 | After merging | `Everything`: all tests on both systems and both Pythons, the installers and the real VS Code |
 | Each night, if main changed | The same, and the tests marked `timing` five times over |
 | A tag such as `v1.2` | The same, and an upgrade from the release before |
 
-To see what your change needs: `python3 scripts/checks/needs.py origin/main HEAD`. A new file needs a rule there, or a test fails.
+To see what your change needs: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
 
 `Ready to merge` says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning.
 
@@ -39,8 +39,8 @@ A test without a mark runs in `Checks`. The marks:
 
 | Mark | For |
 | --- | --- |
-| `system` | What differs between systems. A test with `skipif` has it already |
-| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, so mark it `system` too if a change to what it tests needs Windows. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
+| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but runs on Windows and a Mac. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
+| `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on the other systems only in `Everything` |
 | `timing` | What depends on how fast things go |
 | `old` | What only protects the terminal ae. Not for new tests |
 

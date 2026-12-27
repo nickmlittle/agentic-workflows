@@ -26,6 +26,7 @@ OWN_NAME = "Ready to merge"
 # The steps that only fetch things. `tests/test_workflows.py` checks that they do nothing else.
 GETTING_READY = {"Get the code", "Get uv", "Get what the tests need", "Get VS Code"}
 GITHUBS_OWN = {"Set up job", "Complete job"}
+BEFORE_SORTING = {"Set up job", "Get the code"}
 
 OUT_OF_TIME = "exceeded the maximum execution time"
 # What GitHub writes beside a job that it lost.
@@ -43,22 +44,25 @@ REGRESSION, TROUBLE = "A regression", "GitHub's trouble"
 def ended(job, notes, may_be_ours):
     """Which kind of red a job is, and what happened, by what GitHub says of it.
 
-    `may_be_ours` is whether the change is to what the steps that get things ready do.
+    `notes` is None if GitHub couldn't be asked for them. `may_be_ours` is whether the change is
+    to what the steps that get things ready do, or None if the sorting never got to say.
     """
     steps = job.get("steps") or []
     failed = [step["name"] for step in steps if step.get("conclusion") == "failure"]
     ready = GETTING_READY | GITHUBS_OWN
     ours = [name for name in failed if name not in ready and not name.startswith("Post ")]
-    said = " ".join(notes).lower()
+    said = " ".join(notes or []).lower()
+    cut_at = next((step["name"] for step in steps if step.get("conclusion") == "cancelled"), "")
     if ours:
         return REGRESSION, f"it failed at '{ours[0]}'"
     if OUT_OF_TIME in said:
-        at = next((step["name"] for step in steps if step.get("conclusion") == "cancelled"), "")
-        if at in ready and not may_be_ours:
-            return TROUBLE, f"it ran out of time at '{at}'"
-        return REGRESSION, f"it was stopped at its time limit, at '{at}'. A test may hang"
+        if cut_at in ready and may_be_ours is False:
+            return TROUBLE, f"it ran out of time at '{cut_at}'"
+        return REGRESSION, f"it was stopped at its time limit, at '{cut_at}'. A test may hang"
     if failed:
-        if may_be_ours:
+        if may_be_ours is None and failed[0] in BEFORE_SORTING:
+            return TROUBLE, f"it failed at '{failed[0]}', unless this change is to the workflows"
+        if may_be_ours is not False:
             return REGRESSION, f"it failed at '{failed[0]}', which this change may have caused"
         return TROUBLE, f"it failed at '{failed[0]}', before any test"
     if any(words in said for words in LOST):
@@ -66,6 +70,8 @@ def ended(job, notes, may_be_ours):
     if job.get("conclusion") == "cancelled":
         if not any(step.get("conclusion") == "success" for step in steps):
             return TROUBLE, "it was cancelled before it got a machine"
+        if notes is None and cut_at not in ready:
+            return REGRESSION, f"it was stopped at '{cut_at}', and GitHub didn't say why"
         return TROUBLE, "it was cut off"
     return REGRESSION, "it failed, and GitHub doesn't say where"
 
@@ -77,7 +83,7 @@ def add_up(results, jobs, notes_of):
     with `notes_of` for what it wrote beside one.
     """
     told = results.get("checks", {}).get("outputs") or {}
-    may_be_ours = told.get("getting_ready") != "no"
+    may_be_ours = {"yes": True, "no": False}.get(told.get("getting_ready"))
     red = [job for job in jobs if job.get("conclusion") not in ("success", "skipped", "neutral")]
     red = [job for job in red if job["name"] != OWN_NAME]
 
@@ -154,12 +160,13 @@ def ask_github():
 
 
 def notes_of(job):
+    """What GitHub wrote beside a job, or None if it can't be asked."""
     try:
         url = f"repos/{os.environ['GITHUB_REPOSITORY']}/check-runs/{job['id']}/annotations"
         return [note.get("message") or "" for note in ask(url)]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"GitHub didn't say what it wrote beside {job['name']}: {error}")
-        return []
+        return None
 
 
 def main():

@@ -9,8 +9,6 @@ from ae import process, skill, worktrees
 from ae.errors import AeError
 from ae.settings import ProjectSettings, save_project
 
-pytestmark = pytest.mark.system
-
 
 @pytest.fixture
 def said():

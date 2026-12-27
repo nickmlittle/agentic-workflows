@@ -28,8 +28,7 @@ echo "From $last"
 git checkout --quiet "$last"
 install
 mkdir -p "$(dirname "$settings")"
-echo '{"projects_folder": "~/Work"}' > "$settings"
-cp "$settings" before.json
+echo '{"version": 1, "projects_folder": "~/Work"}' > "$settings"
 
 echo "To $new"
 git checkout --quiet "$new"
@@ -37,5 +36,4 @@ install
 export PATH="$HOME/.local/bin:$PATH"
 ae --help > /dev/null
 ae doctor | tee said.txt
-grep -q 'Work' said.txt # it still knows the settings from before
-cmp "$settings" before.json
+grep -q 'Projects folder: ~/Work' said.txt # it still knows the settings from before

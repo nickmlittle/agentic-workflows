@@ -17,8 +17,6 @@ from ae import service, settings
 from ae.errors import AeError
 from ae.service import web
 
-pytestmark = pytest.mark.system
-
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 # It keeps an owner's laptop safe from the tests, so it's left to when these files change.
-pytestmark = [pytest.mark.system, pytest.mark.slow]
+pytestmark = pytest.mark.slow
 
 START = """
 import os, shutil, threading, time
