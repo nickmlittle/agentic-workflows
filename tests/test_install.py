@@ -121,6 +121,7 @@ def test_installs_in_the_usual_places(laptop):
     ((args, env),) = laptop.calls("tool", "install")
     assert args[-1] == str(REPO)
     assert env["UV_TOOL_BIN_DIR"] == str(laptop.home / ".local" / "bin")
+    assert args[args.index("--no-binary-package") + 1] == "claude-agent-sdk"  # or it's 150 MB
     assert env["UV_TOOL_DIR"] is None and env["UV_CACHE_DIR"] is None
     assert env["UV_PYTHON_DOWNLOADS"] == "never"
 
@@ -167,7 +168,7 @@ def test_uses_the_python_it_is_given(laptop):
     assert laptop.memory["python"] == str(python)
 
 
-@pytest.mark.parametrize("code, reason", [(3, "older than Python 3.9"), (126, "wouldn't run")])
+@pytest.mark.parametrize("code, reason", [(3, "older than Python 3.10"), (126, "wouldn't run")])
 def test_stops_at_a_python_that_will_not_do(laptop, code, reason):
     python = program(laptop.root, "python", code=code)
     done = laptop.install("--uv", str(laptop.uv), "--python", str(python), "--yes")

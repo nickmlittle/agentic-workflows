@@ -6,7 +6,7 @@ One command for running coding agents on a Mac or Windows laptop.
 
 ## Install
 
-You need [git](https://git-scm.com/downloads). `ae` also uses [`uv`](https://docs.astral.sh/uv/) and Python 3.9 or newer. The installer uses the ones you have, and asks before downloading what's missing. It doesn't need administrator rights.
+You need [git](https://git-scm.com/downloads). `ae` also uses [`uv`](https://docs.astral.sh/uv/) and Python 3.10 or newer. The installer uses the ones you have, and asks before downloading what's missing. It doesn't need administrator rights.
 
 ```sh
 git clone https://github.com/nickmlittle/agentic-workflows.git

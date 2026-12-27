@@ -1,5 +1,5 @@
 .DS_Store
-sessions/
+/sessions/
 config/config.local.json
 *.log
 .env

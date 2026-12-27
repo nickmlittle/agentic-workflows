@@ -14,7 +14,7 @@ Install or upgrade ae.
   --folder DIR    Put ae, its Python environment, uv's cache and anything that has to
                   be downloaded in DIR. Use a folder of its own.
   --uv FILE       Use this uv.
-  --python FILE   Use this Python, 3.9 or newer.
+  --python FILE   Use this Python, 3.10 or newer.
   --yes           Answer yes to every question, and don't open setup.
   -h, --help      Show this.
 
@@ -165,10 +165,10 @@ chosen_python=$python
 if [ -n "$python" ]; then
   [ -f "$python" ] || stop "There's no Python at $python." "Use --python to say where it is."
   result=0
-  "$python" -c 'import sys; sys.exit(3 if sys.version_info < (3, 9) else 0)' || result=$?
+  "$python" -c 'import sys; sys.exit(3 if sys.version_info < (3, 10) else 0)' || result=$?
   case $result in
     0) ;;
-    3) stop "$python is older than Python 3.9." "Nothing was changed. Use --python to choose another." ;;
+    3) stop "$python is older than Python 3.10." "Nothing was changed. Use --python to choose another." ;;
     *) stop "This laptop wouldn't run $python." "Nothing was changed. Use --python to choose another." ;;
   esac
 fi
@@ -219,18 +219,20 @@ fi
 # UV_PYTHON_DOWNLOADS is only ever tightened: if it's set to never already, that stands.
 if [ -n "$python" ]; then
   export UV_PYTHON_DOWNLOADS=never
-elif UV_PYTHON_DOWNLOADS=never "$uv" python find --system --no-project '>= 3.9' >/dev/null 2>&1; then
+elif UV_PYTHON_DOWNLOADS=never "$uv" python find --system --no-project '>= 3.10' >/dev/null 2>&1; then
   export UV_PYTHON_DOWNLOADS=never
-  python='>= 3.9'
+  python='>= 3.10'
 else
-  ask "ae needs Python 3.9 or newer, which wasn't found. Let uv download it?" ||
+  ask "ae needs Python 3.10 or newer, which wasn't found. Let uv download it?" ||
     stop "ae wasn't installed. If Python is already here, use --python to say where."
   python=3.13
 fi
 
 say "Installing ae with $uv"
-# The version number doesn't change with every commit, so always install it again.
-"$uv" tool install --quiet --python "$python" --reinstall-package agentic-workflows "$repo" ||
+# The version number doesn't change with every commit, so always install it again. Ready-made, the
+# part for Claude Code brings a Claude Code of its own, of 150 MB. ae uses the one you have.
+"$uv" tool install --quiet --python "$python" --no-binary-package claude-agent-sdk \
+  --reinstall-package agentic-workflows "$repo" ||
   stop "uv couldn't install ae. What it said is above."
 "$bin/ae" --help >/dev/null ||
   stop "ae was installed, but this laptop wouldn't run $bin/ae."

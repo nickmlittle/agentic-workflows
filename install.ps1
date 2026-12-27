@@ -10,7 +10,7 @@ Use a folder of its own.
 Use this uv.exe.
 
 .PARAMETER Python
-Use this python.exe, 3.9 or newer.
+Use this python.exe, 3.10 or newer.
 
 .PARAMETER Yes
 Answer yes to every question, and don't open setup.
@@ -146,10 +146,10 @@ function Install-Ae {
         if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
             Stop-Install "There's no Python at $Python.", 'Use -Python to say where it is.'
         }
-        $check = 'import sys; sys.exit(3 if sys.version_info < (3, 9) else 0)'
+        $check = 'import sys; sys.exit(3 if sys.version_info < (3, 10) else 0)'
         if (-not (Test-Run $Python '-c', $check)) {
             $problem = "This laptop wouldn't run $Python."
-            if ($global:LASTEXITCODE -eq 3) { $problem = "$Python is older than Python 3.9." }
+            if ($global:LASTEXITCODE -eq 3) { $problem = "$Python is older than Python 3.10." }
             Stop-Install $problem, 'Nothing was changed. Use -Python to choose another one.'
         }
     }
@@ -217,10 +217,10 @@ function Install-Ae {
     $env:UV_PYTHON_DOWNLOADS = 'never'
     if (-not $Python) {
         # The space keeps Windows from reading > as "write to a file" when uv is a .cmd.
-        if (Test-Run $Uv 'python', 'find', '--system', '--no-project', '>= 3.9' -Quiet) {
-            $Python = '>= 3.9'
+        if (Test-Run $Uv 'python', 'find', '--system', '--no-project', '>= 3.10' -Quiet) {
+            $Python = '>= 3.10'
         } else {
-            if (-not (Confirm-Step "ae needs Python 3.9 or newer, which wasn't found. Let uv download it?")) {
+            if (-not (Confirm-Step "ae needs Python 3.10 or newer, which wasn't found. Let uv download it?")) {
                 Stop-Install "ae wasn't installed. If Python is already here, use -Python to say where."
             }
             $env:UV_PYTHON_DOWNLOADS = $downloads
@@ -229,8 +229,9 @@ function Install-Ae {
     }
 
     Write-Host "Installing ae with $Uv"
-    # The version number doesn't change with every commit, so always install it again.
-    $install = 'tool', 'install', '--quiet', '--python', $Python,
+    # The version number doesn't change with every commit, so always install it again. Ready-made, the
+    # part for Claude Code brings a Claude Code of its own, of 150 MB. ae uses the one you have.
+    $install = 'tool', 'install', '--quiet', '--python', $Python, '--no-binary-package', 'claude-agent-sdk',
         '--reinstall-package', 'agentic-workflows', $PSScriptRoot
     if (-not (Test-Run $Uv $install)) {
         Stop-Install "uv couldn't install ae. What it said is above."

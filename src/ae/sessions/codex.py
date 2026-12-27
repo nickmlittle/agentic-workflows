@@ -1,0 +1,407 @@
+"""Codex, through its own `codex app-server`: a message on each line, as JSON.
+
+`codex app-server generate-ts --out folder` writes down what it understands.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import shlex
+import threading
+import time
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as TooLate
+from importlib import metadata
+from pathlib import Path
+from typing import Any, Mapping
+
+from ae.errors import AeError
+from ae.sessions import (
+    CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
+    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
+    new_id, reason,
+)
+from ae.sessions.program import Program
+from ae.settings import AUTO
+
+ANSWERS_WITHIN = 30  # seconds
+AGAIN_AFTER = 0.5
+# "untrusted" asks before anything but looking. A yes counts for that one thing, which then
+# isn't held back by the sandbox.
+PERMISSIONS = {
+    "ask": {"approvalPolicy": "untrusted", "sandbox": "read-only"},
+    "auto": {"approvalPolicy": "on-request", "sandbox": "workspace-write"},
+}
+LIMITS = ("usageLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceeded",
+          "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded")
+# Something in a message that isn't as this version of ae knows it. The rest may be fine.
+UNREADABLE = (AttributeError, KeyError, TypeError, ValueError)
+SHELLS = ("bash", "zsh", "sh")
+
+
+class Refused(AeError):
+    """Codex answered a request with an error."""
+
+
+class Codex(SessionTool):
+    name = "codex"
+    label = "Codex"
+    command = "codex"
+    how_to_install = "See https://developers.openai.com/codex"
+
+    def _begin(self, path: Path, start: Start, session: str) -> Session:
+        return CodexSession(self, path, start, session)
+
+
+class CodexSession(Session):
+    label = Codex.label
+
+    def __init__(self, tool: Codex, path: Path, start: Start, session: str) -> None:
+        super().__init__()
+        self._effort = {} if start.effort == AUTO else {"effort": start.effort}
+        self._requests: dict[int, Future] = {}
+        self._last = 0
+        self._asked: dict[str, tuple[Any, str, Mapping[str, Any]]] = {}  # question -> its own id for it
+        self._changes: dict[str, str] = {}  # of files, by the action that makes them
+        self._turn = ""
+        self._idle = threading.Event()
+        self._sending = threading.Lock()
+        self._tokens = [0, 0]
+        self._limits: dict[int, dict[str, float]] = {}
+        # What it says while it starts waits until the start is over.
+        self._program = Program([str(path), "app-server"], start.folder, start.name, self._hear, self._gone)
+        try:
+            self._starts(tool, start, session)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _starts(self, tool: Codex, start: Start, session: str) -> None:
+        self._request("initialize", {
+            "clientInfo": {"name": "ae", "title": "ae", "version": metadata.version("agentic-workflows")},
+            "capabilities": {"experimentalApi": False, "requestAttestation": False},
+        }, STARTS_WITHIN)
+        self._write({"method": "initialized"})
+        account = self._request("account/read", {"refreshToken": False})
+        if account.get("requiresOpenaiAuth") and not account.get("account"):
+            raise tool.signed_out()
+        wanted = {"cwd": str(start.folder), **PERMISSIONS[start.permissions]}
+        if start.model != AUTO:
+            wanted["model"] = start.model
+        if session:
+            try:
+                begun = self._request(
+                    "thread/resume", {**wanted, "threadId": session, "excludeTurns": True}, STARTS_WITHIN
+                )
+            except Refused as error:
+                if any(words in str(error) for words in ("no rollout found", "not found", "invalid thread")):
+                    raise NoSuchSession(f"Codex doesn't have the conversation {session}.") from error
+                raise
+        else:
+            begun = self._request("thread/start", wanted, STARTS_WITHIN)
+        self._begins(begun["thread"]["id"])
+
+    def _gone(self, code: int) -> None:
+        why = f"Codex ended by itself. {reason(self._program.complaints, f'Its exit code was {code}.')}"
+        self._idle.set()
+        with self._lock:
+            waiting = list(self._requests.values())
+            self._requests.clear()
+        for one in waiting:
+            one.set_exception(AeError(why))
+        self._ends(why)
+
+    # What we say
+
+    def _write(self, message: Mapping[str, Any]) -> None:
+        self._program.write(json.dumps(message))
+
+    def _request(self, method: str, given: Mapping[str, Any], within: float = ANSWERS_WITHIN) -> dict[str, Any]:
+        """Never from the thread that hears the answer."""
+        try:
+            return self._post(method, given).result(within)
+        except TooLate as error:
+            raise AeError(f"Codex didn't answer within {within:g} seconds.") from error
+
+    def _post(self, method: str, given: Mapping[str, Any]) -> Future[dict[str, Any]]:
+        """Without waiting for the answer."""
+        answer: Future[dict[str, Any]] = Future()
+        with self._lock:
+            self._last += 1
+            id = self._last
+            self._requests[id] = answer
+        try:
+            self._write({"id": id, "method": method, "params": given})
+        except AeError:
+            with self._lock:
+                self._requests.pop(id, None)
+            raise
+        return answer
+
+    def _send(self, text: str) -> None:
+        given = self._message(text)
+        with self._sending:
+            if self._turn:
+                try:
+                    self._request("turn/steer", {**given, "expectedTurnId": self._turn})
+                    return
+                except Refused:
+                    pass  # it has just ended, or takes nothing now
+            self._idle.clear()
+            begun = self._request("turn/start", {**given, **self._effort})
+            with self._lock:
+                # It can be over already, and then this would be taken for one that goes on.
+                if self._in_turn and not self._turn:
+                    self._turn = begun["turn"]["id"]
+
+    def _message(self, text: str) -> dict[str, Any]:
+        return {"threadId": self.id, "input": [{"type": "text", "text": text, "text_elements": []}]}
+
+    def _interrupt(self) -> None:
+        with self._sending:  # or its turn may not have a name yet
+            turn = self._turn
+        until = time.monotonic() + ANSWERS_WITHIN
+        # Codex loses one that comes in the first moments of a turn, so it's told until it has ended.
+        while turn and turn == self._turn and not self._over.is_set():
+            self._post("turn/interrupt", {"threadId": self.id, "turnId": turn})
+            if self._idle.wait(AGAIN_AFTER):
+                return
+            if time.monotonic() > until:
+                raise AeError("Codex didn't stop answering.", "Stop the agent, and resume it.")
+
+    def _answer(self, asked: Asks, answer: Answer) -> None:
+        id, method, given = self._asked.pop(asked.id)
+        yes = answer.yes is not False
+        if method == "item/tool/requestUserInput":
+            chosen = {
+                one["id"]: {"answers": list(answer.choices.get(one["question"], ()))} if yes else {"answers": []}
+                for one in given["questions"]
+            }
+            result: dict[str, Any] = {"answers": chosen}
+        elif method == "item/permissions/requestApproval":
+            result = {"permissions": given["permissions"] if yes else {}, "scope": "turn"}
+        elif method == "mcpServer/elicitation/request":
+            result = {"action": "accept" if yes else "decline", "content": {} if yes else None, "_meta": None}
+        else:
+            result = {"decision": "accept" if yes else "decline"}
+        note = answer.note.strip()
+        if note and not yes and self._turn:
+            # A no has no place for a reason. So that goes first, or it would go on without.
+            self._post("turn/steer", {**self._message(note), "expectedTurnId": self._turn})
+        self._write({"id": id, "result": result})
+
+    # What it says
+
+    def _hear(self, line: str) -> None:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            self._program.complaints.append(line)
+            return
+        if not isinstance(message, dict):
+            return
+        method, given = message.get("method"), message.get("params") or {}
+        if method and "id" in message:
+            try:
+                self._is_asked(message["id"], method, given)
+            except UNREADABLE:  # or it would wait for an answer forever
+                self._write({"id": message["id"], "error": {"code": -32602, "message": "ae can't read that"}})
+        elif method:
+            # Its helpers have conversations of their own.
+            if given.get("threadId") in (None, self.id):
+                with contextlib.suppress(*UNREADABLE):
+                    self._notice(method, given)
+        else:
+            with self._lock:
+                answer = self._requests.pop(message.get("id"), None)
+            if answer and "error" in message:
+                answer.set_exception(Refused(f"Codex said no: {(message['error'] or {}).get('message')}"))
+            elif answer:
+                answer.set_result(message.get("result") or {})
+
+    def _notice(self, method: str, given: Mapping[str, Any]) -> None:
+        if method == "turn/started":
+            with self._lock:
+                self._turn = given["turn"]["id"]
+                self._tokens = [0, 0]
+                self._idle.clear()
+                self._turn_begins()
+        elif method == "item/agentMessage/delta":
+            self._saying(given["itemId"], given["delta"])
+        elif method == "item/started":
+            self._item(given["item"], False)
+        elif method == "item/completed":
+            self._item(given["item"], True)
+        elif method == "thread/tokenUsage/updated":
+            last = given["tokenUsage"]["last"]
+            self._tokens[0] += last["inputTokens"]
+            self._tokens[1] += last["outputTokens"]
+        elif method == "account/rateLimits/updated":
+            self._allowance(given["rateLimits"])
+        elif method == "serverRequest/resolved":
+            for question, (id, _, _) in list(self._asked.items()):
+                if id == given["requestId"]:
+                    self._asked.pop(question, None)
+                    self._drop(question)
+        elif method == "turn/completed":
+            self._completed(given["turn"])
+
+    def _item(self, item: Mapping[str, Any], over: bool) -> None:
+        id, kind = item["id"], item["type"]
+        if kind == "agentMessage":
+            if over:
+                self._said(id, item["text"])
+            return
+        action = _action(item)
+        if action is None:
+            return
+        if kind == "fileChange":
+            self._changes[id] = _changes(item)
+        with self._lock:
+            if id not in self._actions and (action[1] or over):  # a search has no words at first
+                self._doing(id, *action)
+            if over:
+                self._changes.pop(id, None)
+                worked = item.get("status", "completed") == "completed" and not item.get("exitCode")
+                self._did(id, worked, _output(item))
+
+    def _allowance(self, found: Mapping[str, Any]) -> None:
+        for window in (found.get("primary"), found.get("secondary")):
+            if window and window.get("windowDurationMins"):
+                hours = round(window["windowDurationMins"] / 60)
+                self._limits[hours] = {
+                    "hours": hours,
+                    "used": window["usedPercent"] / 100,
+                    "until": float(window.get("resetsAt") or 0),
+                }
+
+    def _completed(self, turn: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._turn = ""
+            for question, (_, _, given) in list(self._asked.items()):  # it says so itself, but later
+                if given.get("turnId") == turn["id"]:
+                    self._asked.pop(question, None)
+                    self._drop(question)
+            limits = tuple(self._limits[hours] for hours in sorted(self._limits))
+            if self._in_turn:
+                self._tell(Used(*self._tokens, limits))
+            error = turn.get("error") or {}
+            why, info = str(error.get("message") or ""), error.get("codexErrorInfo")
+            if turn["status"] == "interrupted":
+                self._turn_ends(INTERRUPTED)
+            elif turn["status"] == "completed":
+                self._turn_ends(FINISHED)
+            elif info == "unauthorized":
+                self._turn_ends(SIGNED_OUT, why)
+            elif info in LIMITS:
+                full = [one["until"] for one in limits if one["used"] >= 1]
+                self._turn_ends(LIMIT, why, max(full, default=0))
+            else:
+                self._turn_ends(FAILED, why)
+            self._idle.set()
+
+    def _is_asked(self, id: Any, method: str, given: Mapping[str, Any]) -> None:
+        asks = self._question(method, given)
+        if asks:
+            with self._lock:
+                self._asked[asks.id] = (id, method, given)
+                self._ask(asks)
+        elif method == "item/tool/requestUserInput":
+            self._write({"id": id, "result": {"answers": {}}})
+        elif method == "mcpServer/elicitation/request":
+            self._write({"id": id, "result": {"action": "decline", "content": None, "_meta": None}})
+        else:  # such as for a token, which ae never handles
+            self._write({"id": id, "error": {"code": -32601, "message": f"ae can't answer {method}"}})
+
+    def _question(self, method: str, given: Mapping[str, Any]) -> Asks | None:
+        """None for what ae doesn't ask the owner."""
+        why = str(given.get("reason") or "")
+        if method == "item/commandExecution/requestApproval":
+            network = given.get("networkApprovalContext") or {}
+            if network.get("host"):
+                return Asks(new_id(), PERMISSION, WEB, str(network["host"]), why)
+            return Asks(new_id(), PERMISSION, RUN, _plain(str(given.get("command") or "")), why)
+        if method == "item/fileChange/requestApproval":
+            change = self._changes.get(given["itemId"], "")
+            files, _, detail = change.partition("\n")
+            return Asks(new_id(), PERMISSION, EDIT, files or "files", detail or why)
+        if method == "item/permissions/requestApproval":
+            wanted = json.dumps(given["permissions"], ensure_ascii=False, indent=2)
+            return Asks(new_id(), PERMISSION, OTHER, why or "More permissions", wanted)
+        if method == "item/tool/requestUserInput":
+            if any(one.get("isSecret") for one in given["questions"]):
+                return None  # what ae is told is kept, so never a password
+            return Asks(new_id(), CHOICE, questions=tuple(
+                {
+                    "question": one["question"],
+                    "options": [
+                        {"label": option["label"], "detail": option.get("description") or ""}
+                        for option in one.get("options") or []
+                    ],
+                    "many": False,
+                }
+                for one in given["questions"]
+            ))
+        if method == "mcpServer/elicitation/request" and given.get("mode") != "url":
+            if not (given.get("requestedSchema") or {}).get("properties"):  # only a yes or no
+                return Asks(new_id(), PERMISSION, OTHER, str(given.get("message") or ""), given["serverName"])
+        return None
+
+
+def _action(item: Mapping[str, Any]) -> tuple[str, str] | None:
+    """None for what isn't one, such as thinking."""
+    kind = item["type"]
+    if kind == "commandExecution":
+        return RUN, _plain(item["command"])
+    if kind == "fileChange":
+        return EDIT, _files(item)
+    if kind == "imageView":
+        return READ, str(item["path"])
+    if kind == "webSearch":
+        return WEB, str(item.get("query") or "")
+    if kind == "collabAgentToolCall":
+        return HELPER, str(item.get("prompt") or item["tool"])
+    if kind == "mcpToolCall":
+        return OTHER, f"{item['server']}: {item['tool']}"
+    if kind == "dynamicToolCall":
+        return OTHER, str(item["tool"])
+    return None
+
+
+def _plain(command: str) -> str:
+    """Without the shell that Codex puts around it."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return command
+    if len(parts) == 3 and Path(parts[0]).name in SHELLS and parts[1] in ("-c", "-lc"):
+        return parts[2]
+    return command
+
+
+def _files(item: Mapping[str, Any]) -> str:
+    return ", ".join(str(one["path"]) for one in item.get("changes") or [])
+
+
+def _changes(item: Mapping[str, Any]) -> str:
+    """The files, and then what changes in them."""
+    changes = item.get("changes") or []
+    diffs = [str(one.get("diff") or "").rstrip() for one in changes]
+    if len(changes) > 1:
+        diffs = [f"{one['path']}\n{diff}" for one, diff in zip(changes, diffs)]
+    return "\n".join([_files(item), *diffs])
+
+
+def _output(item: Mapping[str, Any]) -> str:
+    if item["type"] == "commandExecution":
+        return str(item.get("aggregatedOutput") or "")
+    if item["type"] == "mcpToolCall":
+        if item.get("error"):
+            return str(item["error"].get("message") or "")
+        parts = (item.get("result") or {}).get("content") or []
+        return "\n".join(str(part["text"]) for part in parts if isinstance(part, dict) and part.get("text"))
+    return ""
+
+
+MODULE = Codex
