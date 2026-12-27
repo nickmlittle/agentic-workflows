@@ -1,9 +1,12 @@
 """Starting, ending and killing the programs of AI tools, with stand-ins that are real programs."""
 
+import _thread
+import collections
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +16,7 @@ from session_contract import Listener, ProgramContract, soon
 
 from ae import process, sessions
 from ae.service import workers
-from ae.sessions import program
+from ae.sessions import codex, program  # noqa: F401, as some tests change `sessions.codex`
 
 STANDIN = Path(__file__).with_name("standin_sessions.py")
 WINDOWS = sys.platform == "win32"
@@ -188,6 +191,90 @@ def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path):
         alive.wait()
         program.end_leftovers()
         assert soon(lambda: not process.is_running(others))
+
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere the next start does it, as above")
+@pytest.mark.parametrize("name", sessions.NAMES)
+def test_an_ae_that_crashes_leaves_nothing_running(standin, tmp_path, name):
+    standin(name)
+    code = (
+        "import faulthandler, sys; from pathlib import Path; from ae import sessions\n"
+        "session = sessions.get(sys.argv[1]).start(sessions.Start('a', Path.cwd(), (Path.cwd(),)))\n"
+        "session.send('leave')\n"
+        "print(next(event.text for event in session.events() if event.kind == 'said'), flush=True)\n"
+        "sys.stdin.readline()\n"
+        "faulthandler._read_null()\n"
+    )
+    with subprocess.Popen([sys.executable, "-c", code, name], cwd=tmp_path, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ae:
+        left = int(ae.stdout.readline())
+        assert process.is_running(left)
+        ae.stdin.close()
+        assert ae.wait(30) == 0xC0000005
+    assert soon(lambda: not process.is_running(left))
+
+
+@pytest.mark.skipif(not program.READS_LATE, reason="only Python 3.10 on Windows can crash over this")
+@pytest.mark.parametrize("first, theirs", [
+    ("", ["of a session", "reads", "stops", "waits"]),
+    ("sessions.stop_all()", ["of a session", "reads", "stops", "waits"]),  # as `ae app` does
+    ("one.stop()", ["of a session", "reads", "waits"]),
+    ("one._close_input(); one._gone.wait()", ["reads", "waits"]),  # it ended by itself
+])
+def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path, first, theirs):
+    """Windows calls `Sleep` here as each one leaves, which is after Python has joined it."""
+    code = (
+        "import atexit, ctypes, sys, threading; from ctypes import c_void_p; from pathlib import Path\n"
+        "kernel, threads = ctypes.WinDLL('kernel32'), {}\n"
+        "kernel.OpenThread.restype = c_void_p\n"
+        "kernel.WaitForSingleObject.argtypes = (c_void_p, ctypes.c_uint32)\n"
+        "kernel.FlsAlloc.argtypes, kernel.FlsSetValue.argtypes = (c_void_p,), (ctypes.c_uint32, c_void_p)\n"
+        "slot = kernel.FlsAlloc(ctypes.cast(kernel.Sleep, c_void_p))\n"
+        "def leaves_slowly(who):\n"
+        "    if threading.current_thread() is threading.main_thread(): return\n"
+        "    kernel.FlsSetValue(slot, 150)\n"
+        "    threads[who] = kernel.OpenThread(0x100000, False, threading.get_native_id())\n"
+        "def say(): print(sorted((who, kernel.WaitForSingleObject(one, 0)) for who, one in threads.items()))\n"
+        "atexit.register(say)\n"  # before ae's own, so it's called after that
+        "from ae import sessions; from ae.sessions import program\n"
+        "class Slow(program.Program):\n"
+        "    def stop(self): leaves_slowly('stops'); super().stop()\n"
+        "up = threading.Event()\n"
+        "def heard(line): leaves_slowly('reads'); up.set()\n"
+        "waits = 'import sys; print(1, flush=True); sys.stdin.read()'\n"
+        "one = Slow([sys.executable, '-c', waits], Path.cwd(), 'a', heard, lambda code: leaves_slowly('waits'))\n"
+        "ready = threading.Event()\n"
+        "def other(): leaves_slowly('of a session'); ready.set(); one._gone.wait()\n"
+        "if 'of a session' in sys.argv: threading.Thread(target=other, daemon=True).start(); ready.wait()\n"
+        f"up.wait()\n{first}\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code, *theirs], cwd=tmp_path, capture_output=True, text=True,
+                          timeout=30)
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    assert done.stdout.strip() == str([(who, 0) for who in theirs])
+
+
+def test_waits_first_for_the_threads_that_have_just_ended(monkeypatch):
+    """There's one second for all of them, and the number of an old one can be another's by now."""
+    waited, others, end = [], [], threading.Event()
+    monkeypatch.setattr(program, "READS_LATE", True)
+    monkeypatch.setattr(program, "_until_gone", waited.extend, raising=False)
+    monkeypatch.setattr(program, "_running", set())
+    monkeypatch.setattr(program, "_note_threads", lambda: None)
+    old, new = threading.Thread(target=int), threading.Thread(target=int)
+    goes_on = threading.Thread(target=end.wait)
+    for thread in (old, new, goes_on):
+        thread.start()
+    old.join(), new.join()
+    _thread.start_new_thread(lambda: (others.append(threading.current_thread()), end.wait()), ())
+    try:
+        assert soon(lambda: others)  # one that Python's `threading` didn't start
+        monkeypatch.setattr(program, "_leaving", collections.deque([goes_on, new, old, *others, new]))
+        program._ae_ends()
+    finally:
+        end.set()
+        goes_on.join()
+    assert waited == [new, old, *others, goes_on]
 
 
 @pytest.mark.skipif(WINDOWS, reason="Windows has no such groups")

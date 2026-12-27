@@ -42,6 +42,10 @@ ENDS_WITHIN = 5  # seconds, for the tool to end by itself
 THE_REST_WITHIN = 2
 LOOKS_EVERY = 0.05
 HELD = 0x4  # Windows: it starts, and waits until it's let go
+# Python 3.10 frees its memory as it ends, and a thread that has just let go of Python's lock still
+# reads some of that: also one that was joined. If Windows paused it right there, ae would crash.
+READS_LATE = WINDOWS and sys.version_info < (3, 11)
+LEAVE_WITHIN = 1
 
 
 def find(name: str) -> Path | None:
@@ -109,8 +113,10 @@ class Program:
             threading.Thread(target=self._read, args=(stream, tell), daemon=True)
             for stream, tell in streams if stream
         ]
-        for thread in (*self._readers, threading.Thread(target=self._wait, daemon=True)):
+        threads = (*self._readers, threading.Thread(target=self._wait, daemon=True))
+        for thread in threads:
             thread.start()
+        _leaving.extend(threads)
         _running.add(self)
 
     def write(self, line: str) -> None:
@@ -127,6 +133,7 @@ class Program:
 
     def stop(self) -> None:
         """Returns once everything has gone, or can't be ended."""
+        _note_threads()
         with self._stop_lock:
             if not self._gone.is_set():
                 self._known |= self._family.members()  # while they can still be told by their parent
@@ -170,11 +177,16 @@ class Program:
 
 
 _running: set[Program] = set()
+_leaving: collections.deque[threading.Thread] = collections.deque(maxlen=500)  # what `_ae_ends` waits for
 
 
-@atexit.register
+def _note_threads() -> None:
+    """Before they're told to end, as Python forgets them a moment too soon."""
+    _leaving.extend(thread for thread in threading.enumerate() if thread is not threading.main_thread())
+
+
 def stop_all() -> None:
-    """Agents don't outlive the program that listens to them."""
+    _note_threads()
     threads = [threading.Thread(target=one.stop) for one in list(_running)]
     for thread in threads:
         with contextlib.suppress(RuntimeError):  # too late for a thread
@@ -184,6 +196,16 @@ def stop_all() -> None:
     for thread in threads:
         with contextlib.suppress(RuntimeError):
             thread.join()
+
+
+@atexit.register
+def _ae_ends() -> None:
+    """Agents don't outlive the program that listens to them."""
+    stop_all()
+    if READS_LATE:
+        # First those that have ended for Python, and of these the last ones. The number of one that's
+        # long gone can be another thread's by now, and waiting for that would leave no time for the rest.
+        _until_gone(sorted(dict.fromkeys(reversed(_leaving)), key=lambda thread: thread.is_alive()))
 
 
 def end_leftovers() -> None:
@@ -268,6 +290,23 @@ if WINDOWS:
             if self._job:
                 self._kernel.CloseHandle(self._job)
             self._job = None
+
+    def _until_gone(threads: Sequence[threading.Thread]) -> None:
+        """Until Windows has ended them, which is after Python has. One that goes on isn't waited for long."""
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenThread.restype = wintypes.HANDLE
+        kernel.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.GetProcessIdOfThread.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        until = time.monotonic() + LEAVE_WITHIN
+        for thread in threads:
+            # To wait for it, and to ask whose it is: once it's gone, another program can get its number.
+            handle = kernel.OpenThread(0x100800, False, thread.native_id or 0)
+            if not handle:
+                continue
+            if kernel.GetProcessIdOfThread(handle) == os.getpid():
+                kernel.WaitForSingleObject(handle, max(0, int(1000 * (until - time.monotonic()))))
+            kernel.CloseHandle(handle)
 
     class _Basic(ctypes.Structure):
         _fields_ = [
