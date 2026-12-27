@@ -52,11 +52,10 @@ def test_every_file_has_a_rule(git):
         ("src/ae/service/schema.py", {"windows"}),
         ("src/ae/service/__init__.py", {"windows"}),
         ("src/ae/service/something_new.py", {"windows"}),
-        ("src/ae/service/store.py", set()),  # these go by their words
-        ("src/ae/sessions/__init__.py", set()),
-        ("src/ae/sessions/claude.py", set()),
-        ("src/ae/sessions/codex.py", set()),
-        ("src/ae/sessions/something_new.py", {"windows"}),
+        ("src/ae/service/store.py", set()),  # goes by its words
+        ("src/ae/sessions/__init__.py", {"windows"}),
+        ("src/ae/sessions/claude.py", {"windows"}),
+        ("src/ae/sessions/codex.py", {"windows"}),
         ("src/ae/sessions/program.py", {"windows"}),
         ("src/ae/process.py", {"windows"}),
         ("tests/test_session_programs.py", {"windows"}),
@@ -102,7 +101,7 @@ def from_outside(text):
 
 def test_the_new_engines_rules_have_nothing_from_outside():
     rules = sorted((REPO / "src" / "ae" / "rules").rglob("*.py"))
-    found = {file.name: from_outside(file.read_text(encoding="utf-8")) for file in rules}
+    found = {str(file): from_outside(file.read_text(encoding="utf-8")) for file in rules}
     assert {name: some for name, some in found.items() if some} == {}
 
 
@@ -176,7 +175,7 @@ def test_short(shop):
     ("line", "wanted"),
     [
         ("    assert shop == 1", set()),
-        ("import pytest", set()),
+        ("import pytest", {"windows"}),  # `Checks` may never load what needs it
         ("", set()),
         ("    assert shop", {"windows"}),
         ("@pytest.mark.slow", {"windows"}),
@@ -203,9 +202,10 @@ def test_a_changed_test_goes_by_its_own_marks_and_what_they_share_by_all(line, w
         "os.killpg(group, 9)", "Popen(args, start_new_session=True)", "os.setsid()",
         'if sys.platform == "darwin":', "program.kill()",
         'print("\\u2713")', "git('worktree', 'add')", "ThreadingHTTPServer(('127.0.0.1', 0))",
-        # What the files that go by their words do
-        "self._program.stop()", "Program(command, folder)", "asyncio.run(talk())", "self._loop.close()",
-        "loop.call_soon_threadsafe(tell)", "command += ['--model', model]", "return _command(path)",
+        # What `store.py` and others that go by their words do
+        "asyncio.run(talk())", "except OSError:", "except FileNotFoundError:", "except PermissionError:",
+        "except ConnectionResetError:", "return f'{now:%-H}'", "assert done.returncode == 0",
+        "run(given, timeout=5)", "shells = ['powershell']", "name = 'tool.exe'", "name = 'tool.cmd'",
         "self._changed.wait(1)", "self._changed.notify_all()", "file.close()", "db.execute('COMMIT')",
         "db.execute('BEGIN IMMEDIATE')", "db.execute('PRAGMA journal_mode = WAL')", "import pwd",
         "name = Path(command).name", "told = str(start.folder)",
@@ -219,10 +219,8 @@ def test_words_that_differ_between_systems_need_windows(line):
 @pytest.mark.parametrize(
     ("still", "no_more"),
     [
-        (["open(path)", "io.open(name, 'rb')", "open(\n    path,\n)"], ["agent = open()"]),
-        (["files.lock(path)", "self._lock_file()", "msvcrt.locking(1, 2, 3)", "threading.Lock()",
-          "fcntl.flock(file, 2)", "self._locks.held"],
-         ["with self._lock:"]),
+        (["open(path)", "io.open(name, 'rb')", "open(\n    path,\n)", "path.open()", "(folder / name).open()"],
+         ["agent = open()"]),
         (["threading.Thread(target=run)", "patch('threading.Event')", "asyncio.to_thread(stop)",
           "thread.start()", "for one in threads:", "asyncio.run_coroutine_threadsafe(a, b)"],
          ["ask('thread/start')", "told = begun['thread']['id']", "dict(threadId=1)", "given.get('threadId')"]),
@@ -230,7 +228,8 @@ def test_words_that_differ_between_systems_need_windows(line):
           "serve_forever()", "ThreadingTCPServer(at)"],
          ["method == 'mcpServer/elicitation/request'", "given['serverName']", "tell('serverRequest/resolved')"]),
         (["import http.client", "at = f'http://{host}/'", "at = 'http://localhost'",
-          "at = 'http://127.0.0.1:1'", "said = 'GET / HTTP/1.1'"],
+          "at = 'http://127.0.0.1:1'", "said = 'GET / HTTP/1.1'", "at = 'http://devbox:8080/'",
+          "at = 'http://shop.example:8080/'"],
          ["how = 'See https://shop.example/docs'"]),
         (["said = '\\N{BULLET}'", "said = '\\u2713'", "said = '\\U0001f331'", "said = '\\xe9'", "'\\ud800'"],
          ["said = '\\nEverything worked'", "said = f'\\n{name}'"]),
@@ -273,6 +272,11 @@ def test_words_that_do_nothing_need_nothing_more(text):
         'def new():\n    """Start — help shows this."""',
         'raise AeError(f"There is no {os.environ[name]}.")',
         'raise AeError("There is no " + sys.platform)',
+        "raise AeError('\\uFFFD')",
+        "raise SystemExit(call(['git', 'status']))",
+        "raise AeError(line.split('\\r\\n')[0])",
+        "raise AeError(f'{x:>{shutil.get_terminal_size().columns}}')",
+        "raise AeError(f'{now:%-H}')",
         "x = 1\nprint('a server')",  # any other text may do something
         'code = "import signal, time"',
         "os.environ[",  # not Python that can be read, so by its lines
@@ -309,6 +313,14 @@ plain(
 def test_a_line_counts_as_part_of_what_it_is_passed_to(line, wanted):
     number = CALL.split("\n").index(line) + 1
     assert look("src/ae/errors.py", (CALL, [number]))[0] == wanted
+
+
+@pytest.mark.parametrize(
+    "first", ["long = pytest.mark.slow\npytestmark = long\n", "if OLD:\n    pytestmark = pytest.mark.slow\n"]
+)
+def test_a_changed_test_goes_by_the_marks_of_its_file_too(first):
+    text = first + TEST
+    assert look("tests/test_new.py", (text, [text.count("\n")]))[0] == {"windows"}
 
 
 def test_words_in_what_agents_read_need_nothing_more():

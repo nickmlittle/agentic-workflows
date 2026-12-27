@@ -48,8 +48,11 @@ class InProcess:
             agent.end()
         except SystemExit as ends:
             code = ends.code
-        self.said.put(None)
+        except Exception as error:  # a program would say so and end too
+            self.complaints.append(repr(error))
+            code = 1
         self.code = code
+        self.said.put(None)
 
     def pass_on(self):
         while (line := self.said.get()) is not None:
@@ -430,6 +433,9 @@ class ProgramContract(Opens):
         assert again.session.id == agent.session.id
         assert again.hears("recall") == "say hello — “there” 你好 / recall"
 
+    def test_a_long_line_comes_out_whole(self, open):
+        assert "left out 30,000" in open().one("loud", "did").output
+
     def test_what_is_under_way_ends_when_it_is_stopped(self, open):
         agent = open()
         agent.session.send("run echo hi")
@@ -437,6 +443,7 @@ class ProgramContract(Opens):
         agent.session.stop()
         assert [(event.kind, getattr(event, "how", "")) for event in agent.rest()] == [
             ("settled", "dropped"), ("did", ""), ("turn_ended", "interrupted"), ("ended", "")]
+        assert not sessions.program._running
         assert agent.heard[-1].why == ""
         for late in (lambda: agent.session.send("hello"), lambda: agent.session.answer(
                 asks.id, sessions.Answer(yes=True))):

@@ -9,7 +9,7 @@ import re
 import tokenize
 
 # Text that's printed still counts for these.
-UNUSUAL = re.compile(r"\\[uUxN][0-9a-f{]|[^\x00-\x7f]")
+UNUSUAL = re.compile(r"\\[uUxN][0-9a-fA-F{]|[^\x00-\x7f]")
 
 
 def what_runs(text):
@@ -42,7 +42,7 @@ def what_runs(text):
         for value in getattr(node, "values", ()):  # what's between the braces of an f"..." runs
             if isinstance(value, ast.FormattedValue):
                 for at in range(node.lineno - 1, node.end_lineno):
-                    more[at].append(ast.unparse(value.value))
+                    more[at].append(ast.unparse(ast.JoinedStr([value])))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             for at in range(node.func.end_lineno, node.end_lineno):
@@ -73,7 +73,8 @@ def _texts(node):
         yield node
         return
     for inner in ast.iter_child_nodes(node):
-        yield from _texts(inner)
+        if not isinstance(inner, ast.Call):  # what's given to another function may do something
+            yield from _texts(inner)
 
 
 def _name(function):
@@ -90,14 +91,13 @@ def _letters(line, size):
 
 def marks_of(text, numbers):
     """Where those lines of a test file have their marks: a test's own, and for anything else,
-    such as a fixture, all in the file."""
-    tree, own = ast.parse(text), {}
-    of_all = [ast.unparse(one) for one in tree.body if ast.unparse(one).startswith("pytestmark")]
-    for node in tree.body:
+    such as a fixture or an import, all in the file."""
+    own = {}
+    for node in ast.parse(text).body if "pytestmark" not in text else ():
         if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
             marks = [ast.unparse(one) for one in node.decorator_list]
             # Another name can stand for a mark.
             if all(one.startswith("pytest.mark.") and "marks=" not in one for one in marks):
                 first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
-                own.update(dict.fromkeys(range(first, node.end_lineno + 1), "\n".join(marks + of_all)))
+                own.update(dict.fromkeys(range(first, node.end_lineno + 1), "\n".join(marks)))
     return {own.get(number, text) for number in numbers}

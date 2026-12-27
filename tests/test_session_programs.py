@@ -1,5 +1,6 @@
 """Starting, ending and killing the programs of AI tools, with stand-ins that are real programs."""
 
+import json
 import os
 import subprocess
 import sys
@@ -41,6 +42,12 @@ class TestClaude(ProgramContract):
     @pytest.fixture
     def tool(self, standin):
         return standin("claude")
+
+    def test_gets_the_model_and_effort(self, open):
+        """On Windows through a .cmd file, which takes some letters for something else."""
+        args = json.loads(open(model="opus[1m]", effort="low").hears("env"))["args"]
+        assert args[args.index("--model") + 1] == "opus[1m]"
+        assert args[args.index("--effort") + 1] == "low"
 
     def test_is_found_when_its_parts_cannot_be_loaded(self, tool, monkeypatch):
         monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)

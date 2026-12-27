@@ -43,14 +43,8 @@ RULES = [
     ),
     # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
     (("src/ae/rules/*",), (), "the new engine's rules"),
-    # Of the new engine, these go by their words. What they do outside is in the files after them.
-    (
-        (
-            "src/ae/sessions/__init__.py", "src/ae/sessions/claude.py", "src/ae/sessions/codex.py",
-            "src/ae/service/known.py", "src/ae/service/store.py",
-        ),
-        (), "the new engine",
-    ),
+    # These go by their words. The database itself is made in `schema.py`.
+    (("src/ae/service/known.py", "src/ae/service/store.py"), (), "the new engine"),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
     (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
     (("src/ae/files.py", "src/ae/tickets/files.py"), (WINDOWS,), "files and locks"),
@@ -103,30 +97,29 @@ RULES = [
 WORDS = [
     (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|shlex"
      r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("
-     r"|_program\b|\bProgram\(|_command\(|\bcommand \+?="),
+     r"|returncode|timeout|powershell|\.(?:exe|cmd)\b"),
     # Not "thread/start" and threadId: Codex calls a conversation that.
     (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown"
-     r"|threading|(?<![\"'])thread(?!Id)|asyncio|_loop\b|call_soon|\.wait(?:_for)?\(|\bnotify"),
+     r"|threading|(?<![\"'])thread(?!Id)|asyncio|\.wait(?:_for)?\(|\bnotify"),
     (
         WINDOWS, "files and locks",
-        # Not `with self._lock:`, which is for threads. Making one is found as threading.
-        r"\bos\.|(?<![bc])(?!(?<=self\._)lock\b)lock"
-        # Not `open()`: a file has a name.
-        r"|open\((?!\))|\.close\(|shutil|tempfile|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        # Not a bare `open()`, which is a test's own. A path's has a dot.
+        r"\bos\.|(?<![bc])lock|(?!(?<![\w.])open\(\))open\(|\.close\(|shutil|tempfile|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
         r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|worktree"
         r"|sqlite|\b(?-i:BEGIN|COMMIT|ROLLBACK|PRAGMA)\b"
         r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|touch\(|is_absolute|relative_to|samefile"
         r"|\.replace\([^,]*\)"  # with one, a path's
-        r"|Path\(|\bstr\([\w.]*(?:path|folder)\)",  # Windows writes them in another way
+        r"|Path\(|\bstr\([\w.]*(?:path|folder)\)"  # Windows writes them in another way
+        r"|\b(?:OS|IO|File\w+|Permission|\w+Directory|Timeout|Connection\w*|BrokenPipe)Error\b",
     ),
     (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
     (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
     # Not `\n` before a letter: only a capital N names a character.
     (WINDOWS, "text encoding", r"encod|decod|\bcoding|locale|\\r|unicode|utf|ascii|codec"
      r"|\\(?-i:[uUxN])[0-9a-f{]|[^\x00-\x7f]"),
-    (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz"),
+    (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz|:%"),
     # Not a link to another site, nor Codex's "mcpServer/...", serverName and serverRequest.
-    (WINDOWS, "networking", r"socket|http(?!s?://[a-z])|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib"
+    (WINDOWS, "networking", r"socket|http(?!s?://[\w-]+\.[\w.-]+(?![\w.:-]))|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib"
      r"|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
      r"|fcntl|termios|\bpty\b|isatty|import (?:pwd|grp|resource)\b"),
@@ -173,10 +166,7 @@ def look(name, *versions):
             if name.endswith(".py"):
                 read = what_runs(text)
             if is_a_test_file(name):
-                # An `import` has no marks, and what it's for has words.
-                marks |= marks_of(text, [
-                    number for number in numbers if not re.match(r"\s*(import |from |$)", read[number - 1])
-                ])
+                marks |= marks_of(text, [number for number in numbers if read[number - 1].strip()])
         except (SyntaxError, ValueError):
             marks.add(text)
         lines += [read[number - 1] for number in numbers]
