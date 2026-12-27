@@ -69,6 +69,7 @@ class TestCodex(ProgramContract):
 # A worker, which is one of these with a job
 
 
+@pytest.mark.unheld
 @pytest.mark.parametrize("name", sessions.NAMES)
 def test_stopping_a_worker_ends_all_it_started_and_keeps_its_files(standin, tree, name, monkeypatch):
     monkeypatch.setattr(sessions.codex, "WINDOWS", False)
