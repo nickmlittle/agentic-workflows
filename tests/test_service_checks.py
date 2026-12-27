@@ -95,6 +95,45 @@ def test_stopping_ae_ends_it_and_says_nothing_of_the_work(python):
     assert time.monotonic() - began < 30
 
 
+@pytest.mark.unheld
+def test_what_runs_now_is_told_with_the_end_of_what_it_said_and_only_while_it_runs(python, tree):
+    """After ae was killed nothing is told, as it's only known in here."""
+    assert checks.running(tree) is None
+    go_on = tree / "go on"
+    seen = {}
+
+    def look():
+        while not (now := checks.running(tree)) or "line 999" not in now.said:
+            time.sleep(0.02)
+        seen["now"], seen["later"] = now, checks.running(tree)
+        go_on.touch()
+
+    looks = threading.Thread(target=look)
+    looks.start()
+    python("import pathlib, time\nfor number in range(1000): print('line', number, flush=True)\n"
+           "while not pathlib.Path('go on').exists(): time.sleep(0.02)", within=60)
+    looks.join()
+    now = seen["now"]
+    assert "check.py" in now.command and len(now.said) <= checks.SHOWN and now.said.endswith("line 999")
+    assert 0 <= now.seconds <= seen["later"].seconds
+    assert checks.running(tree) is None
+
+
+@pytest.mark.unheld
+def test_nothing_runs_any_more_once_it_was_stopped(python, tree):
+    stop = threading.Event()
+
+    def ends():
+        while not checks.running(tree):
+            time.sleep(0.02)
+        stop.set()
+
+    threading.Thread(target=ends).start()
+    with pytest.raises(checks.Stopped):
+        python("import time; time.sleep(60)", stop=stop)
+    assert checks.running(tree) is None
+
+
 def test_refuses_to_run_nothing(run):
     with pytest.raises(AeError, match="no command"):
         run("  ")

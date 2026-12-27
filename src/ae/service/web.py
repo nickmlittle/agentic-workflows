@@ -207,7 +207,21 @@ class Requests:
         return {
             "work": asdict(work), "worker_conversations": self.store.talks(id),
             "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
-            "doing": doing, "network": workflow.may_use_network(work),
+            "doing": doing, "network": workflow.may_use_network(work), **self._checks(work.task),
+        }
+
+    def _checks(self, task: dict) -> dict:
+        """How far the agreed checks are, if they run now, and what they took the last time they passed.
+        What they said is the project's own text."""
+        from ae.service import checks  # it needs what's in this package, and that needs this
+
+        command = task["agreed"]["checks"]
+        now = checks.running(Path(task["worktree"])) if command and task["worktree"] else None
+        last = self.store.last_pass(task["project"], workflow.CHECKS, command) if command else None
+        return {
+            "checking": {"seconds": now.seconds, "said": now.said} if now and now.command == command else None,
+            "last_checks": {"seconds": last["data"]["seconds"], "said": str(last["data"].get("said") or "")[-checks.SHOWN:]}
+            if last and "seconds" in last["data"] else None,
         }
 
     def files(self, task: str, stage: str = "", since: str = "") -> dict:
