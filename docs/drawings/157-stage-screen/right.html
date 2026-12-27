@@ -11,36 +11,36 @@ window.work = {
   "title": "The stage screen: steps across the top, and one pane that follows the work",
   "version": "v1 of ticket 153",
   "page": "../153-stages-on-top/v1.html",
-  "finished": "6d23e8d",
+  "finished": "4520c72",
   "examples": [
     {
       "says": "A review and ae's tests going on at once stand in one frame, each with its own mark, and pressing one shows that one. \"Go there\" goes back to what's going on now.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "The last reviewer pressed through it in a running page, on laptop and phone size. Also a test.",
       "note": ""
     },
     {
       "says": "The tests show the time so far beside what the last run took, or the count if they print one. A first run shows only the time so far, and never a guess.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "The last reviewer saw each case in a running page. Also a test.",
       "note": ""
     },
     {
       "says": "A long and a short finding both have their label in the same place, in red, amber or grey, with the word. Once it's fixed the label is only an outline.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "The last reviewer looked at it in a running page. The first one measured it, also with a headline of over 200 letters.",
       "note": ""
     },
     {
       "says": "If the owner has scrolled up or begun to write, the pane stays where it is and a bar says what has begun. No draft is lost.",
       "mark": "",
-      "how": "",
-      "note": ""
+      "how": "Tests, and tried in a running page after the last review.",
+      "note": "The last reviewer found: different. It was right for someone who wrote or scrolled up, but not after they had answered a question in the same step: then the pane moved on without a bar. The draft wasn't lost. That's put right since, with a test that fails without it, but no reviewer has looked at it again."
     },
     {
       "says": "If the tests fail while the reviewer reads, Tests gets a ✗, the review goes on to its end, and the fix says that it has both.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "The last reviewer saw it in a running page up to the fix. Also a test.",
       "note": ""
     }
   ],
@@ -51,7 +51,10 @@ window.work = {
     "The merge question still names what was left as it is. The signed-off version only counts it.",
     "A failed test has its name, and what all of them said can be opened once. The signed-off version had the file, the line and the words of each apart. ae can't know those for every tool.",
     "If ae was stopped in the middle of the tests they get a small square and \"stopped halfway\", not a ✗. The signed-off version has no such case.",
-    "If the project has no checks, the line has no Tests, and what was built gets a \"?\". The signed-off version has no such case."
+    "If the project has no checks, the line has no Tests, and what was built gets a \"?\". The signed-off version has no such case.",
+    "If the tests failed three times there's one more choice, \"Let this work use the network\", and what \"Have Codex go on with it\" does is said in more words. Both come from ae, as before.",
+    "In the list of what the builder did, it says how many passed and failed: \"218 passed, 1 failed\". Signed off was \"and one failed\".",
+    "Once it's merged, its folder and its branch have a line each. Signed off was one line."
   ],
   "pictures": [
     {
@@ -333,6 +336,7 @@ window.work = {
   ],
   "noPictures": "The signed-off version has its own made-up work, about delivery days. The finished one shows the made-up work of scripts/try_page.py, so the words and numbers differ. Where the state isn't quite the same one, it says so.",
   "unchecked": [
+    "What was changed after the last review: the pane after an answer (example 4), the opened refused command on a phone, and how the line looks with odd records, such as a skipped fix or a change of what was agreed. There are tests for it, and the developer looked at it.",
     "With a real Claude Code or Codex: nobody has seen whether a real reviewer puts the remarks together well. If it doesn't, each is shown by itself.",
     "A real phone, and Safari or Firefox. It was looked at in Chromium.",
     "With a screen reader. What it's told was looked at in the page's own text."
