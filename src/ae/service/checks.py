@@ -29,15 +29,20 @@ KEPT = 30_000  # letters of what it said, from the end, where the reason is
 LOOKS_EVERY = 0.2
 SANDBOX = "/usr/bin/sandbox-exec"
 
-# In the owner's home folder: sign-ins and keys.
+# In the owner's home folder: sign-ins and keys, and what browsers, shells and AI tools remember. A
+# browser keeps the key of ae's page too.
 SIGN_INS = (
     ".ssh", ".gnupg", ".netrc", "_netrc", ".git-credentials", ".config/git/credentials", ".config/gh",
     ".config/glab-cli", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".terraform.d", ".vault-token",
-    "Library/Keychains", "Library/Cookies", ".npmrc", ".yarnrc.yml", ".pypirc", ".codex/auth.json",
-    ".claude/.credentials.json", ".claude.json",
+    "Library/Keychains", "Library/Cookies", ".npmrc", ".yarnrc.yml", ".pypirc", ".codex", ".claude", ".claude.json",
+    *(f"Library/Application Support/{name}" for name in (
+        "Google", "Chromium", "Firefox", "Microsoft Edge", "BraveSoftware", "Arc", "Vivaldi", "com.operasoftware.Opera",
+        "Claude", "Code", "1Password")),
+    "Library/Safari", "Library/WebKit", "Library/HTTPStorages", "Library/Containers", "Library/Group Containers",
+    ".zsh_history", ".zsh_sessions", ".bash_history", ".bash_sessions", ".python_history", ".node_repl_history",
 )
 # Not `.env.example`, which is there to be read.
-ENV_FILES = r"/\.[eE][nN][vV](\.(local|dev|development|test|staging|prod|production)|\.[^/]*\.local)?$"
+ENV_FILES = r"/\.[eE][nN][vV]([rR][cC]|\.(local|dev|development|test|staging|prod|production)|\.[^/]*\.local)?$"
 # A variable that has one, by its name or by a password in an address. A proxy's is needed to get out.
 KEY_NAME = re.compile(
     r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|PASS|APIKEY)$", re.IGNORECASE)
@@ -72,8 +77,11 @@ SYSTEM = """\
 (allow pseudo-tty)
 (allow system-socket)
 (allow file-read*)
-(allow file-ioctl (regex #"^/dev/(ttys[0-9]+|ptmx|tty|null)$"))
-(allow file-write* (literal "/dev/null") (literal "/dev/ptmx") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))
+(allow file-ioctl (literal "/dev/ptmx") (literal "/dev/tty") (literal "/dev/null"))
+(allow file-write* (literal "/dev/null") (literal "/dev/ptmx") (literal "/dev/tty"))
+(deny file-read* (regex #"^/dev/ttys[0-9]+$"))
+(allow file-read* file-write* file-ioctl
+  (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
 (allow mach-lookup
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership")
@@ -153,6 +161,9 @@ def run(
         raise Stopped
     temporary = Path(tempfile.mkdtemp(prefix="ae-checks-")).resolve()
     try:
+        # Whoever could write there may have put a link in its place, and this opens what that leads to.
+        if cache.is_symlink():
+            raise AeError(f"{cache} leads elsewhere, so nothing is run with it.", "Look at who made it, and delete it.")
         cache.mkdir(parents=True, exist_ok=True)
         return _run(command, folder.resolve(), cache.resolve(), temporary, network, within, stop)
     finally:
@@ -223,13 +234,14 @@ def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
         SYSTEM, NETWORK if network else LAPTOP,
         f"(allow file-write* {_in(folder, cache, temporary)})",
         # With another `.git`, the git that ae runs here later would take someone else's settings. It
-        # also mustn't get another place, where this no longer counts.
+        # also mustn't get another place, where this no longer counts. And with a link where the cache
+        # was, the next run would write wherever that leads.
         f"(deny file-write* {_in(folder / '.git')})",
-        f"(deny file-write-unlink (literal {_quoted(folder)}))",
+        f"(deny file-write-unlink (literal {_quoted(folder)}) (literal {_quoted(cache)}))",
         f"(deny file-read* file-write* {_in(*hides, *(path.resolve() for path in hides))})",
-        f"(deny file-read* (regex #\"{ENV_FILES}\"))",
+        f"(deny file-read* file-write-unlink (regex #\"{ENV_FILES}\"))",  # nor by another name
         # Tests make such files, and talk to their own programs through one.
-        f"(allow file-read* {_in(temporary)})",
+        f"(allow file-read* file-write-unlink {_in(temporary)})",
         f"(allow network-bind (local unix-socket {_in(temporary)}))",
         f"(allow network-outbound (remote unix-socket {_in(temporary)}))",
     ])
@@ -246,7 +258,10 @@ def _quoted(place: Path) -> str:
 
 def _environment(cache: Path, temporary: Path, network: bool) -> dict[str, str]:
     place = str(temporary)
-    without = {name: "" for name, value in os.environ.items() if _is_a_key(name, value)}
+    without = {
+        name: "" for name, value in os.environ.items()
+        if _is_a_key(name, value) or (not network and name.lower().endswith("_proxy"))  # one here is a way out
+    }
     offline = {} if network else {"UV_OFFLINE": "1", "npm_config_offline": "true"}
     return {
         **without, **NOT_SIGNED_IN, **_git_settings(), **offline,

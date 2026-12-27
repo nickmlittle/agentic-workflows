@@ -106,7 +106,7 @@ class Merging:
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
             if setup:
                 self.tell("Getting the worktree ready.")
-                self._set_up(setup, tree.folder, _own(tree))
+                self._set_up(setup, tree.folder, _own(tree) / CACHE)
                 after, loose = self._there(tree)
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
@@ -183,17 +183,21 @@ class Merging:
             try:
                 main = self._main(work.task)
                 base = self._base(work.task, main)
-                if self._catch_up(work, base):
+                # Someone may have merged it by hand meanwhile.
+                there = self._where_merged(work.task, main, base, sha)
+                if there is None and self._catch_up(work, base):
                     return False
-                if not base.local:
-                    _repo_of(main)
             except checks.Stopped:
                 raise
             except AeError as error:
                 self._hold(task, error)
                 return False
             attempt = self.store.start(task, sha)["id"]
-            in_the_way = self._try_to_land(attempt, self.store.work(task), main, base, sha)
+            in_the_way = None
+            if there is None:
+                in_the_way = self._try_to_land(attempt, self.store.work(task), main, base, sha)
+            else:
+                self.store.ended(attempt, workflow.FINISHED)
             try:
                 merged = bool(self.look(task)["passed"])
             except AeError as error:  # such as without a network. It has to look again then
@@ -277,8 +281,8 @@ class Merging:
             worktrees._must_be_ours(tree)
         return tree
 
-    def _set_up(self, command: str, folder: Path, own: Path) -> None:
-        ran = checks.run(command, folder, own / CACHE, network=True, stop=self.stop)
+    def _set_up(self, command: str, folder: Path, cache: Path) -> None:
+        ran = checks.run(command, folder, cache, network=True, stop=self.stop)
         if not ran.passed:
             raise AeError(f"`{command}` didn't work. {ran.why}\n{_end_of(ran.said)}".strip())
 
@@ -299,18 +303,22 @@ class Merging:
 
     def _look_for_merge(self, work: workflow.Work) -> Row:
         sha, main = work.last["sha"], self._main(work.task)
-        base = self._base(work.task, main)
-        told: dict[str, Any] = {}
-        merged = _contains(main, base.main_ref, sha)
-        if not merged and not base.local:
-            pull = next((one for one in _pulls(_repo_of(main), work.task, main) if _is_it_merged(one, sha)), None)
-            if pull:
-                merged, commit = True, (pull.get("mergeCommit") or {}).get("oid") or ""
-                told = {"pull": pull["number"], "commit": commit}
-                # Main can still move in the moment that GitHub takes to merge.
-                if commit and _tree_of(main, commit) != _tree_of(main, sha):
-                    told["also"] = f"Something else came onto {base.main} at the same moment, so it isn't only this."
-        return self.store.saw(work.task["id"], workflow.MERGED, sha, merged, told, work.last["id"])
+        told = self._where_merged(work.task, main, self._base(work.task, main), sha)
+        return self.store.saw(work.task["id"], workflow.MERGED, sha, told is not None, told or {}, work.last["id"])
+
+    def _where_merged(self, task: Row, main: Path, base: Base, sha: str) -> dict[str, Any] | None:
+        """What's known of how this commit got onto main, or None if it isn't there."""
+        if _contains(main, base.main_ref, sha):
+            return {}
+        pulls = [] if base.local else _pulls(_repo_of(main), task, main)
+        pull = next((one for one in pulls if _is_it_merged(one, sha)), None)
+        if not pull:
+            return None
+        told: dict[str, Any] = {"pull": pull["number"], "commit": (pull["mergeCommit"] or {}).get("oid") or ""}
+        # Main can still move in the moment that GitHub takes to merge.
+        if told["commit"] and _tree_of(main, told["commit"]) != _tree_of(main, sha):
+            told["also"] = f"Something else came onto {base.main} before it, so it isn't only this."
+        return told
 
     # Main moved on.
 
@@ -341,12 +349,12 @@ class Merging:
             return self.store.saw(task, workflow.MAIN, sha, False, {**_from(sha, now), "files": conflicts}, last)
         self._get_what_is_new(work, tree, now)
         new = _git(main, "commit-tree", both, "-p", sha, "-p", now, "-m", f"Bring in {base.main}")
-        _move_forward(tree.folder, new, _without_hooks(tree.folder, _own(tree)))
+        _move_forward(tree.folder, new, _without_hooks(tree.folder))
         return self.store.saw(task, workflow.MAIN, new, True, _from(sha, now), last)
 
     def _get_what_is_new(self, work: workflow.Work, tree: Worktree, now: str) -> None:
-        """Main may need something new. So the setup runs again, in a copy of main and never in what an
-        agent changed, for what it keeps in the cache. If it fails, the checks will tell."""
+        """Main may need something new. So the setup runs again, in a copy of main and with a new cache:
+        never with what an agent could change, as it has the network. If it fails, the checks will tell."""
         setup = _setup(work.task)
         if not setup:
             return
@@ -355,10 +363,16 @@ class Merging:
             copy = place / tree.main.name
             _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
             _git(copy, "checkout", "--quiet", "--detach", now)
-            self._set_up(setup, copy, _own(tree))
+            self._set_up(setup, copy, place / CACHE)
+            cache = _own(tree) / CACHE
+            if cache.is_symlink():
+                cache.unlink()
+            elif cache.exists():
+                shutil.rmtree(cache)
+            shutil.move(str(place / CACHE), str(cache))
         except checks.Stopped:
             raise
-        except AeError as error:
+        except (AeError, OSError) as error:
             self.tell(f"What's new on main couldn't be got ready. {error}")
         finally:
             shutil.rmtree(place, ignore_errors=True)
@@ -429,6 +443,7 @@ class Merging:
     def _wait_for_checks(self, repo: str, number: int, into: str, sha: str, main: Path) -> None:
         """Until GitHub would merge it. It never waits without an end."""
         self.tell(f"Waiting for GitHub's checks of pull request {number}.")
+        shows_within, must_show = _checks_to_expect(main, sha)
         began = changed = self._clock()
         before, misses = None, 0
         while True:
@@ -445,7 +460,13 @@ class Merging:
             if pull != before:
                 before, changed = pull, now
             if _may_merge(pull, into, sha, now - began, now - changed):
-                return
+                if pull["statusCheckRollup"] or pull["state"] == "MERGED":
+                    return
+                if now - began >= shows_within:
+                    if not must_show:
+                        return
+                    raise NoMachine(f"GitHub hasn't begun any check in {shows_within / 60:g} minutes, and this repo has "
+                                    "some for each pull request. It may have no machine for them.", "Try again later.")
             if now - began > LONGEST:
                 raise AeError(f"GitHub's checks still weren't done after {LONGEST / 3600:g} hours.",
                               f"Look at pull request {number}.")
@@ -538,7 +559,7 @@ def _what_is_loose(tree: Worktree, own: Path, branch: str) -> str:
     if going:
         return f"{going[0].upper()}{going[1:]} isn't finished there."
     # By its settings another repo in there could have git run something, so it doesn't look into those.
-    safe = (*_without_hooks(tree.folder, own), "-c", "core.fsmonitor=false")
+    safe = (*_without_hooks(tree.folder), "-c", "core.fsmonitor=false")
     said = _git(tree.folder, "--no-optional-locks", *safe, "status", "--porcelain", "-z", "--untracked-files=all",
                 "--no-renames", "--ignore-submodules=dirty")
     names = [part[3:] for part in said.split("\0") if part]
@@ -647,12 +668,39 @@ def _told(main: Path, *args: str) -> Any:
 def _repo_of(main: Path) -> str:
     """The repo that `gh` works on there. With more than one remote, that may not be where ae pushes."""
     repo = _told(main, "repo", "view", "--json", "nameWithOwner,url")
-    origin = _git(main, "config", "--get", "remote.origin.url")
-    name = "/".join(re.split(r"[/:]", re.sub(r"(\.git)?/*$", "", origin))[-2:])
-    if repo["nameWithOwner"].casefold() != name.casefold():
+    fetches, *_ = _git(main, "remote", "get-url", "origin").splitlines()
+    # A remote can have another place to push to, or more than one.
+    for pushes in _git(main, "remote", "get-url", "--push", "--all", "origin").splitlines():
+        if _place_of(pushes) != _place_of(fetches):
+            raise AeError(f"origin is {'/'.join(_place_of(fetches))}, but a push goes to {'/'.join(_place_of(pushes))} "
+                          "too or instead.", f"In {main}, look at `git remote -v`.")
+    name = "/".join(_place_of(fetches)[1:])
+    if repo["nameWithOwner"].casefold() != name:
         raise AeError(f"gh works on {repo['nameWithOwner']} there, but origin is {name}.",
                       f"In {main}, run `gh repo set-default {name}`.")
     return repo["url"]
+
+
+def _place_of(address: str) -> tuple[str, ...]:
+    """Where a remote is, however it's written: the server, the owner and the repo. No sign-in in it."""
+    plain = re.sub(r"^\w+://", "", address.strip().replace("\\", "/")).rpartition("@")[2]
+    parts = [part for part in re.split(r"[/:]", re.sub(r"(\.git)?/*$", "", plain)) if part]
+    server = "/".join(part for part in parts[:-2] if not part.isdigit())  # without a port
+    return tuple(part.casefold() for part in (server, *parts[-2:]))
+
+
+def _checks_to_expect(main: Path, sha: str) -> tuple[float, bool]:
+    """How long the first check may take to show, and whether there has to be one.
+
+    One that's only for some files may rightly never come.
+    """
+    where = (sha, "--", ".github/workflows")
+    ours = _ask(main, "grep", "-l", "-e", "pull_request", *where).stdout.splitlines()
+    some = _ask(main, "grep", "-l", "-E", "-e", "^[ {-]*(paths|branches|types)(-ignore)? *:",
+                *where).stdout.splitlines()
+    if set(ours) - set(some):
+        return MACHINE_WITHIN, True
+    return (SETTLES_WITHIN if ours else SHOWS_WITHIN), False
 
 
 def _address(main: Path) -> str:
@@ -713,7 +761,7 @@ def _may_merge(pull: Row, into: str, sha: str, waited: float, steady: float) -> 
             _never("GitHub doesn't let the pull request be merged, though no check failed. "
                    "One that it needs may never have begun.")
         return False
-    return steady >= STEADY_FOR and (bool(runs) or waited >= SHOWS_WITHIN)
+    return steady >= STEADY_FOR
 
 
 def _never(why: str) -> NoReturn:
@@ -721,22 +769,38 @@ def _never(why: str) -> NoReturn:
 
 
 def _last_runs(rollup: Sequence[Row]) -> dict[str, str]:
-    """Each check by its name, and how its last run is: fine, failed, going or waiting for a machine."""
+    """Each check by its name, and how it is: fine, failed, going or waiting for a machine.
+
+    Two runs can have the same name, such as for the push and for the pull request. Then the worst
+    counts, unless one was over before the other began: that one was replaced.
+    """
     found: dict[str, str] = {}
-    # One that hasn't begun has no time, or one from long ago. It's the newest.
-    for one in sorted(rollup, key=lambda one: one.get("startedAt") or "9"):
-        if one.get("__typename") == "StatusContext":  # from another service
-            state = one["state"]
-            name = one["context"]
+    for one in rollup:
+        if one.get("__typename") == "StatusContext":  # from another service, and only its last
+            name, state = one["context"], one["state"]
             how = "fine" if state in FINE else "going" if state in ("PENDING", "EXPECTED") else "failed"
         else:
-            name = " / ".join(filter(None, (one.get("workflowName"), one["name"])))
+            name = _name_of(one)
+            if any(_name_of(other) == name and _comes_after(other, one) for other in rollup):
+                continue
             if one["status"] == "COMPLETED":
                 how = "fine" if one["conclusion"] in FINE else "failed"
             else:
                 how = "going" if one["status"] == "IN_PROGRESS" else "waiting"
-        found[name] = how
+        found[name] = max(found.get(name, how), how, key=("fine", "waiting", "going", "failed").index)
     return found
+
+
+def _name_of(run: Row) -> str:
+    return " / ".join(filter(None, (run.get("workflowName"), run.get("name"))))
+
+
+def _comes_after(run: Row, before: Row) -> bool:
+    """`gh` gives the year 1 for what hasn't happened. One that hasn't begun comes after what's over."""
+    if before.get("status") != "COMPLETED" or run is before:
+        return False
+    began, over = run.get("startedAt") or "", before.get("completedAt") or ""
+    return began < "0002" or began > over
 
 
 def _nobody_to_ask(question: str, answer: str) -> None:

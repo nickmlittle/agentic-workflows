@@ -227,15 +227,20 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 This too is a part of [where `ae` is going](../PRODUCT.md), and nothing starts it yet. `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
 
-**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your sign-ins, your keychain or `.env` files, and can't have another program do something for them. They reach nothing beyond this laptop, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
+**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
 
-**On Windows nothing holds them.** A test that an agent wrote can do whatever you can. `ae` keeps that with each result.
+**On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can. `ae` keeps that with each result.
 
 What the sandbox leaves open:
 
 - **Servers on this laptop.** Many tests start one and talk to it, and the sandbox can't tell whose a server is. So they can also reach others that run here, such as a database without a password. The page of `ae` is one too, but it takes its key, which they don't get.
-- **Your other files.** They can be read, but not changed. Without the network they can't be sent anywhere.
+- **Your other files.** They can be read, but not changed. That includes a key that you keep in an unusual place. Without the network they can't be sent beyond this laptop, unless a server that runs here passes them on.
 - **What git ignores in the worktree,** such as installed packages. An agent may have changed those too, so checks can pass there and fail elsewhere.
+
+Some of what git does with a project isn't held either, as `ae` runs git itself:
+
+- **Filters in your own git settings.** If one runs a script from the project, `ae` runs it too when it looks at a worktree, as an agent may have changed it. Git LFS isn't like that.
+- **Hooks that the project keeps in git.** `ae` runs none in a worktree. But when work lands on this laptop, git runs yours in the main checkout as always, and that includes a hook that came with the work you approved.
 
 If your checks need something that's shut, they fail and say so. That goes for a `.env` file, a private package server that you sign in to, and `ps`. Files that they leave behind have to be ignored by git, or they count as failed.
 
@@ -247,7 +252,8 @@ When something new comes onto main with a new package, `ae` gets that ready in a
 - If main moved on, `ae` brings that in, runs the checks again and asks again. If it can't without a conflict, it changes nothing and says so.
 - Work that stays on this laptop is never pushed, and nothing is asked of `origin`.
 - git refuses to touch a file of yours that isn't committed. If one is in the way, nothing is merged, and `ae` says which.
-- On GitHub it opens one pull request, waits for its checks and squashes it. If GitHub has no machine for a check in 20 minutes, it says that and stops waiting.
+- On GitHub it opens one pull request, waits for its checks and squashes it. If GitHub has no machine for a check in 20 minutes, or never begins one that the repo has for each pull request, it says that and stops waiting.
+- If you merge it by hand meanwhile, `ae` sees that and doesn't merge it again.
 - GitHub only makes sure of the commit that's merged. If someone else's lands in the same second, both are on main, and `ae` says so afterwards. To rule that out, have GitHub require that a branch is up to date before it merges.
 
 It needs git 2.38 or newer.

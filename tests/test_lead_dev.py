@@ -1209,7 +1209,7 @@ def test_a_hook_without_a_name_does_not_run_either(shop, fix, home):
         file.write(f'[hook ""]\n\tevent = post-commit\n\tcommand = echo x >> \\"{ran.as_posix()}\\"\n'
                    "[hook]\n\tjobs = 2\n")
 
-    off = worktrees._without_hooks(tree, tree)
+    off = worktrees._without_hooks(tree)
     assert "hook..enabled=false" in off and not any("jobs" in one for one in off)
     fix(tree, "commit")
 

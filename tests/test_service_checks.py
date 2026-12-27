@@ -215,6 +215,77 @@ def test_cannot_have_another_program_do_it(run, tmp_path):
     assert not run("osascript -e 'tell application \"Finder\" to count windows'").passed
 
 
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_point_its_cache_elsewhere(run, refused, tmp_path):
+    """The next run writes there."""
+    cache = tmp_path / "cache"
+    refused(f'rm -rf "{cache}" && ln -s "$HOME" "{cache}"')
+    refused(f'mv "{cache}" "$TMPDIR/away"')
+    assert cache.is_dir() and not cache.is_symlink()
+    assert run('mkdir -p "$UV_CACHE_DIR/a" && rm -r "$UV_CACHE_DIR/a"').passed
+
+
+def test_a_cache_that_leads_elsewhere_is_not_used(run, tmp_path):
+    (tmp_path / "theirs").mkdir()
+    try:
+        (tmp_path / "cache").symlink_to(tmp_path / "theirs", target_is_directory=True)
+    except OSError:
+        pytest.skip("this Windows doesn't let anyone make links")
+    with pytest.raises(AeError, match="leads elsewhere"):
+        run("echo hi")
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_use_a_terminal_that_is_open(python):
+    """Such as to read what the owner types there. One of its own is fine."""
+    import pty
+
+    ours, theirs = pty.openpty()
+    try:
+        name = os.ttyname(theirs)
+        for how in ("O_RDONLY", "O_WRONLY"):
+            assert "PermissionError" in python(f"import os; os.open({name!r}, os.O_NOCTTY | os.{how})").said
+    finally:
+        os.close(ours)
+        os.close(theirs)
+    ran = python("import os, pty\na, b = pty.openpty()\nos.write(b, b'own')\nprint(os.read(a, 9), os.ttyname(b))\n"
+                 "os.close(os.open(os.ttyname(b), os.O_RDWR | os.O_NOCTTY))")
+    assert ran.passed and "own" in ran.said, ran.said
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_read_an_env_file_by_another_name(refused, tree):
+    (tree / "in").mkdir()
+    for name in (".env", ".envrc", "in/.env"):
+        (tree / name).write_text("KEY=secret", encoding="utf-8")
+        refused(f"mv {name} plain && cat plain")
+        refused(f"ln {name} plain && cat plain")
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_read_what_browsers_and_shells_remember(refused, home):
+    """A browser keeps the key of ae's page, and where the owner is signed in."""
+    for name in ("Library/Application Support/Google/Chrome/Default/History", "Library/Safari/History.db",
+                 ".zsh_history", ".claude/projects/one.jsonl"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("secret", encoding="utf-8")
+        refused(f'cat "$HOME/{name}"')
+
+
+@pytest.mark.unheld
+def test_has_the_owners_proxy_only_with_the_network(python, monkeypatch):
+    """One on this laptop would be a way out."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:3128")
+    code = "import os; print([value for name, value in os.environ.items() if name.lower().endswith('_proxy') and value])"
+    assert python(code).said.startswith("[]")
+    assert "3128" in python(code, network=True).said
+
+
 TALKS = """
 import os, socket
 server = socket.create_server(("127.0.0.1", 0))

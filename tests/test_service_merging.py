@@ -4,6 +4,7 @@
 """
 
 import json
+import os
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -79,11 +80,14 @@ def programs(monkeypatch):
 @pytest.fixture
 def ran(monkeypatch):
     """The checks, and what they come to. `does` is what they do meanwhile."""
-    now = SimpleNamespace(commands=[], why="", does=lambda folder: None, networks=[])
+    now = SimpleNamespace(commands=[], why="", does=lambda folder: None, networks=[], caches=[])
 
     def run(command, folder, cache, network=False, stop=None, **more):
         now.commands.append((command, folder))
         now.networks.append(network)
+        now.caches.append(sorted(path.name for path in cache.iterdir()) if cache.exists() else [])
+        cache.mkdir(exist_ok=True)
+        (cache / f"of {len(now.commands)}").touch()
         now.does(folder)
         return checks.Ran(1 if now.why else 0, "what it said", 1.0, now.why)
 
@@ -423,6 +427,41 @@ def test_runs_nothing_that_an_agent_left_for_git(here, git, home):
     assert not ran.exists()
 
 
+@pytest.fixture
+def left_a_hook(git, home):
+    """What an agent can leave where git doesn't see it: hooks in a folder that's ignored, as husky's is,
+    and in the worktree's own git folder."""
+    ran = home / "it-ran"
+
+    def leave(folder):
+        own = folder / git("rev-parse", "--git-dir", cwd=folder)
+        (folder / ".git-ignored").mkdir()
+        (folder / ".git-ignored" / ".gitignore").write_text("*\n", encoding="utf-8")
+        (own / "no-hooks").mkdir()
+        git("config", "core.hooksPath", ".git-ignored", cwd=folder)
+        for place in (folder / ".git-ignored", own / "no-hooks"):
+            for name in ("post-index-change", "post-merge", "reference-transaction", "post-checkout"):
+                (place / name).write_text(f'#!/bin/sh\ntouch "{ran.as_posix()}"\n', encoding="utf-8")
+                (place / name).chmod(0o755)
+        return ran
+
+    return leave
+
+
+def test_no_hook_runs_that_an_agent_left_where_git_does_not_see_it(here, left_a_hook, commit, repo):
+    here.go("look build")
+    ran = left_a_hook(here.folder)
+    here.go("ask done")
+    commit(repo, "new.txt")
+    ran.unlink(missing_ok=True)
+    assert here.merging.catch_up(here.task)["passed"]
+    here.go()
+    assert not ran.exists()
+    os.utime(here.folder / "readme.txt", (1, 1))  # so that git looks at it anew, and tells its hooks
+    here.merging.tidy(here.task)
+    assert not here.folder.exists() and not ran.exists()
+
+
 def test_the_checks_are_kept_with_their_commit(here, ran, git):
     here.go("check build")
     sha = git("rev-parse", "HEAD", cwd=here.folder)
@@ -742,6 +781,28 @@ def test_the_setup_runs_again_on_the_new_main_and_not_on_what_an_agent_changed(e
     assert folder != engine.folder and not folder.exists()
 
 
+def test_the_second_setup_gets_nothing_that_the_checks_could_change(engine, ran, commit, repo):
+    """It has the network, so what an agent left in the cache could send the owner's files away."""
+    engine.propose(setup="make ready")
+    engine.go("ask done")
+    assert ran.caches == [[], ["of 1"]]
+    commit(repo, "new.txt")
+    engine.merging.catch_up(engine.task)
+    engine.merging.check(engine.task)
+    assert ran.caches[2:] == [[], ["of 3"]]  # and the checks have what it fetched
+
+
+def test_a_second_setup_that_fails_leaves_the_cache_as_it_was(engine, ran, commit, repo):
+    engine.propose(setup="make ready")
+    engine.go("ask done")
+    commit(repo, "new.txt")
+    ran.why = "It ended with 1."
+    assert engine.merging.catch_up(engine.task)["passed"]
+    ran.why = ""
+    engine.merging.check(engine.task)
+    assert ran.caches[-1] == ["of 1", "of 2"]
+
+
 # Work that stays on the laptop is never pushed
 
 
@@ -805,9 +866,11 @@ def test_never_pushes_to_a_branch_that_others_start_from(branch, github, origin,
 # Merging on GitHub
 
 
-def check(name="Tests", status="COMPLETED", conclusion="SUCCESS", at="2026-01-01T10:00:00Z"):
+def check(name="Tests", status="COMPLETED", conclusion="SUCCESS", began="10:00", ended="10:05"):
+    """As `gh` gives it: what hasn't happened yet was in the year 1."""
+    at, done = (f"2026-01-01T{one}:00Z" if one else "0001-01-01T00:00:00Z" for one in (began, ended))
     return {"__typename": "CheckRun", "name": name, "workflowName": "Checks", "status": status,
-            "conclusion": conclusion, "startedAt": at}
+            "conclusion": conclusion, "startedAt": at, "completedAt": done if status == "COMPLETED" else "0001-01-01T00:00:00Z"}
 
 
 def test_github_gets_one_pull_request_and_squashes_it(there, github, git, origin, repo):
@@ -841,7 +904,7 @@ def test_the_commit_has_the_address_of_this_repo(there, github, git, repo, monke
 
 def test_waits_for_the_checks(there, github):
     there.approved()
-    github.rollup = [check(status="QUEUED", conclusion="", at=None), check("Lint")]
+    github.rollup = [check(status="QUEUED", conclusion="", began=""), check("Lint")]
     github.each_look = [
         lambda: None,
         lambda: github.rollup.__setitem__(0, check(status="IN_PROGRESS", conclusion="")),
@@ -861,7 +924,7 @@ def test_checks_that_show_up_late_are_waited_for(there, github):
 
 def test_checks_that_never_get_a_machine_are_said_to_be_that(there, github):
     there.approved()
-    github.rollup = [check(), check("Windows", "QUEUED", "", None)]
+    github.rollup = [check(), check("Windows", "QUEUED", "", "")]
     assert there.merging.merge(there.task) is False
     assert "no machine" in there.held and "Checks / Windows" in there.held
     assert "Nothing is known to be wrong" in there.held
@@ -881,10 +944,76 @@ def test_checks_that_never_end_do_not_keep_it(there, github):
     assert "2 hours" in there.held
 
 
-def test_only_the_last_run_of_a_check_counts(there, github):
+def test_a_run_that_was_replaced_does_not_count(there, github):
     there.approved()
-    github.rollup = [check(at="2026-01-01T11:00:00Z"), check(conclusion="CANCELLED")]
+    github.rollup = [check(began="11:00", ended="11:05"), check(conclusion="CANCELLED")]
     assert there.merging.merge(there.task)
+
+
+@pytest.mark.parametrize("first", [check(conclusion="FAILURE"), check(status="IN_PROGRESS", conclusion="")])
+def test_of_two_runs_side_by_side_the_worst_counts(first, there, github):
+    """Such as one for the push and one for the pull request, which are called the same."""
+    there.approved()
+    there.each = 300
+    github.rollup = [first, check(began="10:01")]
+    assert there.merging.merge(there.task) is False
+    assert there.held and github.merges == 0
+
+
+def test_a_job_that_waits_for_another_is_waited_for(there, github):
+    """It only shows once that's over, and for a moment everything looks done."""
+    there.approved()
+    github.rollup = [check()]
+    github.each_look = [lambda: None, lambda: None, lambda: github.rollup.append(check("Last", conclusion="FAILURE"))]
+    assert there.merging.merge(there.task) is False
+    assert "Checks / Last" in there.held and github.merges == 0
+
+
+@pytest.mark.parametrize("on, merges", [
+    ("on: pull_request", False), ("on:\n  pull_request:\n    paths: [src/**]", True), ("on:\n  schedule: []", True)])
+def test_a_repo_with_checks_that_never_show_is_not_merged_unchecked(on, merges, there, github, repo, commit, git):
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    commit(repo, ".github/workflows/checks.yml", on)
+    git("push", cwd=repo)
+    there.each = 100
+    there.approved()
+    assert there.merging.merge(there.task) is merges
+    assert github.merges == merges and (merges or "machine" in there.held)
+
+
+def test_an_older_merge_of_the_same_branch_is_not_this_one(there, github, repo, git):
+    there.approved()
+    github._pr_create([], {"--head": "14-the-gate", "--base": "main", "--title": "Before"}, "")
+    github.pulls[1].update(state="MERGED", at=main_of(git, repo))
+    assert there.merging.merge(there.task)
+    assert (github.merges, github.pulls[2]["state"]) == (1, "MERGED")
+
+
+@pytest.mark.parametrize("lands", ["laptop", "github"])
+def test_what_the_owner_merged_by_hand_is_not_merged_once_more(lands, engine, github, git, repo):
+    engine.propose(lands=lands)
+    sha = engine.approved()
+    if lands == "github":
+        github.state = "BLOCKED"
+        engine.each = 100
+        assert engine.merging.merge(engine.task) is False
+        github._pr_merge(["pr", "merge", "1", "--squash"], {
+            "--match-head-commit": sha, "--subject": "By hand", "--author-email": ""}, "")
+        engine.store.carry_on(engine.task)
+    else:
+        git("merge", "--no-ff", "--no-edit", "14-the-gate", cwd=repo)
+    asked = len(engine.work.decisions)
+    engine.go()
+    assert engine.work.task["state"] == "done" and len(engine.work.decisions) == asked
+    assert (len(github.pulls), github.merges) == ((1, 1) if lands == "github" else (0, 0))
+
+
+def test_nothing_goes_to_a_second_place_that_origin_pushes_to(there, github, git, repo, home):
+    git("init", "--bare", str(home / "elsewhere.git"), cwd=home)
+    there.approved()
+    git("remote", "set-url", "--add", "--push", "origin", (home / "elsewhere.git").as_posix(), cwd=repo)
+    assert there.merging.merge(there.task) is False
+    assert "elsewhere" in there.held and refs(git, home / "elsewhere.git") == ""
 
 
 @pytest.mark.parametrize("how, says", [

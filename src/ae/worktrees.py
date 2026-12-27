@@ -632,7 +632,7 @@ def _commit_all(found: Found) -> None:
         raise AeError(f"Not committed, as {why}.")
     folder, (own, _, _) = found.tree.folder, _where_it_is(found.tree)
     _must_know_who(folder)
-    no_hooks = _without_hooks(folder, own)
+    no_hooks = _without_hooks(folder)
     index, expected = own / "index", set(_names_changed(folder, no_hooks))
     before = index.read_bytes() if index.exists() else None
     tip = _ask(folder, "rev-parse", "HEAD").stdout
@@ -662,10 +662,13 @@ def _commit_all(found: Found) -> None:
         raise
 
 
-def _without_hooks(folder: Path, own: Path) -> tuple[str, ...]:
+def _without_hooks(folder: Path) -> tuple[str, ...]:
     """What to give git so that it runs no hook: none from a folder, nor from its settings, which
-    can have some since git 2.54."""
-    off = ["-c", f"core.hooksPath={own / 'no-hooks'}"]
+    can have some since git 2.54.
+
+    An agent that was there may have left some. So the folder is one where nobody can put any.
+    """
+    off = ["-c", "core.hooksPath=/dev/null"]  # git knows it on Windows too
     done = _ask(folder, "config", "-z", "--name-only", "--get-regexp", r"^hook\.")
     if done.returncode not in (0, 1):  # 1 is none
         raise AeError(f"Can't tell which hooks git has. {_why(done)}")
@@ -1172,7 +1175,8 @@ def _nothing_left_over(tree: Worktree) -> tuple[str, str]:
     _not_in_it_or_locked(tree, own)
     # Said outright, because the owner's git settings may hide untracked files.
     changes = _git(
-        tree.folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"
+        tree.folder, *_without_hooks(tree.folder), "status", "--porcelain", "--untracked-files=normal",
+        "--ignore-submodules=none",
     )
     if changes:
         files = changes.splitlines()
@@ -1391,7 +1395,7 @@ def _merged_tips(main: Path, branch: str, into: str) -> dict[str, int] | str:
 def _remove(tree: Worktree, tell: Tell, *how: str) -> None:
     own, _ = _git_folders(tree.folder) or (None, None)
     # git looks for changes once more itself, so it too must be told to see them all.
-    show_all = ("-c", "status.showUntrackedFiles=normal")
+    show_all = (*_without_hooks(tree.folder), "-c", "status.showUntrackedFiles=normal")
     removed = _ask(tree.main, *show_all, "worktree", "remove", *how, str(tree.folder))
     if own is not None and own.exists():
         raise AeError(f"git wouldn't remove {tree.folder}. {_why(removed)}")
@@ -1890,7 +1894,8 @@ def _branches(folder: Path) -> list[str]:
 def _git(folder: Path, *args: str, timeout: float | None = None) -> str:
     done = _ask(folder, *args, timeout=timeout)
     if done.returncode:
-        raise AeError(f"git {args[0]} failed in {folder}. {_why(done)}")
+        words = [word for before, word in zip(("", *args), args) if "-c" not in (before, word)]
+        raise AeError(f"git {words[0]} failed in {folder}. {_why(done)}")
     return done.stdout.strip("\r\n")  # a file's name may begin with a space
 
 
