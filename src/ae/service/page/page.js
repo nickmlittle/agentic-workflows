@@ -224,7 +224,7 @@ const DRAW = {
   act(it) {
     const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : '✓');
     if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
-    const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs} s` : ''}`;
+    const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
     return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out))))))));
   },
   note(it, p) {

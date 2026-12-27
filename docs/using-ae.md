@@ -114,6 +114,26 @@ git signs each change with your name and email, and anyone you share the project
 
 The lead dev can only read. With Claude Code, it gets no tools to change or run anything, and can't open `.env` files, or keys and credentials that have a usual name. `ae` compares `.env` files itself, and tells it only the names of settings. A secret in an ordinary file, such as a password in the code, it can see. Claude Code itself enforces this, not your system. The first time, it may ask whether to trust the empty folder that the lead dev works from: the page says so, and takes you there. Its window stays open, also after you close the panel, until you close it or ask again from another panel.
 
+## The page in the browser
+
+`ae app` opens a page where you talk to your projects' leads. It's the first part of [where `ae` is going](../PRODUCT.md), and works beside the panel. It needs Claude Code or Codex, signed in, and `ae setup` done once.
+
+Type `ae app` in a terminal of your own, and keep that window open: `ae` runs until you press Ctrl-C there or close it. Type it again elsewhere to open the page once more. It only answers this laptop.
+
+**What was said is kept on this laptop**, with your decisions and what the lead did. If `ae` stops in the middle of an answer, the page shows how far it came, and "Carry on" goes on from there.
+
+**A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It asks you before it runs anything that isn't just looking. A command you say yes to, such as the tests, runs as you, so that can change files. Building still starts from the panel or the terminal: `ae start`, then ask that lead.
+
+**Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
+
+**"/fresh" starts a fresh lead** when a conversation gets long. It's told what's on record, and can look up the rest. It says so when something isn't recorded.
+
+**A project can be only a conversation**, without a folder or git, such as for moving house. `ae` then keeps a folder for it, and the lead may write notes there if you say yes.
+
+**A project has one lead at a time**, on the page or in a terminal, never both. While one is open, the other says so and waits until you close it.
+
+If `ae` is killed outright instead of stopped, on a Mac what an agent had started may go on running. The next `ae app` ends what it finds. It can miss one of macOS's own programs, such as `tail`, that went off by itself. Windows ends all of it at once.
+
 ## Commands
 
 Everything in the panel, and what agents use. `ae review` needs [`gh`](https://cli.github.com).
@@ -124,6 +144,7 @@ Everything in the panel, and what agents use. `ae review` needs [`gh`](https://c
 | `ae setup <project>` | Asks the questions about one project, such as whether its work stays on this laptop, and suggests tickets it already has on GitHub |
 | `ae start` | Opens the lead of the project you're in, or goes to it. `ae start shop` does it from anywhere |
 | `ae break` | Swaps the lead for a fresh one that carries on where it was. First say "break" to the lead. The panel's "Take a break" does both. `ae break shop` does it from anywhere |
+| `ae app` | Opens the page where you talk to your projects' leads in the browser |
 | `ae task ABC-123` | Opens one agent in a worktree of that name, for a quick task. `--project shop` does it from anywhere |
 | `ae review 45` | Opens an agent to review a pull request, in a worktree called `pr-45` |
 | `ae doctor` | Checks what's installed |
