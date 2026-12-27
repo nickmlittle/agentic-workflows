@@ -206,8 +206,8 @@ class Bench:
         session._said("bit", "I'm on it.")
         self.until(lambda: self.store.has_worked(self.at_work.going["id"]))
 
-    def until(self, true):
-        end = time.monotonic() + 10
+    def until(self, true, within=10):
+        end = time.monotonic() + within
         while not true():
             assert time.monotonic() < end, "that never came"
             threading.Event().wait(0.005)
