@@ -1,5 +1,6 @@
 """What a pull request has to pass, by what it changes (`scripts/checks/needs.py`)."""
 
+import ast
 import json
 import os
 import runpy
@@ -13,6 +14,11 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "checks" / "needs.py"
 needs = runpy.run_path(str(SCRIPT))
 look, rule_for, by_its_marks = needs["look"], needs["rule_for"], needs["by_its_marks"]
+
+
+def needed_for(line):
+    """By its words alone, in a file that needs nothing more by itself."""
+    return look("src/ae/errors.py", "", ["x = 1", *line.split("\n")])[0]
 
 
 def test_every_file_has_a_rule(git):
@@ -32,9 +38,17 @@ def test_every_file_has_a_rule(git):
         ("src/ae/errors.py", set()),
         ("src/ae/service/known.py", set()),
         ("src/ae/service/web.py", {"windows"}),
+        ("src/ae/service/schema.py", {"windows"}),
+        ("src/ae/service/__init__.py", {"windows"}),
+        ("src/ae/service/something_new.py", {"windows"}),
+        ("src/ae/service/store.py", {"windows"}),
+        ("src/ae/sessions/__init__.py", {"windows"}),
+        ("src/ae/sessions/claude.py", {"windows"}),
         ("src/ae/sessions/codex.py", {"windows"}),
         ("src/ae/sessions/program.py", {"windows"}),
         ("src/ae/process.py", {"windows"}),
+        ("tests/test_session_programs.py", {"windows"}),
+        ("tests/session_contract.py", {"windows"}),
         ("install.sh", {"windows", "install"}),
         ("pyproject.toml", {"windows", "install"}),
         ("src/ae/worktrees.py", {"everything"}),
@@ -49,6 +63,57 @@ def test_every_file_has_a_rule(git):
 )
 def test_what_a_file_needs(name, needed):
     assert look(name, "", ["x = 1"])[0] == needed
+
+
+# What may be in `src/ae/rules/`, where nothing needs more than the fast check.
+PLAIN = {
+    "__future__", "abc", "ae.errors", "ae.rules", "collections", "collections.abc", "dataclasses", "enum",
+    "functools", "itertools", "json", "math", "operator", "re", "string", "types", "typing",
+}
+OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "breakpoint", "__import__", "__builtins__"}
+
+
+def from_outside(text):
+    """What a file of rules has that isn't plain code. The time and a place are handed to it."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found |= {one.name for one in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found |= {f"ae.{one.name}" for one in node.names} if node.module == "ae" else {node.module}
+        elif isinstance(node, ast.ImportFrom) and node.level > 1:
+            found.add("." * node.level + (node.module or ""))
+        elif isinstance(node, ast.Name) and node.id in OUTSIDE:
+            found.add(node.id)
+    return {name for name in found if name not in PLAIN and not name.startswith("ae.rules.")}
+
+
+def test_the_new_engines_rules_have_nothing_from_outside():
+    rules = sorted((REPO / "src" / "ae" / "rules").rglob("*.py"))
+    found = {str(file): from_outside(file.read_text(encoding="utf-8")) for file in rules}
+    assert {name: some for name, some in found.items() if some} == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("import re\nfrom ae import errors\nfrom ae.rules.stages import after\nfrom . import stages", set()),
+        ("import os.path", {"os.path"}),
+        ("def a():\n    from pathlib import Path", {"pathlib"}),
+        ("from ae import process, rules", {"ae.process"}),
+        ("from ae.service import store", {"ae.service"}),
+        ("from .. import settings", {".."}),
+        ("import datetime, time", {"datetime", "time"}),
+        ("open(name)", {"open"}),
+        ("__builtins__['open'](name)", {"__builtins__"}),
+    ],
+)
+def test_knows_what_comes_from_outside(text, found):
+    assert from_outside(text) == found
+
+
+def test_a_rule_needs_only_the_fast_check():
+    assert look("src/ae/rules/stages.py", "", ["after = {'build': 'review'}"])[0] == set()
 
 
 def test_a_file_with_no_rule_says_so():
@@ -86,15 +151,47 @@ def test_a_test_file_goes_by_its_marks(text, needed):
         "os.killpg(group, 9)", "Popen(args, start_new_session=True)", "os.setsid()",
         'if sys.platform == "darwin":', "program.kill()",
         'print("\\u2713")', "git('worktree', 'add')", "ThreadingHTTPServer(('127.0.0.1', 0))",
+        # What the new engine's files do
+        "asyncio.run(talk())", "except OSError:", "except FileNotFoundError:", "except PermissionError:",
+        "except ConnectionResetError:", "return f'{now:%-H}'", "assert done.returncode == 0",
+        "run(given, timeout=5)", "shells = ['powershell']", "name = 'tool.exe'", "name = 'tool.cmd'",
+        "self._changed.wait(1)", "self._changed.notify_all()", "file.close()", "db.execute('COMMIT')",
+        "db.execute('BEGIN IMMEDIATE')", "db.execute('PRAGMA journal_mode = WAL')", "import pwd",
+        "name = Path(command).name", "told = str(start.folder)",
     ],
 )
 def test_words_that_differ_between_systems_need_windows(line):
-    assert "windows" in look("src/ae/errors.py", "", ["x = 1", line])[0]
+    assert needed_for(line) == {"windows"}
+
+
+# (what the word is still for, what it no longer takes for that)
+@pytest.mark.parametrize(
+    ("still", "no_more"),
+    [
+        (["open(path)", "io.open(name, 'rb')", "open(\n    path,\n)", "path.open()", "(folder / name).open()"],
+         ["agent = open()"]),
+        (["threading.Thread(target=run)", "patch('threading.Event')", "asyncio.to_thread(stop)",
+          "thread.start()", "one['thread'].join()", "for one in threads:", "asyncio.run_coroutine_threadsafe(a, b)"],
+         ["ask('thread/start')", "told = begun['thread']['id']", "dict(threadId=1)", "given.get('threadId')"]),
+        (["HTTPServer(at, Handler)", "self.server.closed", "server_close()", "class Server:",
+          "serve_forever()", "ThreadingTCPServer(at)", "add = {'mcpServers': {'maps': {}}}"],
+         ["method == 'mcpServer/elicitation/request'", "given['serverName']", "tell('serverRequest/resolved')"]),
+        (["import http.client", "at = f'http://{host}/'", "at = 'http://localhost'",
+          "at = 'http://127.0.0.1:1'", "said = 'GET / HTTP/1.1'", "at = 'http://devbox:8080/'",
+          "at = 'http://shop.example:8080/'", "at = 'http://0.0.0.0/'"],
+         ["how = 'See https://shop.example/docs'"]),
+        (["said = '\\N{BULLET}'", "said = '\\u2713'", "said = '\\U0001f331'", "said = '\\xe9'", "'\\ud800'"],
+         ["said = '\\nEverything worked'", "said = f'\\n{name}'"]),
+    ],
+)
+def test_a_narrowed_word_still_finds_what_it_is_for(still, no_more):
+    assert [line for line in still if needed_for(line) != {"windows"}] == []
+    assert [line for line in no_more if needed_for(line)] == []
 
 
 @pytest.mark.parametrize("line", ["said.replace('a', 'b')", "# a significant block", "clock = signed"])
 def test_words_that_only_look_alike_need_nothing_more(line):
-    assert look("src/ae/errors.py", "", [line])[0] == set()
+    assert needed_for(line) == set()
 
 
 def test_words_in_what_agents_read_need_nothing_more():

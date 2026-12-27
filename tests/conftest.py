@@ -22,7 +22,7 @@ from typer.testing import CliRunner
 from ae import owner, process, terminals, tools
 from ae.cli import app
 
-pytest.register_assert_rewrite("contracts")
+pytest.register_assert_rewrite("contracts", "session_contract")
 
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Test",

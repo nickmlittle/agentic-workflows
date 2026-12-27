@@ -34,7 +34,15 @@ RULES = [
         (WINDOWS, INSTALL), "installing, or what gets installed",
     ),
     (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
-    (("src/ae/process.py", "tests/test_process.py"), (WINDOWS,), "starting and stopping programs"),
+    (
+        (
+            "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
+            "tests/test_session_programs.py",
+        ),
+        (WINDOWS,), "starting and stopping programs",
+    ),
+    # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
+    (("src/ae/rules/*",), (), "the new engine's rules"),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
     (("src/ae/service/known.py",), (), "the new engine"),
     (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
@@ -81,25 +89,37 @@ RULES = [
     (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
 ]
 
-# In the changed lines of code.
+# In the changed lines of code. `(?<!a)b` is a b, but not after an a, and `b(?!c)` not before a c.
 WORDS = [
     (WINDOWS, "programs", r"subprocess|popen|process\.|spawn|taskkill|\bkill|terminate|shlex"
-     r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("),
-    (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown|thread"),
+     r"|setsid|getpgid|setpgid|start_new_session|[\"']git[\"']|\b_?git\("
+     r"|returncode|timeout|powershell|\.(?:exe|cmd)\b"),
+    # Not "thread/start" and threadId: Codex calls a conversation that.
+    (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown"
+     r"|threading|thread(?!Id\b|/|[\"']\]\[)|asyncio|\.wait(?:_for)?\(|\bnotify"),
     (
         WINDOWS, "files and locks",
-        r"\bos\.|(?<![bc])lock|shutil|tempfile|open\(|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
-        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|sqlite|worktree"
+        # Not a bare `open()`, which is a test's own. A path's has a dot.
+        r"\bos\.|(?<![bc])lock|(?!(?<![\w.])open\(\))open\(|\.close\(|shutil|tempfile"
+        r"|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|worktree"
+        r"|sqlite|\b(?-i:BEGIN|COMMIT|ROLLBACK|PRAGMA)\b"
         r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|touch\(|is_absolute|relative_to|samefile"
-        r"|\.replace\([^,]*\)",  # with one, a path's
+        r"|\.replace\([^,]*\)"  # with one, a path's
+        r"|Path\(|\bstr\([\w.]*(?:path|folder)\)"  # Windows writes them in another way
+        r"|\b(?:OS|IO|File\w+|Permission|\w+Directory|Timeout|Connection\w*|BrokenPipe)Error\b",
     ),
     (WINDOWS, "file permissions", r"chmod|umask|\bstat\b|\.stat\(|\bS_I|getuid|icacls"),
     (WINDOWS, "the environment", r"environ|env\(|\benv\b|expanduser|\.home\(|USERPROFILE"),
-    (WINDOWS, "text encoding", r"encod|decod|locale|\\r|unicode|utf|ascii|codec|\\[uxN][0-9a-f{]|[^\x00-\x7f]"),
-    (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz"),
-    (WINDOWS, "networking", r"socket|http|server|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
+    # Not `\n` before a letter: only a capital N names a character.
+    (WINDOWS, "text encoding", r"encod|decod|\bcoding|locale|\\r|unicode|utf|ascii|codec"
+     r"|\\(?-i:[uUxN])[0-9a-f{]|[^\x00-\x7f]"),
+    (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz|:%"),
+    # Not a link to another site by its name, nor Codex's "mcpServer/...", serverName and serverRequest.
+    (WINDOWS, "networking", r"socket|http(?!s?://(?!\d)[\w-]+\.[\w.-]+(?![\w.:-]))"
+     r"|server(?!Name\b|Request/|/elicitation)|serve_|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
-     r"|fcntl|termios|\bpty\b|isatty"),
+     r"|fcntl|termios|\bpty\b|isatty|import (?:pwd|grp|resource)\b"),
 ]
 WORDS = [(job, about, re.compile(words, re.IGNORECASE)) for job, about, words in WORDS]
 
