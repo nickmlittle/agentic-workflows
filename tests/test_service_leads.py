@@ -615,14 +615,14 @@ def test_a_newer_set_takes_the_place_of_an_open_one(bench, lead, tracker):
 
 
 def test_one_that_fails_says_why_and_can_be_tried_again(bench, lead, tracker, monkeypatch):
-    really, fails = type(tracker).set_status, [AeError("No network.")]
+    really, fails = type(tracker).drop, [AeError("No network.")]
 
-    def status(self, *given):
+    def drop(self, *given):
         if fails:
             raise fails.pop()
         really(self, *given)
 
-    monkeypatch.setattr(type(tracker), "set_status", status)
+    monkeypatch.setattr(type(tracker), "drop", drop)
     one = propose(bench, lead)
     bench.answer(one, ["1", "2", "3"])
     outcome = made(bench, one)["outcome"]
@@ -631,8 +631,8 @@ def test_one_that_fails_says_why_and_can_be_tried_again(bench, lead, tracker, mo
     bench.leads.retry(one["id"], "2")
     bench.until(lambda: bench.store.decision(one["id"])["outcome"]["2"]["state"] == "made", "the second try")
     closed = tracker.show("2")
-    assert closed.status == "done"
-    assert [comment.text for comment in closed.comments] == ["Dropped, not delivered: No weeds"]  # once
+    assert closed.status == "dropped"
+    assert [comment.text for comment in closed.comments] == ["Dropped: No weeds"]  # once
     assert len(tracker.open_tickets()) == 3
     with pytest.raises(AeError):
         bench.leads.retry(one["id"], "2")

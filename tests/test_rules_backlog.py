@@ -67,16 +67,14 @@ def test_dropping_says_it_was_not_delivered_and_who_waits():
     row = plan(kind="drop", ticket="7")
     assert row["what"] == "Close 7 as dropped"
     assert "8 waits for it" in row["then"]
-    assert row["steps"] == [
-        {"do": "comment", "ticket": "7", "text": "Dropped, not delivered: It's smaller"},
-        {"do": "status", "ticket": "7", "status": "done"}]
+    assert row["steps"] == [{"do": "drop", "ticket": "7", "reason": "It's smaller", "replaced_by": []}]
 
 
 def test_joining_keeps_the_other_and_closes_this_one():
     row = plan(kind="join", ticket="7", into="8", text="Both")
     assert row["what"] == "Join 7 into 8"
-    assert [step["do"] for step in row["steps"]] == ["edit", "comment", "status"]
-    assert [step["ticket"] for step in row["steps"]] == ["8", "7", "7"]
+    assert [step["do"] for step in row["steps"]] == ["edit", "drop"]
+    assert row["steps"][1]["replaced_by"] == ["8"]
     assert "8: Text 8" in row["now"] and "8: Both" in row["then"]
     assert set(row["saw"]) == {"7", "8"}
 
@@ -147,6 +145,9 @@ def test_whether_a_step_was_made_before_ae_was_killed():
     new = plan(kind="add", title="Ticket 7", text="Text 7")["steps"][0]
     assert backlog.is_there(new, None, TICKETS.values()) == "7"
     assert backlog.is_there(plan(kind="add", title="Ticket 7")["steps"][0], None, TICKETS.values()) == ""
+    drop = {"do": "drop", "ticket": "7", "reason": "Small", "replaced_by": []}
+    assert backlog.is_there(drop, ticket("7", status="dropped"), ()) == "7"
+    assert backlog.is_there(drop, ticket("7", comments=("Dropped: Small",)), ()) == ""  # GitHub's comes first
     comment = {"do": "comment", "ticket": "7", "text": "Agreed"}
     assert backlog.is_there(comment, ticket("7", comments=("Agreed\n",)), ()) == "7"
     assert backlog.is_there(comment, ticket("7"), ()) == ""

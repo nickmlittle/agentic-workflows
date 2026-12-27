@@ -72,7 +72,7 @@ def _make(store: Store, tracker: tickets.Store, decision: str, row: Row, before:
 
 
 def _is_there(tracker: tickets.Store, step: Row) -> str:
-    ticket = as_row(tracker.show(step["ticket"])) if step["do"] == "comment" else None
+    ticket = as_row(tracker.show(step["ticket"])) if step["do"] in ("comment", "drop") else None
     found = map(as_row, tracker.open_tickets()) if step["do"] == "new" else ()
     return backlog.is_there(step, ticket, found)
 
@@ -94,4 +94,6 @@ def _take(tracker: tickets.Store, step: Row) -> str:
         tracker.comment(ticket, step["text"])
     elif do == "status":
         tracker.set_status(ticket, step["status"])
+    elif do == "drop":
+        tracker.drop(ticket, step["reason"], tuple(step["replaced_by"]))
     return ticket

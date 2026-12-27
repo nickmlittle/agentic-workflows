@@ -19,6 +19,7 @@ Given = Mapping[str, Any]
 
 LONGEST = 20_000  # letters told at once
 MOST_FOUND = 20
+STATUSES = tuple(one for one in tickets.STATUSES if one != "dropped")  # which has a kind of its own
 
 TEXT = {"type": "string"}
 FIELDS = {
@@ -26,7 +27,8 @@ FIELDS = {
     "text": {"type": "string", "description": "The whole text, as it should be"},
     "type": {"type": "string", "enum": list(tickets.TYPES)},
     "priority": {"type": "string", "enum": list(tickets.PRIORITIES)},
-    "status": {"type": "string", "enum": [one for one in tickets.STATUSES if one != "done"]},
+    "status": {"type": "string", "enum": list(STATUSES),
+               "description": "done is only for what has really been delivered. To drop one, use drop"},
     "touches": {"type": "string", "description": "What part of the project, on one line"},
     "parent": {"type": "string", "description": "The epic it's part of. Empty for none"},
     "blocked_by": {"type": "array", "items": TEXT, "description": "All the tickets it waits for"},
@@ -148,7 +150,7 @@ class Desk:
             raise AeError("The set needs a name.")
         changes = [one for one in given.get("changes") or () if isinstance(one, Mapping)]
         known = known_tickets(tickets_of(self._project), _named(changes))
-        allowed = {"type": tickets.TYPES, "priority": tickets.PRIORITIES, "status": tickets.STATUSES}
+        allowed = {"type": tickets.TYPES, "priority": tickets.PRIORITIES, "status": STATUSES}
         rows = backlog.plan_all(changes, known, allowed)
         made = self._store.ask(
             self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],

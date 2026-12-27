@@ -16,6 +16,7 @@ Row = dict[str, Any]
 Tickets = Mapping[str, Mapping[str, Any]]
 
 ADD, EDIT, DROP, JOIN, SPLIT = KINDS = ("add", "edit", "drop", "join", "split")
+CLOSED = ("done", "dropped")
 FIELDS = ("title", "text", "type", "priority", "status", "touches")
 LINKS = ("parent", "blocked_by")
 PRIORITIES = ("low", "medium", "high")  # from low to high
@@ -84,6 +85,8 @@ def is_there(step: Row, ticket: Mapping[str, Any] | None, open_tickets: Iterable
         for one in open_tickets:
             if one["title"] == draft["title"] and one["text"].strip() == draft["text"].strip():
                 return one["id"]
+    if step["do"] == "drop" and ticket:
+        return ticket["id"] if ticket["status"] == "dropped" else ""
     if step["do"] == "comment" and ticket:
         return ticket["id"] if step["text"].strip() in (one.strip() for one in ticket["comments"]) else ""
     return ""
@@ -158,7 +161,7 @@ def _drop(change, tickets, allowed, why) -> Row:
     return {"what": f"Close {ticket['id']} as dropped", "title": ticket["title"], "now": _state(ticket),
             "then": "Closed as dropped, so not delivered. A comment on it says why."
             + _who_waits(ticket["id"], tickets),
-            "steps": _closing(ticket["id"], f"Dropped, not delivered: {why}"), "saw": _whole(ticket)}
+            "steps": [_dropping(ticket["id"], why)], "saw": _whole(ticket)}
 
 
 def _join(change, tickets, allowed, why) -> Row:
@@ -178,7 +181,7 @@ def _join(change, tickets, allowed, why) -> Row:
         then.append(f"{into['id']} stays as it is.")
     then.append(f"{ticket['id']}: closed as part of {into['id']}, with a comment that says so and why."
                 + _who_waits(ticket["id"], tickets))
-    steps += _closing(ticket["id"], f"Joined into {into['id']}, so not delivered by itself: {why}")
+    steps.append(_dropping(ticket["id"], f"it's part of {into['id']} now. {why}", into["id"]))
     return {"what": f"Join {ticket['id']} into {into['id']}", "title": ticket["title"],
             "now": "\n".join(now), "then": "\n".join(then), "steps": steps, "saw": saw}
 
@@ -198,12 +201,12 @@ def _split(change, tickets, allowed, why) -> Row:
             "steps": [*({"do": "new", "draft": one} for one in drafts), *first["steps"]], "saw": first["saw"]}
 
 
-def _closing(id: str, comment: str) -> list[Row]:
-    return [{"do": "comment", "ticket": id, "text": comment}, {"do": "status", "ticket": id, "status": "done"}]
+def _dropping(id: str, reason: str, *replaced_by: str) -> Row:
+    return {"do": "drop", "ticket": id, "reason": reason, "replaced_by": list(replaced_by)}
 
 
 def _who_waits(id: str, tickets: Tickets) -> str:
-    waiting = [one["id"] for one in tickets.values() if id in one["blocked_by"] and one["status"] != "done"]
+    waiting = [one["id"] for one in tickets.values() if id in one["blocked_by"] and one["status"] not in CLOSED]
     if not waiting:
         return ""
     return f" {' and '.join(waiting)} {'waits' if len(waiting) == 1 else 'wait'} for it, and will look free to start."
@@ -246,7 +249,7 @@ def _ticket(id: Any, tickets: Tickets) -> Mapping[str, Any]:
     found = tickets.get(str(id or "").strip().lstrip("#"))
     if found is None:
         raise AeError(f"There's no ticket {id}." if id else "Say which ticket.")
-    if found["status"] == "done":
+    if found["status"] in CLOSED:
         raise AeError(f"Ticket {found['id']} is closed already.")
     return found
 
