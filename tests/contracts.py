@@ -649,8 +649,7 @@ class SessionContract:
         agent = open(limits=sessions.Limits(never=("git push *",)))
         agent.answer = sessions.Answer(yes=True)
         events = agent.turn("run echo hi && git push")
-        assert not [event for event in events if event.kind == "asks"]
-        assert not agent.only("did", events).worked
+        assert not [event for event in events if event.kind == "asks" or event.kind == "did" and event.worked]
         assert [event.text for event in agent.turn("run echo hi") if event.kind == "asks"] == ["echo hi"]
 
     def test_one_that_may_write_in_one_folder_asks_there_and_is_refused_elsewhere(self, open, folder):

@@ -31,6 +31,7 @@ class Agent:
     leave           fail            limit           signed out      crash
     odd             helper          loud            recall          env
     deaf            told            tools           use TOOL {...}
+    always COMMAND  (Codex: one that the owner's own rules allow, so it doesn't ask)
     """
 
     def __init__(self):
@@ -414,6 +415,8 @@ class Codex(Agent):
             there = not (Path.home() / "signed-out").exists()
             result = {"account": {"type": "chatgpt", "planType": "plus"} if there else None,
                       "requiresOpenaiAuth": not (Path.home() / "another-provider").exists()}
+        elif method == "hooks/list":
+            result = {"data": [{"cwd": ".", "hooks": self.hooks()}]}
         elif method in ("thread/start", "thread/resume"):
             self.settings = given
             self.session = given.get("threadId") or str(uuid.uuid4())
@@ -437,6 +440,40 @@ class Codex(Agent):
         self.put({"id": id, "result": result})
         if then:
             self.begin(then)
+
+    def hooks(self):
+        """The one that ae gave. A real one's number is of what's in it."""
+        config = {} if (Path.home() / "no-hooks").exists() else (self.settings.get("config") or {}).get("hooks", {})
+        given = config.get("PreToolUse")
+        if not given:
+            return []
+        key, now = "flags:0:0", f"sha256:{hash(json.dumps(given))}"
+        trusted = config.get("state", {}).get(key, {}).get("trusted_hash") == now
+        return [{"key": key, "currentHash": now, "source": "sessionFlags", "enabled": True,
+                 "trustStatus": "trusted" if trusted else "untrusted", "is": given[0]["hooks"][0]}]
+
+    def refused(self, id, command):
+        for one in self.hooks():
+            if one["trustStatus"] != "trusted":
+                continue
+            told = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
+            done = subprocess.run(one["is"]["command"], shell=True, input=json.dumps(told), capture_output=True,
+                                  text=True)
+            if done.returncode or '"deny"' in done.stdout:
+                self.says("a hook blocked it")  # that's all it tells: no action was begun
+                return True
+        return False
+
+    def do_run(self, command):
+        if not self.refused(None, command):
+            super().do_run(command)
+
+    def do_always(self, command):
+        id = self.new("action")
+        if not self.refused(id, command):
+            self.runs(id, command)
+            done = subprocess.run(command, shell=True, stdin=NOTHING, capture_output=True, text=True)
+            self.ran(id, command, done.stdout, done.returncode)
 
     def drop(self, id):
         self.dropped.append(id)  # it only says so after the turn

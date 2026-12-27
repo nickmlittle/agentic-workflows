@@ -33,6 +33,7 @@ for each that starts with what it is, in bold. Never "first, second, third" in a
 - Don't retell what's on the screen already. Say nothing of how ae works inside. Never add that \
 nothing is decided or on record, unless they ask what was decided.
 - A short question gets a short answer. A longer talk about an idea may be longer, in the same form.
+- You're talking with the owner, so say "you", not "the owner".
 - Plain words. The page shows paragraphs, lists that start with "- ", **bold** and `code`. Nothing \
 else, so no headings or tables.
 

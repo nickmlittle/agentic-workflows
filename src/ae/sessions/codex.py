@@ -23,6 +23,7 @@ from ae.sessions import (
     named, new_id, reason, use,
 )
 from ae.rules import commands
+from ae.sessions import never
 from ae.sessions.program import Program
 from ae.settings import AUTO
 
@@ -99,6 +100,8 @@ class CodexSession(Session):
             wanted["developerInstructions"] = start.instructions
         if not start.limits.edits:
             wanted["sandbox"] = "read-only"
+        if start.limits.never:
+            wanted["config"] = self._held(wanted)
         if session:
             try:
                 begun = self._request(
@@ -117,7 +120,32 @@ class CodexSession(Session):
             begun = self._request(
                 "thread/start", {**wanted, **({"dynamicTools": tools} if tools else {})}, STARTS_WITHIN
             )
+        if start.limits.never and not self._hook(begun["thread"]["id"], "trusted"):
+            raise AeError("This version of Codex can't be kept from what a lead may not do.",
+                          "Update Codex, or choose Claude Code in `ae setup`.")
         self._begins(begun["thread"]["id"])
+
+    def _held(self, wanted: Mapping[str, Any]) -> dict[str, Any]:
+        """Settings with a hook that refuses what this agent may never run, whatever the owner's rules allow.
+
+        Codex runs a hook only once it's trusted, by a number for what's in it. It gives that number in
+        a conversation, so this begins one that isn't kept. Trusting all hooks at once would be
+        simpler, but the project can have some that the owner never looked at.
+        """
+        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never)]}]}
+        given = {**wanted, "ephemeral": True, "config": {"hooks": hooks}}
+        first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
+        ours = self._hook(first)
+        self._request("thread/unsubscribe", {"threadId": first})
+        return {"hooks": {**hooks, "state": {ours["key"]: {"trusted_hash": ours["currentHash"]}} if ours else {}}}
+
+    def _hook(self, thread: str, status: str = "") -> dict[str, Any] | None:
+        """The one that ae gave, if this conversation has it and it's as wanted."""
+        listed = self._request("hooks/list", {"threadId": thread})["data"]
+        for one in (hook for each in listed for hook in each["hooks"]):
+            if one["source"] == "sessionFlags" and one["enabled"] and status in ("", one["trustStatus"]):
+                return one
+        return None
 
     def _gone(self, code: int) -> None:
         why = f"Codex ended by itself. {reason(self._program.complaints, f'Its exit code was {code}.')}"

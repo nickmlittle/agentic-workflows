@@ -14,7 +14,8 @@ import pytest
 from contracts import Listener, SessionContract, soon
 
 from ae import process, sessions
-from ae.sessions import claude, codex, program
+from ae.errors import AeError
+from ae.sessions import claude, codex, never, program
 
 STANDIN = Path(__file__).with_name("standin_sessions.py")
 WINDOWS = sys.platform == "win32"
@@ -152,6 +153,22 @@ class TestCodex(SessionContract):
         assert not [event for event in events if event.kind == "asks"]
         assert not agent.only("did", events).worked
 
+    def test_the_owners_own_rules_do_not_let_it_run_what_it_may_never(self, open, folder):
+        """Codex doesn't ask ae about what those allow, so only its hook can refuse it."""
+        agent = open(limits=sessions.Limits(never=("mkdir *",)))
+        assert "blocked" in agent.hears("always mkdir beans")
+        assert not (folder / "beans").exists()
+        assert agent.only("did", agent.turn("always echo hi")).worked
+        agent.session.stop()
+        again = open(agent.session.id, limits=sessions.Limits(never=("mkdir *",)))
+        assert "blocked" in again.hears("always mkdir beans")
+
+    def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home):
+        (home / "no-hooks").touch()
+        with pytest.raises(AeError, match="kept from"):
+            open(limits=sessions.Limits(never=("mkdir *",)))
+        assert open().hears("say hello") == "hello"
+
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()
         events = agent.turn("secret")
@@ -181,8 +198,8 @@ class TestCodex(SessionContract):
 
 
 @pytest.mark.parametrize("tool, given, text, detail", [
-    ("Write", {"file_path": "a.txt", "content": "all of it"}, "a.txt", "all of it"),
-    ("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": "x = 1"}, "a.ipynb", "x = 1"),
+    ("Write", {"file_path": "a.txt", "content": "all of it"}, "a.txt", "+all of it"),
+    ("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": "x = 1"}, "a.ipynb", "+x = 1"),
     ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b"}, "a.txt", "-a\n+b"),
     ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b", "replace_all": True},
      "a.txt", "Everywhere in the file:\n-a\n+b"),
@@ -352,3 +369,15 @@ def test_ends_one_that_will_not_end_by_itself(tmp_path, monkeypatch):
 @pytest.mark.skipif(WINDOWS, reason="only `ps` needs this")
 def test_reads_how_old_a_program_is():
     assert [program._seconds(age) for age in ("00:05", "02:03:04", "1-02:03:04")] == [5, 7384, 93784]
+
+
+@pytest.mark.parametrize("told, refused", [
+    ({"tool_name": "Bash", "tool_input": {"command": "cd x && git push origin main"}}, True),
+    ({"tool_name": "Bash", "tool_input": {"command": ["git", "push"]}}, True),
+    ({"tool_name": "Bash", "tool_input": {"command": "git status"}}, False),
+    ({"tool_name": "apply_patch", "tool_input": {"command": "+Run git push afterwards"}}, False),
+    ({"tool_name": "look_up", "tool_input": {"words": "git push"}}, False),
+    ({"tool_name": "look_up"}, False),
+])
+def test_what_codex_is_told_before_each_step(told, refused):
+    assert bool(never.refusal(told, ["git push *"])) == refused
