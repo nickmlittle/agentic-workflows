@@ -19,24 +19,37 @@ def begin(ended=lambda code: None, many=1):
     for _ in range(many):
         up.acquire()
 """
+ONE_CORE = """
+import ctypes, random
+k = ctypes.WinDLL('kernel32', use_last_error=True)
+k.GetCurrentProcess.restype = k.GetCurrentThread.restype = ctypes.c_void_p
+k.SetProcessAffinityMask.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
+k.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
+def one_core(): assert k.SetProcessAffinityMask(k.GetCurrentProcess(), 1 << random.randrange(os.cpu_count()))
+def low(*_): k.SetThreadPriority(k.GetCurrentThread(), -2)
+"""
+STOP_LOW = """
+stop = program.Program.stop
+def slowly(self): low(); stop(self)
+program.Program.stop = slowly
+"""
 VARIANTS = {
-    # as it is
-    "plain": "begin()",
-    "many": "begin(many=6)",
-    # `_wait` goes on in Python after `stop_all` returned
-    "busy": "def ended(code):\n    end = time.monotonic() + 1\n    while time.monotonic() < end: str(end)\nbegin(ended)",
-    # the same, but it lets go of the lock again and again
-    "naps": "def ended(code):\n    while True: time.sleep(0)\nbegin(ended)",
-    # the same, in a call through ctypes
-    "ctypes": "import ctypes\nk = ctypes.WinDLL('kernel32', use_last_error=True)\ndef ended(code):\n    while True: k.Sleep(0)\nbegin(ended)",
-    # a reader that's still in its read when Python ends
-    "reader": "r, w = os.pipe()\nf = os.fdopen(r, 'rb')\nthreading.Thread(target=lambda: [None for _ in f], daemon=True).start()\nbegin()",
-    # nothing of ours: only a thread that Python ends
-    "nothing": "def ended():\n    while True: time.sleep(0)\nthreading.Thread(target=ended, daemon=True).start()\ntime.sleep(0.01)",
+    # as it is, on one core
+    "core": ONE_CORE + "begin()\none_core()",
+    # `_wait` gives way to the main thread
+    "waitlow": ONE_CORE + "begin(low)\none_core()",
+    # the threads of `stop_all` do, which are joined before Python ends
+    "stoplow": ONE_CORE + STOP_LOW + "begin()\none_core()",
+    # nothing of ours: a thread that has ended and been joined
+    "joined": ONE_CORE + "one_core()\nt = threading.Thread(target=low)\nt.start()\nt.join()",
+    # nothing of ours: a thread that Python ends
+    "naps": ONE_CORE + "def ended():\n    low()\n    while True: time.sleep(0)\none_core()\nthreading.Thread(target=ended, daemon=True).start()\ntime.sleep(0.01)",
+    # the same without any thread
+    "alone": ONE_CORE + "one_core()",
 }
 root = Path(tempfile.mkdtemp())
 for name in variants:
-    (root / f"{name}.py").write_text(START + VARIANTS[name] + "\n")
+    (root / f"v_{name}.py").write_text(START + VARIANTS[name] + "\n")
 turns, lock = itertools.cycle(variants), threading.Lock()
 came, odd = collections.Counter(), []
 until = time.monotonic() + float(seconds)
@@ -46,7 +59,7 @@ def work():
         with lock:
             name = next(turns)
         try:
-            done = subprocess.run([python, str(root / f"{name}.py")], env={**os.environ, "PYTHONPATH": source},
+            done = subprocess.run([python, str(root / f"v_{name}.py")], env={**os.environ, "PYTHONPATH": source},
                                   capture_output=True, text=True, timeout=30, cwd=root)
             code, wrong = hex(done.returncode), done.stderr
         except subprocess.TimeoutExpired:

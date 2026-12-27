@@ -6,14 +6,19 @@ permissions:
   contents: read
 jobs:
   repeat:
-    name: Python ${{ matrix.python }}, ${{ matrix.part }}
+    name: Python ${{ matrix.python }}, ${{ matrix.part }}, ${{ matrix.source }}
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-        part: [plain, many, busy, naps ctypes, reader nothing]
+        part: [core, waitlow, stoplow, joined naps alone]
+        source: [a2bdd61]
+        include:
+          - {python: "3.10", part: core, source: d45c745}
+          - {python: "3.10", part: waitlow, source: d45c745}
+          - {python: "3.10", part: stoplow, source: d45c745}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +32,7 @@ jobs:
       - name: Repeat, and look at each crash
         shell: bash
         run: |
-          git worktree add ../after a2bdd61 >/dev/null 2>&1
+          git worktree add ../after ${{ matrix.source }} >/dev/null 2>&1
           key='HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
           mkdir -p /d/dumps /d/symbols
           MSYS_NO_PATHCONV=1 reg add "$key" /v DumpFolder /t REG_SZ /d 'D:\dumps' /f
