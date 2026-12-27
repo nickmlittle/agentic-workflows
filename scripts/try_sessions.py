@@ -1,7 +1,8 @@
 """Tries whether ae can run Claude Code and Codex by itself on this laptop, without a terminal.
 
-It needs Claude Code or Codex, signed in. It has a short conversation with each, which takes
-about a minute and a little of your allowance. What it prints has nothing personal in it.
+It has a short conversation with each one that's installed and signed in, which takes about a
+minute and a little of your allowance. The other is "not tried". What it prints has no names,
+folders, addresses or keys in it, so you can pass it on.
 
 On a Mac or Windows, in this folder:
 
@@ -11,8 +12,9 @@ If programs may only run from one folder, use the Python of the ae that's instal
 
     & "D:\\Approved\\ae\\tools\\agentic-workflows\\Scripts\\python.exe" scripts\\try_sessions.py
 
-What it needs goes in `try-sessions` in that folder, or in a temporary folder that's removed.
-The ae that's installed stays as it is, and so do your settings.
+What it needs goes in a new folder in there, or in a temporary one, and the agents work in a
+temporary folder too. Both are removed. The ae that's installed stays as it is, and so do your
+settings. What stays: uv's downloads, and the conversations in the tools' own history.
 
     --only claude    Tries one of them. codex is the other
     --folder DIR     Where programs may run, if it isn't the folder ae was installed with
@@ -50,9 +52,13 @@ def main() -> int:
     asked.add_argument("--model", default="haiku")
     asked.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
     options = asked.parse_args()
-    if options.here:
-        return try_them([options.only] if options.only else ["claude", "codex"], options.model)
-    return set_up(options)
+    try:
+        if options.here:
+            return try_them([options.only] if options.only else ["claude", "codex"], options.model)
+        return set_up(options)
+    except Exception as error:  # Python would name this laptop's folders
+        print(f"FAIL  {type(error).__name__}: {plain(str(error), options.folder)}")
+        return 1
 
 
 # Getting ready
@@ -60,12 +66,12 @@ def main() -> int:
 
 def set_up(options) -> int:
     told = remembered()
-    folder = options.folder or told.get("folder")
+    folder = options.folder = options.folder or told.get("folder")
     uv = options.uv or told.get("uv") or find_uv(folder)
     if not uv:
         print("There's no uv here. Say where it is with --uv.")
         return 1
-    own = Path(folder, "try-sessions") if folder else Path(tempfile.mkdtemp(prefix="ae-try-"))
+    own = Path(tempfile.mkdtemp(prefix="ae-try-", dir=folder or None))
     env = dict(os.environ)
     env.pop("VIRTUAL_ENV", None)
     if folder:
@@ -79,15 +85,20 @@ def set_up(options) -> int:
             ["pip", "install", "--quiet", "--python", str(ours), "--no-binary", "claude-agent-sdk",
              "--reinstall-package", "agentic-workflows", str(REPO)],
         ):
-            if subprocess.run([str(uv), *step], env=env).returncode:
-                print("FAIL  uv couldn't get it ready. What it said is above.")
+            done = subprocess.run(
+                [str(uv), *step], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            )
+            if done.returncode:
+                said = plain(done.stdout.decode("utf-8", errors="replace"), folder, most=2000)
+                print(f"FAIL  uv couldn't get it ready. It said: {said}")
                 print("      If it found no Python, use --python to give one, 3.10 or newer.")
                 return 1
         rest = ["--here", "--model", options.model, *(["--only", options.only] if options.only else [])]
         return subprocess.run([str(ours), str(Path(__file__).resolve()), *rest], env=env).returncode
     finally:
-        if not folder:
-            shutil.rmtree(own, ignore_errors=True)
+        shutil.rmtree(own, ignore_errors=True)
+        if own.exists():
+            print(f"      {own.name} couldn't be removed. You can delete it.")
 
 
 def remembered() -> dict:
@@ -119,33 +130,48 @@ def try_them(names, model) -> int:
 
     system = f"Windows {platform.version()}" if WINDOWS else f"macOS {platform.mac_ver()[0]}"
     print(f"\n{system}, {platform.machine()}, Python {platform.python_version()}")
-    try:
-        import claude_agent_sdk  # noqa: F401
-    except Exception as error:  # a laptop can refuse its compiled parts
-        print(f"FAIL  loads what ae needs for Claude Code. {plain(str(error))}")
-        return 1
-    print("ok    loads what ae needs for Claude Code")
-    found = failed = 0
+    results = {}
+    if "claude" in names:
+        try:
+            import claude_agent_sdk  # noqa: F401
+
+            print("ok    loads what ae needs for Claude Code")
+        except Exception as error:  # a laptop can refuse its compiled parts. Codex doesn't need them
+            print(f"FAIL  loads what ae needs for Claude Code. {plain(str(error))}")
+            results["claude"] = FAILED
     for name in names:
+        if name in results:
+            continue
         tool = sessions.get(name)
         there = tool.find()
         print(f"\n{tool.label} {there.version if there else ''}".rstrip())
-        if not there:
-            print("      isn't on this laptop, so it wasn't tried")
-            continue
-        found += 1
-        failed += not Try(tool, model if name == "claude" else sessions.AUTO).all()
-    if not found:
-        print("\nThere was nothing to try.")
-    elif failed:
-        print("\nNot everything worked. Please pass all of this on.")
+        if there:
+            results[name] = Try(tool, model if name == "claude" else sessions.AUTO).all()
+        else:
+            results[name] = f"{NOT_TRIED}. It isn't installed, or isn't on the PATH"
+    print()
+    for name in names:
+        print(f"{sessions.get(name).label}: {results[name]}")
+    if FAILED in results.values():
+        print("Not everything worked. Please pass all of this on.")
+    elif PASSED not in results.values():
+        print("There was nothing to try.")
+    elif len(set(results.values())) > 1:
+        print("Only a part was tried.")
     else:
-        print("\nEverything worked.")
-    return 1 if failed else 0
+        print("Everything worked.")
+    return 1 if FAILED in results.values() else 0
+
+
+PASSED, FAILED, NOT_TRIED = "passed", "FAILED", "not tried"
 
 
 class Failed(Exception):
     pass
+
+
+class NotSignedIn(Exception):
+    """Which its first answer can be the first to say."""
 
 
 class Try:
@@ -155,15 +181,17 @@ class Try:
         self.tool, self.model = tool, model
         self.fine = True
 
-    def all(self) -> bool:
+    def all(self) -> str:
+        """How it went, in a few words."""
         from ae.errors import AeError
         from ae.sessions import SignedOut
 
         folder = Path(tempfile.mkdtemp(prefix="ae-try-"))
         try:
             self.steps(folder.resolve())
-        except SignedOut as error:
-            self.say(False, f"{error} {error.next_step}")
+        except (SignedOut, NotSignedIn):
+            if self.fine:
+                return f"{NOT_TRIED}. It isn't signed in. Sign in to it in a terminal, then run this again"
         except (AeError, Failed) as error:
             self.say(False, str(error))
         except Exception as error:  # say what it is, without the lines that name this laptop's folders
@@ -171,7 +199,7 @@ class Try:
         finally:
             self.session and self.session.stop()
             shutil.rmtree(folder, ignore_errors=True)
-        return self.fine
+        return PASSED if self.fine else FAILED
 
     session = None
 
@@ -294,7 +322,9 @@ class Try:
                 self.session.answer(event.id, answer or no())
             elif event.kind == "turn_ended":
                 found["how"] = event.how
-                if event.how in ("failed", "limit", "signed out"):
+                if event.how == "signed out":
+                    raise NotSignedIn
+                if event.how in ("failed", "limit"):
                     raise Failed(f"Its turn ended with: {event.how}. {event.why}")
                 return found
             elif event.kind == "ended":
@@ -323,14 +353,31 @@ def read_number(path: Path):
         return None
 
 
-def plain(text: str) -> str:
-    """Without what says whose laptop this is."""
+def plain(text: str, folder=None, most=600) -> str:
+    """Without what says whose laptop this is, or who they work for."""
+    # A server can be named again without the rest of its address.
+    servers = set(re.findall(r"[a-z][a-z0-9+.-]*://(?:[^\s/@]*@)?([^\s/:?#'\"`)>,]+)", text, flags=re.I))
+    text = re.sub(r"[a-z][a-z0-9+.-]*://[^\s'\"`)>,]+", "(an address)", text, flags=re.I)
+    for server in servers:
+        text = re.sub(re.escape(server), "(a server)", text, flags=re.I)
     home = Path.home()
-    for place in (str(home), home.as_posix(), str(home).replace("\\", "\\\\")):
-        text = text.replace(place, "~")
+    places = [(home, "~"), (REPO, "(this folder)"), (sys.prefix, "(its Python)"), (folder, "(the folder)")]
+    for place, name in sorted(places, key=lambda one: -len(str(one[0] or ""))):
+        if not place:
+            continue
+        for written in {str(place), Path(place).as_posix(), str(place).replace("\\", "\\\\")}:
+            text = re.sub(re.escape(written), lambda _: name, text, flags=re.I)
+    # Other people's folders, and Windows' short names, such as ROBIN~1.EXA.
+    text = re.sub(r"(?:[a-z]:)?([/\\]+)users[/\\]+[^/\\\s'\":]+", "~", text, flags=re.I)
+    text = re.sub(r"[^/\\\s'\":]{1,8}~\d+(\.[^/\\\s'\":]{1,3})?(?![^/\\\s'\":])", "(a folder)", text)
     text = re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", "(an address)", text)
-    text = re.sub(rf"\b{re.escape(home.name)}\b", "(you)", text, flags=re.I) if home.name else text
-    return " ".join(text.split())[:600]
+    # Keys, and the numbers of accounts and conversations.
+    text = re.sub(r"\b(?:sk|pk|gh[a-z]|github_pat|xox[a-z])[-_][\w-]{6,}", "(a key)", text)
+    text = re.sub(r"\b(?=[\w-]*\d)[\w-]{20,}", "(a key)", text)
+    own = {home.name, *(os.environ.get(name, "") for name in ("USERNAME", "USERDOMAIN", "COMPUTERNAME"))}
+    for name in own - {""}:
+        text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", "(you)", text, flags=re.I)
+    return " ".join(text.split())[:most]
 
 
 if __name__ == "__main__":

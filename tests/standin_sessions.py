@@ -30,12 +30,14 @@ class Agent:
     say TEXT        long            run COMMAND     edit FILE       choose
     leave           fail            limit           signed out      crash
     odd             helper          loud            recall          env
+    deaf
     """
 
     def __init__(self):
         self.lock = threading.Lock()
         self.stopped, self.busy = threading.Event(), threading.Event()
         self.answers, self.waiting = {}, {}
+        self.deaf = False
         self.added = []
 
     def put(self, message):
@@ -99,6 +101,11 @@ class Agent:
         self.stopped.wait(20)
         raise Stopped
 
+    def do_deaf(self, _):
+        """It doesn't take an interrupt any more."""
+        self.deaf = True
+        self.do_long("")
+
     def do_recall(self, _):
         lines = self.memory().read_text(encoding="utf-8").splitlines()
         self.says(" / ".join(map(json.loads, lines)))
@@ -151,11 +158,12 @@ class Agent:
 class Claude(Agent):
     def __init__(self, args):
         super().__init__()
-        self.args = args
+        self.args, self.left = args, False
         self.used = {"input_tokens": 10, "cache_creation_input_tokens": 20,
                      "cache_read_input_tokens": 30, "output_tokens": 4}
         if "--resume" in args:
             self.session = args[args.index("--resume") + 1]
+            self.left = self.memory().exists() and '"leave"' in self.memory().read_text(encoding="utf-8")
             if not self.memory().exists():
                 error = f"No conversation found with session ID: {self.session}"
                 print(error, flush=True)
@@ -188,7 +196,11 @@ class Claude(Agent):
             if asked == "initialize":
                 signed_in = not (Path.home() / "signed-out").exists()
                 account = {"subscriptionType": "Claude Pro"} if signed_in else {"tokenSource": "none"}
-                response = {"commands": [], "account": {**account, "apiProvider": "firstParty"}}
+                another = (Path.home() / "another-provider").exists()
+                account["apiProvider"] = "bedrock" if another else "firstParty"
+                response = {"commands": [], "account": account}
+            elif asked == "interrupt" and self.deaf:
+                return
             elif asked == "interrupt":
                 self.stopped.set()  # with no turn under way, it does nothing
             self.put({"type": "control_response", "response": {
@@ -198,6 +210,11 @@ class Claude(Agent):
         self.put({"type": "control_cancel_request", "request_id": id})
 
     def opens(self):
+        if self.left:  # it has a turn of its own first, about what it had left running
+            self.left = False
+            self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
+            time.sleep(0.05)
+            self.result(result="", num_turns=0, origin={"kind": "task-notification"})
         time.sleep(0.05)  # it takes a moment, and an interrupt before that is lost
         self.stopped.clear()
         self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": os.getcwd()})
@@ -337,7 +354,7 @@ class Codex(Agent):
         if method == "account/read":
             there = not (Path.home() / "signed-out").exists()
             result = {"account": {"type": "chatgpt", "planType": "plus"} if there else None,
-                      "requiresOpenaiAuth": True}
+                      "requiresOpenaiAuth": not (Path.home() / "another-provider").exists()}
         elif method in ("thread/start", "thread/resume"):
             self.settings = given
             self.session = given.get("threadId") or str(uuid.uuid4())
@@ -354,6 +371,8 @@ class Codex(Agent):
             if not self.busy.is_set() or given["expectedTurnId"] != self.name:
                 return self.put({"id": id, "error": {"code": -32600, "message": "no active turn to steer"}})
             self.added.append(given["input"][0]["text"])
+        elif method == "turn/interrupt" and self.deaf:
+            return
         elif method == "turn/interrupt":
             self.stopped.set()  # which is lost if it comes too soon. See `opens`
         self.put({"id": id, "result": result})
@@ -473,6 +492,11 @@ class Codex(Agent):
         answer = self.requests("item/tool/requestUserInput", itemId="q", isBlocking=True, questions=[
             {"id": "p", "header": "P", "question": "Password?", "isOther": True, "isSecret": True,
              "options": None}])
+        self.says(json.dumps(answer))
+
+    def do_permissions(self, _):
+        answer = self.requests("item/permissions/requestApproval", itemId="p", cwd=os.getcwd(),
+                               reason=None, permissions={"network": {"enabled": True}})
         self.says(json.dumps(answer))
 
     def do_addon(self, _):

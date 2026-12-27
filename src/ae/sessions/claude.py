@@ -13,6 +13,7 @@ import logging
 import threading
 import uuid
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as TooLate
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping
 
@@ -83,6 +84,7 @@ class ClaudeSession(Session):
         # A turn begins with `send`, and Claude Code says so a moment later. Before that it
         # would take an interrupt as one for nothing, and go on to do what was sent.
         self._at_work = self._interrupted = self._interrupt_next = False
+        self._unanswered = False  # something was sent, and no turn has ended since that was about it
 
         wanted = session or str(uuid.uuid4())
         self._loop = asyncio.new_event_loop()
@@ -163,16 +165,24 @@ class ClaudeSession(Session):
     def _in_loop(self, work) -> Any:
         """Have the SDK do something, and wait until it has."""
         try:
-            return asyncio.run_coroutine_threadsafe(work, self._loop).result(ANSWERS_WITHIN)
+            handed = asyncio.run_coroutine_threadsafe(work, self._loop)
+        except RuntimeError as error:  # it has just closed
+            work.close()
+            raise AeError("Claude Code isn't running any more.") from error
+        try:
+            return handed.result(ANSWERS_WITHIN)
         except AeError:
             raise
+        except TooLate as error:
+            handed.cancel()
+            raise AeError(f"Claude Code didn't answer within {ANSWERS_WITHIN:g} seconds.") from error
         except Exception as error:
-            work.close()
             raise AeError(f"Claude Code didn't answer. {error}".strip()) from error
 
     # What we say
 
     def _send(self, text: str) -> None:
+        self._unanswered = True
         self._in_loop(self._client.query(text))
 
     def _interrupt(self) -> None:
@@ -298,6 +308,14 @@ class ClaudeSession(Session):
 
     def _result(self, result: Any) -> None:
         with self._lock:
+            own = (result.origin or {}).get("kind") == "task-notification"
+            if own and self._unanswered and not result.num_turns:
+                # Resumed after something it left running was ended, it first has an empty turn
+                # about that. What was sent comes after it, and an interrupt is meant for that.
+                self._interrupt_next = self._interrupt_next or self._interrupted
+                self._at_work = self._interrupted = False
+                return
+            self._unanswered = False
             self._begins_work()  # some commands of its own answer with nothing else
             interrupted = self._interrupted or str(result.terminal_reason or "").startswith("aborted")
             why = str(result.result or " ".join(map(str, result.errors or [])))

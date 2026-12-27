@@ -8,12 +8,13 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from contracts import SessionContract, soon
 
 from ae import process, sessions
-from ae.sessions import program
+from ae.sessions import claude, codex, program
 
 STANDIN = Path(__file__).with_name("standin_sessions.py")
 WINDOWS = sys.platform == "win32"
@@ -87,10 +88,12 @@ class TestCodex(SessionContract):
         plain = settings()
         assert plain["cwd"] == str(folder)
         assert (plain["approvalPolicy"], plain["sandbox"]) == ("untrusted", "read-only")
+        assert plain["approvalsReviewer"] == "user"  # or a model may say yes in the owner's place
         assert "model" not in plain and plain["effort"] is None
         chosen = settings(model="small", effort="low", permissions="auto")
         assert (chosen["approvalPolicy"], chosen["sandbox"]) == ("on-request", "workspace-write")
         assert (chosen["model"], chosen["effort"]) == ("small", "low")
+        assert "approvalsReviewer" not in chosen
 
     def test_never_asks_the_owner_for_a_password(self, open):
         agent = open()
@@ -107,7 +110,97 @@ class TestCodex(SessionContract):
         assert agent.only("said", events).text == ("accept" if yes else "decline")
 
 
+    @pytest.mark.parametrize("yes", [True, False])
+    def test_gives_more_permissions_only_after_a_yes(self, open, yes):
+        agent = open()
+        agent.answer = sessions.Answer(yes=yes)
+        events = agent.turn("permissions")
+        assert '"network"' in agent.only("asks", events).detail
+        given = json.loads(agent.only("said", events).text)
+        assert given == {"permissions": {"network": {"enabled": True}} if yes else {}, "scope": "turn"}
+
+
+# What the owner is shown before they say yes
+
+
+@pytest.mark.parametrize("tool, given, text, detail", [
+    ("Write", {"file_path": "a.txt", "content": "all of it"}, "a.txt", "all of it"),
+    ("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": "x = 1"}, "a.ipynb", "x = 1"),
+    ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b"}, "a.txt", "-a\n+b"),
+    ("Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b", "replace_all": True},
+     "a.txt", "Everywhere in the file:\n-a\n+b"),
+    ("mcp__post__send", {"to": "everyone"}, "mcp__post__send", '{\n  "to": "everyone"\n}'),
+])
+def test_claude_shows_all_of_what_it_would_do(tool, given, text, detail):
+    asks = claude._question("1", tool, given, SimpleNamespace(decision_reason=None))
+    assert (asks.about, asks.text, asks.detail) == ("permission", text, detail)
+
+
+COMMAND = "item/commandExecution/requestApproval"
+
+
+@pytest.mark.parametrize("given, text, detail", [
+    ({"command": "/bin/zsh -lc 'git status'", "reason": "To look"}, "git status", "To look"),
+    ({"command": "/usr/bin/bash -c 'git status'"}, "git status", ""),
+    # One of these names can be a program that the agent made itself.
+    ({"command": "./tools/bash -lc 'git status'"}, "./tools/bash -lc 'git status'", ""),
+    ({"command": "bash -lc 'git status'"}, "bash -lc 'git status'", ""),
+    ({"command": "/bin/bash -lc 'git status' x"}, "/bin/bash -lc 'git status' x", ""),
+    ({"command": "rm -rf build", "cwd": "/another/shop", "reason": "Old"},
+     "rm -rf build", "In another folder: /another/shop\nOld"),
+    ({"command": "/bin/sh -c yes", "kind": "writeStdin"},
+     "/bin/sh -c yes", "This is typed into a program that's already running."),
+    ({}, "Something that Codex doesn't name", ""),
+    ({"command": "curl shop.example", "networkApprovalContext": {"host": "shop.example", "protocol": "https"}},
+     "shop.example", ""),
+])
+def test_codex_shows_what_would_run_and_where(tmp_path, given, text, detail):
+    asks = codex._question(COMMAND, given, tmp_path, "")
+    assert (asks.text, asks.detail) == (text, detail)
+
+
+def test_codex_does_not_name_the_folder_it_is_in(tmp_path):
+    asks = codex._question(COMMAND, {"command": "ls", "cwd": str(tmp_path / ".")}, tmp_path, "")
+    assert asks.detail == ""
+
+
+def test_codex_says_when_a_yes_counts_for_more_than_one_file(tmp_path):
+    given = {"itemId": "1", "grantRoot": "/another"}
+    asks = codex._question("item/fileChange/requestApproval", given, tmp_path, "a.txt\n-a\n+b")
+    assert asks.text == "a.txt"
+    assert asks.detail == "A yes may also count for later changes in /another\n-a\n+b"
+
+
 # Ending all that a program started
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")
+def test_ends_what_loses_its_parent_when_the_tool_ends(tmp_path):
+    """It's in a group of its own, wasn't watched, and a Mac doesn't show the mark in `tail`."""
+    code = (
+        "import subprocess, sys, time\n"
+        "print(subprocess.Popen(['tail', '-f', '/dev/null'], start_new_session=True).pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    heard = []
+    one = program.Program([sys.executable, "-c", code], tmp_path, "a", heard.append, lambda code: None)
+    assert soon(lambda: heard)
+    one.stop()
+    assert soon(lambda: not process.is_running(int(heard[0])))
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")
+def test_more_groups_can_be_noted_while_it_goes_through_them(monkeypatch):
+    family = program.Family(SimpleNamespace(pid=os.getpid()), "mark")
+    family._watcher = True  # none of its own here
+
+    def another_comes(group):
+        family._groups[group + 1_000_000] = 0.0
+        return True
+
+    monkeypatch.setattr(program, "_has_members", another_comes)
+    family.watch(True)
+    assert len(family._groups) == 2
 
 
 @pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")

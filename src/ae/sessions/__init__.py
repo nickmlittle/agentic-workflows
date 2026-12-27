@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+import weakref
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -395,7 +396,10 @@ class SessionTool(Module):
         path = program.find(self.command)
         if path is None:
             raise AeError(f"{self.label} isn't installed, or isn't on the PATH.", self.how_to_install)
-        return self._begin(path, start, session)
+        begun = self._begin(path, start, session)
+        with _going_lock:
+            _going.add(begun)
+        return begun
 
     @abstractmethod
     def _begin(self, path: Path, start: Start, session: str) -> Session:
@@ -406,6 +410,27 @@ class SessionTool(Module):
             f"{self.label} isn't signed in.",
             f"Run `{self.command}` in a terminal of your own and sign in there. Then try again.",
         )
+
+
+_going: weakref.WeakSet[Session] = weakref.WeakSet()
+_going_lock = threading.Lock()
+
+
+def stop_all() -> None:
+    """End every session, for a program that's told to end itself.
+
+    A program that ends normally does this by itself, but one that's ended by a signal doesn't.
+    So it has to catch SIGTERM and call this, though not in the handler, which may have
+    interrupted a `stop` that this would wait for. Nothing can catch SIGKILL. On a Mac, what an
+    agent left running then goes on.
+    """
+    with _going_lock:
+        going = list(_going)
+    for one in going:
+        one._stopping = True
+    program.stop_all()
+    for one in going:
+        one._over.wait(ENDS_WITHIN)
 
 
 def get(name: str) -> SessionTool:

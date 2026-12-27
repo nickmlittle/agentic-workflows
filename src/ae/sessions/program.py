@@ -40,6 +40,7 @@ MARK = "AE_SESSION"  # how to recognise what a session started
 ENDS_WITHIN = 5  # seconds, for the tool to end by itself
 THE_REST_WITHIN = 2
 LOOKS_EVERY = 0.05
+HELD = 0x4  # Windows: it starts, and waits until it's let go
 
 
 def find(name: str) -> Path | None:
@@ -86,15 +87,15 @@ class Program:
         self._write_lock, self._stop_lock = threading.Lock(), threading.Lock()
         self._gone = threading.Event()
         self._known: set[int] = set()  # what it had started just before it was ended
-        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW | HELD} if WINDOWS else {"start_new_session": True}
         try:
             self._process = subprocess.Popen(
                 list(command), cwd=folder, env={**environment(name, self._mark), **(env or {})},
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags,
             )
+            self._family = Family(self._process, self._mark)
         except OSError as error:
             raise AeError(f"This laptop wouldn't run {command[0]}: {error}") from error
-        self._family = Family(self._process, self._mark)
         self._readers = [
             threading.Thread(target=self._read, args=(self._process.stdout, heard), daemon=True),
             threading.Thread(
@@ -162,7 +163,7 @@ _running: set[Program] = set()
 
 
 @atexit.register
-def _stop_all() -> None:
+def stop_all() -> None:
     """Agents don't outlive the program that listens to them."""
     threads = [threading.Thread(target=one.stop) for one in list(_running)]
     for thread in threads:
@@ -207,6 +208,12 @@ if WINDOWS:
                 and kernel.AssignProcessToJobObject(self._job, handle)
             ):
                 self._close()  # `end` goes by the parents then
+            # It has waited until now, or what it starts first could be outside the job.
+            resume = ctypes.WinDLL("ntdll").NtResumeProcess
+            resume.argtypes = (wintypes.HANDLE,)
+            if resume(handle):
+                process.kill()
+                raise OSError("Windows didn't let it go on.")
 
         def watch(self, on: bool) -> None:
             """Windows does that itself."""
@@ -270,8 +277,9 @@ else:
                 self._on.clear()
                 return
             # Its number can go to another program once a group is empty.
-            for group in [group for group in self._groups if not _has_members(group)]:
-                self._groups.pop(group, None)
+            for group in list(self._groups):  # a list, as `_look` adds to them meanwhile
+                if not _has_members(group):
+                    self._groups.pop(group, None)
             self._on.set()
             if self._watcher is None:
                 self._watcher = threading.Thread(target=self._look, daemon=True)

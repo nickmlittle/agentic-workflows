@@ -28,16 +28,18 @@ from ae.settings import AUTO
 ANSWERS_WITHIN = 30  # seconds
 AGAIN_AFTER = 0.5
 # "untrusted" asks before anything but looking. A yes counts for that one thing, which then
-# isn't held back by the sandbox.
+# isn't held back by the sandbox. Unless it's told who to ask, Codex may have a model of its own
+# say yes in the owner's place. With "auto" that's left to Codex.
 PERMISSIONS = {
-    "ask": {"approvalPolicy": "untrusted", "sandbox": "read-only"},
+    "ask": {"approvalPolicy": "untrusted", "sandbox": "read-only", "approvalsReviewer": "user"},
     "auto": {"approvalPolicy": "on-request", "sandbox": "workspace-write"},
 }
 LIMITS = ("usageLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceeded",
           "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded")
 # Something in a message that isn't as this version of ae knows it. The rest may be fine.
 UNREADABLE = (AttributeError, KeyError, TypeError, ValueError)
-SHELLS = ("bash", "zsh", "sh")
+# The system's own. The agent can choose another, which can be a program it wrote itself.
+SHELLS = tuple(f"{folder}/{name}" for folder in ("/bin", "/usr/bin") for name in ("bash", "zsh", "sh"))
 
 
 class Refused(AeError):
@@ -59,6 +61,7 @@ class CodexSession(Session):
 
     def __init__(self, tool: Codex, path: Path, start: Start, session: str) -> None:
         super().__init__()
+        self._folder = start.folder
         self._effort = {} if start.effort == AUTO else {"effort": start.effort}
         self._requests: dict[int, Future] = {}
         self._last = 0
@@ -302,7 +305,7 @@ class CodexSession(Session):
             self._idle.set()
 
     def _is_asked(self, id: Any, method: str, given: Mapping[str, Any]) -> None:
-        asks = self._question(method, given)
+        asks = _question(method, given, self._folder, self._changes.get(given.get("itemId") or "", ""))
         if asks:
             with self._lock:
                 self._asked[asks.id] = (id, method, given)
@@ -314,39 +317,56 @@ class CodexSession(Session):
         else:  # such as for a token, which ae never handles
             self._write({"id": id, "error": {"code": -32601, "message": f"ae can't answer {method}"}})
 
-    def _question(self, method: str, given: Mapping[str, Any]) -> Asks | None:
-        """None for what ae doesn't ask the owner."""
-        why = str(given.get("reason") or "")
-        if method == "item/commandExecution/requestApproval":
-            network = given.get("networkApprovalContext") or {}
-            if network.get("host"):
-                return Asks(new_id(), PERMISSION, WEB, str(network["host"]), why)
-            return Asks(new_id(), PERMISSION, RUN, _plain(str(given.get("command") or "")), why)
-        if method == "item/fileChange/requestApproval":
-            change = self._changes.get(given["itemId"], "")
-            files, _, detail = change.partition("\n")
-            return Asks(new_id(), PERMISSION, EDIT, files or "files", detail or why)
-        if method == "item/permissions/requestApproval":
-            wanted = json.dumps(given["permissions"], ensure_ascii=False, indent=2)
-            return Asks(new_id(), PERMISSION, OTHER, why or "More permissions", wanted)
-        if method == "item/tool/requestUserInput":
-            if any(one.get("isSecret") for one in given["questions"]):
-                return None  # what ae is told is kept, so never a password
-            return Asks(new_id(), CHOICE, questions=tuple(
-                {
-                    "question": one["question"],
-                    "options": [
-                        {"label": option["label"], "detail": option.get("description") or ""}
-                        for option in one.get("options") or []
-                    ],
-                    "many": False,
-                }
-                for one in given["questions"]
-            ))
-        if method == "mcpServer/elicitation/request" and given.get("mode") != "url":
-            if not (given.get("requestedSchema") or {}).get("properties"):  # only a yes or no
-                return Asks(new_id(), PERMISSION, OTHER, str(given.get("message") or ""), given["serverName"])
-        return None
+
+def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) -> Asks | None:
+    """None for what ae doesn't ask the owner. `change` is what it would do to files."""
+    why = str(given.get("reason") or "")
+    if method == "item/commandExecution/requestApproval":
+        network = given.get("networkApprovalContext") or {}
+        if network.get("host"):
+            return Asks(new_id(), PERMISSION, WEB, str(network["host"]), why)
+        command, notes = str(given.get("command") or ""), []
+        if given.get("kind") == "writeStdin":
+            notes.append("This is typed into a program that's already running.")
+        else:
+            command = _plain(command)
+        if given.get("cwd") and not _same(given["cwd"], folder):
+            notes.append(f"In another folder: {given['cwd']}")
+        text = command or "Something that Codex doesn't name"
+        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))))
+    if method == "item/fileChange/requestApproval":
+        files, _, detail = change.partition("\n")
+        if given.get("grantRoot"):
+            detail = f"A yes may also count for later changes in {given['grantRoot']}\n{detail or why}"
+        return Asks(new_id(), PERMISSION, EDIT, files or "Files that Codex doesn't name", detail or why)
+    if method == "item/permissions/requestApproval":
+        wanted = json.dumps(given["permissions"], ensure_ascii=False, indent=2)
+        return Asks(new_id(), PERMISSION, OTHER, why or "More permissions", wanted)
+    if method == "item/tool/requestUserInput":
+        if any(one.get("isSecret") for one in given["questions"]):
+            return None  # what ae is told is kept, so never a password
+        return Asks(new_id(), CHOICE, questions=tuple(
+            {
+                "question": one["question"],
+                "options": [
+                    {"label": option["label"], "detail": option.get("description") or ""}
+                    for option in one.get("options") or []
+                ],
+                "many": False,
+            }
+            for one in given["questions"]
+        ))
+    if method == "mcpServer/elicitation/request" and given.get("mode") != "url":
+        if not (given.get("requestedSchema") or {}).get("properties"):  # only a yes or no
+            return Asks(new_id(), PERMISSION, OTHER, str(given.get("message") or ""), given["serverName"])
+    return None
+
+
+def _same(path: str, folder: Path) -> bool:
+    try:
+        return folder.samefile(path)
+    except OSError:
+        return False
 
 
 def _action(item: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -375,7 +395,7 @@ def _plain(command: str) -> str:
         parts = shlex.split(command)
     except ValueError:
         return command
-    if len(parts) == 3 and Path(parts[0]).name in SHELLS and parts[1] in ("-c", "-lc"):
+    if len(parts) == 3 and parts[0] in SHELLS and parts[1] in ("-c", "-lc"):
         return parts[2]
     return command
 

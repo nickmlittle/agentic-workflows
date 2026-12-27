@@ -532,6 +532,12 @@ class SessionContract:
         assert "terminal of your own" in refusal.value.next_step
         assert not sessions.program._running
 
+    def test_another_provider_has_a_sign_in_of_its_own(self, open, home):
+        """Such as Amazon's. That isn't signed out."""
+        (home / "signed-out").touch()
+        (home / "another-provider").touch()
+        assert open().hears("say hello") == "hello"
+
     def test_is_started_in_its_folder_as_an_agent_and_not_as_a_child_of_ours(self, open, folder, monkeypatch):
         parents = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN", "CODEX_THREAD_ID",
                    "CMUX_SOCKET_PATH", "AE_RUN", "AE_TAB", "AE_PAGE_KEY")
@@ -738,6 +744,16 @@ class SessionContract:
         assert agent.until("turn_ended").how == "interrupted"
         assert agent.hears("say hello") == "hello"
 
+    def test_says_so_when_it_will_not_stop(self, open, tool, monkeypatch):
+        agent = open()
+        agent.session.send("deaf")
+        agent.until("saying")
+        monkeypatch.setattr(sys.modules[type(tool).__module__], "ANSWERS_WITHIN", 0.2)
+        with pytest.raises(AeError, match="didn't"):
+            agent.session.interrupt()
+        agent.session.stop()
+        assert agent.rest()[-1] == sessions.Ended()
+
     def test_a_question_goes_when_its_turn_is_stopped(self, open, folder):
         agent = open()
         agent.session.send("run mkdir made")
@@ -776,6 +792,30 @@ class SessionContract:
         assert again.session.id == agent.session.id
         assert again.hears("recall") == "say hello / recall"
 
+    def test_answers_after_what_it_left_running_was_ended(self, open):
+        agent = open()
+        agent.hears("leave")
+        agent.session.stop()
+
+        again = open(agent.session.id)
+        events = again.turn("say hello")
+
+        assert again.only("said", events).text == "hello"  # so its turn didn't end before that
+        assert [event.kind for event in again.heard].count("turn_began") == 1
+        assert again.hears("say more") == "more"
+
+    def test_can_be_stopped_at_once_after_what_it_left_running_was_ended(self, open):
+        agent = open()
+        agent.hears("leave")
+        agent.session.stop()
+
+        again = open(agent.session.id)
+        again.session.send("long")
+        again.session.interrupt()
+
+        assert again.until("turn_ended").how == "interrupted"
+        assert again.hears("say hello") == "hello"
+
     def test_says_when_there_is_no_such_conversation(self, tool, start):
         with pytest.raises(sessions.NoSuchSession):
             tool.resume(start, "11111111-2222-4333-8444-555555555555")
@@ -802,6 +842,13 @@ class SessionContract:
         assert process.is_running(left)
         agent.session.stop()
         assert soon(lambda: not process.is_running(left))
+
+    def test_all_of_them_can_be_stopped_at_once(self, open):
+        agents = [open(), open()]
+        left = [int(agent.hears("leave")) for agent in agents]
+        sessions.stop_all()
+        assert soon(lambda: not any(map(process.is_running, left)))
+        assert [agent.rest()[-1] for agent in agents] == [sessions.Ended()] * 2  # as it was asked to
 
     def test_says_so_when_it_ends_by_itself_and_leaves_nothing_behind(self, open):
         agent = open()
