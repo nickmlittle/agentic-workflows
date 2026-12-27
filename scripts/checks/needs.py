@@ -35,7 +35,10 @@ RULES = [
     ),
     (("scripts/try_sessions.py",), (WINDOWS, INSTALL), "tried where ae is installed"),
     (
-        ("src/ae/process.py", "tests/test_process.py", "tests/test_session_programs.py"),
+        (
+            "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
+            "tests/test_session_programs.py",
+        ),
         (WINDOWS,), "starting and stopping programs",
     ),
     # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
@@ -83,10 +86,7 @@ RULES = [
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
     (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
-    (
-        ("tests/standin_sessions.py", "tests/session_contract.py", "tests/fake_github.py"),
-        (), "for tests",
-    ),
+    (("tests/standin_sessions.py", "tests/fake_github.py"), (), "for tests"),
 ]
 
 # In the changed lines of code. `(?<!a)b` is a b, but not after an a, and `b(?!c)` not before a c.
@@ -96,7 +96,7 @@ WORDS = [
      r"|returncode|timeout|powershell|\.(?:exe|cmd)\b"),
     # Not "thread/start" and threadId: Codex calls a conversation that.
     (WINDOWS, "shutting down", r"signal|\b(?-i:SIG[A-Z]+)\b|atexit|KeyboardInterrupt|shutdown"
-     r"|threading|(?<![\"'])thread(?!Id)|asyncio|\.wait(?:_for)?\(|\bnotify"),
+     r"|threading|thread(?!Id\b|/|[\"']\]\[)|asyncio|\.wait(?:_for)?\(|\bnotify"),
     (
         WINDOWS, "files and locks",
         # Not a bare `open()`, which is a test's own. A path's has a dot.
@@ -115,9 +115,9 @@ WORDS = [
     (WINDOWS, "text encoding", r"encod|decod|\bcoding|locale|\\r|unicode|utf|ascii|codec"
      r"|\\(?-i:[uUxN])[0-9a-f{]|[^\x00-\x7f]"),
     (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz|:%"),
-    # Not a link to another site, nor Codex's "mcpServer/...", serverName and serverRequest.
-    (WINDOWS, "networking", r"socket|http(?!s?://[\w-]+\.[\w.-]+(?![\w.:-]))"
-     r"|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
+    # Not a link to another site by its name, nor Codex's "mcpServer/...", serverName and serverRequest.
+    (WINDOWS, "networking", r"socket|http(?!s?://(?!\d)[\w-]+\.[\w.-]+(?![\w.:-]))"
+     r"|server(?!Name\b|Request/|/elicitation)|serve_|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
      r"|fcntl|termios|\bpty\b|isatty|import (?:pwd|grp|resource)\b"),
 ]

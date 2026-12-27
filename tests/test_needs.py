@@ -48,7 +48,7 @@ def test_every_file_has_a_rule(git):
         ("src/ae/sessions/program.py", {"windows"}),
         ("src/ae/process.py", {"windows"}),
         ("tests/test_session_programs.py", {"windows"}),
-        ("tests/session_contract.py", set()),
+        ("tests/session_contract.py", {"windows"}),
         ("install.sh", {"windows", "install"}),
         ("pyproject.toml", {"windows", "install"}),
         ("src/ae/worktrees.py", {"everything"}),
@@ -70,7 +70,7 @@ PLAIN = {
     "__future__", "abc", "ae.errors", "ae.rules", "collections", "collections.abc", "dataclasses", "enum",
     "functools", "itertools", "json", "math", "operator", "re", "string", "types", "typing",
 }
-OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "__import__"}
+OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "breakpoint", "__import__", "__builtins__"}
 
 
 def from_outside(text):
@@ -105,6 +105,7 @@ def test_the_new_engines_rules_have_nothing_from_outside():
         ("from .. import settings", {".."}),
         ("import datetime, time", {"datetime", "time"}),
         ("open(name)", {"open"}),
+        ("__builtins__['open'](name)", {"__builtins__"}),
     ],
 )
 def test_knows_what_comes_from_outside(text, found):
@@ -170,14 +171,14 @@ def test_words_that_differ_between_systems_need_windows(line):
         (["open(path)", "io.open(name, 'rb')", "open(\n    path,\n)", "path.open()", "(folder / name).open()"],
          ["agent = open()"]),
         (["threading.Thread(target=run)", "patch('threading.Event')", "asyncio.to_thread(stop)",
-          "thread.start()", "for one in threads:", "asyncio.run_coroutine_threadsafe(a, b)"],
+          "thread.start()", "one['thread'].join()", "for one in threads:", "asyncio.run_coroutine_threadsafe(a, b)"],
          ["ask('thread/start')", "told = begun['thread']['id']", "dict(threadId=1)", "given.get('threadId')"]),
         (["HTTPServer(at, Handler)", "self.server.closed", "server_close()", "class Server:",
-          "serve_forever()", "ThreadingTCPServer(at)"],
+          "serve_forever()", "ThreadingTCPServer(at)", "add = {'mcpServers': {'maps': {}}}"],
          ["method == 'mcpServer/elicitation/request'", "given['serverName']", "tell('serverRequest/resolved')"]),
         (["import http.client", "at = f'http://{host}/'", "at = 'http://localhost'",
           "at = 'http://127.0.0.1:1'", "said = 'GET / HTTP/1.1'", "at = 'http://devbox:8080/'",
-          "at = 'http://shop.example:8080/'"],
+          "at = 'http://shop.example:8080/'", "at = 'http://0.0.0.0/'"],
          ["how = 'See https://shop.example/docs'"]),
         (["said = '\\N{BULLET}'", "said = '\\u2713'", "said = '\\U0001f331'", "said = '\\xe9'", "'\\ud800'"],
          ["said = '\\nEverything worked'", "said = f'\\n{name}'"]),
