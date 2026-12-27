@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,6 +63,7 @@ STEPS: tuple[tuple[str, ...], ...] = (
             words TEXT NOT NULL,
             asked TEXT NOT NULL,
             answered TEXT,
+            told TEXT,
             rev INTEGER NOT NULL
         )""",
         """CREATE TABLE entry (
@@ -82,7 +84,7 @@ STEPS: tuple[tuple[str, ...], ...] = (
             UNIQUE (conversation, place)
         )""",
         """CREATE INDEX entry_rev ON entry (rev)""",
-        """CREATE INDEX entry_unfinished ON entry (state) WHERE state IN ('waiting', 'going')""",
+        """CREATE INDEX entry_session ON entry (session, state)""",
         """CREATE INDEX decision_rev ON decision (rev)""",
         """CREATE INDEX decision_open ON decision (state) WHERE state = 'open'""",
         """CREATE INDEX decision_ask ON decision (session, ask)""",
@@ -90,15 +92,15 @@ STEPS: tuple[tuple[str, ...], ...] = (
 )
 
 
+PATIENCE = 2.0  # seconds
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """Open the database at `path`, made or brought up to date first if it has to be."""
     db = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Each thread has its turn: see `Store`. Nothing is begun or saved unless we say so.
-        db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
-        db.row_factory = sqlite3.Row
-        version = _version(db, path)
+        db, version = _first_look(path)
         if version < len(STEPS):
             if version:
                 _keep_a_copy(db, path, version)
@@ -111,10 +113,22 @@ def connect(path: Path) -> sqlite3.Connection:
         if db:
             db.close()
         raise AeError(f"Can't open {path}: {error}", "Nothing in it was changed.") from error
-    except BaseException:
-        if db:
+
+
+def _first_look(path: Path) -> tuple[sqlite3.Connection, int]:
+    """The database and its version. Windows may still be letting go of one killed just now."""
+    end = time.monotonic() + PATIENCE
+    while True:
+        # Each thread has its turn: see `Store`. Nothing is begun or saved unless we say so.
+        db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        db.row_factory = sqlite3.Row
+        try:
+            return db, _version(db, path)
+        except BaseException as error:
             db.close()
-        raise
+            if not isinstance(error, sqlite3.OperationalError) or time.monotonic() > end:
+                raise
+        time.sleep(0.05)
 
 
 def _version(db: sqlite3.Connection, path: Path) -> int:

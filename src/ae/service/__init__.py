@@ -33,11 +33,20 @@ class Runner:
         """The owner said something. `store.waiting` has what no session was given yet."""
 
     def answered(self, decision: dict[str, Any]) -> None:
-        """The owner answered. `store.answers` has all that a session asked at once."""
+        """The owner answered. `store.answers` has all that a session asked at once.
+
+        `store.untold` has every answer that no agent has yet, also from before a restart.
+        """
 
     def stop(self, conversation: str) -> None:
         """Stop what the agent is doing. The conversation goes on."""
         raise AeError("No agent is working here.")
+
+    def close(self) -> None:
+        """End every agent. What they still say can be saved until this is done, and not after.
+
+        It's called too if the service can't start. A last call to the others may still come.
+        """
 
 
 class Service:
@@ -53,6 +62,7 @@ class Service:
             self.store = Store(folder / "ae.db")
             opened.callback(self.store.close)
             self.runner = make_runner(self.store)
+            opened.callback(self.runner.close)
             self.server = Server(page, self.store, self.runner, port)
             opened.callback(self.server.close)
             self.server.start()

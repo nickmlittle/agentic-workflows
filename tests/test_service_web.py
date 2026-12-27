@@ -41,6 +41,10 @@ class StandIn(service.Runner):
     def stop(self, conversation):
         self._note("stop", conversation)
 
+    def close(self):
+        # Its agents' last words can still be saved.
+        self.told.append(("close", self.store.state()["rev"]))
+
 
 @pytest.fixture
 def page(tmp_path):
@@ -482,7 +486,8 @@ def test_no_link_leads_out_of_the_page(served, page, tmp_path):
 # Requests that aren't right.
 
 
-@pytest.mark.parametrize("body", [
+# Numbered, as a test's name can't be as long as one of these.
+@pytest.mark.parametrize("body", ids=map(str, range(15)), argvalues=[
     b"", b"{", b"[]", b'"say"', b"null", b"\xff\xfe", b"[" * 100_000,
     b'{"conversation": "C", "text": "Beans"}',
     b'{"conversation": "C", "text": "Beans", "once": ""}',
@@ -543,6 +548,7 @@ def test_what_follows_a_refused_request_is_not_taken_for_another(served, chat):
     for outside in (
         f"POST /api/say HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
         f"GET / HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
+        f"GET / HTTP/1.1\r\nHost: {host}\r\nTransfer-Encoding: chunked\r\n\r\n",
         f"PUT / HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inside)}\r\n\r\n",
     ):
         assert raw(served, outside + inside).count("HTTP/1.1 ") == 1
@@ -596,6 +602,63 @@ def test_a_port_that_is_taken_is_passed_over(served, home, page, monkeypatch):
         assert api(served, "state", X_AE_Key=key_of(other))[0] == 403
 
 
+def test_a_connected_page_hears_at_once_that_ae_has_closed(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        at = urlsplit(served.url)
+        link = http.client.HTTPConnection(at.hostname, at.port, timeout=5)
+        link.request("GET", "/")
+        link.getresponse().read()
+    assert link.sock.recv(1) == b""
+    link.close()
+
+
+def test_nothing_is_taken_in_while_the_runner_closes(home, page):
+    """It can take a while, and a page that's connected can still send."""
+
+    class Slow(StandIn):
+        def close(self):
+            body = json.dumps({"conversation": chat, "text": "Too late", "once": "1"})
+            with pytest.raises((http.client.HTTPException, OSError)):
+                link.request("POST", "/api/say", body, headers)
+                link.getresponse()
+            link.close()
+            time.sleep(0.05)
+            self.said_late = self.store.waiting(chat)
+
+    with service.start(page, Slow, port=0) as served:
+        chat = served.store.make_project("Garden")["conversation"]["id"]
+        at = urlsplit(served.url)
+        headers = {"X-AE-Key": key_of(served), "Content-Type": "application/json"}
+        link = http.client.HTTPConnection(at.hostname, at.port, timeout=5)
+        link.request("GET", "/api/state", headers=headers)
+        link.getresponse().read()
+    assert served.runner.said_late == []
+    assert served.runner.told == []
+
+
+def test_the_runner_hears_that_ae_is_closing(home, page):
+    with service.start(page, StandIn, port=0) as served:
+        assert served.runner.told == []
+    assert [one[0] for one in served.runner.told] == ["close"]
+
+
+def test_the_runner_is_closed_too_if_the_start_fails(home, page):
+    made = []
+
+    def make(store):
+        made.append(StandIn(store))
+        return made[-1]
+
+    with pytest.raises(AeError, match="page"):
+        service.start(page / "nowhere", make, port=0)
+    assert [one[0] for one in made[0].told] == ["close"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows folders are the user's already")
+def test_nobody_else_on_the_laptop_can_read_it(served):
+    assert (settings.data_dir() / "service").stat().st_mode & 0o077 == 0
+
+
 def test_a_start_that_fails_leaves_nothing_behind(home, page, monkeypatch):
     def fail(store):
         raise AeError("no agents")
@@ -615,10 +678,11 @@ def test_closing_ends_it_for_a_page_that_is_connected_or_waiting(home, page):
     idle.request("GET", "/api/state", headers=headers)
     rev = json.loads(idle.getresponse().read())["rev"]
     waits.request("GET", f"/api/changes?after={rev}", headers=headers)
+    time.sleep(0.05)  # so that it's most likely waiting
     began = time.monotonic()
     served.close()
     served.close()
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 3
     with pytest.raises((http.client.HTTPException, OSError)):
         idle.request("GET", "/api/state", headers=headers)
         idle.getresponse()

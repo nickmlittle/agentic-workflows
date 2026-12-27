@@ -36,7 +36,8 @@ TOLD = {
     ),
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
-        "many", "pick", "pick_why", "state", "why", "choices", "words", "asked", "answered", "rev",
+        "many", "pick", "pick_why", "state", "why", "choices", "words", "asked", "answered",
+        "told", "rev",
     ),
 }
 LISTS = {
@@ -114,7 +115,7 @@ class Store:
             before = self._said_once("entry", once)
             if before is None:
                 return self._add_entry(
-                    conversation, "message", "owner", text, state="waiting", once=once
+                    conversation, "message", "owner", text, state="waiting", once=once or None
                 )
             if (before["conversation"], before["text"]) != (conversation, _text(text)):
                 raise AeError("Another message was sent with that id.", "Send it again.")
@@ -155,7 +156,9 @@ class Store:
             conversation = self._one("session", session)["conversation"]
             going = self._going(session, id) if id else None
             if kind == "began":
-                self._put("session", session, tool_id=event["session"], state="ready")
+                self._put("session", session, tool_id=event["session"])
+                if self._one("session", session)["state"] == "starting":  # not in a turn
+                    self._put("session", session, state="ready")
             elif kind == "turn_began":
                 self._put("session", session, state="working")
             elif kind in ("saying", "said"):
@@ -182,6 +185,10 @@ class Store:
                 self._asks(conversation, session, id, event)
             elif kind == "settled":
                 dropped = event.get("how") == "dropped"
+                for one in [] if dropped else self._all(
+                    "decision", "state = 'answered' AND session = ? AND ask = ?", session, id
+                ):
+                    self.told(one["id"])
                 self._nobody_waits(session, "The turn ended before you answered." if dropped
                                    else "It was settled without your answer.", id)
             elif kind == "turn_ended":
@@ -266,6 +273,22 @@ class Store:
             asked = self._all("decision", "session = ? AND ask = ?", session, ask)
             answered = asked and all(one["state"] == "answered" for one in asked)
             return asked if answered else None
+
+    def untold(self, conversation: str) -> list[Row]:
+        """The answers that no agent has yet, in order. One stays here until `told`."""
+        with self._reading():
+            return self._all(
+                "decision", "state = 'answered' AND told IS NULL AND conversation = ?",
+                conversation, order="answered, rowid",
+            )
+
+    def told(self, decision: str) -> Row:
+        """An agent has the answer. If its session settles the question, that's noted by itself."""
+        with self._change():
+            asked = self._one("decision", decision)
+            if asked["state"] != "answered" or asked["told"]:
+                return asked
+            return self._put("decision", decision, told=_now())
 
     def withdraw(self, decision: str, why: str) -> Row:
         """Nobody needs the answer any more. One that was given stays."""
@@ -421,19 +444,25 @@ class Store:
         return found[0] if found else None
 
     def _asks(self, conversation: str, session: str, id: str, event: Mapping[str, Any]) -> None:
-        text = event.get("text") or event.get("what") or "It asks something ae can't show."
-        about = {"what": event.get("what") or ""}
+        # An agent can leave any of it out. It waits for an answer all the same.
+        unclear = "The agent asks something, but not what."
+        text = _first(event.get("text"), event.get("what"), unclear)
+        about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
         if event.get("about") == "permission":
             self.ask(conversation, text, kind="permission", about=about, options=YES_OR_NO,
                      session=session, ask=id)
             return
         for one in event.get("questions") or [{"question": text}]:
             options = [
-                {"id": str(number), "label": option["label"], "detail": option.get("detail") or ""}
+                {
+                    "id": str(number),
+                    "label": _first(option.get("label"), f"Option {number}"),
+                    "detail": option.get("detail") or "",
+                }
                 for number, option in enumerate(one.get("options") or (), 1)
             ]
-            self.ask(conversation, one["question"], about=about, options=options,
-                     many=bool(one.get("many")), session=session, ask=id)
+            self.ask(conversation, _first(one.get("question"), unclear), about=about,
+                     options=options, many=bool(one.get("many")), session=session, ask=id)
 
     def _nobody_waits(self, session: str, why: str, ask: str | None = None) -> None:
         for one in self._all("decision", "state = 'open' AND session = ?", session):
@@ -463,6 +492,11 @@ def _told(row: sqlite3.Row) -> Row:
     if "many" in told:
         told["many"] = bool(told["many"])
     return told
+
+
+def _first(*texts: str | None) -> str:
+    """The first that says something."""
+    return next(text for text in texts if text and text.strip())
 
 
 def _text(text: str) -> str:

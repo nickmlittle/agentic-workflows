@@ -16,7 +16,6 @@ import secrets
 import socket
 import sys
 import threading
-import time
 import traceback
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -160,6 +159,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, getattr(self.server.requests, name)(**given))
 
     def _answer(self, reply: Callable[[], None]) -> None:
+        if not self.server.closed:
+            self._try(reply)
+        if self.server.closed:  # perhaps while it waited for a change
+            self.close_connection = True
+
+    def _try(self, reply: Callable[[], None]) -> None:
         # The browser may go while it waits, which is no fault.
         with suppress(ConnectionError, TimeoutError):
             try:
@@ -249,7 +254,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, page: Path, store: Store, runner: Any, port: int) -> None:
-        self.page, self.store = page, store
+        self.page, self.closed = page, False
         self.requests = Requests(store, runner)
         self.key = secrets.token_urlsafe(32)
         self._connected: set[socket.socket] = set()
@@ -280,18 +285,20 @@ class Server(ThreadingHTTPServer):
         self._thread.start()
 
     def close(self) -> None:
-        """It ends also for a page that's connected or waits for a change."""
+        """It ends also for a page that's connected or waits for a change.
+
+        A page that's connected is told so. Its thread ends when the page hangs up: on Windows
+        nothing else wakes it. Until then it answers nothing. One that waits for a change ends
+        with the store.
+        """
+        self.closed = True
         if self._thread.ident:
             self.shutdown()
             self._thread.join()
         self.server_close()
-        self.store.close()  # wakes those that wait
-        end = time.monotonic() + 5
-        while self._connected and time.monotonic() < end:
-            for link in list(self._connected):
-                with suppress(OSError):
-                    link.shutdown(socket.SHUT_RDWR)
-            time.sleep(0.005)
+        for link in list(self._connected):
+            with suppress(OSError):
+                link.shutdown(socket.SHUT_WR)
 
     def process_request(self, request: Any, client_address: Any) -> None:
         self._connected.add(request)
