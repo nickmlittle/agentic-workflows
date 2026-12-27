@@ -13,13 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10"]
-        part: [core-way, waitlow-way, stoplow-way]
-        source: [a2bdd61, HEAD]
-        include:
-          - {python: "3.10", part: joined-way-dump, source: a2bdd61}
-          - {python: "3.10", part: joined-way-dump, source: HEAD}
-          - {python: "3.10", part: tests, source: HEAD}
-          - {python: "3.13", part: tests, source: HEAD}
+        part: [under a, under b, under c]
+        source: [a2bdd61]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,27 +36,8 @@ jobs:
         if: matrix.part != 'tests'
         shell: bash
         run: |
-          git worktree add ../after ${{ matrix.source }} >/dev/null 2>&1
-          key='HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
-          mkdir -p /d/dumps /d/symbols
-          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpFolder /t REG_SZ /d 'D:\dumps' /f
-          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpType /t REG_DWORD /d 2 /f
-          MSYS_NO_PATHCONV=1 reg add "$key" /v DumpCount /t REG_DWORD /d 3 /f
-          MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting' /v DontShowUI /t REG_DWORD /d 1 /f
-          url=$(uv python list --show-urls --only-downloads --all-versions ${{ matrix.python }} | grep -oE 'https://[^ ]*x86_64-pc-windows-msvc[^ ]*' | grep -v freethreaded | head -1)
-          uv python list --all-versions --show-urls ${{ matrix.python }} | head -3
-          .venv/Scripts/python -VV
-          .venv/Scripts/python scripts/ending/fast.py "$(cygpath -m "$PWD/.venv/Scripts/python.exe")" ${{ matrix.part == 'broken' && 3 || 50 }} 10 "$(cygpath -m "$PWD/../after/src")" ${{ matrix.part }}
-          ls -la /d/dumps
-          cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'
-          ls "$cdb" || true
-          if ls /d/dumps/*.dmp >/dev/null 2>&1; then
-            full=$(echo "$url" | sed -E 's/install_only(_stripped)?\.tar\.gz/pgo-full.tar.zst/; s#https://releases.astral.sh/github/#https://github.com/astral-sh/#')
-            echo "symbols: $full"
-            curl -sfL "$full" -o /d/full.tar.zst && 7z x -y -o/d/full /d/full.tar.zst >/dev/null && 7z x -y -o/d/symbols /d/full/*.tar '*.pdb' -r >/dev/null
-            dirs=$(find /d/symbols -name '*.pdb' -printf '%h\n' | sort -u | xargs -r -n1 cygpath -w | paste -sd';')
-            for dump in $(ls /d/dumps/*.dmp | head -3); do
-              echo "=== $dump"
-              "$cdb" -z "$(cygpath -w $dump)" -y "$dirs;srv*D:\\ms*https://msdl.microsoft.com/download/symbols" -c "$(.venv/Scripts/python scripts/ending/place.py $(cygpath -w $dump))" 2>&1 | grep -v -E '^ModLoad|Repos|Gallery|NatVis' | tail -45
-            done
-          fi
+          mkdir -p /d/symbols
+          url=$(uv python list --show-urls --only-downloads --all-versions 3.10 | grep -oE 'https://[^ ]*x86_64-pc-windows-msvc[^ ]*' | head -1)
+          full=$(echo "$url" | sed -E 's/install_only(_stripped)?\.tar\.gz/pgo-full.tar.zst/; s#https://releases.astral.sh/github/#https://github.com/astral-sh/#')
+          curl -sfL "$full" -o /d/full.tar.zst && 7z x -y -o/d/full /d/full.tar.zst >/dev/null && 7z x -y -o/d/symbols /d/full/*.tar '*.pdb' -r >/dev/null
+          .venv/Scripts/python scripts/ending/under.py "$(cygpath -w /d/symbols/python/install)"
