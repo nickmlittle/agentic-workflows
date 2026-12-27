@@ -8,8 +8,7 @@ and `ready.py` goes by that. If it can't tell what changed it fails, and then no
 
 A file goes by the first rule here that names it. What no rule names needs everything, and
 `tests/test_needs.py` fails until it has one. Then the changed lines are read for words that
-differ between systems. That's meant to find too much rather than too little. In Python only what
-runs is read, not comments and the like: see `reading.py`.
+differ between systems. That's meant to find too much rather than too little.
 """
 
 import json
@@ -18,8 +17,6 @@ import re
 import subprocess
 import sys
 from fnmatch import fnmatchcase
-
-from reading import marks_of, what_runs
 
 # The jobs in checks.yml. `checks` is always needed. `everything` is everything.yml, with the tests
 # that `checks` and `windows` leave out. None is on a Mac: the owner's own stands in for GitHub's.
@@ -43,9 +40,8 @@ RULES = [
     ),
     # Stages, decisions and permissions. A test holds them to plain code, with nothing from outside.
     (("src/ae/rules/*",), (), "the new engine's rules"),
-    # These go by their words. The database itself is made in `schema.py`.
-    (("src/ae/service/known.py", "src/ae/service/store.py"), (), "the new engine"),
     (("src/ae/sessions/*",), (WINDOWS,), "runs programs"),
+    (("src/ae/service/known.py",), (), "the new engine"),
     (("src/ae/service/*",), (WINDOWS,), "files, locks and the local web server"),
     (("src/ae/files.py", "src/ae/tickets/files.py"), (WINDOWS,), "files and locks"),
     (("src/ae/clock.py",), (WINDOWS,), "time"),
@@ -104,7 +100,8 @@ WORDS = [
     (
         WINDOWS, "files and locks",
         # Not a bare `open()`, which is a test's own. A path's has a dot.
-        r"\bos\.|(?<![bc])lock|(?!(?<![\w.])open\(\))open\(|\.close\(|shutil|tempfile|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
+        r"\bos\.|(?<![bc])lock|(?!(?<![\w.])open\(\))open\(|\.close\(|shutil|tempfile"
+        r"|(?:read|write)_(?:text|bytes)|unlink|rmtree|mkdir"
         r"|rename|symlink|readlink|\.resolve\(|as_posix|newline|worktree"
         r"|sqlite|\b(?-i:BEGIN|COMMIT|ROLLBACK|PRAGMA)\b"
         r"|\.exists\(|is_(?:file|dir)\(|iterdir|glob\(|touch\(|is_absolute|relative_to|samefile"
@@ -119,8 +116,8 @@ WORDS = [
      r"|\\(?-i:[uUxN])[0-9a-f{]|[^\x00-\x7f]"),
     (WINDOWS, "time", r"\btime\b|sleep|\bdate\.|datetime|perf_counter|timezone|zoneinfo|strftime|monotonic|\btz|:%"),
     # Not a link to another site, nor Codex's "mcpServer/...", serverName and serverRequest.
-    (WINDOWS, "networking", r"socket|http(?!s?://[\w-]+\.[\w.-]+(?![\w.:-]))|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib"
-     r"|localhost|127\.0\.0\.1|\bports?\b"),
+    (WINDOWS, "networking", r"socket|http(?!s?://[\w-]+\.[\w.-]+(?![\w.:-]))"
+     r"|(?<!mcp)server(?!Name|Request)|serve_|\.bind\(|urllib|localhost|127\.0\.0\.1|\bports?\b"),
     (WINDOWS, "the system", r"platform|win32|windows|darwin|macos|posix|linux|os\.name|msvcrt|ctypes|winreg"
      r"|fcntl|termios|\bpty\b|isatty|import (?:pwd|grp|resource)\b"),
 ]
@@ -135,17 +132,15 @@ def rule_for(name):
     return None
 
 
-def is_a_test_file(name):
-    return bool(re.fullmatch(r"tests/test_\w+\.py", name))
-
-
-def by_its_marks(marks):
-    """What a test needs and why, by where it runs."""
-    if re.search(r"\bmark\.old\b", marks):
+def by_its_marks(name, text):
+    """The same for a test file, by where its tests run."""
+    if not re.fullmatch(r"tests/test_\w+\.py", name):
+        return None
+    if re.search(r"\bmark\.old\b", text):
         return (EVERYTHING,), "tests of the terminal ae"
-    if re.search(r"\bmark\.git\b", marks):
+    if re.search(r"\bmark\.git\b", text):
         return (EVERYTHING,), "tests with real git, which only that runs on Windows"
-    skips, slow = re.search(r"\bmark\.skipif\b", marks), re.search(r"\bmark\.slow\b", marks)
+    skips, slow = re.search(r"\bmark\.skipif\b", text), re.search(r"\bmark\.slow\b", text)
     if skips and slow:  # only that runs the slow ones on Linux
         return (EVERYTHING,), "tests that Linux leaves out, and maybe Windows too"
     if skips or slow:
@@ -153,33 +148,12 @@ def by_its_marks(marks):
     return (), "tests"
 
 
-def look(name, *versions):
-    """What one changed file needs, and why.
-
-    `versions` has it before and after, or one of them if it's new or gone: all its text, and the
-    numbers of the lines that changed.
-    """
-    lines, marks = [], set()
-    for text, numbers in versions:
-        read = text.split("\n")
-        try:
-            if name.endswith(".py"):
-                read = what_runs(text)
-            if is_a_test_file(name):
-                marks |= marks_of(text, [number for number in numbers if read[number - 1].strip()])
-        except (SyntaxError, ValueError):
-            marks.add(text)
-        lines += [read[number - 1] for number in numbers]
-    rule = rule_for(name)
-    if rule:
-        found = [rule]
-    elif is_a_test_file(name):
-        found = sorted({by_its_marks(some) for some in marks}) or [((), "tests")]
-    else:
-        found = [((EVERYTHING,), NO_RULE)]
-    needs, whys = {job for jobs, _ in found for job in jobs}, [why for _, why in found]
+def look(name, text, lines):
+    """What one changed file needs, and why. `text` is all of it, `lines` what changed in it."""
+    needs, why = rule_for(name) or by_its_marks(name, text) or ((EVERYTHING,), NO_RULE)
+    needs, whys = set(needs), [why]
     # What agents read is tested, but its words say nothing of how ae itself works.
-    in_code = DOCUMENT not in whys and not fnmatchcase(name, "src/ae/skill/*.md")
+    in_code = why != DOCUMENT and not fnmatchcase(name, "src/ae/skill/*.md")
     if in_code and EVERYTHING not in needs:
         for job, about, words in WORDS:
             if job not in needs and any(words.search(line) for line in lines):
@@ -204,27 +178,21 @@ def merged():
 
 
 def changes(before, after):
-    """Each changed file, with its versions as `look` wants them. A renamed one is two files."""
+    """Each changed file, with all its text and the lines that changed. A renamed one is two."""
     plain = ("--no-renames", "--no-ext-diff", "--no-textconv")
     names = git("diff", *plain, "--name-only", "-z", before, after).split("\0")
     for name in filter(None, names):
-        here = f":(literal,top){name}"
-        diff = git("diff", *plain, "--text", "-U0", before, after, "--", here)
-        parts = re.findall(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M)
-        versions = []
-        for commit, at in ((before, 0), (after, 2)):
-            if git("ls-tree", "--name-only", "-z", commit, "--", here):
-                numbers = [
-                    number for part in parts
-                    for number in range(int(part[at]), int(part[at]) + int(part[at + 1] or 1))
-                ]
-                versions.append((git("show", f"{commit}:{name}"), numbers))
-        yield name, versions
+        there = any(git("ls-tree", "--name-only", "-z", after, "--", f":(literal,top){name}"))
+        text = git("show", f"{after if there else before}:{name}")
+        diff = git("diff", *plain, "--text", "-U0", before, after, "--", f":(literal,top){name}")
+        # After the first `@@`, as before that come the names of the file.
+        lines = diff.partition("\n@@")[2].splitlines()[1:]
+        yield name, text, [line[1:] for line in lines if line[:1] in ("+", "-")]
 
 
 def main(args):
     before, after = (git("merge-base", args[0], "HEAD").strip(), "HEAD") if args else merged()
-    looked = [(name, *look(name, *versions)) for name, versions in changes(before, after)]
+    looked = [(name, *look(name, text, lines)) for name, text, lines in changes(before, after)]
     if not looked:
         raise SystemExit("Can't tell what changed: there's no difference with main.")
     needs = {"checks"}.union(*(some for _, some, _ in looked))

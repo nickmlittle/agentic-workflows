@@ -11,7 +11,7 @@ uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`. In Python, comments, what a function is for, what an error says and a test's name don't count. What a changed line is passed to does. A changed test goes by its own marks, and a fixture by all in its file.
+Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`.
 
 | When | What runs |
 | --- | --- |

@@ -3,7 +3,6 @@
 import ast
 import re
 import runpy
-import sys
 from itertools import combinations
 from pathlib import Path
 
@@ -14,7 +13,6 @@ REPO = Path(__file__).resolve().parents[1]
 FOLDER = REPO / ".github" / "workflows"
 WORKFLOWS = sorted(FOLDER.glob("*.yml"))
 ready = runpy.run_path(str(REPO / "scripts" / "checks" / "ready.py"))
-sys.path.insert(0, str(REPO / "scripts" / "checks"))  # it imports what is beside it
 needs = runpy.run_path(str(REPO / "scripts" / "checks" / "needs.py"))
 
 
