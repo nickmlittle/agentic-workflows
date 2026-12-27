@@ -1288,6 +1288,17 @@ def test_after_a_stop_only_what_was_not_done_is_done_again(approved, slow, ran, 
         assert "and it passed. Don't run it again." in again.got[0]
 
 
+def test_an_edit_of_the_owners_while_ae_was_closed_is_asked_about_and_told_to_nobody(approved, slow):
+    reviewing(approved, slow)
+    approved.works.close()
+    (approved.folder / "gate.txt").write_text("the owner's own edit")
+    approved.again()
+    slow.go.set()
+    approved.goes_on()
+    assert "gate.txt" in approved.question("held")["question"]
+    assert not any("Not committed" in text for _, text in approved.asked)
+
+
 @pytest.mark.parametrize("review_is_over", [False, True])
 @pytest.mark.parametrize("how", ["stopped", "ae ends", "ae is killed"])
 def test_what_checks_that_were_cut_off_left_goes_to_the_next_builder(approved, slow, how, review_is_over):

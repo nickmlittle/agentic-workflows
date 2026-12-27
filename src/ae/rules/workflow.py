@@ -690,7 +690,7 @@ def _why_not_fit(work: Work) -> str:
     main, ran = work.seen(MAIN), work.seen(CHECKS, sha=work.sha)
     if main and not main["passed"] and main["sha"] == work.sha:
         return "There's a conflict with what's new on main."
-    return "The checks fail for it." if ran and not ran["passed"] and _ran(work) else ""
+    return "The checks fail for it." if ran and not ran["passed"] and have_run(work) else ""
 
 
 def _why_not_looked_at(work: Work) -> str:
@@ -723,7 +723,7 @@ def _passed(work: Work, sha: str | None) -> str:
 
 def _known_to_fail(work: Work) -> bool:
     """Whether the agreed checks ran for the commit that's there, and failed the last time."""
-    return bool(work.task["agreed"]["checks"]) and _ran(work) and bool(_passed(work, work.sha))
+    return bool(work.task["agreed"]["checks"]) and have_run(work) and bool(_passed(work, work.sha))
 
 
 def _review_is_next(work: Work) -> bool:
@@ -735,7 +735,7 @@ def _review_is_next(work: Work) -> bool:
 def checks_beside(work: Work) -> bool:
     """Whether ae should run the checks now, while a reviewer reads the same commit."""
     going = work.going
-    return bool(going) and going["role"] == REVIEWER and going["sha"] == work.sha and not work.task["held"] and not _ran(work)
+    return bool(going) and going["role"] == REVIEWER and going["sha"] == work.sha and not work.task["held"] and not have_run(work)
 
 
 def _failures(work: Work) -> list[Row]:
@@ -806,11 +806,11 @@ def _was_reviewed(work: Work, last: Row, sha: str) -> str:
     if not review["passed"]:
         return "The review couldn't be read."
     # Passed or not: whoever fixes next gets both.
-    return "" if _ran(work) else "The checks haven't run for this commit."
+    return "" if have_run(work) else "The checks haven't run for this commit."
 
 
 def _checked(work: Work, last: Row, sha: str) -> str:
-    return "" if _review_is_next(work) and not _ran(work) else _passed(work, sha)
+    return "" if _review_is_next(work) and not have_run(work) else _passed(work, sha)
 
 
 def _answered(work: Work, last: Row, sha: str) -> str:
@@ -941,7 +941,7 @@ def _loose(work: Work) -> str:
 
 def _left_by_the_checks(work: Work) -> bool:
     ran = work.seen(CHECKS, sha=work.sha)
-    left = ran["data"].get("left") if ran else ""
+    left = ran["data"].get("left") if ran and ran["data"].get("command") == work.task["agreed"]["checks"] else ""
     return bool(left) and left == work.look["data"].get("why")
 
 
@@ -1094,13 +1094,13 @@ def _unknown(work: Work) -> str:
     # What's merged has to have passed too, also if someone changed it since. And whether a fix has to be
     # done goes by them as well, such as after a review that was skipped.
     if work.stage["plan"]["role"] == AE or _found_nothing(work):
-        return "" if _ran(work) else CHECK
+        return "" if have_run(work) else CHECK
     if last and "checks" in shows and _have_to_run(work):
         return CHECK
     if last and "review" in shows and work.sha == last["sha"]:
         review = work.seen(REVIEW, attempt=last["id"])
         # They ran beside the review, unless ae was stopped in the middle of them.
-        return READ if not review else CHECK if review["passed"] and not _ran(work) else ""
+        return READ if not review else CHECK if review["passed"] and not have_run(work) else ""
     if last and "answered" in shows and not work.seen(ANSWERS, attempt=last["id"]):
         return READ
     return ""
@@ -1109,15 +1109,19 @@ def _unknown(work: Work) -> str:
 def _have_to_run(work: Work) -> bool:
     """Whether ae has to run the checks before this stage can be over. After a try they run again also for
     the same commit, if they failed: that may have been for something that's over."""
-    if not _ran(work):
+    if not have_run(work):
         return not _review_is_next(work)
     return _known_to_fail(work) and not work.seen(CHECKS, attempt=work.last["id"])
 
 
-def _ran(work: Work) -> bool:
+def have_run(work: Work) -> bool:
+    """Whether the agreed checks ran for the commit that's there. Those that ae was stopped in the middle of
+    count only as long as what they left is there, so that a builder sees to it. Then they run again."""
     command = work.task["agreed"]["checks"]
     ran = work.seen(CHECKS, sha=work.sha)
-    return not command or bool(ran and ran["data"].get("command") == command)
+    if not command or not ran or ran["data"].get("command") != command:
+        return not command
+    return not ran["data"].get("cut") or bool(work.look) and _left_by_the_checks(work)
 
 
 def _ask(work: Work, kind: str, stage: str | None) -> Step:

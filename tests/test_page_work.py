@@ -385,6 +385,8 @@ def test_what_the_checks_left_is_not_a_change_by_the_reviewer():
     this = work("fix", tries, [cut, look])
     assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The tests left something behind. {why}"]]
     assert stands(this, "build") == ("unsure", "ae ran the checks: stopped halfway")
+    again = saw("checks", "fix", command="make check", said="214 passed", left="")  # the fix only removed the file
+    assert r(checked, one=work("second review", [*tries, attempt("fix")], [cut, look, again]))[-2][1] == "It changed nothing"
     for evidence in ([look], [{**cut, "data": {**cut["data"], "left": "Something else"}}, look]):
         assert r(checked, one=work("fix", tries, evidence))[-1] == ["!", "The work changed during the review"]
 

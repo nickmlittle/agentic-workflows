@@ -115,7 +115,7 @@ export function checked(work, stage) {
   if (reviews(stage)) {
     if (last.sessions?.length && last.how !== 'not new') add('✓', 'This reviewer had no part in the work before');
     add('✓', `It was given exactly ${short(last.sha)}`);
-    const left = there?.data.why && sawFor(work, last.sha)?.data.left === there.data.why, same = there?.sha === last.sha && (there.passed || left);
+    const left = there?.data.why && work.evidence.some((one) => one.kind === 'checks' && one.sha === last.sha && one.data.left === there.data.why), same = there?.sha === last.sha && (there.passed || left);
     if (there) add(same ? '✓' : '!', same ? 'It changed nothing' : 'The work changed during the review');
     if (same && left) add('!', oneLine(`The tests left something behind. ${there.data.why}`));
     return list;
