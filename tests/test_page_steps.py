@@ -310,3 +310,19 @@ def test_what_was_refused_last_does_not_say_that_it_went_on():
 ])
 def test_nothing_else_is_taken_for_a_refusal(step):
     assert [one["k"] for one in acts(step)] == ["act"]
+
+
+def test_the_list_and_the_line_above_the_talk_say_that_the_tests_are_going():
+    says = "[w.nowDoing(one, one.stages.find((s) => s.name === one.next.stage)), w.line(one, { clock: (at) => at }).words]"
+    both = reading(checking=running(), asked=100_000)
+    assert r(says, one=both)[0] == "First review" and r(says, one=both)[1].startswith("First review and the tests, since ")
+    only = work("final fixes", [attempt("final fixes")], [saw("look", "final fixes")])
+    assert r(says, one={**only, "checking": running(), "asked": 100_000}) == ["Testing", "Running all the tests, since 58000"]
+
+
+def test_a_fix_that_was_not_needed_says_that_the_tests_passed_too_only_if_they_did():
+    this = work("second review", [attempt("build"), attempt("first review"), attempt("second review", state="going")], skipped=["fix"])
+    words = "w.stands(one, one.stages[2]).words"
+    assert r(words, one=this) == "Skipped. The first review found nothing that has to be fixed"
+    this["evidence"] = [saw("checks", "first review", **PASSED)]
+    assert r(words, one=this) == "Skipped. The first review found nothing that has to be fixed, and the tests passed"

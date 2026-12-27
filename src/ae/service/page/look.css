@@ -1142,6 +1142,7 @@ select:hover { border-color: var(--ink); }
 .far .bar { max-width: 420px; height: 5px; margin: 7px 0 6px; border-radius: 3px; }
 .far { font-variant-numeric: tabular-nums; }
 .tail { min-height: 154px; }
+#view > .part > .muted, #view > .part > .far { margin-top: 12px; }
 
 /* How serious a finding is: always first, in a column of its own. The word is always there */
 .finding { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 0 14px; padding: 11px 0; }

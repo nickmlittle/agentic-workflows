@@ -108,7 +108,7 @@ def test_what_a_review_and_a_fix_came_to():
     assert stands(this, "fix")[1] == "1 fixed, 1 left. ae ran the checks: 218 passed"
     assert len(r("w.findingsOf(one, one.stages[2])", one=this)) == 3  # the small one too, or it looks as if it got lost
     assert stands(this, "second review")[1] == "Found nothing to fix"
-    assert stands(this, "final fixes") == ("skipped", "Skipped. The second review found nothing to fix")
+    assert stands(this, "final fixes") == ("skipped", "Skipped. The second review found nothing that has to be fixed, and the tests passed")
 
 
 def test_what_waits_for_the_owner_and_what_only_waits():

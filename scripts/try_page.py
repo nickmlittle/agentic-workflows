@@ -128,8 +128,8 @@ at = "final" if (made / "final.test.js").exists() else "fix" if (made / "fix.tes
 if at == SLOW and (made / "plastic.test.js").exists():
     for number in range(1, SECONDS * 2):
         time.sleep(0.5)
-        if COUNTS:
-            print(f"[{number * count // (SECONDS * 2)}/{count}]", flush=True)
+        done = number * count // (SECONDS * 2)
+        print(f"[{done}/{count}]" if COUNTS else f"\\u2713 {('shop', 'packing', 'mail')[number % 3]}, test {done}", flush=True)
 for one in wrong:
     print("\\u2717", one)
 if wrong:

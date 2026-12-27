@@ -223,7 +223,7 @@ function drawMerge(decision, one) {
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, 'As you approved it.'),
       opens(`${decision.id}files`, 'What\'s different in it', all && !all.problem ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
     sec('Nobody checked', facts(asks.nobody.map((it, i) => drawNobody(it, `nobody${i}${decision.id}`))),
-      asks.nobody.some((it) => it.said) && h('p', { class: 'muted' }, 'The last reviewer put together what others said about the same thing. Open one to read each in its own words.')),
+      asks.nobody.some((it) => it.said) && h('p', { class: 'muted' }, work.toldBy(asks.nobody))),
     asks.says.length > 0 && sec('What the agents say they looked at on a screen', facts(asks.says.map((it) => fact('-', '', h('b', {}, `${it.by}: `), it.text)))),
     sec(asks.works ? `ae checked, for ${asks.sha}` : 'ae checked nothing about how it works', drawChecks(asks.checked, decision.id)),
     sec(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${count(found) ? many(count(found), 'thing') : 'nothing to fix'}` : 'There was no review', count(found) > 0 && opens(`${decision.id}found`, `${came}.`, 'Show each', drawFindings(one, found, decision.id))),
@@ -243,7 +243,7 @@ export function drawAskW(asked) {
     return h('div', { class: 'ask' }, marked(no ? '-' : '>', '', h('h3', {}, head), h('div', { class: 'body' }, h('p', { class: 'prose' }, work.result(decision, one)), decision.words && h('p', { class: 'prose' }, `You wrote: "${decision.words}"`), (kind !== 'work' || one.task.state !== 'proposed') && drafts[askKey(work.keyOf(decision))]?.trim() && h('p', { class: 'muted' }, `You had begun to write: "${drafts[askKey(work.keyOf(decision))].trim()}"`), kind === 'work' && opens(`${decision.id}was`, 'What it said', 'Show', h('div', { class: 'brief' }, whatWas(decision.about), whoDoes(decision))))));
   }
   const asks = kind === 'held' && work.heldAsks(decision, one, tools);
-  const body = kind === 'work' ? drawPropose(decision) : kind === 'merge' ? drawMerge(decision, one) : asks ? [asks.exact && h('pre', { class: 'exact' }, asks.exact), asks.text && prose(asks.text), asks.note && h('p', { class: 'muted' }, asks.note), choicesOf(decision, asks.options, asks.own), ownOf(decision, asks.own)] : choicesOf(decision, decision.options);
+  const body = kind === 'work' ? drawPropose(decision) : kind === 'merge' ? drawMerge(decision, one) : asks ? [asks.exact && !asks.broken.length && h('pre', { class: 'exact' }, asks.exact), asks.text && prose(asks.text), asks.broken.length > 0 && [h('ul', { class: 'facts' }, asks.broken.slice(0, 20).map((name) => fact('✗', 'bad', name))), opens(`broken${decision.id}`, asks.broken.length > 20 ? `And ${asks.broken.length - 20} more` : 'What they said', 'Show', h('pre', { class: 'exact' }, asks.exact))], asks.note && h('p', { class: 'muted' }, asks.note), choicesOf(decision, asks.options, asks.own), ownOf(decision, asks.own)] : choicesOf(decision, decision.options);
   return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, body)));
 }
 /** The approval where the lead proposed it. */
@@ -594,8 +594,8 @@ function drawBox(one, step) {
   said.placeholder = !can ? 'It can\'t be sent now' : small.matches ? 'Tell it something' : step.how === 'stopped' ? 'Tell it something, and it carries on' : `Tell the ${role} something`;
   $('wstop').hidden = !going || Boolean(ui.down); $('wsend').disabled = !can;
   if (fresher('wkeys', [key, ui.whint, role, step.how, can, going, queue.map((each) => each.id), small.matches])) redraw($('wkeys'), queue.map((each) => h('p', { class: 'loud' }, `> ${each.text} · goes ${going ? 'after what it\'s doing now' : 'when it goes on'}`)), ui.whint && h('p', { class: 'loud', role: 'status' }, ui.whint),
-    ui.whint && !can && !ui.down && button('Put it in the box for the lead', () => { const to = one.task.conversation; draft(to, [drafts[to], said.value].filter(Boolean).join('\n')); draft(key, ''); said.value = ''; page.go(to); }, ''),
-    !ui.whint && h('span', {}, `This goes to the ${role}. The lead and the reviewers can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
+    !can && !ui.down && button('Put it in the box for the lead', () => { const to = one.task.conversation; draft(to, [drafts[to], said.value].filter(Boolean).join('\n')); draft(key, ''); said.value = ''; page.go(to); }, ''),
+    !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead and the ${role === 'builder' ? 'reviewers' : 'builder'} can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
 }
 /** Whether it was sent. If not, it stays in the box. */
 async function tellWorker(words) {

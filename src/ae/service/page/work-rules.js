@@ -40,7 +40,9 @@ const seen = (work, kind, attempt) => work.evidence.findLast((one) => one.kind =
 /** What ae saw in the last try at a stage. */
 const sawIn = (work, stage, kind) => work.evidence.findLast((one) => one.kind === kind && one.stage === stage.id);
 const NOW = { build: 'Building', fix: 'Fixing' };
-export const nowDoing = (work, stage) => (stage.plan.role === 'ae' ? (saidYes(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
+/** Only ae's tests are going: whoever was at this stage is done. */
+const onlyTests = (work) => Boolean(work.checking) && work.attempts.at(-1)?.state !== 'going';
+export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast(reviews);
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
@@ -84,7 +86,7 @@ export function waitsFor(work, stage) {
   const before = work.stages[work.stages.indexOf(stage) - 1];
   return before ? `After ${small(nameOf(before.name))}` : 'Hasn\'t begun';
 }
-const skipped = (work, stage) => (stage.skipped_by ? 'You said that it can be' : answers(stage) && reviewBefore(work, stage) ? `The ${small(nameOf(reviewBefore(work, stage).name))} found nothing to fix` : (stage.why || '').replace(/\.$/, ''));
+const skipped = (work, stage) => (stage.skipped_by ? 'You said that it can be' : answers(stage) && reviewBefore(work, stage) ? `The ${small(nameOf(reviewBefore(work, stage).name))} found nothing that has to be fixed${sawFor(work, reviewBefore(work, stage).sha)?.passed ? ', and the tests passed' : ''}` : (stage.why || '').replace(/\.$/, ''));
 
 /** How a stage is, and that in a few words. `question` is what's open about the work, `down` whether ae isn't running,
  *  `turn` the title of the work that goes first, and `until` when a limit is over. */
@@ -408,7 +410,7 @@ export function heldAsks(decision, work, tools = []) {
   options.sort((a, b) => at(a.id) - at(b.id));
   const sign = { claude: 'claude', codex: 'codex' }[stage.plan.tool], before = work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => one.state === 'done');
   return {
-    why, options, head: heldHead(decision, work, tools), exact: why === 'failed' && bad.length ? bad.at(-1).out : '',
+    why, options, head: heldHead(decision, work, tools), exact: why === 'failed' && bad.length ? bad.at(-1).out : '', broken: why === 'failed' && bad.length ? brokenIn({ data: { said: bad.at(-1).out } }) : [],
     text: why === 'signed out' ? `Type \`${sign}\` in a terminal and sign in there. ae never sees your password.` : why === 'missing' ? tool.install : why === 'failed' && bad.length ? (role === 'builder' ? 'The builder said each time that it was done. ae\'s own run says it isn\'t.' : 'ae ran them itself.') : about,
     note: ['signed out', 'missing'].includes(why) ? `${before ? `The ${small(nameOf(before.name))} is finished${roleOf(before) === 'builder' && sawFor(work, before.sha)?.passed ? ' and checked' : ''}. ` : ''}Nothing is lost while it waits.` : '',
     own: role && decision.options.some((one) => one.id === 'again') && ['failed', 'unfinished', 'other'].includes(why) ? { id: 'again', name: `Tell the ${role} something`, label: 'What it should know. It then tries once more', go: 'Send it, and try again' } : null,
@@ -491,6 +493,12 @@ function together(work, all) {
   for (const one of all) if (left.has(one)) { const [head, rest] = halves(one.text), own = take([one]); points.push({ head: rest ? `${head}.` : '', text: rest || one.text, by: and([...new Set(own.map((each) => each.by))]) }); }
   return points;
 }
+/** Under the list: which of them are several remarks put together, and whose. */
+export function toldBy(points) {
+  const all = points.filter((one) => one.said), said = all.flatMap((one) => one.said);
+  const whose = and([...new Set(said.map((one) => one.by))]).replace('the first reviewer and the second reviewer', 'both reviewers');
+  return `${all.length === 1 ? 'The one that can be opened is' : `The ${all.length} that can be opened are`} what ${whose} said, ${many(said.length, 'time')} in all. The last reviewer put them together.`;
+}
 const reportOf = (work, stage) => triesOf(work, stage).findLast((one) => one.state === 'finished')?.said || {};
 
 /** What came of the owner's answer to a question about work. */
@@ -530,7 +538,7 @@ export function line(work, { question, down, turn, until, clock = String, seen: 
   if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && work.next.do !== 'place')) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, turn, until });
-  const words = { stopped: `${nameOf(stage.name)}, stopped by you`, limit: `${nameOf(stage.name)}, ${small(now.words)}`, refused: 'You said no to the merge', going: `${nowDoing(work, stage)}${triesOf(work, stage).length ? `, since ${clock(Date.parse(stage.began || triesOf(work, stage)[0].began))}` : ''}` }[now.how] || now.words;
+  const words = { stopped: `${nameOf(stage.name)}, stopped by you`, limit: `${nameOf(stage.name)}, ${small(now.words)}`, refused: 'You said no to the merge', going: onlyTests(work) ? `Running all the tests, since ${clock((work.asked || 0) - work.checking.seconds * 1000)}` : `${nowDoing(work, stage)}${work.checking ? ' and the tests' : ''}${triesOf(work, stage).length ? `, since ${clock(Date.parse(stage.began || triesOf(work, stage)[0].began))}` : ''}` }[now.how] || now.words;
   return { how: now.how, words, stage };
 }
 

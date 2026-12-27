@@ -97,13 +97,14 @@ AWAY = "Object.defineProperties(view, { scrollHeight: { value: 900 }, clientHeig
 def test_4_the_pane_stays_when_they_are_busy_and_says_what_has_begun(busy):
     """4. If the owner has scrolled up or begun to write, the pane stays where it is and a bar says what has begun. No
     draft is lost."""
-    held, there, again = screen(f"""
+    held, put, there, again = screen(f"""
         {busy}
         const written = $$('wsay').value, look = () => [on(), head(), bar(), $$('wsay').value === written, view.scrollTop];
-        await goesOn(1); out.push(look());
+        await goesOn(1); out.push(look(), $$('wkeys').querySelector('button')?.textContent ?? '');
         await back(); out.push([on(), head(), bar(), $$('wsay').value]);
         await go('build'); out.push([on(), $$('wsay').value === written]);
     """, BUILDING, READING)
+    assert put == "Put it in the box for the lead" or busy == AWAY
     assert held[:4] == ["build", "Build", "First review has begun. You're still here, as you were busy with this", True]
     assert held[4] == (200 if busy == AWAY else 0)
     assert there == ["first review", "First review", "", ""]
