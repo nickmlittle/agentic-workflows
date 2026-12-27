@@ -11,17 +11,17 @@ window.work = {
   "title": "Talk to a project's lead in the browser",
   "version": "v1",
   "page": "../114-lead-page/v1.html",
-  "finished": "1019526",
+  "finished": "61b022a",
   "examples": [
     {
       "says": "An available project shows its saved history and takes a message within five seconds, on Mac and Windows.",
-      "mark": "",
-      "how": "a test, and the real page on the Mac",
+      "mark": "same",
+      "how": "a test, and the real page on the Mac, where the history was there after 0.6 seconds",
       "note": "Tried by hand on the Mac only. On Windows only GitHub's tests have run it."
     },
     {
       "says": "ae is stopped in the middle of an answer and started again: nothing is lost and the conversation goes on.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and once with the real Claude Code, with ae killed",
       "note": ""
     },
@@ -33,49 +33,49 @@ window.work = {
     },
     {
       "says": "Claude Code and Codex pass the same tests.",
-      "mark": "",
+      "mark": "same",
       "how": "the same tests for both, and 10 of 10 steps with each real one",
       "note": "The page was tried by hand with Claude Code. Codex was only tried through those tests and the test of its limits."
     },
     {
       "says": "A project without a repository works.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and once with the real Claude Code, which wrote a note there after a yes",
       "note": ""
     },
     {
       "says": "The backlog changes only after the owner approved that named set.",
-      "mark": "",
+      "mark": "same",
       "how": "tests: only what was ticked is made, once each, also if ae is killed meanwhile",
       "note": ""
     },
     {
       "says": "ae in the terminal works as before.",
-      "mark": "",
+      "mark": "same",
       "how": "all the tests it had before",
       "note": ""
     },
     {
       "says": "A typed \"yes\" never approves anything. Only the question's own choices do.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and by script in a browser",
       "note": ""
     },
     {
       "says": "What you were writing is still there after going to another project, or closing the page and opening it again.",
-      "mark": "",
+      "mark": "same",
       "how": "by script in a browser",
       "note": "It's kept in that browser."
     },
     {
       "says": "What you send while the lead works waits above the box, and can be taken back.",
-      "mark": "",
+      "mark": "same",
       "how": "a test, and by script in a browser",
       "note": ""
     },
     {
       "says": "At the usage limit messages wait and go by themselves. If ae isn't running, or Claude Code is missing or signed out, they stay in the box.",
-      "mark": "",
+      "mark": "same",
       "how": "a test each, and by script in a browser",
       "note": "The limit itself was simulated."
     }
@@ -89,6 +89,8 @@ window.work = {
     "When the lead wants to write a file, the page shows the file and what goes in it, but no reason. The tools don't give one.",
     "If the tool ended before it had answered, the page says \"stopped\". The signed-off version said \"closed\", which isn't always so.",
     "After an answer that failed, the lead is \"not started\" until the next message. The signed-off version said \"ready\".",
+    "When the lead wants to write in a project without a folder, the page says \"In the folder ae keeps for\" it. The signed-off version began with \"A new file\".",
+    "After \"Yes, and stop asking\", ae still asks if the same command would also change files, such as `npm test -- -u`. It offers that only for commands that check.",
     "If a project's folder is too long for the top line, its middle is left out. The project's name is always whole."
   ],
   "pictures": [
@@ -301,7 +303,9 @@ window.work = {
     "The page on Windows, by hand.",
     "Safari, Firefox and a real phone.",
     "A real usage limit, and really being signed out.",
-    "The page by hand with Codex as the lead."
+    "The page by hand with Codex as the lead.",
+    "The third example by a reviewer: it needs answers from a real model. Only the developer ran those.",
+    "What was changed after the second and last review: which commands a yes can stand for, which git and gh commands are refused, what goes on after a usage limit, and what a set of ticket changes is called. Tests cover each."
   ],
   "open": [
     "Run `uv run --no-project python scripts/try_lead.py` in the repo. It uses made-up projects of its own, and your own Claude Code.",
