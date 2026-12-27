@@ -383,6 +383,7 @@ def test_a_sign_in_in_gits_own_variables_is_replaced_and_git_still_works(start, 
         monkeypatch.setenv(f"GIT_CONFIG_KEY_{number}", name)
         monkeypatch.setenv(f"GIT_CONFIG_VALUE_{number}", value)
     monkeypatch.setenv("GIT_CONFIG_COUNT", "3")
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'http.extraheader=made-up'")
     started = start()
     assert not [name for name in started.without if name.startswith("GIT_CONFIG")]
     done = subprocess.run(["git", "config", "--list"], cwd=tree, capture_output=True, text=True,

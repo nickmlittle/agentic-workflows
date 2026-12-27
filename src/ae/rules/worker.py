@@ -31,7 +31,7 @@ ENV_FILES = (".env", ".env.local", ".env.*.local", ".env.dev", ".env.development
 
 # Variables that hold one, by their name or by a password in an address. A proxy's is needed to get out.
 KEY_NAME = re.compile(
-    r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|PASS|APIKEY|(?<!^OLD)(?<!^)PWD)$",
+    r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|(PASSWORD|PASSWD|PASSPHRASE|(?<![A-Z])PASS|SSHPASS|APIKEY|(?<!^OLD)(?<!^)PWD)$",
     re.IGNORECASE)
 WITH_PASSWORD = re.compile(r"://[^/\s:@]*:[^/\s@]+@")
 

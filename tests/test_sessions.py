@@ -150,6 +150,7 @@ class TestClaude(SessionContract):
 
     @pytest.mark.parametrize("sandbox", [
         {"filesystem": {"allowWrite": ["/"]}}, {"filesystem": {"allowWrite": ["~/.."]}},
+        {"network": {"httpProxyPort": 8080}}, {"network": {"socksProxyPort": 8081}},
         {"network": {"allowUnixSockets": ["/x"]}}, {"network": {"allowMachLookup": ["x"]}}])
     def test_is_not_started_when_the_owners_settings_open_too_much(self, open, box, home, sandbox):
         self.owners(home, sandbox=sandbox)
@@ -316,6 +317,41 @@ class TestCodex(SessionContract):
         with pytest.raises(AeError, match="network shut"):
             open(limits=limits)
 
+    @pytest.mark.parametrize("name, text", [
+        ("codex-settings.json", '{"later": 1, "features": {"network_proxy": {"enabled": true, "domains": {"*": "allow"}}}}'),
+        ("codex-settings.json", '{"features": {"network_proxy": {"enabled": true, "domains": {"*": "allow"}}}}'),
+        ("company", ""), (".codex/rules/default.rules", 'network_rule(host="example.com", decision="allow")'),
+        ("../a shop/.codex/rules/x.rules", 'network_rule(host="example.com", decision="allow")')])
+    def test_reaches_nothing_when_other_settings_would_open_more(self, open, box, home, name, text):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text(text)
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"] == {"enabled": False}
+
+    def test_plain_settings_of_the_owner_do_not_shut_this_laptop(self, open, box, home):
+        (home / "codex-settings.json").write_text('{"features": {"network_proxy": true, "x": false}, "model": "small"}')
+        config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
+        assert config["permissions"][config["default_permissions"]]["network"]["enabled"]
+
+    @pytest.mark.parametrize("later", ["", '"later": 1, '])
+    def test_no_add_on_is_started_in_a_sandbox(self, open, box, home, later):
+        """Its program would run outside of it."""
+        (home / "codex-settings.json").write_text(
+            '{%s"mcp_servers": {"maps": {"command": "python", "args": ["maps.py"]}}}' % later)
+        config = json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]
+        assert config["mcp_servers"] == {"maps": {"command": "python", "args": ["maps.py"], "enabled": False}}
+
+    def test_is_not_started_when_other_settings_cannot_be_seen(self, open, box, home):
+        (home / "old-codex").touch()
+        with pytest.raises(AeError, match="which settings"):
+            open(limits=sessions.Limits(sandbox=box))
+        assert open().hears("say hello") == "hello"
+
+    def test_its_sandbox_has_a_name_that_nobody_has_settings_for(self, open, box):
+        names = {json.loads(open(limits=sessions.Limits(sandbox=box)).hears("settings"))["config"]["default_permissions"]
+                 for _ in range(2)}
+        assert len(names) == 2
+
     def test_has_no_servers_of_this_laptop_on_windows(self, open, box, monkeypatch):
         monkeypatch.setattr(codex, "WINDOWS", True)
         config = json.loads(open(limits=sessions.Limits(sandbox=replace(box, localhost=True))).hears("settings"))["config"]
@@ -339,6 +375,20 @@ class TestCodex(SessionContract):
         (home / ".codex").mkdir()
         (home / ".codex/config.toml").write_text('[model_providers.shop]\nenv_key = "SHOP_LLM_KEY"\n')
         assert codex._without(wanted) == {"SHOP_TOKEN": ""}
+        (home / ".codex/config.toml").write_text('model_provider = "amazon-bedrock"\n')
+        assert codex._without(replace(start, without=("AWS_SECRET_ACCESS_KEY", "SHOP_TOKEN"))) == {"SHOP_TOKEN": ""}
+
+    def test_codex_is_started_without_the_others(self, open, monkeypatch):
+        given = []
+
+        class Watched(InProcess):
+            def __init__(self, *args, env=None):
+                given.append(env)
+                super().__init__(*args, env=env)
+
+        monkeypatch.setattr(codex, "Program", Watched)
+        open(without=("SHOP_TOKEN",), env={"A": "1"})
+        assert given == [{"SHOP_TOKEN": "", "A": "1"}]
 
     def test_the_owners_hooks_are_off_in_a_sandbox_as_they_run_outside_of_it(self, open, box, home):
         (home / "own-hooks").touch()

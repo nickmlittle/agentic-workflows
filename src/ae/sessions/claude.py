@@ -529,6 +529,8 @@ def _opened(start: Start) -> tuple[list[Path], list[str]]:
         network = _dict(own.get("network"))
         if network.get("allowUnixSockets") or network.get("allowMachLookup"):
             raise _too_open("They let its commands talk to other programs (`allowUnixSockets` or `allowMachLookup`).")
+        if not box.network and (network.get("httpProxyPort") or network.get("socksProxyPort")):
+            raise _too_open("They have its commands use a proxy of yours (`httpProxyPort` or `socksProxyPort`).")
         outside += _texts(own.get("excludedCommands"))
         places += _texts(_dict(own.get("filesystem")).get("allowWrite")) + _texts(rules.get("additionalDirectories"))
         for rule in _texts(rules.get("allow")):

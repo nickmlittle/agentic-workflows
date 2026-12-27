@@ -468,6 +468,17 @@ class Codex(Agent):
             refused = (Path.home() / "no-sandbox").exists()
             result = {"thread": {"id": self.session},
                       "activePermissionProfile": {"id": named} if named and not refused else None}
+        elif method == "config/read":
+            settings = Path.home() / "codex-settings.json"
+            kept = json.loads(settings.read_text()) if settings.exists() else {}
+            assert given["includeLayers"]
+            # It doesn't count what's in a project that it doesn't trust yet, but it will.
+            result = {"config": kept if not kept.get("later") else {}, "layers": [
+                {"config": kept, "disabledReason": "not trusted yet"} if kept.get("later") else {"config": kept}]}
+            if (Path.home() / "old-codex").exists():
+                result.pop("layers")
+        elif method == "configRequirements/read":
+            result = {"requirements": {"network": {"enabled": True}} if (Path.home() / "company").exists() else None}
         elif method == "experimentalFeature/list":
             asked = (self.settings.get("config") or {}).get("features", {})
             gone = Path.home() / "no-proxy"  # with "later" in it, only the first conversation has it
