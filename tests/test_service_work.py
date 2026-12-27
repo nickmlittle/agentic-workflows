@@ -2,6 +2,7 @@
 
 import shutil
 import sqlite3
+from contextlib import suppress
 from random import Random
 
 import pytest
@@ -89,7 +90,7 @@ class World:
             found = self.reviewed[last]
             store.reviewed(last, work.sha, found, ready=not found)
         elif now.do == "read":
-            store.settled(last, {one["id"]: {"state": "fixed", "came": "It shuts."} for one in work.to_fix})
+            store.settled(last, {one["id"]: {"state": "fixed", "came": "It shuts."} for one in rules.given(work)["findings"]})
         elif now.do == "finish":
             store.finish(task, now.stage, work.last["sha"] if now.stage == "done" else work.sha)
         elif now.do == "skip":
@@ -457,7 +458,7 @@ def test_nothing_happens_to_work_that_is_over(store, task):
         lambda: store.start(task, TWO), lambda: store.drop(task, "No."), lambda: store.hold(task, "Wait."),
         lambda: store.change(task, agreed={**AGREED, "what": "More."}), lambda: store.ask_about(task, "merge"),
         lambda: store.saw(task, "look", THREE, True, attempt=before.attempts[-1]["id"]),
-        lambda: store.skip(task, "done"), lambda: store.another_round(task),
+        lambda: store.skip(task, "done"), lambda: store.another_round(task), lambda: store.carry_on(task),
     ):
         with pytest.raises(AeError):
             does()
@@ -518,6 +519,50 @@ def test_the_place_is_kept_and_does_not_move(store, task):
             store.placed(task, *other)
     task = store.work(task).task
     assert (task["worktree"], task["branch"], task["base"]) == ("/garden-14", "14-gate", BASE)
+
+
+def test_a_question_closes_when_its_stage_begins_after_all(store, task):
+    World().go(store, task, until="first review")
+    skip = store.ask_about(task, "skip")
+    store.start(task, ONE)
+    assert store.decision(skip["id"])["state"] == "withdrawn"
+    with pytest.raises(AeError):
+        store.answer(skip["id"], ["yes"])
+
+
+def test_what_was_agreed_changes_only_once_ae_looked_at_what_was_left(store, task):
+    approve(store, task)
+    attempt = store.start(task, BASE)
+    store.ended(attempt["id"], "stopped")
+    more = {**AGREED, "what": "The gate locks too."}
+    with pytest.raises(AeError):
+        store.change(task, agreed=more)
+    store.saw(task, "look", ONE, False, attempt=attempt["id"])
+    store.change(task, agreed=more)
+    assert store.work(task).sha == ONE
+
+
+def test_a_review_that_was_read_is_not_undone_later(store, task):
+    world = World()
+    world.go(store, task, until="first review")
+    while rules.next_step(store.work(task)).do != "finish":
+        world.step(store, task)
+    last = store.work(task).last["id"]
+    with pytest.raises(AeError):
+        store.saw(task, "review", ONE, False, attempt=last)
+    assert rules.next_step(store.work(task)).do == "finish"
+
+
+def test_work_that_no_longer_fits_main_goes_on_after_a_repair(store, task):
+    world = World()
+    world.go(store, task, until="done")
+    store.saw(task, "main", THREE, True, {"from": TWO, "main": BASE})
+    world.sha = THREE
+    store.saw(task, "checks", THREE, False, {"command": "make check"})
+    store.answer(store.ask_about(task, "merge")["id"], ["round"])
+    world.go(store, task)
+    assert [name for name, _ in stages(store, task)][5:] == ["repair 3", "review 3", "fixes 3", "done"]
+    assert (store.work(task).task["state"], world.main) == ("done", world.sha)
 
 
 # Where a worker talks.
@@ -764,6 +809,15 @@ def anything(random, store, task, world):
     now, last = rules.next_step(work), work.last and work.last["id"]
     if now.do == "over":
         return False
+    if random.random() < 0.05:  # the owner steps in at any time. That can be refused
+        more = {**AGREED, "more": random.random()}
+        with suppress(AeError):
+            random.choice([
+                lambda: store.change(task, agreed=more), lambda: store.hold(task, "Wait."),
+                lambda: store.answer(store.ask_about(task, "skip")["id"], ["yes"]),
+                lambda: store.skip(task, now.stage),
+            ])()
+        return True
     if now.do == "ask":
         store.ask_about(task, "merge" if now.stage else "work")
     elif now.do == "owner":
@@ -784,6 +838,8 @@ def anything(random, store, task, world):
     elif now.do == "start":
         mine = [one["id"] for one in work.attempts
                 if not rules.why_not_start(work, work.sha, one["id"])] if now.stage != "done" else []
+        # Nothing is done again before ae looked at what the last one left, whatever changed since.
+        assert not work.attempts or work.attempts[-1]["id"] in [one["attempt"] for one in work.evidence]
         attempt = store.start(task, work.sha, carry_on=random.choice([None, *mine]))
         if attempt["role"] == "ae":
             merged_as_approved(work, attempt["sha"])
@@ -816,7 +872,7 @@ def anything(random, store, task, world):
             store.reviewed(last, work.sha, found, ready=MUST not in found)
         else:
             store.settled(last, {one["id"]: {"state": random.choice(["fixed", "left"]), "came": "So."}
-                                 for one in work.to_fix})
+                                 for one in rules.given(work)["findings"]})
     elif now.do == "finish":
         store.finish(task, now.stage, work.last["sha"] if now.stage == "done" else work.sha)
     elif now.do == "skip":
@@ -842,8 +898,10 @@ class Rough(World):
         before = store.work(task)
         self.new(random)
         if before.stage["name"] == "done" and before.look["passed"] and random.random() < 0.5:
-            if not rules.why_not_evidence(before, "main", last, self.sha, {"from": before.sha, "main": THREE}):
-                store.saw(task, "main", self.sha, True, {"from": before.sha, "main": THREE}, attempt=last)
+            goes, data = random.random() < 0.6, {"from": before.sha, "main": THREE}
+            if not rules.why_not_evidence(before, "main", last, self.sha if goes else before.sha, data, goes):
+                self.sha = self.sha if goes else before.sha
+                store.saw(task, "main", self.sha, goes, data, attempt=last)
                 return
         store.saw(task, "look", self.sha, True, attempt=last)
 
@@ -861,7 +919,7 @@ def merged_as_approved(work, sha):
     assert all(one["state"] == "done" or one["skipped_by"] for one in reviews)
     if asked["choices"] == ["yes"]:
         at = [one["sha"] for one in work.stages if "review" in one["name"] and one["state"] == "done"][-1]
-        came = {one["data"]["from"]: one["sha"] for one in work.evidence if one["kind"] == "main"}
+        came = {one["data"]["from"]: one["sha"] for one in work.evidence if one["kind"] == "main" and one["passed"]}
         while at != sha:
             at = came[at]
 
@@ -874,23 +932,26 @@ def reviewers_were_new(work):
                     assert not set(one["sessions"]) & set(other["sessions"])
 
 
-def test_whatever_goes_wrong_nothing_gets_past_the_rules(path, tmp_path):
-    ends = []
-    for seed in range(SEEDS):
-        random = Random(seed)
-        file, world = tmp_path / str(seed) / "ae.db", Rough()
-        store = Store(file)
-        task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
-        for _ in range(250):
-            how = anything(random, store, task, world)
-            if how == "killed":
-                store.close()
-                store = Store(file)
-            if not how:
-                break
-        work = store.work(task)
-        reviewers_were_new(work)
-        assert (work.task["state"] == "done") == (world.main is not None and not how)
-        ends.append(work.task["state"])
-        store.close()
+def goes_wrong(seed, folder):
+    """One piece of work in such a world, and how it ended."""
+    random, world = Random(seed), Rough()
+    file = folder / str(seed) / "ae.db"
+    store = Store(file)
+    task = propose(store, store.make_project("Garden")["conversation"]["id"])["id"]
+    for _ in range(250):
+        how = anything(random, store, task, world)
+        if how == "killed":
+            store.close()
+            store = Store(file)
+        if not how:
+            break
+    work = store.work(task)
+    store.close()
+    reviewers_were_new(work)
+    assert (work.task["state"] == "done") == (world.main is not None and not how)
+    return work.task["state"]
+
+
+def test_whatever_goes_wrong_nothing_gets_past_the_rules(tmp_path):
+    ends = [goes_wrong(seed, tmp_path) for seed in range(SEEDS)]
     assert ends.count("done") > SEEDS / 4, ends

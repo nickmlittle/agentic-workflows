@@ -14,16 +14,16 @@ Row = Mapping[str, Any]
 PERMISSION, TRUST, TICKETS, QUESTION, SAID = "permission", "trust", "tickets", "question", "said"
 # About a piece of work: to start it, to skip one of its stages, and to merge it. See `workflow`.
 WORK, SKIP, MERGE = "work", "skip", "merge"
+ABOUT_WORK = (WORK, SKIP, MERGE)
 # ae asks these by itself, and not for a lead. So no lead waits for the answer.
 AES_OWN = (SKIP, MERGE)
 # What the owner is asked about one thing the lead wants to do. They say nothing about the project.
 PASSING = (PERMISSION, TRUST)
 # With these, words alone would leave ae to guess whether it was a yes.
-ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, WORK, SKIP, MERGE)
-# Asked anew about something else each time, so another answer is no contradiction.
-EACH_ITS_OWN = (*PASSING, TICKETS, WORK, SKIP, MERGE)
+ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, *ABOUT_WORK)
 
 COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
+THEN = "answered, for the work as it was then"  # whether it still is, only the work's records say
 KEEP = "keep"  # the choice that leaves what a question would replace as it is
 YES, ALWAYS, NO = "yes", "always", "no"
 
@@ -34,7 +34,9 @@ def standing(decisions: Iterable[Row]) -> dict[str, str]:
     replaced = {one["replaces"] for one in decisions if replaces(one)}
     states = {"open": OPEN, "withdrawn": CLOSED}
     return {
-        one["id"]: states.get(one["state"]) or (REPLACED if one["id"] in replaced else COUNTS)
+        one["id"]: states.get(one["state"]) or (
+            THEN if one["kind"] in ABOUT_WORK else REPLACED if one["id"] in replaced else COUNTS
+        )
         for one in decisions
     }
 
@@ -55,7 +57,7 @@ def contradictions(decisions: Iterable[Row]) -> list[tuple[Row, Row]]:
     """
     decisions = list(decisions)
     how = standing(decisions)
-    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in EACH_ITS_OWN]
+    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS)]
     return [
         (one, other)
         for number, one in enumerate(counting)

@@ -387,7 +387,7 @@ class Store:
 
         `task` is only for `ask_about`, which works out what a question about work is.
         """
-        if (kind in (decisions.WORK, *decisions.AES_OWN)) != bool(task):
+        if (kind in decisions.ABOUT_WORK) != bool(task):
             raise AeError("What's asked about a piece of work comes from its records.")
         if replaces and not any(option.get("id") == decisions.KEEP for option in options):
             options = [*options, {"id": decisions.KEEP, "label": "Keep it as it is"}]
@@ -784,14 +784,14 @@ class Store:
         if not why.strip():
             raise AeError("Say why it's held.")
         with self._change():
-            if self._work(task).task["state"] in (workflow.DONE, workflow.DROPPED):
-                raise AeError("That work is over.")
+            _refuse_if_over(self._work(task))
             return self._put("task", task, held=why)
 
     def carry_on(self, task: str) -> Row:
         """The owner lets it go on, also a stage that failed too often. Never for an agent."""
         with self._change():
             work = self._work(task)
+            _refuse_if_over(work)
             if work.last:
                 self._put("stage", work.stage["id"], tried_from=work.last["number"])
             return self._put("task", task, held="") if work.task["held"] else work.task
@@ -802,7 +802,7 @@ class Store:
             work = self._work(task)
             if work.task["state"] == workflow.DROPPED:
                 return work.task
-            _refuse(workflow.why_not_change(work))
+            _refuse(workflow.why_not_drop(work))
             dropped = self._put("task", task, state=workflow.DROPPED, why=why, held="", ended=_now())
             self._close_questions(task)
             return dropped
@@ -985,14 +985,14 @@ class Store:
         """Those that are about something that's no longer so. The owner would approve what isn't there."""
         work = self._work(task)
         for one in work.decisions:
-            if one["state"] == "open" and one["kind"] in (decisions.WORK, *decisions.AES_OWN) and (
+            if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK and (
                 workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
             ):
                 self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.")
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
         work = self._work(task)
-        _refuse(workflow.why_not_evidence(work, kind, attempt, sha, data))
+        _refuse(workflow.why_not_evidence(work, kind, attempt, sha, data, passed))
         seen = self._add(
             "evidence", task=task, stage=work.stage["id"], attempt=attempt, kind=kind, sha=sha,
             passed=passed, data=data, made=_now(),
@@ -1146,6 +1146,11 @@ def _now() -> str:
 def _refuse(why: str) -> None:
     if why:
         raise AeError(why)
+
+
+def _refuse_if_over(work: workflow.Work) -> None:
+    if work.task["state"] in (workflow.DONE, workflow.DROPPED):
+        raise AeError("That work is over.")
 
 
 def _must_describe(ticket: str, title: str, agreed: Row) -> None:

@@ -3,6 +3,7 @@
 import pytest
 
 from ae.rules import decisions as rules
+from ae.rules import lead
 
 
 def made(id, question="Beans or peas?", state="answered", choices=("1",), kind="question", **more):
@@ -91,3 +92,12 @@ def test_words_must_be_the_owners_own():
     assert rules.really_said("yes", [yes, *said]) is None  # that was about something else
     for quote in ("", "...", "peas", "bean", "yes", "the first", "beans in the second bed"):
         assert rules.really_said(quote, said) is None
+
+
+@pytest.mark.parametrize("kind", ["work", "skip", "merge"])
+def test_a_yes_about_work_is_not_told_as_what_counts_now(kind):
+    """It was for what was there when it was asked. Only the work's own records say if it still is."""
+    rows = [made("1", kind=kind, choices=["yes"]), made("2", kind=kind, state="open", choices=None)]
+    assert rules.standing(rows) == {"1": rules.THEN, "2": rules.OPEN}
+    briefing = lead.briefing("Garden", [{**rows[0], "pick_why": "", "question": "Start the gate?"}], [], [])
+    assert "Start the gate?" not in briefing

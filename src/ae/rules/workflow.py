@@ -83,10 +83,13 @@ def plan(agents: Mapping[str, Mapping[str, str]]) -> list[dict[str, Any]]:
 
 
 def another_round(work: Work) -> list[dict[str, Any]]:
-    """The stages of one more review, by the same AI tools."""
+    """The stages of one more review, by the same AI tools. What can't be merged is repaired first."""
     agents = {one["role"]: one for one in work.task["workflow"]}
     number = work.reviews + 1
-    return [_with_agent(one, agents) for one in (_review(f"review {number}"), _fix(f"fixes {number}"))]
+    stages = [_review(f"review {number}"), _fix(f"fixes {number}")]
+    if _why_not_fit(work):
+        stages.insert(0, _stage(f"repair {number}", BUILDER, ["agreed", "main"], ["clean", "checks"]))
+    return [_with_agent(one, agents) for one in stages]
 
 
 def _with_agent(stage: dict[str, Any], agents: Mapping[str, Mapping[str, str]]) -> dict[str, Any]:
@@ -165,8 +168,11 @@ class Work:
 
     @property
     def look(self) -> Row | None:
-        """What was in the worktree when ae last looked."""
-        return self.seen(LOOK, MAIN)
+        """What was in the worktree when ae last looked. A conflict with main leaves that as it was."""
+        return next((
+            one for one in reversed(self.evidence)
+            if one["kind"] == LOOK or (one["kind"] == MAIN and one["passed"])
+        ), None)
 
     @property
     def sha(self) -> str | None:
@@ -181,11 +187,20 @@ class Work:
     def to_fix(self) -> list[Row]:
         return [one for one in self.findings if one["state"] == OPEN and one["weight"] in MATTERS]
 
-    def seen(self, *kinds: str, **more: Any) -> Row | None:
+    @property
+    def to_answer(self) -> list[Row]:
+        """What this stage has to fix, also what an earlier try at it said was fixed."""
+        mine = {one["id"] for one in self.tried}
+        return [
+            one for one in self.findings
+            if one["weight"] in MATTERS and (one["state"] == OPEN or one["settled_by"] in mine)
+        ]
+
+    def seen(self, kind: str, **more: Any) -> Row | None:
         """The last evidence of a kind, with these values."""
         return next((
             one for one in reversed(self.evidence)
-            if one["kind"] in kinds and all(one[name] == value for name, value in more.items())
+            if one["kind"] == kind and all(one[name] == value for name, value in more.items())
         ), None)
 
 
@@ -203,7 +218,8 @@ def about(work: Work, kind: str) -> dict[str, Any]:
     reviewed, _, came_in = _reviewed(work)
     mine = {one["id"] for one in work.stages}
     return {
-        **this, "sha": work.sha, "checked": bool(task["agreed"]["checks"]), "reviewed": reviewed,
+        **this, "sha": work.sha, "checked": bool(task["agreed"]["checks"]), "fits": not _why_not_fit(work),
+        "reviewed": reviewed,
         "main": came_in, "rounds": work.reviews,
         "findings": [
             one["id"] for one in work.findings
@@ -235,12 +251,18 @@ def question(work: Work, kind: str) -> str:
         return f"Skip the {work.stage['name']} of {title}?"
     now = about(work, MERGE)
     said = [f"Merge {title}, as it is in commit {work.sha[:12]}?"]
+    if not now["fits"]:
+        said = [f"{title} can't be merged as it is. {_why_not_fit(work)} Have it repaired, and reviewed again?"]
     if not now["checked"]:
         said.append("The project has no checks, so ae checked nothing.")
     if not _reviewed(work)[1]:
         said.append("Nobody reviewed the last changes." if now["reviewed"] else "Nobody reviewed it.")
     elif now["main"]:
         said.append("Since the last review, only what was new on main came in.")
+    if now["findings"]:
+        count = len(now["findings"])
+        said.append("1 finding wasn't fixed." if count == 1 else f"{count} findings weren't fixed.")
+    said += [f"The {name} was skipped." for name in now["skipped"]]
     return " ".join(said)
 
 
@@ -250,6 +272,8 @@ def options(work: Work, kind: str) -> list[dict[str, str]]:
         return [{"id": YES, "label": "Yes, start it"}, {"id": CHANGE, "label": "Change something first"}, no]
     if kind == SKIP:
         return [{"id": YES, "label": "Yes, skip it"}, no]
+    if _why_not_fit(work):
+        return [{"id": ROUND, "label": "Repair it, then another review"}, no]
     return [_merges(work), {"id": ROUND, "label": "Another review first"}, no]
 
 
@@ -300,12 +324,17 @@ def why_not_about(work: Work, kind: str) -> str:
     if why:
         return why
     if kind == SKIP:
-        if not {"review", "answered"} & set(work.stage["plan"]["shows"]):
+        shows = work.stage["plan"]["shows"]
+        built = "changed" in shows and work.sha != work.task["base"]  # before what was agreed changed
+        if not built and not {"review", "answered"} & set(shows):
             return f"You can't skip this stage: {work.stage['name']}."
-        return "It was approved already." if _chose(work, SKIP) == YES else ""
+        return _why_not_looked_at(work) or (
+            "It was approved already." if _chose(work, SKIP) == YES else "")
     if work.stage["plan"]["role"] != AE:
         return f"It isn't ready to be merged: the {work.stage['name']} comes first."
-    why = _why_not_looked_at(work) or _why_not_checked(work)
+    why = _why_not_looked_at(work) or _loose(work)
+    if not why and not _why_not_fit(work):
+        why = _why_not_checked(work)
     return why or ("It was approved already." if _chose(work, MERGE) == _merges(work)["id"] else "")
 
 
@@ -353,7 +382,7 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         if why:
             return why
     if stage["plan"]["role"] == AE:
-        return _why_not_merge(work)
+        return _why_not_fit(work) or _why_not_merge(work)
     return _why_not_carry_on(work, carry_on) if carry_on else ""
 
 
@@ -364,6 +393,14 @@ def _why_not_merge(work: Work) -> str:
     if chosen == YES:
         return "Nobody reviewed the last changes, and the yes didn't say that it may merge without a review."
     return "You haven't approved merging exactly this commit."
+
+
+def _why_not_fit(work: Work) -> str:
+    """Why an agent has to work on it before it can be merged, though everything went well before."""
+    main, ran = work.seen(MAIN), work.seen(CHECKS, sha=work.sha)
+    if main and not main["passed"] and main["sha"] == work.sha:
+        return "There's a conflict with what's new on main."
+    return "The checks fail for it." if ran and not ran["passed"] and _ran(work) else ""
 
 
 def _why_not_looked_at(work: Work) -> str:
@@ -380,9 +417,7 @@ def _why_not_looked_at(work: Work) -> str:
 
 def _why_not_checked(work: Work) -> str:
     """Why what's there can't be reviewed or merged."""
-    if work.look and not work.look["passed"]:
-        return "There are changes that aren't committed."
-    return _passed(work, work.sha)
+    return _loose(work) or _passed(work, work.sha)
 
 
 def _passed(work: Work, sha: str | None) -> str:
@@ -443,7 +478,8 @@ def _clean(work: Work, last: Row, sha: str) -> str:
 
 
 def _changed(work: Work, last: Row, sha: str) -> str:
-    return "Nothing was built." if sha == work.task["base"] else ""
+    # From where this stage began, as there may be work from before what was agreed changed.
+    return "Nothing was built." if sha == work.tried[0]["sha"] else ""
 
 
 def _unchanged(work: Work, last: Row, sha: str) -> str:
@@ -460,10 +496,10 @@ def _was_reviewed(work: Work, last: Row, sha: str) -> str:
 
 
 def _answered(work: Work, last: Row, sha: str) -> str:
-    if work.to_fix:
-        return "Not every finding has come to something."
-    mine = {one["id"] for one in work.tried}
-    fixed = any(one["state"] == FIXED and one["settled_by"] in mine for one in work.findings)
+    # What an earlier try said isn't enough: it wasn't finished either.
+    if any(one["state"] == OPEN or one["settled_by"] != last["id"] for one in work.to_answer):
+        return "Not every finding has an answer from the last try."
+    fixed = any(one["state"] == FIXED for one in work.to_answer)
     return "It says that something is fixed, but nothing changed." if fixed and sha == work.tried[0]["sha"] else ""
 
 
@@ -498,8 +534,9 @@ def why_not_skip(work: Work, name: str) -> str:
     why = _why_not_now(work)
     if why:
         return why
-    if nothing_to_fix(work) or _chose(work, SKIP) == YES:
-        return ""
+    why = _why_not_looked_at(work)
+    if why or nothing_to_fix(work) or _chose(work, SKIP) == YES:
+        return why
     return "Only a fix with nothing to fix is skipped. Anything else is for you to decide."
 
 
@@ -511,7 +548,11 @@ def why_not_round(work: Work) -> str:
 
 
 def why_not_change(work: Work) -> str:
-    """Why what was agreed can't be changed now, or the work dropped."""
+    """Why what was agreed can't be changed now. After that, nobody looks at what an agent left."""
+    return why_not_drop(work) or _why_not_looked_at(work)
+
+
+def why_not_drop(work: Work) -> str:
     if work.task["state"] in (DONE, DROPPED):
         return "That work is over."
     if work.going:
@@ -533,7 +574,9 @@ def why_not_settle(work: Work, outcomes: Mapping[str, Row]) -> str:
     return ""
 
 
-def why_not_evidence(work: Work, kind: str, attempt: str | None, sha: str, data: Row) -> str:
+def why_not_evidence(
+    work: Work, kind: str, attempt: str | None, sha: str, data: Row, passed: bool = True
+) -> str:
     """Why what ae saw can't be used: it's late, or for something that isn't there."""
     stage, last = work.stage, work.last
     if work.task["state"] in (DONE, DROPPED) or not stage or not work.task["base"]:
@@ -548,7 +591,7 @@ def why_not_evidence(work: Work, kind: str, attempt: str | None, sha: str, data:
         return ""
     if kind == MERGED:
         return "" if last and last["role"] == AE and last["sha"] == sha else "Nothing was to be merged as that commit."
-    if sha != work.sha and kind != MAIN:
+    if sha != work.sha and not (kind == MAIN and passed):
         return "That isn't the commit that's there."
     if kind == MAIN:
         if stage["plan"]["role"] != AE or not is_commit(data.get("main")) or data.get("from") != work.sha:
@@ -561,7 +604,7 @@ def why_not_evidence(work: Work, kind: str, attempt: str | None, sha: str, data:
     takes = {REVIEW: "review", ANSWERS: "answered"}.get(kind)
     if not takes or takes not in stage["plan"]["shows"] or not last or last["state"] != FINISHED:
         return "There's no such answer to be read now."
-    return ""
+    return "That answer has been read." if work.seen(kind, attempt=last["id"], passed=True) else ""
 
 
 def _loose(work: Work) -> str:
@@ -575,20 +618,30 @@ def given(work: Work) -> dict[str, Any]:
     """What this stage's agent has to know, as its plan says.
 
     `words` are what the owner added to a yes. They're part of what was agreed, for reviewers too.
+    `before` is why the last try at this stage wasn't enough, and `checks` what they gave if they fail.
     """
     agreed = work.task["agreed"]
     has: dict[str, Any] = {
         "agreed": agreed,
         "words": [
             one["words"] for one in work.decisions
-            if one["kind"] == WORK and one["choices"] == [YES] and one["about"]["agreed"] == agreed
-            and _says(one["words"])
+            if _says(one["words"]) and (
+                (one["kind"] == WORK and one["choices"] == [YES] and one["about"]["agreed"] == agreed)
+                or one["id"] == work.stage["added_by"]
+            )
         ],
     }
     if "commit" in work.stage["plan"]["given"]:
         has["commit"] = work.sha
     if "findings" in work.stage["plan"]["given"]:
-        has["findings"] = work.to_fix
+        has["findings"] = work.to_answer
+    main, ran = work.seen(MAIN), work.seen(CHECKS, sha=work.sha)
+    if "main" in work.stage["plan"]["given"] and main and not main["passed"] and main["sha"] == work.sha:
+        has["main"] = main["data"]["main"]
+    if ran and not ran["passed"]:
+        has["checks"] = ran
+    if work.last:
+        has["before"] = work.last["why"] or why_not_finish(work, work.stage["name"], work.sha or "")
     return has
 
 
@@ -619,7 +672,7 @@ def next_step(work: Work) -> Step:
     if not approved(work):
         return _ask(work, WORK, None)
     if not task["base"]:
-        return Step(PLACE)
+        return Step(OWNER, None, task["held"]) if task["held"] else Step(PLACE)
     unknown = _unknown(work)
     if unknown:
         return Step(unknown, name)
@@ -634,7 +687,7 @@ def next_step(work: Work) -> Step:
     why = why_not_start(work, work.sha)
     if not why:
         return Step(START, name)
-    if stage["plan"]["role"] == AE and why == _why_not_merge(work):
+    if stage["plan"]["role"] == AE and not _loose(work) and (_why_not_fit(work) or why == _why_not_merge(work)):
         return _ask(work, MERGE, name)
     return Step(OWNER, name, why)
 
