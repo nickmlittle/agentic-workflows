@@ -178,6 +178,12 @@ def test_a_mac_is_only_used_when_asked_for():
     assert "\n      macs: ${{ inputs.thorough == true }}\n" in EVERYTHING["install"]
 
 
+def test_a_pull_request_asks_for_no_macs_and_no_second_python():
+    """Both are left out unless asked for, so it may hand nothing on."""
+    for name in ("install", "everything"):
+        assert "\n    uses: ./" in CHECKS[name] and "with:" not in CHECKS[name]
+
+
 def test_there_is_one_python_unless_more_is_asked_for():
     both = """${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}"""
     for name in ("linux", "mac", "windows-tests"):

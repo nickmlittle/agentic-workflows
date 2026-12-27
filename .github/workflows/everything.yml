@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 
-# On the oldest Python that ae supports. Runs on main are never cancelled.
+# On the oldest Python that the new engine runs on. Runs on main are never cancelled.
 jobs:
   linux:
     name: Tests (Linux, Python ${{ matrix.python }})

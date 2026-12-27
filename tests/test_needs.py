@@ -60,7 +60,7 @@ def test_a_file_with_no_rule_says_so():
     [
         ("def test_a(): pass", set()),
         ("@pytest.mark.slow", {"windows"}),
-        ('[pytest.mark.slow, pytest.mark.skipif(sys.platform == "win32")]', {"windows"}),
+        ('[pytest.mark.slow, pytest.mark.skipif(sys.platform == "win32")]', {"everything"}),
         ('pytestmark = pytest.mark.skipif(sys.platform == "linux")', {"windows"}),
         ("pytestmark = pytest.mark.git", {"everything"}),
         ("@pytest.mark.skipif(True, reason='x')", {"windows"}),

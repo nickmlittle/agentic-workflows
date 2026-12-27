@@ -25,9 +25,9 @@ Main asks for one check on GitHub, `Ready to merge`. It passes once every job th
 
 Each test runs once on each system, on Python 3.10, the oldest that the new engine runs on. Only a night and a release also use the newest.
 
-**No pull request waits for a Mac,** as GitHub's can take long to come. The full tests on the owner's Mac, on the exact commit that merges, stand in for them. That's a habit and not enforced: GitHub can't tell whether it was done, so whoever asks for the merge makes sure of it. Those tests try the Mac's installer with a stand-in for `uv`. The real one runs at night.
+**No pull request waits for a Mac,** as GitHub's can take long to come. The full tests on the owner's Mac, on the exact commit that merges and with the latest main in it, stand in for them. That's a habit and not enforced: GitHub can't tell whether it was done, so whoever asks for the merge makes sure of it. Those tests try the Mac's installer with a stand-in for `uv`. The real one runs at night.
 
-**A night that failed** puts no cross on main. To see how the last one went: `gh run list --event schedule --limit 1`. To try all of it again, or before a night: `gh workflow run everything.yml -f thorough=true`.
+**A night that failed** puts no cross on main. To see how the last one went: `gh run list --workflow Nightly --limit 1`. To try all of it again, or before a night: `gh workflow run everything.yml -f thorough=true`.
 
 To see what your change needs, once it's committed: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
 
@@ -46,7 +46,7 @@ A test without a mark runs in `Checks`. The marks:
 
 | Mark | For |
 | --- | --- |
-| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but `Windows` runs it. One that guards against lost work or a wrong approval stays in `Checks`, however slow |
+| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but `Windows` runs it. One that guards against lost work or a wrong approval stays in `Checks`, however slow, and so does one that Windows skips |
 | `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on Windows only in `Everything` |
 | `timing` | What depends on how fast things go |
 | `old` | What only protects the terminal ae. Not for new tests |
