@@ -33,6 +33,7 @@ from ae.settings import AUTO
 from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
 
 ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
+LONGEST_REASON = 300  # letters. The page takes something much longer for output, and not for a refusal
 
 # Its tools: what each does, and what it's given that says so.
 DOES = {
@@ -276,7 +277,7 @@ class ClaudeSession(Session):
             return PermissionResultDeny(message="You can't do that yourself.")
         what, about = _action(tool, given)
         if self._start.limits.sandbox:
-            settled = self._held(tool, what, about, given)
+            settled = self._held(tool, what, about, given, str(context.decision_reason or ""))
             if settled is not None:
                 if settled:
                     return PermissionResultDeny(message=settled)
@@ -299,8 +300,11 @@ class ClaudeSession(Session):
             self._given.pop(id, None)
             self._drop(id)
 
-    def _held(self, tool: str, what: str, about: str, given: Mapping[str, Any]) -> str | None:
-        """For one with a sandbox: why it can't do this, empty if it can, and None if that's for the owner."""
+    def _held(self, tool: str, what: str, about: str, given: Mapping[str, Any], why: str = "") -> str | None:
+        """For one with a sandbox: why it can't do this, empty if it can, and None if that's for the owner.
+
+        `why` is Claude Code's own reason to ask.
+        """
         limits, folder = self._start.limits, self._start.folder
         if tool == ASKS:
             return None
@@ -317,7 +321,7 @@ class ClaudeSession(Session):
             if limits.unasked(about):
                 return ""
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
-        return "You can't do that here, and nobody can allow it."
+        return _asked_first(tool, what, limits.edits, why)
 
     def _hear(self, message: Any) -> None:
         import claude_agent_sdk as sdk
@@ -667,6 +671,24 @@ def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop
             return self.code is None
 
     return Lines()
+
+
+def _asked_first(tool: str, what: str, edits: bool, why: str) -> str:
+    """The no to what Claude Code asks about in its sandbox, which is also all that's kept of it.
+
+    There it asks about a command if it can't tell beforehand which files that touches, such as in a loop or
+    with `> $TMPDIR/x <<EOF`. The page finds the reason by the words before it.
+    """
+    said = ["You can't do that here, and nobody can allow it."]
+    if what == RUN:
+        said.append("The command wasn't run.")
+        said += ["To change a file, use your edit tool."] if edits else []
+        said.append("To look at something, use a plain command, without a loop.")
+    else:
+        said.append(f"{tool} wasn't used.")
+    why = " ".join(why.split())[:LONGEST_REASON]
+    said.append(f"Claude Code asked because: {why}" if why else "Claude Code didn't say why it asked.")
+    return " ".join(said)
 
 
 def _action(tool: str, given: Mapping[str, Any]) -> tuple[str, str]:
