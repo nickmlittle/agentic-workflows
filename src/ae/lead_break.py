@@ -103,15 +103,18 @@ class Break:
 
     def _start(self, work: Callable[[], None]) -> None:
         def run() -> None:
+            failed = False
             try:
                 work()
             except Exception as error:  # printed, it would be over the panel
+                failed = True
                 # Once the last lead is closed, `ae break` adds which command to run again.
                 why = error.__cause__ if self.closed and error.__cause__ else error
                 self.problem = plain(in_words(why))
-                self._goes_to(FAILED)
             with suppress(Exception):  # the panel looks again by itself
                 self.panel.look()
+            if failed:  # only now, as the page goes by what the panel has seen of the lead
+                self._goes_to(FAILED)
             self.panel.post(self._tell)
 
         self.panel.apart(run, looks=True)

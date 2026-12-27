@@ -24,7 +24,7 @@ from test_panel import (  # noqa: F401
     terminal,
 )
 
-from ae import agents, lead_break, owner, pages, settings, terminals
+from ae import agents, lead_break, overview, owner, pages, settings, terminals
 from ae.commands import terminals as opening
 from ae.errors import AeError
 
@@ -551,6 +551,70 @@ def test_a_fresh_lead_that_does_not_open_can_be_tried_again(lead, terminal, monk
 
     here.sees("shop has a fresh lead", "And asks you: Merge it?")
     assert "read it first" in terminal.opened[agents.get(LEAD).window].launch.command[-1]
+
+
+def breaks_in(here):
+    return here.panel.kept["breaks"].values()
+
+
+def draws_as_it_fails(here):
+    """What's on the page if the panel draws the moment it hears that the break has failed."""
+    (job,), post, drawn = breaks_in(here), here.panel.post, []
+
+    def draws(change):
+        post(change)
+        if job.at == lead_break.FAILED and not drawn:
+            drawn.append(" ".join(here.text.split()))
+
+    here.panel.post = draws
+    return drawn
+
+
+def test_one_seen_while_it_was_being_opened_is_not_taken_for_the_owners(lead, terminal, monkeypatch):
+    """Or the page forgets the break, and with it why it failed and "Try again"."""
+    seen = []
+
+    def fails(_):
+        seen.append(overview.look())  # as the panel may at any moment
+        raise AeError("It didn't answer.")
+
+    monkeypatch.setattr(terminal, "open", fails)
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    write_handover()
+    hear(LEAD, "finished")
+    (job,) = breaks_in(here)
+    here.until(lambda: job.at == lead_break.FAILED)
+
+    here.panel.seen = seen[0]
+    assert "The fresh lead didn't open. It didn't answer." in " ".join(here.text.split())
+
+    here.sees("The fresh lead didn't open.", "Try again")
+
+
+def test_a_fresh_lead_that_stops_at_once_can_be_tried_again_too(lead, terminal):
+    """Also if the panel hasn't looked since it was opened, and still has the last one."""
+    was, really = agents.get(LEAD).run, terminal.open
+    here = on_its_page().choose("Take the break")
+    lead.is_told()
+    drawn = draws_as_it_fails(here)
+
+    def closes(opening):
+        window = really(opening)
+        terminal.close(window)
+        return window
+
+    terminal.open = closes
+    write_handover()
+    hear(LEAD, "finished")
+    end = time.monotonic() + 10
+    while not drawn:  # without a look
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+    assert agents.get(LEAD).run != was
+    assert "The fresh lead stopped at once." in drawn[0] and "Try again" in drawn[0]
+    here.sees("The fresh lead stopped at once.", "Try again")
 
 
 def test_one_that_failed_is_forgotten_once_the_owner_has_opened_a_lead(lead, terminal, monkeypatch):

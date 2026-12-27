@@ -7,6 +7,7 @@ from test_service_merging import commit, ran  # noqa: F401
 
 from ae import sessions, tickets
 from ae.errors import AeError
+from ae.rules import workflow
 from ae.service import work as engine
 from ae.service.desk import tickets_of
 from ae.service.store import Store
@@ -19,6 +20,8 @@ GATE = {"ticket": "1", "what": "The gate shuts by itself.", "right": ["Let go of
 
 class Office(Bench):
     """The owner with their team, as `ae app` has it."""
+
+    WITHIN = 60  # A whole piece of work starts git over ninety times. That takes 10 seconds on a slow Windows.
 
     def __init__(self, path):
         self.path, self.tools, self.now, self.chats = path, Tools(), 1000.0, {}
@@ -40,6 +43,18 @@ class Office(Bench):
     def worker(self):
         return self.until(lambda: [one for one in self.tools.opened if "You are the lead" not in one.start.instructions
                                    and one.got], "a worker")[-1]
+
+    def told(self):
+        """Also how far the work is, to see whether it stood still or was only slow."""
+        return "\n".join([str(super().told()), *map(self.how_far, self.store.tasks())])
+
+    def how_far(self, task):
+        work = self.store.work(task["id"])
+        stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
+        asked = [one["kind"] for one in self.store.state()["decisions"] if one["task"] == task["id"]]
+        return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
+                f"ae itself: {self.team.works.doing.get(task['id'])}. Held for: {task['held']}, "
+                f"{self.team.works._could_not.get(task['id'])}. Open questions: {asked}")
 
     def close(self):
         self.team.close()
