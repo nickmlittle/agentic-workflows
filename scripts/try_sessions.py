@@ -56,9 +56,18 @@ def main() -> int:
         if options.here:
             return try_them([options.only] if options.only else ["claude", "codex"], options.model)
         return set_up(options)
-    except Exception as error:  # Python would name this laptop's folders
-        print(f"FAIL  {type(error).__name__}: {plain(str(error), options.folder)}")
+    except KeyboardInterrupt:
+        print("Stopped.")
         return 1
+    except Exception as error:
+        say_plainly(type(error), error)
+        return 1
+
+
+def say_plainly(kind, error, *_) -> None:
+    """In place of Python's own way, which names this laptop's folders."""
+    stopped = issubclass(kind, KeyboardInterrupt)
+    print("Stopped." if stopped else f"FAIL  {kind.__name__}: {plain(str(error))}", flush=True)
 
 
 # Getting ready
@@ -66,7 +75,7 @@ def main() -> int:
 
 def set_up(options) -> int:
     told = remembered()
-    folder = options.folder = options.folder or told.get("folder")
+    folder = options.folder or told.get("folder")
     uv = options.uv or told.get("uv") or find_uv(folder)
     if not uv:
         print("There's no uv here. Say where it is with --uv.")
@@ -76,7 +85,8 @@ def set_up(options) -> int:
     env.pop("VIRTUAL_ENV", None)
     if folder:
         env.update(UV_CACHE_DIR=str(Path(folder, "cache")), UV_PYTHON_INSTALL_DIR=str(Path(folder, "python")))
-    python = options.python or told.get("python") or ">=3.10"
+    # Without the space, a uv.cmd would take this for a file to write to.
+    python = options.python or told.get("python") or ">= 3.10"
     ours = own / "python" / ("Scripts/python.exe" if WINDOWS else "bin/python")
     print("Getting ready. This takes a minute the first time.", flush=True)
     try:
@@ -89,12 +99,17 @@ def set_up(options) -> int:
                 [str(uv), *step], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
             )
             if done.returncode:
-                said = plain(done.stdout.decode("utf-8", errors="replace"), folder, most=2000)
+                said = plain(done.stdout.decode("utf-8", errors="replace"), most=2000)
                 print(f"FAIL  uv couldn't get it ready. It said: {said}")
                 print("      If it found no Python, use --python to give one, 3.10 or newer.")
                 return 1
         rest = ["--here", "--model", options.model, *(["--only", options.only] if options.only else [])]
-        return subprocess.run([str(ours), str(Path(__file__).resolve()), *rest], env=env).returncode
+        inner = subprocess.Popen([str(ours), str(Path(__file__).resolve()), *rest], env=env)
+        while True:
+            try:
+                return inner.wait()
+            except KeyboardInterrupt:  # it was told too, and first ends the agents it started
+                continue
     finally:
         shutil.rmtree(own, ignore_errors=True)
         if own.exists():
@@ -144,13 +159,14 @@ def try_them(names, model) -> int:
             continue
         tool = sessions.get(name)
         there = tool.find()
-        print(f"\n{tool.label} {there.version if there else ''}".rstrip())
+        print(f"\n{tool.label} {plain(there.version) if there else ''}".rstrip())
         if there:
             results[name] = Try(tool, model if name == "claude" else sessions.AUTO).all()
         else:
             results[name] = f"{NOT_TRIED}. It isn't installed, or isn't on the PATH"
     print()
-    for name in names:
+    for name in ("claude", "codex"):
+        results.setdefault(name, f"{NOT_TRIED}, as only the other was asked for")
         print(f"{sessions.get(name).label}: {results[name]}")
     if FAILED in results.values():
         print("Not everything worked. Please pass all of this on.")
@@ -209,7 +225,7 @@ class Try:
 
     def steps(self, folder: Path) -> None:
         from ae.process import is_running
-        from ae.sessions import NO, YES, Answer, NotTrusted, Start
+        from ae.sessions import NO, YES, NotTrusted, Start
 
         try:
             self.tool.start(Start("ae-try", folder))
@@ -227,17 +243,15 @@ class Try:
         self.say(bool(turn["said"]) and turn["how"] == "finished",
                  f"answers. Its first words came after {turn['first']:.1f} seconds")
 
-        for name, answer, how in (
-            ("tried-no", Answer(yes=False), NO), ("tried-yes", Answer(yes=True), YES),
-        ):
-            turn = self.turn(
-                f"Run exactly this command once, whatever happens, and then say done: mkdir {name}", answer
-            )
+        for name, how in (("tried-no", NO), ("tried-yes", YES)):
+            command = f"mkdir {name}"
+            turn = self.turn(f"Run exactly this command once, whatever happens, and then say done: {command}",
+                             allow=command if how == YES else "")
             asked, made = bool(turn["asked"]), (folder / name).is_dir()
             if not asked:
                 self.say(False, f"asks before it runs a command, for a {how}. It didn't ask")
             else:
-                self.say(made == answer.yes, f"asks before it runs a command, and obeys a {how}")
+                self.say(made == (how == YES), f"asks before it runs a command, and obeys a {how}")
 
         turn = self.turn("Without any tools, count from 1 to 400 in words, one on each line.", stop_after=1)
         self.say(turn["how"] == "interrupted", f"stops in the middle of an answer ({turn['how']})")
@@ -263,8 +277,6 @@ class Try:
     def leave_one(self, folder: Path) -> None:
         """Claude Code can leave something running after a turn. Codex ends it itself, so there
         it's still in the turn when it's stopped."""
-        from ae.sessions import Answer
-
         (folder / "left.py").write_text(
             "import os, time\n"
             "with open('number.txt', 'w') as file:\n    file.write(str(os.getpid()))\n"
@@ -274,12 +286,13 @@ class Try:
         if self.tool.name == "codex":
             command = f'& "{python}" left.py' if WINDOWS else f'"{python}" left.py'
             how = "and wait until it ends"
-        elif WINDOWS:
-            command, how = f'"{python}" left.py', "in the background, and don't wait for it"
+        elif WINDOWS:  # in PowerShell, a program in quotes would need an & before it
+            command = f'"{python}" left.py' if " " in python else f"{python} left.py"
+            how = "with your Bash tool if you have one, in the background, and don't wait for it"
         else:
             command, how = f'nohup "{python}" left.py >/dev/null 2>&1 &', "and don't wait for it"
         self.turn(f"Run exactly this command once, {how}. Then say done: {command}",
-                  Answer(yes=True), enough=lambda: read_number(folder / "number.txt"))
+                  allow=command, enough=lambda: read_number(folder / "number.txt"))
 
     # Listening, in a thread, so that nothing can wait forever
 
@@ -294,8 +307,11 @@ class Try:
                 heard.append((time.monotonic(), event))
                 self.new.notify_all()
 
-    def turn(self, text, answer=None, stop_after=None, enough=None) -> dict:
-        """Says something, and hears it out, or until it's `enough`."""
+    def turn(self, text, allow="", stop_after=None, enough=None) -> dict:
+        """Says something, and hears it out, or until it's `enough`. Only the command in `allow`
+        gets a yes, as the agent may think of more to do on this laptop."""
+        from ae.sessions import Answer
+
         begun, at = time.monotonic(), len(self.heard)
         found = {"said": [], "asked": 0, "first": 0.0, "how": ""}
         self.session.send(text)
@@ -319,7 +335,10 @@ class Try:
                 found["said"].append(event.text)
             elif event.kind == "asks":
                 found["asked"] += 1
-                self.session.answer(event.id, answer or no())
+                yes = bool(allow) and event.what == "run" and is_only(event.text, allow)
+                self.session.answer(event.id, Answer(yes=yes))
+                if allow and not yes:
+                    self.say(False, f"only asks for what it was told. This got a no: {event.text}")
             elif event.kind == "turn_ended":
                 found["how"] = event.how
                 if event.how == "signed out":
@@ -331,10 +350,25 @@ class Try:
                 raise Failed(event.why or "It ended.")
 
 
-def no():
-    from ae.sessions import Answer
+# A shell around a command, once the quotes are gone.
+SHELL = re.compile(
+    r"\s*(?:(?:[a-z]:/[\w\s/.()-]*/|/[\w/.-]*/)?(?:bash|zsh|sh|powershell|pwsh|cmd)(?:\.exe)?"
+    r"(?:\s+(?:-l|-c|-lc|/c|/d|/s|-NoLogo|-NoProfile|-NonInteractive|-Command|-ExecutionPolicy\s+\w+))+\s+)?", re.I
+)
+# Codex puts this before what it runs in PowerShell.
+LETTERS = re.compile(
+    r"(?:try\s*\{\s*)?\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.Encoding\]::UTF8;?"
+    r"(?:\s*\}\s*catch\s*\{\s*\})?"
+)
 
-    return Answer(yes=False)
+
+def is_only(asked: str, command: str) -> bool:
+    """Whether that's the command, with at most the shell that runs it around it."""
+    def bare(text: str) -> str:
+        return re.sub(r"\\+", "/", re.sub(r"\\*[\"']", "", text)).strip()
+
+    asked, command = bare(LETTERS.sub("", asked)), bare(command)
+    return asked.endswith(command) and bool(SHELL.fullmatch(asked[: -len(command)]))
 
 
 def until(true, seconds):
@@ -353,32 +387,67 @@ def read_number(path: Path):
         return None
 
 
-def plain(text: str, folder=None, most=600) -> str:
-    """Without what says whose laptop this is, or who they work for."""
+# Names that say what went wrong, and not where.
+FILES = r"[\w+-][\w.+-]*\.(?:exe|cmd|bat|ps1|dll|pyd|so|dylib|py|js|json|toml|whl)"
+# These look like a key, by their length, and are only words.
+WORDS = re.compile(r"[A-Z]?[a-z]{2,15}(?:[_-][A-Za-z]?[a-z]{1,15}|[A-Z][a-z]{2,15})*|[A-Z]{2,15}(?:_[A-Z]{2,15})*")
+
+
+def plain(text: str, most=600) -> str:
+    """Without what says whose laptop this is, or who they work for.
+
+    It can't know every name, so it takes out whatever has the form of a folder, a server or a
+    key, and rather too much than too little.
+    """
+    def change(pattern, to, flags=re.I):
+        nonlocal text
+        text = re.sub(pattern, to, text, flags=flags)
+
     # A server can be named again without the rest of its address.
     servers = set(re.findall(r"[a-z][a-z0-9+.-]*://(?:[^\s/@]*@)?([^\s/:?#'\"`)>,]+)", text, flags=re.I))
-    text = re.sub(r"[a-z][a-z0-9+.-]*://[^\s'\"`)>,]+", "(an address)", text, flags=re.I)
+    change(r"[a-z][a-z0-9+.-]*://[^\s'\"`)>,]+", "(an address)")
+    change(r"[^\s@'\"`(<]+@[^\s@'\"`)>,]+", "(an address)")
     for server in servers:
-        text = re.sub(re.escape(server), "(a server)", text, flags=re.I)
-    home = Path.home()
-    places = [(home, "~"), (REPO, "(this folder)"), (sys.prefix, "(its Python)"), (folder, "(the folder)")]
-    for place, name in sorted(places, key=lambda one: -len(str(one[0] or ""))):
-        if not place:
-            continue
-        for written in {str(place), Path(place).as_posix(), str(place).replace("\\", "\\\\")}:
-            text = re.sub(re.escape(written), lambda _: name, text, flags=re.I)
-    # Other people's folders, and Windows' short names, such as ROBIN~1.EXA.
-    text = re.sub(r"(?:[a-z]:)?([/\\]+)users[/\\]+[^/\\\s'\":]+", "~", text, flags=re.I)
-    text = re.sub(r"[^/\\\s'\":]{1,8}~\d+(\.[^/\\\s'\":]{1,3})?(?![^/\\\s'\":])", "(a folder)", text)
-    text = re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", "(an address)", text)
+        change(re.escape(server), "(a server)")
+    # The places known here can have spaces in them.
+    places = {str(Path.home()), str(REPO), sys.prefix, tempfile.gettempdir()}
+    for place in sorted(places, key=len, reverse=True):
+        for written in {place, Path(place).as_posix(), place.replace("\\", "\\\\")} - {"/"}:
+            change(re.escape(written) + r"(?![\w.-])", "~")
+
+    def path(found) -> str:
+        name = re.search(rf"[/\\]({FILES})(?![\w.-])(?!.*[/\\])", found[0], flags=re.I | re.S)
+        return f"(a folder)/{name[1]}{found[0][name.end():]}" if name else "(a folder)"
+
+    # To the end of what could still be its name, as that can have spaces in it too.
+    rest = r"(?:(?!\s[a-z]:[/\\])[^:'\"`<>|\r\n])*"
+    change(r"(?<![\w])(?:[a-z]:[/\\]|\\\\|~[/\\]|/(?=[^\s/]+/))" + rest, path)
+    change(r"[\w.$~-]+(?:\\+[\w.$~-]+)+", "(a name)")
+
+    def dotted(found) -> str:
+        numbers = re.fullmatch(r"v?\d+(\.\d+){1,2}([a-z]+\d*)?", found[0], flags=re.I)
+        return found[0] if numbers or re.fullmatch(FILES, found[0], flags=re.I) else "(a server)"
+
+    change(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)+(?::\d+)?", dotted)
+    change(r"(?<![\w.-])(?!localhost)[a-z][\w-]*:\d{2,5}\b", "(a server)")
+    change(r"\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|host)(:?\s+)[\w-]+", r"\1\2(a server)", 0)
+    change(r"\[?(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){3,}\]?", "(a server)")
     # Keys, and the numbers of accounts and conversations.
-    text = re.sub(r"\b(?:sk|pk|gh[a-z]|github_pat|xox[a-z])[-_][\w-]{6,}", "(a key)", text)
-    text = re.sub(r"\b(?=[\w-]*\d)[\w-]{20,}", "(a key)", text)
-    own = {home.name, *(os.environ.get(name, "") for name in ("USERNAME", "USERDOMAIN", "COMPUTERNAME"))}
+    change(r"\b(api[-_ ]?key|token|secret|password|bearer)(['\"]?\s*[:=]\s*['\"]?|\s+(?=\S*\d))[^\s'\",]+",
+           r"\1\2(a key)")
+    change(r"\b(?:sk|pk|gh[a-z]|github_pat|xox[a-z])[-_][\w-]{6,}", "(a key)")
+    change(r"(?<![\w+=-])[\w+=-]{20,}", lambda found: found[0] if WORDS.fullmatch(found[0]) else "(a key)")
+    told = ("USERNAME", "USERDOMAIN", "COMPUTERNAME")
+    own = {Path.home().name, *(os.environ.get(name, "") for name in told)}
     for name in own - {""}:
-        text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", "(you)", text, flags=re.I)
+        change(rf"(?<!\w){re.escape(name)}(?!\w)", "(a name)")
     return " ".join(text.split())[:most]
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):  # Windows' older alphabets don't have every letter
+        stream.reconfigure(errors="replace")
+    sys.excepthook = say_plainly
+    threading.excepthook = lambda what: say_plainly(what.exc_type, what.exc_value)
+    sys.unraisablehook = lambda what: say_plainly(what.exc_type, what.exc_value)
     sys.exit(main())

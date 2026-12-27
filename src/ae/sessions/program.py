@@ -340,7 +340,8 @@ else:
         """Each program's number, its parent's, its group, its age, and its command with what's in
         its environment, where macOS shows that."""
         shows = ["-Eww", "-axo"] if sys.platform == "darwin" else ["axeww", "-o"]
-        ask = ["ps", *shows, "pid=,ppid=,pgid=,etime=,command="]
+        # By its full path, as without it nothing that's left would be found, whatever the PATH is.
+        ask = ["/bin/ps", *shows, "pid=,ppid=,pgid=,etime=,command="]
         try:
             done = subprocess.run(ask, capture_output=True, timeout=ENDS_WITHIN)
         except (OSError, subprocess.TimeoutExpired):

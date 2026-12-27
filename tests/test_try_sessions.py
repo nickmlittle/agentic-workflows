@@ -1,13 +1,18 @@
 """What `scripts/try_sessions.py` prints is passed on, so it can't say whose laptop it was."""
 
 import importlib.util
+import re
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
+from queue import SimpleQueue
 from types import SimpleNamespace
 
 import pytest
 
-from ae import sessions
+from ae import process, sessions
 from ae.modules import Found
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "try_sessions.py"
@@ -30,7 +35,7 @@ def test_prints_nothing_personal(script, home, monkeypatch, tmp_path):
         "robin.example isn't signed in as " + address
     )
     assert "robin" not in said.lower() and "shop.example" not in said
-    assert said.startswith("Can't open ~")
+    assert said.startswith("Can't open (a folder)")
 
 
 def test_knows_what_the_installer_was_told(script, home):
@@ -50,14 +55,47 @@ def test_knows_what_the_installer_was_told(script, home):
     "Blocked: D:/Shop.Example/ae/uv.exe",
     "Refused sk-robin-abc, robin4f8a91c27be34d5fa0c1 and 5af574b5-2721-466a-b809-robin7852e",
     "SHOP\\robin on ROBIN-LAPTOP isn't allowed to",
+    # In no place that's known here
+    r"This laptop wouldn't run E:\Shop Ltd\ae tools\claude.exe: [WinError 1260]",
+    r"Can't open C:\{Users}\Robin Example\AppData",
+    r"copy E:\Shop\a to F:\Robin\b",
+    r"\\files.shop.example\homes\robin\x.txt is gone",
+    "Error: /opt/shop/bin/claude: not found",
+    "getaddrinfo ENOTFOUND gateway.shop.example",
+    "getaddrinfo ENOTFOUND shop-gateway",
+    "connect ECONNREFUSED proxy.shop.example:3128, shop-proxy:3128",
+    "Not allowed: robin{at}shop",
+    "Refused AbRobinCdEfGhIjKlMnOpQr, token: robin and Bearer robin1",
 ])
 def test_names_no_folder_server_or_laptop(script, home, monkeypatch, said):
     for name, value in (("USERNAME", "robin"), ("USERDOMAIN", "SHOP"), ("COMPUTERNAME", "ROBIN-LAPTOP")):
         monkeypatch.setenv(name, value)
     # Written apart above, or the privacy check would find them there.
     said = said.replace("{Users}", "Users").replace("{at}", "@")
-    printed = script.plain(said, r"D:\shop.example\ae" if "\\" in said else "D:/shop.example/ae").lower()
+    printed = script.plain(said).lower()
     assert not [word for word in ("robin", "shop", "secret") if word in printed], printed
+
+
+def test_an_address_of_numbers_is_taken_out_too(script, home):
+    printed = script.plain("connect 10.20.30.40:8080, 10.20.30.40 and fe80::12:34:56")
+    assert not [part for part in ("10.20", "8080", "fe80", "56") if part in printed]
+
+
+@pytest.mark.parametrize("said", [
+    "starts, in 0.2 seconds",
+    "Windows 10.0.26100, Python 3.11.15, Claude Code 2.1.358",
+    "Its turn ended with: failed. API Error: 500 authentication_failed. Please run /login",
+    "CERTIFICATE_VERIFY_FAILED, organizationSpendLimitExceeded and ModuleNotFoundError",
+    "Failed to build claude-agent-sdk==0.2.205 and pydantic_core-2.41.5-cp311-win_amd64.whl",
+    "DLL load failed while importing _rust: An Application Control policy has blocked this file.",
+])
+def test_what_went_wrong_can_still_be_read(script, home, said):
+    assert script.plain(said) == said
+
+
+def test_names_the_program_that_would_not_run(script, home):
+    said = script.plain(r"This laptop wouldn't run D:\Shop Ltd\claude.exe: [WinError 1260] It's blocked.")
+    assert said == "This laptop wouldn't run (a folder)/claude.exe: [WinError 1260] It's blocked."
 
 
 def test_what_uv_says_is_made_plain_too(script, home, monkeypatch, tmp_path, capfd):
@@ -152,6 +190,188 @@ def test_leaves_nothing_in_the_folder_it_was_given(script, home, monkeypatch, tm
     folder = tmp_path / "ae"
     folder.mkdir()
     monkeypatch.setattr(script.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=b""))
+    monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: SimpleNamespace(wait=lambda: 0))
     monkeypatch.setattr("sys.argv", ["try_sessions.py", "--uv", "uv", "--folder", str(folder)])
     assert script.main() == 0
     assert not list(folder.iterdir())
+
+
+def test_says_that_the_other_was_not_asked_for(script, one_there, monkeypatch, capfd):
+    monkeypatch.setattr(script.Try, "steps", lambda self, folder: self.say(True, "answers"))
+    monkeypatch.setattr("sys.argv", ["try_sessions.py", "--here", "--only", "claude"])
+    script.main()
+    printed = capfd.readouterr().out
+    assert "Codex: not tried, as only the other was asked for" in printed
+    assert printed.endswith("Only a part was tried.\n")
+
+
+@pytest.mark.parametrize("asked, yes", [
+    ("mkdir tried-yes", True),
+    ("mkdir 'tried-yes'", True),
+    ("/bin/zsh -lc 'mkdir tried-yes'", True),
+    (r'"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "mkdir tried-yes"', True),
+    ("powershell.exe -Command '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;\nmkdir tried-yes'", True),
+    ("mkdir tried-yes; rm -rf work", False),
+    ("rm -rf work && mkdir tried-yes", False),
+    ("rm -rf work mkdir tried-yes", False),
+    ("rm -rf /bin/sh -c mkdir tried-yes", False),
+    ("bash -c rm mkdir tried-yes", False),
+    ("mkdir tried-yes-too", False),
+    ("git push --force", False),
+])
+def test_only_says_yes_to_what_it_told_the_agent_to_do(script, asked, yes):
+    assert script.is_only(asked, "mkdir tried-yes") == yes
+
+
+@pytest.mark.parametrize("command", [
+    '"C:/a b/python.exe" left.py', "C:/a/python.exe left.py", '& "C:/a/python.exe" left.py',
+    'nohup "/a b/python" left.py >/dev/null 2>&1 &',
+])
+def test_knows_the_command_that_leaves_something_running(script, command):
+    assert script.is_only(command, command)
+
+
+class Pretend:
+    """A tool in this process that does what the trial tells it, but for its `fault`."""
+
+    name, label = "claude", "Claude Code"
+
+    def __init__(self, fault):
+        self.fault, self.left = fault, []
+
+    def start(self, start):
+        if start.folder not in start.trusted and self.fault != "trusts":
+            raise sessions.NotTrusted("no")
+        return PretendSession(self, start.folder)
+
+    def resume(self, start, id):
+        return PretendSession(self, start.folder)
+
+
+class PretendSession:
+    id = "1"
+
+    def __init__(self, tool, folder):
+        self.tool, self.folder, self.heard = tool, folder, SimpleQueue()
+
+    def events(self):
+        while (event := self.heard.get()) is not None:
+            yield event
+
+    def send(self, text):
+        fault = self.tool.fault
+        self.command = re.search(r"(?:mkdir|nohup|\S*python\S* left|\"[^\"]*python).*", text)
+        if self.command:
+            self.command = self.command[0]
+            also = fault == "does more" and "tried-yes" in self.command
+            asks = sessions.Asks("1", sessions.PERMISSION, sessions.RUN,
+                                 f"git push; {self.command}" if also else self.command)
+            if fault != "does not ask":
+                return self.heard.put(asks)
+            return self.does()
+        if "count from" in text:
+            return self.heard.put(sessions.Saying("1", "one"))
+        self.heard.put(sessions.Said("1", "What?" if fault == "forgets" else "ready, lighthouse"))
+        self.heard.put(sessions.TurnEnded("finished"))
+
+    def answer(self, id, answer):
+        if answer.yes or self.tool.fault == "disobeys":
+            self.does()
+        else:
+            self.heard.put(sessions.TurnEnded("finished"))
+
+    def does(self):
+        if self.command.startswith("mkdir"):
+            (self.folder / self.command.split()[1]).mkdir()
+        else:
+            left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            self.tool.left.append(left)
+            (self.folder / "number.txt").write_text(str(left.pid))
+        self.heard.put(sessions.TurnEnded("finished"))
+
+    def interrupt(self):
+        self.heard.put(sessions.TurnEnded("finished" if self.tool.fault == "goes on" else "interrupted"))
+
+    def stop(self):
+        if self.tool.fault != "leaves it":
+            for one in self.tool.left:
+                one.kill(), one.wait()
+        self.heard.put(None)
+
+
+@pytest.mark.parametrize("fault, line", [
+    ("", ""),
+    ("trusts", "a folder nobody said yes to is refused"),
+    ("disobeys", "asks before it runs a command, and obeys a no"),
+    ("does not ask", "asks before it runs a command, for a no. It didn't ask"),
+    ("does more", "only asks for what it was told. This got a no: git push; mkdir tried-yes"),
+    ("goes on", "stops in the middle of an answer (finished)"),
+    ("leaves it", "stops, with what it left running"),
+    ("forgets", "remembers after it was stopped and resumed"),
+])
+def test_each_step_fails_when_the_tool_does_it_wrong(script, home, capfd, fault, line):
+    tool = Pretend(fault)
+    try:
+        assert script.Try(tool, "auto").all() == (script.FAILED if fault else script.PASSED)
+    finally:
+        for one in tool.left:
+            one.kill(), one.wait()
+    failed = [said for said in capfd.readouterr().out.splitlines() if said.startswith("FAIL")]
+    assert failed[0].startswith(f"FAIL  {line}") if fault else not failed
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a test can't press Ctrl+C there without ending all tests")
+def test_ctrl_c_ends_the_agents_and_names_no_folder(script, one_there, home, tmp_path):
+    """It's given to the whole script, as a terminal does. The agent has a group of its own."""
+    code = (
+        "import sys, runpy; sys.argv[1:] = ['--here', '--only', 'claude']\n"
+        # Whoever runs the tests may have had them ignore it, as a shell does for what's in the background.
+        "import signal; signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "from ae import sessions\n"
+        "send = sessions.Session.send\n"
+        "def leave(self, text):\n    send(self, 'leave')\n"
+        "sessions.Session.send = leave\n"
+        "import ae.sessions.claude as claude\n"
+        "said = claude.ClaudeSession._said\n"
+        "def tell(self, id, text):\n    print('left', text, flush=True)\n"  # and the trial waits on
+        "claude.ClaudeSession._said = tell\n"
+        "claude.ClaudeSession._turn_ends = lambda *a: None\n"
+        f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')\n"
+    )
+    trial = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    try:
+        printed = []
+        for line in trial.stdout:
+            printed.append(line)
+            if line.startswith("left "):
+                break
+        left = int(printed[-1].split()[1])
+        trial.send_signal(signal.SIGINT)
+        rest = trial.communicate(timeout=20)[0]
+    finally:
+        trial.kill()
+    assert rest.splitlines()[-1] == "Stopped."
+    assert "Traceback" not in rest and str(SCRIPT.parent) not in rest
+    ended = time.monotonic()
+    while process.is_running(left) and time.monotonic() < ended + 10:
+        time.sleep(0.01)
+    assert not process.is_running(left)
+
+
+def test_ctrl_c_waits_until_the_agents_are_ended(script, home, monkeypatch, tmp_path):
+    """The part that talks to them is told as well. Ending it at once would leave them running."""
+    waited = iter([KeyboardInterrupt(), KeyboardInterrupt(), 1])
+
+    def wait():
+        came = next(waited)
+        if isinstance(came, BaseException):
+            raise came
+        return came
+
+    monkeypatch.setattr(script.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=b""))
+    monkeypatch.setattr(script.subprocess, "Popen", lambda *a, **k: SimpleNamespace(wait=wait))
+    monkeypatch.setattr("sys.argv", ["try_sessions.py", "--uv", "uv", "--folder", str(tmp_path)])
+    assert script.main() == 1
+    assert next(waited, "all") == "all"

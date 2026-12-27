@@ -182,8 +182,12 @@ class ClaudeSession(Session):
     # What we say
 
     def _send(self, text: str) -> None:
-        self._unanswered = True
-        self._in_loop(self._client.query(text))
+        before, self._unanswered = self._unanswered, True
+        try:
+            self._in_loop(self._client.query(text))
+        except AeError:
+            self._unanswered = before  # or a turn would be kept open for it
+            raise
 
     def _interrupt(self) -> None:
         with self._lock:

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from contracts import SessionContract, soon
+from contracts import Listener, SessionContract, soon
 
 from ae import process, sessions
 from ae.sessions import claude, codex, program
@@ -55,6 +55,36 @@ class TestClaude(SessionContract):
         chosen = args(model="haiku", effort="low", permissions="auto")
         for option, value in (("--model", "haiku"), ("--effort", "low"), ("--permission-mode", "auto")):
             assert chosen[chosen.index(option) + 1] == value
+
+    @pytest.fixture
+    def resumed(self, open):
+        """After something it left running was ended, so that it has a turn of its own first."""
+        agent = open()
+        agent.hears("leave")
+        agent.session.stop()
+        return lambda: open(agent.session.id)
+
+    def test_its_own_turn_ends_when_nothing_was_sent(self, resumed):
+        agent = resumed()
+        assert agent.until("turn_ended").how == "finished"
+        assert agent.hears("say hello") == "hello"
+
+    def test_a_message_can_be_answered_in_its_own_turn(self, resumed, home):
+        (home / "answers-in-its-own-turn").touch()
+        assert resumed().hears("say hello") == "both at once"  # and nothing comes after it
+
+    def test_its_own_turn_ends_when_what_was_sent_did_not_arrive(self, resumed, monkeypatch):
+        agent = resumed()
+
+        async def fails(text):
+            raise OSError("the pipe is full")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(agent.session._client, "query", fails)
+            with pytest.raises(sessions.AeError):
+                agent.session.send("say hello")
+        assert agent.until("turn_ended").how == "failed"
+        assert agent.until("turn_ended").how == "finished"
 
     def test_says_so_when_its_parts_cannot_be_loaded(self, tool, start, monkeypatch):
         """Which mustn't keep the rest of ae from working."""
@@ -187,6 +217,15 @@ def test_ends_what_loses_its_parent_when_the_tool_ends(tmp_path):
     assert soon(lambda: heard)
     one.stop()
     assert soon(lambda: not process.is_running(int(heard[0])))
+
+
+def test_ends_what_is_left_whatever_the_path_is(standin, tmp_path, monkeypatch):
+    tool = standin("claude")
+    monkeypatch.setenv("PATH", str(tool.find().path.parent))
+    session = tool.start(sessions.Start("a", tmp_path, (tmp_path,)))
+    left = int(Listener(session).hears("leave"))
+    session.stop()
+    assert soon(lambda: not process.is_running(left))
 
 
 @pytest.mark.skipif(WINDOWS, reason="Windows keeps it together itself")

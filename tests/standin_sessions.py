@@ -159,6 +159,7 @@ class Claude(Agent):
     def __init__(self, args):
         super().__init__()
         self.args, self.left = args, False
+        self.sent, self.own_is_over = threading.Event(), threading.Event()
         self.used = {"input_tokens": 10, "cache_creation_input_tokens": 20,
                      "cache_read_input_tokens": 30, "output_tokens": 4}
         if "--resume" in args:
@@ -182,6 +183,7 @@ class Claude(Agent):
     def take(self, message):
         kind = message["type"]
         if kind == "user":
+            self.sent.set()
             text = message["message"]["content"]
             if self.busy.is_set():
                 self.added.append(text)
@@ -205,16 +207,30 @@ class Claude(Agent):
                 self.stopped.set()  # with no turn under way, it does nothing
             self.put({"type": "control_response", "response": {
                 "subtype": "success", "request_id": message["request_id"], "response": response}})
+            if asked == "initialize" and self.left:
+                threading.Thread(target=self.own_turn, daemon=True).start()
+
+    def own_turn(self):
+        """When it's resumed it has one first, about what it had left running. The real one doesn't
+        wait for a message. Here it does for a moment, so that a test knows which comes first."""
+        self.sent.wait(1)
+        self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
+        time.sleep(0.05)
+        about = {"origin": {"kind": "task-notification"}}
+        if (Path.home() / "answers-in-its-own-turn").exists():
+            self.says("both at once")
+            self.result(result="both at once", **about)
+        else:
+            self.result(result="", num_turns=0, **about)
+            self.own_is_over.set()
 
     def drop(self, id):
         self.put({"type": "control_cancel_request", "request_id": id})
 
     def opens(self):
-        if self.left:  # it has a turn of its own first, about what it had left running
+        if self.left:
+            self.own_is_over.wait()
             self.left = False
-            self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
-            time.sleep(0.05)
-            self.result(result="", num_turns=0, origin={"kind": "task-notification"})
         time.sleep(0.05)  # it takes a moment, and an interrupt before that is lost
         self.stopped.clear()
         self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": os.getcwd()})
