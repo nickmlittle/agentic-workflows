@@ -148,7 +148,7 @@ async function takeBack(entry) {
   if (!await tell('take_back', { entry: entry.id })) return;
   const box = $('say');
   box.value = box.value ? `${entry.text}\n${box.value}` : entry.text;
-  typed(); box.focus();
+  shut(); typed(); box.focus();
 }
 async function addProject(name, folder) {
   name = name.trim();
@@ -450,7 +450,7 @@ function drawDock(p) {
   const can = canSend(p);
   $('stop').hidden = !p.working || Boolean(ui.down);
   $('send').disabled = !can;
-  $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything' : `Say anything to ${p.name}'s lead`;
+  $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything, or type /' : `Say anything to ${p.name}'s lead`;
   if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : 'Shift+Enter for a new line'));
 }
 function hint(words) { ui.hint = words; }
@@ -509,7 +509,7 @@ $('line').onsubmit = async (e) => {
   hint('');
   box.value = ''; typed();
   if (!await send(command || words)) { // it stays in the box, also if they went elsewhere meanwhile
-    if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
+    if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; shut(); typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
   }
   changed();
 };

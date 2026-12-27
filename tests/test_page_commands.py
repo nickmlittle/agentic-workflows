@@ -8,7 +8,7 @@ import re
 
 import pytest
 from test_page_copy import page
-from test_page_rules import NODE, RULES, js
+from test_page_rules import NODE, RULES, entry, js
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -23,9 +23,11 @@ globalThis.fetch = async (path, given) => {
 };
 const $$ = (id) => document.getElementById(id), box = $$('say'), list = $$('commands');
 $$('line').requestSubmit = () => $$('line').onsubmit({ preventDefault() {} });
+const heard = {};
+document.addEventListener = (name, run) => { heard[name] = run; };
 const event = (key, more = {}) => ({ key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more });
 /** Whether the page took the key for itself. */
-const key = async (name, more) => { const e = event(name, more); box.onkeydown(e); await settle(); return e.defaultPrevented; };
+const key = async (name, more) => { const e = event(name, more); box.onkeydown(e); heard.keydown(e); await settle(); return e.defaultPrevented; };
 const type = async (words) => { box.focus(); box.value = words; box.oninput(); await settle(); };
 const options = () => list.querySelectorAll('li').map((el) => el.querySelector('b').textContent);
 const picked = () => list.querySelectorAll('li').filter((el) => el.attrs['aria-selected'] === 'true').map((el) => el.querySelector('b').textContent).join();
@@ -129,6 +131,37 @@ def test_what_was_written_is_back_if_it_could_not_be_sent():
     assert got == [["say: Where do things stand?"], "/wh", None, {"talk": "/wh"}]
 
 
+def test_a_refused_message_is_not_lost_if_a_command_was_begun_meanwhile():
+    """It's put back before the command, so Enter must not take that one and empty the box."""
+    got = play("""
+        const at_once = globalThis.fetch; let refuse;
+        globalThis.fetch = (path, given) => (path === '/api/say' ? new Promise((then) => { refuse = () => then({ ok: false, status: 409, json: async () => ({ error: 'No.' }) }); }) : at_once(path, given));
+        await type('Mind the email'); await key('Enter'); await type('/f'); out.push(open());
+        refuse(); await settle(); out.push(open(), box.value);
+        globalThis.fetch = at_once; await key('Enter'); out.push(posts);
+    """)
+    assert got == [["/fresh", "/fresh"], None, "Mind the email\n/f", ["say: Mind the email\n/f"]]
+
+
+def test_a_message_taken_back_is_not_lost_if_a_command_was_begun_meanwhile():
+    got = play("""
+        entries = [one]; hears.then({ ...none(), rev: ++rev, entries }); await settle();
+        const at_once = globalThis.fetch; let done;
+        globalThis.fetch = (path, given) => (path === '/api/take_back' ? new Promise((then) => { done = () => then({ ok: true, status: 200, json: async () => ({}) }); }) : at_once(path, given));
+        $$('above').querySelector('button').onclick(); await settle(); await type('/f'); out.push(open());
+        done(); await settle(); out.push(open(), box.value);
+    """, one={**entry(1, by="owner", text="Mind the email", state="waiting"), "conversation": "talk"})
+    assert got == [["/fresh", "/fresh"], None, "Mind the email\n/f"]
+
+
+def test_the_first_escape_closes_the_list_and_the_second_stops_the_lead():
+    got = play("""
+        hears.then({ ...none(), rev: ++rev, sessions: [{ id: 's', rev, conversation: 'talk', state: 'working', why: '' }] }); await settle();
+        await type('/f'); await key('Escape'); out.push([...posts]); await key('Escape'); out.push(posts, box.value);
+    """)
+    assert got == [[], ["stop"], "/f"]
+
+
 def test_leaving_the_box_closes_it_but_leaving_the_window_does_not():
     got = play("""
         await type('/'); box.onblur(); out.push(open() !== null);
@@ -160,6 +193,12 @@ def test_a_draft_stays_when_a_command_below_the_box_is_pressed():
 def test_what_is_typed_is_shown_as_text():
     assert play("await type('/<b>x'); out.push(list.querySelectorAll('b').length, open());") == [
         0, "No command begins with /<b>x."]
+
+
+def test_the_marked_one_has_an_outline_where_colours_are_taken_off():
+    """As in Windows' high contrast."""
+    css = RULES.with_name("look.css").read_text(encoding="utf-8")
+    assert re.search(r'#commands li\[aria-selected="true"\] \{[^}]*outline: 1px solid', css)
 
 
 def test_the_box_says_which_list_it_has():
