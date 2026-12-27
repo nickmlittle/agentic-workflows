@@ -173,6 +173,18 @@ MORE = {  # shown once the engine keeps them
 }
 COMMAND = "npx playwright install chromium"
 ALWAYS_OUT = {"unchecked": ["A real payment. The tests use a pretend one."]}
+# What each says that it didn't check, and how the last reviewer puts that together: by its number, in the order they said it.
+LEFT_OUT = {
+    "build": ["A real payment. The tests use a pretend one.", "I couldn't try the tick box on a real phone, only in a narrow window.",
+              "I only had Chrome here."],
+    "first review": ["How the box looks on an actual iPhone or Android phone.", "Safari draws tick boxes its own way. I couldn't check that."],
+    "fix": ["Orders from more than two years ago. There were none to try."],
+    "second review": ["Real phones.", "Firefox and Safari."],
+}
+TOGETHER = [
+    {"head": "On a real phone", "text": "It was only tried in a narrow window.", "of": ["2", "4", "7"]},
+    {"head": "Safari and Firefox", "text": "Only Chrome was used.", "of": ["3", "5", "8"]},
+]
 
 
 def reads(about: str, what: str = "read", out: str = "", ms: int = 1500) -> tuple:
@@ -249,12 +261,13 @@ class World:
                 reads(ran, "run", "0 failed"), ("commit", "What the review found" if how["answer"] else "What was asked first"),
                 ("report", {"summary": "Done, each with a test. Everything passes.", "answers": settled, **ALWAYS_OUT}),
             ]
+        out = {"together": TOGETHER} if self.state == "merge" and "`together`" in text else {}
         found = {"first review": [] if self.state == "fine" else FOUND, "second review": SERIOUS if self.serious else []}.get(stage, [])
         return [
             reads("git diff main...HEAD", "run"), reads("src/packing/list.js"), reads("wishes", "search"),
             ("say", "It does what was asked. I'm going through the older orders now."), reads("src/shop/checkout.js"),
             ("report", {"summary": "I read everything that changed, and where it's used. " + ("What I found is on the list." if found else
-                        "It does what was agreed, and I found nothing to fix."), "findings": found}),
+                        "It does what was agreed, and I found nothing to fix."), "findings": found, **out}),
         ]
 
     def answer(self, session: SimulatedSession, text: str) -> None:
@@ -370,6 +383,9 @@ class World:
                 self._does(session, reads(command, "run", "chromium is installed"))
         elif kind == "report":
             report = {"unchecked": [], **given[0]}
+            stage = self.stage_of(session)[0]
+            if self.state == "merge" and stage in LEFT_OUT:
+                report["unchecked"] = LEFT_OUT[stage]
             if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
                 report["finished"] = True
             worked, told = session.uses("report", **report)

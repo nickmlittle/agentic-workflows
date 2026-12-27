@@ -209,6 +209,9 @@ function drawPropose(decision) {
 }
 
 /* The merge */
+/** What several said about the same thing is one point. Their own words can be opened. */
+const drawNobody = (it, key) => fact('?', 'unsure', !it.said ? [it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` ${it.by.includes(' and ') ? 'Say' : 'Says'} ${it.by}.`)]
+  : opens(key, h('span', {}, h('b', {}, `${it.head} `), it.text), it.said.length === 1 ? 'One said so' : `${it.said.length} said so`, h('ul', { class: 'words' }, it.said.map((one) => h('li', {}, h('b', {}, `${[one.by.replace(/^t/, 'T'), one.at].filter(Boolean).join(', ')}: `), one.text)))));
 function drawMerge(decision, one) {
   const { about } = decision, asks = work.mergeAsks(decision, one), all = filesAt(one, about.sha), since = asks.changedSince ? filesAt(one, about.sha, { since: asks.changedSince }) : null, added = approvalOf(one)?.words.trim(), { agreed } = one.task;
   const what = work.firstLines(agreed.what), found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
@@ -219,7 +222,8 @@ function drawMerge(decision, one) {
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, 'As you approved it.'),
       opens(`${decision.id}files`, 'What\'s different in it', all && !all.problem ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
-    sec('Nobody checked', facts(asks.nobody.map((it) => fact('?', 'unsure', it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` Says ${it.by}.`))))),
+    sec('Nobody checked', facts(asks.nobody.map((it, i) => drawNobody(it, `nobody${i}${decision.id}`))),
+      asks.nobody.some((it) => it.said) && h('p', { class: 'muted' }, 'The last reviewer put together what others said about the same thing. Open one to read each in its own words.')),
     asks.says.length > 0 && sec('What the agents say they looked at on a screen', facts(asks.says.map((it) => fact('-', '', h('b', {}, `${it.by}: `), it.text)))),
     sec(asks.works ? `ae checked, for ${asks.sha}` : 'ae checked nothing about how it works', drawChecks(asks.checked, decision.id)),
     sec(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${count(found) ? many(count(found), 'thing') : 'nothing to fix'}` : 'There was no review', count(found) > 0 && opens(`${decision.id}found`, `${came}.`, 'Show each', drawFindings(one, found, decision.id))),

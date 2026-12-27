@@ -449,7 +449,7 @@ export function mergeAsks(decision, work) {
   if (!works) nobody.push({ head: 'Whether it works.', text: about.checked ? 'The checks haven\'t passed for this commit.' : 'This project has no checks, so ae checked nothing.' });
   for (const name of about.skipped || []) nobody.push({ head: `The ${name}.`, text: 'You said that it can be skipped.' });
   if (!about.seen?.length) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
-  for (const one of (about.unchecked || []).filter((one, i, all) => all.findIndex((each) => each.text === one.text) === i)) { const stage = work.stages.find((each) => each.name === one.stage); const [head, rest] = halves(one.text); nobody.push({ head: rest ? `${head}.` : '', text: rest || one.text, by: byline(stage) }); }
+  nobody.push(...together(work, about.unchecked || []));
   const mark = works ? '✓' : '-', checks = [];
   if (about.checked && ran) checks.push({ mark: ran.passed ? '✓' : '!', code: true, text: ran.data.command, words: gave(ran), out: ran.data.said || '' });
   checks.push(about.fits ? { mark, text: `It goes into ${work.task.agreed.into} without conflicts` } : { mark: '!', text: 'It can\'t go in as it is' });
@@ -474,6 +474,24 @@ export function mergeAsks(decision, work) {
   };
 }
 const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(stage.name)).replace('review', 'reviewer') : 'builder'}`;
+
+/** What nobody checked, by what it's about. The last reviewer says which remarks belong together, by the numbers it was
+ *  given: those of the stages before it, and then its own. That's an agent's word, so whatever it leaves out, gets wrong or
+ *  names twice makes no difference to this: each remark is there exactly once, with who said it. */
+function together(work, all) {
+  const at = (name) => work.stages.findIndex((one) => one.name === name), left = new Set(all), points = [];
+  const read = work.stages.findLast((one) => reviews(one) && one.state === 'done' && reportOf(work, one).together?.length);
+  const numbered = read ? [...all.filter((one) => at(one.stage) < at(read.name)), ...all.filter((one) => one.stage === read.name)] : [];
+  const said = (list) => list.map((one) => { const stage = work.stages[at(one.stage)]; return { by: byline(stage), at: !stage || reviews(stage) || stage.name === 'build' ? '' : `at ${theStage(stage)}`, text: one.text }; });
+  const take = (list) => { const texts = list.map((one) => one.text), whole = all.filter((one) => left.has(one) && texts.includes(one.text)); whole.forEach((one) => left.delete(one)); return said(whole); };
+  for (const { head, text, of } of read ? reportOf(work, read).together : []) {
+    const mine = head.trim() && of.map((one) => /^\s*#?(\d+)\.?\s*$/.exec(one)?.[1]).filter(Boolean).map((n) => numbered[n - 1]).filter((one) => left.has(one));
+    if (mine?.length) points.push({ head: end(head), text, said: take(mine) });
+  }
+  for (const one of all) if (left.has(one)) { const [head, rest] = halves(one.text), own = take([one]); points.push({ head: rest ? `${head}.` : '', text: rest || one.text, by: and([...new Set(own.map((each) => each.by))]) }); }
+  return points;
+}
+const reportOf = (work, stage) => triesOf(work, stage).findLast((one) => one.state === 'finished')?.said || {};
 
 /** What came of the owner's answer to a question about work. */
 export function result(decision, work) {

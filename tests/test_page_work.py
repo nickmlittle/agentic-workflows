@@ -445,3 +445,63 @@ def test_what_it_asks_when_it_cannot_go_on(how, tries, head):
     this["evidence"] = [saw("checks", "build")]
     if how == "signed out":
         assert r("w.heldAsks(d, one, tools).note", d=asked, one=this, tools=TOOLS).startswith("The build is finished and checked.")
+
+
+# What nobody checked, put together by the last reviewer
+
+
+def merging(together, *first, own=("Safari.",), after=()):
+    """The question about the merge. Those before the second review said `first`, each as (stage, text)."""
+    tries = [attempt("build"), attempt("first review"), attempt("fix"),
+             attempt("second review", said={"summary": "Fine.", "unchecked": list(own), "together": together})]
+    told = [{"stage": stage, "text": text} for stage, text in [*first, *(("second review", one) for one in own), *after]]
+    asked = question("merge", sha=SHA, reviewed=SHA, checked=True, fits=True, main=[], skipped=[], seen=[{"stage": "build", "text": "All of it"}], unchecked=told)
+    this = work("done", tries, [saw("checks", "second review")], decisions=[asked], do="owner", skipped=["final fixes"] if not after else [])
+    return r("w.mergeAsks(q, one).nobody", one=this, q={**asked, "options": [{"id": "yes", "label": "Yes"}]})
+
+
+FIRST = (("build", "I had no phone."), ("first review", "A real phone wasn't tried."), ("fix", "The clocks. No test for it."))
+
+
+def texts(points):
+    """Every remark on the screen, in the agents' own words."""
+    return sorted(text for one in points for text in ([each["text"] for each in one["said"]] if "said" in one
+                                                     else [f"{one['head']} {one['text']}".strip()]))
+
+
+EVERY = sorted([text for _, text in FIRST] + ["Safari."])
+
+
+def test_what_several_said_about_the_same_is_one_point_with_each_ones_own_words():
+    phone, *rest = merging([{"head": "On a real phone", "text": "Only a narrow window.", "of": ["1", "2"]}], *FIRST)
+    assert (phone["head"], phone["text"]) == ("On a real phone.", "Only a narrow window.")
+    assert phone["said"] == [{"by": "the builder", "at": "", "text": "I had no phone."},
+                             {"by": "the first reviewer", "at": "", "text": "A real phone wasn't tried."}]
+    assert [(one["head"], one["text"], one["by"]) for one in rest] == [
+        ("The clocks.", "No test for it.", "the builder"), ("", "Safari.", "the second reviewer")]
+
+
+def test_its_own_remarks_go_on_with_the_numbers():
+    (one, *_) = merging([{"head": "Browsers", "text": "", "of": ["3", "4"]}], *FIRST)
+    assert one["said"] == [{"by": "the builder", "at": "at the fix", "text": "The clocks. No test for it."},
+                           {"by": "the second reviewer", "at": "", "text": "Safari."}]
+
+
+@pytest.mark.parametrize("together", [
+    None, [], [{"head": "All", "text": "", "of": []}], [{"head": "Phone", "text": "", "of": ["99", "0", "-1", "one", "", "1.5"]}],
+    [{"head": "Phone", "text": "", "of": ["1", "2", "2", "1"]}, {"head": "Again", "text": "", "of": ["2", "#3.", "1"]}],
+    [{"head": " ", "text": "", "of": ["1", "2", "3", "4"]}], [{"head": "All", "text": "", "of": ["1", "2", "3", "4", "5"]}],
+])
+def test_whatever_the_reviewer_makes_of_it_each_remark_is_there_exactly_once(together):
+    assert texts(merging(together, *FIRST)) == EVERY
+
+
+def test_what_came_after_that_review_stands_by_itself():
+    points = merging([{"head": "Phone", "text": "", "of": ["1", "2", "5"]}], *FIRST, after=[("final fixes", "The boxes.")])
+    assert texts(points) == sorted([*EVERY, "The boxes."]) and [one["text"] for one in points if "said" not in one][-1] == "The boxes."
+
+
+def test_the_same_words_from_two_are_shown_once_with_both():
+    points = merging(None, ("build", "A real payment."), ("fix", "A real payment."), ("first review", "A real payment."))
+    assert [(one["text"], one["by"]) for one in points][0] == ("A real payment.", "the builder and the first reviewer")
+    assert len(points) == 2

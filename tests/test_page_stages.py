@@ -164,3 +164,17 @@ def test_old_records_can_still_be_shown():
                                                          saw("checks", "build", 1, sha=SHA, command="make check", said="9 passed")], state="done", tidied="yes")
     got = screen("for (const one of [...steps()].map((each) => each.attrs['data-step'])) { await go(one); out.push([one, on(), head() !== '']); }", old)
     assert len(got) == 9 and all(name == there and drawn for name, there, drawn in got)
+
+
+def test_the_merge_question_has_each_point_with_the_words_of_whoever_said_so():
+    said = [("build", "No <i>phone</i>."), ("second review", "A phone.")]
+    asked = {**question("merge", sha=SHA, reviewed=SHA, checked=True, fits=True, main=[], skipped=[], seen=[],
+                        unchecked=[{"stage": stage, "text": text} for stage, text in said]), "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]}
+    last = attempt("second review", said={"summary": "Fine.", "unchecked": ["A phone."], "together": [
+        {"head": "On a real <b>phone</b>", "text": "Only a narrow window.", "of": ["1", "2"]}]})
+    this = work("done", [attempt("build"), attempt("first review"), last], [saw("checks", "second review", **PASSED)],
+                decisions=[asked], do="owner", skipped=["fix", "final fixes"])
+    on, point = screen("out.push(on(), view.querySelectorAll('.facts > li, .facts li').map((one) => one.textContent).find((one) => one.includes('On a real')));", this)
+    assert on == "done"
+    assert point == ("?On a real <b>phone</b>. Only a narrow window.2 said soClose"
+                     "The builder: No <i>phone</i>.The second reviewer: A phone.")
