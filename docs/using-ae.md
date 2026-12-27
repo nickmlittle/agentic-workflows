@@ -126,7 +126,9 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
-**"/fresh" starts a fresh lead** when a conversation gets long. It's told what's on record, and can look up the rest. It says so when something isn't recorded.
+**Type "/" to see the commands**, each with what it does.
+
+**"/fresh" starts a fresh lead** when a conversation gets long. Everything said so far stays on the page. The new lead is told what's on record, and can look up the rest. It says so when something isn't recorded.
 
 **A project can be only a conversation**, without a folder or git, such as for moving house. `ae` then keeps a folder for it, and the lead may write notes there if you say yes.
 

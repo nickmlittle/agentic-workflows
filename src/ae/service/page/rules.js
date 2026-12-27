@@ -189,3 +189,6 @@ export const inPlace = (path) => path.replace(/^.*[\\/]service[\\/]places[\\/][^
 
 /** The last part of a path, on a Mac or Windows. */
 export const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || '';
+
+/** The commands that what's in the box can still become, or null if it isn't the beginning of one, such as a path. */
+export const commandsFor = (typed, names) => (/^\/[^\s/]*$/.test(typed) ? names.filter((name) => name.startsWith(typed.toLowerCase())) : null);

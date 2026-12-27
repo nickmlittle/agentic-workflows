@@ -104,10 +104,11 @@ async function tell(name, given) {
 }
 
 /* ---- what the owner does ---- */
+/* Each with a few words for beside its button, and what it does for the list that "/" opens */
 const COMMANDS = [
-  ['/where', 'Where things stand', () => send('Where do things stand?')],
-  ['/refine', 'Go through the backlog together', () => send('Let\'s refine the backlog.')],
-  ['/fresh', 'Start the lead afresh. It keeps what it knows', async () => { if (look(ui.view).working) hint('Once it\'s finished, or after you stop it.'); else { ui.stuck = true; await tell('fresh', { conversation: ui.view }); } return true; }],
+  ['/where', 'where things stand', 'Asks the lead where things stand.', () => send('Where do things stand?')],
+  ['/refine', 'go through the backlog', 'Asks the lead to go through the backlog with you.', () => send('Let\'s refine the backlog.')],
+  ['/fresh', 'start a new lead', 'Starts a new lead, for when the conversation gets long. Everything said so far stays on this page. The new lead begins with your decisions, the open tickets and the last messages, and can look up the rest.', async () => { if (look(ui.view).working) hint('Once it\'s finished, or after you stop it.'); else { ui.stuck = true; await tell('fresh', { conversation: ui.view }); } return true; }],
 ];
 async function send(words) {
   const p = look(ui.view), typed = words.trim();
@@ -115,7 +116,7 @@ async function send(words) {
   if (typed.startsWith('/')) {
     const one = COMMANDS.find(([name]) => name === typed.toLowerCase());
     if (!one) { hint(`There's no ${typed.split(/\s/)[0]}. There's ${COMMANDS.map(([name]) => name).join(', ')}.`); return false; }
-    return one[2]();
+    return one[3]();
   }
   if (!canSend(p)) { hint(`It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`); return false; }
   if (p.asks && rules.likeAnAnswer(typed)) { hint('That doesn\'t answer the question above. Use its own choices, so that a yes can\'t land on something else.'); place(true); return false; }
@@ -180,6 +181,7 @@ async function toAddress() {
 const noteAddress = (stay) => { if (location.hash.slice(1) !== addressOf()) history[stay ? 'replaceState' : 'pushState'](null, '', addressOf() ? `#${addressOf()}` : location.pathname); };
 /** Opens the work or the inbox. */
 function goDesk(desk, stay) {
+  shut(); menu.left = false;
   const same = ui.desk?.what === desk.what && ui.desk.task === desk.task;
   if (!same || desk.what !== 'inbox') ui.visit.clear();
   ui.view = ''; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
@@ -192,6 +194,7 @@ function goDesk(desk, stay) {
   else $(desk.what === 'inbox' ? 'list' : 'steps').querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
 }
 function go(id, stay) {
+  shut(); menu.left = false;
   ui.desk = null; ui.visit.clear();
   ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = '';
   if (id) {
@@ -448,7 +451,7 @@ function drawDock(p) {
   $('stop').hidden = !p.working || Boolean(ui.down);
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything' : `Say anything to ${p.name}'s lead`;
-  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, words, run]) => button(name, () => { hint(''); run().then(() => changed()); }, '', { title: words })), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : 'Shift+Enter for a new line'));
+  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : 'Shift+Enter for a new line'));
 }
 function hint(words) { ui.hint = words; }
 
@@ -470,13 +473,42 @@ function typed() {
   grow();
 }
 const toBox = () => { if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
-box.oninput = () => { typed(); if (ui.hint) { hint(''); drawDock(current); } };
+box.oninput = () => { typed(); offer(); if (ui.hint) { hint(''); drawDock(current); } };
+
+/* The list of commands, for as long as what's in the box can become one. The keyboard stays in the box */
+const menu = { names: null, at: 0, left: false }; // what's listed, the marked one, and whether they closed it with Escape
+function offer() {
+  const names = rules.commandsFor(box.value, COMMANDS.map(([name]) => name));
+  if (!names) { shut(); menu.left = false; return; }
+  if (menu.left || String(names) === String(menu.names) && names.length) return;
+  const none = `No command begins with ${box.value}.`;
+  menu.names = names;
+  $('commands').hidden = false;
+  $('commands').replaceChildren(names.length ? h('ul', { id: 'commandlist', role: 'listbox', 'aria-label': 'Commands' }, COMMANDS.filter(([name]) => names.includes(name)).map(([name, , words], i) => h('li', { id: `command${i}`, role: 'option', onclick: () => { mark(i); $('line').requestSubmit(); }, onmousemove: () => mark(i) }, h('b', {}, name), h('span', {}, words)))) : h('p', {}, none));
+  if (names.length) { box.setAttribute('aria-controls', 'commandlist'); mark(0); } else unmark();
+  say(names.length > 1 ? `${names.length} commands. Up and down choose, Enter takes one.` : names.length ? '1 command. Enter takes it.' : none);
+}
+function mark(i) {
+  menu.at = i;
+  [...$('commandlist').children].forEach((el, n) => { el.setAttribute('aria-selected', String(n === i)); if (n === i) el.scrollIntoView({ block: 'nearest' }); });
+  box.setAttribute('aria-activedescendant', `command${i}`);
+}
+const unmark = () => { box.removeAttribute('aria-controls'); box.removeAttribute('aria-activedescendant'); };
+function shut() {
+  if (!menu.names) return;
+  menu.names = null;
+  $('commands').hidden = true; $('commands').replaceChildren();
+  unmark(); say('');
+}
+box.onblur = () => { if (document.activeElement !== box) shut(); }; // not when they only went to another window
+$('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();
-  const words = box.value, id = ui.view;
+  const words = box.value, id = ui.view, command = menu.names?.[menu.at];
+  shut(); menu.left = false;
   hint('');
   box.value = ''; typed();
-  if (!await send(words)) { // it stays in the box, also if they went elsewhere meanwhile
+  if (!await send(command || words)) { // it stays in the box, also if they went elsewhere meanwhile
     if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
   }
   changed();
@@ -486,6 +518,10 @@ $('stop').onclick = stop;
 const choices = () => [...(tail()?.querySelectorAll('.choices button, .changes input, .field input, .field textarea, select, .do button:not(:disabled)') || [])];
 box.onkeydown = (e) => {
   if (e.isComposing) return;
+  const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey, some = menu.names?.length, move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (menu.names && plain && e.key === 'Escape') { e.preventDefault(); shut(); menu.left = true; return; }
+  if (some && plain && move) { e.preventDefault(); mark((menu.at + move + some) % some); return; }
+  if (some && plain && e.key === 'Tab') { e.preventDefault(); $('line').requestSubmit(); return; }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } else if (e.key === 'ArrowUp' && !box.value && choices().length) { e.preventDefault(); choices().at(-1).focus(); }
 };
 document.addEventListener('keydown', (e) => {

@@ -784,6 +784,48 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   border-radius: 6px;
   background: var(--deep);
 }
+/* What "/" opens. It lies over the conversation, so that nothing moves */
+#line {
+  position: relative;
+}
+#commands {
+  position: absolute;
+  inset-inline: -1px;
+  inset-block-end: calc(100% + 7px);
+  z-index: 2;
+  max-height: 50dvh;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised);
+}
+#commands li {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 7px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#commands li[aria-selected="true"] {
+  background: var(--fill);
+}
+#commands b {
+  font-weight: 650;
+}
+#commands span, #commands p {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+#commands li[aria-selected="true"] span {
+  color: var(--ink);
+}
+#commands p {
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+}
 #line:focus-within {
   border-color: var(--ink);
 }
@@ -841,6 +883,11 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 }
 #keys button {
   min-height: 32px;
+  color: var(--ink);
+}
+#keys button span {
+  color: var(--quiet);
+  font: var(--small);
 }
 #keys button:hover {
   color: var(--ink);
@@ -941,7 +988,28 @@ details[open] > summary .shut, details:not([open]) > summary .open {
     min-height: 44px;
     margin-block: -10px;
   }
+  /* what each does is under it, as there's no room beside it */
+  #keys {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
+    align-items: start;
+    gap: 0 14px;
+  }
   #keys button {
+    min-height: 44px;
+    padding-block: 5px;
+  }
+  #keys button span {
+    display: block;
+    font-size: 13px;
+    line-height: 17px;
+  }
+  #hint.loud {
+    grid-column: 1 / -1;
+  }
+  #commands li {
+    grid-template-columns: minmax(0, 1fr);
     min-height: 44px;
   }
   #keys:not(:has(.loud)) #hint {
