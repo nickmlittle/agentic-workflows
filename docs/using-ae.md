@@ -234,7 +234,7 @@ On the page it's one line at the top of your talk with the lead, so the talk goe
 The question about the merge names one commit. It keeps apart what `ae` checked, what the agents say and what nobody checked. If nobody reviewed the last changes, it says so in the choice itself.
 
 - **One piece of work at a time,** over all your projects. Another that you approved waits until the first is merged or stopped, also while the first waits for you.
-- **It asks when it can't go on:** an agent failed three times or says that it isn't finished, the AI tool is missing or signed out, or something is in the way of the merge. You can have it carry on, use the other AI tool, skip a review, or stop the work.
+- **It asks when it can't go on:** an agent failed three times or says that it isn't finished, a stage has begun ten times for whatever reason, the AI tool is missing or signed out, or something is in the way of the merge. You can have it carry on, use the other AI tool, skip a review, or stop the work.
 - **It never changes the AI tool by itself.** If you choose the other one when it asks, that's your yes to exactly that: for one review, or for all the building from then on. If a usage limit is reached, it waits and goes on with the same tool, unless you choose the other.
 - **If main moved on and the work no longer fits,** a builder repairs it by itself, at most twice in a row. Your earlier yes doesn't count for the result: you're asked again, and told that nobody reviewed the repair.
 - **You can want something else first** when you're asked about the merge. Someone builds that, and you're asked again.
