@@ -27,7 +27,7 @@ from ae.rules import workflow
 from ae.service import checks, copies, workers
 from ae.service.known import with_folders
 from ae.service.store import Store
-from ae.settings import load_project
+from ae.settings import data_dir, load_project
 from ae.worktrees import Base, Worktree, _ask, _contains, _git, _git_folders, _why, _without_hooks
 
 Row = Mapping[str, Any]
@@ -73,6 +73,11 @@ class Moved(AeError):
 
 class NoMachine(AeError):
     """GitHub's checks wait for a machine that doesn't come."""
+
+
+def _begun(task: str) -> Path:
+    """That its checks began, and for which commit. In ae's own folder, where no agent can write."""
+    return data_dir() / "service" / "checks" / task
 
 
 class Merging:
@@ -166,6 +171,9 @@ class Merging:
             told = {"command": command}
             _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
             (tell or self.tell)(f"Running the checks: {command}")
+            begun = _begun(task)  # from here on, what's loose there is theirs, also if ae is killed
+            begun.parent.mkdir(parents=True, exist_ok=True)
+            begun.write_text(f"{sha} {command}", encoding="utf-8")
             ran = checks.run(
                 command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
                 stop=stop or self.stop,
@@ -181,6 +189,7 @@ class Merging:
                 **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
                 "held": not checks.not_held(), "left": left if after == sha else "",
             }, last)
+            begun.unlink(missing_ok=True)
             if (after != sha or left) and not beside:
                 self._look(self.store.work(task))
             return seen
@@ -360,8 +369,30 @@ class Merging:
     # Looking.
 
     def _look(self, work: workflow.Work) -> Row:
+        task = work.task["id"]
         sha, why = self._there(self._tree(work))
-        return self.store.saw(work.task["id"], workflow.LOOK, sha, not why, {"why": why}, _last(work))
+        if why:
+            self._cut_off(work, sha, why)
+        seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why}, _last(work))
+        _begun(task).unlink(missing_ok=True)  # what's loose from now on is someone else's
+        return seen
+
+    def _cut_off(self, work: workflow.Work, sha: str, left: str) -> None:
+        """Checks that ran beside a review, or right after it, and never got to their end. What they had there
+        at that moment can't hold up the review, so it goes to whoever builds next."""
+        task, command, last = work.task["id"], work.task["agreed"]["checks"], _last(work)
+        try:
+            begun = _begun(task).read_text(encoding="utf-8") == f"{sha} {command}"
+        except (OSError, ValueError):
+            return
+        told = {"command": command, "code": None, "said": "", "seconds": 0.0, "held": not checks.not_held(), "left": left,
+                "why": f"ae was stopped in the middle of them. {left}", "cut": True}
+        ran = work.seen(workflow.CHECKS, sha=sha)
+        if (
+            begun and work.stage["plan"]["role"] == workflow.REVIEWER and (not ran or ran["data"].get("cut"))
+            and not workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told)
+        ):
+            self.store.saw(task, workflow.CHECKS, sha, False, told, last)
 
     def _there(self, tree: Worktree) -> tuple[str, str]:
         """The commit that's in the worktree, and why that isn't all of it."""

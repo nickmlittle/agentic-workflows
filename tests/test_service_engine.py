@@ -1288,6 +1288,32 @@ def test_after_a_stop_only_what_was_not_done_is_done_again(approved, slow, ran, 
         assert "and it passed. Don't run it again." in again.got[0]
 
 
+@pytest.mark.parametrize("review_is_over", [False, True])
+@pytest.mark.parametrize("how", ["stopped", "ae ends", "ae is killed"])
+def test_what_checks_that_were_cut_off_left_goes_to_the_next_builder(approved, slow, how, review_is_over):
+    """A test can have a file there for a moment. It's in nobody's way, and ae deletes nothing."""
+    reviewer = reviewing(approved, slow)
+    (approved.folder / "half.txt").write_text("a test was writing this")
+    if review_is_over:
+        approved.reviews(reviewer, "first review")
+        approved.until(lambda: not approved.works._agent)
+    {"stopped": lambda: approved.works.hold(approved.task), "ae ends": approved.again, "ae is killed": approved.killed}[how]()
+    slow.go.set()
+    builds, approved.finds = approved.builds, [[], []]
+
+    def then(session, stage, **report):
+        if stage == "fix":
+            (session.start.folder / "half.txt").unlink()
+        builds(session, stage, **report)
+
+    approved.builds = then
+    if how == "stopped":
+        approved.works.carry_on(approved.task)
+    approved.goes_all_the_way()
+    (fix,) = [text for _, text in approved.asked if "half.txt" in text]
+    assert "stopped in the middle" in fix and "they failed" not in fix and approved.stages()[2] == ("fix", "done")
+
+
 def test_letting_it_go_on_while_both_are_going_stops_neither(approved, slow):
     reviewer = reviewing(approved, slow)
     approved.works.carry_on(approved.task)

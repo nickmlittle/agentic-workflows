@@ -537,6 +537,44 @@ def test_beside_a_reviewer_what_they_gave_is_kept_and_nothing_is_looked_at(here,
     assert workflow.next_step(here.work) == workflow.Step("start", "first review")  # the file isn't in its way
 
 
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_file_counts_as_left_by_the_checks_only_if_they_had_begun(here, ran, git, begun):
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+
+    def cut_off(folder):
+        raise checks.Stopped
+
+    ran.does = cut_off
+    if begun:
+        with pytest.raises(checks.Stopped):
+            here.merging.check(here.task, beside=True)
+    here.again()  # so it isn't only in memory
+    here.store.ended(attempt["id"], "lost") if here.work.going else None
+    loose_file(here.folder, git)
+    here.merging.look(here.task)
+    seen = here.work.seen("checks", sha=here.work.sha)
+    assert bool(seen) == begun
+    if begun:
+        assert not seen["passed"] and seen["data"]["cut"] and "forgotten.txt" in seen["data"]["left"]
+        assert workflow.next_step(here.work) == workflow.Step("start", "first review")
+    else:
+        assert "forgotten.txt" in workflow.next_step(here.work).why
+
+
+def test_checks_that_were_cut_off_and_left_nothing_just_run_again(here, ran, git):
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+    does, ran.does = ran.does, lambda folder: (_ for _ in ()).throw(checks.Stopped())
+    with pytest.raises(checks.Stopped):
+        here.merging.check(here.task, beside=True)
+    here.store.ended(attempt["id"], "stopped")
+    here.merging.look(here.task)
+    loose_file(here.folder, git)  # from here on it's someone else's
+    here.merging.look(here.task)
+    assert not here.work.seen("checks") and "forgotten.txt" in workflow.next_step(here.work).why
+
+
 def test_beside_a_reviewer_they_only_run_on_what_it_reads(here, ran):
     here.go("start first review")
     here.store.start(here.task, here.work.sha)
