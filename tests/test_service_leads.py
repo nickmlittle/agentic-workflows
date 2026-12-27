@@ -721,12 +721,14 @@ def test_a_message_sent_just_as_the_session_ends_goes_to_the_next_by_itself(benc
     bench.say(chat, "Beans?")
     bench.hears(chat, "Beans?")
     bench.idle()
-    ends_just_before(bench.tool.last)
     bench.tool.lost = lost
-    bench.say(chat, "Peas?")
-    bench.hears(chat, "You said: Peas?")
-    bench.idle()
-    assert got(bench) == ["Beans?", "Peas?"] and bench.tool.last.resumed is not lost
+    for text in ["Peas?", "Corn?"]:  # each time, and not only the first
+        ends_just_before(bench.tool.last)
+        bench.say(chat, text)
+        bench.hears(chat, f"You said: {text}")
+        bench.idle()
+        assert bench.tool.last.resumed is not lost
+    assert got(bench) == ["Beans?", "Peas?", "Corn?"]
     assert bench.store.waiting(chat) == [] and cant_start(bench, chat) == []
 
 
