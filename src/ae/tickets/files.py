@@ -38,7 +38,7 @@ class Files(tickets.Store):
 
     def open_tickets(self) -> list[tickets.Ticket]:
         found = [self.show(str(number)) for number in self._numbers()]
-        return [ticket for ticket in found if ticket.status != "done"]
+        return [ticket for ticket in found if ticket.status not in tickets.CLOSED]
 
     def show(self, ticket: str) -> tickets.Ticket:
         path = self._path(ticket)
@@ -58,15 +58,21 @@ class Files(tickets.Store):
         return self.show(ticket)
 
     def comment(self, ticket: str, text: str) -> None:
-        at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self._change(
-            ticket,
-            lambda content, _: f"{content.rstrip()}\n\n## Comment {at}\n\n{_escape(text)}\n",
-        )
+        self._change(ticket, lambda content, _: _add_comment(content, text))
 
     def set_status(self, ticket: str, status: str) -> None:
         tickets.check_status(status)
+        tickets.check_not_dropped(status)
         self._change(ticket, lambda content, path: _set(content, "status", status, path))
+
+    def drop(self, ticket: str, reason: str, replaced_by: tuple[str, ...] = ()) -> None:
+        why = tickets.why_dropped(ticket, reason, replaced_by)
+        for other in replaced_by:
+            self._path(other)
+        self._change(
+            ticket,
+            lambda content, path: _add_comment(_set(content, "status", "dropped", path), why),
+        )
 
     def edit(self, ticket: str, changes: tickets.Changes) -> None:
         changes.check()
@@ -241,6 +247,11 @@ def _set(content: str, name: str, value: str, path: Path) -> str:
     else:
         head.append(line)
     return "\n".join([FENCE, *head, FENCE, rest])
+
+
+def _add_comment(content: str, text: str) -> str:
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"{content.rstrip()}\n\n## Comment {at}\n\n{_escape(text)}\n"
 
 
 def _set_text(content: str, text: str, path: Path) -> str:
