@@ -48,6 +48,7 @@ export const saidYes = (work) => said(lastMerge(work));
 
 /** What the checks gave, in a few words. They count by how they ended: what they printed could say anything. */
 export function gave(ran) {
+  if (ran.data.cut) return 'stopped halfway'; // when ae was
   const found = (ran.data.said || '').split('\n').findLast((line) => /\b\d+ (tests? )?(passed|failed)\b/.test(line));
   const words = found?.match(/\b\d+ (?:tests? )?(?:passed|failed)\b(?:, \d+ \w+)*/)?.[0] || '';
   const bad = /\b(?!0 failed)\d+ (?:tests? )?failed\b/.test(words);
@@ -110,7 +111,9 @@ export function checked(work, stage) {
   if (reviews(stage)) {
     if (last.sessions?.length && last.how !== 'not new') add('✓', 'This reviewer had no part in the work before');
     add('✓', `It was given exactly ${short(last.sha)}`);
-    if (there) add(there.passed && there.sha === last.sha ? '✓' : '!', there.passed && there.sha === last.sha ? 'It changed nothing' : 'The work changed during the review');
+    const left = there?.data.why && sawFor(work, last.sha)?.data.left === there.data.why, same = there?.sha === last.sha && (there.passed || left);
+    if (there) add(same ? '✓' : '!', same ? 'It changed nothing' : 'The work changed during the review');
+    if (same && left) add('!', oneLine(`The checks left something behind. ${there.data.why}`));
     return list;
   }
   const from = triesOf(work, stage)[0].sha;

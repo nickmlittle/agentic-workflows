@@ -229,7 +229,7 @@ This is a part of [where `ae` is going](../PRODUCT.md). It works, and the page c
 
 Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and asks you before it merges.
 
-**The checks run while the reviewer reads,** so you don't wait for one and then the other. The builder only runs the tests that go with what it changed, and the reviewer is told what `ae`'s own run gave. If the checks fail during a review, the review is still finished, and the next fix gets both. `ae` never asks you about a merge unless the checks passed on exactly that commit, if the project has any.
+**The checks run while the reviewer reads,** so you don't wait for one and then the other. The builder only runs the tests that go with what it changed, and the reviewer is told what `ae`'s own run gave. If the checks fail during a review, the review is still finished, and the next fix gets both. If `ae` is stopped in the middle of them, a file that a test had there at that moment stays, and the next fix is told of it. `ae` never asks you about a merge unless the checks passed on exactly that commit, if the project has any.
 
 On the page it's one line at the top of your talk with the lead, so the talk goes on as before. Press it to see the stages, what each came to, what `ae` checked and what the agent says. All that needs you is under "needs you" at the top, across your projects. Only a question's own choices answer it: writing "yes" doesn't.
 
@@ -298,7 +298,7 @@ A project's tests may need what's shut, such as looking at other programs or ope
 
 **With Codex on a Mac, a builder can't rename or delete a folder,** only files. That comes with how its sandbox keeps `.env` files shut. So for work that moves folders around, or checks that clear one, choose Claude Code.
 
-**While the checks run in the worktree, a reviewer reads in a copy of its own.** It's a folder next to the worktree with `-review` at the end, with exactly the commit it's asked about. So nothing that a test leaves behind, or changes for a moment, shows up in the review. What's installed in the worktree is linked in there, but no `.env` file, and it's as closed to writing as the rest. If it can't be linked, the reviewer only reads and is told so. `ae` removes the copy after the review. If it can't be removed then, that stops nothing, and `ae` tries again when it starts. A project without checks has no copy.
+**While the checks run in the worktree, a reviewer reads in a copy of its own.** It's a folder next to the worktree with `-review` at the end, with exactly the commit it's asked about. So nothing that a test leaves behind, or changes for a moment, shows up in the review. What's installed in the worktree is linked in there, but no `.env` file, and it's as closed to writing as the rest. If it can't be linked, the reviewer only reads and is told so. `ae` removes the copy after the review. If it can't be removed then, that stops nothing, and `ae` tries again when it starts. A project without checks has no copy. The copy goes by your own git settings, not by those that only this project's `.git/config` has. So if one of those changes files as git reads them, such as a filter, the reviewer sees them without that.
 
 ### What holds a project's checks
 

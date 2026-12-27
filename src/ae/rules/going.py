@@ -137,9 +137,13 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
             "and commit that."
         )
     if "answered" in work.stage["plan"]["shows"]:
+        cut = "checks" in given and given["checks"]["data"].get("cut")
+        if not given["findings"] and cut:
+            return "It's built, and a run of the checks that was cut off left something behind. See to that."
         if not given["findings"]:  # or nobody would have to do this
             return "It's built, and the checks fail. Put that right, and commit it."
-        too = " The checks fail as well: put that right too." if "checks" in given else ""
+        too = "" if "checks" not in given else " See to what the checks left behind too." if cut else (
+            " The checks fail as well: put that right too.")
         return f"It's built, and someone reviewed it. Fix what they found.{too}\n\n{_findings(given['findings'])}"
     return "Build it, and commit it."
 
@@ -196,6 +200,9 @@ def _checks_told(work: Work) -> str:
     if not ran or ran["data"].get("command") != command:
         return (f"ae checks this commit with `{command}`. It's running that now, while you read. Don't wait for it, and "
                 "don't run it yourself: whoever goes on with the work gets what it says.")
+    if ran["data"].get("cut"):
+        return (f"ae ran `{command}` on this commit, but was stopped in the middle, so nobody knows how it ends. Don't "
+                "run it yourself: ae runs it again before anything is merged.")
     told = f"ae ran `{command}` itself, on commit {ran['sha']}, and"
     if ran["passed"]:
         return f"{told} it passed. Don't run it again."
@@ -208,6 +215,12 @@ def _failed(ran: Row) -> str:
     data = ran["data"]
     said = str(data.get("said") or "").strip()[-LONGEST_CHECKS:]
     why = data.get("why") or ""
+    if data.get("cut"):
+        return (
+            "ae ran the checks, but was stopped in the middle of them, so nobody knows how they end. They left this in the "
+            f"worktree: {data.get('left') or ''} If that isn't part of the work, put it back as it was in the commit. ae then "
+            "runs them again."
+        )
     if data.get("code") == 0:  # an agent deletes such files, and then the next run makes them again
         return (
             f"ae ran the checks. They passed, but that doesn't count yet. {why} If such files don't belong in the "

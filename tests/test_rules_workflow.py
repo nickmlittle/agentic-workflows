@@ -1274,6 +1274,18 @@ def test_they_run_beside_a_reviewer_and_nobody_else_and_once_for_a_commit():
     assert not rules.checks_beside(made.work)
 
 
+def test_what_they_gave_counts_beside_a_review_only_for_what_it_reads_and_until_ae_looked():
+    made, agreed = reviewing(), {"command": "make check"}
+    id = made.attempts[-1]["id"]
+    made.attempts[-1]["sha"] = TWO  # it reads another commit than the one that's there
+    assert rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed)
+    made = reviewing()
+    made.ended()
+    assert rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed) == ""
+    made.saw("look", passed=False, why=LEFT)
+    refused(rules.why_not_evidence(made.work, "checks", id, made.work.sha, agreed), "committed")
+
+
 def test_what_they_gave_is_recorded_while_the_reviewer_is_still_at_it():
     made, agreed = reviewing(), {"command": "make check"}
     id = made.attempts[-1]["id"]

@@ -376,6 +376,19 @@ def test_what_is_built_counts_as_checked_only_once_the_checks_passed_on_that_com
     assert ["✓", "make check"] in r(checked, one=this)
 
 
+def test_what_the_checks_left_is_not_a_change_by_the_reviewer():
+    why = "Not committed: half.txt."
+    tries = [attempt("build"), attempt("first review", sha=SHA)]
+    look = saw("look", "first review", passed=False, why=why)
+    cut = saw("checks", "first review", passed=False, command="make check", said="", left=why, cut=True)
+    checked = "w.checked(one, one.stages[1]).map((c) => [c.mark, c.text])"
+    this = work("fix", tries, [cut, look])
+    assert r(checked, one=this)[-2:] == [["✓", "It changed nothing"], ["!", f"The checks left something behind. {why}"]]
+    assert stands(this, "build") == ("unsure", "ae ran the checks: stopped halfway")
+    for evidence in ([look], [{**cut, "data": {**cut["data"], "left": "Something else"}}, look]):
+        assert r(checked, one=work("fix", tries, evidence))[-1] == ["!", "The work changed during the review"]
+
+
 def test_checks_that_fail_during_a_review_are_not_the_reviewers_failure():
     asked = question("held", why="It failed 3 times.")
     tries = [attempt("build"), *(attempt("first review", number, "failed") for number in (1, 2, 3))]

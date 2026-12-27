@@ -316,5 +316,28 @@ def test_a_fix_after_checks_that_failed_is_told_both(weights, says, says_not):
     assert ("It squeaks." in asked) == bool(weights)
 
 
+@pytest.mark.parametrize("weights", [(), ("must fix",)])
+def test_checks_that_were_cut_off_are_never_told_as_failed(weights):
+    one, left = at("first review"), "Not committed: half.txt."
+    one.evidence = [each for each in one.evidence if each["kind"] != workflow.CHECKS]
+    one.began()
+    one.ended("stopped", why="You stopped it.")
+    one.saw(workflow.CHECKS, passed=False, command="make check", why=left, left=left, cut=True, code=None, said="")
+    one.saw(workflow.LOOK, passed=False, why=left)
+    told = going.asked_to_go_on(one.work)
+    assert "stopped in the middle" in told and "fail" not in told
+    one.began()
+    one.ended()
+    one.saw(workflow.LOOK, passed=False, why=left)
+    one.saw(workflow.REVIEW)
+    one.finds(*weights)
+    for each in one.findings:
+        each.update(MUST)
+    one.over()
+    asked = going.asked(one.work)
+    assert left in asked and ("left behind too" if weights else "left something behind") in asked
+    assert "checks fail" not in asked and "they failed" not in asked
+
+
 def test_a_reviewer_in_a_copy_knows_whether_tests_can_run_there():
     assert "a single test can run" in going.about_copy(True) and "only read" in going.about_copy(False)
