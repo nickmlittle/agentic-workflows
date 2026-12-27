@@ -12,7 +12,17 @@ import typer
 from ae import commands
 from ae.errors import AeError
 from ae.settings import ProjectSettings, load_project, load_settings
-from ae.tickets import PRIORITIES, STATUSES, TYPES, Changes, Draft, Store, Ticket, open_store
+from ae.tickets import (
+    PRIORITIES,
+    STATUSES,
+    TYPES,
+    Changes,
+    Draft,
+    Store,
+    Ticket,
+    check_status,
+    open_store,
+)
 from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
@@ -200,6 +210,7 @@ def status(
 ) -> None:
     """Change a ticket's status. Done is delivered. What won't be is dropped, with a reason."""
     ticket = _id(ticket)
+    check_status(status)
     if status == "dropped":
         _drop(ticket, _text(reason or ""), _ids(replaced_by), as_json)
         return

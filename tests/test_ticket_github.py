@@ -125,6 +125,39 @@ def test_an_issue_closed_before_is_not_opened_to_say_the_same(store, github):
     assert store.show("1").status == "dropped"
 
 
+@pytest.mark.parametrize("breaks", ["_change", "_rest"], ids=["reply lost", "close fails"])
+@pytest.mark.parametrize("change", ["drop", "done"])
+def test_one_left_open_while_its_reason_changes_says_so(
+    store, github, monkeypatch, change, breaks
+):
+    """`_change` breaks before the reply to opening it, and `_rest` after."""
+    issue = github.add("One", labels=["dropped"] if change == "done" else [], closed=True)
+    issue.reason = "NOT_PLANNED" if change == "done" else "COMPLETED"
+    attempt = {
+        "drop": lambda: store.drop("1", "Never built."),
+        "done": lambda: store.set_status("1", "done"),
+    }[change]
+    really = getattr(github, breaks)
+
+    def then_break(*args):
+        reply = really(*args)
+        github.broken["PATCH"] = "HTTP 502"
+        return reply
+
+    monkeypatch.setattr(github, breaks, then_break)
+    if change == "drop":
+        monkeypatch.setattr(store, "comment", lambda *_: None)  # so that only the PATCH breaks
+    with pytest.raises(AeError, match="may still be open.*HTTP 502") as error:
+        attempt()
+    assert "again" in error.value.next_step
+    assert issue.state == "OPEN"
+
+    monkeypatch.setattr(github, breaks, really)
+    github.broken.clear()
+    attempt()
+    assert store.show("1").status == ("dropped" if change == "drop" else "done")
+
+
 def test_a_drop_that_stops_after_its_reason_says_so(store, github):
     github.add("One", labels=["ready"])
     github.broken["PATCH"] = "HTTP 502"

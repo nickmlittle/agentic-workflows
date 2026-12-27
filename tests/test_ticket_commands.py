@@ -119,6 +119,15 @@ def test_a_ticket_dropped_without_a_reason_is_told_how(ae, ask):
     assert "--reason" in result.stderr
 
 
+def test_a_status_nobody_knows_is_what_is_wrong_whatever_comes_with_it(ae, ask):
+    ask("new", "One")
+
+    result = ae("ticket", "status", "1", "Dropped", "--reason", "Split.")
+
+    assert result.exit_code == 1
+    assert "'Dropped' isn't a ticket status" in result.stderr
+
+
 def test_nothing_open(ae, ask):
     assert ask("list") == {"tickets": []}
     assert "No open tickets" in ae("ticket", "list").stdout

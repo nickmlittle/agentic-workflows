@@ -250,16 +250,28 @@ class GitHubIssues(tickets.Store):
                 labels.append(status)
             change: dict[str, Any] = {"labels": labels}
             is_closed = issue["state"] == "CLOSED"
+            opens = False
             if status not in tickets.CLOSED:
                 if is_closed:
                     change["state"] = "open"
             elif not is_closed or _ticket(issue).status != status:
                 why = REASONS[status]
                 change.update(state="closed", state_reason=why)
-                if is_closed and issue["stateReason"] != why.upper():
-                    # GitHub ignores a new reason for an issue that's closed already.
+                # GitHub ignores a new reason for an issue that's closed already.
+                opens = is_closed and issue["stateReason"] != why.upper()
+            try:
+                if opens:
                     self._write("PATCH", f"/{ticket}", {"state": "open"})
-            self._check_labels(self._write("PATCH", f"/{ticket}", change), labels)
+                made = self._write("PATCH", f"/{ticket}", change)
+            except AeError as error:
+                if not opens:
+                    raise
+                raise AeError(
+                    f"Ticket {ticket} has to be opened again to change why it's closed, "
+                    f"and may still be open: {error}",
+                    f"Try again, and look with `ae ticket show {ticket}`.",
+                ) from error
+            self._check_labels(made, labels)
 
     def edit(self, ticket: str, changes: tickets.Changes) -> None:
         changes.check()
