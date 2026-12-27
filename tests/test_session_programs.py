@@ -1,9 +1,12 @@
 """Starting, ending and killing the programs of AI tools, with stand-ins that are real programs."""
 
+import _thread
+import collections
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -249,6 +252,29 @@ def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path, first, th
                           timeout=30)
     assert done.returncode == 0 and not done.stderr, done.stderr
     assert done.stdout.strip() == str([(who, 0) for who in theirs])
+
+
+def test_waits_first_for_the_threads_that_have_just_ended(monkeypatch):
+    """There's one second for all of them, and the number of an old one can be another's by now."""
+    waited, others, end = [], [], threading.Event()
+    monkeypatch.setattr(program, "READS_LATE", True)
+    monkeypatch.setattr(program, "_until_gone", waited.extend, raising=False)
+    monkeypatch.setattr(program, "_running", set())
+    monkeypatch.setattr(program, "_note_threads", lambda: None)
+    old, new = threading.Thread(target=int), threading.Thread(target=int)
+    goes_on = threading.Thread(target=end.wait)
+    for thread in (old, new, goes_on):
+        thread.start()
+    old.join(), new.join()
+    _thread.start_new_thread(lambda: (others.append(threading.current_thread()), end.wait()), ())
+    try:
+        assert soon(lambda: others)  # one that Python's `threading` didn't start
+        monkeypatch.setattr(program, "_leaving", collections.deque([goes_on, new, old, *others, new]))
+        program._ae_ends()
+    finally:
+        end.set()
+        goes_on.join()
+    assert waited == [new, old, *others, goes_on]
 
 
 @pytest.mark.skipif(WINDOWS, reason="Windows has no such groups")

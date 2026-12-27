@@ -203,7 +203,9 @@ def _ae_ends() -> None:
     """Agents don't outlive the program that listens to them."""
     stop_all()
     if READS_LATE:
-        _until_gone(sorted(_leaving, key=threading.Thread.is_alive))  # first those that have ended for Python
+        # First those that have ended for Python, and of these the last ones. The number of one that's
+        # long gone can be another thread's by now, and waiting for that would leave no time for the rest.
+        _until_gone(sorted(dict.fromkeys(reversed(_leaving)), key=lambda thread: thread.is_alive()))
 
 
 def end_leftovers() -> None:
