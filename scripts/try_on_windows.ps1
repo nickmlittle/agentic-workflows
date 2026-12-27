@@ -117,9 +117,19 @@ function Read-Git([string[]]$Arguments) {
     return "$said"
 }
 
+# Whether the copy is right in the temporary folder. Windows can write one folder in two ways, as short
+# names like PROGRA~1 show, so this doesn't compare names: a file put in one has to show up in the other.
+function Test-InTemp {
+    $name = "ae-try-$(Get-Random).txt"
+    $mark = Join-Path $env:TEMP $name
+    New-Item -ItemType File -Path $mark | Out-Null
+    try { return Test-Path -LiteralPath (Join-Path (Split-Path $copy -Parent) $name) }
+    finally { Remove-Item -LiteralPath $mark }
+}
+
 # Why this copy isn't removed. Empty if it's the one that was made for this, with nothing of anyone's in it.
 function Get-ReasonToKeep {
-    if ((Split-Path $copy -Parent) -ne (Get-FullPath $env:TEMP) -or (Split-Path $copy -Leaf) -ne 'ae-try') {
+    if ((Split-Path $copy -Leaf) -ne 'ae-try' -or -not (Test-InTemp)) {
         return "it isn't ae-try in the temporary folder"
     }
     if ("$((Get-Item -LiteralPath $copy -Force).Attributes)" -match 'ReparsePoint') { return "it's a link" }
