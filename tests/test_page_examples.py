@@ -135,17 +135,18 @@ def test_asking_for_something_else_at_the_merge_merges_nothing(approved, git, re
     assert r("w.stands(one, one.stages.find((s) => s.name === 'changes 1')).how", one=told(approved)) == "done"
 
 
-def test_ae_stopped_in_the_middle_of_a_stage_says_what_happened_and_goes_on(approved):  # noqa: F811
+@pytest.mark.parametrize("how", ["killed", "again"])
+def test_ae_stopped_in_the_middle_of_a_stage_says_what_happened_and_goes_on(approved, how):  # noqa: F811
     """5. ae is stopped in the middle of a stage and started again: the page says what happened, and the work goes on."""
     approved.tools.does = lambda session, text: None
     approved.says_a_bit(approved.begins())
     (approved.folder / "half.txt").write_text("half\n")
-    approved.killed()
+    getattr(approved, how)()
     approved.begins()
     this = told(approved)
     log = r("w.log(one, one.stages[0], (a) => said[a.id] ?? [], new Map())", one=this, said=said_in(approved))
     told_by_ae = [one["text"] for one in log if one["k"] == "said"]
-    assert told_by_ae[0] == "Cut off when ae stopped."
+    assert len(told_by_ae) == 2 and told_by_ae[0] == "Cut off when ae stopped."
     assert told_by_ae[1].startswith("ae looked first.") and "half.txt" in told_by_ae[1]
     assert "The builder goes on from there" in told_by_ae[1]
     assert line(approved)["words"].startswith("Building, since ")

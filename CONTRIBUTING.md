@@ -116,6 +116,8 @@ After changing what a worker may do, or how its sandbox is set up, also run `uv 
 
 After changing how a piece of work goes on, also run `AE_EVERY_MOMENT=1 uv run pytest tests/test_service_engine_killed.py`, which ends `ae` at every moment there is and takes about three minutes, and `AE_SEEDS=200 uv run pytest tests/test_service_engine_random.py`. Then run `uv run python scripts/try_work.py`: a real Claude Code builds something small there and a real Codex reviews it, in a made-up project. With `--yes --model haiku` it answers itself and takes the least.
 
+After changing how the page shows a piece of work, run `uv run python scripts/try_page.py` and look at it. Its projects and agents are made up, so it takes nothing of your allowance and needs no network, but the service, git and the merge are real. `--list` tells which states it can begin in, and `--still` keeps it there. Look at each in a wide window and at the size of a phone.
+
 To see the page with a real lead, run `uv run --no-project python scripts/try_lead.py`. It has made-up projects, and data of its own.
 
 Tests never open real tools or terminals: use the `standin_tool`, `standin_terminal` and `gh` fixtures. Every test has its own home folder. `tests/own_home.py` fails one that would use your real ae folders, or that ends while a thread it started is still at work: end that thread in the test or its fixture.

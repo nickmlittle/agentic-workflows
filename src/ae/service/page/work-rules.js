@@ -5,6 +5,7 @@
 
 import { items, many, oneLine } from './rules.js';
 
+const AE_STOPPED = 'ae stopped'; // likewise, when it was stopped as it should: if it was killed, the try is `lost`
 export const STOPPED_BY_YOU = 'You stopped it.'; // as the engine says it, see `ae.service.work`
 export const ABOUT_WORK = ['work', 'skip', 'merge', 'held', 'folder'];
 const YES = ['yes', 'unreviewed'];
@@ -146,7 +147,7 @@ export function log(work, stage, entriesOf, decisions, down = false) {
       list.push({ id: it.id, k: 'said', at: it.at, bad: !['interrupted', 'limit'].includes(it.how), text: NOTES[it.how] || it.text || 'It stopped before it was done.' });
     }
     const ran = seen(work, 'checks', one), there = seen(work, 'look', one);
-    if (one.state === 'lost') {
+    if (one.state === 'lost' || one.state === 'stopped' && one.why === AE_STOPPED) {
       if (!cut) tell('cut', 'Cut off when ae stopped.', true);
       if (there) tell('looked', `ae looked first. ${there.passed ? (there.sha === one.sha ? 'Nothing was changed yet.' : `Its changes are in commit ${short(there.sha)}.`) : end(there.data.why || 'Not everything is committed')} The ${role} goes on from there, and nothing is done twice.`);
     } else if (one.how === 'limit') { if (!drawn.some((it) => it.how === 'limit')) tell('limit', NOTES.limit); }
