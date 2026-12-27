@@ -222,6 +222,21 @@ export function heldAsks(decision, work, tools = []) {
 }
 
 /** The merge question, taken apart by who says what. */
+const LINES = 4, LETTERS = 400;
+/** What was agreed, for a place where it can't all be. `more` says that it goes on, so that nobody takes it for all of it. */
+export function firstLines(text) {
+  const all = text.trim(), lines = all.split('\n').filter((one) => one.trim());
+  if (lines.length <= LINES && all.length <= LETTERS) return { text: all, more: false };
+  const start = lines.slice(0, LINES).join('\n');
+  return { text: start.length <= LETTERS ? start : `${start.slice(0, LETTERS).replace(/\s+\S*$/, '')}…`, more: true };
+}
+/** The choices at the start of the work. */
+export const START = { yes: { id: 'yes', name: 'Approve it' }, no: { id: 'no', name: 'Not now' } };
+/** Why nothing can be said to whoever does this stage. Empty if it can. */
+export function whyNotTell(work, stage, question) {
+  if (over(work) || stage !== current(work)) return `The ${roleOf(stage) || 'worker'} has finished, so it can't be sent. You can tell the lead instead.`;
+  return question && !quiet(question, work) ? 'It waits for your answer above. Answer that first, with its own choices.' : '';
+}
 export function mergeAsks(decision, work) {
   const { about, options } = decision, sha = short(about.sha), plain = options.some((one) => one.id === 'yes'), reviewed = work.stages.findLast((one) => reviews(one) && one.state === 'done');
   const reader = TOOL[reviewed?.plan.tool] || '', earlier = work.decisions.findLast((one) => one !== decision && one.id !== decision.id && said(one));
@@ -249,6 +264,7 @@ export function mergeAsks(decision, work) {
     sha, plain, works, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered: wanted && triesOf(work, wanted).findLast((one) => one.said?.summary)?.said.summary || '', nobody, checked: checks, unheard: /No agent heard what you said last: [\s\S]*$/.exec(decision.question)?.[0] || '',
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
+    yes: plain ? { id: 'yes', name: `Merge ${sha}` } : null, no: { id: 'no', name: 'No, don\'t merge it' },
     first: has('first') ? { id: 'first', name: 'I want something else first', detail: 'Then it isn\'t merged. You\'re asked again afterwards.', label: 'What do you want first?', go: 'Don\'t merge, do this first' } : null,
   };
 }

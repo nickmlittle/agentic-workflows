@@ -140,9 +140,9 @@ export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ')
 /** Where one project stands, in a few words: what needs the owner first. */
 export function standing({ entries, list, session, seen, here, folder, work }) {
   const ask = open(list);
-  if (ask) return { you: true, about: ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : '') };
+  const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : ''));
   const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.text) : '';
-  if (work?.you) return { you: true, about };
+  if (ask || work?.you) return { you: true, about: about || asks || folder || '' };
   if (session?.state === 'working') return { work: 'Working', about };
   if (session?.state === 'starting') return { work: 'Starting', about };
   const fresh = entries.filter((one) => one.place > seen && isNews(one)).length;

@@ -215,6 +215,37 @@ def test_something_else_first_that_changed_nothing_says_so_with_the_builders_wor
     assert other["since"] == 'You wanted this first: "Make it green"' and not other["answered"] and other["changedSince"] == OLDER
 
 
+def test_what_was_agreed_is_there_in_full_or_says_that_it_goes_on():
+    def lines(text):
+        return r("w.firstLines(text)", text=text)
+
+    short = "- A tick box.\n- A line on the packing list.\n\n- One in the email."
+    assert lines(short) == {"text": short, "more": False}
+    long = "\n".join(f"- Thing {number}" for number in range(1, 10))
+    assert lines(long) == {"text": "- Thing 1\n- Thing 2\n- Thing 3\n- Thing 4", "more": True}
+    cut = lines("Word " * 300)
+    assert cut["more"] and len(cut["text"]) <= 401 and cut["text"].endswith("Word…")
+
+
+def test_each_button_sends_the_choice_it_names():
+    """What a press sends is decided here, and the page only draws it."""
+    asks = the_merge(merge(options=["yes", "first", "round", "no"]))
+    assert asks["yes"] == {"id": "yes", "name": "Merge a41c0de"} and asks["no"] == {"id": "no", "name": "No, don't merge it"}
+    assert asks["first"]["id"] == "first" and asks["first"]["go"] == "Don't merge, do this first"
+    assert the_merge(merge(options=["unreviewed", "first", "round", "no"]))["yes"] is None
+    assert r("[w.START.yes, w.START.no]") == [{"id": "yes", "name": "Approve it"}, {"id": "no", "name": "Not now"}]
+
+
+def test_nothing_goes_to_a_worker_while_a_question_is_open():
+    going = work("build", [attempt("build", state="going")])
+    tell = "w.whyNotTell(one, one.stages[0], q)"
+    assert r(tell, one=going, q=None) == ""
+    asked = question("permission", what="run")
+    assert "Answer that first, with its own choices" in r(tell, one=going, q=asked)
+    assert r(tell, one=going, q=question("folder", files=[])) == ""  # that one waits for nobody
+    assert "has finished" in r("w.whyNotTell(one, one.stages[0], null)", one=work("fix"))
+
+
 def test_what_an_agent_saw_on_a_screen_is_its_word():
     asks = the_merge(merge(seen=[{"stage": "build", "text": "The tick box, wide and narrow."}]))
     assert not any("screen" in one["text"] for one in asks["nobody"])

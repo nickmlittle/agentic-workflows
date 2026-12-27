@@ -1043,6 +1043,8 @@ select:hover { border-color: var(--ink); }
 #wline button:disabled { cursor: default; opacity: .7; }
 #wline #wstop { color: var(--ink); }
 #wkeys { display: flex; flex-wrap: wrap; gap: 0 2ch; max-width: 720px; min-height: 34px; align-items: center; padding-inline: 14px; color: var(--quiet); font: var(--small); }
+#view .agreed .prose, #log .agreed .prose { font: var(--term); }
+#refused { margin: 0; padding: 10px var(--gutter); border-top: 1px solid var(--fill); background: var(--raised); font: var(--small); color: var(--ink); overflow-wrap: anywhere; }
 #wkeys .loud { flex-basis: 100%; color: var(--ink); }
 #wkeys .end { margin-inline-start: auto; }
 #wkeys button { min-height: 32px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }

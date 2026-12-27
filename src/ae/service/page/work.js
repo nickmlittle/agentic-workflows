@@ -16,6 +16,7 @@ let tools = [];
 const loading = new Map(), files = new Map();
 export const clear = () => { works.clear(); files.clear(); };
 
+const again = new Map();
 export async function fetchWork(task) {
   if (loading.has(task)) { loading.set(task, true); return; } // once more after this
   loading.set(task, false);
@@ -27,7 +28,14 @@ export async function fetchWork(task) {
 }
 export async function fetchTools() { try { ({ tools } = await api.get('tools')); } catch { tools = []; } }
 /** All that isn't over, and merged work that the owner hasn't looked at yet. */
-export const load = () => Promise.all([fetchTools(), ...[...page.kept.tasks.values()].filter((one) => one.state !== 'dropped' && !(one.state === 'done' && hasSeen(one.id))).map((one) => fetchWork(one.id)), ui.desk?.task && page.kept.tasks.has(ui.desk.task) && fetchWork(ui.desk.task)]);
+export const load = () => Promise.all([fetchTools(), ...[...page.kept.tasks.values()].filter((one) => one.state !== 'dropped' && !(one.state === 'done' && hasSeen(one.id))).map((one) => tryWork(one.id)), ui.desk?.task && page.kept.tasks.has(ui.desk.task) && tryWork(ui.desk.task)]);
+/** If one piece of work can't be read, the rest of the page goes on, and this is asked for again. */
+async function tryWork(task) {
+  try { await fetchWork(task); } catch (error) {
+    if (error instanceof api.Down || error instanceof api.Locked) throw error;
+    clearTimeout(again.get(task)); again.set(task, setTimeout(() => { if (!ui.down) tryWork(task).then(() => page.changed()).catch(() => {}); }, 5000));
+  }
+}
 /** What a change was about, before the page takes it in. So a question never comes without its work. */
 export async function follow(changes) {
   const ids = new Set(changes.tasks.map((one) => one.id));
@@ -157,7 +165,7 @@ function pickTool(decision, row, open, same) {
   const value = (tool, model) => `${tool}|${model || 'auto'}`, own = value(row.tool, row.model), all = new Map([[own, row]]);
   for (const one of tools) for (const model of one.models?.length ? one.models : ['auto']) if (!all.has(value(one.name, model))) all.set(value(one.name, model), { tool: one.name, model });
   const list = [...all].sort(([a], [b]) => tools.findIndex((one) => one.name === a.split('|')[0]) - tools.findIndex((one) => one.name === b.split('|')[0])), missing = gone(row.tool);
-  const use = async (e) => { const [tool, model] = e.target.value.split('|'); if (!await page.tell('use', { task: decision.task, role: row.role, tool, model })) page.changed(); };
+  const use = async (e) => { const [tool, model] = e.target.value.split('|'); if (!await page.tell('use', { task: decision.task, role: row.role, tool, model })) page.changed(true); };
   const box = open ? h('select', { 'data-f': `${decision.task}${row.role}`, 'aria-label': row.label, onchange: use }, list.map(([key, one]) => h('option', { value: key, selected: key === own, disabled: Boolean(gone(one.tool)) }, gone(one.tool) ? `${work.toolName(one.tool)} (not on this laptop)` : work.labelOf(one)))) : h('span', {}, work.labelOf(row));
   return h('li', {}, h('b', {}, row.label), box, h('span', { class: `muted ${open && missing ? 'bad' : ''}` }, open && missing ? `${work.toolName(row.tool)} isn't on this laptop. Choose another.` : same ? 'New to the work, but the same kind of AI as the builder. It may miss the same things.' : row.words));
 }
@@ -183,9 +191,9 @@ function limits(decision, open, on = Boolean(decision.about.agreed.network)) {
     free.map((one) => h('p', { class: 'prose' }, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`))];
 }
 function drawPropose(decision) {
-  const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), yes = (words = '') => page.answer(decision, ['yes'], words);
+  const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
   return [whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, decision.about),
-    h('div', { class: 'do' }, button(missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : 'Approve it', () => yes(), 'solid yes', { disabled: Boolean(missing || ui.down), 'data-f': `${decision.task}yes` }), button('Not now', () => page.answer(decision, ['no']), 'solid', { disabled: Boolean(ui.down) }), !missing && button('Approve it, and add something', () => turn(key), 'plain', { 'aria-expanded': String(turned(key)) })),
+    h('div', { class: 'do' }, button(missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : START.yes.name, () => yes(), 'solid yes', { disabled: Boolean(missing || ui.down), 'data-f': `${decision.task}yes` }), button(START.no.name, () => page.answer(decision, [START.no.id]), 'solid', { disabled: Boolean(ui.down) }), !missing && button('Approve it, and add something', () => turn(key), 'plain', { 'aria-expanded': String(turned(key)) })),
     !missing && turned(key) && ownWords(askKey(key), 'What everyone who works on it should know', 'Approve it, with this', yes),
     h('p', { class: 'muted' }, ui.view ? 'Or tell the lead what to change, such as "leave out the email". Merging is asked separately.' : 'To change it, talk to the lead. Merging is asked separately.')];
 }
@@ -193,17 +201,18 @@ function drawPropose(decision) {
 /* The merge */
 function drawMerge(decision, one) {
   const { about } = decision, asks = work.mergeAsks(decision, one), all = filesOf(one, '', about.sha), since = asks.changedSince ? filesOf(one, '', about.sha, { since: asks.changedSince }) : null, { agreed } = one.task;
-  const found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
+  const what = work.firstLines(agreed.what), found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
   const came = [count(fixed) && `${count(fixed)} fixed`, count(left) && `${count(left)} left as ${count(left) === 1 ? 'it is' : 'they are'}: ${left.map((f) => work.halves(f.text)[0].replace(/\.$/, '').replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase())).join(', ')}`, count(notes) && `${count(notes)} too small to have fixed`].filter(Boolean).join(', ');
   const reviews = one.stages.filter((stage) => stage.plan.shows.includes('review') && stage.state === 'done').length;
   return [h('pre', { class: 'exact' }, `${asks.sha}  into  ${agreed.into}`), asks.unheard && h('p', { class: 'prose' }, asks.unheard),
     asks.since && h('section', { class: 'sec' }, h('h4', {}, asks.before ? `Not what you approved before, ${asks.before}` : 'New since you were last asked'), h('p', { class: 'prose' }, asks.since), asks.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(asks.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
-    sec('What changes', opens(`${decision.id}what`, one.task.title, all ? work.sum(all) : 'Show', h('div', { class: 'whole' }, prose(agreed.what), drawFiles(`${decision.id}files`, all)))),
+    sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
+      opens(`${decision.id}files`, h('span', { class: 'muted' }, 'As you approved it.'), all ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
     sec('Nobody checked', facts(asks.nobody.map((it) => fact('?', 'unsure', it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` Says ${it.by}.`))))),
     asks.says.length > 0 && sec('What the agents say they looked at on a screen', facts(asks.says.map((it) => fact('-', '', h('b', {}, `${it.by}: `), it.text)))),
     sec(asks.works ? `ae checked, for ${asks.sha}` : 'ae checked nothing about how it works', drawChecks(asks.checked, decision.id)),
     sec(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${count(found) ? many(count(found), 'thing') : 'nothing to fix'}` : 'There was no review', count(found) > 0 && opens(`${decision.id}found`, `${came}.`, 'Show each', drawFindings(one, found, decision.id))),
-    asks.plain && h('div', { class: 'do' }, button(`Merge ${asks.sha}`, () => page.answer(decision, ['yes']), 'solid yes', { 'data-f': `${decision.id}yes`, disabled: Boolean(ui.down) }), button('No, don\'t merge it', () => page.answer(decision, ['no']), 'solid', { disabled: Boolean(ui.down) })),
+    asks.plain && h('div', { class: 'do' }, button(asks.yes.name, () => page.answer(decision, [asks.yes.id]), 'solid yes', { 'data-f': `${decision.id}yes`, disabled: Boolean(ui.down) }), button(asks.no.name, () => page.answer(decision, [asks.no.id]), 'solid', { disabled: Boolean(ui.down) })),
     choicesOf(decision, asks.plain ? asks.options.filter((it) => !['no', 'round'].includes(it.id)) : asks.options, asks.first), ownOf(decision, asks.first),
     h('p', { class: 'muted' }, `A yes is for ${asks.sha} only. If it changes, you're asked again.`)];
 }
@@ -216,7 +225,7 @@ export function drawAskW(asked) {
   const head = work.headOf(decision, one, tools);
   if (decision.state !== 'open') {
     const no = decision.state === 'withdrawn' || ['no', 'drop', 'change'].includes(decision.choices?.[0]);
-    return h('div', { class: 'ask' }, marked(no ? '-' : '>', '', h('h3', {}, head), h('div', { class: 'body' }, h('p', { class: 'prose' }, work.result(decision, one)), decision.words && h('p', { class: 'prose' }, `You wrote: "${decision.words}"`), kind === 'work' && opens(`${decision.id}was`, 'What it said', 'Show', h('div', { class: 'brief' }, whatWas(decision.about), whoDoes(decision))))));
+    return h('div', { class: 'ask' }, marked(no ? '-' : '>', '', h('h3', {}, head), h('div', { class: 'body' }, h('p', { class: 'prose' }, work.result(decision, one)), decision.words && h('p', { class: 'prose' }, `You wrote: "${decision.words}"`), (kind !== 'work' || one.task.state !== 'proposed') && drafts[askKey(work.keyOf(decision))]?.trim() && h('p', { class: 'muted' }, `You had begun to write: "${drafts[askKey(work.keyOf(decision))].trim()}"`), kind === 'work' && opens(`${decision.id}was`, 'What it said', 'Show', h('div', { class: 'brief' }, whatWas(decision.about), whoDoes(decision))))));
   }
   const asks = kind === 'held' && work.heldAsks(decision, one, tools);
   const body = kind === 'work' ? drawPropose(decision) : kind === 'merge' ? drawMerge(decision, one) : asks ? [asks.exact && h('pre', { class: 'exact' }, asks.exact), asks.text && prose(asks.text), asks.note && h('p', { class: 'muted' }, asks.note), choicesOf(decision, asks.options, asks.own), ownOf(decision, asks.own)] : choicesOf(decision, decision.options);
@@ -399,6 +408,7 @@ export function drawDesk(all) {
   const now = stage && work.stands(one, stage, around(one)), role = stage && work.roleOf(stage), mine = stage && stage === work.current(one) && !work.over(one);
   if (mine && now.how === 'going' && grew && ui.follow && parts.filter((each) => each.it).length > 1) view.scrollTop = view.scrollHeight;
   drawBox(one, stage, now, role, mine);
+  $('refused').hidden = !ui.hint; $('refused').textContent = ui.hint;
 }
 let listed = [];
 function drawList(items = listed) { listed = items; redraw($('list'), drawRows(items)); }
@@ -426,8 +436,9 @@ async function tellWorker(words) {
   const one = deskWork(), stage = stageOn(), role = stage && work.roleOf(stage), question = one && questionOf(one);
   if (!words.trim()) return true;
   if (ui.down) { ui.whint = 'It stays here. Nothing can be sent until ae is back.'; return false; }
-  if (!one || work.over(one) || stage !== work.current(one)) { ui.whint = `The ${role || 'worker'} has finished, so it can't be sent. You can tell the lead instead.`; return false; }
-  if (question && !work.quiet(question, one)) { ui.whint = 'It waits for your answer above. Answer that first, with its own choices.'; $('view').scrollTop = 0; return false; }
+  if (!one || !stage) return false;
+  const why = work.whyNotTell(one, stage, question);
+  if (why) { ui.whint = why; if (stage === work.current(one)) $('view').scrollTop = 0; return false; }
   const talk = talkOf(one, tryOf(one, stage));
   if (!talk) return false;
   try { await api.post('say', { conversation: talk.id, text: words, once: crypto.randomUUID() }); } catch (error) { ui.whint = error.message || 'It stays here. Nothing can be sent until ae is back.'; return false; }
@@ -440,6 +451,7 @@ function stopWorker() {
 }
 
 export function wire() {
+  $('part').addEventListener('click', () => { ui.hint = ''; $('refused').hidden = true; }, true); // why the last press was refused
   after.typed = () => { if (ui.desk?.what === 'inbox') drawList(inbox()); };
   said.oninput = () => { draft(said.dataset.for, said.value); grow(); if (ui.whint) { ui.whint = ''; page.changed(); } };
   $('wline').onsubmit = async (e) => {

@@ -97,7 +97,7 @@ const say = (words) => { $('tell').textContent = words; };
 async function tell(name, given) {
   try { return await api.post(name, given); } catch (error) {
     if (error instanceof api.Down || error instanceof api.Locked) { ui.ready = false; ui.down = error instanceof api.Down ? 'down' : 'locked'; }
-    hint(error.message || 'ae isn\'t running.');
+    hint(ui.desk && ui.down ? '' : error.message || 'ae isn\'t running.'); // on the work it says so already
     changed();
     return null;
   }
