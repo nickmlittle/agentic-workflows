@@ -172,7 +172,7 @@ class Any(Bench):
         assert not set.union(set(), *reviewers) & built
         assert sum(map(len, reviewers)) == len(set.union(set(), *reviewers))
         heard = "\n".join(text for one in self.tools.opened for text in one.got)
-        heard += "\n".join(one["question"] for one in work.decisions if one["kind"] == "merge")  # or they're told
+        heard += "\n".join(one["question"] for one in work.decisions if one["kind"] in ("merge", "work"))  # or they're told
         assert not [words for words in self.said if words not in heard]
         assert not self.open_questions() and self.ticket.status == "done" and not self.folder.exists()
         assert not self.store._db.execute("PRAGMA foreign_key_check").fetchall()

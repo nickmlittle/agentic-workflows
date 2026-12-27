@@ -128,8 +128,23 @@ class Works:
 
     def _ask_to_start(self, task: str) -> None:
         """If that isn't approved or asked already. After an answer that was no yes, it's asked again."""
-        if not workflow.why_not_ask(self.store.work(task), decisions.WORK):
-            self.store.ask_about(task, decisions.WORK)
+        work = self.store.work(task)
+        if not workflow.why_not_ask(work, decisions.WORK):
+            self._ask_for_a_yes(work)
+
+    def _ask_for_a_yes(self, work: workflow.Work) -> Row:
+        """What they said to an agent that never heard it doesn't count for the work as it's proposed now.
+        So the question has it, or it would be gone without a word."""
+        yes = [
+            one["answered"] for one in work.decisions
+            if one["kind"] == decisions.WORK and one["choices"] == [decisions.YES]
+        ]
+        now = [one["id"] for one in work.stages]
+        said = [
+            one for each in work.attempts if each["role"] != workflow.AE and each["stage"] not in now
+            for one in self.store.waiting(self.store.talk_of(each["id"])["id"]) if one["made"] >= max(yes, default="")
+        ]
+        return self.store.ask_about(work.task["id"], decisions.WORK, also=_unheard(said))
 
     def network(self, task: str, on: bool) -> Row:
         """Whether the work may use it, before anything began. The owner is asked again to approve that."""
@@ -249,7 +264,7 @@ class Works:
         """The owner is asked, also if ae was killed just before. After a no, it's over."""
         task = work.task["id"]
         if workflow.next_step(work).do == workflow.ASK:
-            self.store.ask_about(task, decisions.WORK)
+            self._ask_for_a_yes(work)
             return True
         asked = [one for one in work.decisions if one["kind"] == decisions.WORK][-1]
         if asked["state"] == "answered" and asked["choices"] == [decisions.NO]:
@@ -299,9 +314,8 @@ class Works:
             if self.merging.catch_up(task):
                 return True
             # No agent comes after this by itself, such as when they skipped the one that they said it to.
-            said = " ".join(f"“{one['text'].strip()}”" for one in self._not_heard(work)[0])
-            return self.store.ask_about(task, decisions.MERGE, also=said and f"No agent heard what you said last: {said}")
-        return self.store.ask_about(task, decisions.WORK)
+            return self.store.ask_about(task, decisions.MERGE, also=_unheard(self._not_heard(work)[0]))
+        return self._ask_for_a_yes(work)
 
     def _ask_what_to_do(self, work: workflow.Work) -> bool:
         if not workflow.why_not_ask(work, decisions.HELD):
@@ -802,6 +816,11 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
     usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER)
     return {**agents, **{one: {"tool": tool, "model": model or usual.model, "effort": effort or usual.effort}
                          for one in whose}}
+
+
+def _unheard(said: list[Row]) -> str:
+    words = " ".join(f"“{one['text'].strip()}”" for one in said)
+    return f"No agent heard what you said last: {words}" if words else ""
 
 
 def _answer_told(one: Row) -> str:

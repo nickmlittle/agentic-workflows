@@ -866,7 +866,7 @@ def test_the_first_tool_hears_what_was_said_to_the_other_one_when_it_goes_on(app
     assert approved.work.attempts[2]["tool"] == "claude" and "At the build: Make it RED." in approved.asked[told][1]
 
 
-def test_what_nobody_heard_before_the_agreement_changed_is_not_passed_on(approved):
+def test_what_nobody_heard_before_the_agreement_changed_is_in_the_question_and_goes_no_further(approved):
     approved.says_a_bit(works_on(approved))
     talk = approved.store.talk_of(approved.work.going["id"])["id"]
     approved.works.hold(approved.task)
@@ -876,9 +876,13 @@ def test_what_nobody_heard_before_the_agreement_changed_is_not_passed_on(approve
         approved.store.say(talk, "And quick.", "")
     approved.tools.does = approved.does
     approved.goes_on()
+    assert approved.question("work")["question"].endswith("No agent heard what you said last: “Make it RED.”")
     approved.answer("work", "yes")
     approved.goes_on()
     assert not [text for _, text in approved.asked if "RED" in text] and "RED" not in approved.question("merge")["question"]
+    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "A pink gate."})
+    approved.goes_on()
+    assert "RED" not in approved.question("work")["question"]  # they knew when they said yes
 
 
 def test_what_the_owner_gave_up_counts_for_nobody_after_it(approved):
