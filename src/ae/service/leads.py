@@ -19,7 +19,7 @@ from typing import Any, Callable, Sequence
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, lead, plainly
-from ae.service import Runner, making
+from ae.service import Runner, making, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -357,17 +357,18 @@ class Lead:
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
         kept = chosen.for_tool(name)
+        shut_in = tuple(dict.fromkeys(one.resolve() for one in (folder, *self._folders(project))))
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
-                self._store.briefing(row["id"]) or self._briefing(), *_notes(project)]),
+                self._store.briefing(row["id"]) or self._briefing(), *_notes(project), *lead.shut(shown.every(shut_in))]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
-                writes_in=None if with_folders([project])[0][0]["folders"] else folder),
+                writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=shut_in),
         )
         if row["state"] != "starting":
             self._store.resume_session(row["id"])
@@ -546,8 +547,11 @@ class Lead:
         return own
 
     def _may_read(self, project: Row) -> tuple[Path, ...]:
-        folders = tuple(Path(one["path"]) for one in with_folders([project])[0][0]["folders"])
+        folders = self._folders(project)
         return (*folders, settings.project_notes_path(project["settings"])) if project["settings"] else folders
+
+    def _folders(self, project: Row) -> tuple[Path, ...]:
+        return tuple(Path(one["path"]) for one in with_folders([project])[0][0]["folders"])
 
     def _trust(self, folder: Path, project: Row) -> bool | None:
         if not with_folders([project])[0][0]["folders"]:

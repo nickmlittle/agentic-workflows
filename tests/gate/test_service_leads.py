@@ -370,6 +370,36 @@ def test_a_no_to_the_folder_stands_until_the_owner_wants_to_be_asked_again(bench
     bench.hears(chat, "Beans?\n\nPeas?")
 
 
+def test_a_lead_is_held_from_the_projects_secret_files_in_each_of_its_folders_and_is_told_which(bench, shop, tmp_path):
+    other = tmp_path / "papers"
+    for folder, name in ((shop, ".env"), (other / "in", "server.pem")):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("KEY=made-up", encoding="utf-8")
+    chat = bench.project("Shop", [shop, other])
+    bench.say(chat, "Beans?")
+    bench.answer(bench.question("trust"), ["yes"])
+    bench.hears(chat, "Beans?")
+    start = bench.tool.last.start
+    assert set(start.limits.secrets_in) == {shop.resolve(), other.resolve()}
+    assert "\n- .env\n" in start.instructions and "\n- in/server.pem\n" in start.instructions
+    assert "say so in plain words" in start.instructions and "made-up" not in start.instructions
+
+
+def test_a_lead_of_a_project_without_any_is_told_nothing_of_it_and_is_held_all_the_same(bench, shop):
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, "Beans?")
+    bench.answer(bench.question("trust"), ["yes"])
+    bench.hears(chat, "Beans?")
+    assert bench.tool.last.start.limits.secrets_in == (shop.resolve(),)  # one can come later
+    assert "secrets" not in bench.tool.last.start.instructions
+
+
+def test_the_question_has_what_ae_says_about_a_shut_file(bench, chat):
+    bench.tool.answer = lambda session, text: session.asks("grep -r KEY .", note="This could show what's in “.env”.")
+    bench.say(chat, "Look")
+    assert bench.question("permission")["about"]["note"] == "This could show what's in “.env”."
+
+
 def test_a_folder_that_has_gone(bench, shop):
     chat = bench.project("Shop", [shop])
     shop.rmdir()

@@ -161,6 +161,23 @@ def role(project: str, has_folder: bool, builds: bool = False) -> str:
     return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES, **(WORK if builds else NO_WORK))
 
 
+MOST_SHUT = 20  # files, by name
+
+
+def shut(files: Sequence[str]) -> list[str]:
+    """What it's told of the project's files that may hold a secret. Nothing if there are none."""
+    if not files:
+        return []
+    more = f"\n- and {len(files) - MOST_SHUT:,} more of such names" if len(files) > MOST_SHUT else ""
+    return [
+        "ae keeps these files of the project shut to you, as by their names they may hold secrets, and what you read goes to the "
+        "company of your AI tool:\n" + "\n".join(f"- {one}" for one in files[:MOST_SHUT]) + more
+        + "\nThat isn't the owner's setting, and a yes from them doesn't open one. If something is refused for that, say so in "
+        "plain words: which file, and why. Don't look for a way around it. They can look in the file themselves. To search, use your own tool "
+        "for that if you have one: it leaves these files out and asks nobody. A command that goes through a whole folder with one of them in it, such as "
+        "`grep -r`, `rg` or `cat *`, stops the owner with a question. Name the files or folders you need, or use `git grep`."]
+
+
 LONGEST_NOTES = 30_000  # letters
 
 

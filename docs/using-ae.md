@@ -124,6 +124,20 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It can't use your add-ons (MCP servers) either. It asks you before it runs anything that isn't just looking, unless you have allowed that command for good in the tool's own settings. A command you say yes to, such as the tests, runs as you, so that can change files. It proposes work, and [`ae` has that built](#how-a-piece-of-work-goes-on) once you've switched it on for the project and approved it.
 
+**It can't open the project's files that usually hold secrets**, such as `.env`, `server.pem` and what's in `secrets/`. They're the same ones as for [the agents that build](#what-holds-an-agent-that-ae-runs-for-one-piece-of-work), and what git has committed stays open. What a lead reads goes to the company of its AI tool.
+
+- **Its own tools** for reading refuse such a file, and searching leaves them out.
+- **A command that names one,** such as `cat .env`, is refused. The lead is told why, so it can tell you.
+- **A command that could show one,** such as `grep -r` over the project or `cat *`, is always asked about, also if you allowed it for good in Claude Code. The question names the files. So is one that `ae` can't take apart, but only if the project has such files.
+
+**What isn't held:** a lead has no sandbox, on a Mac or on Windows. `ae` goes by how a command is written.
+
+- What a script or a test reads once you say yes to it, or have said yes to it for good.
+- A secret in a file with an ordinary name.
+- A command that you always allow in Codex's own rules: Codex doesn't ask `ae` about it. If it names a shut file, it's refused all the same, but a `grep -r` isn't asked about. Without such a rule, Codex asks about every command.
+- With a company's policy for Claude Code, `ae`'s rules may not count. Then every command is asked about, and a search that could show such a file too. If the policy allows neither `ae`'s rules nor its hooks, its own tools for files aren't held.
+- PowerShell on Windows was only tried with made-up commands, and not with a real agent there.
+
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
 **Type "/" to see the commands**, each with what it does.

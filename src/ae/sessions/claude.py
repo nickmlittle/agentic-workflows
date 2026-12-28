@@ -18,6 +18,7 @@ import threading
 import uuid
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as TooLate
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping, Sequence
 
@@ -27,7 +28,8 @@ from ae.sessions import (
     SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Tool,
     Used, _is_in, _real, named, new_id, reason, use,
 )
-from ae.rules import commands
+from ae.rules import commands, secrets
+from ae.service import shown
 from ae.sessions.program import WINDOWS, NotTaken, Program
 from ae.settings import AUTO
 from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
@@ -63,6 +65,8 @@ ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSear
 WRITES = ("Edit", "Write")
 HELPERS = ("Task", "Agent")
 SHELLS = ("Bash", "PowerShell")
+LOOKS_WITHIN = 30  # seconds, for what a step could show. Claude Code itself waits for 60
+CAN_SHOW = (*SHELLS, "Read", "Grep")  # what's in a file
 ON_THE_WEB = ("WebFetch", "WebSearch")
 # Where it can get Claude from instead, and what the variables for that begin with.
 PROVIDERS = {
@@ -105,6 +109,8 @@ class ClaudeSession(Session):
         self._start = start
         self._waiting: dict[str, asyncio.Future] = {}  # questions
         self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
+        self._looked: dict[str, shown.Held] = {}  # what each step of this turn could show, by its own id
+        self._shut: Sequence[Path] = ()  # what its rules keep shut from the start on
         self._message = ""  # the one it's writing
         self._writing: dict[str, list[str]] = {}  # message -> its texts that aren't whole yet
         self._limits: dict[int, dict[str, float]] = {}
@@ -123,7 +129,8 @@ class ClaudeSession(Session):
         self._ready: Future[None] = Future()
         self._files = Path(tempfile.mkdtemp(prefix="ae-session-"))  # for as long as it runs
         try:
-            command = _command(path, start, session, wanted, self._files, bool(tool.no_sandbox()))
+            self._shut = shown.places(start.limits.secrets_in)
+            command = _command(path, start, session, wanted, self._files, bool(tool.no_sandbox()), self._shut)
             self._transport = _transport(command, start, self._loop, self)
         except BaseException:
             self._loop.close()
@@ -174,9 +181,12 @@ class ClaudeSession(Session):
             self._loop.close()
 
     async def _talk(self) -> str:
-        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ClaudeSDKError
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ClaudeSDKError, HookMatcher
 
         options = ClaudeAgentOptions(can_use_tool=self._may_it)
+        if self._start.limits.secrets_in:
+            # Claude Code runs much that only looks without asking ae. This it always asks, also for its helpers.
+            options.hooks = {"PreToolUse": [HookMatcher("|".join(CAN_SHOW), [self._before])]}
         if self._start.tools:
             options.mcp_servers = {OURS: _server(self._start.tools)}
         self._client = ClaudeSDKClient(options, self._transport)
@@ -272,6 +282,36 @@ class ClaudeSession(Session):
 
     # What it says
 
+    async def _before(self, told: Mapping[str, Any], id: str | None, _: Any) -> dict[str, Any]:
+        """Before each step that could show a file that's shut. Its rules know some of them, and give no reason.
+
+        If this failed or took too long, Claude Code would go on. It can be told not to, but older ones then don't start.
+        """
+        try:
+            held = await asyncio.wait_for(
+                self._could_show(told["tool_name"], told["tool_input"], str(told.get("cwd") or self._start.folder)), LOOKS_WITHIN)
+        except Exception:
+            held = shown.CANT_LOOK
+        if id:
+            self._looked[id] = held
+        if not held.no and not held.asks:
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny" if held.no else "ask",
+            "permissionDecisionReason": held.no or held.asks}}
+
+    async def _could_show(self, tool: str, given: Mapping[str, Any], at: str) -> shown.Held:
+        what, about = _action(tool, given)
+        folders = self._start.limits.secrets_in
+        if not folders or tool not in CAN_SHOW:
+            return shown.NOTHING
+        if what == RUN:
+            return await asyncio.to_thread(shown.command, about, at, folders, tool == "PowerShell")
+        if what == READ:
+            return await asyncio.to_thread(shown.reading, about, at, folders)
+        known = () if _only_a_companys(self._start.folder, "allowManagedPermissionRulesOnly") else self._shut
+        return await asyncio.to_thread(shown.searching, about, str(given.get("path") or ""), at, folders, known)
+
     async def _may_it(self, tool: str, given: dict[str, Any], context: Any) -> Any:
         from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
@@ -293,10 +333,19 @@ class ClaudeSession(Session):
             if given.get("isolation"):
                 return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
             return PermissionResultAllow(updated_input=given)
+        looked = self._looked.pop(str(getattr(context, "tool_use_id", "") or ""), None)
+        if looked is None:  # such as when a company lets no hooks run but its own
+            looked = await self._could_show(tool, given, str(self._start.folder))
+        if looked.no:
+            return PermissionResultDeny(message=looked.no)
         id = new_id()
         waiting = self._waiting[id] = self._loop.create_future()
         self._given[id] = given
-        self._ask(_question(id, tool, given, context))
+        question = _question(id, tool, given, context)
+        if looked.asks:  # which came as Claude Code's reason too
+            own = str(given.get("description") or "") if question.detail == looked.asks else question.detail
+            question = replace(question, note=looked.asks, detail=own)
+        self._ask(question)
         try:
             return await waiting
         finally:  # answered, or it doesn't wait any more, such as after an interrupt
@@ -442,6 +491,7 @@ class ClaudeSession(Session):
                 "" if self._start.effort == AUTO else self._start.effort,  # it doesn't tell which one it takes itself
             ))
             self._writing.clear()
+            self._looked.clear()
             self._at_work = self._interrupted = self._interrupt_next = False
             if interrupted:
                 self._turn_ends(INTERRUPTED)
@@ -456,7 +506,7 @@ class ClaudeSession(Session):
 
 
 def _command(
-    path: Path, start: Start, session: str, wanted: str, files: Path, no_sandbox: bool = False
+    path: Path, start: Start, session: str, wanted: str, files: Path, no_sandbox: bool = False, shut: Sequence[Path] = ()
 ) -> list[str]:
     """What the SDK itself would run. "default" is passed too, as it may otherwise start in auto mode.
 
@@ -489,7 +539,7 @@ def _command(
     elif not start.limits.edits:
         also = WRITES if start.limits.writes_in else ()
         command += ["--strict-mcp-config", "--tools", ",".join((*ONLY_LOOKS, *also))]
-    rules = _rules(start, no_sandbox)
+    rules = _rules(start, no_sandbox, shut)
     settings: dict[str, Any] = {"permissions": rules} if rules else {}
     if start.env or start.without or start.not_for_commands:  # also here, as the owner's own settings can set them again
         settings["env"] = _variables(start)
@@ -598,8 +648,14 @@ def _texts(found: Any) -> list[str]:
     return [one for one in found if isinstance(one, str) and one] if isinstance(found, list) else []
 
 
-def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
-    """Those that refuse count over any of the owner's that allow."""
+def _only_a_companys(folder: Path, what: str) -> bool:
+    """Whether a company's policy lets only its own rules or hooks count."""
+    _, policies = _settings_for(folder)
+    return any(policy.get(what) is True for policy in policies)
+
+
+def _rules(start: Start, no_sandbox: bool = False, shut: Sequence[Path] = ()) -> dict[str, list[str]]:
+    """Those that refuse count over any of the owner's that allow. `shut` is what's shut by its own place."""
     allow = [f"mcp__{OURS}"] if start.tools else []
     for place in start.limits.may_read:
         allow.append(f"Read({_inside(place) if place.is_dir() else _place(place)})")
@@ -616,9 +672,15 @@ def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
         return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
         deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
+    # `Grep` leaves out what these name, and a command that names one is refused too.
+    deny += [f"Read({place})" for path in shut for place in (_place(path), _inside(path))]
+    deny += [f"Read({_place(_real(folder))}/**/{_any_case(name)})"
+             for folder in start.limits.secrets_in for name in secrets.ENV_FILES]
     # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
     ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
     ask += [] if start.limits.edits else HELPERS  # for `_may_it`
+    if start.limits.secrets_in and any(_only_a_companys(start.folder, one) for one in ("allowManagedHooksOnly", "disableAllHooks")):
+        ask += SHELLS  # as `_before` may not be asked then
     return {name: rules for name, rules in (("allow", allow), ("deny", deny), ("ask", ask)) if rules}
 
 

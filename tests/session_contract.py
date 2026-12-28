@@ -264,6 +264,23 @@ class SessionContract(Opens):
         assert not [event for event in events if event.kind == "asks" or event.kind == "did" and event.worked]
         assert [event.text for event in agent.turn("run echo hi") if event.kind == "asks"] == ["echo hi"]
 
+    def test_one_with_shut_files_is_refused_what_names_them_and_asked_about_what_could_show_them(self, open, folder):
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        events = agent.turn("run cat .env")
+        assert not [event for event in events if event.kind == "asks" or event.kind == "did" and event.worked]
+        asks = agent.only("asks", agent.turn("run grep -r KEY ."))
+        assert (asks.text, "“.env”" in asks.note, asks.detail) == ("grep -r KEY .", True, "Try it")
+        assert agent.only("asks", agent.turn("run echo hi")).note == ""
+        (folder / "new.pem").write_text("made-up", encoding="utf-8")  # while it's open
+        assert "“new.pem”" in agent.only("asks", agent.turn("run grep -r KEY .")).note
+        assert not [event for event in agent.turn("run cat new.pem") if event.kind == "asks"]
+
+    def test_without_such_files_the_question_is_as_it_was(self, open, folder):
+        plain, held = (open(limits=limits).one("run grep -r KEY .", "asks") for limits in (
+            sessions.Limits(edits=False), sessions.Limits(edits=False, secrets_in=(folder,))))
+        assert replace(held, id=plain.id) == plain
+
     def test_one_that_may_write_in_one_folder_asks_there_and_is_refused_elsewhere(self, open, folder):
         (folder / "notes").mkdir()
         agent = open(limits=sessions.Limits(edits=False, writes_in=folder / "notes"))
