@@ -189,9 +189,10 @@ def test_the_commit_has_the_address_of_this_repo(there, github, git, repo, monke
     assert github.pulls[1]["address"] == "shop@users.noreply.github.com"
 
 
-def test_checks_that_show_up_late_are_waited_for(there, github):
+@pytest.mark.parametrize("looks", [1, 4])  # ten seconds each. After thirty it's steady, and it waits for sixty
+def test_checks_that_show_up_late_are_waited_for(there, github, looks):
     there.approved()
-    github.each_look = [lambda: None, lambda: github.rollup.append(check(conclusion="FAILURE"))]
+    github.each_look = [*[lambda: None] * looks, lambda: github.rollup.append(check(conclusion="FAILURE"))]
     assert there.merging.merge(there.task) is False
     assert "Checks / Tests" in there.held and github.merges == 0
 
