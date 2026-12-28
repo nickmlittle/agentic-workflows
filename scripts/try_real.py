@@ -12,6 +12,7 @@ use, your own copy of the project and your other projects stay as they are.
 Press Ctrl-C to stop. Run it again and it goes on where it was.
 
     --folder DIR     Another folder than ae-real. It has to be a new one, or one that this made
+    --times FILE     Only write how long everything there took to this file, as a table. Also while it runs
 """
 
 from __future__ import annotations
@@ -68,6 +69,7 @@ NOTES = f"""\
 def main() -> int:
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     asked.add_argument("--folder", default=str(Path.home() / "ae-real"))
+    asked.add_argument("--times", type=Path)
     given = asked.parse_args()
     try:
         # Whoever is at its page can have something merged into the real main.
@@ -79,6 +81,9 @@ def main() -> int:
         apart(own, yours)
         from ae.commands import app
 
+        if given.times:
+            app.take_out_times(given.times)
+            return 0
         if app.open_another():
             print("It's running already, so this opened its page once more.")
             return 0

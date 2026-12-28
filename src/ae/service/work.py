@@ -23,7 +23,8 @@ from ae.service import Runner, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import Merging
-from ae.service.store import Store
+from ae.service.store import Store, _now
+from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
 
 Row = dict[str, Any]
 
@@ -60,6 +61,8 @@ class Works:
         self._beside: Beside | None = None  # the checks, while a reviewer reads
         self._swept = False
         self.doing: dict[str, str] = {}  # work -> what ae does itself, in words
+        self._waits: dict[str, tuple[str, str]] = {}  # work -> what else than the owner it waits for, and since when
+        self._looked = _now()  # at what waits
         self._thread = threading.Thread(target=self._work, daemon=True)
         if runs:
             self._thread.start()
@@ -191,6 +194,9 @@ class Works:
             agent.stop(AE_STOPPED)
         if beside:
             beside.join()
+        for _, span in self._waits.values():
+            self.store.over(span, AE_STOPPED)
+        self._waits.clear()
 
     def close(self) -> None:
         self.closing()
@@ -259,10 +265,37 @@ class Works:
                 return True
         now = going.turn(works)
         self._forget_but(now.task["id"] if now else "")
+        try:
+            self._keep_waits(works, now)
+        except Exception as error:  # nothing here depends on it
+            self.store.cannot_time(error)
         if now and (self._as_chosen(now) or self._step(now)):
             return True
         return any([self._after(one["id"]) for one in rows if one["state"] == workflow.DONE and (
             one["tidied"] not in workflow.TIDIED or one["ticket_is"] != going.DONE)])
+
+    def _keep_waits(self, works: list[workflow.Work], turn: workflow.Work | None) -> None:
+        """How long each waits for anything but the owner. For them, the questions say it."""
+        waits = {}
+        for work in works:
+            task, step = work.task["id"], workflow.next_step(work).do
+            if work is turn:
+                if step == workflow.START and workflow.at_limit(work) and self.clock() < self._ready_at.get(task, 0):
+                    waits[task] = LIMIT
+            elif workflow.approved(work) and step not in (workflow.OWNER, workflow.OVER):
+                waits[task] = OTHER_WORK
+        for task, (what, span) in list(self._waits.items()):
+            if waits.get(task) != what:
+                self.store.over(span, FINISHED)
+                del self._waits[task]
+        for work in works:
+            task = work.task["id"]
+            if task in waits and task not in self._waits:
+                # ae may have been busy when they said yes. It didn't wait yet when ae last looked.
+                yes = [one for one in work.decisions if one["kind"] == decisions.WORK][-1]
+                began = max(self._looked, yes["answered"]) if waits[task] == OTHER_WORK else ""
+                self._waits[task] = waits[task], self.store.begins("wait", waits[task], task=task, began=began)
+        self._looked = _now()
 
     def _forget_but(self, task: str) -> None:
         for kept in (self._ready_at, self.doing):
@@ -598,9 +631,10 @@ class Works:
             if chose == decisions.KEEP:
                 how = "kept"
             elif chose != decisions.DELETE:
-                self.merging.tidy(task)
+                with timed(self.store, "tidy", task=task):
+                    self.merging.tidy(task)
                 how = "yes"
-            elif self.merging.delete(task, workflow.about(work, decisions.FOLDER)["files"]):
+            elif self._delete(task, workflow.about(work, decisions.FOLDER)["files"]):
                 how = "yes"
             else:
                 how = "There was something else in it than you were told, so nothing was deleted."
@@ -614,6 +648,12 @@ class Works:
         if how not in workflow.TIDIED:
             self._ask_about_folder(task)
         return False
+
+    def _delete(self, task: str, files: list[Row]) -> bool:
+        with timed(self.store, "tidy", task=task) as took:
+            gone = self.merging.delete(task, files)
+            took.how = took.how if gone else FAILED
+            return gone
 
     def _ask_about_folder(self, task: str) -> None:
         """If it's only files that nobody committed, the owner can say what becomes of them."""
