@@ -1202,7 +1202,7 @@ class Team(Runner):
         self.leads.retry(decision, part)
 
     def building(self, project: str) -> Row:
-        return building.seen(self.store.project(project))
+        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold()}
 
     def anyway(self, decision: str) -> None:
         self.store.anyway(decision)

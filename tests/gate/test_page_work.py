@@ -567,3 +567,33 @@ def test_work_that_is_off_or_waits_for_the_checks_says_so_and_never_that_it_goes
     waits = work("build", do="trying", base=None)
     assert stands(waits, "build") == ("turn", "Waits until the project's checks have passed once")
     assert r("w.line(one)", one=waits)["words"] == "Waits until the project's checks have passed once"
+
+
+# While the owner lets her rip
+
+
+RIPS = {"id": "press", "kind": "rips"}
+
+
+def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
+    ended = [attempt("build"), attempt("second review"), attempt("done", said={"by_itself": "press", "red": ["Last night / Everything"]})]
+    this = work("", ended, [saw("merged", "done"), saw("checks", "done", command="make check", said="218 passed")], state="done", tidied="yes")
+    said = r("w.landed(one)", one=this)
+    assert (said[0]["text"], said[0]["words"]) == ("You weren't asked", "you let her rip in this project")
+    assert not any("approved" in one["text"] for one in said)
+    assert any(one["text"] == "Last night / Everything had failed on main" for one in said)
+    assert stands(this, "done") == ("done", "Merged by itself and tidied up")
+    this["attempts"][-1]["said"] = {}
+    assert r("w.landed(one)[0].text", one=this) == "a41c0de is the commit you approved"
+    assert stands(this, "done") == ("done", "Merged and tidied up")
+
+
+def test_the_merge_says_before_it_whether_the_owner_is_asked():
+    this = work("build", [attempt("build", state="going")])
+    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    this["rips"] = RIPS
+    assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
+
+
+def test_one_more_look_has_a_name_of_its_own():
+    assert r("[w.nameOf('look 3'), w.nameOf('review 3')]") == ["One more look", "Third review"]

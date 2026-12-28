@@ -146,3 +146,15 @@ def test_where_work_is_on_is_the_same_on_the_page_as_in_ae():
                     {"try": {"state": "failed", "anyway": True}}):
         for each in ({**first, "outcome": outcome}, {**one("7", "yes", "7", checks=""), "outcome": outcome}):
             assert js("r.tried(d)", d=each) == decisions.tried(each)
+
+
+def test_the_page_and_ae_agree_on_whether_she_rips():
+    from ae.rules import decisions
+
+    def press(id, choice, **about):
+        return {"id": id, "project": "p", "kind": decisions.RIPS, "state": "answered", "choices": [choice], "about": about}
+
+    on, off, again = press("1", "yes"), press("2", "off", ends=["1"]), press("3", "yes")
+    for all_of_them in ([], [on], [on, off], [on, off, again], [{**on, "project": "q"}], [{**on, "kind": "switch"}]):
+        mine = [one for one in all_of_them if one["project"] == "p"]
+        assert js("r.ripping(all, 'p')?.id ?? null", all=all_of_them) == (decisions.ripping(mine) or {}).get("id")

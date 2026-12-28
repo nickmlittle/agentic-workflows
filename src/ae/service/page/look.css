@@ -1262,18 +1262,19 @@ select:hover { border-color: var(--ink); }
 @media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
 
 /* Whether work can be built in a project: its button beside the name, and the panel above the box */
-#switch, #reads { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-#switch:hover, #reads:hover { color: var(--ink); }
+#switch, #rips, #reads { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#switch:hover, #rips:hover, #reads:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#building, #folders { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
-#building .stagehead, #folders .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
-#building .stagehead h3, #folders .stagehead h3 { font: 700 16px/24px var(--ui); }
-#building .sec { margin-top: 14px; }
-#building .do { margin-top: 14px; }
+#rips.on, #deskrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
+#building, #ripping, #folders { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
+#building .stagehead, #ripping .stagehead, #folders .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3 { font: 700 16px/24px var(--ui); }
+#building .sec, #ripping .sec { margin-top: 14px; }
+#building .do, #ripping .do { margin-top: 14px; }
 #folders .opened { margin: 10px 0; }
 #folders .opened li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 2ch; padding: 6px 0; }
 #folders .opened code { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 699px) { #reads span { display: none; } #switch, #reads { min-height: 44px; font-size: 13px; } }
+@media (max-width: 699px) { #reads span, #rips span { display: none; } #switch, #rips, #reads { min-height: 44px; font-size: 13px; } #rips.on { position: relative; min-height: 28px; } #rips.on::after { position: absolute; inset: -9px 0; content: ""; } }
 
 /* Designs in the talk */
 .tag { margin-inline-start: 1.2ch; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--quiet); font: 400 13px/18px var(--ui); white-space: nowrap; }

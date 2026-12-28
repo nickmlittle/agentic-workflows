@@ -306,7 +306,7 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 This is a part of [where `ae` is going](../PRODUCT.md). It's off in each project until you switch it on there: see [the page in the browser](#the-page-in-the-browser).
 
-Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and asks you before it merges.
+Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and asks you before it merges, unless you [let her rip](#let-her-rip) in that project.
 
 **The checks run while the reviewer reads,** so you don't wait for one and then the other. The builder only runs the tests that go with what it changed, and the reviewer is told what `ae`'s own run gave. If the checks fail during a review, the review is still finished, and the next fix gets both. If `ae` is stopped in the middle of them, a file that a test had there at that moment stays, and the next fix is told of it. `ae` never asks you about a merge unless the checks passed on exactly that commit, if the project has any.
 
@@ -330,9 +330,31 @@ The question about the merge names one commit. It keeps apart what `ae` checked,
 
 If `ae` is ended in the middle, start it again. It ends what its agents left running, looks at the worktree, and goes on where it was. If that happened just as it made a worktree, a second one can be left over, with nothing in it.
 
+### Let her rip
+
+For a project that only you use. "let her rip" is at the top of the page, beside "work: on". It's off until you press it, for that project only, and stays on until you turn it off, also after `ae` was closed. Nobody else can turn it on: no lead, agent, file or ticket, and writing it in the talk doesn't either. While it's on, the top of the page says so.
+
+What goes on without asking you then:
+
+- **The lead looks around.** It reads files outside the project, opens web pages and searches.
+- **The lead runs commands,** also joined ones, with Claude Code on a Mac. They run in a sandbox of `ae`'s own: they can read and use the network, but change nothing except in a folder of their own that goes away, not even in the project. They get none of your sign-ins. A few that only look run as you, such as `gh run list` and `git fetch`. With Codex, or on Windows, there's no such sandbox, so only commands that surely just look go by themselves.
+- **Builders and reviewers use the network,** from the next one that starts on.
+- **Work that you approved is merged.** Only once both reviews are done, nothing that must be fixed is open, the last changes were seen by a reviewer and the checks passed on exactly that commit. If no reviewer saw the last changes, one more looks at just those, at most twice. In all other cases you're asked as before, such as when a review was skipped, the project has no checks or a file may hold a secret. A merge like that is shown as "merged by itself", never as something you approved.
+
+What stays:
+
+- **You approve each piece of work** before it begins.
+- **Files that usually hold secrets stay shut,** by their names, in the project and outside it. A secret in a file with an ordinary name can be read, and with the network it can be sent out.
+- **Nobody changes or deletes anything outside the project, and nobody force pushes.** A lead still can't edit, commit, push or merge.
+- **Nothing is merged by itself while main is broken:** when a check failed there on GitHub that also runs for pull requests. If `ae` can't tell, it counts as broken. You're asked, and `ae` looks again every ten minutes. A check that never runs for a pull request, such as one each night, doesn't stop it, and the page says that it failed.
+
+If a command can't run that way, the lead is told why first, so that it can try a plainer one. Only if it wants exactly the same once more are you asked, and with your yes it runs as you.
+
+Turning it off counts from the next step on, also for a merge that hasn't begun. An agent that's at work keeps the network until its step is over.
+
 ### What holds an agent that `ae` runs for one piece of work
 
-A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, files that usually hold secrets or what `ae` keeps.
+A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so or you let her rip, or read your sign-ins, keys, files that usually hold secrets or what `ae` keeps.
 
 **Nobody has finished an independent check of this.** Whoever built it tried each thing that's listed here, in a made-up project. Someone else began to look for ways out, but didn't finish. An agent can read most files on your laptop, and what it reads goes to the company of its AI tool. So if a project or the laptop has something sensitive on it, whether agents work there is your own choice, and you make it for each project. The page says this too before you switch work on.
 
@@ -419,8 +441,8 @@ When something new comes onto main with a new package, `ae` gets that ready in a
 ### How finished work lands
 
 - If any commit of the work has a file that usually holds secrets, the question about the merge names it first, also if it was deleted again. `ae` goes by the name and never shows what's in it.
-- `ae` merges the commit you said yes to, by its number. Anything that's committed later stays out, and if it's there before the merge begins, you're asked again.
-- If main moved on, `ae` brings that in, runs the checks again and asks again. If that conflicts, or the checks fail with it, a builder repairs it first.
+- `ae` merges the commit you said yes to, by its number, or the one that goes by itself. Anything that's committed later stays out, and if it's there before the merge begins, you're asked again.
+- If main moved on, `ae` brings that in, runs the checks again and asks again, unless it goes by itself. If that conflicts, or the checks fail with it, a builder repairs it first.
 - Work that stays on this laptop is never pushed, and nothing is asked of `origin`.
 - git refuses to touch a file of yours that isn't committed. If one is in the way, nothing is merged, and `ae` says which.
 - On GitHub it opens one pull request, waits for its checks and squashes it. If GitHub has no machine for a check in 20 minutes, or never begins one that the repo has for each pull request, it says that and stops waiting. If Actions is switched off for the repo, merge it by hand.

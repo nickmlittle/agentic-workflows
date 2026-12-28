@@ -108,6 +108,11 @@ class Leads(Runner):
         making.again(self.store, decision, part)
         self._of(self.store.decision(decision)["conversation"]).make(decision)
 
+    def can_hold(self) -> bool:
+        """Whether ae has a sandbox for a lead's commands, on this system and with this AI tool."""
+        chosen = settings.load_settings().tool
+        return held.can() and self.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
+
     def let_rip(self, project: str) -> None:
         """The owner turned that on or off. What its lead waits for just now is looked at once more."""
         for conversation in self.store.state()["conversations"]:
@@ -592,9 +597,7 @@ class Lead:
         return self._store.ripping(self._project()["id"]) is not None
 
     def _can_hold(self) -> bool:
-        """Whether ae has a sandbox for its commands, on this system and with this AI tool."""
-        chosen = settings.load_settings().tool
-        return held.can() and self._leads.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
+        return self._leads.can_hold()
 
     def _ripped(self, asks: sessions.Asks) -> sessions.Answer | None:
         """ae's own answer while that's on. None if it's off, or if this is for the owner all the same."""

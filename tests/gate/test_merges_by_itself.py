@@ -190,7 +190,7 @@ def test_last_changes_get_one_more_look_and_then_it_merges(world):
     world.answer("work", "yes")
     world.goes_on()
     stages = [one["name"] for one in world.work.stages]
-    assert stages == ["build", "first review", "fix", "second review", "final fixes", "review 3", "fixes 3", "done"]
+    assert stages == ["build", "first review", "fix", "second review", "final fixes", "look 3", "fixes 3", "done"]
     seen = world.work.stages[3]["sha"]
     assert any(f"git diff {seen} " in text for _, text in world.asked)
     world.is_merged_once(world.work.stages[-1]["sha"])

@@ -63,6 +63,8 @@ STATES = {
     "fix": "Fixing what was found",
     "merge": "Approve the merge",
     "merged": "Merged and tidied up",
+    "rip": '"Let her rip" is on: work goes on, and merges by itself',
+    "ripped": "The same, once it merged by itself after one more look",
     "untidy": "Merged, but not all tidied up",
     "inbox": "Several things need you, in three projects",
     "several": "Seven pieces of work: three go on, two wait for you and two for others",
@@ -248,8 +250,9 @@ class World:
         self.store = self.runner = None
         self.fast, self.held, self.over = True, threading.Event(), threading.Event()
         self.fails = {"fails": 1, "broken": 1, "fails3": 5}.get(state, 0)
-        self.serious = state in ("serious", "unread", "inbox", "tests", "back")
+        self.serious = state in ("serious", "unread", "inbox", "tests", "back", "rip", "ripped")
         self.once: set[str] = set()
+        Made.runs_instead = True  # as Claude Code
         self.tools = {name: Made(self, name, label) for name, label in (("claude", "Claude Code"), ("codex", "Codex"))}
         if state == "loose":
             self.tools["claude"].no_sandbox = lambda: "This system has no sandbox for Claude Code."
@@ -371,7 +374,7 @@ class World:
         """Whether this is the moment that was asked for."""
         want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
-                "serious": ("final fixes", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
+                "serious": ("final fixes", 3), "rip": ("look 3", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
                 "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
                 **dict.fromkeys(("both", "broken", "counts", "nothing", "slow"), ("first review", 5))}.get(self.state)
         if want != (stage, number) or self.state in self.once or (self.state == "back" and "final 2" not in self.once):
@@ -751,6 +754,8 @@ class Drives:
             return self.world.arrived()
         self.says("harbor-shop", "Is the plastic one ready to start?")
         self.question("work")
+        if state in ("rip", "ripped"):
+            self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "harbor-shop"), True)
         if state == "missing":  # since it was proposed
             self.world.tools["codex"].there = False
         if state in ("start", "propose", "missing", "loose"):
@@ -778,6 +783,8 @@ class Drives:
             self.main_moves(state == "clash")
             self.answer("merge", "yes")
             self.until(lambda: any(one["id"] != first["id"] for one in self.open("merge", "held")), "another question")
+        elif state == "ripped":
+            self.until(lambda: self.tasks()[0]["tidied"], "it's merged and tidied up")
         elif state in ("merged", "untidy"):
             if state == "untidy":  # someone puts it there right after the merge
                 merging = self.runner.works.merging

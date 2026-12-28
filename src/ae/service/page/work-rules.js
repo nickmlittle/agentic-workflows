@@ -23,8 +23,9 @@ export const keyOf = (decision) => (decision.kind === 'work' ? `work-${decision.
 
 /* ---- its stages ---- */
 export function nameOf(name) {
-  const [, kind, number] = /^(review|fixes|repair|changes) (\d+)$/.exec(name) || [];
+  const [, kind, number] = /^(review|look|fixes|repair|changes) (\d+)$/.exec(name) || [];
   if (kind === 'review') return `${NTH[number] || `${number}th`} review`;
+  if (kind === 'look') return 'One more look';
   if (kind === 'repair') return number > 1 ? `${NTH[number] || `${number}th`} repair` : 'Repair';
   return { fixes: 'Fixes after it', changes: 'What you wanted' }[kind] || (name === 'done' ? 'Merge' : first(name));
 }
@@ -44,11 +45,14 @@ const NOW = { build: 'Building', fix: 'Fixing' };
 /** What it waits for besides the owner, in ae's words. Its tests can wait by themselves, while someone is at work. */
 export const waitsIn = ({ task: { turn } }, tests) => (turn && (turn.for === 'tests') === tests ? turn.words.replace(/^It waits/, 'Waits').replace(/\.$/, '') : '');
 const onlyTests = (work) => Boolean(work.checking || waitsIn(work, true)) && work.attempts.at(-1)?.state !== 'going';
-export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
+export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) || byItself(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast(reviews);
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
 export const saidYes = (work) => said(lastMerge(work));
+
+/** Whether it goes or went into main without the owner's yes to that commit, as they let her rip. It's kept with the merge itself. */
+export const byItself = (work) => Boolean(work.attempts.at(-1)?.role === 'ae' && work.attempts.at(-1).said?.by_itself);
 
 /** What the checks gave, in a few words. They count by how they ended: what they printed could say anything. */
 export function gave(ran) {
@@ -74,7 +78,7 @@ export function findingsOf(work, stage) {
   return from ? work.findings.filter((one) => one.stage === from.id) : [];
 }
 function cameOfIt(work, stage) {
-  if (stage.plan.role === 'ae') return { yes: 'Merged and tidied up', '': 'Merged. Tidying up', kept: 'Merged. You kept its folder' }[work.task.tidied] || 'Merged. One thing isn\'t tidied up';
+  if (stage.plan.role === 'ae') return ({ yes: 'Merged and tidied up', '': 'Merged. Tidying up', kept: 'Merged. You kept its folder' }[work.task.tidied] || 'Merged. One thing isn\'t tidied up').replace('Merged', byItself(work) ? 'Merged by itself' : 'Merged');
   const list = findingsOf(work, stage);
   if (reviews(stage)) return list.length ? `Found ${many(list.length, 'thing')}. ${list.filter((one) => one.weight === 'must fix').length} must be fixed` : 'Found nothing to fix';
   const count = (state) => list.filter((one) => one.state === state).length;
@@ -83,7 +87,7 @@ function cameOfIt(work, stage) {
   return [did, !commandOf(work) ? 'ae checked nothing: there are no checks' : ran ? `ae ran the checks: ${gave(ran)}` : NOT_YET].filter(Boolean).join('. ');
 }
 export function waitsFor(work, stage) {
-  if (stage.plan.role === 'ae') return 'Asks you before it merges';
+  if (stage.plan.role === 'ae') return work.rips ? 'Merges by itself if all is fine' : 'Asks you before it merges';
   if (answers(stage)) return 'Only if there\'s something to fix';
   const before = work.stages[work.stages.indexOf(stage) - 1];
   return before ? `After ${small(nameOf(before.name))}` : 'Hasn\'t begun';
@@ -137,9 +141,12 @@ export function landed(work) {
   const stage = work.stages.at(-1), merged = sawIn(work, stage, 'merged'), list = [], add = (mark, text, words = '') => list.push({ mark, text, words });
   if (!merged?.passed) return list;
   const { data } = merged, { task } = work;
-  add('✓', `${short(merged.sha)} is the commit you approved`);
+  if (byItself(work)) add('-', 'You weren\'t asked', 'you let her rip in this project');
+  else add('✓', `${short(merged.sha)} is the commit you approved`);
   if (sawFor(work, merged.sha)?.passed) add('✓', `It had passed all the tests${counts(sawFor(work, merged.sha)) ? `: ${counts(sawFor(work, merged.sha)).all}` : ''}`);
   add('✓', `Merged into ${task.agreed.into}`, [data.commit && data.commit !== merged.sha && `as ${short(data.commit)}`, data.pull && `pull request ${data.pull}`].filter(Boolean).join(', '));
+  const { red = [] } = work.attempts.at(-1)?.said || {};
+  if (byItself(work) && red.length) add('!', `${and(red)} had failed on ${task.agreed.into}`, 'it never runs for a pull request, so it stopped nothing');
   if (data.also) add('!', oneLine(data.also));
   if (task.ticket_is === 'done') add('✓', `Ticket ${task.ticket} is done`); else if (task.tidied) add('!', `Ticket ${task.ticket} isn't marked as done yet`, 'ae tries again');
   if (task.tidied === 'yes') { add('✓', 'Its folder is removed'); add('✓', 'Its branch is removed', `all of it is in ${task.agreed.into}`); }
@@ -328,7 +335,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '' } =
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
-  if (how === 'waiting') return [step.kind === 'merge' ? 'asks you first' : stage && answers(stage) ? 'if needed' : ''];
+  if (how === 'waiting') return [step.kind === 'merge' ? (work.rips ? 'by itself' : 'asks you first') : stage && answers(stage) ? 'if needed' : ''];
   if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : saidYes(work) ? 'going on' : 'getting ready'];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
@@ -493,7 +500,7 @@ export function mergeAsks(decision, work) {
     first: has('first') ? { id: 'first', name: 'I want something else first', detail: 'Then it isn\'t merged. You\'re asked again afterwards.', label: 'What do you want first?', go: 'Don\'t merge, do this first' } : null,
   };
 }
-export const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(stage.name)).replace('review', 'reviewer') : 'builder'}`;
+export const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(stage.name)).replace('review', 'reviewer').replace('one more look', 'last reviewer') : 'builder'}`;
 
 /** What nobody checked, by what it's about. The last reviewer says which remarks belong together, by the numbers it was
  *  given: those of the stages before it, and then its own. That's an agent's word, so whatever it leaves out, gets wrong or

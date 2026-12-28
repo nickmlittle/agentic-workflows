@@ -41,7 +41,7 @@ async function tryWork(task) {
 export async function follow(changes) {
   const ids = new Set(changes.tasks.map((one) => one.id));
   for (const name of ['stages', 'attempts', 'evidence', 'findings', 'decisions']) for (const one of changes[name]) if (one.task) ids.add(one.task);
-  const switched = new Set(changes.decisions.filter((one) => one.kind === 'switch').map((one) => one.project)); // that's no change of the work itself
+  const switched = new Set(changes.decisions.filter((one) => ['switch', 'rips'].includes(one.kind)).map((one) => one.project)); // that's no change of the work itself
   for (const [id, one] of works) if (switched.has(one.task.project)) ids.add(id);
   if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools().then(() => page.changed());
   await Promise.all([...ids].map((id) => fetchWork(id).catch(() => {})));
@@ -431,7 +431,7 @@ function stageParts(one, step, columns) {
   const beside = work.besideOf(columns, step), now = work.stands(one, stage, more);
   if (!(how === 'asks' && !role && question?.kind === 'merge')) part('head', [how, last?.tool, last?.model, tries.length, stage.ended, more.until, now.words], () => h('div', { class: 'stagehead' }, h('h3', {}, step.name),
     role && last && h('p', { class: 'muted' }, `The ${role}: ${work.labelOf(last)} · ${done ? `took ${work.about(work.spent(one, stage))}` : `since ${when(Date.parse(tries[0].began))}`}${tries.length > 1 ? ` · try ${tries.length}` : ''}`),
-    how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ${!role ? 'You\'re asked before anything is merged. The question names one exact commit, and says what nobody checked.' : WAITS(one, stage)}`),
+    how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ${role ? WAITS(one, stage) : one.rips ? 'You let her rip, so it\'s merged by itself once both reviews are done, nothing that must be fixed is open and the checks passed on exactly that commit. Otherwise you\'re asked.' : 'You\'re asked before anything is merged. The question names one exact commit, and says what nobody checked.'}`),
     how === 'turn' && h('p', { class: 'prose' }, `${now.words}.`),
     how === 'skipped' && h('p', { class: 'prose' }, `${stage.skipped_by ? '' : 'Not needed. '}${now.words.replace(/^Skipped\. /, '')}.`), how === 'refused' && h('p', { class: 'prose' }, 'You said no, so nothing was merged. The work waits, on its own branch.'),
     how === 'ended' && h('p', { class: 'prose' }, 'You ended this work. Nothing was merged.', task.worktree && [' Its files are kept in ', h('code', {}, homeless(task.worktree)), ', on branch ', h('code', {}, task.branch), '.'])));
@@ -550,7 +550,7 @@ export function drawDesk(all) {
     items = inbox();
     if (!small.matches && !items.some((each) => each.key === desk.item)) desk.item = (items.find((each) => each.open) || items[0])?.key || '';
     const waits = items.filter((each) => each.open).length;
-    $('deskname').textContent = 'Needs you'; $('deskof').textContent = 'every project';
+    $('deskrips').hidden = true; $('deskname').textContent = 'Needs you'; $('deskof').textContent = 'every project';
     $('deskback').textContent = small.matches && desk.item ? `< All ${items.length}` : '< Projects';
     $('deskstate').className = ''; $('deskstate').textContent = ui.down ? 'not running' : waits ? many(waits, 'question') : 'nothing waits';
     if (ui.down) $('deskstate').className = 'bad';
@@ -562,6 +562,7 @@ export function drawDesk(all) {
     listenTo(one, step?.stage);
     drawSteps(one, columns, step?.id || 'agreed', at);
     drawMeanwhile(one, columns, at);
+    $('deskrips').hidden = !one.rips; $('deskrips').textContent = 'rip: on'; $('deskrips').setAttribute('aria-label', 'let her rip: on');
     $('deskname').textContent = one.task.title; $('deskof').textContent = `${page.kept.projects.get(one.task.project)?.name || ''}, ticket ${one.task.ticket}`;
     $('deskback').textContent = '< The lead';
     $('agreed').textContent = small.matches ? 'Agreed' : 'What you agreed'; $('agreed').setAttribute('aria-current', String(desk.stage === 'agreed'));

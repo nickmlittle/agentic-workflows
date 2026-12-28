@@ -113,7 +113,7 @@ def another_round(work: Work) -> list[dict[str, Any]]:
         }}, agents)]
     if not why_not_look(work):
         number, seen = work.reviews + 1, _reviewed(work)[0]
-        stages = [{**_review(f"review {number}"), "looks": seen}, _fix(f"fixes {number}")]
+        stages = [{**_review(f"look {number}"), "looks": seen}, _fix(f"fixes {number}")]
         return [_with_agent(one, agents) for one in stages]
     if _chose(work, MERGE) == FIRST:
         number = 1 + sum("wanted" in one["plan"]["given"] for one in work.stages)
