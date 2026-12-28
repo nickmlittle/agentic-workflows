@@ -1,5 +1,6 @@
 """Bad examples are put together from pieces, so this file passes the check itself."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -173,7 +174,7 @@ def test_a_range_that_does_not_exist_is_a_failure(repo):
     assert check(repo, "nowhere..HEAD").returncode not in (0, 1)
 
 
-@pytest.mark.slow  # on GitHub it's a step of its own
+@pytest.mark.skipif("GITHUB_ACTIONS" in os.environ, reason="it's a step of its own there")
 def test_this_repo_passes():
     result = check(CHECK.parent)
 

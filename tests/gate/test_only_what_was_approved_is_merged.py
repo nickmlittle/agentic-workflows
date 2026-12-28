@@ -154,18 +154,18 @@ def test_a_commit_that_someone_pushed_to_the_pull_request_is_not_merged(world, w
 # What isn't good enough
 
 
-def test_checks_that_fail_are_never_asked_about_as_if_they_passed(world, ran):
+def test_checks_that_fail_with_what_is_new_on_main_stop_the_merge_and_go_to_a_builder(world, ran):
+    """They passed for the work by itself, and the owner said yes to that."""
+    world.at("merge")
+    theirs = world.commit(world.repo, "new.txt")
     ran.why = "2 failed"
-    world.at("agreed")
-    world.answer("work", "yes")
-    for _ in range(6):
-        world.goes_on()
-        asked = world.open_questions()
-        assert not [one for one in asked if one["kind"] == "merge"]
-        if not asked:
-            break
-        world.works.carry_on(world.task)
-    assert world.main() == world.work.task["base"] and world.folder.exists()
+    world.answer("merge", "yes")
+    world.tools.does = lambda session, text: None
+    for _ in range(3):
+        world.works.go_on()
+    last = [one for one in world.work.evidence if one["kind"] == "checks"][-1]
+    assert not last["passed"] and last["sha"] == world.work.sha and world.git("show", f"{last['sha']}:new.txt", cwd=world.repo) == "x"
+    assert world.main() == theirs and world.agent and not world.open_questions()
 
 
 @pytest.mark.parametrize("rollup, state", [

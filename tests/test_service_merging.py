@@ -388,10 +388,6 @@ def test_beside_a_reviewer_what_they_gave_is_kept_and_nothing_is_looked_at(here,
     assert workflow.next_step(here.work) == workflow.Step("start", "first review")  # the file isn't in its way
 
 
-class Killed(BaseException):
-    """ae is gone in the middle of the checks."""
-
-
 def cut_off(here, ran, how=checks.Stopped, does=lambda folder: None):
     """A review, with checks beside it that ae never got to the end of."""
     here.go("start first review")

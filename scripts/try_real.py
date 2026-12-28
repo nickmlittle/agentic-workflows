@@ -43,7 +43,7 @@ MADE = "made-by-try-real"  # so that it never uses a folder of someone else's
 CHECKED = "checked"
 NO_REPLY = "@users.noreply.github.com"
 
-# Not `--isolated`, as for the full tests by hand: a builder's uv may not install anything, so that
+# Not `--isolated`, as for the tests by hand: a builder's uv may not install anything, so that
 # finds nothing there. Both have the same Python, or the checks can't do without the network.
 SETUP = "uv sync --python 3.10"
 CHECKS = (
@@ -59,10 +59,12 @@ NOTES = f"""\
 - This is ae itself. `CONTRIBUTING.md` says how to work on it, and `PRODUCT.md` where it's going.
 - The repo is public. Nothing about the owner goes into code, commits or pull requests.
 - When you offer to switch work on, leave out `setup`, `checks` and `lands`: ae has the right ones. The command for
-  the full tests in `CONTRIBUTING.md` is for doing it by hand, and doesn't work for a builder here. As `leaves_out`, say
-  that the tests marked `unheld` can't run in ae's sandbox, and that nothing is tried on Windows or Linux.
+  the tests in `CONTRIBUTING.md` is for doing it by hand, and doesn't work for a builder here. As `leaves_out`, say
+  that only the small set runs that decides a merge, that its tests marked `unheld` can't run in ae's sandbox, and that
+  nothing is tried on Windows or Linux.
+- All other tests run at night. A builder also runs those that go with what it changed.
 - ae runs the tests in a sandbox. Those marked `unheld` can't run in there and are skipped, so their passing
-  isn't known from ae's own checks. GitHub runs them, some only after the merge or at night.
+  isn't known from ae's own checks. GitHub runs them at night, on a Mac.
 - GitHub has to say `Ready to merge` before anything merges. ae waits for it.
 """
 
@@ -247,7 +249,7 @@ def try_the_checks(own: Path) -> None:
         return
     clone = own / "projects" / NAME
     tree = own / "trying-the-checks"
-    print("The first time, it tries the full tests as ae will run them. That takes about 4 minutes.", flush=True)
+    print("The first time, it tries the tests as ae will run them. That takes a minute or two.", flush=True)
     program.end_leftovers()  # of a start that was killed, as those may still write in there
     _remove(clone, tree)
     _git(clone, "worktree", "add", "--quiet", "--detach", str(tree), "origin/main")
@@ -271,9 +273,9 @@ def try_the_checks(own: Path) -> None:
 def how_it_went(said: str) -> str:
     passed, held_back = PASSED.search(said), sum(map(int, HELD_BACK.findall(said)))
     return (
-        f"The full tests pass here, as ae runs them: {passed[1] if passed else 'an unknown number'} passed.\n"
+        f"The tests that decide a merge pass here, as ae runs them: {passed[1] if passed else 'an unknown number'} passed.\n"
         f"{held_back} more can't run in the sandbox, so ae skips them each time and doesn't know whether they pass.\n"
-        "GitHub runs them, some only after a merge or at night."
+        "GitHub runs them at night, on a Mac."
     )
 
 
