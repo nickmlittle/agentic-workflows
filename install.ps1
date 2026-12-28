@@ -178,6 +178,13 @@ function Install-Ae {
 
     $data = $env:AE_DATA_DIR
     if (-not $data) { $data = Join-Path $userFolder '.local\share\ae' }
+    # As Python reads it for ae itself: ~ and ~\x are in your own home folder, ~someone in theirs.
+    if ($data -match '^(?:\.[\\/]+)*~([^\\/]*)(.*)$') {
+        $someone, $rest = $Matches[1], $Matches[2]
+        $data = $userFolder
+        if ($someone -and $someone -ne $env:USERNAME) { $data = Join-Path (Split-Path $userFolder -Parent) $someone }
+        $data = "$data$rest"
+    }
     # The running app keeps its lock open, and then Windows doesn't remove it. One that can be removed was
     # left behind, and the app makes it again. This only tells the owner early: see while_closed.py below.
     $lock = Join-Path $data 'service\lock'

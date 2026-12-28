@@ -155,7 +155,7 @@ def main(place):
     expect(kept.exists(), "the newer data is kept")
     trip.closes(trip.opens("again"))
     state = json.loads((trip.service.parent / "updates" / "state.json").read_text(encoding="utf-8"))
-    expect(state == {"last": None, "doing": None}, "and nothing is left to do")
+    expect((state["last"], state["doing"]) == (None, None), "and nothing is left to do")
 
     # The installer by itself still works once ae was updated, when `ae` isn't the one that uv has a record of.
     expect(trip.run("update")[0] == 0, "it's updated once more")

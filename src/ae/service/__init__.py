@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable
 
-from ae import files, settings
+from ae import files, installed, settings
 from ae.errors import AeError
 from ae.service.store import Store
 from ae.service.web import Server
@@ -132,6 +132,10 @@ class Service:
             # The system lets go of it if ae is killed.
             if not opened.enter_context(files.lock(folder / "lock", PATIENCE)):
                 raise AeError("ae is running already.", "Use that one, or stop it first.")
+            # Only now, as until it had the lock that could still change.
+            if installed.was_left():
+                raise AeError("You went back to the ae from before the update, and this is still the newer one.",
+                              "Run `ae app` again.")
             self.store = Store(folder / "ae.db")
             opened.callback(self.store.close)
             opened.callback(self.store.over, self.store.begins("ae"), "finished")

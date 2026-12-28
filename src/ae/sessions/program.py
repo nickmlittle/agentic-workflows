@@ -234,11 +234,12 @@ def _ae_ends() -> None:
 
 
 def call(command: Sequence[str], env: Mapping[str, str] | None = None) -> int:
-    """Run it in our own terminal until it's done. On Windows, whatever it starts doesn't outlive us either."""
+    """Run it in our own terminal until it's done. On Windows, whatever it starts doesn't outlive us either: if that
+    isn't sure, it's an `OSError` and nothing has run."""
     if not WINDOWS:
         return subprocess.call(list(command), env=env)
     process = subprocess.Popen(list(command), env=env, creationflags=HELD)
-    family = Family(process, "")
+    family = Family(process, "", surely=True)
     try:
         return process.wait()
     finally:
@@ -271,10 +272,11 @@ if WINDOWS:
     class Family:
         """A job: Windows keeps what a program starts in it, and ends all of it together.
 
-        It also does when ae itself is ended, as nothing else keeps the job open.
+        It also does when ae itself is ended, as nothing else keeps the job open. If Windows refuses the job, the
+        program goes on without one, unless it has to be kept together `surely`.
         """
 
-        def __init__(self, process: subprocess.Popen, mark: str) -> None:
+        def __init__(self, process: subprocess.Popen, mark: str, surely: bool = False) -> None:
             self._process = process
             self._kernel = kernel = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel.CreateJobObjectW.restype = wintypes.HANDLE
@@ -287,21 +289,28 @@ if WINDOWS:
             kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
             self._lock = threading.Lock()
             self._job = kernel.CreateJobObjectW(None, None)
-            limits = _Limits()
-            limits.basic.flags = 0x2000  # end everything in it when it's closed
             handle = wintypes.HANDLE(int(process._handle))
-            if not (
-                self._job
-                and kernel.SetInformationJobObject(self._job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-                and kernel.AssignProcessToJobObject(self._job, handle)
-            ):
+            if not self._is_kept(handle):
                 self._close()  # `end` goes by the parents then
+                if surely:
+                    process.kill()  # it's still waiting, so it did nothing yet
+                    process.wait()
+                    raise OSError("Windows wouldn't make sure that it ends together with this program.")
             # It has waited until now, or what it starts first could be outside the job.
             resume = ctypes.WinDLL("ntdll").NtResumeProcess
             resume.argtypes = (wintypes.HANDLE,)
             if resume(handle):
                 process.kill()
                 raise OSError("Windows didn't let it go on.")
+
+        def _is_kept(self, handle: wintypes.HANDLE) -> bool:
+            limits = _Limits()
+            limits.basic.flags = 0x2000  # end everything in it when it's closed
+            return bool(
+                self._job
+                and self._kernel.SetInformationJobObject(self._job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                and self._kernel.AssignProcessToJobObject(self._job, handle)
+            )
 
         def watch(self, on: bool) -> None:
             """Windows does that itself."""

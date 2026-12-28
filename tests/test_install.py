@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ae import files
+from ae import files, settings
 
 pytestmark = pytest.mark.skipif(sys.platform == "linux", reason="It installs on a Mac or Windows")
 
@@ -417,6 +417,27 @@ def test_says_to_stop_a_running_app_and_works_once_it_was_killed(laptop, running
     assert (data / "service" / "address").exists()
     done = laptop.install("--yes", "--uv", str(laptop.uv))
     assert done.returncode == 0, done.said
+
+
+@pytest.mark.parametrize("told, where", [("~", ""), ("~/", ""), ("~/my data", "my data"), ("././~/my data", "my data")])
+def test_knows_the_home_folder_in_where_the_data_is_as_ae_does(laptop, running_app, monkeypatch, told, where):
+    monkeypatch.setenv("AE_DATA_DIR", told)
+    assert settings.data_dir() == laptop.home / where
+    laptop.env["AE_DATA_DIR"] = told
+    running_app(laptop.home / where)
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 1 and "ae is running. Nothing was changed." in done.said, done.said
+    assert laptop.calls("tool", "install") == [] and not (laptop.root / "~").exists()
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows has the home folders of others beside your own, there or not")
+def test_stops_if_nobody_has_the_home_folder_that_the_data_is_in(laptop):
+    laptop.env["AE_DATA_DIR"] = "~nobody-of-that-name/ae"
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+    assert done.returncode == 1 and "nobody here has that name" in done.said
+    assert laptop.calls("tool", "install") == []
 
 
 @pytest.mark.parametrize("before", ["never opened", "opened before"])

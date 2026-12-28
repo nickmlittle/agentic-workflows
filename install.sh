@@ -192,7 +192,19 @@ fi
 # The running app holds a lock on this file. So does this script once it has it, and all that it starts,
 # so the app can't be opened meanwhile. The file itself stays behind, so it says nothing.
 data="${AE_DATA_DIR:-$HOME/.local/share/ae}"
-case "$data" in "~/"*) data="$HOME/${data#"~/"}" ;; esac
+# As Python reads it for ae itself: ~ and ~/x are in your own home folder, ~someone in theirs.
+case "$data" in "~"* | ./*)
+  data=$(AE_DATA="$data" perl -e '
+    $_ = $ENV{AE_DATA};
+    s{^(?:\./+)+(?=~)}{};
+    if (s{^~([^/]*)}{}) {
+      my $home = $1 eq "" ? $ENV{HOME} : (getpwnam $1)[7];
+      defined $home or exit 1;
+      $home =~ s{/+$}{};
+      $_ = "$home$_" || "/";
+    }
+    print') || stop "AE_DATA_DIR is $AE_DATA_DIR, and nobody here has that name. Nothing was changed." ;;
+esac
 holds=""
 hold_app() {
   exec 9>>"$data/service/lock"

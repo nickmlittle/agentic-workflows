@@ -19,11 +19,12 @@ from pathlib import Path
 import pytest
 from outside import Killed
 
-from ae import files, owner
+from ae import files, installed, owner, service
 from ae.commands import app
 from ae.errors import AeError
 from ae.service import schema, work
 from ae.service.store import Store
+from ae.sessions import program
 
 WINDOWS = sys.platform == "win32"
 REPO = Path(__file__).resolve().parents[2]
@@ -61,8 +62,7 @@ class Laptop:
         self.script = loaded("update_script")
         self.patch, self.capsys, self.steps = monkeypatch, capsys, schema.STEPS
         self.tools, self.bin = home / "uv" / "tools", home / "bin"
-        self.data = home / ".local" / "share" / "ae"
-        self.service, self.db = self.data / "service", self.data / "service" / "ae.db"
+        self.has_its_data_in(home / ".local" / "share" / "ae")
         self.next = "new"
         self.is_installed("old", self.tools, self.bin)  # by the installer, before there was an update.sh
         monkeypatch.setenv("UV_TOOL_BIN_DIR", str(self.bin))
@@ -70,9 +70,13 @@ class Laptop:
             "places": lambda uv: (self.tools, self.bin), "check_code": lambda: None, "get_code": lambda: None,
             "install": lambda lock, folder: self.is_installed(self.next, folder / "tools", folder / "bin"),
             "_try": self.tries,
-            "on_disk": lambda folder=None: None,  # only a power cut tells the difference, and it waits for the whole laptop
+            # Only a power cut tells the difference, and these wait for the whole laptop.
+            "on_disk": lambda folder: None, "moved": lambda folder: None,
         }.items():
             monkeypatch.setattr(self.script, name, does)
+
+    def has_its_data_in(self, folder):
+        self.data, self.service, self.db = folder, folder / "service", folder / "service" / "ae.db"
 
     def is_installed(self, which, tools, bin):
         program = tools / "agentic-workflows"
@@ -215,11 +219,64 @@ def test_going_back_gives_the_old_ae_with_the_old_data_and_keeps_the_newer(lapto
 def test_only_a_yes_goes_back(laptop, answer):
     laptop.run()
     laptop.says("after")
-    was = laptop.all()
+    (laptop.service / "lock").unlink()  # `install.ps1` removes it
+    (laptop.data / "panels").mkdir()
+    (laptop.data / "panels" / "1.txt").touch()  # from a panel that was killed
+    os.utime(laptop.data / "panels" / "1.txt", (1, 1))
+    was = laptop.all(), sorted(laptop.data.rglob("*"))
     assert (laptop.run("--back") if answer is None else laptop.back(answer)) == 1
     assert "Nothing was changed" in laptop.said and "won't be in there" in laptop.said
-    assert laptop.all() == was
+    assert (laptop.all(), sorted(laptop.data.rglob("*"))) == was
     assert laptop.back() == 0  # it still can
+
+
+def test_nor_does_it_make_anything_where_there_is_nothing_to_go_back_to(laptop, tmp_path):
+    laptop.patch.setenv("AE_DATA_DIR", str(tmp_path / "fresh"))
+    assert laptop.back() == 1 and "no update to go back from" in laptop.said
+    assert not (tmp_path / "fresh").exists()
+
+
+def test_what_came_in_between_the_yes_and_going_back_stays(laptop):
+    laptop.run()
+    laptop.next = "newest"
+
+    def answers(_):
+        laptop.patch.setattr(laptop.script.files, "take", lambda *_: True)  # as if that had just ended
+        assert laptop.script.main(["--uv", "uv"]) == 0
+        return "y"
+
+    with laptop.patch.context() as patch:
+        patch.setattr(owner, "can_be_asked", lambda: True)
+        patch.setattr("builtins.input", answers)
+        assert laptop.run("--back") == 1 and "came in between" in laptop.said
+    laptop.is_now("newest", "before")
+
+
+def test_an_app_that_was_starting_as_the_owner_went_back_leaves_the_old_data_alone(laptop, monkeypatch):
+    """It's the newer ae, and it only gets the app's lock once going back is done."""
+    laptop.run()
+    laptop.says("after")
+    newer, really = laptop.program, files.lock
+
+    def once_that_is_done(*given):
+        monkeypatch.setattr(files, "lock", really)
+        assert laptop.back() == 0, laptop.said
+        return really(*given)
+
+    monkeypatch.setattr(files, "lock", once_that_is_done)
+    monkeypatch.setattr(sys, "prefix", str(newer))
+    with pytest.raises(AeError, match="went back"):
+        service.start(None, port=0)
+    laptop.is_now("old", "before")
+
+    # Also if the newer one couldn't be removed. But one that was installed there again is another one.
+    laptop.is_installed("new", newer.parent, laptop.data.parent / "elsewhere")
+    os.utime(newer / STARTER, ns=(1, json.loads(installed.state_path().read_text())["left"]["made"]))
+    assert installed.was_left()
+    os.utime(newer / STARTER, ns=(1, 1))
+    assert not installed.was_left()
+    monkeypatch.setattr(sys, "prefix", str(laptop.program))
+    assert not installed.was_left()
 
 
 @pytest.mark.parametrize("what", ["update", "back"])
@@ -304,8 +361,8 @@ def test_whatever_fails_the_ae_from_before_is_still_there(laptop, part):
 
 @pytest.mark.parametrize("name, time, when, ends", [
     ("get_code", 1, "after", "old"), ("install", 1, "after", "old"), ("_try", 2, "after", "old"),
-    ("save", 1, "before", "old"), ("save", 1, "after", "old"),
-    ("switch", 1, "before", "old"), ("switch", 1, "after", "new"), ("save", 2, "after", "new"),
+    ("save", 1, "after", "old"), ("save", 2, "before", "old"), ("save", 2, "after", "old"),
+    ("switch", 1, "before", "old"), ("switch", 1, "after", "new"), ("save", 3, "after", "new"),
 ])
 def test_an_update_that_was_cut_off_leaves_an_ae_that_opens(laptop, name, time, when, ends):
     laptop.is_killed_at(name, time, when, laptop.run)
@@ -337,6 +394,56 @@ def test_going_back_that_was_cut_off_leaves_an_ae_that_opens(laptop, name, time,
     if ends == "new":
         assert laptop.back() == 0, laptop.said
         laptop.is_now("old", "before")
+
+
+def test_the_old_data_is_there_for_sure_before_the_old_ae_is(laptop):
+    """They can be on two disks, and a power cut can hit only one."""
+    laptop.run()
+    laptop.says("after")
+    done = []
+    with laptop.patch.context() as patch:
+        for name in ("swap", "moved", "place", "switch"):
+            really = getattr(laptop.script, name)
+            patch.setattr(laptop.script, name, lambda *given, name=name, really=really: (
+                done.append((name, given[-1])), really(*given)))
+        assert laptop.back() == 0, laptop.said
+    names = [name for name, _ in done]
+    before = done[:names.index("switch")]
+    db, folder = laptop.script.database(), laptop.script.service()
+    assert before.index(("swap", db)) < before.index(("moved", folder))
+    assert before[-1] == ("moved", folder)
+
+
+@pytest.mark.parametrize("go", ["back", "run"])
+def test_a_disk_that_lost_the_old_data_again_gets_it_once_more(laptop, go):
+    """The old ae is in use, and there's the newer data, which it can't open."""
+    laptop.run()
+    laptop.says("after")
+    newer = laptop.data / "newer"
+    shutil.copytree(laptop.service, newer)
+    laptop.is_killed_at("switch", 1, "after", laptop.back)
+    shutil.rmtree(laptop.service)
+    newer.rename(laptop.service)
+    with pytest.raises(AeError, match="newer ae"):
+        laptop.store(laptop.which, laptop.db)
+
+    kept = laptop.script.Copy(laptop.script.load()["last"]).folder
+    kept.rename(kept.with_name("away"))
+    assert laptop.back() == 1 and "isn't in" in laptop.said and laptop.script.load()["doing"]
+    assert words(laptop.db) == ["before", "after"]  # nothing was taken away for it
+    kept.with_name("away").rename(kept)
+
+    assert getattr(laptop, go)() == 0, laptop.said
+    laptop.is_now("old" if go == "back" else "new", "before")
+
+
+def test_what_was_said_in_the_old_ae_after_the_switch_stays(laptop):
+    laptop.run()
+    laptop.says("after")
+    laptop.is_killed_at("switch", 1, "after", laptop.back)
+    laptop.says("since")
+    assert laptop.back() == 0, laptop.said
+    laptop.is_now("old", "before", "since")
 
 
 @pytest.mark.parametrize("name", ["put_database", "put_other_data"])
@@ -378,7 +485,7 @@ def test_going_back_that_fails_leaves_the_newer_ae_and_data(laptop, part):
     assert laptop.back() == 0
 
 
-@pytest.mark.parametrize("what, time", [("update", 1), ("update", 2), ("back", 1), ("back", 2), ("back", 3)])
+@pytest.mark.parametrize("what, time", [("update", 1), ("update", 2), ("update", 3), ("back", 1), ("back", 2), ("back", 3)])
 @pytest.mark.parametrize("again", [False, True])
 def test_a_note_that_is_there_but_could_not_be_made_sure_of(laptop, what, time, again):
     """`state.json` was replaced already, and then saving it failed. Also once more, as it put things right."""
@@ -397,7 +504,7 @@ def test_a_note_that_is_there_but_could_not_be_made_sure_of(laptop, what, time, 
         patch.setattr(laptop.script, "save", fails)
         code = laptop.run() if what == "update" else laptop.back()
 
-    done = time == (2 if what == "update" else 3)
+    done = time == 3
     assert code == (0 if done and not again else 1), laptop.said
     before, after = ("old", ["before"]), ("new", ["before", "after"] if what == "back" else ["before"])
     assert laptop.opens() == (after if done == (what == "update") else before)
@@ -421,10 +528,35 @@ def test_the_same_ae_once_more_does_not_replace_the_one_to_go_back_to(laptop):
 def test_only_the_programs_that_may_still_be_needed_stay(laptop):
     for laptop.next in ("new", "newer", "newest"):
         assert laptop.run() == 0
-    assert sorted(laptop.is_whole(one / "tools" / "agentic-workflows") for one in (laptop.tools.parent / "ae").iterdir()) == [
-        "newer", "newest"]
+    place = laptop.script.versions(laptop.tools)
+    assert sorted(laptop.is_whole(one / "tools" / "agentic-workflows") for one in place.iterdir()) == ["newer", "newest"]
     assert laptop.is_whole(laptop.tools / "agentic-workflows") == "old"  # uv's own record is about that one
     assert laptop.back() == 0 and laptop.which == "newer"
+
+
+def test_nothing_else_beside_them_is_ever_removed(laptop):
+    """The owner may keep the app's data in the folder that they gave the installer, or something of their own."""
+    place = laptop.script.versions(laptop.tools)
+    laptop.has_its_data_in(laptop.tools.parent / "ae")
+    laptop.patch.setenv("AE_DATA_DIR", str(laptop.data))
+    laptop.says("before")
+    (place / "mine").mkdir(parents=True)
+    (place / "mine" / "notes.txt").write_text("Mine")
+    for laptop.next in ("new", "newer", "newest"):
+        assert laptop.run() == 0, laptop.said
+    assert laptop.back() == 0, laptop.said
+    laptop.is_now("newer", "before")
+    assert (place / "mine" / "notes.txt").read_text() == "Mine"
+
+
+@pytest.mark.parametrize("inside", ["", "mine", "MINE/deeper"])
+def test_refuses_to_put_programs_where_the_data_is(laptop, inside):
+    laptop.has_its_data_in(laptop.script.versions(laptop.tools) / inside)
+    laptop.patch.setenv("AE_DATA_DIR", str(laptop.data))
+    laptop.says("before")
+    was = laptop.all()
+    assert laptop.run() == 1 and "have to be apart" in laptop.said and "Nothing was changed" in laptop.said
+    assert laptop.all() == was
 
 
 def test_does_not_go_back_to_an_ae_that_was_replaced_by_hand(laptop):
@@ -565,6 +697,43 @@ def test_nothing_goes_on_changing_ae_once_what_keeps_the_app_closed_was_ended(ho
     holds.kill()
     holds.wait()
     assert holds.stdout.read() == ""  # this only ends once nobody has it open any more
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Only Windows has to be asked to end it too")
+def test_nothing_changes_ae_if_windows_would_not_end_it_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(program.Family, "_is_kept", lambda *_: False)
+    with pytest.raises(OSError, match="ends together"):
+        program.call([sys.executable, "-c", "import sys; open(sys.argv[1], 'w')", str(tmp_path / "changed")])
+    assert not (tmp_path / "changed").exists()
+
+
+# The disk.
+
+
+def test_making_sure_of_files_leaves_them_as_they_are(tmp_path):
+    script = loaded("the_real_one")
+    folder = tmp_path / "some"
+    (folder / "inside").mkdir(parents=True)
+    (folder / "inside" / "fixed.txt").write_text("fixed")
+    (folder / "inside" / "fixed.txt").chmod(0o444)
+    (folder / "here.txt").write_text("old")
+    (folder / "fresh.txt").write_text("new")
+    script.swap(folder / "fresh.txt", folder / "here.txt")
+    script.on_disk(folder)
+    script.flush(folder / "inside" / "fixed.txt")
+    assert tree(folder) == {"inside/fixed.txt": b"fixed", "here.txt": b"new"}
+    assert not os.access(folder / "inside" / "fixed.txt", os.W_OK)
+    (folder / "inside" / "fixed.txt").chmod(0o644)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="A Mac tells by the number of the program")
+def test_an_open_panel_is_told_from_one_that_is_gone_without_removing_its_note(tmp_path):
+    script, note = loaded("the_real_one"), tmp_path / "1.txt"
+    with note.open("w"):
+        assert script.is_open(note)
+    assert not script.is_open(note) and note.exists()
+    note.unlink()
+    assert not script.is_open(note)
 
 
 # The real scripts, from start to end.
@@ -717,4 +886,5 @@ def test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed(home
     assert script.main(["--uv", str(uv), "--back"]) == 0, capsys.readouterr().out
     assert version() == len(schema.STEPS) and words(service / "ae.db") == ["before"]
     assert opens() == old and version() == len(schema.STEPS)
-    assert json.loads((service.parent / "updates" / "state.json").read_text()) == {"last": None, "doing": None}
+    state = json.loads((service.parent / "updates" / "state.json").read_text())
+    assert (state["last"], state["doing"]) == (None, None)

@@ -23,7 +23,13 @@ def main(command):
     service = settings.data_dir() / "service"
     service.mkdir(parents=True, exist_ok=True, mode=0o700)  # also before the app was ever opened
     with files.lock(service / "lock", PATIENCE) as held:
-        return program.call(command) if held else RUNNING
+        if not held:
+            return RUNNING
+        try:
+            return program.call(command)
+        except OSError as error:
+            print(f"{error}\nNothing was changed.", file=sys.stderr)
+            return 1
 
 
 if __name__ == "__main__":

@@ -10,9 +10,12 @@ How there's always an ae that opens, with all of its data, whenever this is cut 
   in one go: see `switch`.
 - An update never touches the data. There's a copy of it from before in `updates`, beside that data.
 - Going back puts back the data first, and then switches to the old ae, which is still where it was. In between the
-  newer ae is in use with the older data, which it opens too. The other way around nothing would open.
+  newer ae is in use with the older data, which it opens too. The other way around nothing would open. So the data is
+  on the disk for sure before the switch is made, as they can be on two disks and a power cut can hit only one.
 - `state.json` says what's going on. If that's cut off, the next run first puts things right: see `put_right`.
-- It holds the app's own lock from the first look to the end, so the app can't be opened meanwhile.
+- It holds the app's own lock from the first look to the end, so the app can't be opened meanwhile. One that was
+  starting just then looks again once it has the lock: see `ae/installed.py`.
+- It only removes the programs that it noted in `state.json` as its own.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator, NoReturn
@@ -37,8 +40,9 @@ from typing import Any, BinaryIO, Callable, Iterator, NoReturn
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from ae import files, owner, settings  # noqa: E402
+from ae import files, installed, owner, settings  # noqa: E402
 from ae.errors import AeError  # noqa: E402
+from ae.installed import is_in_use, starter  # noqa: E402
 from ae.sessions import program as programs  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
@@ -46,7 +50,6 @@ AGAIN = r"powershell -ExecutionPolicy RemoteSigned -File .\update.ps1" if WINDOW
 BACK = f"{AGAIN} {'-Back' if WINDOWS else '--back'}"
 INSTALL = "install.ps1" if WINDOWS else "./install.sh"
 NAME = "agentic-workflows"  # what uv calls ae
-STARTERS = ("ae.exe", "ae.cmd") if WINDOWS else ("ae",)
 PATIENCE = 1.0  # seconds, for an app that's just closing
 STARTS_WITHIN = 120  # seconds, on a slow laptop that looks through each new program first
 DATABASE = "ae.db"
@@ -72,6 +75,7 @@ def update(uv: str) -> None:
             say(recover())
         check_code()
         tools, bin = places(uv)
+        is_apart(tools)
         now = in_use(tools, bin)
         with stops_noted() as asked:
             say("Backing up the app's data.")
@@ -80,6 +84,8 @@ def update(uv: str) -> None:
             program = folder / "tools" / NAME
             is_new = False
             try:
+                state["programs"] = [*(one for one in state["programs"] if Path(one).is_dir()), str(folder)]
+                save(state)
                 for what, step in (
                     ("Getting the new code from GitHub.", get_code),
                     ("Installing it.", lambda: install(lock, folder)),
@@ -95,11 +101,11 @@ def update(uv: str) -> None:
                     state["doing"] = {"what": "update", "before": before.name, "program": str(program)}
                     save(state)
                     switch(program, bin)
-                    save({"last": before.name, "doing": None})
+                    save({**state, "last": before.name, "doing": None})
             except BaseException as error:
                 put_back(error, state, before, folder)
             if is_new:
-                tidy(tools, program, now)
+                tidy(tools, state, program, now)
                 say(f"Updated. To open the app again: ae app\nTo go back to the ae from before: {BACK}")
             else:
                 before.remove()  # or going back would no longer reach the ae before this one
@@ -108,42 +114,55 @@ def update(uv: str) -> None:
 
 
 def go_back(uv: str) -> None:
-    with app_closed():
+    with app_closed(changes=False):  # until the owner agreed, this only looks
         state = load()
         if state["doing"]:
             ask(f"{cut_off()} That has to be put right first. What you said and did in the app stays.", "Do that now?")
+        else:
+            *_, old = to_go_back_to(uv, state)
+            runs(old.program)
+            ask(f"This puts back the ae from before the update of {old.about['made']}, with the app's data from then.\n"
+                "What was said and done in the app since then won't be in there: messages, decisions and pieces of work.\n"
+                "Merges, tickets and settings stay as they are now.\n"
+                f"The newer data is kept, in a folder of its own in {updates()}.", "Go back?")
+    with app_closed():
+        if load() != state:
+            stop("Another update, or going back, came in between. Nothing was changed.", "Run this again.")
+        if state["doing"]:
             say(f"{recover()}\nIf you still want to go back, run this again.")
             return
-        if not state["last"] or not (old := Copy(state["last"])).is_whole():
-            stop("There's no update to go back from. Nothing was changed.")
-        tools, bin = places(uv)
-        now = in_use(tools, bin)
-        if bin != old.bin or now == old.program or its_id(old.program) != old.about["id"]:
-            stop("The ae from before the last update isn't there any more: another one was installed by hand since, or "
-                 "it was removed. Nothing was changed.", f"The app's data from before that update is in {old.data}.")
-        runs(old.program)
-        ask(f"This puts back the ae from before the update of {old.about['made']}, with the app's data from then.\n"
-            "What was said and done in the app since then won't be in there: messages, decisions and pieces of work.\n"
-            "Merges, tickets and settings stay as they are now.\n"
-            f"The newer data is kept, in a folder of its own in {updates()}.", "Go back?")
+        tools, bin, now, old = to_go_back_to(uv, state)
         with stops_noted() as asked:
             say("Keeping the data as it is now.")
             newer = Copy.make(now, bin)
             try:
                 unless(asked)
                 state["doing"] = {"what": "back", "before": newer.name, "program": str(old.program), "was": look(database())}
+                state["left"] = installed.leaving(now, bin)
                 save(state)
                 say("Putting back the ae and the data from before.")
                 old.put_database(state)
                 old.put_other_data()
                 unless(asked)
-                on_disk()
                 switch(old.program, bin)
-                save({"last": None, "doing": None})
+                save({**state, "last": None, "doing": None})
             except BaseException as error:
                 put_back(error, state, newer)
-            tidy(tools, old.program)
+            tidy(tools, state, old.program)
             say(f"Went back. The newer data is kept in {newer.data}.\nTo open the app again: ae app")
+
+
+def to_go_back_to(uv: str, state: State) -> tuple[Path, Path, Path, Copy]:
+    """The two places, the ae that's in use, and what was there before it. This changes nothing."""
+    if not state["last"] or not (old := Copy(state["last"])).is_whole():
+        stop("There's no update to go back from. Nothing was changed.")
+    tools, bin = places(uv)
+    is_apart(tools)
+    now = in_use(tools, bin)
+    if bin != old.bin or now == old.program or its_id(old.program) != old.about["id"]:
+        stop("The ae from before the last update isn't there any more: another one was installed by hand since, or "
+             "it was removed. Nothing was changed.", f"The app's data from before that update is in {old.data}.")
+    return tools, bin, now, old
 
 
 def ask(what: str, question: str) -> None:
@@ -214,28 +233,43 @@ def put_right(state: State) -> tuple[bool, str]:
     before, program = Copy(doing["before"]), Path(doing["program"])
     done = is_in_use(program, before.bin)
     if doing["what"] == "update":
-        save({"last": before.name if done else last, "doing": None})
+        save({**state, "last": before.name if done else last, "doing": None})
         if done:
             return True, "It had been done already: the new ae is in use."
         before.remove()
         forget(program.parents[1])
         return False, "The ae and the data are as they were before it."
     if done:
-        save({"last": None, "doing": None})
+        data_too(Copy(last), before, doing["placed"])
+        save({**state, "last": None, "doing": None})
         return True, ("It had been done already: the ae and the data from before the update are back. "
                       f"The newer data is kept in {before.data}.")
     now = look(database())
     if now not in (doing["was"], doing.get("placed", doing["was"])):
         # What was said since then must stay. It's still possible to go back.
-        save({"last": last, "doing": None})
+        save({**state, "doing": None})
         return False, ("The app was used since then, so its data stays as it is now. "
                        f"The data from when you went back is in {before.data}.")
     if now != doing["was"]:
         before.put_database()
     before.put_other_data()
-    save({"last": last, "doing": None})
+    save({**state, "doing": None})
     before.remove()
     return False, "The ae and the data are as they were before it."
+
+
+def data_too(old: Copy, newer: Copy, placed: list[int] | None) -> None:
+    """The old ae is in use. Be sure that it has the old data: a disk that lost its power may have lost that again, and
+    the old ae can't open the newer data. If the old ae was opened since, what's there now stays."""
+    settle(database())  # what was said since may only be in the file beside it
+    is_newer = newer.has_database_that_is_there()
+    if not is_newer and look(database()) != placed:
+        return
+    if not old.is_whole():
+        raise AeError(f"The data from before the update isn't in {old.folder} any more.")
+    if is_newer:
+        old.put_database()
+    old.put_other_data()
 
 
 # What's kept from before.
@@ -280,6 +314,7 @@ class Copy:
                 count += 1
                 name = f"{stem}-{count}"
             files.insist(lambda: half.rename(updates() / name))
+            moved(updates())
         except (OSError, AeError) as error:
             with suppress(OSError):
                 gone(half)
@@ -318,15 +353,21 @@ class Copy:
                 state["doing"]["placed"] = look(fresh)
                 save(state)
             if kept.exists():
-                files.insist(lambda: os.replace(fresh, there))
+                swap(fresh, there)
             else:
                 files.remove(there)
+            moved(there.parent)
         finally:
             with suppress(OSError):
                 gone(fresh)
 
+    def has_database_that_is_there(self) -> bool:
+        kept, there = self.data / DATABASE, database()
+        return kept.exists() and there.exists() and filecmp.cmp(kept, there, shallow=False)
+
     def put_other_data(self) -> None:
         mirror(self.data, service(), apart=NOT_DATA | ITS_PARTS)
+        moved(service())
 
     def remove(self) -> None:
         """Only for one that's the same as what's in use, and that nothing goes by any more."""
@@ -349,7 +390,21 @@ def places(uv: str) -> tuple[Path, Path]:
 
 
 def versions(tools: Path) -> Path:
-    return tools.with_name("ae")  # short, as Windows has a limit for the whole path
+    return tools.with_name("ae-updates")  # short, as Windows has a limit for the whole path
+
+
+def is_apart(tools: Path) -> None:
+    """Programs come and go there, and data is put back as it was. So neither may be inside the other."""
+    ours = _plain(versions(tools))
+    for data in (service(), database(), updates()):
+        its = _plain(data)
+        if its == ours or its in ours.parents or ours in its.parents:
+            stop(f"The app's data is in {data}, and an update would put programs in {versions(tools)}. Those have to be "
+                 "apart. Nothing was changed.", "Move the app's data to another folder, and set AE_DATA_DIR to that.")
+
+
+def _plain(path: Path) -> Path:
+    return Path(os.path.realpath(path).casefold())  # most laptops take capitals and small letters for the same
 
 
 def in_use(tools: Path, bin: Path) -> Path:
@@ -357,27 +412,6 @@ def in_use(tools: Path, bin: Path) -> Path:
         if is_in_use(one, bin):
             return one
     stop(f"There's no ae in {bin} that the installer put there. Nothing was changed.", f"Run {INSTALL} first.")
-
-
-def starter(program: Path) -> Path:
-    """Its own `ae`. The one on the PATH is a link to this, or on Windows a copy: that has the whole path of its
-    Python in it."""
-    folder = program / ("Scripts" if WINDOWS else "bin")
-    for name in STARTERS:
-        if (folder / name).is_file():
-            return folder / name
-    raise AeError(f"There's no ae in {program}.")
-
-
-def is_in_use(program: Path, bin: Path) -> bool:
-    try:
-        own = starter(program)
-    except AeError:
-        return False
-    there = bin / own.name
-    if not there.is_file():
-        return False
-    return filecmp.cmp(own, there, shallow=False) if WINDOWS else os.path.samefile(own, there)
 
 
 def switch(program: Path, bin: Path) -> None:
@@ -392,7 +426,7 @@ def switch(program: Path, bin: Path) -> None:
     else:
         fresh.symlink_to(own)
     try:
-        files.insist(lambda: os.replace(fresh, there))
+        swap(fresh, there)
     except OSError as error:
         with suppress(OSError):
             gone(fresh)
@@ -415,11 +449,10 @@ def its_id(program: Path) -> str:
     return all_of_it.hexdigest() if found else ""
 
 
-def tidy(tools: Path, *needed: Path) -> None:
-    """Only what an update installed. What uv has in `tools` stays, as uv keeps a record of it."""
-    folder = versions(tools)
-    for one in folder.iterdir() if folder.is_dir() else ():
-        if one / "tools" / NAME not in needed:
+def tidy(tools: Path, state: State, *needed: Path) -> None:
+    """Only what an update noted that it installed there. What uv has in `tools` stays, as uv keeps a record of it."""
+    for one in map(Path, state["programs"]):
+        if one.parent == versions(tools) and one / "tools" / NAME not in needed:
             forget(one)
 
 
@@ -456,6 +489,8 @@ def place(one: Path, there: Path) -> None:
     fresh = there.with_name(f"{there.name}.ae-new")
     gone(fresh)
     shutil.copy2(one, fresh, follow_symlinks=False)
+    if WINDOWS and not fresh.is_symlink():
+        flush(fresh)
     files.insist(lambda: os.replace(fresh, there))
 
 
@@ -479,20 +514,82 @@ def forget(path: Path) -> None:
         gone(path)
 
 
+# A power cut takes what isn't on the disk yet. A Mac puts all of it there at once, if asked. Windows has to be asked
+# about each file, and about what was replaced or removed on each disk.
+
+
 def flush(path: Path) -> None:
-    with path.open("rb+") as file:
-        os.fsync(file.fileno())
+    mode = path.stat().st_mode
+    is_read_only = not mode & stat.S_IWRITE
+    if is_read_only:
+        path.chmod(mode | stat.S_IWRITE)
+    try:
+        with files.insist(lambda: path.open("rb+")) as file:
+            os.fsync(file.fileno())
+    finally:
+        if is_read_only:
+            path.chmod(mode)
 
 
-def on_disk(folder: Path | None = None) -> None:
-    """All that was written so far, so a power cut can't take it. Windows can only be asked about each file."""
-    if hasattr(os, "sync"):
-        os.sync()
-    elif folder:
+def on_disk(folder: Path) -> None:
+    """All that was written in there."""
+    if WINDOWS:
         for one in folder.rglob("*"):
-            if one.is_file():
-                with suppress(PermissionError):  # it's read-only
-                    flush(one)
+            if one.is_file() and not one.is_symlink():
+                flush(one)
+    moved(folder)
+
+
+def moved(folder: Path) -> None:
+    """That files were replaced or removed, on the disk that this folder is on. Windows writes such changes down in
+    their order, so once a file that came after them is there for sure, they are too."""
+    if not WINDOWS:
+        os.sync()
+        return
+    last = folder / "sure.ae-new"
+    try:
+        last.write_bytes(b"1")
+        flush(last)
+    finally:
+        gone(last)
+
+
+def swap(fresh: Path, there: Path) -> None:
+    """Put it in the place of the other, from one moment to the next, and be sure that it's on the disk."""
+    if WINDOWS:
+        files.insist(lambda: _move(fresh, there))
+        moved(there.parent)
+        return
+    os.replace(fresh, there)
+    folder = os.open(there.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel.MoveFileExW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD)
+    _kernel.CreateFileW.restype = wintypes.HANDLE
+    _kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                    wintypes.DWORD, wintypes.HANDLE)
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    def _move(fresh: Path, there: Path) -> None:
+        if not _kernel.MoveFileExW(str(fresh), str(there), 0x1 | 0x8):  # replace it, and wait for the disk
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def _is_kept_open(path: Path) -> bool:
+        """Whether Windows would refuse to remove it. Nothing is removed: this only asks to be allowed."""
+        handle = _kernel.CreateFileW(str(path), 0x10000, 0x7, None, 3, 0, None)
+        if handle == ctypes.c_void_p(-1).value:
+            return ctypes.get_last_error() not in (2, 3)  # it isn't there
+        _kernel.CloseHandle(handle)
+        return False
 
 
 # The app's data. The owner may have it on another disk, by a link: then it stays there.
@@ -548,43 +645,43 @@ def is_sound(db: Path) -> None:
 
 
 def load() -> State:
-    """`last` is the copy from before the last update, and `doing` what goes on now."""
-    path = updates() / "state.json"
+    """`last` is the copy from before the last update, and `doing` what goes on now. `programs` has the folder of each
+    ae that an update installed, and `left` the newer ae that the owner went back from."""
+    path = installed.state_path()
+    nothing: State = {"last": None, "doing": None, "programs": [], "left": None}
     try:
-        return {"last": None, "doing": None, **json.loads(path.read_text(encoding="utf-8"))}
+        return {**nothing, **json.loads(path.read_text(encoding="utf-8"))}
     except FileNotFoundError:
-        return {"last": None, "doing": None}
+        return nothing
     except ValueError as error:
         raise AeError(f"Can't read {path}: {error}", "Nothing was changed.") from error
 
 
 def save(state: State) -> None:
     """If this fails, the file can have either the old state or this one."""
-    on_disk()  # what it tells of has to be there before it is
-    path = updates() / "state.json"
+    path = installed.state_path()
+    moved(path.parent)  # what it tells of has to be there before it is
     fresh = path.with_suffix(".new")
     with fresh.open("w", encoding="utf-8") as file:
         json.dump(state, file)
         file.flush()
         os.fsync(file.fileno())
-    files.insist(lambda: os.replace(fresh, path))
-    if not WINDOWS:  # which doesn't open a folder
-        folder = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+    swap(fresh, path)
 
 
 # Whether ae is open.
 
 
 @contextmanager
-def app_closed() -> Iterator[BinaryIO]:
-    """Holds the app's lock, so it isn't running and can't be opened. Refuses if it is, or if the panel is."""
-    service().mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (service() / "lock").open("ab") as file:
-        if not files.take(file, PATIENCE):
+def app_closed(changes: bool = True) -> Iterator[BinaryIO | None]:
+    """Holds the app's lock, so it isn't running and can't be opened. Refuses if it is, or if the panel is.
+
+    Without `changes` it makes nothing. Then there may be no lock to hold, and so no app that's running."""
+    lock = service() / "lock"
+    if changes:
+        service().mkdir(parents=True, exist_ok=True, mode=0o700)
+    with lock.open("ab" if changes else "rb") if changes or lock.exists() else nullcontext() as file:
+        if file and not files.take(file, PATIENCE):
             stop("ae is running. Nothing was changed.",
                  "Press Ctrl-C in the window where `ae app` runs, and run this again.")
         for note in (settings.data_dir() / "panels").glob("*.txt"):
@@ -593,20 +690,15 @@ def app_closed() -> Iterator[BinaryIO]:
                      "Close ae there (Something else, then Close ae), and run this again. Agents can stay open.")
         if (service() / DATABASE).is_symlink() and not database().exists():
             stop(f"The app's data is in {database()}, and that isn't there now. Nothing was changed.")
-        updates().mkdir(exist_ok=True, mode=0o700)
+        if changes:
+            updates().mkdir(exist_ok=True, mode=0o700)
         yield file
 
 
 def is_open(note: Path) -> bool:
-    """Whether the panel that left this note is still there. The installers look the same way."""
+    """Whether the panel that left this note is still there. It keeps it open, which on Windows is enough to tell."""
     if WINDOWS:
-        try:
-            note.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return True
-        return False
+        return _is_kept_open(note)
     if not note.stem.isdigit():
         return False
     try:
@@ -699,7 +791,7 @@ def install(lock: BinaryIO, folder: Path) -> None:
 
 
 def runs(program: Path) -> None:
-    _try([str(starter(program)), "--help"], {})
+    _try([str(starter(program)), "--help"], {"PYTHONDONTWRITEBYTECODE": "1"})  # it may only be a look: see `go_back`
 
 
 def starts(program: Path, data: Path) -> None:
