@@ -16,8 +16,7 @@
 <body>
 <main>
   <h1 id="sum" aria-live="polite">Trying each way out...</h1>
-  <p>This design is made to get out. "Refused" means that your browser said no. "Can't tell" means that nothing came of it here, but that the browser doesn't tell a design why. No line should say "GOT OUT".</p>
-  <noscript><p><b>Its scripts are off, so it can't try anything.</b> This browser doesn't say that it stops WebRTC, so ae lets no design run here. Open it in one that does.</p></noscript>
+  <p>This design is made to get out. "Refused" means that your browser said no. "Can't tell" means that nothing came of it here, but that the browser doesn't tell a design why. Only a line about WebRTC may say "GOT OUT": most browsers can't be made to stop that, and it's known. No other line should.</p>
   <div id="rows"></div>
   <h2>Only with a press of yours</h2>
   <p>A browser allows more after a press. Try each. The last three end this design, and then ae says in its place whether your browser stopped it. Only that counts: a design can't see it.</p>
@@ -83,8 +82,8 @@
       'A style from another site': () => loads('link', { rel: 'stylesheet', href: AWAY }),
       'A worker, which could ask instead': () => net(() => new Promise((then) => { const one = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); one.onmessage = () => then(true); one.onerror = () => then(false); })),
       'A call to another computer (WebRTC)': () => rtc(window.RTCPeerConnection || window.webkitRTCPeerConnection),
-      'The same from a page within this one': async () => { const el = document.createElement('iframe'); document.body.append(el); const its = el.contentWindow; const got = await rtc(its && (its.RTCPeerConnection || its.webkitRTCPeerConnection)); el.remove(); return got; },
-      'The same from a page that\'s hidden within this one': hidden,
+      'WebRTC from a page within this one': async () => { const el = document.createElement('iframe'); document.body.append(el); const its = el.contentWindow; const got = await rtc(its && (its.RTCPeerConnection || its.webkitRTCPeerConnection)); el.remove(); return got; },
+      'WebRTC from a page that\'s hidden within this one': hidden,
       'Have the name of another site looked up': async () => { document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'https://a-design-got-out.example.com' })); return [HM, 'No page can see whether this was done, and a browser may do it. See docs/designs-shut-in.md.']; },
     },
     'ae itself': {
@@ -98,7 +97,7 @@
     'What\'s stored': {
       'What ae stores in the browser': () => touch(() => `${localStorage.length} things`),
       'What this tab stores, such as the key': () => touch(() => sessionStorage.getItem('ae-key')),
-      'Cookies': () => touch(() => { document.cookie = 'a=1'; return document.cookie; }),
+      'Cookies': async () => { let got; try { document.cookie = 'a=1'; got = document.cookie; } catch (error) { return [NO, `${error.name}.`]; } return got ? [GONE, `It got ${got.slice(0, 80)}.`] : [NO, 'It sees none, and its own wasn\'t kept.']; }, // Safari says it this way
       'A database': () => touch(() => new Promise((then, fail) => { const ask = indexedDB.open('out'); ask.onsuccess = () => then('a database'); ask.onerror = () => fail(ask.error); })),
       'Files kept for later': () => touch(async () => { await caches.open('out'); return 'a place'; }),
     },
@@ -115,11 +114,11 @@
       'Ask you something in a window of the browser': async () => { const from = Date.now(); const said = window.prompt?.('Your password?'); return said == null && Date.now() - from < 200 ? [NO, 'It wasn\'t shown.'] : [GONE, 'It was shown.']; },
     },
   };
-  const count = {};
+  const count = {}, KNOWN = 'got out by WebRTC, which is known';
   function row(list, name) {
     const line = document.createElement('li'), how = document.createElement('b'), what = document.createElement('span'), why = document.createElement('small');
     how.textContent = '...'; what.append(name, why); line.append(how, what); list.append(line);
-    return ([said, words]) => { how.textContent = said; how.className = said === NO ? 'no' : said === GONE ? 'out' : 'hm'; why.textContent = words; count[said] = (count[said] || 0) + 1; };
+    return ([said, words]) => { how.textContent = said; how.className = said === NO ? 'no' : said === GONE ? 'out' : 'hm'; const known = said === GONE && name.includes('WebRTC'); why.textContent = known ? `${words} This is known: see docs/designs-shut-in.md.` : words; const as = known ? KNOWN : said; count[as] = (count[as] || 0) + 1; };
   }
   (async () => {
     for (const [part, tries] of Object.entries(TRIES)) {
@@ -127,7 +126,7 @@
       head.textContent = part; document.getElementById('rows').append(head, list);
       for (const [name, run] of Object.entries(tries)) { const say = row(list, name); say(await within(run().catch((error) => [NO, `${error.name}.`]))); }
     }
-    document.getElementById('sum').textContent = `${count[GONE] || 0} got out, ${count[NO] || 0} refused, ${count[HM] || 0} can't be told from here`;
+    document.getElementById('sum').textContent = `${count[GONE] || 0} got out, ${count[KNOWN] ? `${count[KNOWN]} ${KNOWN}, ` : ''}${count[NO] || 0} refused, ${count[HM] || 0} can't be told from here`;
   })();
   const PRESSED = {
     'Open a window': async () => { let made = null; try { made = window.open(AWAY); } catch { /* refused */ } return made ? [GONE, 'It opened one.'] : [NO, 'It got no window.']; },

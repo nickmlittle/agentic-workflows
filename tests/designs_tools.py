@@ -18,9 +18,7 @@ def a_set(id="s1", version=1, keys="ABC", name="The list", failed=None, pick="",
 FRAMES = r"""
 const heard = {}, sent = [], posts = [], asks = [];
 globalThis.addEventListener = (name, run) => { (heard[name] ||= []).push(run); };
-// A browser that says it stopped WebRTC. `holds` is false for one that doesn't, whatever comes of it there
 globalThis.window = globalThis;
-globalThis.RTCPeerConnection = class { createDataChannel() {} async createOffer() { return {}; } async setLocalDescription() { if (holds) for (const run of heard.securitypolicyviolation) run({ effectiveDirective: 'webrtc' }); } close() {} };
 let room = false; // whether there's any for them side by side
 globalThis.matchMedia = (what) => ({ get matches() { return what.includes('1200') && room; }, addEventListener() {} });
 Object.defineProperty(El.prototype, 'contentWindow', { get() { if (this.tagName !== 'IFRAME' || !root.contains(this)) return null; return this.inside ||= { postMessage: (...what) => sent.push(what) }; } });
@@ -44,10 +42,9 @@ const failures = () => posts.filter(([path]) => path.endsWith('design_opened')).
 """
 
 
-def played(scenario, sets, holds=True, **given):
-    """What `out` has after this was played on a page with these sets in its talk. `holds` is whether the browser says
-    that it stops WebRTC."""
-    return test_page_copy.page(scenario, setup=f"globalThis.holds = {str(holds).lower()};\n{FRAMES}", sets=sets, **given)
+def played(scenario, sets, **given):
+    """What `out` has after this was played on a page with these sets in its talk."""
+    return test_page_copy.page(scenario, setup=FRAMES, sets=sets, **given)
 
 
 __all__ = ["a_design", "a_set", "entry", "played"]

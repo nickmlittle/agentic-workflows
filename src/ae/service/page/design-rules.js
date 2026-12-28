@@ -12,12 +12,11 @@ export const designOf = (set, key) => set.designs.find((one) => one.key === key)
 export const called = (set, one) => (set.designs.length > 1 ? `${one.key}. ${one.name}` : one.name);
 export const idOf = (set, key) => `${set.id}/${key}`;
 
-/** What a set comes down to: how many there are to try. `bad` is how many don't open. With `still` their scripts are off,
-    so they're only there to look at, and nobody knows whether they'd open. */
-export function toTry(set, bad = 0, still = false) {
-  const all = set.designs.length, good = all - bad, what = still ? 'to look at' : 'to try';
-  if (!bad) return all === 1 && set.version > 1 ? `Version ${set.version} ${what}` : `${NUM[all]} ${what}`;
-  return good ? `${NUM[good]} ${what}, and ${NUM[bad].toLowerCase()} that ${bad === 1 ? 'doesn\'t' : 'don\'t'} open` : all === 1 ? 'It doesn\'t open' : 'None of them opens';
+/** What a set comes down to: how many there are to try. `bad` is how many don't open. */
+export function toTry(set, bad = 0) {
+  const all = set.designs.length, good = all - bad;
+  if (!bad) return all === 1 && set.version > 1 ? `Version ${set.version} to try` : `${NUM[all]} to try`;
+  return good ? `${NUM[good]} to try, and ${NUM[bad].toLowerCase()} that ${bad === 1 ? 'doesn\'t' : 'don\'t'} open` : all === 1 ? 'It doesn\'t open' : 'None of them opens';
 }
 export function letters(set) {
   const keys = set.designs.map((one) => one.key);
@@ -26,10 +25,10 @@ export function letters(set) {
 
 /** What a design says of itself: that it opened or that it failed, and nothing else. It can lie, so this only ever changes
     what's shown for that design. `from` is the origin that the browser gives, which is nobody's for a design. The others
-    come from ae's own page around it, which passes only the first two on from a design: that it's shown without its
-    scripts, that it left, and that the browser stopped it on its way. */
+    come from ae's own page around it, which passes only the first two on from a design: that it left, and that
+    the browser stopped it on its way. */
 export function wordOf(data, from) {
-  if (from !== 'null' || !data || typeof data !== 'object' || !['opened', 'failed', 'shown', 'left', 'stopped'].includes(data.ae)) return null;
+  if (from !== 'null' || !data || typeof data !== 'object' || !['opened', 'failed', 'left', 'stopped'].includes(data.ae)) return null;
   return { how: data.ae, words: data.ae === 'failed' && typeof data.words === 'string' ? plain(data.words) : '' };
 }
 /** One line of it, without what could turn the text around it. */

@@ -2,7 +2,7 @@
 
 Here is what ae sends with one, whom it sends it to, and what the page takes from it. Whether a browser does as it's told
 can't be tried here, as none starts in ae's sandbox: `scripts/try_page.py hostile` shows that in the owner's own, and
-docs/designs-shut-in.md says what no browser can be made to stop.
+docs/designs-shut-in.md says what isn't held, and what was seen there.
 """
 
 import http.client
@@ -211,31 +211,16 @@ def test_the_page_takes_two_words_and_only_from_the_frame_they_are_about():
 
 @needs_node
 def test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else():
+    """At once and in every browser. Whether that one stops WebRTC isn't asked: docs/designs-shut-in.md says so."""
     talk, tried, sent, key = played("""
         const all = (where) => frames(where).map((one) => one.attrs);
         out.push(all(log)); await click('A. Way A', log); await word(frames()[0], 'opened'); out.push(all(), sent, 'the-key');
     """, [a_set()])
     for one in (*talk, *tried):
         assert one["sandbox"] == "allow-scripts" and one["referrerpolicy"] == "no-referrer"
-        assert re.fullmatch(r"/design/s1-[ABC]-word#run", one["src"])
+        assert re.fullmatch(r"/design/s1-[ABC]-word", one["src"])
         assert set(one) <= {"sandbox", "referrerpolicy", "title", "src", "inert", "tabindex", "aria-hidden", "loading"}
-    assert sent == []
-
-
-@needs_node
-def test_its_scripts_are_off_unless_the_browser_says_that_it_holds_webrtc_and_no_button_changes_that():
-    got = played("""
-        out.push(frames(log).length); await passes(1000); // it had the time to say so
-        const seen = new Set(), look = () => { for (const where of [log, stage()]) for (const one of frames(where)) seen.add(one.attrs.src); };
-        look(); await click('A. Way A', log); look(); await word(frames()[0], 'opened');
-        out.push(el('about').textContent.includes('Scripts are off'), el('about').textContent.includes('It opened here'), el('about').querySelectorAll('button').length);
-        await word(frames()[0], 'shown'); room = true;
-        for (const words of ['B Way B', 'Laptop', 'Side by side', 'One at a time', 'Whole window']) { await click(words, el('tools')); look(); }
-        await click('Start it again', stage()); look(); await pressed('Escape'); await pressed('Escape'); look();
-        out.push([...seen].sort(), failures());
-    """, [a_set()], holds=False)
-    assert got[:4] == [0, True, False, 0]
-    assert got[4:] == [[f"/design/s1-{key}-word" for key in "ABC"], []]
+    assert len(talk) == 3 and len(tried) == 1 and sent == []
 
 
 # ae's own page around a design
@@ -243,15 +228,15 @@ def test_its_scripts_are_off_unless_the_browser_says_that_it_holds_webrtc_and_no
 AROUND = r"""
 const told = [], heard = {}, put = [], later = [];
 globalThis.setTimeout = (run) => { later.push(run); };
-globalThis.window = { parent: { postMessage: (...what) => told.push(what) }, location: { origin: 'http://127.0.0.1:9', hash }, addEventListener: (name, run) => { heard[name] = run; } };
+globalThis.window = { parent: { postMessage: (...what) => told.push(what) }, location: { origin: 'http://127.0.0.1:9' }, addEventListener: (name, run) => { heard[name] = run; } };
 const inner = { attrs: {}, contentWindow: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, run) { this[name] = run; }, set srcdoc(text) { put.push(text); }, remove() { this.gone = true; } };
 globalThis.document = { getElementById: () => ({ textContent: '"<h1>Hi"' }), createElement: () => inner, body: { append() {} } };
 """
 
 
-def around(hash, scenario):
+def around(scenario):
     script = shut_in.page_of(b"").decode().rsplit("<script>", 1)[1].removesuffix("</script>")
-    code = f"const hash = {json.dumps(hash)};{AROUND}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
+    code = f"{AROUND}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -260,8 +245,8 @@ def around(hash, scenario):
 @needs_node
 def test_the_page_around_it_passes_on_two_words_once_and_says_when_it_left():
     ours = "http://127.0.0.1:9"
-    attrs, put, told, gone = around("#run", """
-        for (const data of [null, 'opened', { ae: 'left' }, { ae: 'stopped' }, { ae: 'shown' }, { ae: 'key' }, { ae: ['opened'] }]) heard.message({ source: inner.contentWindow, data });
+    attrs, put, told, gone = around("""
+        for (const data of [null, 'opened', { ae: 'left' }, { ae: 'stopped' }, { ae: 'key' }, { ae: ['opened'] }]) heard.message({ source: inner.contentWindow, data });
         for (const source of [null, {}, window.parent]) heard.message({ source, data: { ae: 'failed' } });
         inner.load();
         for (const ae of ['opened', 'failed']) heard.message({ source: inner.contentWindow, data: { ae, words: 'x'.repeat(999), more: 1 } });
@@ -276,17 +261,8 @@ def test_the_page_around_it_passes_on_two_words_once_and_says_when_it_left():
 def test_it_says_that_a_design_was_stopped_only_if_the_browser_does(order):
     stop = "const stop = (effectiveDirective) => heard.securitypolicyviolation({ effectiveDirective });"
     end = "for (const run of later) run(); out.push(told.map(([one]) => one.ae), Boolean(inner.gone));"
-    assert around("#run", f"{stop} inner.load(); {order} {end}") == [["stopped"], True]
-    assert around("#run", f"{stop} inner.load(); stop('img-src'); {end}") == [[], False]
-    assert around("", f"{stop} inner.load(); {order} {end}") == [["shown"], False]  # a press on a link, and it's shown again
-
-
-@needs_node
-@pytest.mark.parametrize("hash", ["", "#", "#running", "#run#run"])
-def test_without_the_word_for_it_none_of_its_scripts_run(hash):
-    attrs, told, put = around(hash, "inner.load(); inner.load(); inner.load(); out.push(inner.attrs, told, put.length);")
-    assert attrs["sandbox"] == "" and told == [[{"ae": "shown", "words": ""}, "http://127.0.0.1:9"]]
-    assert put == 2  # a press on a link led it away, and it's shown again
+    assert around(f"{stop} inner.load(); {order} {end}") == [["stopped"], True]
+    assert around(f"{stop} inner.load(); stop('img-src'); {end}") == [[], False]
 
 
 # What ae puts before a design
