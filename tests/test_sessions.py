@@ -172,12 +172,12 @@ class TestClaude(SessionContract):
     @pytest.fixture
     def held(self, tool, box):
         """What it answers when Claude Code asks whether it may use a tool."""
-        def held(name, given, **limits):
+        def held(name, given, why="", **limits):
             session = object.__new__(claude.ClaudeSession)
             session._start = sessions.Start("a", box.writes[0], (box.writes[0],), limits=sessions.Limits(
                 **{"sandbox": box, **limits}))
             session._tool = tool
-            return session._held(name, *claude._action(name, given), given)
+            return session._held(name, *claude._action(name, given), given, why)
 
         return held
 
@@ -192,6 +192,41 @@ class TestClaude(SessionContract):
     def test_settles_all_that_the_sandbox_does_not_without_the_owner(self, held, tool_name, given, may):
         assert (held(tool_name, given) == "") == may
         assert held(tool_name, given) is not None
+
+    LOOP = {"command": "for one in *; do ls $one; done"}
+
+    def test_a_command_it_asked_about_is_refused_with_its_reason_and_what_works_instead(self, held):
+        said = held("Bash", self.LOOP, "A variable in this command\ncan't be checked")
+        assert said.startswith("You can't do that here") and "command wasn't run" in said and "edit tool" in said
+        assert said.endswith("Claude Code asked because: A variable in this command can't be checked")
+        assert "edit tool" not in held("Bash", self.LOOP, edits=False)  # it has none
+        assert held("Bash", self.LOOP).endswith("Claude Code didn't say why it asked.")
+        assert "CronCreate wasn't used" in held("CronCreate", {}) and "edit tool" not in held("CronCreate", {})
+
+    @pytest.mark.parametrize("why, kept", [
+        ("Output redirection to '/tmp/a shop/it.py' was blocked. For security, it may only write elsewhere.", "Output redirection to … was blocked"),
+        ("It can't read \"$TMPDIR/x\" or /tmp/x. Put a space after them.", "It can't read … or …"),
+        ("Part of this comes from a $(cat <<EOF) here-document. Write that text into the command itself.", "Part of this comes from a … … here-document"),
+        ("A variable in this command can't be checked before it runs", "A variable in this command can't be checked before it runs"),
+        ("It can't be checked.", "It can't be checked"),
+    ])
+    def test_the_reason_has_nothing_of_the_command_and_no_advice_on_writing_it_differently(self, held, why, kept):
+        said = held("Bash", self.LOOP, why)
+        assert said.endswith(f"Claude Code asked because: {kept}")
+        assert "loop" not in said and "plain command" not in said
+
+    def test_a_reason_with_a_very_long_word_takes_no_time(self, held):
+        """Claude Code waits for the answer, and so does all else in ae meanwhile."""
+        began = time.perf_counter()
+        assert held("Bash", self.LOOP, "a" * 80_000).endswith("a" * claude.LONGEST_REASON)
+        assert time.perf_counter() - began < 5
+
+    def test_the_reason_of_what_was_refused_is_kept_with_the_step(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box))
+        events = agent.turn("unsure for one in *; do ls $one; done")
+        assert not [event for event in events if event.kind == "asks"]
+        did = agent.only("did", events)
+        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked")
 
     def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
         monkeypatch.setattr(claude, "WINDOWS", True)
