@@ -90,7 +90,7 @@ RULES = [
     # A test file has marks of its own: see `by_its_marks`.
     (("tests/conftest.py", "tests/own_home.py", "tests/contracts.py"), (WINDOWS,), "every test"),
     (("tests/standins.py",), (EVERYTHING,), "mostly the terminal ae's tests"),
-    (("tests/standin_sessions.py", "tests/simulated_leads.py", "tests/simulated_work.py",
+    (("tests/standin_sessions.py", "tests/simulated_leads.py", "tests/simulated_work.py", "tests/patience.py",
       "tests/fake_github.py"), (), "for tests"),
 ]
 

@@ -2,6 +2,7 @@
 
 import threading
 
+import patience
 import pytest
 
 from ae.service.checks import Stopped
@@ -36,7 +37,7 @@ class Run:
             with self.tests.turn(self.project, self.name, self.stop, self.waits):
                 self.goes.set()
                 self.new.set()
-                assert self.over.wait(10)
+                assert patience.comes(self.over)
         except Stopped:
             self.stopped = True
 
@@ -46,12 +47,12 @@ class Run:
 
     def settled(self):
         """Until it goes, or says for whom it waits."""
-        assert self.new.wait(10)
+        assert patience.comes(self.new)
         self.new.clear()
 
     def end(self):
         self.over.set()
-        self.thread.join(10)
+        patience.ends(self.thread)
         assert not self.thread.is_alive()
 
 
@@ -68,15 +69,15 @@ def test_one_project_has_one_run_at_a_time_and_another_may_have_its_own(runs):
     gate, shed, pond = runs.begin("gate", "shop"), runs.begin("shed", "shop"), runs.begin("pond", "garden")
     assert runs.going() == {"gate", "pond"} and shed.told == [("gate",)]
     gate.end()
-    assert shed.goes.wait(10) and shed.told == [("gate",), ()] and not pond.told
+    assert patience.comes(shed.goes) and shed.told == [("gate",), ()] and not pond.told
 
 
 def test_two_at_most_over_all_and_who_asked_first_goes_first(runs):
     first, second, third, fourth = (runs.begin(name, name) for name in "abcd")
     assert runs.going() == {"a", "b"} and third.told == [("a", "b")]
     second.end()
-    assert third.goes.wait(10)
-    fourth.new.wait(10)
+    assert patience.comes(third.goes)
+    fourth.new.wait(60)
     assert runs.going() == {"a", "c"} and fourth.told[-1] == ("a", "c")
 
 
@@ -89,10 +90,10 @@ def test_one_whose_own_project_is_in_the_way_holds_up_nobody_else(runs):
 def test_a_wait_that_is_stopped_leaves_no_trace(runs):
     gate, shed, wall = runs.begin("gate", "shop"), runs.begin("shed", "shop"), runs.begin("wall", "shop")
     shed.stop.set()
-    shed.thread.join(10)
+    patience.ends(shed.thread)
     assert shed.stopped and shed.told == [("gate",), ()] and not shed.goes.is_set()
     gate.end()
-    assert wall.goes.wait(10)
+    assert patience.comes(wall.goes)
 
 
 def test_a_lock_is_each_ones_own_and_can_be_taken_again():
@@ -130,9 +131,9 @@ def test_waiting_for_a_lock_ends_when_it_is_stopped_unless_the_owner_wants_just_
         if wanted:
             stop.set()
         thread.start()
-        assert stop.looked.wait(10)
+        assert patience.comes(stop.looked)
         stop.set()
-        thread.join(0.5 if wanted else 10)
+        thread.join(0.5 if wanted else 60)
         assert ended == ([] if wanted else ["stopped"])
-    thread.join(10)
+    patience.ends(thread)
     assert ended == (["had it"] if wanted else ["stopped"])

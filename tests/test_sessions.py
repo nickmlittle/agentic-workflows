@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import patience
 import pytest
 import standin_sessions
 from session_contract import InProcess, SessionContract
@@ -172,12 +173,12 @@ class TestClaude(SessionContract):
     @pytest.fixture
     def held(self, tool, box):
         """What it answers when Claude Code asks whether it may use a tool."""
-        def held(name, given, why="", **limits):
+        def held(name, given, why="", blocked="", **limits):
             session = object.__new__(claude.ClaudeSession)
             session._start = sessions.Start("a", box.writes[0], (box.writes[0],), limits=sessions.Limits(
                 **{"sandbox": box, **limits}))
             session._tool = tool
-            return session._held(name, *claude._action(name, given), given, why)
+            return session._held(name, *claude._action(name, given), given, why, blocked)
 
         return held
 
@@ -213,7 +214,54 @@ class TestClaude(SessionContract):
     def test_the_reason_has_nothing_of_the_command_and_no_advice_on_writing_it_differently(self, held, why, kept):
         said = held("Bash", self.LOOP, why)
         assert said.endswith(f"Claude Code asked because: {kept}")
-        assert "loop" not in said and "plain command" not in said
+        assert "loop" not in said
+
+    CHAINED = {"command": 'git merge 1a2b3c 2>&1; echo "exit=$?"'}
+
+    def test_a_merge_with_something_chained_to_it_is_refused_and_says_to_run_the_plain_command(self, held):
+        """Claude Code asks about this one and gives no reason, so a builder took it that it may not merge."""
+        said = held("Bash", self.CHAINED)
+        assert said.startswith("You can't do that here, and nobody can allow it. The command wasn't run.")
+        assert "how it's written" in said and '`; echo "exit=$?"`' in said and "run that by itself, once" in said
+
+    def test_one_that_was_plain_already_is_meant_to_be_refused(self, held):
+        """The owner's own settings can say to ask first. Claude Code gives no reason for that either."""
+        said = held("Bash", {"command": "python3 ship.py"})
+        assert "Most likely" not in said and "It can be only about how it's written" in said
+        assert "If yours was plain already, or that's refused too, it's meant to be: don't write it another way." in said
+
+    def test_only_one_that_can_commit_hears_about_a_commit(self, held):
+        assert "commit" in held("Bash", self.CHAINED) and "commit" not in held("Bash", self.CHAINED, edits=False)
+        assert "run that by itself, once" in held("Bash", self.CHAINED, edits=False)
+
+    def test_it_never_says_to_leave_out_a_variable_as_that_can_change_what_a_command_does(self, held):
+        said = held("Bash", {"command": "DRY_RUN=1 python3 clean.py"}, "This command requires approval")
+        assert "variable" not in said and "the plain command does the same, run that by itself, once" in said
+
+    @pytest.mark.parametrize("why, as_written", [
+        ("", True), ("This command requires approval", True), ("A variable in this command can't be checked before it runs", True),
+        ("A file named by a variable or nested command can't be checked before it runs.", True),
+        ("Dangerous rm operation detected: '/x'", False), ("Output redirection to '/x' was blocked. It may write elsewhere.", False),
+        ("This command sets a variable that can make git run a program", False), ("Something new", False),
+        ("This command requires approval: it deletes files", False)])
+    def test_only_a_reason_known_to_be_about_the_writing_has_the_plain_command(self, held, why, as_written):
+        said = held("Bash", self.CHAINED, why)
+        assert ("how it's written" in said) == ("by itself" in said) == as_written
+
+    @pytest.mark.parametrize("place", [None, "/elsewhere/a.py"])
+    def test_the_place_that_claude_code_asks_about_counts(self, held, tool, box, place):
+        session = object.__new__(claude.ClaudeSession)
+        session._tool, session._start = tool, sessions.Start("a", box.writes[0], limits=sessions.Limits(sandbox=box))
+        asked = SimpleNamespace(decision_reason=None, blocked_path=place)
+        answer = asyncio.run(session._may_it("Bash", dict(self.CHAINED), asked))
+        assert answer.behavior == "deny" and ("by itself" in answer.message) == (place is None)
+
+    @pytest.mark.parametrize("name, given, blocked", [
+        ("Bash", {**CHAINED, "dangerouslyDisableSandbox": True}, ""), ("Bash", CHAINED, "/elsewhere/a.py"),
+        ("CronCreate", {}, ""), ("WebFetch", {"url": "https://example.com"}, "")])
+    def test_what_is_not_about_how_it_is_written_has_no_other_way(self, held, name, given, blocked):
+        said = held(name, given, blocked=blocked)
+        assert said.startswith("You can't do that here") and "written" not in said and "by itself" not in said
 
     def test_a_reason_with_a_very_long_word_takes_no_time(self, held):
         """Claude Code waits for the answer, and so does all else in ae meanwhile."""
@@ -226,7 +274,12 @@ class TestClaude(SessionContract):
         events = agent.turn("unsure for one in *; do ls $one; done")
         assert not [event for event in events if event.kind == "asks"]
         did = agent.only("did", events)
-        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked")
+        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked before it runs")
+
+    def test_a_merge_with_something_chained_to_it_is_still_not_run(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box))
+        did = agent.only("did", agent.turn(f"unsure {self.CHAINED['command']}"))
+        assert not did.worked and "run that by itself, once" in did.output
 
     def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
         monkeypatch.setattr(claude, "WINDOWS", True)
@@ -277,7 +330,7 @@ class TestClaude(SessionContract):
         agent, go = open(), threading.Event()
         monkeypatch.setattr(claude, "ANSWERS_WITHIN", 0.1)
         write = agent.session._program.write
-        agent.session._program.write = lambda line: (go.wait(10), write(line))
+        agent.session._program.write = lambda line: (go.wait(60), write(line))
         with pytest.raises(AeError, match="didn't answer within") as refusal:
             agent.session.send("say hello")
         go.set()
@@ -287,7 +340,7 @@ class TestClaude(SessionContract):
     def test_what_comes_once_its_loop_has_closed_did_not_go_in(self, open):
         agent = open()
         agent.session.stop()
-        agent.session._thread.join(10)
+        patience.ends(agent.session._thread)
         with pytest.raises(program.NotTaken):
             agent.session._send("say lost")
 
@@ -329,12 +382,12 @@ class TestClaude(SessionContract):
 
         def tidies(*given, **more):
             tidying.set()
-            handed.wait(10)
+            handed.wait(60)
             rmtree(*given, **more)
 
         monkeypatch.setattr(shutil, "rmtree", tidies)
         agent.session._program.dies()
-        assert tidying.wait(10)
+        assert patience.comes(tidying)
         with pytest.raises(sessions.Over):
             agent.session.send("say lost")
         assert agent.rest()[-1].why
@@ -347,14 +400,14 @@ class TestClaude(SessionContract):
 
         def stops():
             ending.set()
-            handed.wait(10)
+            handed.wait(60)
             time.sleep(0.05)  # for the SDK's thread to get to it
             stop()
 
         its.stop, its.write = stops, lambda line: (told.append(line), write(line))
         monkeypatch.setattr(agent.session, "_hear", lambda message: 1 / 0)
         its.heard('{"type": "system", "subtype": "odd"}')
-        assert ending.wait(10)
+        assert patience.comes(ending)
         with pytest.raises(sessions.Over):
             agent.session.send("say lost")
         assert not [line for line in told if "lost" in line]

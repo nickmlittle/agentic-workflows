@@ -5,6 +5,7 @@ import shutil
 import threading
 from pathlib import Path
 
+import patience
 import pytest
 from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench, switched_on
 from test_service_merging import commit, github, programs, ran  # noqa: F401
@@ -58,7 +59,7 @@ class Together(Bench):
         session = self.at.pop(task)
         worker = self.works._lane(task).agent._worker
         self.well(session, task)
-        assert worker.wait(10)
+        self.until(lambda: worker.outcome, "the end of the agent")
 
     def wants(self, *titles, project=None, touches="", approved=True):
         """Pieces of work that the owner said yes to, in that order."""
@@ -447,15 +448,15 @@ class Held:
         def hold():
             with holds:
                 self.has.set()
-                self.go.wait(20)
+                self.go.wait(60)
 
         self.thread = threading.Thread(target=hold, daemon=True)
         self.thread.start()
-        assert self.has.wait(10)
+        assert patience.comes(self.has)
 
     def ends(self):
         self.go.set()
-        self.thread.join(20)
+        patience.ends(self.thread)
 
 
 def begins(does, *given):
@@ -523,19 +524,19 @@ def test_off_stops_each_agent_though_other_work_there_can_not_be_cut_short(bench
     def busy():
         with bench.works._lane(one).acting:
             going.set()
-            go.wait(20)
+            go.wait(60)
 
     holds = threading.Thread(target=busy)
     holds.start()
-    assert going.wait(10)
+    assert patience.comes(going)
     ends = threading.Thread(target=off, args=(bench,))
     ends.start()
     try:
-        assert session._over.wait(10) and ends.is_alive()
+        assert patience.comes(session._over) and ends.is_alive()
     finally:
         go.set()
-        holds.join(20)
-        ends.join(20)
+        patience.ends(holds)
+        patience.ends(ends)
     assert not ends.is_alive() and bench.goes() == set()
 
 
@@ -544,12 +545,12 @@ def test_a_yes_that_comes_while_off_still_ends_is_tried_all_the_same(bench, ran)
     long, going, go = Held(bench.works._lane(one).acting), threading.Event(), threading.Event()
     ends = begins(off, bench)
     bench.until(lambda: not bench.store.switched(bench.store.project_of(bench.chats["shop"])["id"]))
-    ran.does = lambda folder: (going.set(), go.wait(20))
+    ran.does = lambda folder: (going.set(), go.wait(60))
     yes = bench.store.answer(offered(bench)["id"], ["yes"])
     bench.works.switched_on(yes)
-    assert going.wait(10)
+    assert patience.comes(going)
     long.ends()
-    ends.join(20)
+    patience.ends(ends)
     go.set()
     bench.until(lambda: not bench.works.trials._going)
     assert bench.store.decision(yes["id"])["outcome"]["try"]["state"] == "passed"
@@ -585,23 +586,23 @@ def test_off_does_not_wait_for_another_projects_merge_into_the_same_folder(bench
     def ticket(*given):
         if bench.store.work(one).stage["plan"]["role"] == "ae" and not at.is_set():
             at.set()
-            go.wait(10)
+            go.wait(60)
         return really(*given)
 
     monkeypatch.setattr(bench.works, "_ticket", ticket)
     bench.store.answer(bench.asks(one, "merge")["id"], ["yes"])
     other = Held(bench.works.merging._landing_in(bench.store.work(one).task))
     step = begins(bench.works.go_on)
-    assert at.wait(10)
+    assert patience.comes(at)
     ends = begins(off, bench)
     bench.until(lane.halt.is_set)
     go.set()
     try:
-        ends.join(10)
+        patience.ends(ends)
         assert not ends.is_alive() and bench.state(one) == "going"
     finally:
         other.ends()
-        step.join(20)
+        patience.ends(step)
 
 
 def test_a_try_that_off_stopped_still_clears_up_once_it_can(bench, ran):  # noqa: F811
@@ -614,7 +615,7 @@ def test_a_try_that_off_stopped_still_clears_up_once_it_can(bench, ran):  # noqa
     bench.until(lambda: all(stop.is_set() for _, stop in trials._going.values()))
     threading.Event().wait(0.3)
     held[0].ends()
-    ends.join(20)
+    patience.ends(ends)
     assert not trials._going and not bench.repo.with_name("shop-trying-checks").exists()
 
 
@@ -634,7 +635,7 @@ def test_what_they_want_done_is_refused_if_it_was_switched_off_while_that_waited
     bench.store.switch_off(bench.store.project_of(bench.chats["shop"])["id"])
     long.ends()
     for each in waiting:
-        each.join(20)
+        patience.ends(each)
     assert len(refused) == 2 and bench.store.work(one).task["held"] == held
 
 
@@ -679,18 +680,18 @@ def test_a_try_changes_nothing_in_the_git_of_a_repo_while_a_merge_does(bench, ra
     def merges():
         with bench.works.merging._git_of(main):
             has_it.set()
-            go.wait(20)
+            go.wait(60)
 
     one = threading.Thread(target=merges)
     one.start()
-    assert has_it.wait(10)
+    assert patience.comes(has_it)
     asked = offered(bench)
     trials.begin(bench.store.answer(asked["id"], ["yes"])["id"])
     threading.Event().wait(0.5)
     folder = main.with_name("shop-trying-checks")
     assert not folder.exists() and not ran.commands and trials._going
     go.set()
-    one.join(20)
+    patience.ends(one)
     bench.until(lambda: not trials._going)
     assert len(ran.commands) == 1 and not folder.exists()
 
@@ -749,6 +750,15 @@ def test_six_go_all_the_way_and_no_more_than_allowed_is_ever_at_once(lively, git
         row = next(one for one in lively.store.state()["projects"] if one["name"] == project)
         made = tickets_of(row).new(tickets.Draft(name)).id
         lively.store.propose(lively.chats[project], ticket=made, title=name, agents=AGENTS, agreed={**AGREED, "repo": project})
+    now, met, quick = lively.overlaps.now, threading.Event(), lively.takes_its_time
+
+    def meets(session, text):
+        """Until two have been at work at once. On a slow machine they'd often just miss each other."""
+        patience.until(lambda: met.is_set() or now["agents"] > 1, what="A second agent", stood=lively.stood)
+        met.set()
+        quick(session, text)
+
+    lively.takes_its_time = meets
     lively.works._thread.start()
 
     def over():
@@ -760,7 +770,7 @@ def test_six_go_all_the_way_and_no_more_than_allowed_is_ever_at_once(lively, git
                 pass
         return all(one["state"] == "done" and one["tidied"] for one in lively.store.tasks())
 
-    lively.until(over, within=60)
+    lively.until(over)
     most = lively.overlaps.most
     assert most["agents"] in (2, 3) and most["tests"] <= 2, most
     assert all(count == 1 for what, count in most.items() if isinstance(what, tuple)), most

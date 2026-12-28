@@ -116,7 +116,8 @@ class Agent:
 
     def do_long(self, _):
         self.says("one two three", whole=False)
-        self.stopped.wait(20)
+        if not self.stopped.wait(20):
+            raise KeyError("nobody stopped it")  # or a stop button that does nothing would seem to work
         raise Stopped
 
     def do_deaf(self, _):
@@ -409,7 +410,7 @@ class Claude(Agent):
         """It asks about some commands also in its sandbox, and says why."""
         id = self.new("action")
         self.runs(id, command)
-        answer = self.may("Bash", {"command": command}, id, decision_reason="It can't be checked")
+        answer = self.may("Bash", {"command": command}, id, decision_reason="It can't be checked before it runs")
         self.used_it(id, answer.get("message", ""), bad=answer["behavior"] != "allow")
 
     def do_choose(self, _):

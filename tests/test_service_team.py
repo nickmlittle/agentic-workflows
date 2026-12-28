@@ -6,8 +6,9 @@ import threading
 import time
 from types import SimpleNamespace
 
+import patience
 import pytest
-from simulated_work import AGENTS, AGREED, Tools, switched_on, works_as_asked
+from simulated_work import AGENTS, AGREED, Tools, how_far, switched_on, works_as_asked
 from test_service_leads import Bench
 from test_service_merging import check, commit, github, programs, ran  # noqa: F401
 
@@ -27,8 +28,6 @@ GATE = {"ticket": "1", "what": "The gate shuts by itself.", "right": ["Let go of
 
 class Office(Bench):
     """The owner with their team, as `ae app` has it."""
-
-    WITHIN = 60  # A whole piece of work starts git over ninety times. That takes 10 seconds on a slow Windows.
 
     def __init__(self, path):
         self.path, self.tools, self.now, self.chats = path, Tools(), 1000.0, {}
@@ -53,15 +52,7 @@ class Office(Bench):
 
     def told(self):
         """Also how far the work is, to see whether it stood still or was only slow."""
-        return "\n".join([str(super().told()), *map(self.how_far, self.store.tasks())])
-
-    def how_far(self, task):
-        work = self.store.work(task["id"])
-        stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
-        asked = [one["kind"] for one in self.store.state()["decisions"] if one["task"] == task["id"]]
-        return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
-                f"ae itself: {self.team.works.does(task['id'])}. Held for: {task['held']}, "
-                f"{self.team.works._lane(task['id']).could_not}. Open questions: {asked}")
+        return "\n".join([str(super().told()), *(how_far(self.store, self.team.works, one) for one in self.store.tasks())])
 
     def close(self):
         self.team.close()
@@ -222,11 +213,11 @@ def test_switching_it_off_stops_who_is_at_work_and_keeps_everything(office, chat
 def test_what_ae_was_ended_in_is_tried_when_it_starts_again(office, chat, ran):  # noqa: F811
     lead = office.lead(chat)
     going, go = threading.Event(), threading.Event()
-    ran.does = lambda folder: (going.set(), go.wait(20))
+    ran.does = lambda folder: (going.set(), go.wait(60))
     lead.uses("offer_work", checks="make check", setup="", lands="laptop")
     asked = office.question("switch")
     office.answer(asked, ["yes"])
-    assert going.wait(20)
+    assert patience.comes(going)
     threading.Timer(0.3, go.set).start()
     office.close()
     ran.does = lambda folder: None
@@ -563,37 +554,37 @@ def test_off_stops_the_agent_at_once_and_the_try_too(office, chat, on, ran):  # 
     propose(lead)
     office.answer(office.question("work"), ["yes"])
     worker = office.worker()
-    ran.does = lambda folder: (begun.set(), go.wait(20))
+    ran.does = lambda folder: (begun.set(), go.wait(60))
     lead.uses("offer_work", checks="make other")
     office.answer(office.question("switch"), ["yes"])
-    assert begun.wait(20)
+    assert patience.comes(begun)
     off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
     off.start()
-    assert worker._over.wait(10) and off.is_alive()
+    assert patience.comes(worker._over) and off.is_alive()
     (_, stop), = office.team.works.trials._going.values()
-    assert stop.wait(5)
+    assert patience.comes(stop)
     go.set()
-    off.join(20)
+    patience.ends(off)
     assert not off.is_alive() and not office.team.works.trials._going
 
 
 def test_a_try_begins_nothing_more_after_off_also_while_ae_is_busy_elsewhere(office, chat, ran):  # noqa: F811
     begun, go = threading.Event(), threading.Event()
-    ran.does = lambda folder: (begun.set(), go.wait(20))
+    ran.does = lambda folder: (begun.set(), go.wait(60))
     lead = office.lead(chat)
     lead.uses("offer_work", checks="make check", setup="make ready", lands="laptop")
     office.answer(office.question("switch"), ["yes"])
-    assert begun.wait(20)
+    assert patience.comes(begun)
     propose(lead)
     (_, stop), = office.team.works.trials._going.values()
     off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
     with office.team.works._lane(office.store.tasks()[0]["id"]).acting:  # such as a fetch for work that had begun there
         off.start()
-        assert stop.wait(5)
+        assert patience.comes(stop)
         go.set()
         time.sleep(0.5)
         assert [one for one, _ in ran.commands] == ["make ready"]
-    off.join(20)
+    patience.ends(off)
     assert not off.is_alive()
 
 

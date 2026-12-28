@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import patience
 import pytest
 
 # It keeps an owner's laptop safe from the tests, so it's left to when these files change.
@@ -150,7 +151,7 @@ go_on, tried = threading.Event(), threading.Event()
 
 def test_that_leaves_one_behind():
     def still_at_work():
-        go_on.wait(10)
+        go_on.wait(60)
         try:
             settings.save_settings(settings.Settings())
         finally:
@@ -160,7 +161,7 @@ def test_that_leaves_one_behind():
 
 def test_the_next():
     go_on.set()
-    assert tried.wait(10)
+    assert patience.comes(tried)
 """)
 
     assert done.returncode == 1, done.said

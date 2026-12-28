@@ -3,6 +3,7 @@
 import threading
 import time
 
+import patience
 import pytest
 from simulated_work import switched_on
 from simulated_leads import Simulated, SimulatedSession
@@ -22,8 +23,6 @@ from ae.settings import ProjectSettings, Settings, save_project, save_settings
 class Bench:
     """A store with a lead's runner, and a clock that only a test moves."""
 
-    WITHIN = 10  # seconds, for what other threads do
-
     def __init__(self, path):
         self.path, self.tool, self.now = path, Simulated(), 1000.0
         self.store = Store(path)
@@ -42,13 +41,7 @@ class Bench:
 
     def until(self, true, what="that"):
         """Waits for what other threads do."""
-        end = time.monotonic() + self.WITHIN
-        while time.monotonic() < end:
-            found = true()
-            if found:
-                return found
-            self.store.changes(self.store.state()["rev"], 0.01)
-        raise AssertionError(f"{what} never came. {self.told()}")
+        return patience.until(true, lambda: self.store._db.total_changes, lambda: str(self.told()), what)
 
     def told(self):
         return [self.texts(chat) for chat in self.chats.values()]
@@ -809,7 +802,7 @@ def test_an_answer_that_its_session_gets_just_as_ae_looks_for_news_is_told_once(
     monkeypatch.setattr(bench.store, "untold", untold)
     bench.leads.said(chat)
     bench.until(lambda: answering and not really(chat), "the mark that it has it")
-    answering[0].join(10)
+    patience.ends(answering[0])
     bench.idle()
     time.sleep(0.15)
     assert got(bench) == ["Hi"]

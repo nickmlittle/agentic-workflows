@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 
+import patience
 import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 from test_service_engine_together import bench, lively  # noqa: F401
@@ -75,6 +76,11 @@ def test_a_ticket_that_could_not_be_changed_is_tried_again_though_nothing_else_h
     assert len(tried) == 2
 
 
+def is_over(agent):
+    session = agent._worker and agent._worker._session
+    return bool(session and session._over.is_set())
+
+
 SEEDS = [int(os.environ["AE_SEED"])] if "AE_SEED" in os.environ else range(int(os.environ.get("AE_BUSY", 3)))
 
 
@@ -114,15 +120,18 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
         ("Gate", "shop"), ("Pond", "pond"), ("Shed", "shop"), ("Reed", "pond"), ("Wall", "shop"))]
 
     def watch():
-        """An agent that asked something and then ends by itself is there for a moment more. A stage too many lasts."""
+        """An agent that asked something and then ends by itself is there for a moment more. A stage too many lasts.
+        Once its session is over it does nothing, however long ae takes to put that on record."""
         since = None
         while not calm.wait(0.002):
             with works._deciding:
                 now = [(one, one.agent) for one in works._all_lanes()]
-                busy = [one for one, agent in now if one.in_step or agent and not agent.asks() and not agent._stopped]
+                busy = [one for one, agent in now if one.in_step or agent and not agent.asks() and not agent._stopped
+                        and not is_over(agent)]
             since = (since or time.monotonic()) if len(busy) > most else None
             if since and time.monotonic() > since + 0.1:
                 wrong.append(f"{len(busy)} go on")
+                wrong.append(lively.stood())
 
     def answers():
         for one in lively.open_questions():
@@ -176,13 +185,13 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
     for one in (threading.Thread(target=watch, daemon=True), *owners):
         one.start()
     for one in owners:
-        one.join(40)
+        patience.ends(one)
     assert not any(one.is_alive() for one in owners), "what they asked for never ends"
     calm.set()
     for project, chat in lively.chats.items():
         on = lively.store.switched(lively.store.project_of(chat)["id"]).get(project)
         if on:  # it's tried by itself, and never stays half-way
-            lively.until(lambda: lively.store.decision(on["id"])["outcome"].get("try", {}).get("state") == "passed", within=30)
+            lively.until(lambda: lively.store.decision(on["id"])["outcome"].get("try", {}).get("state") == "passed")
         switched_on(lively.store, chat, {**AGREED, "repo": project})
     works.wake()
     for task in mine:  # an agent that waits for nothing would wait for ever
@@ -199,9 +208,9 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
         return all(lively.state(task) in ("done", "dropped") for task in mine)
 
     try:
-        lively.until(over, within=60)
-    except AssertionError:
-        wrong.append(str([(one["title"], one["state"], one["held"], one["turn"]) for one in lively.store.tasks()]))
+        lively.until(over)
+    except AssertionError as error:
+        wrong.append(str(error))
     assert not wrong, "\n".join([*log[:1], *wrong[:5], *log[-40:]])
     assert all(lively.state(task) == "done" for task in mine[:-1])
     assert all(count == 1 for what, count in lively.overlaps.most.items() if isinstance(what, tuple)), lively.overlaps.most
