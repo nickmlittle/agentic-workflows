@@ -124,8 +124,9 @@ WORK = {
 You're asked again before anything is merged.""",
     "can": """\
 Talk to you, answer your questions, approve ticket changes and approve work. Work is off in each project until \
-they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. It goes one piece at a time: \
-build, first review, fix, second review, final fixes, and then the owner says whether it's merged. The questions \
+they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
+Each piece of work goes: build, first review, fix, second review, final fixes, and then the owner says whether it's merged. \
+A few go on at once, over all projects. One that waits its turn says what for, and `work` tells you. The questions \
 about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
     "tools": """
 - `offer_work`: ask the owner to switch work on in this project, or to have it checked another way. ae then tries \

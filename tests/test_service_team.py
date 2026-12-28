@@ -60,8 +60,8 @@ class Office(Bench):
         stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
         asked = [one["kind"] for one in self.store.state()["decisions"] if one["task"] == task["id"]]
         return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
-                f"ae itself: {self.team.works.doing.get(task['id'])}. Held for: {task['held']}, "
-                f"{self.team.works._could_not.get(task['id'])}. Open questions: {asked}")
+                f"ae itself: {self.team.works.does(task['id'])}. Held for: {task['held']}, "
+                f"{self.team.works._lane(task['id']).could_not}. Open questions: {asked}")
 
     def close(self):
         self.team.close()
@@ -580,12 +580,14 @@ def test_off_stops_the_agent_at_once_and_the_try_too(office, chat, on, ran):  # 
 def test_a_try_begins_nothing_more_after_off_also_while_ae_is_busy_elsewhere(office, chat, ran):  # noqa: F811
     begun, go = threading.Event(), threading.Event()
     ran.does = lambda folder: (begun.set(), go.wait(20))
-    office.lead(chat).uses("offer_work", checks="make check", setup="make ready", lands="laptop")
+    lead = office.lead(chat)
+    lead.uses("offer_work", checks="make check", setup="make ready", lands="laptop")
     office.answer(office.question("switch"), ["yes"])
     assert begun.wait(20)
+    propose(lead)
     (_, stop), = office.team.works.trials._going.values()
     off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
-    with office.team.works._instead():  # such as a fetch in another project
+    with office.team.works._lane(office.store.tasks()[0]["id"]).acting:  # such as a fetch for work that had begun there
         off.start()
         assert stop.wait(5)
         go.set()

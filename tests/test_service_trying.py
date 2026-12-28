@@ -231,6 +231,7 @@ def test_whoever_stops_one_does_not_wait_for_another_projects(desk, repo, home, 
     desk.store.answer(second, ["yes"])
     desk.trials.begin(second)
     began = time.monotonic()
+    desk.store.switch_off(desk.store.project_of(other)["id"])
     desk.trials.stop(desk.store.project_of(other)["id"])
     assert time.monotonic() - began < 5 and list(desk.trials._going) == [first]
     go.set()

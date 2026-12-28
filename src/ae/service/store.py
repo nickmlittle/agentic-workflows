@@ -43,7 +43,7 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "rev",
     ),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
@@ -83,7 +83,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said",
+    "sessions", "said", "turn",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -621,6 +621,11 @@ class Store:
             answered = asked and all(one["state"] == "answered" for one in asked)
             return asked if answered else None
 
+    def asked_by(self, session: str) -> list[Row]:
+        """What it asked that isn't settled: it waits for the owner, or for what they answered."""
+        with self._reading():
+            return self._all("decision", "session = ? AND ask IS NOT NULL AND told IS NULL AND state != 'withdrawn'", session)
+
     def untold(self, conversation: str) -> list[Row]:
         """The answers that no agent has yet, in order. One stays here until `told`.
 
@@ -983,6 +988,13 @@ class Store:
         with self._change():
             self._one("task", task)
             return self._put("task", task, **done)
+
+    def wait(self, task: str, turn: Mapping[str, str] | None) -> None:
+        """What it waits for besides the owner, for whoever wants to know. None if it needn't wait. What ae
+        does never goes by this."""
+        with self._change():
+            if self._one("task", task)["turn"] != turn:
+                self._put("task", task, turn=turn)
 
     def last_pass(self, project: str, kind: str, command: str) -> Row | None:
         """The last time that this command passed, for any of the project's work. One that failed may have
@@ -1366,6 +1378,8 @@ class Store:
                     self._note(session["conversation"], session["id"], "", {"how": "ae stopped"})
             for attempt in self._all("attempt", "state = 'going'"):
                 self._put("attempt", attempt["id"], state=workflow.LOST, why="ae stopped.", ended=_now())
+            for task in self._all("task", "turn IS NOT NULL"):
+                self._put("task", task["id"], turn=None)  # what it waited for may be over
         self._time("UPDATE span SET how = 'lost' WHERE how = 'going'")
 
 

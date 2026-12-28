@@ -13,7 +13,7 @@ from simulated_work import Bench
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 from test_service_work import AGENTS, AGREED, World, propose
 
-from ae import owner, service, sessions
+from ae import owner, service, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands
 from ae.service import checks, merging, schema, times, work
@@ -384,17 +384,19 @@ def test_waiting_for_other_work_is_kept_from_the_yes_until_its_turn(bench, clock
     clock.at("9:05")
     bench.store.answer(asked[second], ["yes"])
     clock.at("9:20")  # ae was busy, and only looks now
-    bench.goes_on()
+    bench.tools.does = lambda session, text: None  # it's at it for a long time
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    bench.works.go_on()
     (waits,) = of(table(path, tmp_path), "wait")
     assert (waits["ticket"], waits["began"][11:16], waits["how"]) == (
         bench.store.work(second).task["ticket"], "09:05", "going")
     clock.at("9:40")
     bench.again()  # ae itself ends, and starts once more
     clock.at("9:50")
-    bench.goes_on()
+    bench.works.go_on()
     clock.at("10:00")
-    bench.answer("merge", "yes")
-    bench.goes_on()
+    bench.works.hold(first)
+    bench.works.go_on()
     waits = of(table(path, tmp_path), "wait")
     assert [(one["began"][11:16], one["ended"][11:16], one["how"]) for one in waits] == [
         ("09:05", "09:40", "ae stopped"), ("09:40", "10:00", "finished")]
@@ -416,6 +418,7 @@ def test_waiting_for_other_work_begins_with_the_yes_and_not_with_an_earlier_answ
     clock.at("12:00")
     bench.store.answer(again["id"], ["yes"])
     clock.at("12:05")
+    settings.save_settings(settings.Settings(agents_at_once=1))
     bench.goes_on()
     (waits,) = of(table(path, tmp_path), "wait")
     assert waits["began"][11:16] == "12:00"

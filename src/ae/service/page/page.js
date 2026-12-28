@@ -35,7 +35,10 @@ function look(id) {
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
-  p.s = rules.standing({ entries, list, session: ui.down ? null : session, seen: chat.seen, here: ui.view === id, folder, work: work.standing(id) });
+  const its = work.standing(id);
+  p.s = rules.standing({ entries, list, session: ui.down ? null : session, seen: chat.seen, here: ui.view === id, folder, work: its });
+  // What was said last, unless only the work has something to say, and then a line for each piece of work.
+  p.lines = [(!its || p.asks || (p.s !== its && !p.s.you)) && p.s.about, ...(its?.lines || [])].filter(Boolean);
   return p;
 }
 
@@ -326,16 +329,16 @@ function drawPlaces(all) {
   const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view || (one.one && one.decision.kind !== 'work')).length;
   document.title = you ? `ae (${you})` : 'ae';
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how));
-  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose()])) return;
+  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose()])) return;
   $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet');
   $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you'; $('tray').setAttribute('aria-current', ui.desk?.what === 'inbox' ? 'page' : 'false');
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< Projects';
   $('back').classList.toggle('you', others > 0);
   const state = (p) => { const { s } = p; return h('span', { class: `state ${s.you ? 'you' : s.fresh ? 'fresh' : ''}` }, s.work && [spin(), ' '], s.you && '● ', s.you ? 'Needs you' : s.work || (s.fresh ? `${s.fresh} new` : s.still ? s.still : s.at ? shortDay(s.at) : 'Nothing said yet'), drafts[p.id] && p.id !== ui.view && ' · draft'); };
   redraw($('places').firstElementChild, banner(), how && wrong(how), problem && h('p', { class: 'muted' }, problem),
-    you > 0 && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, waits.map((one) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': `w${one.key}`, onclick: () => goDesk({ what: 'inbox', item: one.key }) }, h('span', { class: 'n you', 'aria-hidden': 'true' }, '●'), h('span', { class: 'name' }, work.headOf(one)), h('span', { class: 'state' }, one.name, work.hasDraft(one) && ' · draft'), h('span', { class: 'last' }, work.aboutOf(one))))))),
+    you > 0 && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, waits.map((one) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': `w${one.key}`, onclick: () => goDesk({ what: 'inbox', item: one.key }) }, h('span', { class: 'n you', 'aria-hidden': 'true' }, '●'), h('span', { class: 'name' }, work.headOf(one)), h('span', { class: 'state' }, work.whoseIs(one), work.hasDraft(one) && ' · draft'), h('span', { class: 'last' }, work.aboutOf(one))))))),
     all.length > 0 && h('h2', {}, 'Talk to a lead'),
-    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === (ui.view || work.whose()) && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), h('span', { class: 'last' }, p.s.about))))),
+    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === (ui.view || work.whose()) && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), p.lines.map((words) => h('span', { class: 'last' }, words)))))),
     ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
 }
 function drawAdd(some) {

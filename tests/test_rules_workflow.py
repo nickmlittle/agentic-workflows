@@ -34,7 +34,7 @@ class Made:
 
     def __init__(self, agreed=AGREED, approved=True):
         self.task = {
-            "id": "t", "ticket": "14", "title": "The gate", "agreed": copy.deepcopy(agreed), "workflow": rules.plan(AGENTS),
+            "id": "t", "project": "p", "ticket": "14", "title": "The gate", "agreed": copy.deepcopy(agreed), "workflow": rules.plan(AGENTS),
             "version": 1, "state": rules.PROPOSED, "held": "", "base": BASE, "worktree": "w", "branch": "b", "tidied": "",
         }
         self.stages = [

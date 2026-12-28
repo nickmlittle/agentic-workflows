@@ -181,7 +181,7 @@ const answers = {
   tools: () => ({ tools: [] }), folders: () => ({ folders: [] }),
   changes: () => new Promise((then, fail) => { hears = { then, fail }; }),
 };
-globalThis.fetch = async (path) => { const said = await (answers[path.match(/^\/api\/(\w+)/)[1]] || (() => ({})))(); return { ok: true, status: 200, json: async () => said }; };
+globalThis.fetch = async (path) => { const said = await (answers[path.match(/^\/api\/(\w+)/)[1]] || (() => ({})))(path); return { ok: true, status: 200, json: async () => said }; };
 const says = async (...all) => { entries = all.map((one) => ({ conversation: 'talk', ...one })); hears.then({ ...none(), rev: ++rev, entries }); await settle(); };
 const stops = async () => { hears.fail(new Error('gone')); await settle(); };
 

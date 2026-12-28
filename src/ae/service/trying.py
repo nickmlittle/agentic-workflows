@@ -11,9 +11,9 @@ import os
 import shutil
 import threading
 import traceback
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ae import worktrees
 from ae.errors import AeError
@@ -74,18 +74,20 @@ class Trials:
         self.begin(decision)
 
     def tell_to_stop(self, project: str) -> None:
-        """It comes back at once. None of its commands begins after this."""
+        """Once it's off there. It comes back at once, and none of its commands begins after this."""
         with self._lock:
-            going = list(self._going.items())
-        for decision, (_, stop) in going:
-            if self.store.decision(decision)["project"] == project:
-                stop.set()
+            going = dict(self._going)
+        for decision in self._over_in(project, going):
+            going[decision][1].set()
 
     def stop(self, project: str) -> None:
         """None of its commands runs any more once this is done."""
-        for decision in list(self._going):
-            if self.store.decision(decision)["project"] == project:
-                self._stop(decision)
+        for decision in self._over_in(project, list(self._going)):
+            self._stop(decision)
+
+    def _over_in(self, project: str, going: Iterable[str]) -> list[str]:
+        """Not one that counts: they can have switched it on again while the rest was still being stopped."""
+        return [one for one in going if self.store.decision(one)["project"] == project and not self._counts(one)]
 
     def closing(self) -> None:
         with self._lock:
@@ -115,7 +117,8 @@ class Trials:
                 for one in project["folders"]:
                     if one["repository"]:
                         with suppress(AeError, OSError):
-                            self._clear(_tree(Path(one["path"])))
+                            with self._merging._git_of(Path(one["path"])):
+                                self._clear(_tree(Path(one["path"])))
 
     def _counts(self, decision: str) -> bool:
         on = self.store.switched(self.store.decision(decision)["project"])
@@ -157,26 +160,28 @@ class Trials:
         # Asked here, once `stop` knows of it: whoever switches it off does that first, and then stops what goes on.
         if stop.is_set() or not self._counts(yes["id"]):
             raise checks.Stopped
-        about = yes["about"]
+        about, merging = yes["about"], self._merging.for_one(lambda line: None, stop)
         like = {"id": None, "conversation": yes["conversation"], "agreed": about}
-        main = self._merging._main(like)
-        base = self._merging._base(like, main)
+        main = merging._main(like)
+        base = merging._base(like, main)
         sha = _tip(main, base.main_ref)
         seconds, said = 0.0, ""
         if stop.is_set():
             raise checks.Stopped
-        tree = self._make(main, sha)
+        with merging._git_of(main):
+            tree = self._make(main, sha)
         try:
             for step, command, network in (("setup", about["setup"], True), ("checks", about["checks"], about["network"])):
                 if not command:
                     continue
                 if stop.is_set():
                     raise checks.Stopped
+                turn = merging._tests.turn(yes["project"], f"the try in {main.name}", stop) if step == "checks" else nullcontext()
                 self.store.outcome(yes["id"], "try", {"state": decisions.TRYING, "step": step})
-                with timed(self.store, step, "tried", project=yes["project"]) as took:
+                with turn, timed(self.store, step, "tried", project=yes["project"]) as took:
                     ran = checks.run(command, tree.folder, workers.cache_of(tree.folder), network=network, stop=stop)
                     took.how = "passed" if ran.passed else "failed"
-                why = why_not_passed(ran, sha, *self._merging._there(tree))
+                why = why_not_passed(ran, sha, *merging._there(tree))
                 if why:
                     what = f"Getting a fresh copy ready with `{command}` didn't work. " if step == "setup" else ""
                     return {**_failed(f"{what}{why}"), "step": step, "said": ran.said[-KEPT:], "sha": sha}
@@ -185,7 +190,8 @@ class Trials:
                     "held": not checks.not_held()}
         finally:
             with suppress(AeError, OSError):  # what stays is removed the next time
-                self._remove(tree)
+                with self._merging._git_of(main):  # also if this try was stopped, so it waits for that all the same
+                    self._remove(tree)
 
     def _make(self, main: Path, sha: str) -> Worktree:
         """Beside the project, as the worktrees for real work are."""

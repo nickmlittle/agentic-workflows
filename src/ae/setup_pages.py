@@ -219,7 +219,7 @@ def setup(
                                         "enter changes it")))),
             _row("at once", "Agents at once", str(now.agents_at_once), wide,
                  partial(_type_number, panel, now, put),
-                 "How many may be open in each project. enter changes it"),
+                 "In a terminal for each project, on the page over all. enter changes it"),
         ]
         others = []
         if which_project and any(one.here and one.taken_on for one in panel.seen.projects):
@@ -336,8 +336,8 @@ def _type_number(panel: Panel, now: Settings, put: Callable[[Settings], None]) -
             raise AeError("Give a whole number, 1 or more.")
         put(replace(now, agents_at_once=int(typed)))
 
-    _open_line(panel, "Agents at once", "How many may be open at once in each project?",
-               "Developers and designers. Leads, reviewers and quick tasks don't count.", str(now.agents_at_once), take)
+    _open_line(panel, "Agents at once", "How many may be open at once?",
+               "It counts for each project in a terminal, and over all projects on the page. Leads, reviewers and quick tasks don't count.", str(now.agents_at_once), take)
 
 
 # The first run

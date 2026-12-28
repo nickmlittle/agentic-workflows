@@ -129,6 +129,27 @@ def test_what_waits_for_the_owner_and_what_only_waits():
     assert r("w.STOPPED_BY_YOU") == engine.YOU_STOPPED_IT
 
 
+def test_what_waits_its_turn_says_what_for():
+    place = {"for": "place", "words": "It waits its turn. Three others are at it now."}
+    new = work("build", do="place", state="proposed", base="", turn=place)
+    assert stands(new, "build") == ("turn", "Waits its turn. Three others are at it now")
+    assert r("w.line(one)", one=new)["words"] == "Waits its turn. Three others are at it now"
+    behind = {**new, "task": {**new["task"], "turn": {"for": "touches", "words": 'It waits until "A till" is over, as both change src.'}}}
+    assert r("w.line(one)", one=behind)["words"] == 'Waits until "A till" is over, as both change src'
+    asks = r("w.stands(one, one.stages[0], { question: q })", one=new, q=question("permission"))
+    assert asks["how"] == "asks"  # the owner's question comes before it
+    assert r("w.line(one)", one=work("build", do="place", state="proposed", base="", turn=None))["how"] == "going"
+
+
+def test_tests_that_wait_for_other_tests_say_so_and_an_agent_that_reads_meanwhile_goes_on():
+    turn = {"for": "tests", "words": 'Its tests wait until those of "A till" are over.'}
+    alone = work("build", [attempt("build")], [saw("look", "build")], turn=turn)
+    assert r("w.line(one)", one=alone) == {**r("w.line(one)", one=alone), "how": "turn", "words": turn["words"][:-1]}
+    reads = work("first review", [attempt("build"), attempt("first review", state="going", sha=SHA)], [saw("look", "build")], turn=turn)
+    line = r("w.line(one)", one=reads)
+    assert line["how"] == "going" and line["words"].endswith(f". {turn['words'][:-1]}")
+
+
 def test_nothing_goes_on_while_ae_is_not_running():
     this = work("build", [attempt("build", state="going")])
     assert stands(this, "build", down=True) == ("cut", "Stopped, as ae isn't running")
@@ -532,6 +553,10 @@ def test_what_the_checks_leave_out_is_something_that_nobody_checked():
 def test_work_that_is_off_or_waits_for_the_checks_says_so_and_never_that_it_goes_on():
     off = {**work("build", [attempt("build", state="stopped")]), "switch": None}
     assert stands(off, "build") == ("off", "Stands still, as work is off in this project")
+    asked = {"id": "d", "kind": "work", "state": "answered", "choices": ["yes"], "about": {}}
+    new = {**work("build", do="owner", base=None, state="proposed"), "switch": None}
+    assert r("w.line(one)", one={**new, "decisions": [asked]})["words"] == "Stands still, as work is off in this project"
+    assert r("w.line(one)", one={**new, "decisions": [{**asked, "state": "open", "choices": []}]}) is None
     waits = work("build", do="trying", base=None)
     assert stands(waits, "build") == ("turn", "Waits until the project's checks have passed once")
     assert r("w.line(one)", one=waits)["words"] == "Waits until the project's checks have passed once"

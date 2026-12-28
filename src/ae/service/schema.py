@@ -268,6 +268,10 @@ STEPS: tuple[tuple[str, ...], ...] = (
                 ORDER BY evidence.rowid
             ) WHERE began IS NOT NULL""",
     ),
+    (
+        # What it waits for besides the owner, and that in words. Empty while it goes on.
+        """ALTER TABLE task ADD COLUMN turn TEXT""",
+    ),
 )
 
 
