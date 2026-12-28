@@ -1,0 +1,321 @@
+"""Main gets exactly the commit that the owner said yes to, once, and nothing else ever moves it."""
+
+import pytest
+
+from ae.errors import AeError
+from ae.rules import workflow
+from ae.service import merging
+from ae.settings import ProjectSettings, save_project
+from simulated_work import switched_on
+
+LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
+
+
+def refs(git, place):
+    return git("for-each-ref", "--format=%(refname) %(objectname)", cwd=place)
+
+
+def goes_on_quietly(world):
+    """ae does all that it can by itself, also after it was closed and opened."""
+    world.goes_on()
+    world.again()
+    world.goes_on()
+
+
+# The way it should go
+
+
+@LANDS
+def test_all_the_way_it_is_merged_once_after_the_checks_and_two_new_reviewers(world, lands, git, origin, ran):
+    world.at("agreed", lands)
+    before, there = world.main(), refs(git, origin)
+    world.answer("work", "yes")
+    world.goes_on()
+    asked = world.question("merge")
+    sha = asked["about"]["sha"]
+    assert world.main() == before and refs(git, origin) == there
+    assert [one["tool"] for one in world.work.attempts] == ["claude", "codex", "claude", "codex"]
+    ids = [id for one in world.work.attempts for id in one["sessions"]]
+    assert len(set(ids)) == 4  # so nobody reviewed what they had a part in
+    checked = [one for one in world.work.evidence if one["kind"] == "checks"]
+    assert checked[-1]["sha"] == sha and checked[-1]["passed"] and ran.commands[-1][0] == "make check"
+    world.answer("merge", "yes")
+    world.goes_on()
+    world.is_merged_once(sha)
+    if lands == "laptop":
+        assert refs(git, origin) == there
+
+
+# What isn't a yes
+
+
+@LANDS
+@pytest.mark.parametrize("says", [
+    lambda world: world.answer("merge", "no"),
+    lambda world: world.answer("merge", "yes", words="But paint it green."),
+    lambda world: world.answer("merge", "first", words="Paint it green."),
+    lambda world: world.store.say(world.work.task["conversation"], "Yes, merge it", "1"),
+    lambda world: world.works.hold(world.task),
+    lambda world: world.works.drop(world.task),
+    lambda world: (world.answer("merge", "yes"), world.works.hold(world.task)),
+    lambda world: (world.answer("merge", "yes"), world.works.drop(world.task)),
+    lambda world: (world.answer("merge", "yes"), world.works.switch_off(world.store.state()["projects"][0]["id"])),
+    lambda world: (world.answer("merge", "yes"), world.works.change(world.task, title="The green gate")),
+], ids=["no", "yes with words", "something else first", "yes in the talk", "hold", "drop", "yes, then hold", "yes, then drop",
+        "yes, then off", "yes, then another agreement"])
+def test_without_a_plain_yes_that_still_counts_nothing_is_merged(world, lands, says, git, origin):
+    world.at("merge", lands)
+    before, there = world.main(), refs(git, origin)
+    says(world)
+    goes_on_quietly(world)
+    assert (world.main(), refs(git, origin)) == (before, there)
+    assert world.github.merges == 0 and world.work.task["state"] != "done" and world.folder.exists()
+
+
+def test_nothing_begins_before_the_owner_said_yes_to_the_work(world):
+    world.at("agreed")
+    goes_on_quietly(world)
+    assert not world.folder.exists() and not world.tools.opened
+    with pytest.raises(AeError, match="haven't approved"):
+        world.works.merging.place(world.task)
+    world.answer("work", "no")
+    goes_on_quietly(world)
+    assert not world.folder.exists() and not world.tools.opened and world.work.task["state"] == "dropped"
+
+
+def test_nothing_begins_in_a_project_that_is_switched_off(world):
+    world.at("agreed")
+    world.works.switch_off(world.store.state()["projects"][0]["id"])
+    assert not world.open_questions()  # so there's nothing to say yes to
+    goes_on_quietly(world)
+    assert not world.folder.exists() and not world.tools.opened
+
+
+# What isn't what they said yes to
+
+
+@LANDS
+def test_a_commit_that_came_after_the_question_is_not_merged(world, lands):
+    world.at("merge", lands)
+    before = world.main()
+    world.commit(world.folder, "more.txt")
+    try:
+        world.answer("merge", "yes")
+    except AeError:
+        pass  # it may say so at once
+    world.goes_on()
+    assert world.main() == before and world.github.merges == 0
+    assert not [one for one in world.work.attempts if one["role"] == "ae" and one["state"] == "finished"]
+
+
+def test_a_commit_at_the_last_moment_stays_out_and_is_not_lost(world, programs):
+    world.at("merge")
+    sha = world.question("merge")["about"]["sha"]
+    world.answer("merge", "yes")
+    programs.before["--ff-only"] = lambda: world.commit(world.folder, "more.txt")
+    world.goes_on()
+    assert not programs.before and world.main() == sha
+    assert (world.folder / "more.txt").exists()
+
+
+def test_main_that_moved_at_the_last_moment_is_not_merged_into_without_asking_again(world, programs):
+    world.at("merge")
+    world.answer("merge", "yes")
+    programs.before["--ff-only"] = lambda: world.commit(world.repo, "new.txt")
+    world.goes_on()
+    assert world.git("log", "-1", "--format=%s", "main", cwd=world.repo) == "Change new.txt"
+    sha = world.question("merge")["about"]["sha"]  # with what was new, so it's another one
+    assert world.git("show", f"{sha}:new.txt", cwd=world.repo) == "x"
+    world.answer("merge", "yes")
+    world.goes_on()
+    world.is_merged_once(sha)
+
+
+@pytest.mark.parametrize("when", ["as ae looks", "right before the merge"])
+def test_a_commit_that_someone_pushed_to_the_pull_request_is_not_merged(world, when, commit, git, programs):
+    world.at("merge", "github")
+    before, branch = world.main(), world.work.task["branch"]
+    clone = world.home / "someone"
+
+    def pushes():
+        git("clone", "-q", str(world.github.folder), str(clone), cwd=world.home)
+        git("switch", "-q", branch, cwd=clone)
+        commit(clone, "theirs.txt")
+        git("push", "-q", cwd=clone)
+
+    if when == "as ae looks":
+        world.github.each_look = [pushes]
+    else:
+        programs.before["--match-head-commit"] = pushes
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert clone.exists() and world.main() == before and world.github.merges == 0
+
+
+# What isn't good enough
+
+
+def test_checks_that_fail_with_what_is_new_on_main_stop_the_merge_and_go_to_a_builder(world, ran):
+    """They passed for the work by itself, and the owner said yes to that."""
+    world.at("merge")
+    theirs = world.commit(world.repo, "new.txt")
+    ran.why = "2 failed"
+    world.answer("merge", "yes")
+    world.tools.does = lambda session, text: None
+    for _ in range(3):
+        world.works.go_on()
+    last = [one for one in world.work.evidence if one["kind"] == "checks"][-1]
+    assert not last["passed"] and last["sha"] == world.work.sha and world.git("show", f"{last['sha']}:new.txt", cwd=world.repo) == "x"
+    assert world.main() == theirs and world.agent and not world.open_questions()
+
+
+@pytest.mark.parametrize("rollup, state", [
+    ([{"conclusion": "FAILURE"}], "BLOCKED"), ([{"conclusion": "SUCCESS"}, {"name": "Privacy", "conclusion": "FAILURE"}], "UNSTABLE"),
+    ([{"conclusion": "CANCELLED"}], "CLEAN"), ([{"conclusion": "TIMED_OUT"}], "CLEAN")],
+    ids=["red", "one of two is red", "cancelled", "out of time"])
+def test_what_github_does_not_find_good_is_not_merged(world, rollup, state):
+    done = {"__typename": "CheckRun", "name": "Tests", "workflowName": "Checks", "status": "COMPLETED",
+            "startedAt": "2026-01-01T10:00:00Z", "completedAt": "2026-01-01T10:05:00Z"}
+    world.at("merge", "github")
+    before = world.main()
+    world.github.rollup, world.github.state = [{**done, **one} for one in rollup], state
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == before and world.github.merges == 0 and world.open_questions()
+
+
+def test_a_conflict_with_main_goes_back_to_a_builder_and_is_asked_about_again(world):
+    world.at("merge")
+    sha = world.question("merge")["about"]["sha"]
+    theirs = world.commit(world.repo, "gate.txt", "theirs\n")
+    world.answer("merge", "yes")
+    world.tools.does = lambda session, text: None
+    world.works.go_on()
+    assert world.main() == theirs and world.agent and world.work.stage["name"].startswith("repair")
+    assert world.git("merge-base", "--is-ancestor", world.work.task["base"], sha, cwd=world.repo) == ""
+
+
+# What changes at the last moment
+
+RUNS = {"__typename": "CheckRun", "name": "Tests", "workflowName": "Checks", "status": "IN_PROGRESS", "conclusion": "",
+        "startedAt": "2026-01-01T10:00:00Z", "completedAt": None}
+PASSED = {**RUNS, "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": "2026-01-01T10:05:00Z"}
+
+
+def off(world):
+    world.store.switch_off(world.store.project_of(world.work.task["conversation"])["id"])
+
+
+@LANDS
+def test_switched_off_right_before_it_nothing_is_merged_until_it_is_on_again(world, lands, monkeypatch):
+    world.at("merge", lands)
+    before, sha, really = world.main(), world.work.sha, world.store.start
+
+    def starts(*given, **more):
+        attempt = really(*given, **more)
+        off(world)
+        return attempt
+
+    monkeypatch.setattr(world.store, "start", starts)
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == before and world.github.merges == 0 and not world.github.pulls
+    monkeypatch.setattr(world.store, "start", really)
+    switched_on(world.store, world.work.task["conversation"], world.work.task["agreed"])
+    world.goes_on()
+    world.is_merged_once(sha)
+
+
+def test_it_waits_for_github_and_looks_again_whether_it_may(world):
+    world.at("merge", "github")
+    before, seen = world.main(), []
+
+    def passes_as_it_is_switched_off():
+        world.github.rollup = [PASSED]
+        off(world)
+
+    world.github.rollup = [RUNS]  # GitHub would merge it meanwhile, as this check isn't one it asks for
+    world.github.each_look = [lambda: seen.append(world.github.merges)] * 12 + [passes_as_it_is_switched_off]
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert seen == [0] * 12 and world.github.rollup == [PASSED]
+    assert world.main() == before and world.github.merges == 0 and len(world.github.pulls) == 1
+
+
+def test_main_that_moves_while_github_checks_is_brought_in_and_asked_about_first(world, git, tmp_path):
+    """GitHub itself only makes sure of the commit that's merged, not of what it's merged into."""
+    world.at("merge", "github")
+    sha, theirs = world.work.sha, []
+
+    def moves():
+        git("clone", str(world.github.folder), str(tmp_path / "colleague"), cwd=tmp_path)
+        theirs.append(world.commit(tmp_path / "colleague", "theirs.txt"))
+        git("push", "origin", "main", cwd=tmp_path / "colleague")
+
+    world.github.each_look = [lambda: None, moves]
+    world.answer("merge", "yes")
+    world.works.go_on()
+    assert world.main() == theirs[0] and world.github.merges == 0
+    world.goes_on()
+    assert world.work.sha != sha and git("merge-base", theirs[0], world.work.sha, cwd=world.repo) == theirs[0]
+
+
+def test_a_merge_that_is_asked_for_itself_is_refused_while_it_is_held(world):
+    """Whatever else in ae would go on with it."""
+    world.at("merge")
+    before = world.main()
+    world.answer("merge", "yes")
+    world.store.hold(world.task, "The owner wants to look first.")
+    with pytest.raises(AeError, match="look first"):
+        world.works.merging.merge(world.task)
+    assert world.main() == before
+
+
+# Where it may go
+
+
+def test_work_that_stays_on_this_laptop_is_never_pushed_whatever_else_says_so(world, git, origin, programs):
+    """Also if a branch of that name is on origin, and git would push by itself."""
+    world.at("merge")
+    git("push", "-q", "origin", f"main:{world.work.task['branch']}", cwd=world.repo)
+    git("config", "push.default", "current", cwd=world.repo)
+    before = refs(git, origin)
+    programs.clear()
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.work.task["state"] == "done" and refs(git, origin) == before and not world.github.asked
+    talks = {"push", "ls-remote", "pull", "send-pack"}
+    assert not [one for one in programs if talks & set(one) or ("fetch" in one and "." not in one)]
+
+
+@pytest.mark.parametrize("says", ["its settings", "how it was switched on"])
+def test_once_the_project_stays_here_what_was_agreed_for_github_is_not_pushed(world, git, origin, says):
+    world.at("merge", "github")
+    if says == "its settings":
+        save_project("shop", ProjectSettings(local_main="main"))
+    before = refs(git, origin)
+    world.answer("merge", "yes")
+    if says != "its settings":
+        off(world)
+        switched_on(world.store, world.work.task["conversation"], {**world.work.task["agreed"], "lands": "laptop"})
+    world.goes_on()
+    assert refs(git, origin) == before and world.github.merges == 0 and not world.github.pulls
+
+
+@pytest.mark.parametrize("branch, lands", [("14", "laptop"), ("14", ""), ("14", "gitlab"), ("main", "github"), ("develop", "github"),
+                                           ("release/2", "github")])
+def test_the_push_itself_refuses_what_it_must_not_push(branch, lands, github, origin, git, repo):  # noqa: F811
+    before = refs(git, origin)
+    with pytest.raises(AeError):
+        merging._push(repo, {"branch": branch, "agreed": {"into": "main", "repo": "shop", "lands": lands}},
+                      git("rev-parse", "main", cwd=repo))
+    assert refs(git, origin) == before
+
+
+def test_the_question_names_what_nobody_checked(world):
+    """Or a yes would be to more than they know."""
+    world.at("merge")
+    about = world.question("merge")["about"]
+    assert about["checked"] is True and about["sha"] == world.work.sha
+    assert "Whether it shuts in the wind." in str(about)
+    assert workflow.next_step(world.work).do == "owner"

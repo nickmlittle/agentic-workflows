@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "checks"
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "checks"
 ready = runpy.run_path(str(SCRIPTS / "ready.py"))
 times = runpy.run_path(str(SCRIPTS / "times.py"))
 REGRESSION, TROUBLE = ready["REGRESSION"], ready["TROUBLE"]
 
 
-def results(needed=("checks",), getting_ready="no", over="", **ended):
+def results(needed=("checks", "windows"), getting_ready="no", over="", **ended):
     """What the jobs came to. Those that aren't needed were skipped."""
     outputs = {"needed": json.dumps(needed), "getting_ready": getting_ready, "over": over}
     all_of_them = {name: {"result": "skipped", "outputs": {}} for name in ready["NAMES"]}
@@ -41,16 +41,16 @@ def kinds(results, *jobs, notes=()):
 
 
 @pytest.mark.parametrize(
-    "needed", [("checks",), ("checks", "windows"), ("checks", "windows", "everything")]
+    "needed", [("checks", "windows"), ("checks", "windows", "install")]
 )
 def test_ready_when_all_that_is_needed_passed(needed):
     assert add_up(results(needed)) == ([], [])
 
 
 @pytest.mark.parametrize("how", ["failure", "cancelled", "skipped", "", "something new"])
-@pytest.mark.parametrize("name", ["windows", "install", "everything"])
+@pytest.mark.parametrize("name", ["windows", "install"])
 def test_not_ready_when_something_needed_did_not_pass(name, how):
-    assert kinds(results(("checks", name), **{name: how})) == [(REGRESSION, ready["NAMES"][name])]
+    assert kinds(results(("checks", "windows", "install"), **{name: how})) == [(REGRESSION, ready["NAMES"][name])]
 
 
 @pytest.mark.parametrize("how", ["failure", "cancelled", "skipped", ""])
@@ -59,11 +59,11 @@ def test_not_ready_when_checks_did_not_pass(how):
 
 
 def test_something_that_ran_without_being_needed_has_to_pass_too():
-    assert kinds(results(windows="failure")) == [(REGRESSION, "Windows")]
-    assert kinds(results(windows="success")) == []
+    assert kinds(results(install="failure")) == [(REGRESSION, "Install")]
+    assert kinds(results(install="success")) == []
 
 
-@pytest.mark.parametrize("told", ["", None, "[]", "nonsense", '["windows"]', '["checks", "moon"]', '"checks"'])
+@pytest.mark.parametrize("told", ["", None, "[]", "nonsense", '["windows"]', '["checks"]', '["checks", "windows", "moon"]', '"checks"'])
 def test_not_ready_when_the_sorting_did_not_say_what_is_needed(told):
     came_to = results()
     came_to["checks"]["outputs"]["needed"] = told
@@ -78,7 +78,7 @@ def test_not_ready_when_checks_never_started():
 
 
 def test_what_waited_for_checks_is_not_blamed():
-    came_to = results(("checks", "windows"), checks="failure", windows="skipped")
+    came_to = results(("checks", "windows", "install"), checks="failure", install="skipped")
     assert kinds(came_to, job("Checks", Tests="failure")) == [(REGRESSION, "Checks")]
 
 
@@ -163,23 +163,21 @@ def test_if_it_cannot_tell_it_is_a_regression():
     assert kinds(came_to, job("Checks", Get_uv="failure")) == [(REGRESSION, "Windows")]
 
 
-def test_each_part_of_everything_is_named():
-    came_to = results(("checks", "everything"), everything="failure")
+def test_each_part_of_a_job_is_named():
+    came_to = results(("checks", "windows", "install"), install="failure")
     jobs = (
-        job("Everything / Tests (Windows, Python 3.10, the rest)", "cancelled"),
-        job("Everything / Tests (Linux, Python 3.10)", Tests="failure"),
-        job("Everything / Tests (Windows, Python 3.10, lead dev)", "success"),
-        job("Ready to merge", None),
-        job("Ready, but not for main", None),
+        job("Install / windows-latest, a folder", "cancelled"),
+        job("Install / windows-latest, usual places", Install_twice_on_Windows="failure"),
+        *(job(name, None) for name in ready["OWN_NAMES"]),
     )
     assert kinds(came_to, *jobs) == [
-        (TROUBLE, "Everything / Tests (Windows, Python 3.10, the rest)"),
-        (REGRESSION, "Everything / Tests (Linux, Python 3.10)"),
-    ]
+        (TROUBLE, "Install / windows-latest, a folder"), (REGRESSION, "Install / windows-latest, usual places")]
 
 
 def test_over_budget_only_warns():
-    assert add_up(results(over="the tests took 25 seconds")) == ([], ["the tests took 25 seconds"])
+    came_to = results(over="the tests took 25 seconds")
+    came_to["windows"]["outputs"] = {"over": "so did these"}
+    assert add_up(came_to) == ([], ["the tests took 25 seconds", "so did these"])
 
 
 # What it says.
@@ -221,16 +219,15 @@ def test_when_github_cannot_be_asked_it_is_a_regression(tmp_path):
     assert "regression" in summary
 
 
-# The time that Checks took.
+# The time that it took.
 
 
-@pytest.mark.parametrize(
-    ("tests", "job", "words"),
-    [(20, 30, []), (21, 25, ["The tests took 21"]), (5, 31, ["Checks took 31"]), (40, 60, ["40", "60"])],
-)
-def test_what_counts_as_over_budget(tests, job, words):
-    said = times["over"](tests, job)
-    assert bool(said) == bool(words) and all(word in said for word in words)
+@pytest.mark.parametrize("system", times["BUDGETS"])
+def test_what_counts_as_over_budget(system):
+    name, tests, job = times["BUDGETS"][system]
+    assert not times["over"](system, tests, job)
+    assert f"The tests in {name} took {tests + 1}" in times["over"](system, tests + 1, 1)
+    assert f"{name} took {job + 1}" in times["over"](system, 1, job + 1)
 
 
 def test_the_slowest_tests_are_named(tmp_path):

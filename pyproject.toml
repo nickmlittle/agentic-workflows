@@ -30,14 +30,16 @@ packages = ["src/ae"]
 no-binary-package = ["claude-agent-sdk"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# What decides what may merge. `pytest tests` is all there is, which runs each night.
+testpaths = ["tests/gate"]
+pythonpath = ["tests", "tests/gate"]
 # In parallel, but not on every core: several agents may be testing on one laptop.
-addopts = "-n auto --maxprocesses 8 --strict-markers"
-# Which tests run where on GitHub. One without a mark runs for every pull request.
+addopts = "-n auto --maxprocesses 8 --dist worksteal --strict-markers"
 markers = [
-  "old: only protects the terminal ae. Runs when that changes, and after merging",
-  "git: real git throughout, which is slow on Windows. Runs there only with everything",
-  "slow: takes over a second by nature. Not run for every pull request, but it is on Windows",
+  "old: only protects the terminal ae, which never ran on Linux",
+  "git: real git throughout, which is slow on Windows",
+  "slow: takes over a second by nature",
   "timing: depends on how fast things go. Runs several times over at night",
-  "unheld: looks at other programs, or has a sandbox of its own. Skipped inside a Mac's sandbox, which refuses both",
+  "night_on_windows: in the set that decides a merge, but not on Windows, where it only runs at night",
+    "unheld: looks at other programs, or has a sandbox of its own. Skipped inside a Mac's sandbox, which refuses both",
 ]

@@ -58,9 +58,9 @@ class SimulatedSession(sessions.Session):
     def ends(self, how=sessions.FINISHED, why="", until=0):
         self._turn_ends(how, why, until)
 
-    def asks(self, command):
+    def asks(self, command, what=sessions.RUN, **more):
         self.number += 1
-        self._ask(sessions.Asks(f"{self.id}-q{self.number}", sessions.PERMISSION, sessions.RUN, command))
+        self._ask(sessions.Asks(f"{self.id}-q{self.number}", sessions.PERMISSION, what, command, **more))
 
     def uses(self, tool, /, **given):
         """One of ae's own tools, as the agent would. Gives whether it worked, and what it's told."""

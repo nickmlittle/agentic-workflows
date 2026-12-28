@@ -323,8 +323,9 @@ def test_ends_a_program_of_macos_that_a_command_cut_loose(tmp_path):
 
 @pytest.mark.unheld
 @pytest.mark.skipif(WINDOWS, reason="Windows ends it together with ae")
-def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path):
-    """Nothing can tidy up when ae itself is killed outright."""
+def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path, monkeypatch):
+    """Nothing can tidy up when ae itself is killed outright. It only gets to see what was started here:
+    the owner may have programs of an ae that was killed too."""
     code = (
         "import sys, time; from pathlib import Path; from ae.sessions import program\n"
         "waits = 'import os, time; print(os.getpid(), flush=True); time.sleep(60)'\n"
@@ -335,6 +336,8 @@ def test_the_next_start_ends_what_a_killed_ae_left_running(tmp_path):
            for _ in range(2)]
     killed, alive = aes
     theirs, others = (int(one.stdout.readline()) for one in aes)
+    everything = program._everything
+    monkeypatch.setattr(program, "_everything", lambda: [row for row in everything() if row[0] in (theirs, others)])
     try:
         killed.kill()
         killed.wait()

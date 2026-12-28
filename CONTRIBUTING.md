@@ -4,57 +4,84 @@ The target is [PRODUCT.md](PRODUCT.md). The older design is in `docs/superpowers
 
 ## Checks
 
-Run these before pushing. They are all the tests, also the ones GitHub leaves for later:
+Run these before pushing:
 
 ```sh
 uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-Main asks for one check on GitHub, `Ready to merge`. It passes once every job that the change needs has passed. `scripts/checks/needs.py` sorts that out from the files, and from words in the changed lines such as `os.environ` or `encoding=`.
+`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about 45 seconds on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
 
 | When | What runs |
 | --- | --- |
-| Every pull request | `Checks`, on Linux: the privacy check, then the tests. For documents only, just the privacy check |
-| It touches programs, files and locks, the local server, time, encoding, the environment or permissions | `Windows` too, with the same tests and the slow ones, but not those marked `git` |
-| It touches installing | `Windows`, and the real installer there |
-| It touches the terminal ae, worktrees, what decides the checks, or a file that no rule names | `Windows`, and `Everything`: the tests that `Checks` and `Windows` leave out, the installer and the real VS Code |
-| After merging | `Everything`: all tests on Linux and Windows, the installer and the real VS Code there |
-| Each night, if main changed | The same, on Macs and the newest Python too, and the tests marked `timing` five times over |
-| A tag such as `v1.2` | The same as at night, and an upgrade from the release before |
+| Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Four machines share it on Windows, where the files marked `night_on_windows` wait for the night. For documents only, just the privacy check |
+| It touches installing | The real installer on Windows too |
+| Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
+| A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
+| By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
 
-Each test runs once on each system, on Python 3.10, the oldest that the new engine runs on. Only a night and a release also use the newest.
+Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning. A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
 
-**No pull request waits for a Mac,** as GitHub's can take long to come. The full tests on the owner's Mac, on the exact commit that merges and with the latest main in it, stand in for them. That's a habit and not enforced: GitHub can't tell whether it was done, so whoever asks for the merge makes sure of it. Those tests try the Mac's installer with a stand-in for `uv`. The real one runs at night.
+**No merge waits for a Mac,** as GitHub's can take long to come. What only a Mac can show is in the set too, such as what its sandbox holds, so run the set on one before asking for a merge.
 
-**A night that failed** puts no cross on main. To see how the last one went: `gh run list --workflow Nightly --limit 1`. To try all of it again, or before a night: `gh workflow run everything.yml -f thorough=true`.
+### What belongs in the set
 
-To see what your change needs, once it's committed: `python3 scripts/checks/needs.py origin/main`. A new file needs a rule there, or a test fails.
+Only what must never go wrong, one file for each:
 
-`Ready to merge` says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning.
+| In `tests/gate` | What must never happen |
+| --- | --- |
+| `test_only_what_was_approved_is_merged.py`, `test_merging_guards.py`, `test_rules_*.py` | Main gets something that the owner didn't say yes to or that wasn't checked, or gets it twice. Or something goes to another place than origin |
+| `test_nothing_is_lost.py`, `test_finish_loses_nothing.py`, `test_tidying_loses_nothing.py`, `test_trying_guards.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py` | Work, files, words or records are gone |
+| `test_worker_limits.py`, `test_engine_guards.py`, `test_page_to_agents.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py` | An agent does, reads or sends what it may not, or goes on after the owner stopped it |
+| `test_not_in_each_others_way.py`, `test_service_sharing.py` | Two agents, or two programs, change the same thing |
+| `test_it_comes_back.py`, `test_leftovers.py` | After `ae` was ended, something is lost, done twice or doesn't go on |
+| `test_privacy_check.py` | Something personal gets into this repo |
+| `test_app.py`, `test_sessions.py`, `test_service_leads.py`, `test_service_work.py`, `test_service_copies.py`, `test_page_rules.py`, `test_page_work.py`, `test_plain.py`, `test_ticket_commands.py` | It doesn't work at all |
+| `test_needs.py`, `test_ready.py`, `test_workflows.py`, `test_parts.py`, `test_night.py` | The checks themselves let something through |
 
-A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
+A new test goes in `tests`, unless without it one of these could happen and nothing in the set would notice. To see that it does notice, break the code in that place and look. The set has a budget, in `scripts/checks/times.py`: if a new test takes it over, make another one quicker, or take one out that no longer finds anything the others don't.
+
+Tests of a whole piece of work begin from a state that's made once and then copied, as one from start to end starts git about two hundred times: `world.at("merge")` is just before the owner's yes to the merge. See `tests/gate/conftest.py`.
+
+### The night
+
+GitHub starts a night when it has time. That can be hours late, so there are three times, and one that isn't needed any more does nothing. It isn't always seen by itself either: GitHub puts no cross on main for it. So look in the morning, before anything merges:
+
+```sh
+python3 scripts/checks/night.py
+```
+
+It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. If only a machine was missing, or none came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
+
+### A release
+
+Only a commit that passed every test, on every system, gets a tag. Ask first, and if it hasn't, start a night and wait for it:
+
+```sh
+python3 scripts/checks/night.py of origin/main
+```
 
 ### Tests for the new engine
 
-- **The budget** on GitHub is 20 seconds for the tests in `Checks` and 30 for the whole job, without the wait for a machine. The job's summary has both, and the slowest tests.
-- **Rules apart from the outside.** Stages, decisions and permissions are plain code in `src/ae/rules/`, tested without a process, the network or a real wait. Hand the time in, and never sleep. A change there needs only `Checks`, so a test refuses an import from outside, such as `os` or `ae.settings`.
-- **Simulate the AI tools in the same process** for nearly everything, as `tests/test_sessions.py` does. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed. Those are in `tests/test_session_programs.py`.
+- **Rules apart from the outside.** Stages, decisions and permissions are plain code in `src/ae/rules/`, tested without a process, the network or a real wait. Hand the time in, and never sleep. A test refuses an import from outside, such as `os` or `ae.settings`.
+- **Simulate the AI tools in the same process** for nearly everything, as `tests/gate/test_sessions.py` does. Use a stand-in program that speaks the real protocol only for what needs a real process: starting, ending and being killed. Those are in `tests/test_session_programs.py`.
 - **The real Claude Code and Codex never run on GitHub,** as they need the owner's sign-in.
 
-A test without a mark runs in `Checks`. The marks:
+The marks:
 
 | Mark | For |
 | --- | --- |
-| `slow` | Over a second by nature, or a whole file that takes long. It's left out of `Checks`, but `Windows` runs it. One that guards against lost work or a wrong approval stays in `Checks`, however slow, and so does one that Windows skips |
-| `git` | Real git throughout, which is slow on Windows. It's in `Checks`, and on Windows only in `Everything` |
-| `timing` | What depends on how fast things go |
-| `old` | What only protects the terminal ae. Not for new tests |
+| `timing` | What depends on how fast things go. At night it runs five times over |
+| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git a lot and what it checks is the same on every system |
+| `old` | What only protects the terminal ae. Never on Linux, where that never ran. Not for new tests |
 | `unheld` | What a Mac's sandbox refuses: looking at other programs with `ps`, or having a sandbox of its own. It's skipped in there, which is where `ae` runs the checks of a change to itself, and runs everywhere else |
+
+`slow` and `git` say what a test is like. They no longer decide where it runs.
 
 ### Writing tests
 
-Starting git is slow on Windows. So in `Everything` the tests run there in parts, which `everything.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
+Starting git is slow on Windows. So at night the tests run there in parts, which `everything.yml` lists, and a test that needs a repo takes a copy: use the `repo` and `origin` fixtures.
 
 Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
 
@@ -122,7 +149,7 @@ After changing how the page shows a piece of work, run `uv run python scripts/tr
 
 To see whether a project's tests can run in Docker, also those in a browser, run `python3 scripts/try_docker.py` with Docker running. It sends a made-up project into a container that's shut, tries to get out from inside, and kills runs halfway to see what stays behind. It removes what it adds to Docker, and nothing else. With `--of` and `--checks` it runs another project's last commit. ae itself doesn't use Docker.
 
-To have ae do real work on itself, run `uv run python scripts/try_real.py` in a terminal of your own, on a Mac. It opens a second ae with one project, where you switch work on as anywhere else: a fresh copy of this repo from GitHub. **A yes to a merge there merges into the real main,** and its agents use your allowance. Its settings, data, tickets and projects are all in `ae-real` in your home folder, and it says how to throw that away. The first time, it runs the full tests in the sandbox, as ae will for each piece of work. Commits there have the name and no-reply address of the copy you start it from.
+To have ae do real work on itself, run `uv run python scripts/try_real.py` in a terminal of your own, on a Mac. It opens a second ae with one project, where you switch work on as anywhere else: a fresh copy of this repo from GitHub. **A yes to a merge there merges into the real main,** and its agents use your allowance. Its settings, data, tickets and projects are all in `ae-real` in your home folder, and it says how to throw that away. The first time, it runs the set in the sandbox, as ae will for each piece of work. Commits there have the name and no-reply address of the copy you start it from.
 
 To see the page with a real lead, run `uv run --no-project python scripts/try_lead.py`. It has made-up projects, and data of its own.
 

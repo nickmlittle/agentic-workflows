@@ -15,7 +15,7 @@ import random
 
 import pytest
 from simulated_work import BUILT, FINE, MUST, Several, switched_on
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings
 from ae.errors import AeError

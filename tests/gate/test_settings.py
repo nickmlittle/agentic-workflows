@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from ae import files
 from ae.errors import AeError
 from ae.settings import (
     Choice,
@@ -213,3 +215,12 @@ def test_a_project_name_cannot_reach_another_folder(name):
         save_project(name, ProjectSettings())
     with pytest.raises(AeError):
         load_project(name)
+
+
+def test_a_file_is_swapped_for_the_new_one_and_never_written_over(tmp_path):
+    """So whoever reads it, or is ended while writing it, always has all of the one or of the other."""
+    file, same = tmp_path / "file", tmp_path / "same"
+    file.write_text("before", encoding="utf-8")
+    os.link(file, same)
+    files.write(file, "after")
+    assert (file.read_text(encoding="utf-8"), same.read_text(encoding="utf-8")) == ("after", "before")

@@ -8,7 +8,7 @@ from pathlib import Path
 import patience
 import pytest
 from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench, switched_on
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings, tickets
 from ae.errors import AeError

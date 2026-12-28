@@ -63,13 +63,16 @@ def test_the_page_has_only_files_that_can_be_served(home):
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows can't ask a program to end like this")
 @pytest.mark.parametrize("how", ["SIGTERM", "SIGINT", "SIGHUP"])  # the last isn't there on Windows
 def test_it_stops_when_it_is_told_to(home, how):
+    # What ends leftovers looks at the whole laptop, so also at the owner's own agents. tests/gate/test_leftovers.py tries it.
     code = (
-        "import webbrowser\nfrom ae.commands import app\n"
+        "import webbrowser\nfrom ae.commands import app\nfrom ae.sessions import program\n"
+        "program.end_leftovers = lambda: print('leftovers', flush=True)\n"
         "webbrowser.open = lambda url: print('open', flush=True)\napp.run(18137)\nprint('ended')"
     )
     run = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, env={**os.environ})
     late = threading.Timer(20, run.kill)
     late.start()
+    assert run.stdout.readline() == "leftovers\n"  # before an agent of its own can begin
     while "open" not in run.stdout.readline():
         assert run.poll() is None
     begun = time.monotonic()

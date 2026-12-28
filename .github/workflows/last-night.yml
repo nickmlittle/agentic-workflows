@@ -1,0 +1,27 @@
+name: Last night
+
+# After each merge: red on main if the last night failed, or if there was none. GitHub itself puts no
+# cross on a commit for a night. No merge waits for this.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+jobs:
+  night:
+    name: Last night
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: How the last night went
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/checks/night.py

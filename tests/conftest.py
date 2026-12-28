@@ -66,9 +66,14 @@ def pytest_runtest_setup(item):
         pytest.skip("a Mac's sandbox doesn't let it look at other programs, or have a sandbox of its own")
 
 
+@pytest.fixture
+def home_folder(tmp_path):
+    return tmp_path / "home"
+
+
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    home = tmp_path / "home"
+def home(home_folder, monkeypatch):
+    home = home_folder
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))

@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 
 
 def test_every_file_is_in_exactly_one_part():
@@ -21,5 +21,5 @@ def test_every_file_is_in_exactly_one_part():
     last = words.pop("the rest")
     named = [file for files in words.values() for file in files]
     assert all(words.values()) and len(named) == len(set(named))
-    assert all(re.fullmatch(r"tests/test_\w+\.py", file) and (REPO / file).is_file() for file in named)
-    assert sorted(last) == sorted(f"--ignore={file}" for file in named)
+    assert all(re.fullmatch(r"tests/(gate|test_\w+\.py)", file) and (REPO / file).exists() for file in named)
+    assert sorted(last) == sorted(["tests", *(f"--ignore={file}" for file in named)])

@@ -11,7 +11,7 @@ import patience
 import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 from test_service_engine_together import bench, lively  # noqa: F401
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import settings, tickets
 from ae.errors import AeError

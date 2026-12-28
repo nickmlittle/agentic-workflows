@@ -18,11 +18,11 @@ NAMES = {
     "checks": "Checks",
     "windows": "Windows",
     "install": "Install",
-    "everything": "Everything",
 }
-OWN_NAMES = ("Ready to merge", "Ready, but not for main")  # the second into another branch
+ALWAYS = {"checks", "windows"}
+OWN_NAMES = ("Ready to merge", "Ready, but not for main", "Main is fine")  # into another branch, and after merging
 
-# The steps that only fetch things. `tests/test_workflows.py` checks that they do nothing else.
+# The steps that only fetch things. `tests/gate/test_workflows.py` checks that they do nothing else.
 GETTING_READY = {"Get the code", "Get uv", "Get what the tests need", "Get VS Code"}
 GITHUBS_OWN = {"Set up job", "Complete job"}
 BEFORE_SORTING = {"Set up job", "Get the code"}
@@ -104,7 +104,7 @@ def add_up(results, jobs, notes_of):
         needed = json.loads(told.get("needed") or "")
     except ValueError:
         needed = None
-    if not isinstance(needed, list) or "checks" not in needed or not set(needed) <= set(NAMES):
+    if not isinstance(needed, list) or not ALWAYS <= set(needed) or not set(needed) <= set(NAMES):
         blame("checks", "it didn't say what this change needs")
         return problems, []
 
@@ -119,7 +119,8 @@ def add_up(results, jobs, notes_of):
         elif result != "success":
             blame(name, "it was needed, and never ran" if result == "skipped"
                   else f"it was needed, and ended as '{result}'")
-    return problems, [told["over"]] if told.get("over") and not problems else []
+    over = [(results.get(name, {}).get("outputs") or {}).get("over") for name in sorted(ALWAYS)]
+    return problems, [one for one in over if one and not problems]
 
 
 def in_words(problems, warnings, needed):
