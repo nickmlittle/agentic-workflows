@@ -365,10 +365,11 @@ class Works:
             for one in self._all_lanes():
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
             turns = going.turns(
-                works.values(), _most_in_a_project(),
+                works.values(), _most_at_once(),
                 busy={task for task, one in lanes.items() if self._is_busy(one)},
                 holds={task for task, one in lanes.items() if one.has_place},
                 rests={task for task, one in lanes.items() if self._rests(one, works[task])},
+                answered={task for task, one in lanes.items() if one.agent and one.agent.asks() == ANSWERED},
                 touches={task: one.touches or "" for task, one in lanes.items()},
             )
             for one in self._all_lanes():
@@ -1133,12 +1134,12 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
                          for one in whose}}
 
 
-def _most_in_a_project() -> int:
-    """As the owner has it for developers, but never more than ae can do."""
+def _most_at_once() -> int:
+    """Over all projects. The owner has one number for this, which they can change at any time."""
     try:
         return min(going.MOST, settings.load_settings().agents_at_once)
-    except AeError:
-        return going.MOST
+    except AeError:  # settings that can't be read. The page and `ae` say so where they're needed
+        return settings.Settings().agents_at_once
 
 
 def _as_it_was(now: workflow.Work, before: workflow.Work) -> bool:

@@ -144,12 +144,31 @@ def test_three_go_on_at_once_and_the_fourth_says_what_it_waits_for(bench):
     assert bench.goes() == {one, three, four} and not bench.why(four)
 
 
-def test_the_owner_sets_how_many_in_one_project(bench):
+@pytest.mark.parametrize("most", [1, 3, 6, 9])
+def test_the_owner_sets_how_many(bench, most):
+    settings.save_settings(settings.Settings(agents_at_once=most))
+    tasks = bench.wants("Gate", "Shed", "Wall", "Hinge", "Latch", "Post", "Rail")
+    assert bench.goes() == set(tasks[:min(most, 6)])
+    assert all(bench.why(task).startswith("It waits its turn") for task in tasks[min(most, 6):])
+
+
+def test_a_smaller_number_ends_nothing_and_counts_from_the_next_on(bench):
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
     settings.save_settings(settings.Settings(agents_at_once=1))
-    one, two = bench.wants("Gate", "Shed")
-    three = bench.wants("Pond", project="pond")
-    assert bench.goes() == {one, three}
-    assert bench.why(two) == 'It waits its turn, until "Gate" is over or waits for you.'
+    four = bench.wants("Pond", project="pond")
+    assert bench.goes() == {one, two, three}
+    bench.works.hold(one)
+    bench.works.hold(two)
+    bench.settles()
+    assert bench.goes() == {three} and bench.why(four) == 'It waits its turn, until "Wall" is over or waits for you.'
+
+
+def test_a_project_with_much_to_do_leaves_a_place_for_another(bench):
+    tasks = bench.wants("Gate", "Shed", "Wall", "Hinge")
+    other = bench.wants("Pond", project="pond")
+    bench.works.hold(tasks[0])
+    bench.settles()
+    assert bench.goes() == {tasks[1], tasks[2], other}
 
 
 def test_one_that_waits_for_the_merge_gives_its_place_and_its_merge_comes_first(bench):
@@ -178,9 +197,11 @@ def test_an_agent_that_asks_gives_its_place_and_hears_the_answer_once_it_has_one
         bench.works.hold(two)
         bench.settles()
     bench.says_yes(one, None)
+    assert bool(session.answered) == room and bool(bench.why(one)) != room  # at once, both on the page and in the agent
     if not room:
         bench.settles()
-        assert not session.answered and "Three others are at it now" in bench.why(one)
+        assert not session.answered
+        assert bench.why(one) == "It has your answer, and goes on with it once there's a place. Three others are at it now."
         bench.works.hold(three)
         bench.settles()
     assert session.answered == [("make water", True, "")] and not bench.why(one)

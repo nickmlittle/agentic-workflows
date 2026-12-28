@@ -32,10 +32,10 @@ LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent g
 
 # Who goes on. All the others wait, and say what for.
 
-MOST = 3  # pieces of work at once, over all projects
+MOST = 6  # pieces of work at once over all projects, whatever the owner's settings say
 MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
 PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
-COUNTED = ("no", "one", "two", "three")
+COUNTED = ("no", "one", "two", "three", "four", "five", "six")
 
 
 @dataclass(frozen=True)
@@ -48,17 +48,18 @@ class Turn:
 
 
 def turns(
-    works: Iterable[Work], in_a_project: int, busy: Collection[str] = (), holds: Collection[str] = (),
-    rests: Collection[str] = (), touches: Mapping[str, str] = MappingProxyType({}),
+    works: Iterable[Work], most: int, busy: Collection[str] = (), holds: Collection[str] = (),
+    rests: Collection[str] = (), answered: Collection[str] = (), touches: Mapping[str, str] = MappingProxyType({}),
 ) -> dict[str, Turn]:
     """For each piece of work that wants to go on, by its id. One that only waits for the owner isn't there.
 
     `busy` are those of which something is at work right now, so they have a place whatever else is
     so. `holds` had one until now, and keep it for as long as they want to go on. `rests` are those that
-    can't go on by themselves, though the records don't say so, such as at a usage limit. `touches` is
-    what their tickets say that they change.
+    can't go on by themselves, though the records don't say so, such as at a usage limit. The agent of one
+    that's `answered` waits to be told what the owner said. `touches` is what their tickets say that they change.
 
-    An approved merge comes first, then what has begun, and then what was approved first.
+    An approved merge comes first, then what has begun, and then what was approved first. But of new work,
+    that of a project where nothing goes on comes before any other.
     """
     works = sorted((one for one in works if one.task["state"] not in (workflow.DONE, workflow.DROPPED)), key=approved_at)
     before = {one.task["id"]: works[:number] for number, one in enumerate(works)}
@@ -67,37 +68,48 @@ def turns(
         one.task["id"] not in busy, one.task["id"] not in holds, not _lands(one), not has_begun(one), approved_at(one)))
     going: list[Work] = []
     found = {}
-    for one in wants:
+    left = list(wants)
+    while left:
+        one = left[0]
+        if not (one.task["id"] in busy or one.task["id"] in holds or has_begun(one)):  # so all that's left is new
+            at_it = {each.task["project"] for each in going}
+            one = min(left, key=lambda each: (each.task["project"] in at_it, approved_at(each)))
+        left.remove(one)
         id = one.task["id"]
-        found[id] = Turn(True) if id in busy else _in_the_way(one, going, works, before[id], in_a_project, touches)
+        found[id] = Turn(True) if id in busy else _in_the_way(one, going, before[id], works, wants, touches) or (
+            Turn(True) if len(going) < most else Turn(False, PLACE, _no_place(going, id in answered)))
         if found[id].goes:
             going.append(one)
     return found
 
 
 def _in_the_way(
-    work: Work, going: Sequence[Work], works: Sequence[Work], before: Sequence[Work], in_a_project: int,
+    work: Work, going: Sequence[Work], before: Sequence[Work], works: Sequence[Work], wants: Sequence[Work],
     touches: Mapping[str, str],
-) -> Turn:
-    beside = [one for one in going if one.task["project"] == work.task["project"]]
+) -> Turn | None:
+    """Another piece of work that has to be over first, however many places there are."""
     if _lands(work):
-        for one in beside:
-            if _lands(one):
+        for one in going:
+            if one.task["project"] == work.task["project"] and _lands(one):
                 return Turn(False, LANDING, f"It waits until {_called(one)} is merged.")
-    if not has_begun(work):
-        for one in works:
-            first = has_begun(one) or one in going or (one in before and workflow.approved(one))
-            if one is not work and first and _place_of(one) == _place_of(work):
-                part = both_touch(touches.get(one.task["id"], ""), touches.get(work.task["id"], ""))
-                if part:
-                    return Turn(False, TOUCHES, f"It waits until {_called(one)} is over, as both change {part}.")
-    if len(beside) >= in_a_project or len(going) >= MOST:
-        others, where = (beside, " in this project") if len(beside) >= in_a_project else (going, "")
-        if len(others) == 1:
-            return Turn(False, PLACE, f"It waits its turn, until {_called(others[0])} is over or waits for you.")
-        count = COUNTED[len(others)] if len(others) < len(COUNTED) else str(len(others))
-        return Turn(False, PLACE, f"It waits its turn. {count.capitalize()} others{where} are at it now.")
-    return Turn(True)
+    if has_begun(work):
+        return None
+    for one in works:
+        first = has_begun(one) or one in going or (one in before and one in wants)
+        if one is not work and first and _place_of(one) == _place_of(work):
+            part = both_touch(touches.get(one.task["id"], ""), touches.get(work.task["id"], ""))
+            if part:
+                return Turn(False, TOUCHES, f"It waits until {_called(one)} is over, as both change {part}.")
+    return None
+
+
+def _no_place(going: Sequence[Work], answered: bool) -> str:
+    waits = "It has your answer, and goes on with it once there's a place" if answered else "It waits its turn"
+    if len(going) == 1:
+        return f"{waits}, until {_called(going[0])} is over or waits for you." if not answered else (
+            f"{waits}: when {_called(going[0])} is over or waits for you.")
+    count = COUNTED[len(going)] if len(going) < len(COUNTED) else str(len(going))
+    return f"{waits}. {count.capitalize()} others are at it now."
 
 
 def _needs_a_place(work: Work) -> bool:

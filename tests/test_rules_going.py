@@ -25,7 +25,7 @@ def made(name="a", base=None, answered=None, **task):
 
 def turns(*works, **more):
     """Each by its letter: "goes", or what it waits for. Those that need no place aren't there."""
-    found = going.turns([one.work for one in works], **{"in_a_project": 3, **more})
+    found = going.turns([one.work for one in works], **{"most": 3, **more})
     return {task[0]: "goes" if one.goes else one.what for task, one in found.items()}
 
 
@@ -61,11 +61,31 @@ def test_one_that_is_at_it_keeps_its_place_and_so_does_one_between_two_steps():
     assert turns(*works, busy={"a" * 8}, holds={"b" * 8, "c" * 8}) == {"a": "goes", "b": "goes", "c": "goes", "d": "place"}
 
 
-def test_no_more_than_the_owner_allows_in_one_project():
-    works = [new("a", "1"), new("b", "2"), new("c", "3", project="pond")]
-    assert turns(*works, in_a_project=1) == {"a": "goes", "b": "place", "c": "goes"}
-    words = going.turns([one.work for one in works], in_a_project=1)["b" * 8].words
-    assert words == "It waits its turn, until \"The gate\" is over or waits for you."
+@pytest.mark.parametrize("most, words", [
+    (1, "It waits its turn, until \"The gate\" is over or waits for you."),
+    (3, "It waits its turn. Three others are at it now."), (6, "It waits its turn. Six others are at it now."),
+])
+def test_the_owner_says_how_many(most, words):
+    works = [new(name, str(number)) for number, name in enumerate("abcdefgh")]
+    assert list(turns(*works, most=most).values()) == ["goes"] * most + ["place"] * (8 - most)
+    assert going.turns([one.work for one in works], most)["h" * 8].words == words
+
+
+def test_of_new_work_a_project_that_has_none_going_comes_first():
+    works = [new("a", "1"), new("b", "2"), new("c", "3"), new("d", "4", project="pond"), new("e", "5", project="hill")]
+    assert turns(*works) == {"a": "goes", "d": "goes", "e": "goes", "b": "place", "c": "place"}
+    assert turns(*works, most=4)["b"] == "goes"
+    at_it = begun("f", "6", project="pond")
+    assert turns(*works, at_it) == {"f": "goes", "a": "goes", "e": "goes", "b": "place", "c": "place", "d": "place"}
+    at_it.task["held"] = "You stopped it."  # then it has none going
+    assert turns(*works, at_it)["d"] == "goes"
+
+
+def test_an_answer_that_waits_for_a_place_says_so_and_comes_before_new_work():
+    works = [begun("a", "1"), begun("b", "2"), new("c", "3"), begun("d", "4")]
+    found = going.turns([one.work for one in works], 2, busy={"a" * 8, "b" * 8}, answered={"d" * 8})
+    assert found["d" * 8].words == "It has your answer, and goes on with it once there's a place. Two others are at it now."
+    assert turns(*works, busy={"a" * 8, "b" * 8}, answered={"d" * 8}) == {"a": "goes", "b": "goes", "c": "place", "d": "goes"}
 
 
 @pytest.mark.parametrize("state", ["done", "dropped"])
@@ -96,7 +116,7 @@ def test_asking_the_owner_to_approve_it_needs_no_place():
 def test_merges_into_one_project_happen_one_after_the_other():
     works = [to_merge("a", "1"), to_merge("b", "2"), to_merge("c", "3", project="pond"), new("d", "4")]
     assert turns(*works) == {"a": "goes", "b": "merge", "c": "goes", "d": "goes"}
-    assert going.turns([one.work for one in works], in_a_project=3)["b" * 8].words == "It waits until \"Gate a\" is merged."
+    assert going.turns([one.work for one in works], most=3)["b" * 8].words == "It waits until \"Gate a\" is merged."
     assert turns(*works, busy={"b" * 8})["a"] == "merge"
 
 
@@ -114,11 +134,16 @@ TOUCHES = {"a" * 8: "rules/going.py, docs", "b" * 8: "the page: page.js; docs/us
 def test_new_work_waits_for_what_changes_the_same_part():
     first, second = new("a", "1"), new("b", "2")
     assert turns(first, second, touches=TOUCHES) == {"a": "goes", "b": "touches"}
-    told = going.turns([first.work, second.work], in_a_project=3, touches=TOUCHES)["b" * 8]
+    told = going.turns([first.work, second.work], most=3, touches=TOUCHES)["b" * 8]
     assert told.words == "It waits until \"The gate\" is over, as both change docs/using-ae.md."
     first.task.update(base=BASE, held="You stopped it.")
     assert turns(first, second, touches=TOUCHES) == {"b": "touches"}  # also while that waits for the owner
     first.task["state"] = "done"
+    assert turns(first, second, touches=TOUCHES) == {"b": "goes"}
+
+
+def test_what_never_began_and_waits_for_the_owner_holds_up_nobody():
+    first, second = new("a", "1", held="There's no room for it."), new("b", "2")
     assert turns(first, second, touches=TOUCHES) == {"b": "goes"}
 
 

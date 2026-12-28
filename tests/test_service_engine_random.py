@@ -45,7 +45,7 @@ class Any(Several):
             self.ones[task] = One(f"{seed} {title}", repo, f"{title.lower()}.txt")
         if others:
             most = self.random.choice([1, 2, 3])
-            self.log.append(f"{most} in a project")
+            self.log.append(f"{most} at once")
             settings.save_settings(settings.Settings(agents_at_once=most))
 
     @property
