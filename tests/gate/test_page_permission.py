@@ -138,7 +138,7 @@ def test_the_lasting_yes_is_the_second_and_says_what_it_means():
 def test_what_is_open_is_shown_at_the_top_and_taken_back_there():
     yes = permission("/ours/papers", state="answered", choices=["opens"])
     back = {**permission("/ours/papers"), "id": "e", "rev": 10, "kind": "reads", "state": "answered", "choices": ["off"], "about": {"ends": ["d"]}}
-    before, there, shown, sent, after = page("""
+    before, there, shown, focused, name, sent, after = page("""
         const top = document.getElementById('reads'), box = document.getElementById('folders'), sent = [], really = fetch;
         globalThis.fetch = async (path, how) => { if (how?.method === 'POST') sent.push([path, JSON.parse(how.body)]); return really(path, how); };
         out.push(top.hidden);
@@ -146,11 +146,14 @@ def test_what_is_open_is_shown_at_the_top_and_taken_back_there():
         out.push([top.hidden, top.textContent]);
         top.onclick(); await settle();
         out.push([box.hidden, box.querySelector('code').textContent, box.textContent]);
+        document.getElementById('say').focus = () => sent.push(['focus', 'say']);
         box.querySelectorAll('button').find((el) => el.textContent === 'Take it back').onclick(); await settle();
+        out.push(sent.some(([to]) => to === 'focus'), top.attrs['aria-label']);
         out.push(sent.filter(([path]) => path.includes('close_folder')));
         hears.then({ ...none(), rev: ++rev, decisions: [e] }); await settle();
         out.push([top.hidden, box.hidden]);
     """, d=yes, e=back)
+    assert focused and name == "reads: 1 folder outside the project"  # the panel goes away, and the focus with it
     assert before is True and there == [False, "reads: 1 folder"] and after == [True, True]
     assert shown[:2] == [False, "/ours/papers"] and "can't change anything there without your yes" in shown[2]
     assert sent == [["/api/close_folder", {"project": "p", "folder": "/ours/papers"}]]

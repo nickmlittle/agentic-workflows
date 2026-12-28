@@ -287,7 +287,7 @@ function drawPlainly({ what, plainly, may_show: shows }) {
   const out = rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
   return [plainly.does.length > 0 && h('div', { class: 'prose' }, h('ul', {}, plainly.does.map((line) => h('li', {}, h('span', {}, spaced(line.map((one) => one.words || code(one.name)))))))),
     out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after),
-    shows && h('p', { class: 'prose' }, h('b', {}, 'A yes could show it sign-ins and keys. '), 'In ', code(homeless(shows)), ' is something that usually holds them. ae keeps that shut when the lead reads there by itself, but can\'t for this.')];
+    shows && h('p', { class: 'prose' }, h('b', {}, 'A yes could show it sign-ins and keys. '), 'In ', code(homeless(shows)), ' there may be files that usually hold them. ae keeps those shut when the lead reads there by itself, but can\'t for this.')];
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
 function tickBox(decision, id, ...words) {

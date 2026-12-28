@@ -35,7 +35,7 @@ UNTIL_ASKED = float("inf")
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
 # How a tool says that its rules refused something.
-REFUSED = re.compile(r"denied by your permission settings|Permission to use .* has been denied", re.DOTALL)
+REFUSED = re.compile(r"denied by your permission settings|Permission to use .* has been denied|blocked by a deny rule", re.DOTALL)
 AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae was killed
 
 # Why there's no lead, as the page knows them. A limit and signed out come from `ae.sessions` too.
@@ -147,7 +147,7 @@ class Lead:
         self._spoke = self._used = self._goes_on = False
         self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
-        self._doing: dict[str, str] = {}  # what it reads, runs or looks for now
+        self._doing: dict[str, tuple[str, str]] = {}  # what it reads, runs or looks for now
         self._kept: dict[str, str] = {}  # and the name of what ae kept shut then
         until = self._store.cut_off_until(conversation)
         self._cut_off = until is not None  # by a limit, and it goes on by itself
@@ -493,12 +493,12 @@ class Lead:
             return
         told = event.as_data()
         if isinstance(event, sessions.Doing) and event.what in (sessions.READ, sessions.RUN, sessions.SEARCH):
-            self._doing[event.id] = event.about
+            self._doing[event.id] = (event.what, event.about)
         elif isinstance(event, sessions.Did):
-            about = self._doing.pop(event.id, "")
+            what, about = self._doing.pop(event.id, ("", ""))
             kept = self._kept.pop(about, "") if reading.KEPT_SHUT in event.output else ""
             if self._open_for and not event.worked and REFUSED.search(event.output):  # by the rules that ae gave its tool
-                kept = opened.shut_there(about, str(self._folder(self._project())), self._open_for)
+                kept = opened.shut_there(self._looks_in(sessions.Asks("", what=what, about="", text=about))[1], [*self._open_for])
             if kept and not event.worked:
                 told.update(kept=kept, output=f"{reading.KEPT_SHUT}: {kept}")  # and not only that it failed
         if self._closing:  # so it's ae that stopped it, and nobody else
@@ -511,7 +511,7 @@ class Lead:
         if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
             told["plainly"] = self._plainly(event)
             told["opens"] = self._can_open(event, told["plainly"])
-            told["may_show"] = self._may_show(event, told["plainly"])
+            told["may_show"] = self._may_show(event, told["plainly"]) if told["plainly"] else ""
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
             self._asks.add(event.id)
@@ -565,29 +565,39 @@ class Lead:
         if may.how == reading.YES:
             return sessions.Answer(yes=True, place=may.place)
         over, name = "", may.name
-        if may.how == reading.ASK:
-            at = str(self._folder(self._project()))
-            if asks.what == sessions.SEARCH:
-                over, name = opened.goes_over(asks.where, at, [one for one in folders if one not in held])
-            elif asks.what == sessions.RUN and (self._plainly(asks) or {}).get("looks"):
-                over, name = opened.goes_over(asks.text, asks.where or at, folders)
+        if may.how == reading.ASK and asks.what in (sessions.RUN, sessions.SEARCH):
+            looks, reads = self._looks_in(asks)
+            if looks:
+                over, name = opened.goes_over(reads, folders if asks.what == sessions.RUN else [one for one in folders if one not in held])
         if name:
             self._kept[asks.text] = name
             return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {name}")
         return sessions.Answer(yes=False, note=lead.not_like_this(over)) if over else None
 
-    def _may_show(self, asks: sessions.Asks, told: Row | None) -> str:
+    def _looks_in(self, asks: sessions.Asks) -> tuple[bool, list[plainly.Read]]:
+        """Whether it surely only looks, and each place that it looks in."""
+        project = self._project()
+        at, reads = str(self._folder(project)), []
+        if asks.what == sessions.RUN:
+            told = plainly.command(asks.text, asks.where or at, Places((Path(at), *self._may_read(project))), reads)
+            return told["looks"], reads
+        named = asks.text if asks.what == sessions.READ else plainly.before_globs(asks.where) if asks.where else ""
+        return True, [plainly.Read("", at, named)] if named else []
+
+    def _may_show(self, asks: sessions.Asks, told: Row) -> str:
         """The open folder in which a yes to this could also show what ae keeps shut there. Empty if ae sees none."""
-        if not told or asks.what not in (sessions.RUN, sessions.SEARCH):
+        if asks.what not in (sessions.RUN, sessions.SEARCH):
             return ""
+        looks, reads = self._looks_in(asks)
         for folder in self._opened(self._project()):
             if asks.what == sessions.SEARCH and folder in self._open_for:
                 continue  # the tool's own rules hold it
-            for one in map(Path, told["outside"]):
-                # In there, one that only looks was refused if it could, and a search too.
-                in_there = asks.what == sessions.RUN and not told["looks"] and Path(folder) in (one, *one.parents)
-                if (in_there or one in Path(folder).parents) and opened.has_secrets(folder):
-                    return folder
+            if looks:  # in there it was refused if it could
+                could = opened.goes_around(reads, folder)
+            else:
+                could = any(one in Path(folder).parents or Path(folder) in (one, *one.parents) for one in map(Path, told["outside"]))
+            if could and opened.has_secrets(folder):
+                return folder
         return ""
 
     def _opening(self, one: Row) -> sessions.Answer:
@@ -596,7 +606,9 @@ class Lead:
         about, folder = one["about"], one["about"]["opens"]
         asked = sessions.Asks(one["ask"], sessions.PERMISSION, about["what"], one["question"], where=about.get("where", ""))
         may = opened.may_read(asked, [folder])
-        if about["what"] != sessions.SEARCH and may.how == reading.YES or not opened.has_secrets(folder):
+        looks, reads = self._looks_in(asked)
+        fine = about["what"] != sessions.SEARCH and looks and not opened.goes_over(reads, [folder])[0]
+        if fine or not opened.has_secrets(folder):
             return sessions.Answer(yes=True, place=may.place)
         return sessions.Answer(yes=False, note=lead.not_like_this(folder))
 
@@ -607,7 +619,7 @@ class Lead:
         project, folder = self._project(), told["outside"][0]
         ours = [Path(one["path"]) for one in with_folders([project])[0][0]["folders"]]
         is_open = any(Path(one) in (Path(folder), *Path(folder).parents) for one in self._opened(project))
-        return folder if not is_open and not opened.shut_name(asks.text) and opened.may_open(folder, ours) else ""
+        return folder if not is_open and not opened.shut_there(self._looks_in(asks)[1], [folder]) and opened.may_open(folder, ours) else ""
 
     def _plainly(self, asks: sessions.Asks) -> Row | None:
         """What it wants to do, in ae's words, for the question. They're a help, so the question comes without them too."""

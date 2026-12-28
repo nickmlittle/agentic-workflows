@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Iterable, Iterator, NamedTuple, Sequence
 
@@ -17,7 +18,6 @@ from ae.rules import plainly, reading, worker
 MOST = 5_000  # files and folders that ae goes through before a search
 # Where a system keeps keys, besides what's in the home folder, and where a Mac has the whole disk by another name.
 SYSTEMS = ("/etc", "/private/etc", "/Library/Keychains", "/System", "/.vol")
-WORDS = re.compile(r"""'([^']*)'|"([^"]*)"|([^\s'";|&]+)""")  # of a command
 
 
 class Answer(NamedTuple):
@@ -124,43 +124,50 @@ def has_secrets(folder: str) -> bool:
         return True
 
 
-def goes_over(text: str, at: str, folders: Sequence[str]) -> tuple[str, str]:
-    """The open folder in which this command could show what stays shut there, and its name if the command has that.
-    `at` is where it runs. Empty if ae doesn't see any."""
-    for folder, place, names in _named(text, at, folders):
-        if name := reading.shut(names):
-            return folder, name
-        if place.is_dir() and has_secrets(str(place)):
-            return folder, ""
+def goes_over(reads: Iterable[plainly.Read], folders: Sequence[str]) -> tuple[str, str]:
+    """The open folder in which these could show what stays shut there, and its name if that's what was asked for.
+    Empty if they can't, as far as ae sees."""
+    for read in reads:
+        if read.program in plainly.NAMES_ONLY:
+            continue
+        for folder, place, names in _in_there(read, folders):
+            if name := reading.shut(names):
+                return folder, "" if plainly.GLOB.search(read.word) else name
+            if place.is_dir() and has_secrets(str(place)):
+                return folder, ""
     return "", ""
 
 
-def shut_there(text: str, at: str, folders: Sequence[str]) -> str:
-    """The name of what's shut in an open folder, if a command or a path has one. Empty if not."""
-    return next(filter(None, (reading.shut(names) for _, _, names in _named(text, at, folders))), "")
+def shut_there(reads: Iterable[plainly.Read], folders: Sequence[str]) -> str:
+    """The name of what's shut in one of these folders, if that's what was asked for. Empty if not."""
+    return next(filter(None, (reading.shut(names) for read in reads for _, _, names in _in_there(read, folders))), "")
 
 
-def _named(text: str, at: str, folders: Sequence[str]) -> Iterator[tuple[str, Path, tuple[str, ...]]]:
-    """Each place in an open folder that's named there: that folder, the place, and the names on the way."""
-    words = [text, *(next(filter(None, found.groups()), "") for found in WORDS.finditer(text))]
-    for word in filter(None, words):
-        try:
-            place = Path(os.path.normpath(os.path.join(at, os.path.expanduser(plainly.before_globs(word)))))
-            for one in dict.fromkeys((place, place.resolve())):  # by the name of a link, and where it leads
-                for folder in folders:
-                    if Path(folder) in (one, *one.parents):
-                        yield folder, one, one.relative_to(folder).parts
-        except (OSError, RuntimeError, ValueError):
-            continue
+def goes_around(reads: Iterable[plainly.Read], folder: str) -> bool:
+    """Whether these go through a folder that this one is in."""
+    return any(place in Path(folder).parents for read in reads if read.program not in plainly.NAMES_ONLY for place in _places(read))
 
 
-def shut_name(text: str) -> str:
-    """The secret file that a command or a path names. Empty if there's none."""
-    for word in text.replace('"', " ").replace("'", " ").split():
-        for name in word.replace("\\", "/").split("/"):
-            if name and reading.kind([name]) == reading.SHUT:
-                return name
-    return ""
+def _in_there(read: plainly.Read, folders: Sequence[str]) -> Iterator[tuple[str, Path, tuple[str, ...]]]:
+    """Each place that it looks in and that's in an open folder: that folder, the place, and the names on the way."""
+    for place in _places(read):
+        for folder in folders:
+            if Path(folder) in (place, *place.parents):
+                yield folder, place, place.relative_to(folder).parts
+
+
+def _places(read: plainly.Read) -> list[Path]:
+    """What it names, both as it's named and where a link there leads. For `*` and `?` in the last part that's each one
+    that fits, also a hidden one, as some shells are set to that. For any other it's the folder they're in."""
+    start = plainly.before_globs(read.word)
+    try:
+        at = Path(os.path.normpath(os.path.join(read.at, os.path.expanduser(start))))
+        named, last = [at], re.split(r"[/\\]", read.word)[-1]
+        if plainly.GLOB.search(last) and not plainly.GLOB.search(read.word[: -len(last)]):
+            named = [at / one for one in os.listdir(at) if fnmatchcase(one.casefold(), last.casefold())]
+        return list(dict.fromkeys(place for one in named for place in (one, one.resolve())))
+    except (OSError, RuntimeError, ValueError):
+        return []
 
 
 def _on_disk(path: Path) -> list[tuple[int, int]]:

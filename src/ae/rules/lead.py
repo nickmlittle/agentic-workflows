@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
 
 from ae.rules import commands, decisions, switch
@@ -180,7 +181,7 @@ def not_like_this(folder: str) -> str:
     return (
         f"The owner opened {folder} for you, for reading only. But ae didn't run this, as it could go over files in there "
         "that usually hold sign-ins and keys, and those stay shut. To see which files there are, run "
-        f"`ls -R {folder}` by itself. Then read what you need file by file, with whole paths, and with your own tool for "
+        f"`ls -R {quote(folder)}` by itself. Then read what you need file by file, with whole paths, and with your own tool for "
         "that if you have one. If you have one to search with, it goes through all of that folder from your next turn on.")
 
 
