@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 
+import patience
 import pytest
 
 from ae import process, settings
@@ -79,10 +80,7 @@ def test_what_it_leaves_running_is_ended(python):
     ran = python("import subprocess, sys\n"
                  "print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid)")
     left = int(ran.said.split("\n")[0])
-    until = time.monotonic() + 5
-    while process.is_running(left) and time.monotonic() < until:
-        time.sleep(0.05)
-    assert not process.is_running(left)
+    patience.until(lambda: not process.is_running(left))
 
 
 @pytest.mark.unheld

@@ -6,9 +6,9 @@ told, so a test sees each moment, and can end ae at any of them.
 
 import subprocess
 import threading
-import time
 from pathlib import Path
 
+import patience
 from simulated_leads import Simulated
 
 from ae import sessions, tickets
@@ -40,6 +40,18 @@ def switched_on(store, chat, agreed, **outcome):
     store.answer(asked, ["yes"])
     store.outcome(asked, "try", {"state": "passed", "seconds": 1.0, **outcome})
     return asked
+
+
+def how_far(store, works, task):
+    """Where one piece of work stands, for when it doesn't get there."""
+    work, lane = store.work(task["id"]), works._lane(task["id"])
+    stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
+    asked = [one["kind"] for one in store.state()["decisions"] if one["task"] == task["id"] and one["state"] == "open"]
+    agent = lane.agent and f"{lane.agent.role}, asks: {lane.agent.asks() or 'nothing'}, stopped: {lane.agent._stopped or 'no'}"
+    return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
+            f"ae itself: {works.does(task['id'])}. Its agent: {agent}. Checks beside it: {bool(lane.beside)}. "
+            f"Has a place: {lane.has_place}, at a step: {lane.in_step}. Waits for: {task['turn']}. "
+            f"Held for: {task['held']}, {lane.could_not}. Open questions: {asked}")
 
 
 class Tools:
@@ -190,11 +202,10 @@ class Bench:
         for _ in range(200):
             self.works.go_on()
             agent, beside = self.agent, self.beside
-            if agent and not agent._worker.wait(10):
-                raise AssertionError("the agent never ended")
+            if agent:
+                self.until(lambda: agent._worker.outcome, "the end of the agent")
             if beside:
-                beside._thread.join(10)
-                assert not beside._thread.is_alive(), "the checks never ended"
+                self.until(lambda: not beside._thread.is_alive(), "the end of the checks")
             if not agent and not beside:
                 with self.works._new:
                     if not self.works._woken:
@@ -242,11 +253,12 @@ class Bench:
         session._said("bit", "I'm on it.")
         self.until(lambda: self.store.has_worked(self.at_work.going["id"]))
 
-    def until(self, true, within=10):
-        end = time.monotonic() + within
-        while not true():
-            assert time.monotonic() < end, "that never came"
-            threading.Event().wait(0.005)
+    def until(self, true, what="that"):
+        return patience.until(true, lambda: self.store._db.total_changes, self.stood, what)
+
+    def stood(self):
+        """How far each piece of work is, to see whether it stood still or was only slow."""
+        return "\n".join(how_far(self.store, self.works, one) for one in self.store.tasks())
 
     def stages(self):
         return [(one["name"], one["state"]) for one in self.work.stages]

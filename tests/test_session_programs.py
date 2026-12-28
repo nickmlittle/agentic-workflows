@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import patience
 import pytest
 from session_contract import Listener, ProgramContract, knows_late, soon  # noqa: F401, as it's a fixture
 from test_service_leads import Bench, cant_start
@@ -95,7 +96,7 @@ def test_stopping_a_worker_ends_all_it_started_and_keeps_its_files(standin, tree
 def test_a_worker_whose_tool_breaks_says_why(standin, tree, name, monkeypatch):
     monkeypatch.setattr(sessions.codex, "WINDOWS", False)
     standin(name)
-    outcome = workers.Worker(workers.Job("builder", "shop-1", tree, "crash", name), lambda event: None).wait(20)
+    outcome = workers.Worker(workers.Job("builder", "shop-1", tree, "crash", name), lambda event: None).wait(60)
     assert outcome.how == "failed" and "Something broke in here" in outcome.why and outcome.session
 
 
@@ -172,7 +173,7 @@ def test_a_line_of_which_only_a_part_was_read_did_not_go_in(running):
 
 def test_a_line_after_its_input_was_closed_did_not_go_in(running):
     one = running("pass")
-    assert one.has_ended.wait(20)
+    assert patience.comes(one.has_ended)
     with pytest.raises(program.NotTaken):
         one.write("x")
 
@@ -224,7 +225,7 @@ def test_its_input_is_not_closed_in_the_middle_of_a_line(running, monkeypatch):
         its = Input(flushes)
         here.setattr(one._process, "stdin", its)
         one.write("x")
-        closes.join(10)
+        patience.ends(closes)
         assert its.closed
 
 
@@ -247,7 +248,7 @@ def test_one_that_never_reads_is_stopped_in_time_in_the_middle_of_a_line(running
     began = time.monotonic()
     one.stop()
     assert time.monotonic() - began < 3 and one.has_ended.wait(5)
-    writing.join(5)
+    patience.ends(writing)
     assert [type(one) for one in refusals] == [program.NotTaken]
 
 
@@ -365,7 +366,7 @@ def test_an_ae_that_crashes_leaves_nothing_running(standin, tmp_path, name):
         left = int(ae.stdout.readline())
         assert process.is_running(left)
         ae.stdin.close()
-        assert ae.wait(30) == 0xC0000005
+        assert ae.wait(60) == 0xC0000005
     assert soon(lambda: not process.is_running(left))
 
 
@@ -404,7 +405,7 @@ def test_python_ends_only_once_windows_has_ended_the_threads(tmp_path, first, th
         f"up.wait()\n{first}\n"
     )
     done = subprocess.run([sys.executable, "-c", code, *theirs], cwd=tmp_path, capture_output=True, text=True,
-                          timeout=30)
+                          timeout=60)
     assert done.returncode == 0 and not done.stderr, done.stderr
     assert done.stdout.strip() == str([(who, 0) for who in theirs])
 

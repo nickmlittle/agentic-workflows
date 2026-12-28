@@ -58,6 +58,8 @@ Starting git is slow on Windows. So in `Everything` the tests run there in parts
 
 Tests run in parallel, so one must not use a folder, port or lock that another does. Add `-n 0` to run them one at a time, such as for a debugger.
 
+Never wait for another thread or program with a limit of your own, such as `thread.join(10)`: a slow machine fails that. Use `until`, `comes` or `ends` in `tests/patience.py`. They give up once nothing moves any more, and say where everything stood. `AE_STANDS=5` with `-n 0 -s` prints that every five seconds.
+
 After changing the control panel, also press its keys in a real terminal: `uv run --with pyte python scripts/panel_in_a_terminal.py`. It has projects of its own.
 
 This repo is public. Use invented examples, and commit with a GitHub no-reply address.

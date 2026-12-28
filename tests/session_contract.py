@@ -15,6 +15,7 @@ import time
 from dataclasses import asdict, replace
 from pathlib import Path
 
+import patience
 import pytest
 import standin_sessions
 
@@ -76,7 +77,7 @@ class InProcess:
 
     def stop(self):
         self.told.put(None)
-        self.gone.wait(5)
+        self.gone.wait(60)
 
     def dies(self):
         """At once, whatever it was doing."""
@@ -505,10 +506,10 @@ class SessionContract(Opens):
         agent.session.send("choose")
         asks, its, waits = agent.until("asks"), agent.session._program, threading.Event()
         ended, wait = its.ended, agent.session._over.wait
-        its.ended = lambda code: (waits.wait(10), ended(code))  # it only hears of it once it waits for that
+        its.ended = lambda code: (waits.wait(60), ended(code))  # it only hears of it once it waits for that
         agent.session._over.wait = lambda within: (waits.set(), wait(within))[1]
         its.dies()
-        assert its.gone.wait(10)
+        assert patience.comes(its.gone)
         with pytest.raises(sessions.Over):
             agent.session.answer(asks.id, sessions.Answer(choices={"Which colour?": ["Red"]}))
         assert [event.how for event in agent.rest() if event.kind == "settled"] == ["dropped"]
@@ -527,7 +528,7 @@ def knows_late(monkeypatch):
     has_gone = sessions.program.Program.has_gone
 
     def ends(family, known):
-        refused.wait(20)
+        refused.wait(60)
         end(family, known)
 
     def writes(program, line):
@@ -682,7 +683,7 @@ class ProgramContract(Opens):
             encoding="utf-8",
         )
         done = subprocess.run([sys.executable, str(script), tool.name, str(start.folder)],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=60)
         assert done.returncode == 0 and not done.stderr, done.stderr
         assert soon(lambda: not process.is_running(int(done.stdout)))
 
@@ -692,13 +693,9 @@ def agent_only(events, kind):
     return only
 
 
-def soon(true, within=5):
-    end = time.monotonic() + within
-    while not true():
-        if time.monotonic() > end:
-            return False
-        time.sleep(0.02)
-    return True
+def soon(true):
+    """However long a program takes to start on a slow machine."""
+    return patience.until(true)
 
 
 class Listener:
@@ -719,7 +716,7 @@ class Listener:
 
     def next(self):
         with self.new:
-            assert self.new.wait_for(lambda: len(self.heard) > self.at, 20), self.heard
+            assert self.new.wait_for(lambda: len(self.heard) > self.at, 60), self.heard
             self.at += 1
             return self.heard[self.at - 1]
 
@@ -742,7 +739,7 @@ class Listener:
         return [event for event in self.heard[begun : self.at] if event.kind != "began"]
 
     def rest(self):
-        self.thread.join(20)
+        patience.ends(self.thread)
         begun, self.at = self.at, len(self.heard)
         return self.heard[begun:]
 

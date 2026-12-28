@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 
+import patience
 import pytest
 
 from ae.errors import AeError
@@ -522,7 +523,7 @@ def test_waiting_ends_with_the_next_change_or_when_the_store_closes(store, chat)
         waiting = threading.Thread(target=lambda: got.append(store.changes(rev, wait=60)))
         waiting.start()
         act()
-        waiting.join(5)
+        patience.ends(waiting)
         assert not waiting.is_alive()
         rev = got[-1]["rev"]
     assert [len(one["entries"]) for one in got] == [1, 0]
