@@ -338,6 +338,8 @@ class Lead:
             return [
                 one for one in self._store.untold(self._conversation)
                 if (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+                and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
+                         and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
             ]
 
     # Starting and ending.

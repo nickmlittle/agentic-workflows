@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions, workflow
+from ae.rules import commands, decisions, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -146,6 +146,10 @@ class Store:
     def project_of(self, conversation: str) -> Row:
         with self._reading():
             return self._one("project", self._one("conversation", conversation)["project"])
+
+    def project(self, id: str) -> Row:
+        with self._reading():
+            return self._one("project", id)
 
     def know(self, names: Iterable[str]) -> None:
         """Projects that ae has settings for. Those it doesn't have yet are added."""
@@ -469,6 +473,7 @@ class Store:
             if asked["state"] == "withdrawn":
                 raise AeError(f"That question is closed. {asked['why']}")
             _must_fit(asked, choices, words)
+            before = self._switched(asked["project"]) if asked["kind"] == decisions.SWITCH else {}
             answered = self._put(
                 "decision", decision, state="answered", choices=choices, words=words,
                 answered=_now(),
@@ -476,7 +481,80 @@ class Store:
             if decisions.replaces(answered):
                 for other in self._all("decision", "state = 'open' AND replaces = ?", asked["replaces"]):
                     self.withdraw(other["id"], "What it would replace has been replaced.")
+            if asked["kind"] == decisions.SWITCH:
+                if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
+                    self._nobody_waits_for(before.get(asked["about"]["repo"]))
+                self._look_at_questions(asked["project"])
             return answered
+
+    # Whether work can be built in a project. `ae.rules.switch` has what the owner is asked.
+
+    def offer(self, conversation: str, about: Row) -> Row:
+        """Ask the owner to have work built in a repo of this project, got ready and checked like this. A
+        question about that repo that's still open is withdrawn."""
+        _refuse(switch.why_not_offered(about))
+        with self._change():
+            if self._one("conversation", conversation)["attempt"]:
+                raise AeError("That's asked in the conversation with the lead.")
+            project = self._one("conversation", conversation)["project"]
+            for one in self._open_offers(project):
+                if one["about"]["repo"] == about["repo"]:
+                    self.withdraw(one["id"], "A newer one took its place.")
+            on = about["repo"] in self._switched(project)
+            return self.ask(conversation, switch.question(about, on), kind=decisions.SWITCH, about=about,
+                            options=switch.options(on))
+
+    def switched(self, project: str) -> dict[str, Row]:
+        """Repo -> the owner's yes that counts now."""
+        with self._reading():
+            return self._switched(project)
+
+    def switch_off(self, project: str) -> None:
+        """The owner's own button. Nothing of any work there goes on from here. Whoever runs it has to be
+        stopped as well."""
+        with self._change():
+            self._one("project", project)
+            for one in self._open_offers(project):
+                self.withdraw(one["id"], switch.OFF_AGAIN)
+            on = self._switched(project)
+            for one in on.values():
+                self._nobody_waits_for(one)
+            if on:
+                now = _now()
+                self._add(
+                    "decision", project=project, conversation=next(iter(on.values()))["conversation"], kind=decisions.SWITCH,
+                    question=switch.OFF_AGAIN, about={"ends": [
+                        # All of them. Without the last one, the one before it would count again.
+                        one["id"] for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'",
+                                                       project, decisions.SWITCH) if one["choices"] == [decisions.YES]]},
+                    options=[{"id": decisions.OFF, "label": "Switch it off", "detail": ""}], many=False, pick=[],
+                    pick_why="", state="answered", why="", choices=[decisions.OFF], words="", asked=now, answered=now,
+                    told=now,
+                )
+            self._look_at_questions(project)
+
+    def anyway(self, decision: str) -> Row:
+        """The owner takes a project's checks as they are, though they didn't pass when they were tried."""
+        with self._change():
+            one = self._one("decision", decision)
+            if one not in self._switched(one["project"]).values() or decisions.tried(one) != decisions.FAILED:
+                raise AeError("There are no checks there that failed when ae tried them.")
+            return self.outcome(decision, "try", {**one["outcome"]["try"], "anyway": True})
+
+    def _nobody_waits_for(self, yes: Row | None) -> None:
+        """What came of its checks doesn't matter any more, so the lead isn't told of it."""
+        if yes and not yes["told"]:
+            self._put("decision", yes["id"], told=_now())
+
+    def _switched(self, project: str) -> dict[str, Row]:
+        return decisions.switched(self._all("decision", "project = ? AND kind = ?", project, decisions.SWITCH))
+
+    def _open_offers(self, project: str) -> list[Row]:
+        return self._all("decision", "project = ? AND kind = ? AND state = 'open'", project, decisions.SWITCH)
+
+    def _look_at_questions(self, project: str) -> None:
+        for task in self._all("task", "project = ? AND state NOT IN ('done', 'dropped')", project):
+            self._close_questions(task["id"])
 
     def agreed(self, conversation: str, what: str, quote: str) -> Row:
         """Something the owner said without being asked, in their own words. It replaces nothing."""
@@ -595,6 +673,8 @@ class Store:
             found = self._one("conversation", conversation)
             if found["attempt"]:
                 raise AeError("Work is proposed in the conversation with the lead.")
+            if agreed["repo"] not in self._switched(found["project"]):
+                raise AeError(workflow.OFF_HERE)
             before = self._said_once("task", once)
             if before:
                 same = (before["conversation"], before["ticket"]) == (conversation, ticket)
@@ -704,9 +784,7 @@ class Store:
                 if any(work.task[name] != value for name, value in place.items()):
                     raise AeError("That work has a worktree already.")
                 return work.task
-            if not workflow.approved(work):
-                raise AeError("You haven't approved exactly this work.")
-            _refuse(work.task["held"])
+            _refuse(workflow.why_not_place(work))
             if not workflow.is_commit(base) or not worktree or not branch:
                 raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
             return self._put("task", task, **place)
@@ -989,6 +1067,8 @@ class Store:
                 "conversations": self._all("conversation", A_LEADS["conversation"]),
                 "sessions": self._all("session", A_LEADS["session"]),
                 "decisions": self._all("decision", "state = 'open'"),
+                # Where work can be built, and how it's got ready and checked there.
+                "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "tasks": self._all("task"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
@@ -1143,6 +1223,7 @@ class Store:
                 name: self._all(table, "task = ?", task)
                 for name, table in LISTS.items() if name in ("attempts", "evidence", "findings", "decisions")
             },
+            switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
         )
 
     def _lay_out(self, task: Row) -> None:
@@ -1165,8 +1246,8 @@ class Store:
             if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK and (
                 workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
             ):
-                self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.",
-                          withdrawn=_now())
+                why = "The work changed after this was asked." if work.switch else workflow.OFF_HERE
+                self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=_now())
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
         work = self._work(task)
@@ -1370,5 +1451,7 @@ def _must_fit(asked: Row, choices: list[str] | None, words: str) -> None:
         raise AeError("That isn't one of the options.")
     if len(choices) != 1 and not asked["many"]:
         raise AeError("Choose one.")
+    if asked["kind"] == decisions.SWITCH and words.strip():
+        raise AeError("Take one of its choices, and tell the lead what should be different.")  # that's no yes to this
     if (asked["kind"], choices) == (decisions.MERGE, [decisions.FIRST]) and not words.strip():
         raise AeError("Write what you want first.")

@@ -61,6 +61,20 @@ class Runner:
         """Try a part of what the owner approved once more. It failed before."""
         raise AeError("No agent works here.")
 
+    # Whether work can be built in a project. The yes to it is a decision: see `answered`.
+
+    def building(self, project: str) -> dict[str, Any]:
+        """What the owner should know of it before they say yes, as it is now."""
+        return {}
+
+    def anyway(self, decision: str) -> None:
+        """Build there with the project's checks as they are, though they didn't pass when ae tried them."""
+        raise AeError("No agent works here.")
+
+    def switch_off(self, project: str) -> None:
+        """Nothing is built there any more, and what goes on is stopped. All that's there stays."""
+        raise AeError("No agent works here.")
+
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
     def hold(self, task: str) -> None:

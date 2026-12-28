@@ -18,19 +18,16 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, workflow
-from ae.service import Runner, changed, checks, copies, workers
+from ae.rules import commands, decisions, going, switch, workflow
+from ae.service import Runner, building, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import Merging
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
+from ae.service.trying import Trials
 
 Row = dict[str, Any]
-
-# Whether a lead offers to build something. Nobody can approve it on the page yet, so ticket 133,
-# which brings that, takes this out.
-OFFERED = False
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
 YOU_STOPPED_IT = "You stopped it."
@@ -45,8 +42,10 @@ class Works:
         tool: Callable[[str], sessions.SessionTool] = sessions.get,
         clock: Callable[[], float] = time.time,
         runs: bool = True,
+        tried: Callable[[Row], None] = lambda yes: None,
     ) -> None:
-        """Without `runs`, it only goes on when `go_on` is called."""
+        """Without `runs`, it only goes on when `go_on` is called. `tried` hears what came of a project's
+        checks, once they were tried."""
         self.store, self.tool, self.clock = store, tool, clock
         self._halt = threading.Event()
         self.merging = Merging(store, self._tells, self._halt)
@@ -64,6 +63,8 @@ class Works:
         self._waits: dict[str, tuple[str, str]] = {}  # work -> what else than the owner it waits for, and since when
         self._looked = _now()  # at what waits
         self._thread = threading.Thread(target=self._work, daemon=True)
+        self._tried = tried
+        self.trials = Trials(store, self.merging, self._have_been_tried)
         if runs:
             self._thread.start()
 
@@ -104,7 +105,12 @@ class Works:
         with self._instead():
             self._stop_agent(task, why)
 
+    def _must_be_on(self, task: str) -> None:
+        if not self.store.work(task).switch:
+            raise AeError(workflow.OFF_HERE)
+
     def carry_on(self, task: str) -> None:
+        self._must_be_on(task)
         with self._instead():
             self._carry_on(task)
 
@@ -115,11 +121,31 @@ class Works:
         with self._instead():
             self._drop(task, why or "You stopped it.")
 
+    def switched_on(self, decision: Row) -> None:
+        """The owner said yes to building in a project. Its checks are tried first."""
+        self.trials.begin(decision["id"])
+        self.wake()
+
+    def switch_off(self, project: str) -> None:
+        """Nothing of any work there goes on, and what goes on now is stopped. All that's there stays, and once
+        it's on again it goes on from there."""
+        self.store.switch_off(project)  # first, so that nothing begins meanwhile
+        self.trials.tell_to_stop(project)  # before the rest, which can have to wait for what ae does elsewhere
+        with self._instead():
+            for one in self.store.tasks(project):
+                self._stop_agent(one["id"], switch.OFF_AGAIN)
+        self.trials.stop(project)  # last, as it waits until they have
+
+    def _have_been_tried(self, yes: Row) -> None:
+        self.wake()
+        self._tried(yes)
+
     def change(
         self, task: str, *, title: str | None = None, agreed: Row | None = None,
         agents: Mapping[str, Mapping[str, str]] | None = None,
     ) -> Row:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
+        self._must_be_on(task)
         with self._instead():
             self._stop_agent(task, "What was approved changed.")
             self._look_if_needed(task)
@@ -179,6 +205,7 @@ class Works:
             self._closing = True
             self._new.notify_all()
             beside = self._beside
+        self.trials.closing()
         self._halt.set()
         if beside:
             beside.stop()
@@ -194,6 +221,7 @@ class Works:
             agent.stop(AE_STOPPED)
         if beside:
             beside.join()
+        self.trials.join()
         for _, span in self._waits.values():
             self.store.over(span, AE_STOPPED)
         self._waits.clear()
@@ -260,6 +288,7 @@ class Works:
         works = [
             self.store.work(one["id"]) for one in rows if one["state"] not in (workflow.DONE, workflow.DROPPED)
         ]
+        works = [one for one in works if workflow.may_go_on(one)]
         for work in works:
             if not going.has_begun(work) and self._proposed(work):
                 return True
@@ -282,7 +311,7 @@ class Works:
             if work is turn:
                 if step == workflow.START and workflow.at_limit(work) and self.clock() < self._ready_at.get(task, 0):
                     waits[task] = LIMIT
-            elif workflow.approved(work) and step not in (workflow.OWNER, workflow.OVER):
+            elif workflow.approved(work) and step not in (workflow.OWNER, workflow.TRYING, workflow.OVER):
                 waits[task] = OTHER_WORK
         for task, (what, span) in list(self._waits.items()):
             if waits.get(task) != what:
@@ -837,8 +866,8 @@ class Team(Runner):
         clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__(store)
-        self.works = Works(store, tool, clock)
-        self.leads = Leads(store, tool, clock, self.works if OFFERED else None)
+        self.works = Works(store, tool, clock, tried=self._tried)
+        self.leads = Leads(store, tool, clock, self.works)
 
     def said(self, conversation: str) -> None:
         (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)
@@ -848,6 +877,8 @@ class Team(Runner):
             return self.works.answered(decision)
         if decision["kind"] in decisions.ABOUT_WORK:
             self.works.wake()
+        if decision["kind"] == decisions.SWITCH and decision["choices"] == [decisions.YES]:
+            self.works.switched_on(decision)
         if decision["kind"] not in decisions.AES_OWN:
             self.leads.answered(decision)
 
@@ -872,8 +903,25 @@ class Team(Runner):
         whose = self.works if self._is_a_workers(self.store.conversation_of(entry)) else self.leads
         return whose.take_back(entry)
 
+    def _tried(self, yes: Row) -> None:
+        """The lead gets the owner's yes only now, with what came of the checks."""
+        if hasattr(self, "leads"):  # one that begins later looks for itself
+            self.leads.answered(yes)
+
     def retry(self, decision: str, part: str) -> None:
+        if self.store.decision(decision)["kind"] == decisions.SWITCH:
+            return self.works.trials.again(decision)
         self.leads.retry(decision, part)
+
+    def building(self, project: str) -> Row:
+        return building.seen(self.store.project(project))
+
+    def anyway(self, decision: str) -> None:
+        self.store.anyway(decision)
+        self.works.wake()
+
+    def switch_off(self, project: str) -> None:
+        self.works.switch_off(project)
 
     def hold(self, task: str) -> None:
         self.works.hold(task)

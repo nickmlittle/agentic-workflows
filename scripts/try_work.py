@@ -75,7 +75,6 @@ def main() -> int:
     from ae.service import work
     from ae.sessions import program
 
-    work.OFFERED = True
     make_project(own, given.model, given.effort)
     program.end_leftovers()
     page = own / "page"
@@ -179,7 +178,7 @@ class Talk:
         self.asked.append(one)
         self.once(one["id"], "\n".join([
             f"\n== {one['question']}", *(f"   {name}: {value}" for name, value in one["about"].items()
-                                         if name in ("agreed", "unchecked", "checked", "findings", "folder") and value),
+                                         if name in ("agreed", "unchecked", "leaves_out", "setup", "checks", "checked", "findings", "folder") and value),
             *(f"   {number}. {each['label']} {each['detail']}".rstrip() for number, each in enumerate(one["options"], 1))]))
         if self.yes:
             if one["kind"] == "held":

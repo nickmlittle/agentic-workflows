@@ -39,7 +39,7 @@ sys.path[:0] = [str(REPO / "src"), str(REPO / "tests")]
 
 from simulated_leads import Simulated, SimulatedSession  # noqa: E402
 
-from ae import sessions, settings, tickets  # noqa: E402
+from ae import agents, sessions, settings, tickets  # noqa: E402
 from ae.errors import AeError  # noqa: E402
 from ae.sessions import claude  # noqa: E402
 
@@ -49,6 +49,10 @@ OWN = ("data", "settings", "projects", "home")  # only what this makes
 
 STATES = {
     "start": "A normal day: approve the work, then go on talking to the lead",
+    "off": 'Work is off in every project. Open "work: off" beside the name',
+    "switch": "The lead asks to switch work on, in a project with secrets and an agent in a terminal. Then ae tries its checks",
+    "github": "The same for a project that goes to GitHub, and whose checks need the network",
+    "stuck": "Work is on, and the project's checks didn't pass when ae tried them",
     "none": 'No work yet. Write "build the plastic one"',
     "propose": 'The lead proposes something. Change who reviews, or write "leave out the email"',
     "talking": "Talking while it's built",
@@ -90,6 +94,7 @@ STATES = {
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
+SWITCHES = ("off", "switch", "github", "stuck")  # where work isn't on yet
 PACES = {
     "both": ("build", 170, 12, False, 170), "counts": ("build", 60, 14, True, 58), "nothing": ("build", 170, 8, False, 0),
     "slow": ("build", 90, 14, False, 10), "tests": ("final", 170, 12, False, 170),
@@ -168,6 +173,11 @@ WORK = {
             "packs can't miss it.\n- The order email repeats it, so that the buyer knows it was seen.",
     "right": ["Order with it ticked: the packing list says so at the top.", "Order without it: nothing is different anywhere.",
               "Open an order from before the change: it still prints."],
+}
+OFFERS = {
+    "switch": {"setup": f"{WORK['checks']} --list", "checks": WORK["checks"], "leaves_out": "The tests in a browser. There are 12 of them."},
+    "github": {"checks": WORK["checks"], "setup": "", "network": True},
+    "stuck": {"checks": "npm test", "setup": ""},
 }
 MORE = {  # shown once the engine keeps them
     "know": "The parcel firm's own boxes can still have plastic in them. You may get an email about that.",
@@ -426,12 +436,18 @@ class World:
             return self._does_and_says(session, ("ask", "python -m tides.check --harbour all", "To see whether all have their times."), "They all do.")
         if "side by side" in said:
             return self._does_and_says(session, ("ask", "python compare.py prices.csv", "To put the three prices in one table."), "It's in the notes.")
+        if "switch it on" in said or "have work built" in said:
+            session._doing(id, "read", "package.json")
+            self.pause(900)
+            session._did(id, True)
+            worked, told = session.uses("offer_work", **OFFERS.get(self.state, OFFERS["switch"]))
+            return self._says(session, "**I've asked you to switch it on.** I found how it's checked in its files." if worked else told)
         if project == "harbor-shop" and ("build" in said or "leave out" in said or "ready to start" in said):
             tasks = [one for one in self.store.tasks() if one["state"] == "proposed"]
             session._doing(id, "tickets", "1")
             self.pause(900)
             session._did(id, True)
-            given = {**WORK, "checks": "" if self.state == "nochecks" else WORK["checks"]}
+            given = {name: value for name, value in WORK.items() if name != "checks"}
             if "leave out" in said and tasks:
                 given = {"work": tasks[-1]["id"], "what": "\n".join(WORK["what"].split("\n")[:2])}
                 extra = {"changed": "The order email is left out.", "not": ["The order email.", *MORE["not"]]}
@@ -514,7 +530,16 @@ def make_projects(own: Path, state: str) -> None:
         for words in (("init", "-qb", "main"), ("config", "user.name", "Someone"),
                       ("config", "user.email", "someone@users.noreply.github.com"), ("add", "."), ("commit", "-qm", "Begin")):
             git(folder, *words)
-        save_project(name, ProjectSettings(local_main="main"))
+        stays = ProjectSettings(local_main="main")
+        save_project(name, ProjectSettings() if state == "github" and name == "harbor-shop" else stays)
+    if state in SWITCHES:
+        shop = own / "projects" / "harbor-shop"
+        (shop / ".env").write_text("PAYMENTS=made-up\n", encoding="utf-8")
+        agents.folder().mkdir(parents=True, exist_ok=True)
+        agents._save(agents.Agent("harbor-shop-labels", str(shop), str(shop), "claude", "none", "developer", status="ready"))
+    if state == "github":
+        git(own / "projects" / "harbor-shop", "clone", "-q", "--bare", ".", str(own / "projects" / "harbor-shop.git"))
+        git(own / "projects" / "harbor-shop", "remote", "add", "origin", str(own / "projects" / "harbor-shop.git"))
     store = tickets.open_store("harbor-shop", ProjectSettings(local_main="main"))
     store.new(tickets.Draft("No plastic, please", text="People ask for it by email."))
     store.new(tickets.Draft("Faster checkout", text="It takes four pages."))
@@ -528,8 +553,18 @@ TALKS = {
 }
 
 
-def make_talks(store) -> None:
-    """What was said before, and a yes to each folder."""
+def switch_on(store, talk: str, state: str) -> None:
+    """As if the owner had said yes to that before, and the checks had passed."""
+    checks = "" if state == "nochecks" else WORK["checks"]
+    asked = store.offer(talk, {"repo": "harbor-shop", "setup": "", "checks": checks, "leaves_out": "The tests in a browser." if checks else "",
+                               "network": False, "into": "main", "lands": "laptop"})
+    store.answer(asked["id"], ["yes"])
+    store.outcome(asked["id"], "try", {"state": "passed", "seconds": 4.0})
+    store.told(asked["id"])
+
+
+def make_talks(store, state_of: str) -> None:
+    """What was said before, a yes to each folder, and where work is on."""
     from ae.rules import decisions
 
     store.know(["harbor-shop", "tide-tables", "recipe-box"])
@@ -549,6 +584,8 @@ def make_talks(store) -> None:
             store.given(entry["id"], row)
             for event in ({"kind": "began", "session": f"before-{talk}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
                 store.record(row, event)
+        if project["name"] == "harbor-shop" and state_of not in SWITCHES:
+            switch_on(store, talk, state_of)
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
 
 
@@ -610,7 +647,14 @@ class Drives:
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
-        if state == "none":
+        if state in ("none", "off"):
+            return self.world.arrived()
+        if state in SWITCHES:
+            self.says("harbor-shop", "I'd like to have work built in this project.")
+            self.question("switch")
+            if state == "stuck":
+                self.answer("switch", "yes")
+                self.until(lambda: self.store.state()["switches"][0]["outcome"].get("try", {}).get("state") == "failed", "the try")
             return self.world.arrived()
         self.says("harbor-shop", "Is the plastic one ready to start?")
         self.question("work")
@@ -702,12 +746,11 @@ def main(argv: list[str] | None = None) -> int:
     from ae.service import work
     from ae.service.store import Store
 
-    work.OFFERED = True  # only here: it's off in ae itself
     if not given.again:
         make_projects(own, given.state)
         (own / "data" / "service").mkdir(parents=True, exist_ok=True)
         store = Store(own / "data" / "service" / "ae.db")
-        make_talks(store)
+        make_talks(store, given.state)
         store.close()
     if given.state in PACES:  # as if an earlier piece of work had them run
         took = PACES[given.state][4]

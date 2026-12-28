@@ -72,6 +72,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "work": ({"id": TEXT}, {}),
     "files": ({"task": TEXT}, {"stage": TEXT, "since": TEXT}),
     "tools": ({}, {}),
+    "building": ({"project": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -84,6 +85,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "again": ({"conversation": TEXT}, {}),
     "fresh": ({"conversation": TEXT}, {}),
     "retry": ({"decision": TEXT, "part": TEXT}, {}),
+    "anyway": ({"decision": TEXT}, {}),
+    "switch_off": ({"project": TEXT}, {}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
@@ -196,6 +199,20 @@ class Requests:
     def retry(self, decision: str, part: str) -> dict:
         self.store.decision(decision)
         self.runner.retry(decision, part)
+        return {}
+
+    # Whether work can be built in a project. A yes to it is an answer like any other.
+
+    def building(self, project: str) -> dict:
+        return self.runner.building(project)
+
+    def anyway(self, decision: str) -> dict:
+        self.store.decision(decision)
+        self.runner.anyway(decision)
+        return {}
+
+    def switch_off(self, project: str) -> dict:
+        self.runner.switch_off(project)
         return {}
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.

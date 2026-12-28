@@ -30,7 +30,7 @@ def script(monkeypatch):
     spec = importlib.util.spec_from_file_location("try_real", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    for where, name in ((work, "OFFERED"), (worker, "REMEMBERS"), (desk, "_setup_of")):
+    for where, name in ((worker, "REMEMBERS"), (desk, "_setup_of")):
         monkeypatch.setattr(where, name, getattr(where, name))
     for name in ("AE_CONFIG_DIR", "AE_DATA_DIR", "VIRTUAL_ENV", "PATH"):
         monkeypatch.setenv(name, os.environ.get(name, ""))
@@ -261,12 +261,10 @@ def test_half_a_copy_is_made_again(script, checkout, home):
 
 
 @pytest.mark.git
-def test_work_is_on_and_the_owners_real_ae_is_shut_for_agents(script, checkout, home, monkeypatch):
+def test_the_owners_real_ae_is_shut_for_agents(script, checkout, home, monkeypatch):
     monkeypatch.setenv("VIRTUAL_ENV", str(home / "venv"))
     monkeypatch.setenv("PATH", os.pathsep.join([str(home / "venv" / "bin"), os.environ["PATH"]]))
-    assert not work.OFFERED
     clone = begins(script, home) / "projects" / script.NAME
-    assert work.OFFERED
     shut = checks._profile(clone, home / "cache", home / "temporary", False).split("(deny file-read* file-write* ")[1].split("\n")[0]
     for place in (home / ".config" / "ae", home / ".local" / "share" / "ae", home / "ae-real" / "data"):
         assert f"(subpath {checks._quoted(place.resolve())})" in shut
@@ -283,6 +281,9 @@ def test_what_it_proposes_goes_to_github_with_the_right_commands(script, checkou
         store.know([script.NAME])
         state = store.state()
         lead = desk.Desk(store, state["projects"][0], state["conversations"][0]["id"])
+        assert not store.switched(state["projects"][0]["id"])  # that's asked here too
+        lead._offer_work({"leaves_out": "Those marked unheld."})
+        store.answer(next(one["id"] for one in store.state()["decisions"] if one["kind"] == "switch"), ["yes"])
         agreed = lead._agreed({"what": "A button", "right": ["It copies"]}, {})
     finally:
         store.close()

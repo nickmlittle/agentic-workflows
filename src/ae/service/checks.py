@@ -84,8 +84,8 @@ NETWORK = """\
 class Stopped(AeError):
     """ae itself was told to stop. It says nothing about the work."""
 
-    def __init__(self) -> None:
-        super().__init__("ae stopped before that was done.")
+    def __init__(self, why: str = "ae stopped before that was done.") -> None:
+        super().__init__(why)
 
 
 @dataclass(frozen=True)

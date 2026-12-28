@@ -30,11 +30,12 @@ LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent g
 def turn(works: Iterable[Work]) -> Work | None:
     """The one piece of work that goes on. What has begun comes first, and then what was approved first.
 
-    It keeps its turn while it waits for the owner.
+    It keeps its turn while it waits for the owner. Where work is switched off none has one, and where the
+    project's checks haven't passed yet nothing new gets one.
     """
-    works = [one for one in works if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
+    works = [one for one in works if workflow.may_go_on(one) and one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     begun = [one for one in works if has_begun(one)]
-    ready = [one for one in works if workflow.approved(one)]
+    ready = [one for one in works if one.switch and workflow.approved(one) and not workflow.why_not_yet(one.switch)]
     return min(begun or ready, key=approved_at, default=None)
 
 
@@ -196,6 +197,12 @@ def _checks_told(work: Work) -> str:
     command = work.task["agreed"]["checks"]
     if not command:
         return "The project has no command that checks it."
+    left_out = work.task["agreed"].get("leaves_out")
+    told = _how_checked(work, command)
+    return f"{told} It leaves this out, so ae can't tell about that: {left_out} If you can't either, say so in `unchecked`." if left_out else told
+
+
+def _how_checked(work: Work, command: str) -> str:
     if work.stage["plan"]["role"] == worker.BUILDER:
         return f"ae checks it, once you've reported, with: `{command}`. Don't run all of that yourself."
     ran = work.seen(workflow.CHECKS, sha=work.sha)
@@ -317,7 +324,8 @@ STATES = {
     workflow.WAITING: "not begun", workflow.GOING: "going", workflow.DONE: "done", workflow.SKIPPED: "skipped",
 }
 NEXT = {
-    workflow.ASK: "ae is about to ask the owner", workflow.PLACE: "ae makes its worktree",
+    workflow.ASK: "ae is about to ask the owner", workflow.TRYING: "waits until the project's checks have passed once",
+    workflow.PLACE: "ae makes its worktree",
     workflow.START: "ae is about to start it", workflow.SKIP_IT: "ae skips it, as there's nothing to do",
     workflow.RUNNING: "it's at work", workflow.LOOK_AT_IT: "ae looks at what's there",
     workflow.CHECK: "ae runs the checks", workflow.READ: "ae reads the report", workflow.FINISH: "it's finished",
@@ -336,6 +344,8 @@ def _now(work: Work, has_turn: bool) -> str:
         return "done and merged"
     if task["state"] == workflow.DROPPED:
         return f"stopped. {task['why']}".strip()
+    if not work.switch:
+        return "stands still, as work is switched off in this project"
     if not has_begun(work) and not workflow.approved(work):
         asked = [one for one in work.decisions if one["kind"] == WORK]
         answer = answer_to(asked[-1]) if asked and asked[-1]["state"] == "answered" else ""
@@ -359,6 +369,7 @@ def described(work: Work, has_turn: bool = True) -> str:
         _listed("It's right when:", agreed["right"]),
         *([_listed("What isn't part of it:", agreed["not"])] if agreed.get("not") else []),
         f"ae checks it with: {agreed['checks'] or 'nothing, as the project has no command for it'}",
+        *([f"What those checks leave out, so nobody checked it: {agreed['leaves_out']}"] if agreed.get("leaves_out") else []),
         _listed("The stages:", [_stage(work, one) for one in work.stages]),
     ]
     if work.findings:

@@ -16,12 +16,14 @@ PERMISSION, TRUST, TICKETS, QUESTION, SAID = "permission", "trust", "tickets", "
 # can't go on. FOLDER is about its worktree, if that still has files in it after the merge. See `workflow`.
 WORK, SKIP, MERGE, HELD, FOLDER = "work", "skip", "merge", "held", "folder"
 ABOUT_WORK = (WORK, SKIP, MERGE, HELD, FOLDER)
+# Whether work can be built in a project at all, and how it's got ready and checked there. See `switch`.
+SWITCH = "switch"
 # ae asks these by itself, and not for a lead. So no lead waits for the answer.
 AES_OWN = (SKIP, MERGE, HELD, FOLDER)
 # What the owner is asked about one thing the lead wants to do. They say nothing about the project.
 PASSING = (PERMISSION, TRUST)
 # With these, words alone would leave ae to guess whether it was a yes.
-ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, *ABOUT_WORK)
+ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, SWITCH, *ABOUT_WORK)
 
 # A choice that says nothing without words: something else first, before it's merged.
 FIRST = "first"
@@ -30,12 +32,20 @@ COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
 THEN = "answered, for the work as it was then"  # whether it still is, only the work's records say
 KEEP = "keep"  # the choice that leaves what a question would replace as it is
 YES, ALWAYS, NO, DELETE = "yes", "always", "no", "delete"
+OFF = "off"  # the owner's own button, and never a choice under a question
+
+# How the one try of a project's checks went, before anything is built there. The owner can take them as they are.
+TRYING, PASSED, FAILED, ANYWAY = "going", "passed", "failed", "anyway"
 
 
 def standing(decisions: Iterable[Row]) -> dict[str, str]:
     """How each one stands."""
     decisions = list(decisions)
     replaced = {one["replaces"] for one in decisions if replaces(one)}
+    on = {one["id"] for one in switched(decisions).values()}
+    said = [one["id"] for one in decisions if one["kind"] == SWITCH and one["state"] == "answered"][-1:]
+    replaced |= {one["id"] for one in decisions if one["kind"] == SWITCH and one["id"] not in on
+                 and (one["choices"] == [YES] or [one["id"]] != said)}
     states = {"open": OPEN, "withdrawn": CLOSED}
     return {
         one["id"]: states.get(one["state"]) or (
@@ -43,6 +53,24 @@ def standing(decisions: Iterable[Row]) -> dict[str, str]:
         )
         for one in decisions
     }
+
+
+def switched(decisions: Iterable[Row]) -> dict[str, Row]:
+    """Repo -> the owner's yes to building in it that counts now. Where there's none, nothing is built.
+
+    Switching it off names each yes that it ends. So no clock has to say which came last.
+    """
+    answered = [one for one in decisions if one["kind"] == SWITCH and one["state"] == "answered"]
+    over = {id for one in answered if one["choices"] == [OFF] for id in one["about"]["ends"]}
+    return {one["about"]["repo"]: one for one in answered if one["choices"] == [YES] and one["id"] not in over}
+
+
+def tried(yes: Row) -> str:
+    """How the try of its commands went. Until that's known, it's still to be done."""
+    if not yes["about"]["setup"] and not yes["about"]["checks"]:
+        return PASSED  # there's nothing to try
+    how = yes["outcome"].get("try") or {}
+    return ANYWAY if how.get("state") == FAILED and how.get("anyway") else how.get("state") or TRYING
 
 
 def replaces(one: Row) -> bool:
@@ -61,7 +89,7 @@ def contradictions(decisions: Iterable[Row]) -> list[tuple[Row, Row]]:
     """
     decisions = list(decisions)
     how = standing(decisions)
-    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS)]
+    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS, SWITCH)]
     return [
         (one, other)
         for number, one in enumerate(counting)

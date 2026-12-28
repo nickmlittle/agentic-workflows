@@ -122,11 +122,17 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **What was said is kept on this laptop**, with your decisions and what the lead did. If `ae` stops in the middle of an answer, the page shows how far it came, and "Carry on" goes on from there.
 
-**A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It can't use your add-ons (MCP servers) either. It asks you before it runs anything that isn't just looking, unless you have allowed that command for good in the tool's own settings. A command you say yes to, such as the tests, runs as you, so that can change files. Building still starts from the panel or the terminal: `ae start`, then ask that lead.
+**A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It can't use your add-ons (MCP servers) either. It asks you before it runs anything that isn't just looking, unless you have allowed that command for good in the tool's own settings. A command you say yes to, such as the tests, runs as you, so that can change files. It proposes work, and [`ae` has that built](#how-a-piece-of-work-goes-on) once you've switched it on for the project and approved it.
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
 **Type "/" to see the commands**, each with what it does.
+
+**Nothing is built in a project until you switch work on there**, each by itself. [Your first piece of work](first-work.md) goes through it from the start. The lead looks up how a fresh copy is got ready and checked, and asks you. Before your yes you see those commands, what the checks leave out, whether work leaves this laptop, what holds an agent, and who may still be open in a terminal. A yes that you write in the talk doesn't count, only the button does. "work: on" beside the project's name shows it again, and switches it off.
+
+**`ae` tries those commands once, before anyone builds.** It does so on your main branch, in a folder beside the project that goes away afterwards, and with the same sandbox as later. Until that has passed no new work begins, unless you say to use them as they are. They're kept with the project, so no piece of work can bring others. To change them, ask the lead: you're asked again, and work that has begun keeps what you approved for it. Only if work is to stay on this laptop from then on, what was agreed for GitHub waits until the lead proposes it again.
+
+**What can't run there is written down with them,** such as tests in a real browser, which crash in the sandbox on a Mac. It stands under "Nobody checked" each time you're asked about a merge.
 
 **"/fresh" starts a fresh lead** when a conversation gets long. Everything said so far stays on the page. The new lead is told what's on record, and can look up the rest. It says so when something isn't recorded.
 
@@ -237,7 +243,7 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 ### How a piece of work goes on
 
-This is a part of [where `ae` is going](../PRODUCT.md). It works, and the page can show it, but it's still switched off, so the lead doesn't offer it.
+This is a part of [where `ae` is going](../PRODUCT.md). It's off in each project until you switch it on there: see [the page in the browser](#the-page-in-the-browser).
 
 Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and asks you before it merges.
 
@@ -263,7 +269,7 @@ If `ae` is ended in the middle, start it again. It ends what its agents left run
 
 A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
 
-**Nobody has finished an independent check of this.** Whoever built it tried each thing that's listed here, in a made-up project. Someone else began to look for ways out, but didn't finish. So keep work with anything sensitive in it away from these agents until someone you trust has looked.
+**Nobody has finished an independent check of this.** Whoever built it tried each thing that's listed here, in a made-up project. Someone else began to look for ways out, but didn't finish. An agent can read most files on your laptop, and what it reads goes to the company of its AI tool. So if a project or the laptop has something sensitive on it, whether agents work there is your own choice, and you make it for each project. The page says this too before you switch work on.
 
 What makes sure of that depends on the AI tool and the laptop:
 
