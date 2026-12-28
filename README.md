@@ -8,7 +8,7 @@ Software engineering is a central use case, but AE also supports data engineerin
 
 The product specification is in [PRODUCT.md](PRODUCT.md). These documents describe the agreed target product, not a claim that every capability is implemented today.
 
-To install, upgrade and use AE as it is today, see [Using ae](docs/using-ae.md). To update it, close the app first, then run `./update.sh` in the folder with AE's code (on Windows, in PowerShell: `powershell -ExecutionPolicy RemoteSigned -File .\update.ps1`).
+To install, upgrade and use AE as it is today, see [Using ae](docs/using-ae.md). To update it, close the app first, then run `./update.sh` in the folder with AE's code (on Windows, in PowerShell: `powershell -ExecutionPolicy RemoteSigned -File .\update.ps1`). If an update turns out broken, close the app and run `./update.sh --back` there to go back (on Windows: `powershell -ExecutionPolicy RemoteSigned -File .\update.ps1 -Back`).
 
 ## The experience
 
