@@ -214,6 +214,7 @@ def test_a_message_that_comes_back_lands_in_the_project_it_was_written_in(name, 
         globalThis.fetch = (path, given) => (path === `/api/${name}` ? new Promise((then) => { reply = () => then(""" + answer + """); }) : at_once(path, given));
         if (name === 'say') { await type('Mind the email'); await key('Enter'); await type(draft); } else { await type(draft); $$('above').querySelector('button').onclick(); await settle(); }
         await goes('garden'); if (to !== 'garden') await goes(to);
+        if (to !== 'shop') $$('name').focus(); // as on a phone
         const focused = document.activeElement;
         reply(); await settle();
         out.push([...written(), document.activeElement === focused, to ? null : place('shop').textContent.includes('draft')]);
