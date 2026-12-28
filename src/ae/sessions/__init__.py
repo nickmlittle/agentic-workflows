@@ -186,6 +186,7 @@ class Answer:
 
     yes: bool | None = None
     note: str = ""  # with a no: why, or what to do instead
+    from_ae: bool = False  # nobody asked the owner, so the note isn't their words
     place: str = ""  # with a yes to reading or searching: where that really is, so that no link is followed
     # Question -> the labels chosen, or the owner's own words.
     choices: Mapping[str, Sequence[str]] = field(default_factory=dict)
@@ -339,9 +340,10 @@ class Session(ABC):
                 return
             yield event
 
-    def send(self, text: str, id: str = "") -> None:
+    def send(self, text: str, id: str = "") -> bool:
         """It may be at work. Then it takes this in when it can, in this turn or in one after it that begins by
-        itself. With an `id`, one that wasn't sent before, `Heard` says when it has."""
+        itself. With an `id`, one that wasn't sent before, `Heard` says when it has. Gives whether it was at rest,
+        so that a turn began with this."""
         if not text.strip():
             raise AeError("There's nothing to send.")
         self._still_there()
@@ -353,6 +355,7 @@ class Session(ABC):
             if began:
                 self._turn_ends(FAILED, str(error))
             raise
+        return began
 
     def answer(self, question: str, answer: Answer) -> None:
         # The lock is so that nothing it does because of the answer comes before `Settled`.

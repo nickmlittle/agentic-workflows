@@ -167,6 +167,8 @@ class Lead:
         self._since = leads.clock()  # it's idle
         self._told = Told([], [], [])  # in this turn
         self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
+        self._unheard: dict[str, float] = {}  # of those, when the first turn ended without it
+        self._gave_back = False  # its last turn came to nothing, by a limit
         self._tell_at = 0.0  # when to tell it of the work, as more may happen until then
         self._looked = 0.0  # when it last looked whether that's now
         self._spoke = self._used = self._goes_on = False
@@ -303,7 +305,8 @@ class Lead:
         if self._held_until not in (0, UNTIL_ASKED):
             ends.append(self._held_until)
         if self._session and not self._busy:
-            ends.append(self._since + (NOT_HEARD if self._passed else self._idle_for()))
+            ends.append(self._since + self._idle_for())
+            ends.extend(since + NOT_HEARD for since in self._unheard.values())
         if self._tell_at > self._looked:  # if it was past by then, whatever kept it from being told has its own end
             ends.append(self._tell_at)
         return max(0.05, min(ends) - now) if ends else None
@@ -324,7 +327,7 @@ class Lead:
             self._tell_open = False
             with self._lock:
                 self._start_over, self._wanted = False, True
-        if self._passed and not self._busy and self._leads.clock() - self._since >= NOT_HEARD:
+        if not self._busy and any(self._leads.clock() - since >= NOT_HEARD for since in list(self._unheard.values())):
             self._end_session()  # and what it may still have in line goes with it, so the next one gets it once
         project = self._project()
         folder = self._folder(project)
@@ -377,9 +380,13 @@ class Lead:
             self._told, self._spoke, self._busy = _ids(words, news, work), False, True
             self._goes_on = self._cut_off
             self._cut_off, self._used, self._tell_open = False, True, False
+            self._gave_back = False
+            id = sessions.new_id()
+            self._passed[id] = self._told
             try:
-                self._session.send(text)
+                began = self._session.send(text, id)
             except BaseException as error:
+                del self._passed[id]
                 self._busy, self._cut_off = False, self._goes_on
                 if isinstance(error, sessions.Over) and self._missed in (None, self._session):
                     self._missed = self._session
@@ -387,7 +394,10 @@ class Lead:
                 self._missed = None  # not one after another, or it would never stop
                 raise
             self._missed = None
-            self._has(self._told)
+            if began:
+                self._has(self._passed.pop(id))
+            else:  # it began one by itself, and that isn't heard here yet. So this counts once it has it, as in `_pass_on`
+                self._told = Told([], [], [])
 
     def _pass_on(self, news: list[Row]) -> None:
         """It's at work, and takes this in at its next step. Until it says so all of it still waits, on record too. So
@@ -568,6 +578,7 @@ class Lead:
         with self._lock:
             self._session, self._row, self._busy, self._asks = None, "", False, set()
             self._passed.clear()
+            self._unheard.clear()
             self._has_place.close()
             self._new.notify_all()
         try:
@@ -611,22 +622,27 @@ class Lead:
         elif isinstance(event, sessions.Settled):
             self._asks.discard(event.id)
         elif isinstance(event, sessions.TurnBegan):
+            self._gave_back = False
             if not self._busy:  # by itself, such as when something it left running is over
                 self._busy, self._spoke = True, False
         elif isinstance(event, sessions.Heard):
             told = self._passed.pop(event.id, None)
-            if told:
+            self._unheard.pop(event.id, None)
+            if told and not self._gave_back:  # or it was for a turn that came to nothing, and goes with what that was about
                 self._has(told)
                 self._told = Told(*(had + more for had, more in zip(self._told, told)))
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
             self._spoke = True
         elif isinstance(event, sessions.TurnEnded):
             self._busy, self._since = False, self._leads.clock()
+            for id in self._passed:
+                self._unheard.setdefault(id, self._since)
             if event.how in (sessions.LIMIT, sessions.SIGNED_OUT):
                 if self._spoke:
                     self._cut_off = event.how == sessions.LIMIT
                 else:
                     self._store.give_back(*self._told)
+                    self._gave_back = True
                     self._cut_off = self._cut_off or self._goes_on
                 self._held_until = UNTIL_ASKED
                 if event.how == sessions.LIMIT:
@@ -638,6 +654,7 @@ class Lead:
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy = None, "", False
             self._passed.clear()  # all of it still waits
+            self._unheard.clear()
             self._has_place.close()
             self.wake()
 
@@ -671,8 +688,8 @@ class Lead:
                 over, name = opened.goes_over(reads, folders if asks.what == sessions.RUN else [one for one in folders if one not in held])
         if name:
             self._kept[asks.text] = name
-            return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {name}")
-        return sessions.Answer(yes=False, note=lead.not_like_this(over)) if over else None
+            return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {name}", from_ae=True)
+        return sessions.Answer(yes=False, note=lead.not_like_this(over), from_ae=True) if over else None
 
     def _looks_in(self, asks: sessions.Asks) -> tuple[bool, list[plainly.Read]]:
         """Whether it surely only looks, and each place that it looks in."""
@@ -710,7 +727,7 @@ class Lead:
         fine = about["what"] != sessions.SEARCH and looks and not opened.goes_over(reads, [folder])[0]
         if fine or not opened.has_secrets(folder):
             return sessions.Answer(yes=True, place=may.place)
-        return sessions.Answer(yes=False, note=lead.not_like_this(folder))
+        return sessions.Answer(yes=False, note=lead.not_like_this(folder), from_ae=True)
 
     def _can_open(self, asks: sessions.Asks, told: Row | None) -> str:
         """The one folder that this only looks in, for the owner to open for good. Empty if it isn't one of those."""

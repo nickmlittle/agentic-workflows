@@ -229,6 +229,50 @@ def test_what_is_sent_just_as_it_begins_a_turn_by_itself_waits_until_it_has_it(b
     assert session.got == ["One", "Two"]
 
 
+def test_what_is_sent_before_ae_knows_that_a_turn_began_by_itself_is_not_lost(bench, chat):
+    session = at_work(bench, chat)
+    session.says("One is done")
+    bench.idle()
+    its = bench.leads._of(chat)
+    with its._lock:  # so that it can't hear of the turn yet
+        session._turn_begins()
+        bench.store.say(chat, "Two", "")
+        its._send([])
+        assert session.got == ["One", "Two"] and bench.store.waiting(chat)
+    bench.tool.answer = lambda session, text: session.says(f"You said: {text}")
+    session.crashes()
+    bench.hears(chat, "You said: Two")
+    assert bench.tool.last.got == ["Two"] and not bench.store.waiting(chat)
+
+
+def test_what_it_does_not_take_in_goes_to_the_next_one_also_if_the_talk_goes_on(bench, chat):
+    session = at_work(bench, chat)
+    passed_on(bench, chat, session, "Two")
+    session.says("One is done")
+    bench.idle()
+    session.ids.clear()  # it never does
+    for text in ("Three", "Four"):
+        bench.now += leads_file.NOT_HEARD * 0.6
+        if text == "Four":
+            break
+        passed_on(bench, chat, session, text)
+        session.says("Done")
+        bench.idle()
+    bench.leads._of(chat).wake()
+    bench.until(lambda: len(bench.tool.opened) == 2 and not bench.store.waiting(chat), "the next one")
+    assert bench.tool.last.got == ["Two"]
+
+
+def test_what_was_heard_just_after_a_limit_ended_the_turn_waits_with_the_rest(bench, chat):
+    """Codex says that it has something from another thread, so that can come after the end."""
+    session = at_work(bench, chat)
+    passed_on(bench, chat, session, "Two")
+    session.ends(sessions.LIMIT, "Enough", 1600.0)
+    session.hears()
+    bench.until(lambda: not bench.leads._of(chat)._passed, "it having heard")
+    assert [one["text"] for one in bench.store.waiting(chat)] == ["One", "Two"]
+
+
 def test_a_limit_in_the_turn_about_what_came_in_between_loses_neither(bench, chat):
     session = at_work(bench, chat)
     passed_on(bench, chat, session, "Two")
@@ -901,9 +945,9 @@ def ends_just_before(session):
     """It crashes as the next message goes in, when ae can't have heard of it yet."""
     really = session.send
 
-    def send(text):
+    def send(text, id=""):
         session.crashes()
-        really(text)
+        return really(text, id)
 
     session.send = send
 
@@ -1052,9 +1096,9 @@ def test_messages_wait_for_the_end_of_a_session_that_takes_nothing_any_more(benc
     bench.idle()
     session, really, tried = bench.tool.last, bench.tool.last.send, []
 
-    def send(text):
+    def send(text, id=""):
         tried.append(text)
-        really(text)
+        return really(text, id)
 
     session.send, session._stopping = send, True  # it's over, and its end is still to be told
     for text in ["One", "Two"]:
@@ -1069,10 +1113,10 @@ def test_messages_wait_for_the_end_of_a_session_that_takes_nothing_any_more(benc
 def test_it_does_not_open_one_after_another_if_each_is_over_at_once(bench, chat, monkeypatch):
     really, broken = SimulatedSession.send, [True]
 
-    def send(session, text):
+    def send(session, text, id=""):
         if broken:
             session.crashes()
-        really(session, text)
+        return really(session, text, id)
 
     monkeypatch.setattr(SimulatedSession, "send", send)
     bench.say(chat, "Beans?")

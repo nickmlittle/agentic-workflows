@@ -66,6 +66,7 @@ def test_nobody_has_to_wake_it_for_that(office, chat, lead, monkeypatch):
 
 def test_it_looks_again_also_if_the_time_came_just_after_it_looked(office, chat, lead):
     its = office.team.leads._of(chat)
+    office.until(lambda: not its._busy, "the end of its turn")
     its._looked, its._tell_at = office.now - 1, office.now - 0.5
     assert its._patience() == 0.05
     its._looked = office.now  # it saw that it's time, and something else keeps it

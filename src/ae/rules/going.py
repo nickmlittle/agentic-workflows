@@ -487,7 +487,7 @@ MERGED, ASKS = "merged", "asks"
 ASKED = {
     MERGE: "The owner is asked whether it may be merged.", SKIP: "The owner is asked whether that may be skipped.",
     HELD: "The owner is asked what should happen.", FOLDER: "The owner is asked what should happen to its folder.",
-    ASKS: "The agent that's at it asks the owner something.", MERGED: "",
+    ASKS: "The agent that's at it asks the owner something.", MERGED: "It's merged.",
 }
 
 
@@ -503,7 +503,7 @@ def news(happened: Sequence[tuple[Work, str]], others: Sequence[Work]) -> str:
     What an agent wrote can be in there, such as why it couldn't go on. So each has one line, or it could look like
     what comes after this: the owner's own words.
     """
-    told = [_in_one_line(f"{in_a_line(work)}. {ASKED[what]}") for work, what in happened]
+    told = [f"{_in_one_line(in_a_line(work))}. {ASKED[what]}" for work, what in happened]  # what happened is never cut off
     now = [_in_one_line(in_a_line(one)) for one in others if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     return "\n".join([
         "This just happened with the work:", *told,

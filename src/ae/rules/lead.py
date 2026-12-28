@@ -273,13 +273,13 @@ def next_step(now: Now) -> str:
     return RESUME if now.known else START
 
 
-OWNERS = "[from the owner]"
+FROM_AE, OWNERS = "[from ae]", "[from the owner]"
 
 
 def together(waiting: Iterable[str], news: Iterable[str]) -> str:
     """One message for the lead: what ae has to tell first, then what the owner wrote. With both, it says where the
     owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it."""
-    told, words = [f"[from ae] {one.replace(OWNERS, '(from the owner)')}" for one in news], list(waiting)
+    told, words = [f"{FROM_AE} {one.replace(OWNERS, '(from the owner)')}" for one in news], list(waiting)
     return "\n\n".join([*told, *([OWNERS] if told and words else []), *words])
 
 

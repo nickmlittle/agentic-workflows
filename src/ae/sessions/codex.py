@@ -27,6 +27,7 @@ from ae.sessions import (
     _real, named, new_id, reason, use,
 )
 from ae.rules import commands
+from ae.rules.lead import FROM_AE
 from ae.service import shown
 from ae.sessions import never
 from ae.sessions.program import WINDOWS, Program
@@ -322,7 +323,8 @@ class CodexSession(Session):
         note = answer.note.strip()
         if note and not yes and self._turn:
             # A no has no place for a reason. So that goes first, or it would go on without.
-            self._post("turn/steer", {**self._message(note), "expectedTurnId": self._turn})
+            told = f"{FROM_AE} {note}" if answer.from_ae else note  # it comes as a message, like the owner's
+            self._post("turn/steer", {**self._message(told), "expectedTurnId": self._turn})
         self._write({"id": id, "result": result})
 
     # What it says
@@ -487,7 +489,7 @@ class CodexSession(Session):
 
     def _refuses(self, id: Any, why: str) -> None:
         if self._turn:  # as in `_answer`
-            self._post("turn/steer", {**self._message(why), "expectedTurnId": self._turn})
+            self._post("turn/steer", {**self._message(f"{FROM_AE} {why}"), "expectedTurnId": self._turn})
         self._write({"id": id, "result": {"decision": "decline"}})
 
     def _never(self, method: str, given: Mapping[str, Any]) -> bool:

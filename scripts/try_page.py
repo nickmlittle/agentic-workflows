@@ -487,7 +487,7 @@ class World:
 
     def _leads(self, session: SimulatedSession, text: str) -> None:
         if "This just happened with the work:" in text:  # and after it, what you wrote
-            merged = "done and merged" in text
+            merged = "It's merged." in text
             text = text.partition("comes next.")[2].strip()
             if not text:
                 return self._says(session, "**That's merged.** You can go on with what's next." if merged else
