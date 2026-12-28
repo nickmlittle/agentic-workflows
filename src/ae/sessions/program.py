@@ -233,6 +233,18 @@ def _ae_ends() -> None:
         _until_gone(sorted(dict.fromkeys(reversed(_leaving)), key=lambda thread: thread.is_alive()))
 
 
+def call(command: Sequence[str], env: Mapping[str, str] | None = None) -> int:
+    """Run it in our own terminal until it's done. On Windows, whatever it starts doesn't outlive us either."""
+    if not WINDOWS:
+        return subprocess.call(list(command), env=env)
+    process = subprocess.Popen(list(command), env=env, creationflags=HELD)
+    family = Family(process, "")
+    try:
+        return process.wait()
+    finally:
+        family.end(set())
+
+
 def end_leftovers() -> None:
     """End what an agent left running when its own ae was killed. On Windows that has ended by itself.
 

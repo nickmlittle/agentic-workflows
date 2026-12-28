@@ -48,8 +48,10 @@ class Trip:
         )
         # With the versions in uv.lock, so it doesn't depend on what others released today, nor on the network if
         # they're all here already.
+        # GitHub has no uv.lock, as it isn't committed: then uv makes one here first.
         locked = place / "locked.txt"
-        subprocess.run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--no-hashes", "--quiet", "--output-file",
+        frozen = ["--frozen"] if (REPO / "uv.lock").exists() else []
+        subprocess.run(["uv", "export", *frozen, "--no-dev", "--no-emit-project", "--no-hashes", "--quiet", "--output-file",
                         str(locked)], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
         self.env["UV_CONSTRAINT"] = locked.as_posix()
         self.git("clone", "-q", "--bare", str(REPO), str(self.github), cwd=place)
@@ -81,11 +83,17 @@ class Trip:
 
     def opens(self, words):
         """The app that's installed, with something said in it. It runs until it's killed."""
-        python = self.tools / "agentic-workflows" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+        python = self.program() / ("Scripts/python.exe" if WINDOWS else "bin/python")
         app = subprocess.Popen([str(python), "-I", "-c", APP, words], env=self.env, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, text=True)
         expect(app.stdout.readline().strip() == "open", f"the ae that's installed opens, to say {words!r}")
         return app
+
+    def program(self):
+        """The one that `ae` on the PATH starts."""
+        done = subprocess.run([shutil.which("ae", path=str(self.bin)), "--help"], env=self.env, stdout=subprocess.DEVNULL)
+        expect(done.returncode == 0, "`ae` runs")
+        return runpy.run_path(str(self.code / "scripts" / "update.py"))["in_use"](self.tools, self.bin)
 
     def closes(self, app):
         app.stdin.close()
@@ -132,6 +140,7 @@ def main(place):
     trip.merges("src/ae/service/schema.py", "\nSTEPS = (*STEPS, ('CREATE TABLE more (id TEXT)',))\n")
     code, said = trip.run("update")
     expect(code == 0 and "Updated." in said, "it's updated")
+    expect(trip.program() != trip.tools / "agentic-workflows", "in a folder of its own")
     expect(trip.data() == (old, ["before", "still"]), "the data is as it was")
     trip.closes(trip.opens("after"))
     expect(trip.data() == (old + 1, ["before", "still", "after"]), "the new one changed the form of the data")
@@ -147,6 +156,11 @@ def main(place):
     trip.closes(trip.opens("again"))
     state = json.loads((trip.service.parent / "updates" / "state.json").read_text(encoding="utf-8"))
     expect(state == {"last": None, "doing": None}, "and nothing is left to do")
+
+    # The installer by itself still works once ae was updated, when `ae` isn't the one that uv has a record of.
+    expect(trip.run("update")[0] == 0, "it's updated once more")
+    expect(trip.run("install", "Yes" if WINDOWS else "yes")[0] == 0, "and installed by hand after that")
+    expect(trip.program() == trip.tools / "agentic-workflows", "which is the one in use then")
 
 
 if __name__ == "__main__":

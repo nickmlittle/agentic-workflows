@@ -94,15 +94,9 @@ function Get-NewPath {
     }
 }
 
-# The running app keeps its lock open, and then Windows doesn't remove it. One that can be removed was
-# left behind, and the app makes it again. update.ps1 holds it already.
-function Stop-IfRunning {
-    $lock = Join-Path $data 'service\lock'
-    if ($env:AE_UPDATING -or -not (Test-Path -LiteralPath $lock)) { return }
-    try { Remove-Item -LiteralPath $lock -Force } catch {
-        Stop-Install 'ae is running. Nothing was changed.',
-            'Press Ctrl-C in the window where `ae app` runs, and run this again.'
-    }
+function Stop-AsItRuns {
+    Stop-Install 'ae is running. Nothing was changed.',
+        'Press Ctrl-C in the window where `ae app` runs, and run this again.'
 }
 
 function Install-Ae {
@@ -133,6 +127,13 @@ function Install-Ae {
     } else {
         if (-not $env:UV_TOOL_BIN_DIR) { $env:UV_TOOL_BIN_DIR = $usualFolder }
         $uvFolder = $usualFolder
+    }
+    # update.ps1 installs the new one in a folder of its own, and only puts it in use once it's sure that it
+    # starts. So this changes nothing outside that folder then, and the app stays closed by update.ps1 itself.
+    $updating = $env:AE_UPDATING
+    if ($updating) {
+        $env:UV_TOOL_DIR = Join-Path $updating 'tools'
+        $env:UV_TOOL_BIN_DIR = Join-Path $updating 'bin'
     }
     $bin = Get-FullPath $env:UV_TOOL_BIN_DIR
 
@@ -167,7 +168,7 @@ function Install-Ae {
 
     # Another ae that a terminal would run instead of this one.
     $other = Find-Program 'ae'
-    if ($other -and (Split-Path $other -Parent) -eq $bin) { $other = '' }
+    if ($updating -or ($other -and (Split-Path $other -Parent) -eq $bin)) { $other = '' }
     if ($other) {
         Write-Host "Another ae comes first on the PATH: $other"
         if (-not (Confirm-Step 'Install this one and put it first? The other stays where it is.')) {
@@ -177,7 +178,12 @@ function Install-Ae {
 
     $data = $env:AE_DATA_DIR
     if (-not $data) { $data = Join-Path $userFolder '.local\share\ae' }
-    Stop-IfRunning
+    # The running app keeps its lock open, and then Windows doesn't remove it. One that can be removed was
+    # left behind, and the app makes it again. This only tells the owner early: see while_closed.py below.
+    $lock = Join-Path $data 'service\lock'
+    if (-not $updating -and (Test-Path -LiteralPath $lock)) {
+        try { Remove-Item -LiteralPath $lock -Force } catch { Stop-AsItRuns }
+    }
 
     # Windows can't replace the files of an open panel, nor remove the note that it keeps open.
     # One that can be removed is from a panel that's gone.
@@ -241,13 +247,19 @@ function Install-Ae {
         }
     }
 
-    Stop-IfRunning # once more, as a question or a download may have taken long
     Write-Host "Installing ae with $Uv"
     # The version number doesn't change with every commit, so always install it again. Ready-made, the
     # part for Claude Code brings a Claude Code of its own, of 150 MB. ae uses the one you have.
     $install = 'tool', 'install', '--quiet', '--python', $Python, '--no-binary-package', 'claude-agent-sdk',
         '--reinstall-package', 'agentic-workflows', $PSScriptRoot
+    if (-not $updating) {
+        # PowerShell's own commands can't hold the app's lock, so a Python does until uv is done. uv starts
+        # it, as in update.ps1. It ends with 75 if the app has the lock.
+        $install = @('run', '--no-project', '--python', $Python, 'python', '-I', '-B',
+            (Join-Path $PSScriptRoot 'scripts\while_closed.py'), $Uv) + $install
+    }
     if (-not (Test-Run $Uv $install)) {
+        if (-not $updating -and $global:LASTEXITCODE -eq 75) { Stop-AsItRuns }
         Stop-Install "uv couldn't install ae. What it said is above."
     }
     $ae = Find-Program (Join-Path $bin 'ae')
@@ -255,14 +267,18 @@ function Install-Ae {
         Stop-Install "ae was installed, but this laptop wouldn't run it from $bin."
     }
 
+    if ($updating) { exit 0 } # update.ps1 does the rest, and what's remembered stays as it is
+
     try {
         New-Item -ItemType Directory -Force $settings | Out-Null
-        Set-Content -LiteralPath $memory -Encoding UTF8 -Value @(
+        # Beside it first, so there's never half a file.
+        Set-Content -LiteralPath "$memory.new" -Encoding UTF8 -Value @(
             '# What install.ps1 was told. Delete this file to start afresh.'
             "folder=$Folder"
             "uv=$chosenUv"
             "python=$chosenPython"
         )
+        Move-Item -LiteralPath "$memory.new" -Destination $memory -Force
     } catch {
         Stop-Install "ae was installed, but $memory couldn't be saved, so next time won't remember it."
     }
@@ -285,7 +301,6 @@ function Install-Ae {
         }
     }
 
-    if ($env:AE_UPDATING) { exit 0 } # update.ps1 isn't done yet
     if ($terminal -and -not $Yes) {
         # Not through Test-Run: setup draws a screen, so it needs the terminal itself.
         $ErrorActionPreference = 'Continue'

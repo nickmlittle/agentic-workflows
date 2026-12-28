@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from ae import files
+
 pytestmark = pytest.mark.skipif(sys.platform == "linux", reason="It installs on a Mac or Windows")
 
 WINDOWS = sys.platform == "win32"
@@ -32,16 +34,14 @@ if args[:2] == ["python", "find"] and (here / "no-python").exists():
 installed = here / "installed"
 if args[:2] == ["tool", "list"] and installed.exists():
     print("agentic-workflows v0.1.0")
+if args[:1] == ["run"]:
+    import subprocess
+    sys.exit(subprocess.call([sys.executable, *args[args.index("python") + 1:]]))
 if args[:2] == ["tool", "install"]:
     installed.touch()
-    if (here / "app-lock.txt").exists():
-        import fcntl
-        with open((here / "app-lock.txt").read_text(), "ab") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                (here / "app-lock.txt").write_text("free")
-            except OSError:
-                (here / "app-lock.txt").write_text("held")
+    if (here / "opens.py").exists():
+        import subprocess
+        (here / "opened.txt").write_text(str(subprocess.call([sys.executable, here / "opens.py"])))
     folder = Path(os.environ["UV_TOOL_BIN_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
@@ -149,7 +149,8 @@ def test_a_folder_holds_everything_and_is_remembered(laptop):
         assert env["UV_CACHE_DIR"] == str(folder / "cache")
         assert env["UV_PYTHON_INSTALL_DIR"] == str(folder / "python")
     assert laptop.memory == {"folder": str(folder), "uv": str(laptop.uv), "python": ""}
-    assert not (laptop.home / ".local").exists()
+    # Only the app's data goes elsewhere, and its lock is there from the start.
+    assert [one.name for one in (laptop.home / ".local").rglob("*") if one.is_file()] == ["lock"]
 
 
 def test_a_relative_folder_is_remembered_in_full(laptop):
@@ -418,10 +419,47 @@ def test_says_to_stop_a_running_app_and_works_once_it_was_killed(laptop, running
     assert done.returncode == 0, done.said
 
 
-@pytest.mark.skipif(WINDOWS, reason="PowerShell's commands can't hold a lock. There it looks twice")
-def test_the_app_cannot_be_opened_while_it_installs(laptop, data):
-    (data / "service").mkdir(parents=True)
-    note = laptop.parts / "app-lock.txt"
-    note.write_text(str(data / "service" / "lock"))
-    assert laptop.install("--yes", "--uv", str(laptop.uv)).returncode == 0
-    assert note.read_text() == "held"
+@pytest.mark.parametrize("before", ["never opened", "opened before"])
+def test_the_app_cannot_be_opened_while_it_installs(laptop, data, before):
+    if before == "opened before":
+        (data / "service").mkdir(parents=True)
+        (data / "service" / "lock").touch()
+    (laptop.parts / "opens.py").write_text(
+        f"import sys; sys.path.insert(0, {str(REPO / 'src')!r})\n"
+        "from ae import service\n"
+        "from ae.errors import AeError\n"
+        "service.PATIENCE = 0\n"
+        "try: service.start(None, port=0)\n"
+        "except AeError as error: sys.exit(3 if 'running already' in str(error) else 4)\n")
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+    assert done.returncode == 0, done.said
+    assert (laptop.parts / "opened.txt").read_text() == "3"
+    with files.lock(data / "service" / "lock", 0) as free:
+        assert free  # it can once that's done
+
+
+# For an update
+
+
+def test_an_update_goes_in_a_folder_of_its_own_and_changes_nothing_else(laptop, data):
+    """`update.py` runs the installer that came with the new code, and holds the app's lock itself meanwhile."""
+    folder, new = laptop.root / "allowed", laptop.root / "allowed" / "ae" / "new one"
+    assert laptop.install("--folder", str(folder), "--uv", str(laptop.uv), "--yes").returncode == 0
+    laptop.path = [folder / "bin"]
+    memory = laptop.home / ".config" / "ae" / "install.txt"
+
+    def around():
+        return {one: one.read_bytes() for place in (laptop.home, folder / "bin") for one in place.rglob("*")
+                if one.is_file() and one.name != "lock"}
+
+    was = around()
+    assert memory in was
+    laptop.env["AE_UPDATING"] = str(new)
+    with files.lock(data / "service" / "lock", 0) as mine:
+        assert mine
+        done = laptop.install()
+    assert done.returncode == 0, done.said
+    (_, env) = laptop.calls("tool", "install")[-1]
+    assert (env["UV_TOOL_DIR"], env["UV_TOOL_BIN_DIR"]) == (str(new / "tools"), str(new / "bin"))
+    assert env["UV_CACHE_DIR"] == str(folder / "cache")
+    assert around() == was and not laptop.calls("tool", "update-shell")[1:]

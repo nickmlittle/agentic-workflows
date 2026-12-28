@@ -35,15 +35,17 @@ KEPT = 4_000  # letters of what they said, from the end
 
 
 class Trials:
-    """One goes on at a time, over all projects. `over` hears of each that ended by itself."""
+    """One goes on at a time, over all projects. `over` hears of each that ended by itself. Without `runs`, none
+    begins."""
 
-    def __init__(self, store: Store, merging: Merging, over: Callable[[Row], None]) -> None:
-        self.store, self._merging, self._over = store, merging, over
+    def __init__(self, store: Store, merging: Merging, over: Callable[[Row], None], runs: bool = True) -> None:
+        self.store, self._merging, self._over, self._runs = store, merging, over, runs
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the yes
         self._closed = False
         self._left = threading.Thread(target=self._clear_what_was_left, daemon=True)
-        self._left.start()
+        if runs:
+            self._left.start()
         for project in store.state()["projects"]:  # those that ae was ended in, or before
             for yes in store.switched(project["id"]).values():
                 self.begin(yes["id"])
@@ -51,7 +53,7 @@ class Trials:
     def begin(self, decision: str) -> None:
         """If it wasn't tried yet. It comes back at once."""
         yes = self.store.decision(decision)
-        if decisions.tried(yes) != decisions.TRYING:
+        if decisions.tried(yes) != decisions.TRYING or not self._runs:
             return
         # Another yes for the same repo has taken the place of this one's.
         for other in list(self._going):
@@ -97,7 +99,8 @@ class Trials:
             stop.set()
 
     def join(self) -> None:
-        self._left.join()
+        if self._runs:
+            self._left.join()
         with self._lock:
             going = list(self._going.values())
         for thread, _ in going:

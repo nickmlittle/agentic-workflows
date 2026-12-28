@@ -6,11 +6,14 @@ import signal
 import time
 import webbrowser
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Callable, Optional
 
 import typer
 
 from ae import files, owner, settings
+
+if TYPE_CHECKING:
+    from ae.service import Service
 
 # The service and the sessions are only loaded once it's sure that they're needed: every command of
 # ae, such as the ones that agents' hooks run, loads this file.
@@ -38,17 +41,15 @@ def app(
 
 def run(port: int | None = None) -> None:
     from ae import service
-    from ae.service.work import Team
     from ae.sessions import program
 
-    page = Path(service.__file__).with_name("page")
     asked: list[bool] = []
     # The handler only notes it, and takes no lock, so no `Event` either: it may have interrupted this thread
     # just as it had that lock, and would wait for it for ever.
     before = {one: signal.signal(one, lambda *_: asked.append(True)) for one in _signals()}
     try:
         program.end_leftovers()
-        with service.start(page, Team, port or service.PORT, webbrowser.open) as running:
+        with starts(port or service.PORT, webbrowser.open) as running:
             with files.noted(_address_file(), running.server.name):
                 print("ae is running. Your browser opens its page.")
                 print("Keep this window open, and press Ctrl-C here to stop. `ae app` opens the page again.")
@@ -59,6 +60,16 @@ def run(port: int | None = None) -> None:
     finally:
         for one, handler in before.items():
             signal.signal(one, handler)
+
+
+def starts(port: int, open_page: Callable[[str], Any], runs: bool = True) -> Service:
+    """The service with everyone who works for the owner. Without `runs`, all of it is made and nothing begins:
+    `scripts/starts.py` tries a new ae that way."""
+    from ae import service
+    from ae.service.work import Team
+
+    page = Path(service.__file__).with_name("page")
+    return service.start(page, lambda store: Team(store, runs=runs), port, open_page)
 
 
 def take_out_times(file: Path) -> None:
