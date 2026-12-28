@@ -28,9 +28,10 @@ class Locks:
             return self._all.setdefault(name, threading.RLock())
 
     @contextmanager
-    def hold(self, name: Hashable, stop: threading.Event) -> Iterator[None]:
-        """Setting `stop` ends the wait. If it was set before, that's by the owner, who wants exactly this done."""
-        lock, wanted = self[name], stop.is_set()
+    def hold(self, name: Hashable, stop: threading.Event, wanted: bool | None = None) -> Iterator[None]:
+        """Setting `stop` ends the wait. If it was set before, that's by the owner, who wants exactly this done,
+        unless `wanted` says that they never do."""
+        lock, wanted = self[name], stop.is_set() if wanted is None else wanted
         while not lock.acquire(timeout=LOOKS_EVERY):
             if stop.is_set() and not wanted:
                 raise Stopped

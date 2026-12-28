@@ -144,8 +144,10 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
         work = lively.store.work(task).task
         works.switch_off(work["project"])
         time.sleep(after)
-        switched_on(lively.store, work["conversation"], work["agreed"])
-        works.wake()
+        # A real yes, so ae tries the checks, and new work waits for that.
+        works.switched_on(lively.store.answer(lively.store.offer(work["conversation"], {
+            "repo": work["agreed"]["repo"], "setup": "", "checks": "make check", "leaves_out": "", "network": False,
+            "into": "main", "lands": "laptop"})["id"], ["yes"]))
 
     def owner(number):
         dice, ends = random.Random(seed * 100 + number), time.monotonic() + 4
@@ -178,6 +180,9 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
     assert not any(one.is_alive() for one in owners), "what they asked for never ends"
     calm.set()
     for project, chat in lively.chats.items():
+        on = lively.store.switched(lively.store.project_of(chat)["id"]).get(project)
+        if on:  # it's tried by itself, and never stays half-way
+            lively.until(lambda: lively.store.decision(on["id"])["outcome"].get("try", {}).get("state") == "passed", within=30)
         switched_on(lively.store, chat, {**AGREED, "repo": project})
     works.wake()
     for task in mine:  # an agent that waits for nothing would wait for ever

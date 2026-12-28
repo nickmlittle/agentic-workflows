@@ -167,6 +167,7 @@ class Works:
     def carry_on(self, task: str) -> None:
         self._must_be_on(task)
         with self._instead(task) as lane:
+            self._must_be_on(task)  # still, as this may have waited while it was switched off
             self._carry_on(lane)
 
     def drop(self, task: str, why: str = "") -> None:
@@ -205,6 +206,7 @@ class Works:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
         self._must_be_on(task)
         with self._instead(task) as lane:
+            self._must_be_on(task)
             self._stop_agent(lane, "What was approved changed.")
             self._look_if_needed(lane)
             changed = self.store.change(task, title=title, agreed=agreed, agents=agents)
@@ -595,6 +597,9 @@ class Works:
             if not isinstance(error, AeError):
                 traceback.print_exc()
                 error = AeError(f"Something went wrong in ae: {error}")
+            # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
+            elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED) or not workflow.may_go_on(self.store.work(task)):
+                return True
             self._cannot(lane, f"{error} {error.next_step or ''}".strip())
         finally:
             lane.doing = ""

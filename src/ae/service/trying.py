@@ -13,7 +13,7 @@ import threading
 import traceback
 from contextlib import nullcontext, suppress
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ae import worktrees
 from ae.errors import AeError
@@ -74,18 +74,20 @@ class Trials:
         self.begin(decision)
 
     def tell_to_stop(self, project: str) -> None:
-        """It comes back at once. None of its commands begins after this."""
+        """Once it's off there. It comes back at once, and none of its commands begins after this."""
         with self._lock:
-            going = list(self._going.items())
-        for decision, (_, stop) in going:
-            if self.store.decision(decision)["project"] == project:
-                stop.set()
+            going = dict(self._going)
+        for decision in self._over_in(project, going):
+            going[decision][1].set()
 
     def stop(self, project: str) -> None:
         """None of its commands runs any more once this is done."""
-        for decision in list(self._going):
-            if self.store.decision(decision)["project"] == project:
-                self._stop(decision)
+        for decision in self._over_in(project, list(self._going)):
+            self._stop(decision)
+
+    def _over_in(self, project: str, going: Iterable[str]) -> list[str]:
+        """Not one that counts: they can have switched it on again while the rest was still being stopped."""
+        return [one for one in going if self.store.decision(one)["project"] == project and not self._counts(one)]
 
     def closing(self) -> None:
         with self._lock:
@@ -188,7 +190,7 @@ class Trials:
                     "held": not checks.not_held()}
         finally:
             with suppress(AeError, OSError):  # what stays is removed the next time
-                with merging._git_of(main):
+                with self._merging._git_of(main):  # also if this try was stopped, so it waits for that all the same
                     self._remove(tree)
 
     def _make(self, main: Path, sha: str) -> Worktree:

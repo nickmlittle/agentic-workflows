@@ -432,6 +432,38 @@ def on(bench, project="shop"):
     bench.works.wake()
 
 
+def offered(bench):
+    """The lead asks to have it checked another way, so ae tries that."""
+    return bench.store.offer(bench.chats["shop"], {
+        "repo": "shop", "setup": "", "checks": "make other", "leaves_out": "", "network": False, "into": "main", "lands": "laptop"})
+
+
+class Held:
+    """Something that only ends once a test lets it, in a thread of its own."""
+
+    def __init__(self, holds):
+        self.has, self.go = threading.Event(), threading.Event()
+
+        def hold():
+            with holds:
+                self.has.set()
+                self.go.wait(20)
+
+        self.thread = threading.Thread(target=hold, daemon=True)
+        self.thread.start()
+        assert self.has.wait(10)
+
+    def ends(self):
+        self.go.set()
+        self.thread.join(20)
+
+
+def begins(does, *given):
+    one = threading.Thread(target=does, args=given, daemon=True)
+    one.start()
+    return one
+
+
 def test_off_stops_all_that_goes_on_there_and_nothing_elsewhere(bench):
     one, two = bench.wants("Gate", "Shed")
     other = bench.wants("Pond", project="pond")
@@ -507,19 +539,133 @@ def test_off_stops_each_agent_though_other_work_there_can_not_be_cut_short(bench
     assert not ends.is_alive() and bench.goes() == set()
 
 
+def test_a_yes_that_comes_while_off_still_ends_is_tried_all_the_same(bench, ran):  # noqa: F811
+    one = bench.wants("Gate")
+    long, going, go = Held(bench.works._lane(one).acting), threading.Event(), threading.Event()
+    ends = begins(off, bench)
+    bench.until(lambda: not bench.store.switched(bench.store.project_of(bench.chats["shop"])["id"]))
+    ran.does = lambda folder: (going.set(), go.wait(20))
+    yes = bench.store.answer(offered(bench)["id"], ["yes"])
+    bench.works.switched_on(yes)
+    assert going.wait(10)
+    long.ends()
+    ends.join(20)
+    go.set()
+    bench.until(lambda: not bench.works.trials._going)
+    assert bench.store.decision(yes["id"])["outcome"]["try"]["state"] == "passed"
+
+
+@pytest.mark.parametrize("step", ["place", "_make", "_goes_on_from"])
+def test_off_in_the_middle_of_a_step_is_nothing_wrong_with_the_work(bench, monkeypatch, step):
+    whose = Works if step == "_goes_on_from" else type(bench.works.merging)
+    really, did = getattr(whose, step), []
+
+    def does(self, *given):
+        if not did:
+            did.append(step)
+            bench.store.switch_off(bench.store.project_of(bench.chats["shop"])["id"])
+        return really(self, *given)
+
+    monkeypatch.setattr(whose, step, does)
+    one = bench.wants("Gate")
+    off(bench)
+    bench.settles()
+    assert did and not bench.goes() and not bench.store.work(one).task["held"]
+    on(bench)
+    bench.settles()
+    assert bench.goes() == {one} and not bench.open_questions()
+
+
+def test_off_does_not_wait_for_another_projects_merge_into_the_same_folder(bench, monkeypatch):
+    """That can take as long as GitHub's checks."""
+    one = bench.wants("Gate")
+    bench.to_the_merge(one)
+    lane, really, at, go = bench.works._lane(one), bench.works._ticket, threading.Event(), threading.Event()
+
+    def ticket(*given):
+        if bench.store.work(one).stage["plan"]["role"] == "ae" and not at.is_set():
+            at.set()
+            go.wait(10)
+        return really(*given)
+
+    monkeypatch.setattr(bench.works, "_ticket", ticket)
+    bench.store.answer(bench.asks(one, "merge")["id"], ["yes"])
+    other = Held(bench.works.merging._landing_in(bench.store.work(one).task))
+    step = begins(bench.works.go_on)
+    assert at.wait(10)
+    ends = begins(off, bench)
+    bench.until(lane.halt.is_set)
+    go.set()
+    try:
+        ends.join(10)
+        assert not ends.is_alive() and bench.state(one) == "going"
+    finally:
+        other.ends()
+        step.join(20)
+
+
+def test_a_try_that_off_stopped_still_clears_up_once_it_can(bench, ran):  # noqa: F811
+    trials, held = bench.works.trials, []
+    ran.does = lambda folder: held.append(Held(bench.works.merging._git_of(bench.repo)))
+    trials.begin(bench.store.answer(offered(bench)["id"], ["yes"])["id"])
+    bench.until(lambda: held)
+    threading.Event().wait(0.5)  # until it waits for that
+    ends = begins(off, bench)
+    bench.until(lambda: all(stop.is_set() for _, stop in trials._going.values()))
+    threading.Event().wait(0.3)
+    held[0].ends()
+    ends.join(20)
+    assert not trials._going and not bench.repo.with_name("shop-trying-checks").exists()
+
+
+def test_what_they_want_done_is_refused_if_it_was_switched_off_while_that_waited(bench):
+    one = bench.wants("Gate")
+    bench.works.hold(one)
+    held, long = bench.store.work(one).task["held"], Held(bench.works._lane(one).acting)
+    refused = []
+
+    def wants(does, *given):
+        with pytest.raises(AeError, match="switched off"):
+            does(*given)
+        refused.append(does)
+
+    waiting = [begins(wants, bench.works.carry_on, one), begins(wants, lambda: bench.works.change(one, title="A gate"))]
+    bench.until(lambda: bench.works._lane(one).wanted == 2)
+    bench.store.switch_off(bench.store.project_of(bench.chats["shop"])["id"])
+    long.ends()
+    for each in waiting:
+        each.join(20)
+    assert len(refused) == 2 and bench.store.work(one).task["held"] == held
+
+
+def test_what_they_chose_just_before_off_is_done_once_it_is_on_again(bench):
+    one = bench.wants("Gate")
+    bench.works.hold(one, "Something is wrong.")
+    bench.at.clear()
+    bench.settles()
+    asked = bench.asks(one, "held")
+    bench.store.answer(asked["id"], ["again"])
+    off(bench)
+    bench.settles()
+    assert not bench.store.decision(asked["id"])["told"] and bench.store.work(one).task["held"]
+    on(bench)
+    bench.settles()
+    assert bench.goes() == {one}
+
+
 def test_a_try_waits_for_the_tests_there_and_the_other_way_round(bench, ran):  # noqa: F811
     tests, trials, project = bench.works.merging._tests, bench.works.trials, bench.store.project_of(bench.chats["shop"])["id"]
-    asked = bench.store.offer(bench.chats["shop"], {
-        "repo": "shop", "setup": "", "checks": "make other", "leaves_out": "", "network": False, "into": "main", "lands": "laptop"})
+    asked = offered(bench)
     before = len(ran.commands)
     with tests.turn(project, "Gate", threading.Event()):
         yes = bench.store.answer(asked["id"], ["yes"])
         trials.begin(yes["id"])
         bench.until(lambda: tests._queue)
         assert len(ran.commands) == before
-        trials.tell_to_stop(project)  # it also ends the wait
-        bench.until(lambda: not trials._going)
+        off(bench)  # it also ends the wait
+        assert not trials._going
     assert len(ran.commands) == before
+    yes = bench.store.answer(offered(bench)["id"], ["yes"])
     heard = []
     ran.does = lambda folder: heard.append([one.project for one in tests._going])
     trials.begin(yes["id"])
@@ -538,8 +684,7 @@ def test_a_try_changes_nothing_in_the_git_of_a_repo_while_a_merge_does(bench, ra
     one = threading.Thread(target=merges)
     one.start()
     assert has_it.wait(10)
-    asked = bench.store.offer(bench.chats["shop"], {
-        "repo": "shop", "setup": "", "checks": "make other", "leaves_out": "", "network": False, "into": "main", "lands": "laptop"})
+    asked = offered(bench)
     trials.begin(bench.store.answer(asked["id"], ["yes"])["id"])
     threading.Event().wait(0.5)
     folder = main.with_name("shop-trying-checks")

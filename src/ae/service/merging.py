@@ -143,7 +143,7 @@ class Merging:
             place = self._main(task).resolve()
         except AeError:  # then nothing is merged there either
             place = task["id"]
-        return self._locks.hold(("landing", place), self.stop)
+        return self._locks.hold(("landing", place), self.stop, wanted=False)  # it can take as long as GitHub's checks
 
     # What each step does.
 
