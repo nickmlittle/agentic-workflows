@@ -475,7 +475,7 @@ def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, s
     assert one["question"] == "cat link/costs.md" and one["about"]["detail"] == "Read a file"
     assert one["about"]["plainly"] == {
         "does": [[{"words": "Shows what's in"}, {"name": "link/costs.md"}]], "outside": [str(private.resolve())], "more": False, "looks": True}
-    assert "always" not in one["about"] and [option["id"] for option in one["options"]] == ["yes", "no"]  # as before
+    assert "always" not in one["about"] and [option["id"] for option in one["options"]] == ["yes", "opens", "no"]
 
     session = bench.tool.last
     for what, given, where, outside in (

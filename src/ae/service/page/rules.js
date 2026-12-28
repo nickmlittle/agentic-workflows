@@ -25,7 +25,7 @@ export function items(entries, decisions, working = false) {
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
     if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going' });
     else if (one.kind === 'activity') {
-      const step = { what: one.data.what, about: one.text, out: one.data.output || '', state: one.state, at: base.at };
+      const step = { what: one.data.what, about: one.text, out: one.data.output || '', kept: one.data.kept || '', state: one.state, at: base.at };
       const before = list.at(-1);
       if (before?.k === 'act') before.steps.push(step);
       else list.push({ ...base, k: 'act', steps: [step], secs: 0 });
@@ -83,6 +83,14 @@ export function switched(decisions, project) {
   for (const one of all.sort((a, b) => a.asked.localeCompare(b.asked))) if (one.choices[0] === 'yes' && !over.has(one.id)) on.set(one.about.repo, one);
   return [...on.values()];
 }
+/** The owner's yes for each folder outside the project that its lead may read in. As `ae.rules.decisions` has it. */
+export function opened(decisions, project) {
+  const all = [...decisions].filter((one) => one.project === project && one.state === 'answered'), over = new Set(all.filter((one) => one.kind === 'reads').flatMap((one) => one.about.ends));
+  const on = new Map(all.filter((one) => one.kind === 'permission' && one.choices[0] === 'opens' && one.about.opens && !over.has(one.id)).map((one) => [one.about.opens, one]));
+  return [...on.values()].sort((a, b) => a.about.opens.localeCompare(b.about.opens));
+}
+/** What ae kept shut at this step, by its name, in a folder that the owner opened. */
+export const keptShut = (step) => (step.state === 'failed' && step.kept) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */
 export function tried({ about, outcome }) {
   if (!about.setup && !about.checks) return 'passed';
@@ -94,7 +102,9 @@ export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit:
 export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', work: 'Work', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
-export function sumUp(steps) {
+export function sumUp(all) {
+  const steps = all.filter((step) => !keptShut(step));
+  if (all.length && !steps.length) return 'Read nothing';
   const count = (what) => steps.filter((step) => step.what === what).length, words = [];
   if (count('records')) words.push('went over the record');
   if (count('tickets')) words.push('read the tickets');

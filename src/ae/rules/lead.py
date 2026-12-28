@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
 
 from ae.rules import commands, decisions, switch
@@ -81,10 +82,10 @@ between. A joined line stops the owner with a question, and three plain ones aft
 for `git log`, `git status`, `git diff`, `git show`, `git branch -a` and `ls`. Less usual ones ask too, such as `git rev-list`.
 - What's committed on any branch is here already, so you need no other worktree for it: `git log main..branch`, \
 `git diff main...branch`, `git show branch:file`.
-- Every look in a folder outside the project is a question to the owner, also with your own tools and also in another \
-worktree. If they didn't bring it up themselves, first say which folder you need and what for, and end your turn. Once \
-they want it, ask once: there, and only there, join all you need from outside in one line with `;`, such as \
-`ls -R ../papers; cat ../papers/*.md; git -C ../shop-beds status; git -C ../shop-beds diff`. Use only commands that \
+- Every look in a folder outside the project is a question to the owner, unless they opened that folder for you, also with your own tools and also in another \
+worktree. They can open one with their answer. If they didn't bring it up themselves, first say which folder you need and what for, and end your turn. Once \
+they want it, ask once: there, and only there, join all you need from one folder in one line with `;`, such as \
+`ls -R ../papers; cat ../papers/*.md`, and what you need from another folder in a line of its own. Use only commands that \
 look, with no loop, no `$` and no `cd`. Then ae can tell the owner in plain words what the line does.
 - If you have helpers, tell them the same. They don't know it.
 
@@ -176,6 +177,29 @@ def shut(files: Sequence[str]) -> list[str]:
         "plain words: which file, and why. Don't look for a way around it. They can look in the file themselves. To search, use your own tool "
         "for that if you have one: it leaves these files out and asks nobody. A command that goes through a whole folder with one of them in it, such as "
         "`grep -r`, `rg` or `cat *`, stops the owner with a question. Name the files or folders you need, or use `git grep`."]
+
+
+def opened(folders: Sequence[str]) -> list[str]:
+    """What it's told of the folders outside the project that the owner opened for it."""
+    if not folders:
+        return []
+    return [
+        "The owner opened these folders outside the project for you, for reading only:\n"
+        + "\n".join(f"- {folder}" for folder in folders)
+        + "\nThere, use your own tools for reading and searching, with whole paths, and nobody is asked. Don't join commands for it. If you only "
+        "have commands, run one at a time: `cat`, `head`, `tail`, `wc` or `ls`, with whole paths and no `*`. All else there "
+        "is still a question: git, and every command in a worktree. Files that usually hold sign-ins and keys, by their names, stay shut. Don't look for a way around that."]
+
+
+NONE_OPEN = "No folder outside the project is open to you any more. Each look outside is a question to the owner again."
+
+
+def not_like_this(folder: str) -> str:
+    return (
+        f"The owner opened {folder} for you, for reading only. But ae didn't run this, as it could go over files in there "
+        "that usually hold sign-ins and keys, and those stay shut. To see which files there are, run "
+        f"`ls -R {quote(folder)}` by itself. Then read what you need file by file, with whole paths, and with your own tool for "
+        "that if you have one. If you have one to search with, it goes through all of that folder from your next turn on.")
 
 
 LONGEST_NOTES = 30_000  # letters

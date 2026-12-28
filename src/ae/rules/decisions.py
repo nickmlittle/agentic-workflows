@@ -18,10 +18,12 @@ WORK, SKIP, MERGE, HELD, FOLDER = "work", "skip", "merge", "held", "folder"
 ABOUT_WORK = (WORK, SKIP, MERGE, HELD, FOLDER)
 # Whether work can be built in a project at all, and how it's got ready and checked there. See `switch`.
 SWITCH = "switch"
+# The owner takes back a folder that they opened for the lead to read in. ae writes it down, and nobody asks it.
+READS = "reads"
 # ae asks these by itself, and not for a lead. So no lead waits for the answer.
 AES_OWN = (SKIP, MERGE, HELD, FOLDER)
 # What the owner is asked about one thing the lead wants to do. They say nothing about the project.
-PASSING = (PERMISSION, TRUST)
+PASSING = (PERMISSION, TRUST, READS)
 # With these, words alone would leave ae to guess whether it was a yes.
 ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, SWITCH, *ABOUT_WORK)
 
@@ -32,6 +34,7 @@ COUNTS, REPLACED, OPEN, CLOSED = "counts now", "replaced", "open", "withdrawn"
 THEN = "answered, for the work as it was then"  # whether it still is, only the work's records say
 KEEP = "keep"  # the choice that leaves what a question would replace as it is
 YES, ALWAYS, NO, DELETE = "yes", "always", "no", "delete"
+OPENS = "opens"  # yes to a permission, and to all other reading in the folder that it names, for good
 OFF = "off"  # the owner's own button, and never a choice under a question
 
 # How the one try of a project's checks went, before anything is built there. The owner can take them as they are.
@@ -126,6 +129,16 @@ def standing_yeses(decisions: Iterable[Row]) -> list[str]:
         for one in decisions
         if one["kind"] == PERMISSION and one["choices"] == [ALWAYS] and one["about"].get("always")
     ]
+
+
+def opened(decisions: Iterable[Row]) -> dict[str, Row]:
+    """Folder -> the owner's yes to having this project's lead read in it, where that counts now."""
+    answered = [one for one in decisions if one["state"] == "answered"]
+    over = {id for one in answered if one["kind"] == READS for id in one["about"]["ends"]}
+    return {
+        one["about"]["opens"]: one for one in answered
+        if one["kind"] == PERMISSION and one["choices"] == [OPENS] and one["about"].get("opens") and one["id"] not in over
+    }
 
 
 def really_said(quote: str, messages: Sequence[Row]) -> Row | None:

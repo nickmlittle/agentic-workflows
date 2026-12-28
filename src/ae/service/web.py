@@ -87,6 +87,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "retry": ({"decision": TEXT, "part": TEXT}, {}),
     "anyway": ({"decision": TEXT}, {}),
     "switch_off": ({"project": TEXT}, {}),
+    "close_folder": ({"project": TEXT, "folder": TEXT}, {}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
@@ -213,6 +214,11 @@ class Requests:
 
     def switch_off(self, project: str) -> dict:
         self.runner.switch_off(project)
+        return {}
+
+    def close_folder(self, project: str, folder: str) -> dict:
+        """The lead can't read there without a question any more. It opened with a yes to one."""
+        self.store.close_folder(project, folder)
         return {}
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.

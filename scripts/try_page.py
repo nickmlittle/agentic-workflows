@@ -9,7 +9,7 @@ tickets aren't read or changed, and the ae that's installed stays as it is.
 Each start begins anew, in the state you name: `--list` tells which there are. From there on the
 work goes on by itself, at about the pace you can read. Write to the lead: "build the plastic one",
 "leave out the email", "how is it going?". To have the lead ask about a command: "look in my papers",
-"read every paper".
+"read every paper". Say yes from now on to the first, and it reads there without asking: "what does the letter say?".
 
 Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delete.
 
@@ -410,6 +410,16 @@ class World:
                     return False
             if session.answered[-1][1]:
                 self._does(session, reads(command, "run", "chromium is installed"))
+        elif kind == "ask to read":
+            session.number += 1
+            action, before = f"{session.id}-r{session.number}", len(session.answered)
+            session._doing(action, sessions.READ, given[0])
+            session._ask(sessions.Asks(f"{session.id}-q{session.number}", sessions.PERMISSION, sessions.READ, given[0]))
+            while len(session.answered) == before:
+                if session.cut or self.over.wait(0.05):
+                    return False
+            _, yes, note = session.answered[-1]
+            session._did(action, yes, "" if yes else note)
         elif kind == "report":
             report = {"unchecked": [], **given[0]}
             stage = self.stage_of(session)[0]
@@ -456,6 +466,13 @@ class World:
             (papers / "letters").mkdir(parents=True, exist_ok=True)
             looks = "ls -R ../papers; cat ../papers/*.md ../papers/letters/harbour.md; git log --oneline -5"
             return self._does_and_says(session, ("ask", looks, "Read the costs and the letter"), "They want it by June.")
+        if "the letter" in said or "the key" in said:
+            papers = session.start.folder.parent / "papers"
+            (papers / "letters").mkdir(parents=True, exist_ok=True)
+            (papers / "letters/harbour.md").write_text("By June.\n", encoding="utf-8")
+            (papers / ".env").write_text("KEY=made-up\n", encoding="utf-8")
+            file, says = ("letters/harbour.md", "They want it by June.") if "the letter" in said else (".env", "That one stays shut for me.")
+            return self._does_and_says(session, ("ask to read", str(papers / file)), says)
         if "every paper" in said:
             return self._does_and_says(session, ("ask", 'for one in ../papers/*; do cat "$one"; done', "Read them all"), "They want it by June.")
         if "side by side" in said:

@@ -183,6 +183,15 @@ class TestClaude(SessionContract):
         assert "“.env”" in agent.one("search KEY", "asks").note
         assert not agent.one("read .env", "did").worked
 
+    def test_what_stays_shut_in_a_folder_is_a_rule_of_its_own(self, open, folder, tmp_path):
+        (tmp_path / "papers").mkdir()
+        limits = sessions.Limits(edits=False, may_read=(folder,), shut_in=(tmp_path / "papers",), shut_files=(".env",), shut_folders=("secrets",))
+        args = json.loads(open(limits=limits).hears("args"))
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
+        shut = [rule for rule in rules["deny"] if rule.startswith("Read(")]
+        assert [rule.split("/papers/")[1] for rule in shut] == [f"**/{claude._any_case('.env')})", f"**/{claude._any_case('secrets')}/**)"]
+        assert not any("papers" in rule for rule in rules["allow"])  # ae answers each time, so it can be taken back
+
     def sandbox(self, agent):
         args = json.loads(agent.hears("args"))
         settings = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))
@@ -307,9 +316,25 @@ class TestClaude(SessionContract):
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),
         ("Glob", {"pattern": "../keys/*", "path": "src/a"}, "src/a/../keys/*"), ("Glob", {"pattern": "a/../../keys/*"}, "a/../../keys/*"),
         ("Glob", {"pattern": "docs/papers/*"}, "docs/papers/*"), ("Glob", {"pattern": "{../keys,a}/*"}, "{../keys,a}/*"),
-        ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Bash", {"command": "ls /etc"}, "")])
+        ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Glob", {"pattern": "..", "path": "src"}, "src/.."), ("Bash", {"command": "ls /etc"}, "")])
     def test_a_question_says_where_a_search_looks(self, name, given, where):
         assert claude._question("q", name, given, SimpleNamespace(decision_reason="")).where == where
+
+    @pytest.mark.parametrize("name, given, place, then", [
+        ("Read", {"file_path": "/ours/link", "limit": 5}, "/ours/a", {"file_path": "/ours/a", "limit": 5}),
+        ("Grep", {"pattern": "x", "path": "/ours/link"}, "/ours/a", {"pattern": "x", "path": "/ours/a"}),
+        ("Glob", {"pattern": "*.md", "path": "/ours/link"}, "/ours/a", {"pattern": "*.md", "path": "/ours/a"}),
+        ("Glob", {"pattern": "b/c.md", "path": "/ours/link"}, "/ours/a/b/c.md", {"pattern": "c.md", "path": "/ours/a/b"}),
+        ("Glob", {"pattern": "/ours/a/*"}, "", {"pattern": "/ours/a/*"}), ("Bash", {"command": "cat /ours/a"}, "", {"command": "cat /ours/a"})])
+    def test_a_yes_can_say_where_it_really_is(self, name, given, place, then):
+        """So that a link that's changed meanwhile isn't followed."""
+        said = []
+        session = SimpleNamespace(
+            _talks=True, _program=SimpleNamespace(has_gone=lambda: False), _given={"q": given},
+            _waiting={"q": SimpleNamespace(done=lambda: False, set_result=said.append)}, _loop=SimpleNamespace(call_soon_threadsafe=lambda run: run()))
+        asked = claude._question("q", name, given, SimpleNamespace(decision_reason=""))
+        claude.ClaudeSession._answer(session, asked, sessions.Answer(yes=True, place=place))
+        assert said[0].updated_input == then
 
     LOOP = {"command": "for one in *; do ls $one; done"}
 

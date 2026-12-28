@@ -88,8 +88,13 @@ def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
     assert "no `cd` before it, nothing joined to it with `;`, `&&` or `|`" in told
     assert "say which folder you need and what for, and end your turn" in told
     # Outside, each look is a question. So there it's one line, and one that ae has plain words for.
-    line = "ls -R ../papers; cat ../papers/*.md; git -C ../shop-beds status; git -C ../shop-beds diff"
-    assert f"`{line}`" in told
+    assert "`ls -R ../papers; cat ../papers/*.md`" in told and "another folder in a line of its own" in told
+
+
+def test_a_lead_is_told_which_folders_are_open_to_it():
+    assert lead.opened([]) == []
+    (told,) = lead.opened(["/ours/papers", "/ours/letters"])
+    assert "- /ours/papers\n- /ours/letters\n" in told and "for reading only" in told and "is still a question: git, and every command in a worktree" in told
 
 
 def test_is_told_which_files_are_shut_and_not_all_of_very_many():
