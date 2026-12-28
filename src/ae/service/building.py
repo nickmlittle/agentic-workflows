@@ -7,7 +7,7 @@ from typing import Any
 
 from ae import agents
 from ae.errors import AeError
-from ae.service import checks, workers
+from ae.service import checks, shut
 from ae.service.known import _same, with_folders
 
 
@@ -19,7 +19,7 @@ def seen(project: dict[str, Any]) -> dict[str, Any]:
 
 def _secrets(folder: Path) -> list[Path]:
     try:
-        return workers.env_files(folder)
+        return shut.inside(folder)
     except (AeError, OSError):
         return []
 

@@ -516,14 +516,14 @@ def _profile(start: Start, name: str, program: Path, here: bool = True) -> dict[
     box = start.limits.sandbox
     files = {str(_real(path)): "write" for path in box.writes}
     files.update({str(_real(path)): "read" for path in box.keeps})
-    files.update({str(_real(path)): "deny" for path in box.hides})
+    files.update({_as_named(str(_real(path))): "deny" for path in box.hides})
     for place in map(_real, box.hides):
         if place in _real(program).parents:  # its own tools for files are the same program, in the sandbox
             files[str(place / _real(program).relative_to(place).parts[0])] = "read"
     if MAC:  # what's typed in the owner's terminals. That shuts one that a command opens for itself too
         files["/dev/ttys*"] = "deny"
     for folder in box.hides_in:
-        files.update({f"{_real(folder).as_posix()}/**/{name}": "deny" for name in box.hides_named})
+        files.update({f"{_as_named(_real(folder).as_posix())}/**/{name}": "deny" for name in box.hides_named})
     # Not tried on Windows, so not there.
     here = here and box.localhost and not box.network and not WINDOWS
     return {
@@ -539,6 +539,11 @@ def _profile(start: Start, name: str, program: Path, here: bool = True) -> dict[
                                      "set": dict(start.env)},
         **({"windows": {"sandbox": "elevated"}} if WINDOWS else {}),
     }
+
+
+def _as_named(place: str) -> str:
+    """Codex takes `app/[id]` for a pattern, which isn't that folder."""
+    return place.replace("[", "[[]")
 
 
 def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) -> Asks | None:

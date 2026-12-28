@@ -189,6 +189,13 @@ def test_the_merge_question_names_one_commit_and_keeps_apart_who_says_what():
     assert "a41c0de" in asks["options"][0]["label"]
 
 
+def test_the_merge_question_names_files_that_may_hold_a_secret_apart_and_says_nothing_without_any():
+    assert the_merge(merge())["secret"] == []
+    there, gone = the_merge(merge(secrets=[{"name": "server.pem", "gone": False}, {"name": "a.key", "gone": True}]))["secret"]
+    assert there == {"names": ["server.pem"], "text": "By its name, this file may hold a secret. A yes puts it into main."}
+    assert gone["names"] == ["a.key"] and "earlier commits of this work still have it" in gone["text"]
+
+
 def test_what_nobody_checked_is_said_once_however_many_agents_say_it():
     same = [{"stage": stage, "text": "A real payment."} for stage in ("build", "fix", "second review")]
     assert [one["text"] for one in the_merge(merge(unchecked=same))["nobody"]].count("A real payment.") == 1
