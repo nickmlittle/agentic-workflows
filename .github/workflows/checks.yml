@@ -74,7 +74,7 @@ jobs:
           TESTS: ${{ steps.tests.outputs.took }}
         run: python3 scripts/checks/times.py linux report.xml
 
-  # Starting a program takes far longer there, so three machines share the tests.
+  # Starting a program takes far longer there, so four machines share the tests.
   windows:
     name: Windows / ${{ matrix.part }}
     runs-on: windows-latest
@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false # so that each says all that's wrong
       matrix:
-        part: ["1/3", "2/3", "3/3"]
+        part: ["1/4", "2/4", "3/4", "4/4"]
     outputs:
       over: ${{ steps.times.outputs.over }}
     steps:

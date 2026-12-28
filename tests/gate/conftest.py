@@ -152,6 +152,7 @@ class World(Bench):
         else:
             assert self.main() == sha and not self.github.asked
         assert self.ticket.status == "done" and self.work.task["tidied"] == "yes" and not self.folder.exists()
+        assert not self.git("branch", "--list", self.work.task["branch"], cwd=self.repo)
         assert not self.open_questions()
 
 
