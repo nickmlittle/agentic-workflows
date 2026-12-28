@@ -189,7 +189,7 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **Designs to try come in the talk too**, one to three at a time. No agent makes them yet: this is the place for them. Each has a card, and opens in the page: one at a time or side by side, at the size of a phone or a laptop, or in the whole window. No agent has seen them, so you look yourself, and beside the design it says at what first. An older version stays what it was, and can still be opened. If one doesn't open, `ae` says so there and the others go on.
 
-A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it can't reach `ae` or anything of yours. Not every browser can be made to keep it from the internet. In one that doesn't say it does, a design's scripts are off, so you see how it looks and can't try it. Nothing switches them on there: open `ae` in a browser that does say it. Don't type anything secret in a design.
+A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it can't reach `ae` or anything of yours. It works in every browser. The page's rules keep it from the internet too, but not in every way: one that's made to do harm could get round them, with what you type in it. So don't type anything secret in a design. One that takes the keyboard while it's in the talk isn't shown there, so that it doesn't get what you write to the lead. You can still try it.
 
 **Type "/" to see the commands**, each with what it does.
 

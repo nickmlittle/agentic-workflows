@@ -121,34 +121,12 @@ def test_that_the_browser_stopped_it_on_its_way_is_said_too():
     assert got[1:] == [[], ["It tried to go to another address, and the browser stopped it."]]
 
 
-def test_without_its_scripts_a_design_is_only_looked_at_and_a_failure_that_ae_kept_stays():
-    got = played("""
-        await passes(1000); for (const one of frames(log)) await word(one, 'shown');
-        out.push(names(log), log.textContent);
-        await click("doesn't openB. Way B", log); await word(frames()[0], 'shown'); await passes(20000);
-        out.push(names(), over(), el('trystate').textContent, el('about').textContent, failures());
-        await pressed('Escape'); out.push(names(log), log.textContent.includes("See what's wrong"));
-    """, [a_set(failed={"B": "shops is not defined"})], holds=False)
-    assert got[0] == ["A", "C"]
-    assert "Two to look at, and one that doesn't open: The list" in got[1] and "Look at A" in got[1] and "to try" not in got[1]
-    assert got[2:5] == [["B"], [], "Two to look at, and one that doesn't open"]
-    for words in ("It didn't open the last time that its scripts ran.", "What ae kept of that: shops is not defined", "An empty one may need its scripts."):
-        assert words in got[5], words
-    assert got[6:] == [[], ["A", "C"], True]
-
-
 def test_a_failure_stays_while_the_design_is_opened_again_and_goes_once_it_opened():
     got = played("""
         const state = () => out.push(el('trystate').textContent);
         await click("doesn't openB. Way B", log); state(); await word(frames()[0], 'opened'); state();
     """, [a_set(failed={"B": "Oh"})])
     assert got == ["Two to try, and one that doesn't open", "Three to try"]
-
-
-def test_silence_without_its_scripts_is_not_kept_as_nothing_there_could_take_it_back():
-    got = played("await passes(1000); await click('A. Way A', log); await passes(10100); out.push(over().length, failures());"
-                 "await click('Try again', stage()); await word(frames()[0], 'shown'); out.push(over().length, el('trystate').textContent);", [a_set()], holds=False)
-    assert got == [1, [], 0, "Three to look at"]
 
 
 def test_one_that_was_closed_for_another_version_says_nothing_afterwards():
@@ -190,8 +168,8 @@ def test_an_older_version_can_be_opened_and_says_that_there_is_a_newer_one():
         await click('See version 2', el('about')); out.push(frames().map((one) => one.attrs.src), el('about').textContent.includes('This is version'));
         el('tools').querySelector('select').onchange({ target: { value: 's1' } }); await settle(); out.push(frames()[0].attrs.src);
     """, [a_set(), a_set("s2", 2)])
-    assert got[0] == "/design/s1-A-word#run" and "This is version 1. Version 2 is ready." in got[1] and "version 1" in got[2]
-    assert got[3:] == [["/design/s2-A-word#run"], False, "/design/s1-A-word#run"]
+    assert got[0] == "/design/s1-A-word" and "This is version 1. Version 2 is ready." in got[1] and "version 1" in got[2]
+    assert got[3:] == [["/design/s2-A-word"], False, "/design/s1-A-word"]
 
 
 def test_starting_again_the_whole_window_and_escape():
@@ -270,7 +248,7 @@ def test_each_state_to_try_has_designs_that_can_be_shown(shown, state):
             for script in re.findall(r"<script>(.*?)</script>", text, re.S):
                 done = subprocess.run([NODE, "--check", "-"], input=script, capture_output=True, text=True, encoding="utf-8")
                 assert done.returncode == 0, done.stderr
-    if state == "unopened":  # so one doesn't open in any browser, also where no scripts run
+    if state == "unopened":
         assert "isn't in commit" in Requests(store, None).design(kept[0][0]["id"], "C")["problem"]
     if state == "versions":
         assert "By aisle, version 2" in kept[1][1]["A"] and "version 2" not in kept[0][1]["A"]

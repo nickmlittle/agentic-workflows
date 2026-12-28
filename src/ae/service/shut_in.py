@@ -1,9 +1,9 @@
 """How a design is shut in. It's code that an agent wrote, so it's taken to be hostile.
 
 The browser does it, by what's sent with a design: it runs its own scripts, in an origin that's nobody's, and gets no
-network, no storage and no way to ae's page. `docs/designs-shut-in.md` says what each rule is for, and what a browser
-can't be made to stop. There are two frames: ae's page shows a page of ae's own, and that one shows the design. The one
-in the middle keeps the design from leading itself anywhere.
+network by these rules, no storage and no way to ae's page. `docs/designs-shut-in.md` says what each rule is for, and what
+isn't held: WebRTC, in most browsers. There are two frames: ae's page shows a page of ae's own, and that one shows the
+design. The one in the middle keeps the design from leading itself anywhere.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def policy(address: str) -> str:
         "media-src data: blob:", "font-src data:", "connect-src 'none'", "frame-src 'none'", "worker-src 'none'",
         "object-src 'none'", "base-uri 'none'", "form-action 'none'", f"frame-ancestors {address}",
         "sandbox allow-scripts",  # so it's as shut in without the page's frame around it
-        "webrtc 'block'",  # not every browser knows this one, and there a design's scripts are off: see `page/designs.js`
+        "webrtc 'block'",  # few browsers know this one, and in the others a design can get round the rest by it
     ))
 
 

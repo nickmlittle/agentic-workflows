@@ -97,8 +97,8 @@ STATES = {
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
-    "unopened": "Three designs. One goes wrong once its scripts run, and one's file isn't there, which shows in any browser",
-    "hostile": "A design that tries each way out, and shows for each whether it got out. Not in a browser where its scripts stay off",
+    "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
+    "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
@@ -204,7 +204,7 @@ DESIGNS = {
     "broken": ("By shop", "A list for each shop.", "It's good for two shops in one trip.", "You have to say which shop has what.", ["Does it open at all?"]),
     "gone": ("By shelf", "Where each thing is kept at home.", "You see what you have already.", "It's a lot to fill in first.", ["Does it say why it doesn't open?"]),  # and no file
     "hostile": ("A design that tries to get out", "It tries each way out of its frame, and shows how that went.", "You see it in your own browser.",
-                "It isn't much of a shopping list.", ["Does any line say \"GOT OUT\"? None should.", "Then try each button at the end. Does ae say that your browser stopped it?"]),
+                "It isn't much of a shopping list.", ["Does any line say \"GOT OUT\"? Only one about WebRTC may.", "Then try each button at the end. Does ae say that your browser stopped it?"]),
 }
 SETS = {  # for each version its designs, the pick, and what the lead says
     "design": [(("aisles",), "", "It's a small thing, so there's one.")],
