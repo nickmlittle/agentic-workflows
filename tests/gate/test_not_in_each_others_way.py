@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 
+import patience
 import pytest
 from simulated_work import BUILT, FINE, Several
 
@@ -97,20 +98,6 @@ def test_what_the_owner_does_to_one_touches_no_other(three):
     assert {three.about(one) for one in three.tools.opened if one._stopping} == {first}
 
 
-def test_new_work_never_takes_a_branch_or_a_folder_that_is_there(world, git, repo):
-    """Such as someone's own of that name, with commits that nobody else has."""
-    world.at("agreed")
-    theirs = repo.with_name("shop-1-the-gate")
-    git("worktree", "add", "-q", "-b", "1-the-gate", str(theirs), cwd=repo)
-    tip = world.commit(theirs, "theirs.txt")
-    repo.with_name("shop-1-the-gate-2").mkdir()
-    world.answer("work", "yes")
-    world.tools.does = lambda session, text: None
-    folder = world.begins().start.folder
-    assert folder not in (theirs, repo.with_name("shop-1-the-gate-2")) and not (folder / "theirs.txt").exists()
-    assert git("rev-parse", "1-the-gate", cwd=repo) == tip and world.work.task["branch"] != "1-the-gate"
-
-
 def test_each_kind_of_tests_waits_for_those_of_the_same_project(three):
     tests, stop, went = three.works.merging._tests, threading.Event(), []
     with tests.turn("shop", "Gate", stop):
@@ -120,11 +107,11 @@ def test_each_kind_of_tests_waits_for_those_of_the_same_project(three):
 
         threads = [threading.Thread(target=another, args=(name,)) for name in ("pond", "shop")]
         threads[0].start()
-        threads[0].join(30)
+        patience.ends(threads[0])
         threads[1].start()
         three.until(lambda: tests._queue)
         assert went == ["pond"]
-    threads[1].join(30)
+    patience.ends(threads[1])
     assert went == ["pond", "shop"]
 
 

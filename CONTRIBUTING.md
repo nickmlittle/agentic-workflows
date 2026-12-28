@@ -11,13 +11,13 @@ uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about half a minute on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
+`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about 45 seconds on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
 
 | When | What runs |
 | --- | --- |
-| Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. For documents only, just the privacy check |
+| Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Four machines share it on Windows, where the files marked `night_on_windows` wait for the night. For documents only, just the privacy check |
 | It touches installing | The real installer on Windows too |
-| Each night, if main changed | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
+| Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
 | By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
 
@@ -31,11 +31,11 @@ Only what must never go wrong, one file for each:
 
 | In `tests/gate` | What must never happen |
 | --- | --- |
-| `test_only_what_was_approved_is_merged.py`, `test_rules_*.py` | Main gets something that the owner didn't say yes to, or gets it twice |
-| `test_nothing_is_lost.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py` | Work, files, words or records are gone |
-| `test_worker_limits.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py` | An agent does, reads or sends what it may not |
+| `test_only_what_was_approved_is_merged.py`, `test_merging_guards.py`, `test_rules_*.py` | Main gets something that the owner didn't say yes to or that wasn't checked, or gets it twice. Or something goes to another place than origin |
+| `test_nothing_is_lost.py`, `test_finish_loses_nothing.py`, `test_tidying_loses_nothing.py`, `test_trying_guards.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py` | Work, files, words or records are gone |
+| `test_worker_limits.py`, `test_engine_guards.py`, `test_page_to_agents.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py` | An agent does, reads or sends what it may not, or goes on after the owner stopped it |
 | `test_not_in_each_others_way.py`, `test_service_sharing.py` | Two agents, or two programs, change the same thing |
-| `test_it_comes_back.py` | After `ae` was ended, something is lost, done twice or doesn't go on |
+| `test_it_comes_back.py`, `test_leftovers.py` | After `ae` was ended, something is lost, done twice or doesn't go on |
 | `test_privacy_check.py` | Something personal gets into this repo |
 | `test_app.py`, `test_sessions.py`, `test_service_leads.py`, `test_service_work.py`, `test_service_copies.py`, `test_page_rules.py`, `test_page_work.py`, `test_plain.py`, `test_ticket_commands.py` | It doesn't work at all |
 | `test_needs.py`, `test_ready.py`, `test_workflows.py`, `test_parts.py`, `test_night.py` | The checks themselves let something through |
@@ -52,7 +52,15 @@ GitHub starts a night when it has time. That can be hours late, so there are thr
 python3 scripts/checks/night.py
 ```
 
-It says how the last night went and which jobs failed, or that there was none. `Last night` says the same on main after each merge. If only a machine was missing, or none came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test.
+It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. If only a machine was missing, or none came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
+
+### A release
+
+Only a commit that passed every test, on every system, gets a tag. Ask first, and if it hasn't, start a night and wait for it:
+
+```sh
+python3 scripts/checks/night.py of origin/main
+```
 
 ### Tests for the new engine
 
@@ -65,6 +73,7 @@ The marks:
 | Mark | For |
 | --- | --- |
 | `timing` | What depends on how fast things go. At night it runs five times over |
+| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git a lot and what it checks is the same on every system |
 | `old` | What only protects the terminal ae. Never on Linux, where that never ran. Not for new tests |
 | `unheld` | What a Mac's sandbox refuses: looking at other programs with `ps`, or having a sandbox of its own. It's skipped in there, which is where `ae` runs the checks of a change to itself, and runs everywhere else |
 

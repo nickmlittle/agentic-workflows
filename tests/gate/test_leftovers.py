@@ -7,6 +7,7 @@ import os
 import signal
 import threading
 
+import patience
 import pytest
 
 from ae.sessions import program
@@ -61,6 +62,6 @@ def test_an_agent_carries_the_mark_by_which_it_is_found(tmp_path):
     said, over = [], threading.Event()
     program.Program(["/bin/sh", "-c", f'echo "${program.MARK} $AE_AGENT"'], tmp_path, "14-gate", said.append,
                     lambda code: over.set(), spoken_to=False)
-    assert over.wait(30)
+    patience.comes(over)
     mark, name = "".join(said).split()
     assert program.OF_AE.search(f"{program.MARK}={mark}")[1] == str(os.getpid()) and name == "14-gate"
