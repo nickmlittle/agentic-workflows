@@ -86,16 +86,20 @@ def test_it_stops_when_it_is_told_to(home, how):
 
 
 def test_it_stops_at_whatever_moment_it_is_told_to(home, tmp_path):
-    # Told at each line that the main thread comes to, from the open page on. So also at one where it has a lock,
-    # which it can't take again: a handler that needs the same lock never comes back. Until the handler is taken away.
+    # Told once, at the first line that the main thread comes to after the page opened, then in another run at the
+    # second, and so on. So also at one where it has a lock, which it can't take again: a handler that needs the
+    # same lock never comes back.
     code = """
-import signal, sys, webbrowser
+import signal, sys, types, webbrowser
 from ae.commands import app
 from ae.sessions import program
 
 def tell(frame, event, _):
-    if event == "line" and signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
-        signal.raise_signal(signal.SIGINT)
+    global left
+    if event == "line":
+        left -= 1
+        if not left:
+            signal.raise_signal(signal.SIGINT)
     return tell
 
 def opened(url):
@@ -106,8 +110,13 @@ def opened(url):
 
 program.end_leftovers = lambda: None  # as above
 webbrowser.open = opened
-app.run(18138)
-sys.settrace(None)
+app.time = types.SimpleNamespace(sleep=lambda _: None)  # so that it's quick
+for line in range(1, 16):
+    print("line", line, flush=True)
+    left = line
+    app.run(18138)
+    sys.settrace(None)
+    assert left <= 0
 print("ended")
 """
     said = tmp_path / "said"
