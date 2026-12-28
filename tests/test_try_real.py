@@ -372,6 +372,20 @@ def test_ctrl_c_stops_it(script, checkout, home, capsys):
     assert not app._address_file().exists()
 
 
+def test_how_long_everything_took_comes_from_its_own_records(script, checkout, home, monkeypatch, capsys):
+    monkeypatch.setattr(script, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(owner, "can_be_asked", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["try_real.py", "--times", str(home / "times.csv")])
+    own = home / "ae-real"
+    own.mkdir()
+    (own / script.MADE).touch()
+    store = Store(own / "data" / "service" / "ae.db")
+    store.over(store.begins("push"), "finished")
+    store.close()
+    assert script.main() == 0 and "1 row:" in capsys.readouterr().out
+    assert "push" in (home / "times.csv").read_text(encoding="utf-8")
+
+
 def test_the_script_can_be_read_about_without_starting_it(home):
     done = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
     assert done.returncode == 0 and "real main" in done.stdout

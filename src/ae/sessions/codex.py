@@ -83,7 +83,8 @@ class CodexSession(Session):
         self._profile = f"{PROFILE}-{new_id()}"  # so that no settings are there for it already
         self._idle = threading.Event()
         self._sending = threading.Lock()
-        self._tokens = [0, 0]
+        self._tokens = [0, 0, 0]  # in, out, and of those that went in the cached ones
+        self._model = self._thinks = ""
         self._limits: dict[int, dict[str, float]] = {}
         # What it says while it starts waits until the start is over.
         self._program = Program([str(path), "app-server"], start.folder, start.name, self._hear, self._gone,
@@ -136,6 +137,8 @@ class CodexSession(Session):
             begun = self._request(
                 "thread/start", {**wanted, **({"dynamicTools": tools} if tools else {})}, STARTS_WITHIN
             )
+        self._model = str(begun.get("model") or "")
+        self._thinks = str(self._effort.get("effort") or begun.get("reasoningEffort") or "")
         if start.limits.never and not self._hook(begun["thread"]["id"], "trusted"):
             raise AeError("This version of Codex can't be kept from what a lead may not do.",
                           "Update Codex, or choose Claude Code in `ae setup`.")
@@ -348,7 +351,7 @@ class CodexSession(Session):
         if method == "turn/started":
             with self._lock:
                 self._turn = given["turn"]["id"]
-                self._tokens = [0, 0]
+                self._tokens = [0, 0, 0]
                 self._idle.clear()
                 self._turn_begins()
         elif method == "item/agentMessage/delta":
@@ -361,6 +364,9 @@ class CodexSession(Session):
             last = given["tokenUsage"]["last"]
             self._tokens[0] += last["inputTokens"]
             self._tokens[1] += last["outputTokens"]
+            self._tokens[2] += last.get("cachedInputTokens") or 0
+        elif method == "model/rerouted":
+            self._model = str(given["toModel"])
         elif method == "account/rateLimits/updated":
             self._allowance(given["rateLimits"])
         elif method == "serverRequest/resolved":
@@ -413,7 +419,8 @@ class CodexSession(Session):
                     self._drop(question)
             limits = tuple(self._limits[hours] for hours in sorted(self._limits))
             if self._in_turn:
-                self._tell(Used(*self._tokens, limits))
+                into, out, cached = self._tokens
+                self._tell(Used(into, out, limits, cached, self._model, self._thinks))
             error = turn.get("error") or {}
             why, info = str(error.get("message") or ""), error.get("codexErrorInfo")
             if turn["status"] == "interrupted":

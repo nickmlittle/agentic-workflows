@@ -234,6 +234,40 @@ STEPS: tuple[tuple[str, ...], ...] = (
         # The last status that ae gave its ticket.
         """ALTER TABLE task ADD COLUMN ticket_is TEXT NOT NULL DEFAULT ''""",
     ),
+    (
+        # How long everything takes. What has a record of its own only needs the times that weren't kept:
+        # when an agent's action was over, and when a question wasn't open any more without an answer.
+        """ALTER TABLE entry ADD COLUMN ended TEXT""",
+        """ALTER TABLE decision ADD COLUMN withdrawn TEXT""",
+        # All else is one of these, whatever it is, so a new kind needs no new table. `how` is `going` until
+        # it's over. One that ae was killed in is `lost`, and nobody knows when it ended. `used` is what a turn
+        # took. What a command was or what anyone said is never in here. Pages aren't told of these.
+        """CREATE TABLE span (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            what TEXT NOT NULL,
+            project TEXT REFERENCES project (id),
+            task TEXT REFERENCES task (id),
+            stage TEXT REFERENCES stage (id),
+            session TEXT REFERENCES session (id),
+            began TEXT NOT NULL,
+            ended TEXT,
+            how TEXT NOT NULL,
+            used TEXT
+        )""",
+        """CREATE INDEX span_going ON span (session) WHERE how = 'going'""",
+        # The checks that ae ran before this. Those that it was stopped in have no times.
+        """INSERT INTO span (id, kind, what, project, task, stage, began, ended, how)
+            SELECT * FROM (
+                SELECT 'before-' || evidence.id, 'checks', '', task.project, task.id, evidence.stage,
+                    strftime('%Y-%m-%dT%H:%M:%fZ', evidence.made, '-' || json_extract(data, '$.seconds') || ' seconds')
+                        AS began,
+                    evidence.made, CASE WHEN passed THEN 'passed' ELSE 'failed' END
+                FROM evidence JOIN task ON task.id = evidence.task
+                WHERE kind = 'checks' AND json_extract(data, '$.seconds') > 0
+                ORDER BY evidence.rowid
+            ) WHERE began IS NOT NULL""",
+    ),
 )
 
 

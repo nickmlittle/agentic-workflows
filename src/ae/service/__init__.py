@@ -120,6 +120,7 @@ class Service:
                 raise AeError("ae is running already.", "Use that one, or stop it first.")
             self.store = Store(folder / "ae.db")
             opened.callback(self.store.close)
+            opened.callback(self.store.over, self.store.begins("ae"), "finished")
             self.runner = make_runner(self.store)
             opened.callback(self.runner.close)
             self.server = Server(page, self.store, self.runner, port, self._show)
