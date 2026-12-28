@@ -41,7 +41,9 @@ const seen = (work, kind, attempt) => work.evidence.findLast((one) => one.kind =
 const sawIn = (work, stage, kind) => work.evidence.findLast((one) => one.kind === kind && one.stage === stage.id);
 const NOW = { build: 'Building', fix: 'Fixing' };
 /** Only ae's tests are going: whoever was at this stage is done. */
-const onlyTests = (work) => Boolean(work.checking) && work.attempts.at(-1)?.state !== 'going';
+/** What it waits for besides the owner, in ae's words. Its tests can wait by themselves, while someone is at work. */
+export const waitsIn = ({ task: { turn } }, tests) => (turn && (turn.for === 'tests') === tests ? turn.words.replace(/^It waits/, 'Waits').replace(/\.$/, '') : '');
+const onlyTests = (work) => Boolean(work.checking || waitsIn(work, true)) && work.attempts.at(-1)?.state !== 'going';
 export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast(reviews);
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
@@ -90,7 +92,7 @@ const skipped = (work, stage) => (stage.skipped_by ? 'You said that it can be' :
 
 /** How a stage is, and that in a few words. `question` is what's open about the work, `down` whether ae isn't running,
  *  `turn` the title of the work that goes first, and `until` when a limit is over. */
-export function stands(work, stage, { question, down, turn, until } = {}) {
+export function stands(work, stage, { question, down, until } = {}) {
   if (stage.state === 'skipped') return { how: 'skipped', words: `Skipped. ${skipped(work, stage)}` };
   if (stage.state === 'done') return { how: roleOf(stage) === 'builder' && !(commandOf(work) && sawFor(work, stage.sha)?.passed) ? 'unsure' : 'done', words: cameOfIt(work, stage) };
   if (stage !== current(work)) return { how: 'waiting', words: waitsFor(work, stage) };
@@ -103,7 +105,7 @@ export function stands(work, stage, { question, down, turn, until } = {}) {
   if (why === 'stopped') return { how: why, words: 'Stopped' };
   if (why === 'limit') return { how: why, words: until ? `Waits until ${until}` : 'Waits for the usage limit' };
   if (why === 'refused') return { how: why, words: 'You said no. Nothing was merged' };
-  if (turn) return { how: 'turn', words: `Waits until "${turn}" is over` };
+  if (waitsIn(work, false)) return { how: 'turn', words: waitsIn(work, false) };
   return { how: 'going', words: 'Going on now' };
 }
 export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], halfway: ['■', ''], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], off: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
@@ -151,7 +153,7 @@ export function log(work, stage, entriesOf, decisions, down = false) {
   const tries = triesOf(work, stage), role = roleOf(stage), list = [];
   tries.forEach((one, i) => {
     const entries = entriesOf(one), next = tries[i + 1], tell = (id, text, bad = false) => list.push({ id: `${one.id}-${id}`, k: 'said', text, bad, at: Date.parse(one.ended || one.began) });
-    const drawn = items(entries, decisions, one.state === 'going' && !down).flatMap(withoutRefused), NOTES = { interrupted: 'You stopped it, and everything it had started. Its files are kept.', 'ae stopped': 'Cut off when ae stopped.', limit: 'Cut off by the usage limit. Its files are kept.' };
+    const drawn = items(entries, decisions, one.state === 'going' && !down && !waitsIn(work, false)).flatMap(withoutRefused), NOTES = { interrupted: 'You stopped it, and everything it had started. Its files are kept.', 'ae stopped': 'Cut off when ae stopped.', limit: 'Cut off by the usage limit. Its files are kept.' };
     let cut = false;
     for (const it of drawn) {
       if (it.k !== 'note') { list.push(it.id === 'thinking' ? { ...it, id: `thinking-${one.id}` } : it); continue; }
@@ -266,7 +268,7 @@ function testsOf(work) {
     return main;
   };
   for (const ran of work.evidence) if (ran.kind === 'checks' && stageOf(work, whileAt(work, ran))) whose({ stage: ran.stage, sha: ran.sha, at: whileAt(work, ran), made: ran.made }).runs.push(ran); // not from before what was agreed changed
-  if (work.checking) {
+  if (work.checking || waitsIn(work, true)) {
     const last = work.attempts.at(-1), at = stageOf(work, last?.stage)?.id || now.id, there = work.evidence.findLast((one) => one.kind === 'look' || one.kind === 'main' && one.passed);
     Object.assign(whose({ stage: now.id, sha: there?.sha, at }), { now: true, at, on: there?.sha });
   }
@@ -274,7 +276,7 @@ function testsOf(work) {
 }
 function testsStep(work, its, down) {
   const { after, runs } = its, last = runs.at(-1), step = { id: its.id, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed && !one.data.cut).length, why: '', sha: its.on || last?.sha || '' };
-  if (its.now) return { ...step, how: down ? 'cut' : 'going' };
+  if (its.now) return { ...step, how: down ? 'cut' : work.checking ? 'going' : 'turn', why: work.checking ? '' : waitsIn(work, true) };
   if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : last.data.cut ? 'halfway' : 'failed' };
   const before = after && work.stages.slice(0, work.stages.indexOf(after)).findLast((one) => builds(one) && one.state === 'done');
   const known = after?.state === 'done' && sawFor(work, after.sha), passed = before && sawFor(work, before.sha)?.passed;
@@ -307,7 +309,7 @@ export const testsBeside = (work) => Boolean(work.checking) || stepsOf(work).som
 /** The step that the work is at. With a review and the tests at once it's the review: somebody can be talked to there,
  *  and what it found stays on screen until both are over. */
 export function stepNow(work, columns) {
-  const all = columns.flat(), others = all.filter((one) => one.kind !== 'tests'), going = all.find((one) => one.kind === 'tests' && ['going', 'cut'].includes(one.how));
+  const all = columns.flat(), others = all.filter((one) => one.kind !== 'tests'), going = all.find((one) => one.kind === 'tests' && ['going', 'cut', 'turn'].includes(one.how));
   if (work.task.state === 'done') return all.at(-1);
   return others.find((one) => ['asks', 'stopped', 'refused', 'ended', 'limit', 'turn'].includes(one.how)) || others.find((one) => ['going', 'cut'].includes(one.how))
     || (going && (besideOf(columns, going) || going)) || all.findLast((one) => one.how !== 'waiting') || all[0];
@@ -548,12 +550,14 @@ export function whoLine(workflow) {
 }
 
 /* ---- the line above the conversation. It changes when a stage does, and not in between ---- */
-export function line(work, { question, down, turn, until, clock = String, seen: known } = {}) {
+export function line(work, { question, down, until, clock = String, seen: known } = {}) {
   const { task } = work, stage = current(work);
-  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do))) return null;
+  const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since
+  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !(work.switch === null && approved))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
-  const now = stands(work, stage, { question, down, turn, until });
-  const words = { stopped: `${nameOf(stage.name)}, stopped by you`, limit: `${nameOf(stage.name)}, ${small(now.words)}`, refused: 'You said no to the merge', going: onlyTests(work) ? `Running all the tests, since ${clock((work.asked || 0) - work.checking.seconds * 1000)}` : `${nowDoing(work, stage)}${work.checking ? ' and the tests' : ''}${triesOf(work, stage).length ? `, since ${clock(Date.parse(stage.began || triesOf(work, stage)[0].began))}` : ''}` }[now.how] || now.words;
+  const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
+  if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };
+  const words = { stopped: `${nameOf(stage.name)}, stopped by you`, limit: `${nameOf(stage.name)}, ${small(now.words)}`, refused: 'You said no to the merge', going: onlyTests(work) ? `Running all the tests, since ${clock((work.asked || 0) - work.checking.seconds * 1000)}` : `${nowDoing(work, stage)}${work.checking ? ' and the tests' : ''}${triesOf(work, stage).length ? `, since ${clock(Date.parse(stage.began || triesOf(work, stage)[0].began))}` : ''}${tests && `. ${tests}`}` }[now.how] || now.words;
   return { how: now.how, words, stage };
 }
 

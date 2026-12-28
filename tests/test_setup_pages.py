@@ -348,10 +348,10 @@ def test_a_list_opens_on_the_answer_there_is_and_esc_keeps_it(shop):
     assert load_settings().for_tool("standin") == mine
 
 
-def test_agents_at_once_says_that_it_is_for_each_project(in_setup):
+def test_agents_at_once_says_what_it_counts(in_setup):
     here = in_setup().choose("Agents at once")
 
-    assert "How many may be open at once in each project?" in here.text
+    assert "for each project in a terminal, and over all projects on the page" in " ".join(here.text.split())
     assert "Leads, reviewers and quick tasks don't count." in here.text
 
 

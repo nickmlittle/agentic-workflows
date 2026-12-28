@@ -76,8 +76,9 @@ def test_nothing_of_a_piece_of_work_can_begin_where_work_is_off():
     assert workflow.why_not_start(made.work, "a" * 40) == workflow.OFF_HERE
     for kind in decisions.ABOUT_WORK:
         assert workflow.why_not_ask(made.work, kind), kind
-    assert going.turn([made.work]) is None
-    assert "switched off" in going.in_a_line(made.work, False)
+    made.decisions[-1]["answered"] = "2026-01-01"
+    assert not going.turns([made.work], 3)
+    assert "switched off" in going.in_a_line(made.work)
 
 
 def test_an_approval_from_when_it_was_on_makes_no_worktree():
@@ -107,7 +108,7 @@ def test_the_first_worktree_waits_for_the_checks_to_have_been_tried(outcome, do,
     made.decisions[-1]["answered"] = "2026-01-01"
     refused = workflow.why_not_place(made.work)
     assert why in refused and bool(refused) == bool(why)
-    assert bool(going.turn([made.work])) == (do == workflow.PLACE)  # and nobody else waits for that
+    assert bool(going.turns([made.work], 3)) == (do == workflow.PLACE)  # and nobody else waits for that
 
 
 def test_with_nothing_to_run_there_is_nothing_to_wait_for():

@@ -7,6 +7,7 @@ told, so a test sees each moment, and can end ae at any of them.
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from simulated_leads import Simulated
 
@@ -188,7 +189,7 @@ class Bench:
         """Until it waits for the owner, or for an agent that isn't done."""
         for _ in range(200):
             self.works.go_on()
-            agent, beside = self.works._agent, self.works._beside
+            agent, beside = self.agent, self.beside
             if agent and not agent._worker.wait(10):
                 raise AssertionError("the agent never ended")
             if beside:
@@ -198,14 +199,23 @@ class Bench:
                 with self.works._new:
                     if not self.works._woken:
                         return
-                    self.works._woken = False
+                    self.works._woken.clear()
         raise AssertionError(f"it never ends: {workflow.next_step(self.work)}")
+
+    @property
+    def agent(self):
+        """One that is at work now."""
+        return next((one.agent for one in self.works._all_lanes() if one.agent), None)
+
+    @property
+    def beside(self):
+        return next((one.beside for one in self.works._all_lanes() if one.beside), None)
 
     def begins(self):
         """Until an agent is at work that isn't done by itself."""
         before = self.tools.opened
         self.works.go_on()
-        assert self.works._agent, workflow.next_step(self.work)
+        assert self.agent, workflow.next_step(self.work)
         self.until(lambda: [one for one in self.tools.opened if one not in before and one.got])
         return next(one for one in self.tools.opened if one not in before)
 
@@ -240,6 +250,54 @@ class Bench:
 
     def stages(self):
         return [(one["name"], one["state"]) for one in self.work.stages]
+
+
+class Several(Bench):
+    """More than one piece of work, in more than one repo. What's asked of it here, such as `work`, is of `task`,
+    which each thread has for itself: an agent's is the one that it works on."""
+
+    def __init__(self, *args):
+        self.each, self.here = {}, threading.local()  # work -> its repo
+        super().__init__(*args)
+
+    @property
+    def task(self):
+        return self.here.task
+
+    @task.setter
+    def task(self, task):
+        self.here.task = task
+
+    def wants(self, title, repo, touches="", **more):
+        """Propose it, in the project of that repo."""
+        name = f"Project {repo.name}"
+        project = next((one for one in self.store.state()["projects"] if one["name"] == name), None)
+        project = project or self.store.make_project(name, [str(repo)])["project"]
+        chat = next(one["id"] for one in self.store.state()["conversations"] if one["project"] == project["id"])
+        ticket = tickets_of(project).new(tickets.Draft(title, touches=touches)).id
+        agreed = {**AGREED, "repo": repo.name, **more}
+        switched_on(self.store, chat, agreed)
+        self.task = self.store.propose(chat, ticket=ticket, title=title, agents=AGENTS, agreed=agreed)["id"]
+        self.each[self.task] = repo
+        return self.task
+
+    def about(self, session):
+        """The work of an agent, by its folder. A reviewer is in a copy that's named after it."""
+        folder = session.start.folder.name.split("-review")[0]
+        return next(one["id"] for one in self.store.tasks() if one["worktree"] and Path(one["worktree"]).name == folder)
+
+    @property
+    def at_work(self):
+        return self.work
+
+    @property
+    def folder(self):
+        repo = self.each[self.task]
+        return repo.parent / f"{repo.name}-{self.work.task['branch']}"
+
+    @property
+    def tickets(self):
+        return tickets_of(self.store.project_of(self.work.task["conversation"]))
 
 
 def works_as_asked(commit):

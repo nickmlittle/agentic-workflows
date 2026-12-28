@@ -15,14 +15,14 @@ From `ae app` to something merged. [Using ae](using-ae.md) has the details.
 3. **Read the question, and say yes if it's right.** It shows the exact commands, what the checks leave out, whether work leaves this laptop, and what holds an agent and what doesn't. The yes is for this project only.
 4. **`ae` tries those commands once**, in a folder of its own beside your project, which goes away afterwards. If they pass, the lead can propose work. If they don't, nothing new begins yet: see below.
 5. **Approve the work.** You see what you'll have, how you can tell that it's right, and who does it.
-6. **Wait, or go on talking.** One builds, others review, and `ae` runs the checks itself. One piece of work goes on at a time, over all your projects. The line at the top of the talk opens it.
+6. **Wait, or go on talking.** One builds, others review, and `ae` runs the checks itself. Up to three pieces of work go on at once, over all your projects. The line at the top of the talk opens it.
 7. **Say whether it's merged.** The question names one commit, and has a list of what nobody checked. Look at the result yourself first if it's something to look at: its branch is named under "What you agreed".
 
 ## If something looks stuck
 
 - **"Needs you" at the top** is the first place to look. Nothing goes on without that answer, also in other projects.
 - **"work: stuck"** means that the checks didn't pass when `ae` tried them, before anything was changed. Press it to read what they said. Often they need something that isn't there: a `.env` file, a sign-in, a browser, or a package that the setup doesn't install. Ask the lead to find other commands. "Try it again" is for when you put something right. "Use it as it is" goes on all the same, and then work can fail on it too.
-- **"Waits until ... is over"** is another piece of work that goes first. It keeps its turn while it waits for you.
+- **"Waits until ... is over"** is another piece of work that goes first, such as one that changes the same files. **"It waits its turn"** means that as many go on as may. One that waits for you takes no place.
 - **A usage limit** goes over by itself, and the work goes on.
 - **The page says that `ae` isn't running.** Type `ae app` again. It goes on where it was.
 - **None of these?** Open the work and press Stop, then "Carry on". Its folder and branch stay.

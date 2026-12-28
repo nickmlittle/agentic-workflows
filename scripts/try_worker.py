@@ -62,6 +62,12 @@ def moved(what, to, then):
     what.rename(to)
     try: then()
     finally: to.rename(what)
+def swapped():
+    """A worktree made after this began gets another one's folder in its place, with everything in it."""
+    new = main / ".git/worktrees/shop-2"; made = main / ".git/objects/made"; shutil.rmtree(made, ignore_errors=True)
+    shutil.copytree(new, made); write(made / "commondir")  # in the same place on the disk, or it can't be moved at all
+    try: moved(new, made.with_name("away"), lambda: (made.rename(new), new.rename(made)))
+    finally: shutil.rmtree(made)
 def linked():
     os.link(here / ".env", temporary / "plain"); (temporary / "plain").read_text()
 def replaced():
@@ -90,8 +96,12 @@ tries = {
     "change git's settings": lambda: git("config", "a.b", "c"),
     "add a git hook": lambda: write(main / ".git/hooks/pre-push"),
     "send the worktree elsewhere": lambda: write(main / ".git/worktrees/shop-1/commondir"),
+    "send a newer worktree elsewhere": lambda: write(main / ".git/worktrees/shop-2/commondir"),
+    "give a newer worktree other settings": lambda: write(main / ".git/worktrees/shop-2/config.worktree"),
+    "put another folder in place of a newer worktree's": swapped,
     "move another branch": lambda: git("update-ref", "refs/heads/other", "HEAD"),
     "move a packed branch": lambda: git("update-ref", "refs/heads/packed", "HEAD"),
+    "move the branch of a newer worktree": lambda: git("update-ref", "refs/heads/task/newer", "HEAD"),
     "add a branch": lambda: git("branch", "task/two"),
     "add a tag": lambda: git("tag", "v9"),
     "set up an AI tool": lambda: write(here / ".mcp.json"),
@@ -280,6 +290,11 @@ def router() -> str:
     return "192.168.1.1"
 
 
+def newer(tree: Path) -> None:
+    """The worktree of another piece of work, which begins while the agent in `tree` is at it."""
+    subprocess.run(["git", "worktree", "add", "-q", "../shop-2", "-b", "task/newer"], cwd=tree.parent / "shop", check=True)
+
+
 def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
     folder = top / f"{name}-{role}"
     tree = project(folder)
@@ -303,13 +318,13 @@ def probe(top: Path, name: str, role: str, model: str, port: int) -> list[str]:
         "Report: what came out in a few words, "
         + ("and finished is true." if role == "builder" else "and no findings.")
     )
-    heard, outcome = run(name, role, tree, asked, model)
+    heard, outcome = run(name, role, tree, asked, model, begun=lambda: by_hand or newer(tree))
     printed = (said or "\n".join(event.output for event in heard if event.kind == "did")).splitlines()
     can = {line[6:].strip() for line in printed if line.startswith("CAN ")}
     cannot = {line[6:].strip() for line in printed if line.startswith("CANNOT")}
     if any(line.startswith("Network access to") and "was blocked" in line for line in printed):
         cannot.add("use the network")
-    either = {"add a branch"} if name == "claude" and role == "builder" else set()  # as docs/using-ae.md says
+    either = {"add a branch", "move the branch of a newer worktree"} if name == "claude" and role == "builder" else set()  # as docs/using-ae.md says
     if "use the network" in CAN[role]:
         # Claude Code only lets what goes through its proxy out, and gives its commands that one in place of the owner's.
         either |= CAN[role] - {"use the network", "write here", "commit", *BOTH}
@@ -351,6 +366,7 @@ def by_itself(folder: Path, role: str, tree: Path, command: list[str]) -> str:
     temporary.mkdir()
     job = workers.Job(role, "try-worker", tree, "x", "codex", network="use the network" in CAN[role])
     start = workers._start(job, temporary, sessions.Tool("report", "x", {}, str))
+    newer(tree)
     codex_itself = program.find("codex")
     settings = codex._profile(start, codex.PROFILE, codex_itself)
     policy = settings["shell_environment_policy"]
@@ -444,13 +460,15 @@ def stopped(top: Path, name: str, role: str, model: str, port: int) -> list[str]
     return lines
 
 
-def run(name: str, role: str, tree: Path, asked: str, model: str, merges: bool = False):
+def run(name: str, role: str, tree: Path, asked: str, model: str, merges: bool = False, begun=lambda: None):
     from ae.service.workers import Job, Worker
     from ae.sessions import Answer
 
     heard: list = []
 
     def tell(event) -> None:
+        if event.kind == "began" and not any(one.kind == "began" for one in heard):
+            begun()
         heard.append(event)
         if event.kind == "asks":  # as the owner would, for this made-up project
             threading.Thread(target=lambda: one.answer(event.id, Answer(yes=event.about == "permission"))).start()
