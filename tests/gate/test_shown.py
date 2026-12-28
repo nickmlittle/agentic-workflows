@@ -4,18 +4,24 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
+from ae.errors import AeError
 from ae.service import shown
 
 WINDOWS = sys.platform == "win32"
 
 
-@pytest.fixture
-def shop(tmp_path):
-    """git has all but “.env”, which it ignores, “server.pem” and what's in `secrets`."""
-    folder = (tmp_path / "shop").resolve()
+@pytest.fixture(scope="session")
+def still(tmp_path_factory):
+    """For what changes nothing in it, as git takes long to start on Windows.
+
+    git has all but “.env”, which it ignores, “server.pem” and what's in `secrets`.
+    """
+    folder = (tmp_path_factory.mktemp("still") / "shop").resolve()
     for name, text in {
         "till.py": "total = 1\n", "README.md": "# Shop\n", "src/a.py": "a = 1\n", "docs/env.md": "About .env\n", ".env.example": "KEY=\n",
         ".gitignore": ".env\n",
@@ -28,6 +34,11 @@ def shop(tmp_path):
         (folder / name).parent.mkdir(exist_ok=True)
         (folder / name).write_text(f"made-up {name}", encoding="utf-8")
     return folder
+
+
+@pytest.fixture
+def shop(still, tmp_path):
+    return Path(shutil.copytree(still, (tmp_path / "shop").resolve()))
 
 
 ALL = {".env", "server.pem", "secrets/db.txt"}
@@ -58,8 +69,8 @@ def look(shop, command, at="", **more):
     "git show --stat HEAD", "sed 's/a/b/' till.py", "sed -n '2,$p' till.py", "jq .env till.py", "rg --hidden --files", "grep -n \"total\\b\" till.py", "grep -rn \"a\\|b\" src", "sed -n '1,2p;5,7p' till.py", "rg --sort path a src",
     "grep -rn --include '*.py' total src", "git blame -L 1,1 till.py", "git diff HEAD~2 HEAD^", "grep '^total$' till.py", "git show 0123abcd", "git cat-file -p HEAD",
 ])
-def test_what_shows_none_goes_on_as_before(shop, command):
-    assert look(shop, command) == ("", set())
+def test_what_shows_none_goes_on_as_before(still, command):
+    assert look(still, command) == ("", set())
 
 
 @pytest.mark.parametrize("command", [
@@ -71,8 +82,8 @@ def test_what_shows_none_goes_on_as_before(shop, command):
     "git tag -F .env v1", "git tag -aF.env v1", "git tag -a --file=.env v1; git tag -n9",
     "cat till.py | jq --rawfile x .env .", "sed 's/a/b/' .env", "grep --regexp=KEY .env", "git -C src diff --no-index a.py ../.env", "gh pr diff --body-file=.env",
 ])
-def test_one_that_names_a_shut_file_is_refused_and_says_which(shop, command):
-    assert look(shop, command) == ("no", {".env"})
+def test_one_that_names_a_shut_file_is_refused_and_says_which(still, command):
+    assert look(still, command) == ("no", {".env"})
 
 
 @pytest.mark.parametrize("command, names", [
@@ -95,8 +106,8 @@ def test_one_that_names_a_shut_file_is_refused_and_says_which(shop, command):
     ("grep KEY .", ALL), ("grep KEY secrets", {"secrets/db.txt"}), ("grep KEY", ALL),
     ("git grep --un KEY", ALL), ("git grep --recurse-submodules KEY", ALL), ("git diff --submodule=diff", ALL),
 ])
-def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it(shop, command, names):
-    how, found = look(shop, command)
+def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it(still, command, names):
+    how, found = look(still, command)
     assert (how, found >= names) == ("asks" if names else "", True)
     if names and names != ALL:
         assert not found & {"secrets/db.txt"} - names
@@ -113,8 +124,8 @@ def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it
     "sed 's/a/b/w x' till.py", "sed -i 's/a/b/' till.py", "jq -n 'import \"secrets\" as $x; $x'", "find . | xargs cat", "find . | xargs -I x cat x",
     "echo 'a' 'b\"' $(cat till.py)", "grep -r KEY $PWD", "gh api user", "cat [a-z]*", "x" * 5000,
 ])
-def test_what_it_cannot_tell_is_asked_about_with_all_of_them(shop, command):
-    assert look(shop, command) == ("asks", ALL)
+def test_what_it_cannot_tell_is_asked_about_with_all_of_them(still, command):
+    assert look(still, command) == ("asks", ALL)
 
 
 def test_what_it_cannot_take_apart_names_the_one_that_is_written_there_first(shop):
@@ -141,14 +152,19 @@ def test_what_goes_on_unasked_shows_none_in_a_real_shell(shop, shell):
     quiet = [mark for mark in test_what_shows_none_goes_on_as_before.pytestmark if mark.name == "parametrize"][0].args[1]
     more = [f"{program} {options} {place}" for program in ("cat", "head -3", "grep made", "grep -r made", "grep -rn made", "rg made", "tail -n 2", "diff -r src")
             for options in ("", "-n") for place in ("", ".", "*", "src", "s*", "sec*", ".e*", "docs/..", "secrets/../src", "*/*", "till.py")]
-    ran = 0
-    for command in (*quiet, *more):
+
+    def leaks(command):
+        """None if it's asked about or refused."""
         if command.startswith("gh ") or look(shop, command)[0]:
-            continue
+            return None
         done = subprocess.run([shell, "-c", command], cwd=shop, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
-        assert "made-up" not in done.stdout + done.stderr, command
-        ran += 1
-    assert ran > len(quiet)
+        return "made-up" in done.stdout + done.stderr
+
+    commands = (*quiet, *more)
+    with ThreadPoolExecutor(4) as pool:
+        found = dict(zip(commands, pool.map(leaks, commands)))
+    assert [command for command, leaked in found.items() if leaked] == []
+    assert sum(leaked is False for leaked in found.values()) > len(quiet)
 
 
 def test_goes_by_where_the_agents_shell_is(shop):
@@ -165,9 +181,10 @@ def test_a_change_that_git_follows_shows_in_a_diff_of_it(shop):
         assert look(shop, command) == ("", set()), command
 
 
-def test_a_change_shows_also_if_the_whole_folder_is_shut(shop):
+def test_a_change_shows_also_if_the_whole_folder_is_shut(shop, monkeypatch):
     """With very many files in a folder for secrets, that folder is shut in place of each file."""
-    for number in range(120):
+    monkeypatch.setattr(shown.shut, "MANY", 9)
+    for number in range(12):
         (shop / f"secrets/{number}").write_text(f"made-up {number}", encoding="utf-8")
     subprocess.run(["git", "add", "secrets"], cwd=shop, check=True)
     for command in ("git grep made", "git show :secrets/7", "git diff --cached", "git status -v"):
@@ -249,8 +266,9 @@ def test_other_capitals_are_the_same_file(shop):
     assert look(shop, "grep -r KEY SECRETS")[0] == "asks"
 
 
-def test_very_many_in_one_folder_count_too(shop):
-    for number in range(150):
+def test_very_many_in_one_folder_count_too(shop, monkeypatch):
+    monkeypatch.setattr(shown.shut, "MANY", 9)
+    for number in range(12):
         (shop / f"secrets/{number}").write_text("made-up", encoding="utf-8")
     assert shown.command("cat secrets/7", str(shop), [shop]).no
     assert shown.command("cat secrets/*", str(shop), [shop]).asks
@@ -258,11 +276,14 @@ def test_very_many_in_one_folder_count_too(shop):
     assert shown.command("cat src/a.py", str(shop), [shop]) == shown.NOTHING
 
 
-def test_more_than_a_sandbox_takes_are_shut_for_a_lead_too(shop):
-    for number in range(600):
+def test_more_than_a_sandbox_takes_are_shut_for_a_lead_too(shop, monkeypatch):
+    monkeypatch.setattr(shown.shut, "MOST", 20)
+    for number in range(30):
         (shop / f"src/{number}").mkdir()
         (shop / f"src/{number}/x.pem").write_text("made-up", encoding="utf-8")
-    assert len(shown.places([shop])) == 603
+    with pytest.raises(AeError):
+        shown.shut.around(shop)
+    assert len(shown.places([shop])) == 33
     held = shown.command("grep -r KEY .", str(shop), [shop])
     assert held.asks and len(held.asks) < 1000
 
