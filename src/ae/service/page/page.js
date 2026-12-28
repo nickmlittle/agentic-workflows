@@ -8,6 +8,7 @@ import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
 import * as designs from './designs.js';
+import * as prototypes from './prototypes.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -185,6 +186,7 @@ async function toAddress() {
     if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
     if (work.fits(desk)) return goDesk(desk, true);
   }
+  if (what === 'designs') await prototypes.find(one);
   if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
   return go(kept.conversations.has(what) ? what : '', true);
 }
@@ -494,7 +496,7 @@ function changed(all) {
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
   drawPlaces(every);
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
 }
 
@@ -585,7 +587,8 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesign });
+designs.begin({ kept, go, goDesign, backTo: prototypes.backTo });
+prototypes.begin({ kept, tell, changed, goDesign, say });
 switches.begin({ kept, tell, answer, send, changed });
 work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();

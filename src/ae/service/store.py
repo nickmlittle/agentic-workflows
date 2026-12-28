@@ -730,6 +730,24 @@ class Store:
             if failed != found["failed"]:
                 self._put("design_set", id, failed=failed)
 
+    def designs_of(self, project: str) -> list[Row]:
+        """Every version of every set in the project, in the order they came."""
+        with self._reading():
+            return self._all("design_set", "conversation IN (SELECT id FROM conversation WHERE project = ?)", project)
+
+    def shelved(self, project: str) -> dict[str, str]:
+        """Where the owner put a prototype by hand, by its id."""
+        with self._reading():
+            return dict(tuple(one) for one in self._db.execute("SELECT prototype, place FROM shelf WHERE project = ?", (project,)))
+
+    def shelve(self, project: str, prototype: str, place: str | None) -> None:
+        """None forgets it. No page is told: whoever shows them asks again."""
+        with self._change():
+            self._one("project", project)
+            self._db.execute("DELETE FROM shelf WHERE project = ? AND prototype = ?", (project, prototype))
+            if place:
+                self._db.execute("INSERT INTO shelf VALUES (?, ?, ?, ?)", (project, prototype, place, _now()))
+
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
     def propose(
