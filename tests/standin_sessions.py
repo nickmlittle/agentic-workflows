@@ -9,6 +9,7 @@ of Claude Code 2.1.358 and Codex 0.180.0, as they came out of the real ones.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -247,6 +248,7 @@ class Claude(Agent):
         elif kind == "control_request":
             asked, response = message["request"]["subtype"], {}
             if asked == "initialize":
+                self.its_hooks = message["request"].get("hooks") or {}
                 signed_in = not (Path.home() / "signed-out").exists()
                 account = {"subscriptionType": "Claude Pro"} if signed_in else {"tokenSource": "none"}
                 another = (Path.home() / "another-provider").exists()
@@ -384,6 +386,52 @@ class Claude(Agent):
 
     def settings(self):
         return json.loads(self.file("--settings")) if "--settings" in self.args else {}
+
+    at = "."  # where its shell is
+
+    def do_go(self, folder):
+        self.at = folder
+
+    def do_power(self, command):
+        id, given = self.new("action"), {"command": command, "description": "Try it"}
+        self.uses(id, "PowerShell", given)
+        self.steps(id, "PowerShell", given)
+
+    def hooked(self, tool, given, action):
+        """What ae's own hook says before a step: `allow` stands for nothing."""
+        for one in self.its_hooks.get("PreToolUse", ()):
+            if not re.fullmatch(one["matcher"], tool):
+                continue
+            id = str(uuid.uuid4())
+            told = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": str(Path(self.folder or ".", self.at).resolve())}
+            said = self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
+                "subtype": "hook_callback", "callback_id": one["hookCallbackIds"][0], "input": told, "tool_use_id": action}}))
+            said = said.get("hookSpecificOutput", {})
+            return said.get("permissionDecision", "allow"), said.get("permissionDecisionReason", "")
+        return "allow", ""
+
+    def do_look(self, command):
+        """A command that only looks. Without a word from its hooks it's run unasked."""
+        id = self.new("action")
+        self.runs(id, command)
+        self.steps(id, "Bash", {"command": command, "description": "Try it"})
+
+    def do_read(self, file):
+        id, given = self.new("action"), {"file_path": file}
+        self.uses(id, "Read", given)
+        self.steps(id, "Read", given)
+
+    def do_search(self, words):
+        id, given = self.new("action"), {"pattern": words}
+        self.uses(id, "Grep", given)
+        self.steps(id, "Grep", given)
+
+    def steps(self, id, tool, given):
+        how, why = self.hooked(tool, given, id)
+        if how == "ask":
+            answer = self.may(tool, given, id, decision_reason=why)
+            how, why = answer["behavior"], answer.get("message", "")
+        self.used_it(id, why if how == "deny" else "looked", bad=how == "deny")
 
     def allowed(self, id, command):
         """Its rules that refuse come first, then the sandbox, then a question."""

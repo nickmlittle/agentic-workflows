@@ -270,6 +270,25 @@ def test_a_folder_that_was_opened_is_read_in_without_a_question_until_it_is_take
     bench.store.close_folder(project, str(ours / "papers"))  # pressed twice
 
 
+def test_what_could_show_a_shut_file_of_the_project_is_only_for_the_owner(bench, lead, ours):
+    """Such as when ae couldn't look whether it does. The one isn't open because the other is."""
+    opens(bench)
+    paper = str(ours / "papers/costs.md")
+    assert goes_through(bench, paper, READ)
+    assert not goes_through(bench, paper, READ, note="ae couldn't look whether this shows a file that may hold a secret.")
+
+
+def test_both_the_project_and_the_opened_folder_keep_their_secrets(bench, lead, ours):
+    (ours / "shop/.env").write_text("30", encoding="utf-8")
+    opens(bench)
+    bench.restart()
+    bench.say(lead, "And now?")
+    bench.until(lambda: bench.tool.last.start.limits.shut_in, "the next opening")
+    start = bench.tool.last.start
+    assert start.limits.secrets_in == (ours / "shop",) and start.limits.shut_in == (ours / "papers",)
+    assert "\n- .env\n" in start.instructions and f"\n- {ours / 'papers'}\n" in start.instructions
+
+
 def test_a_secret_there_is_refused_and_it_says_why(bench, lead, ours):
     opens(bench)
     session = bench.tool.last

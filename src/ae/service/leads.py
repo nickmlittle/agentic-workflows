@@ -20,7 +20,7 @@ from typing import Any, Callable, Sequence
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, lead, plainly, reading, secrets
-from ae.service import Runner, making, opened
+from ae.service import Runner, making, opened, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -376,17 +376,19 @@ class Lead:
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
         kept, may_read = chosen.for_tool(name), self._opened(project)
+        secrets_in = tuple(dict.fromkeys(one.resolve() for one in (folder, *self._folders(project))))
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
-                self._store.briefing(row["id"]) or self._briefing(), *_notes(project), *lead.opened(may_read)]),
+                self._store.briefing(row["id"]) or self._briefing(), *_notes(project),
+                *lead.shut(shown.every(secrets_in)), *lead.opened(may_read)]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
-                writes_in=None if with_folders([project])[0][0]["folders"] else folder,
+                writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,
                 shut_in=tuple(map(Path, may_read)), shut_files=secrets.NAMES,
                 shut_folders=(*secrets.NAMES, *secrets.FOLDERS, reading.GIT)),
         )
@@ -562,8 +564,8 @@ class Lead:
         if asks.what == sessions.SEARCH:  # or it would find what's in secret files too
             held = [one for one in folders if one in self._open_for or not opened.has_secrets(one)]
         may = opened.may_read(asks, held, [one["worktree"] for one in self._store.tasks()])
-        if may.how == reading.YES:
-            return sessions.Answer(yes=True, place=may.place)
+        if may.how == reading.YES:  # with a note it's about a shut file of the project, and that's for the owner
+            return None if asks.note else sessions.Answer(yes=True, place=may.place)
         over, name = "", may.name
         if may.how == reading.ASK and asks.what in (sessions.RUN, sessions.SEARCH):
             looks, reads = self._looks_in(asks)
@@ -656,8 +658,11 @@ class Lead:
         return own
 
     def _may_read(self, project: Row) -> tuple[Path, ...]:
-        folders = tuple(Path(one["path"]) for one in with_folders([project])[0][0]["folders"])
+        folders = self._folders(project)
         return (*folders, settings.project_notes_path(project["settings"])) if project["settings"] else folders
+
+    def _folders(self, project: Row) -> tuple[Path, ...]:
+        return tuple(Path(one["path"]) for one in with_folders([project])[0][0]["folders"])
 
     def _trust(self, folder: Path, project: Row) -> bool | None:
         if not with_folders([project])[0][0]["folders"]:

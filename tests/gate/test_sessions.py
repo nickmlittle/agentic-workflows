@@ -75,6 +75,114 @@ class TestClaude(SessionContract):
         assert {"Edit", "Write"} <= set(args[args.index("--tools") + 1].split(","))
         assert (rules["ask"], rules["deny"]) == (["Edit", "Write", "Task", "Agent"], ["NotebookEdit"])
 
+    def test_its_own_tools_never_open_a_shut_file(self, open, folder):
+        """Its rules have what's there at the start, and the usual `.env` names wherever they come. What's new is looked at as it goes."""
+        (folder / "in").mkdir()
+        (folder / "in/server.pem").write_text("made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,), may_read=(folder,)))
+        args = json.loads(agent.hears("args"))
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]
+        reads = [rule for rule in rules["deny"] if rule.startswith("Read(")]
+        assert any(rule.endswith("/a shop/in/server.pem)") for rule in reads)
+        assert any(rule.endswith("/a shop/**/.[eE][nN][vV])") for rule in reads)
+        assert not set(rules["ask"]) & {"Bash", "PowerShell"}
+        assert agent.one("read till.py", "did").worked and agent.one("search KEY", "did").worked
+        (folder / "new.pem").write_text("made-up", encoding="utf-8")
+        did = agent.one("read new.pem", "did")
+        assert not did.worked and "“new.pem”" in did.output and "Tell the owner" in did.output
+        asks = agent.one("search KEY", "asks")
+        assert (asks.what, asks.text, "“new.pem”" in asks.note, asks.detail) == ("search", "KEY", True, "")
+        assert "server.pem" not in asks.note  # as its rules leave that out
+
+    def test_a_command_that_claude_code_would_run_unasked_is_asked_about_if_it_could_show_one(self, open, folder):
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert not [event for event in agent.turn("look git status") if event.kind == "asks"]
+        asks = agent.one("look grep -r KEY .", "asks")
+        assert "“.env”" in asks.note and asks.detail == "Try it"
+        agent.answer = sessions.Answer(yes=False, note="Not now")
+        assert not agent.one("look rg KEY", "did").worked
+        did = agent.only("did", events := agent.turn("look cat .env"))
+        assert not did.worked and "“.env”" in did.output and not [event for event in events if event.kind == "asks"]
+
+    def test_goes_by_where_its_shell_is_then_and_by_which_shell_it_is(self, open, folder):
+        (folder / "in").mkdir()
+        (folder / "in/server.pem").write_text("made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert not [event for event in agent.turn("look cat server.pem") if event.kind == "asks"]
+        agent.turn("go in")
+        did = agent.only("did", agent.turn("look cat server.pem"))
+        assert not did.worked and "“in/server.pem”" in did.output
+        # Only PowerShell opens the files whose names come through a pipe.
+        assert "“in/server.pem”" in agent.one("power ls | cat", "asks").note
+        assert not [event for event in agent.turn("look ls | cat") if event.kind == "asks"]
+
+    def test_its_rules_name_each_shut_file_as_it_is_and_what_is_in_a_shut_folder(self, open, folder):
+        there = folder / "a [b] c"
+        (there / "secrets").mkdir(parents=True)
+        for name in ("server.pem", *(f"secrets/{number}" for number in range(120))):  # so many that the folder itself is shut
+            (there / name).write_text(f"made-up {name}", encoding="utf-8")
+        args = json.loads(open(limits=sessions.Limits(edits=False, secrets_in=(there,))).hears("args"))
+        deny = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]["deny"]
+        for place in ("server.pem", "secrets", "secrets/**", "**/.[eE][nN][vV]"):
+            assert any(rule.endswith(f"/a \\[b\\] c/{place})") for rule in deny), place
+
+    def test_a_folder_that_cannot_be_read_does_not_keep_it_from_starting(self, open, folder, tmp_path, monkeypatch):
+        other, real = tmp_path / "other", claude.shown.shut.every
+        other.mkdir()
+        (folder / "server.pem").write_text("made-up", encoding="utf-8")
+
+        def every(one):
+            if one == other:
+                raise PermissionError("no")
+            return real(one)
+
+        monkeypatch.setattr(claude.shown.shut, "every", every)
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(other, folder)))
+        args = json.loads(agent.hears("args"))
+        assert "/server.pem)" in Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8")
+        assert "couldn't look" in agent.one("look ls", "asks").note
+
+    def test_one_without_shut_folders_has_no_such_hook(self, open, folder):
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        assert not [event for event in open(limits=sessions.Limits(edits=False)).turn("look cat .env") if event.kind == "asks"]
+
+    def test_if_ae_cannot_look_it_asks(self, open, folder, monkeypatch):
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+
+        def fails(_):
+            raise OSError("gone")
+
+        monkeypatch.setattr(claude.shown.shut, "every", fails)
+        assert "couldn't look" in agent.one("look ls", "asks").note
+
+        def breaks(*_):
+            raise TypeError("a mistake in ae")
+
+        monkeypatch.setattr(claude.shown, "command", breaks)
+        assert "couldn't look" in agent.one("look ls", "asks").note
+
+    def test_if_looking_takes_too_long_it_asks(self, open, folder, monkeypatch):
+        monkeypatch.setattr(claude, "LOOKS_WITHIN", 0.05)
+        agent, goes_on = open(limits=sessions.Limits(edits=False, secrets_in=(folder,))), threading.Event()
+        monkeypatch.setattr(claude.shown, "command", lambda *_: goes_on.wait(10))
+        assert "couldn't look" in agent.one("look ls", "asks").note
+        goes_on.set()
+
+    @pytest.mark.parametrize("policy", ["allowManagedHooksOnly", "disableAllHooks"])
+    def test_where_a_company_lets_no_hooks_run_every_command_is_asked_about(self, open, folder, monkeypatch, policy):
+        monkeypatch.setattr(claude, "_settings_for", lambda _: ([], [{policy: True}]))
+        args = json.loads(open(limits=sessions.Limits(edits=False, secrets_in=(folder,))).hears("args"))
+        assert {"Bash", "PowerShell"} <= set(json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]["ask"])
+
+    def test_where_only_a_companys_rules_count_a_search_is_asked_about(self, open, folder, monkeypatch):
+        """As then nothing has it leave out a shut file."""
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        monkeypatch.setattr(claude, "_settings_for", lambda _: ([], [{"allowManagedPermissionRulesOnly": True}]))
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert "“.env”" in agent.one("search KEY", "asks").note
+        assert not agent.one("read .env", "did").worked
+
     def test_what_stays_shut_in_a_folder_is_a_rule_of_its_own(self, open, folder, tmp_path):
         (tmp_path / "papers").mkdir()
         limits = sessions.Limits(edits=False, may_read=(folder,), shut_in=(tmp_path / "papers",), shut_files=(".env",), shut_folders=("secrets",))
@@ -516,8 +624,33 @@ class TestCodex(SessionContract):
         again = open(agent.session.id, limits=sessions.Limits(never=("mkdir *",)))
         assert "blocked" in again.hears("always mkdir beans")
 
-    def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home):
+    def test_the_owners_own_rules_do_not_let_it_show_a_shut_file(self, open, folder):
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert "blocked" in agent.hears("always cat .env")
+        assert agent.only("did", agent.turn("always echo hi")).worked
+
+    def test_what_is_typed_into_a_running_program_can_show_one_too(self, open, folder):
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        given = {"kind": "writeStdin", "command": "grep -r KEY .", "cwd": str(folder)}
+        assert "“.env”" in agent.session._could_show("item/commandExecution/requestApproval", given).asks
+        # What names one isn't asked about. It's told why.
+        sent, asked, steered = [], [], []
+        session = SimpleNamespace(
+            _start=agent.session._start, _folder=folder, _turn="t", _changes={}, _never=lambda *_: False, _write=sent.append, _ask=asked.append,
+            _message=lambda text: {"input": text}, _post=lambda method, given: steered.append((method, given)))
+        for name in ("_could_show", "_refuses"):
+            setattr(session, name, getattr(codex.CodexSession, name).__get__(session))
+        codex.CodexSession._is_asked(session, 7, "item/commandExecution/requestApproval", {**given, "command": "cat .env\n"})
+        assert (sent, asked) == ([{"id": 7, "result": {"decision": "decline"}}], [])
+        (method, told), = steered
+        assert method == "turn/steer" and "“.env”" in told["input"] and "Tell the owner" in told["input"]
+
+    def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home, folder):
         (home / "no-hooks").touch()
+        with pytest.raises(AeError, match="kept from"):
+            open(limits=sessions.Limits(secrets_in=(folder,)))
         with pytest.raises(AeError, match="kept from"):
             open(limits=sessions.Limits(never=("mkdir *",)))
         assert open().hears("say hello") == "hello"
@@ -770,6 +903,23 @@ def test_codex_lets_a_lead_use_none_of_the_owners_add_ons():
     assert not never.refusal({"tool_name": "look_up", "tool_input": {}}, [], add_ons=False)
     command = never.hook(["git push *"], add_ons=False)["command"]
     done = subprocess.run(command, shell=True, input=json.dumps(told), capture_output=True, text=True)
+    assert '"deny"' in done.stdout
+
+
+def test_codex_hears_why_a_shut_file_is_not_read(tmp_path):
+    (tmp_path / "in").mkdir()
+    (tmp_path / "in/server.pem").write_text("made-up", encoding="utf-8")
+
+    def told(command, **more):
+        given = {"tool_name": "Bash", "tool_input": {"command": command, **more}, "cwd": str(tmp_path)}
+        return never.refusal(given, [], False, [str(tmp_path)])
+
+    assert "in/server.pem" in told("cat in/server.pem") and "Tell the owner" in told("cat in/server.pem")
+    assert told("cat server.pem", workdir="in") and told("cat server.pem", workdir=str(tmp_path / "in"))
+    assert not told("cat server.pem") and not told("grep -r KEY .")  # Codex asks about that one itself
+    command = never.hook([], False, [tmp_path])["command"]
+    given = {"tool_name": "Bash", "tool_input": {"command": "cat in/server.pem"}, "cwd": str(tmp_path)}
+    done = subprocess.run(command, shell=True, input=json.dumps(given), capture_output=True, text=True)
     assert '"deny"' in done.stdout
 
 

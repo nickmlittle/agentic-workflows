@@ -15,6 +15,7 @@ import threading
 import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as TooLate
+from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Mapping
@@ -26,6 +27,7 @@ from ae.sessions import (
     _real, named, new_id, reason, use,
 )
 from ae.rules import commands
+from ae.service import shown
 from ae.sessions import never
 from ae.sessions.program import WINDOWS, Program
 from ae.settings import AUTO
@@ -117,7 +119,7 @@ class CodexSession(Session):
             # It can't ask to get out of it. What it can't do in there, it can't do.
             wanted.update(approvalPolicy="never", approvalsReviewer="user",
                           config=self._sandbox(start, self._profile))
-        if start.limits.never or start.limits.sandbox:
+        if start.limits.never or start.limits.sandbox or start.limits.secrets_in:
             wanted["config"] = {**wanted.get("config", {}), **self._held(wanted)}
         if session:
             try:
@@ -139,7 +141,7 @@ class CodexSession(Session):
             )
         self._model = str(begun.get("model") or "")
         self._thinks = str(self._effort.get("effort") or begun.get("reasoningEffort") or "")
-        if start.limits.never and not self._hook(begun["thread"]["id"], "trusted"):
+        if (start.limits.never or start.limits.secrets_in) and not self._hook(begun["thread"]["id"], "trusted"):
             raise AeError("This version of Codex can't be kept from what a lead may not do.",
                           "Update Codex, or choose Claude Code in `ae setup`.")
         if start.limits.sandbox and (begun.get("activePermissionProfile") or {}).get("id") != self._profile:
@@ -190,7 +192,7 @@ class CodexSession(Session):
         simpler, but the project can have some that the owner never looked at.
         """
         add_ons = self._start.limits.edits and not self._start.limits.sandbox
-        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, add_ons)]}]}
+        hooks = {"PreToolUse": [{"hooks": [never.hook(self._start.limits.never, add_ons, self._start.limits.secrets_in)]}]}
         given = {**wanted, "ephemeral": True, "config": {**wanted.get("config", {}), "hooks": hooks}}
         first = self._request("thread/start", given, STARTS_WITHIN)["thread"]["id"]
         ours = self._hook(first)
@@ -446,7 +448,13 @@ class CodexSession(Session):
         if self._start.limits.sandbox and method == "item/permissions/requestApproval":
             self._write({"id": id, "result": {"permissions": {}, "scope": "turn"}})
             return
+        held = self._could_show(method, given)
+        if held.no:  # its hook has refused these by now, but for what's typed into a program that's running
+            self._refuses(id, held.no)
+            return
         asks = _question(method, given, self._folder, self._changes.get(given.get("itemId") or "", ""))
+        if asks and held.asks:
+            asks = replace(asks, note=" ".join(filter(None, (asks.note, held.asks))))
         if asks:
             with self._lock:
                 self._asked[asks.id] = (id, method, given)
@@ -463,6 +471,19 @@ class CodexSession(Session):
         with contextlib.suppress(AeError):  # it has gone meanwhile
             self._write({"id": id, "result": {
                 "contentItems": [{"type": "inputText", "text": said}], "success": worked}})
+
+    def _could_show(self, method: str, given: Mapping[str, Any]) -> shown.Held:
+        """Of the files that are shut to it."""
+        folders, command = self._start.limits.secrets_in, str(given.get("command") or "")
+        if not folders or not command or method != "item/commandExecution/requestApproval":
+            return shown.NOTHING
+        typed = given.get("kind") == "writeStdin"
+        return shown.command(command if typed else _plain(command), str(given.get("cwd") or self._folder), folders, WINDOWS)
+
+    def _refuses(self, id: Any, why: str) -> None:
+        if self._turn:  # as in `_answer`
+            self._post("turn/steer", {**self._message(why), "expectedTurnId": self._turn})
+        self._write({"id": id, "result": {"decision": "decline"}})
 
     def _never(self, method: str, given: Mapping[str, Any]) -> bool:
         """What this agent can't do, so the owner isn't asked."""

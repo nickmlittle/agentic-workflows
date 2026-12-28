@@ -97,6 +97,13 @@ def test_a_lead_is_told_which_folders_are_open_to_it():
     assert "- /ours/papers\n- /ours/letters\n" in told and "for reading only" in told and "is still a question: git, and every command in a worktree" in told
 
 
+def test_is_told_which_files_are_shut_and_not_all_of_very_many():
+    assert lead.shut([]) == []
+    told, = lead.shut([f"{number}.pem" for number in range(50)])
+    assert "- 0.pem\n" in told and "- 19.pem\n- and 30 more" in told and "20.pem" not in told
+    assert "a yes from them doesn't open one that was refused" in told
+
+
 def test_the_notes_are_whole_unless_they_are_very_long():
     told = lead.notes("Beans first.", "/ae/garden.md")
     assert "<notes>\nBeans first.\n</notes>" in told and "/ae/garden.md" in told and "The rest" not in told

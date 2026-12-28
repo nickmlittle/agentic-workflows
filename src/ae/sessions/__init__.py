@@ -129,6 +129,9 @@ class Limits:
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
     writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time
     sandbox: Sandbox | None = None  # then this says where it writes, and it gets none of the owner's add-ons
+    # Without a `sandbox`: folders in which files that usually hold secrets are shut to its own tools. A command that
+    # names one is refused, and one that could show one is asked about. See `ae.service.shown`.
+    secrets_in: Sequence[Path] = ()
     # What stays shut in some folders besides its own, also after a yes: the names of files, and of folders. Only for
     # a tool that takes such rules, and it goes by them from its start on.
     shut_in: Sequence[Path] = ()

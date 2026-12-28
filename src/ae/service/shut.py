@@ -33,11 +33,16 @@ LARGE = 10_000_000  # bytes. Of a larger file ae only looks for exactly the same
 BEHIND_A_LINK = 20_000  # files that ae looks at in a folder outside, as a link can lead to a whole disk
 
 
-def around(folder: Path) -> list[Path]:
+def every(folder: Path) -> list[Path]:
     """In this worktree, and in the project's main folder, which an agent and the checks can read too."""
     folder = folder.resolve()
     main = main_of(folder)
-    found = list(dict.fromkeys([*inside(folder, main), *(inside(main) if main and main != folder else ())]))
+    return list(dict.fromkeys([*inside(folder, main), *(inside(main) if main and main != folder else ())]))
+
+
+def around(folder: Path) -> list[Path]:
+    """The same, for a sandbox, which only takes so many."""
+    found = every(folder)
     if len(found) > MOST or sum(len(str(one)) for one in found) > LETTERS:
         raise AeError(f"{len(found):,} files in {folder} and its main folder may hold a secret, by their names. That's more "
                       "than a sandbox can shut, so nothing runs there.",
