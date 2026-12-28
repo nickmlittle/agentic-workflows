@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from ae import process, worktrees
+from ae import process, sessions, worktrees
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.settings import ProjectSettings, save_project
@@ -89,7 +89,6 @@ def _own_env(tree, git):
 
 def _own_repo(tree, git):
     """In a folder that git ignores, so `git status` says nothing of it."""
-    (tree.main / ".git" / "info" / "exclude").write_text("scratch/\n", encoding="utf-8")
     (tree.folder / "scratch").mkdir()
     git("init", "-q", cwd=tree.folder / "scratch")
 
@@ -288,7 +287,9 @@ def test_whatever_stops_an_agent_its_files_stay(world, stops):
     folder = world.begins().start.folder
     tip = world.commit(folder, "done.txt")
     (folder / "half.txt").write_text("not committed\n")
+    agent = world.agent
     stops(world)
+    assert agent._worker.outcome and not world.agent and not world.work.going  # so nobody writes there any more
     world.works.go_on()
     assert (folder / "half.txt").read_text() == "not committed\n"
     assert world.git("rev-parse", world.work.task["branch"], cwd=world.repo) == tip
@@ -327,3 +328,18 @@ def test_words_that_an_agent_did_nothing_with_before_ae_was_ended_are_said_again
     world.tools.does = lambda session, text: (asked.append(text), does(session, text))
     world.goes_on()
     assert "The owner says: Paint it green." in asked[0]
+
+
+def test_an_answer_that_an_agent_never_heard_goes_to_the_next(world):
+    world.at("agreed")
+    world.answer("work", "yes")
+    asked = []
+    world.tools.does = lambda session, text: asked.append(text)
+    session = world.begins()
+    world.says_a_bit(session)
+    session._ask(sessions.Asks("q1", sessions.CHOICE, text="Which colour?"))
+    world.until(world.open_questions)
+    world.store.answer(world.question("question")["id"], None, "Green")
+    world.again()
+    world.begins()
+    assert "The owner answered “Which colour?”: Green" in asked[-1]
