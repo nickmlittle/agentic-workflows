@@ -995,7 +995,7 @@ def first_time(
                        f"Nothing is ever pushed. {merges}"))
         if repo.shared:
             how = "through pull requests on GitHub" if repo.on_github else "agents may push it"
-            merges = ("The lead may merge small fixes, and you approve the rest" if lead_may
+            merges = ("The lead merges small fixes without asking, and you approve the rest" if lead_may
                       else "You still approve every merge")
             out.append(Row("push", f"Yes, {how}", lambda: begin(False),
                            f"{merges}. Its lead opens next"))

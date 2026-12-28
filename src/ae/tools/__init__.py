@@ -27,13 +27,15 @@ ABILITIES = (AUTO_PERMISSIONS, STATUS, OWN_REVIEWER, LIMITS, READ_ONLY)
 class Limits:
     """What the tool itself asks the owner about or refuses, whatever the agent was told.
 
-    They catch slips, and aren't a sandbox. A lead asks before it merges or pushes, and
-    can't edit files in its folder. Those who work for it can't merge or push to main.
+    They catch slips, and aren't a sandbox. A lead asks before it pushes, and before it merges
+    unless it `merges`. It can't edit files in its folder. Those who work for it can't merge or
+    push to main.
     """
 
     main: str = ""  # the main branch. Empty if it isn't known.
     stays: bool = False  # the work stays on this laptop, so they can't push at all
     lead: bool = False
+    merges: bool = False  # a lead that the owner lets merge without asking. Nothing for the others.
 
 
 @dataclass(frozen=True)

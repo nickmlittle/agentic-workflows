@@ -311,7 +311,9 @@ def _in_registry() -> list[dict[str, Any]]:
 def _limits(limits: Limits, folder: Path) -> dict[str, list[str]]:
     """Claude Code's rules for them. Those that refuse count over any that allow."""
     if limits.lead:
-        ask = _commands(*MERGING, *ANY_MERGE, *ANY_PUSH)
+        # One that asks counts over any yes, so it would stop a merge that the owner let it do.
+        merging = () if limits.merges else (*MERGING, *ANY_MERGE)
+        ask = _commands(*merging, *ANY_PUSH)
         return {"ask": ask, "deny": [f"Edit({_inside(folder)})"]}
     if limits.stays:
         push = ("git push *", "git -* push", "git -* push *origin*", *TO_ALL)
