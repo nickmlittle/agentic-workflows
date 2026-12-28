@@ -9,6 +9,7 @@ import http.client
 import json
 import re
 import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -114,6 +115,40 @@ def test_a_design_cannot_end_the_page_around_it():
         assert design_in(shut_in.page_of(shut_in.BOM + nasty.encode())).endswith(f"</script>{nasty}")
 
 
+class Heads(HTMLParser):
+    """The first `<head>` that's written there, which is the one that a browser goes by."""
+
+    first = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "head" and self.first is None:
+            self.first = attrs
+
+
+@pytest.mark.parametrize("before, tag, attrs", [
+    ("<!doctype html>\n<html lang=en>\n", '<head id="top" data-list="a > b" hidden>', [("id", "top"), ("data-list", "a > b"), ("hidden", None)]),
+    ("<!-- <head id=no> --><!DOCTYPE html><!--><HTML data-a='<head>'>", "<HEAD\n class=x\n>", [("class", "x")]),
+    ("", "<head data-a = 'it''s'>", None),
+    ("<!doctype html>", "<head>", []),
+])
+def test_a_design_keeps_what_its_head_tag_says(before, tag, attrs):
+    """ae's script begins the head, and a browser passes over a second one. So the design's own comes first."""
+    page = shut_in.inside(f"{before}{tag}<title>One</title>")
+    assert page.startswith(f"<!doctype html>{tag}<meta ") and page.endswith(f"</script>{before}{tag}<title>One</title>")
+    if attrs is not None:
+        heads = Heads()
+        heads.feed(page)
+        assert heads.first == attrs
+
+
+@pytest.mark.parametrize("design", [
+    "<h1>Hi</h1><head id=late>", "Hi<head id=late>", "<header id=no>", "<title>a</title><head id=late>", '<head id="never ended>', "<!-- <head id=no>", "",
+    "<!--" * 20_000, "<!-->" * 20_000 + "<x>", "<head" + ' a="b"' * 200_000, "<head" + " =" * 200_000, "<html " * 20_000, "\n" * 200_000,
+])
+def test_without_a_head_tag_that_counts_none_is_made_up_and_a_hostile_one_takes_no_time(design):
+    assert shut_in.inside(design).startswith("<!doctype html><meta ")
+
+
 def test_only_its_own_address_shows_it(served, shown):
     word = shown.removeprefix(shut_in.PLACE)
     assert len(word) >= 40  # nobody guesses that
@@ -188,27 +223,26 @@ def test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else():
 
 
 @needs_node
-def test_its_scripts_are_off_unless_the_browser_says_that_it_holds_webrtc_or_the_owner_lets_them_run():
+def test_its_scripts_are_off_unless_the_browser_says_that_it_holds_webrtc_and_no_button_changes_that():
     got = played("""
         out.push(frames(log).length); await passes(1000); // it had the time to say so
-        const all = (where) => frames(where).map((one) => one.attrs.src);
-        out.push(all(log)); await click('A. Way A', log); await word(frames()[0], 'opened');
-        out.push(all(), el('about').textContent.includes('Scripts are off'), el('about').textContent.includes('It opened here'), failures());
-        await click('Let them run', el('about')); out.push(all(), el('about').textContent.includes('Scripts are off'));
-        await click('B Way B', el('tools')); out.push(all());
-        await pressed('Escape'); out.push(all(log)); // those in the talk begin without a press, so they stay off
+        const seen = new Set(), look = () => { for (const where of [log, stage()]) for (const one of frames(where)) seen.add(one.attrs.src); };
+        look(); await click('A. Way A', log); look(); await word(frames()[0], 'opened');
+        out.push(el('about').textContent.includes('Scripts are off'), el('about').textContent.includes('It opened here'), el('about').querySelectorAll('button').length);
+        await word(frames()[0], 'shown'); room = true;
+        for (const words of ['B Way B', 'Laptop', 'Side by side', 'One at a time', 'Whole window']) { await click(words, el('tools')); look(); }
+        await click('Start it again', stage()); look(); await pressed('Escape'); await pressed('Escape'); look();
+        out.push([...seen].sort(), failures());
     """, [a_set()], holds=False)
-    cards = [f"/design/s1-{key}-word" for key in "ABC"]
-    assert got[:2] == [0, cards]
-    assert got[2:6] == [["/design/s1-A-word"], True, False, []]
-    assert got[6:9] == [["/design/s1-A-word#run"], False, ["/design/s1-A-word#run", "/design/s1-B-word#run"]]
-    assert not any(one.endswith("#run") for one in got[9])
+    assert got[:4] == [0, True, False, 0]
+    assert got[4:] == [[f"/design/s1-{key}-word" for key in "ABC"], []]
 
 
 # ae's own page around a design
 
 AROUND = r"""
-const told = [], heard = {}, put = [];
+const told = [], heard = {}, put = [], later = [];
+globalThis.setTimeout = (run) => { later.push(run); };
 globalThis.window = { parent: { postMessage: (...what) => told.push(what) }, location: { origin: 'http://127.0.0.1:9', hash }, addEventListener: (name, run) => { heard[name] = run; } };
 const inner = { attrs: {}, contentWindow: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, run) { this[name] = run; }, set srcdoc(text) { put.push(text); }, remove() { this.gone = true; } };
 globalThis.document = { getElementById: () => ({ textContent: '"<h1>Hi"' }), createElement: () => inner, body: { append() {} } };
@@ -227,21 +261,31 @@ def around(hash, scenario):
 def test_the_page_around_it_passes_on_two_words_once_and_says_when_it_left():
     ours = "http://127.0.0.1:9"
     attrs, put, told, gone = around("#run", """
-        for (const data of [null, 'opened', { ae: 'left' }, { ae: 'key' }, { ae: ['opened'] }]) heard.message({ source: inner.contentWindow, data });
+        for (const data of [null, 'opened', { ae: 'left' }, { ae: 'stopped' }, { ae: 'shown' }, { ae: 'key' }, { ae: ['opened'] }]) heard.message({ source: inner.contentWindow, data });
         for (const source of [null, {}, window.parent]) heard.message({ source, data: { ae: 'failed' } });
         inner.load();
         for (const ae of ['opened', 'failed']) heard.message({ source: inner.contentWindow, data: { ae, words: 'x'.repeat(999), more: 1 } });
-        inner.load(); out.push(inner.attrs, put, told, inner.gone);
+        inner.load(); const gone = inner.gone; for (const run of later) run(); out.push(inner.attrs, put, told, gone);
     """)
     assert attrs["sandbox"] == "allow-scripts" and put == ["<h1>Hi"] and gone
     assert told == [[{"ae": "opened", "words": "x" * 300}, ours], [{"ae": "left", "words": ""}, ours]]
 
 
 @needs_node
+@pytest.mark.parametrize("order", ["stop('frame-src'); inner.load();", "inner.load(); stop('frame-src');"])
+def test_it_says_that_a_design_was_stopped_only_if_the_browser_does(order):
+    stop = "const stop = (effectiveDirective) => heard.securitypolicyviolation({ effectiveDirective });"
+    end = "for (const run of later) run(); out.push(told.map(([one]) => one.ae), Boolean(inner.gone));"
+    assert around("#run", f"{stop} inner.load(); {order} {end}") == [["stopped"], True]
+    assert around("#run", f"{stop} inner.load(); stop('img-src'); {end}") == [[], False]
+    assert around("", f"{stop} inner.load(); {order} {end}") == [["shown"], False]  # a press on a link, and it's shown again
+
+
+@needs_node
 @pytest.mark.parametrize("hash", ["", "#", "#running", "#run#run"])
 def test_without_the_word_for_it_none_of_its_scripts_run(hash):
     attrs, told, put = around(hash, "inner.load(); inner.load(); inner.load(); out.push(inner.attrs, told, put.length);")
-    assert attrs["sandbox"] == "" and told == [[{"ae": "opened", "words": ""}, "http://127.0.0.1:9"]]
+    assert attrs["sandbox"] == "" and told == [[{"ae": "shown", "words": ""}, "http://127.0.0.1:9"]]
     assert put == 2  # a press on a link led it away, and it's shown again
 
 

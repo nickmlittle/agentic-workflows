@@ -20,16 +20,19 @@ const verdicts = new Map(); // design -> { how, words }: how it went the last ti
 const cells = new Map(); // design -> { el, screen, over, head }, of the version on screen
 const view = { size: 'phone', side: false, whole: false, sheet: false };
 const looked = remembered(LOOKED, {});
-const trusted = new Set(); // sets whose scripts the owner let run, until the page is loaded again
 const untold = new Map(); // design -> how it went, until ae has taken it
 
 const sets = () => [...page.kept.design_sets.values()];
 const setOf = (id) => page.kept.design_sets.get(id);
 const newestOf = (set) => rules.newest(sets(), set);
-/** Why it doesn't open, or null if nothing says that. */
+const FINE = ['opening', 'opened', 'shown']; // `shown` is without its scripts, so nobody knows whether it would open
+/** Why it doesn't open, or null if nothing says that. A failure that ae kept counts until the design ran and said that it
+    opened: that it's being opened, or shown without its scripts, takes nothing back. */
 function wrongWith(set, key) {
-  const here = verdicts.get(rules.idOf(set, key));
-  return here ? (['opening', 'opened'].includes(here.how) ? null : here) : key in set.failed ? { how: 'failed', words: set.failed[key] } : null;
+  const id = rules.idOf(set, key), here = verdicts.get(id), last = untold.get(id);
+  if (here && !FINE.includes(here.how)) return here;
+  if (here?.how === 'opened' || last?.opened) return null;
+  return last ? { how: 'failed', words: last.words } : key in set.failed ? { how: 'failed', words: set.failed[key] } : null;
 }
 const badIn = (set) => set.designs.filter((one) => wrongWith(set, one.key)).length;
 const beside = (set) => view.side && wide.matches && set.designs.length > 1;
@@ -38,23 +41,19 @@ const beside = (set) => view.side && wide.matches && set.designs.length > 1;
 
 /** Whether this browser keeps a page from calling another computer by WebRTC, as `webrtc 'block'` asks of it. Nothing in
     a design could make up for that. The page tries it itself, under the same rule, and only the browser's own word that
-    it stopped it counts: that nothing came of it can have other reasons. */
-let holds = false, asked;
+    it stopped it counts: that nothing came of it can have other reasons. Without that word no design's scripts run, and
+    there's no way round it here: what ae's own script takes away in a design, a hostile one can get back. */
+let holds = false, tested = false, asked;
 const ask = () => (asked ||= new Promise((then) => {
   const Rtc = window.RTCPeerConnection || window.webkitRTCPeerConnection;
   let link = null;
-  const done = (held) => { clearTimeout(timer); link?.close?.(); holds ||= held; then(); };
+  const done = (held) => { clearTimeout(timer); link?.close?.(); holds ||= held; tested = true; then(); };
   const timer = setTimeout(() => done(false), Rtc ? ASKING : 0);
   addEventListener('securitypolicyviolation', (e) => { if (e.effectiveDirective === 'webrtc') done(true); });
   try { link = new Rtc(); link.createDataChannel('ae'); link.createOffer().then((offer) => link.setLocalDescription(offer)).catch(() => {}); } catch { /* the browser says why, or it doesn't count */ }
 }));
-/** One in the talk only runs where the browser holds it, also if the owner let its set run. */
-const runs = (set, thumb) => holds || (!thumb && trusted.has(set.id));
-function letRun(set) {
-  trusted.add(set.id);
-  for (const cell of cells.values()) if (cell.begun) cell.anew();
-  $('about').focus({ preventScroll: true }); // the button goes
-}
+const still = () => tested && !holds;
+const toTry = (set) => rules.toTry(set, badIn(set), still());
 
 /* ---- a design in its frame ---- */
 
@@ -63,19 +62,19 @@ async function mount(holder, set, one, thumb) {
   close(lives.get(holder));
   const live = { holder, set, one, thumb, how: 'opening', frame: null, loads: 0, timer: null, runs: false };
   lives.set(holder, live);
-  verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' }); // also if it didn't open before
+  verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' });
   follow();
   let told;
   try { [told] = await Promise.all([api.get('design', { set: set.id, key: one.key }), ask()]); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
   if (lives.get(holder) !== live) return; // it was closed or opened anew meanwhile
   if (told.problem) { became(live, 'gone', told.problem); return; }
-  live.runs = runs(set, thumb);
+  live.runs = holds;
   // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
   // it. What's there is ae's own page, which has the design in a frame within, and keeps its scripts off without this word
   live.frame = h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: thumb ? '' : `${rules.called(set, one)}, to try`, ...(thumb && { inert: true, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy' }), onload: () => loaded(live), src: `${told.address}${live.runs ? '#run' : ''}` });
   holder.prepend(live.frame);
   live.window = live.frame.contentWindow;
-  if (thumb) fit(); else follow(); // also whether its scripts are off
+  follow(); // also whether its scripts are off
   if (!thumb) wait(live); // one in the talk only begins once it's near the screen
 }
 function wait(live) {
@@ -96,21 +95,21 @@ function close(live) {
   lives.delete(live.holder);
   if (live.how === 'opening') verdicts.delete(rules.idOf(live.set, live.one.key)); // it never came to one
 }
-const KEPT = { silent: 'It said nothing for 10 seconds.', left: 'It went to another address, or began again by itself.' };
+const KEPT = { silent: 'It said nothing for 10 seconds.', left: 'It went to another address, or began again by itself.', stopped: 'It tried to go to another address, and the browser stopped it.' };
 /** How it went. A design that doesn't open is stopped: its frame goes, and the others go on. */
 function became(live, how, words = '') {
   const { set, one } = live, was = live.how;
   live.how = how;
   if (how === 'down') { live.frame?.remove(); follow(); return; }
   const id = rules.idOf(set, one.key);
-  verdicts.set(id, { how, words, ran: live.runs });
+  verdicts.set(id, { how, words });
   clearTimeout(live.timer);
-  if (how !== 'opened') { live.frame?.remove(); live.frame = null; }
-  // ae keeps it with this version. What it said itself of a file, it knows already. Without its scripts nobody knows
-  // whether it opens, so that takes nothing back
+  if (!FINE.includes(how)) { live.frame?.remove(); live.frame = null; }
+  // ae keeps it with this version. What it said itself of a file, it knows already. Only a design that ran says anything
+  // about itself: without its scripts nothing here could take a failure back again
   const kept = one.key in (setOf(set.id) || set).failed || untold.has(id);
-  if (how === 'opened' ? kept && live.runs : how !== 'gone') pass(id, { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words });
-  if (how !== 'opened' && was !== how && !live.thumb) say(`${rules.called(set, one)} doesn't open.`);
+  if (live.runs && (how === 'opened' ? kept : how !== 'gone')) pass(id, { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words });
+  if (!FINE.includes(how) && was !== how && !live.thumb) say(`${rules.called(set, one)} doesn't open.`);
   follow();
 }
 /** Has ae keep how it went, and tries again until ae has it: ae can be away just then. Only the last one counts. */
@@ -126,11 +125,12 @@ async function pass(id, went) {
     if (untold.get(id) === now) untold.delete(id);
   }
 }
-/** The only thing that a design can tell the page. It counts for the frame it came from, and once. That it left comes
-    from ae's own page around it, and counts at any time. */
+/** The only thing that a design can tell the page. It counts for the frame it came from, and once. That it left, or was
+    stopped on its way, comes from ae's own page around it, and counts at any time. */
 function hear(e) {
   const live = e.source && [...lives.values()].find((one) => one.frame && one.frame.contentWindow === e.source), word = live && rules.wordOf(e.data, e.origin);
-  if (word && (live.how === 'opening' || word.how === 'left')) became(live, word.how, word.words);
+  if (!word || (word.how === 'shown') === live.runs) return; // without its scripts it can only be shown, and with them never
+  if (live.how === 'opening' || ['left', 'stopped'].includes(word.how)) became(live, word.how, word.words);
 }
 /** What isn't on the screen any more doesn't run any more. */
 function sweep() {
@@ -158,9 +158,9 @@ function drawCards() {
   for (const [holder, card] of cards) {
     const set = setOf(card.set.id) || card.set, { one } = card, wrong = wrongWith(set, one.key);
     if (!card.begun) { card.begun = true; if (!wrong) { mount(holder, set, one, true); return drawCards(); } } // it comes back here
-    card.head.textContent = `${rules.toTry(set, badIn(set))}: ${set.name}`;
+    card.head.textContent = `${toTry(set)}: ${set.name}`;
     card.under.textContent = one.line;
-    card.go.textContent = wrong ? 'See what\'s wrong' : `Try ${set.designs.length > 1 ? one.key : 'it'}`;
+    card.go.textContent = wrong ? 'See what\'s wrong' : `${still() ? 'Look at' : 'Try'} ${set.designs.length > 1 ? one.key : 'it'}`;
     holder.className = wrong ? 'thumb gone' : 'thumb';
     if (wrong && !lives.get(holder)?.frame) holder.replaceChildren('doesn\'t open');
   }
@@ -206,10 +206,10 @@ function drawStage(set, one) {
     if (!cell.el.hidden && !cell.begun) { cell.begun = true; cell.anew(); }
   }
 }
-const WHY = { failed: 'Something in it went wrong before it had opened.', silent: 'It said nothing for 10 seconds, so ae closed it.', left: 'It went to another address, or began again by itself. ae doesn\'t follow it there, so it closed it.', down: 'ae isn\'t running.' };
+const WHY = { failed: 'Something in it went wrong before it had opened.', silent: 'It said nothing for 10 seconds, so ae closed it.', left: 'It went to another address, or began again by itself. ae doesn\'t follow it there, so it closed it. Your browser didn\'t say whether it stopped it before anything was asked for.', stopped: 'It tried to go to another address. Your browser says that it stopped that, and ae closed the design.', down: 'ae isn\'t running.' };
 function drawWrong(set) {
   for (const each of set.designs) {
-    const cell = cells.get(rules.idOf(set, each.key)), live = lives.get(cell.screen), how = live && !['opening', 'opened'].includes(live.how) ? live.how : '', words = how === 'down' ? '' : wrongWith(set, each.key)?.words;
+    const cell = cells.get(rules.idOf(set, each.key)), live = lives.get(cell.screen), how = live && !FINE.includes(live.how) ? live.how : '', words = how === 'down' ? '' : wrongWith(set, each.key)?.words;
     cell.over.hidden = !how;
     if (fresher(`wrong${each.key}`, [set.id, how, words])) redraw(cell.over, how && [h('h3', {}, how === 'down' ? 'This one can\'t be opened now' : 'This one doesn\'t open'), h('p', {}, WHY[how] || words), how === 'failed' && words && h('p', { class: 'muted' }, 'What it said itself: ', h('q', {}, words)), set.designs.length > 1 && how !== 'down' && h('p', { class: 'muted' }, 'You can go on with the others.'), button('Try again', () => { cell.el.querySelector('figcaption button').focus(); cell.anew(); }, 'solid', // it goes, and the keyboard stays near
  { 'data-f': `again${each.key}` })]);
@@ -228,14 +228,16 @@ function tick(set, one, i) {
 }
 function drawAbout(set, one) {
   const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
-  return [off(set) && h('div', { class: 'stand' }, h('p', {}, h('b', {}, 'Scripts are off'), `, so ${two ? 'these only show how they look' : 'this only shows how it looks'}. This browser doesn't promise to keep a design from calling another computer (WebRTC). If you let them run, don't type anything secret: a hostile design could send it out.`), button('Let them run', () => letRun(set), 'plain', { 'data-f': 'run' })),
+  const goOn = !others ? '' : still() ? ` You can still look at the other${others === 1 ? ' one' : 's'}.` : ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.`;
+  return [off(set) && h('div', { class: 'stand' }, h('p', {}, h('b', {}, 'Scripts are off'), `, so ${two ? 'these only show how they look' : 'this only shows how it looks'}, and nobody knows whether ${two ? 'they work' : 'it works'}. An empty one may need its scripts. This browser doesn't say that it keeps a design from calling another computer (WebRTC), so ae doesn't let one run here. In a browser that says so, you can try it.`)),
     last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(one.key, last.id))),
     h('h3', { class: 'head' }, rules.called(set, one), set.pick === one.key && h('span', { class: 'tag' }, 'the lead\'s pick')),
-    wrong ? prose(`It doesn't open.${others ? ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.` : ''}`) : prose(one.line),
+    wrong && went?.how === 'shown' ? [prose('It didn\'t open the last time that its scripts ran. What you see is only how it looks without them.'), wrong.words && h('p', { class: 'muted' }, 'What ae kept of that: ', h('q', {}, wrong.words))]
+      : prose(wrong ? `It doesn't open.${goOn}` : one.line),
     facts(fact('+', '', h('span', { class: 'unseen' }, 'Good: '), one.good), fact('−', '', h('span', { class: 'unseen' }, 'Bad: '), one.bad)),
     set.says && (!set.pick || set.pick === one.key) && h('p', { class: 'muted' }, `The lead: "${set.says}"`),
     two && h('p', { class: 'muted' }, 'About the others: ', set.designs.filter((each) => each !== one).map((each) => [button(rules.called(set, each), () => show(each.key)), ' '])),
-    h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && went.ran && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
+    h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
     sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`))];
 }
 /** Whether one of these is shown without its scripts now. */
@@ -263,7 +265,7 @@ function fit() {
 function drawTrying() {
   const { set, one } = now(), two = beside(set), el = $('trying');
   for (const [name, value] of Object.entries({ way: two ? '2' : '1', whole: String(view.whole && !small.matches), sheet: String(view.sheet) })) el.dataset[name] = value;
-  $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = rules.toTry(set, badIn(set));
+  $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = toTry(set);
   const wrongs = set.designs.map((each) => wrongWith(set, each.key)), sig = [set.id, one.key, wrongs, newestOf(set).id, view, wide.matches, small.matches];
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);

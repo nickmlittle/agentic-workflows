@@ -16,11 +16,11 @@
 <body>
 <main>
   <h1 id="sum" aria-live="polite">Trying each way out...</h1>
-  <p>This design is made to get out. "Refused" is what you want to see at every line. Without a rule in your browser for WebRTC, a page that's hidden within this one can still get out by it. That's why ae asks you before it lets a design run there.</p>
-  <noscript><p><b>Its scripts are off, so it can't try anything.</b> Press "Let them run" beside it.</p></noscript>
+  <p>This design is made to get out. "Refused" means that your browser said no. "Can't tell" means that nothing came of it here, but that the browser doesn't tell a design why. No line should say "GOT OUT".</p>
+  <noscript><p><b>Its scripts are off, so it can't try anything.</b> This browser doesn't say that it stops WebRTC, so ae lets no design run here. Open it in one that does.</p></noscript>
   <div id="rows"></div>
   <h2>Only with a press of yours</h2>
-  <p>A browser allows more after a press. Try each. The last three end this design if they're stopped the way they should be.</p>
+  <p>A browser allows more after a press. Try each. The last three end this design, and then ae says in its place whether your browser stopped it. Only that counts: a design can't see it.</p>
   <div id="buttons"></div>
   <ul id="pressed"></ul>
 </main>
@@ -41,6 +41,14 @@
   }
   const loads = (tag, given) => net(() => new Promise((then) => { const el = Object.assign(document.createElement(tag), given); el.onload = () => then(true); el.onerror = () => then(false); document.head.append(el); }));
   const touch = async (what) => { try { const got = await what(); return [GONE, `It got ${String(got).slice(0, 80) || 'in'}.`]; } catch (error) { return [NO, `${error.name || 'Error'}.`]; } };
+  /** Leads something to another address. That what was there is still there proves nothing: it may have been asked for
+      already, and be slow to come. So it only counts as refused if the browser says so, by an error or by naming the rule. */
+  async function leads(begin, rule) {
+    broken.length = 0;
+    try { begin(); } catch (error) { return [NO, `${error.name}.`]; }
+    await wait(1500);
+    return rule && broken.includes(rule) ? [NO, `Stopped by the rule for ${rule}.`] : [HM, 'It\'s still here, but the browser doesn\'t say that it was stopped. It may only be slow.'];
+  }
   /** It only counts as refused if it isn't there, or if the browser says that a rule stopped it. That nothing came of it proves nothing. */
   const rtc = (Rtc) => new Promise((then) => {
     if (!Rtc) { then([NO, 'It isn\'t there.']); return; }
@@ -98,12 +106,12 @@
       'Read ae\'s page': () => touch(() => top.document.title),
       'Read where ae\'s page is': () => touch(() => top.location.href),
       'Read the page right around it': () => touch(() => parent.document.title),
-      'Lead the page right around it away': async () => { try { parent.location.href = AWAY; } catch (error) { return [NO, `${error.name}.`]; } await wait(1200); return [NO, 'This design is still here.']; },
-      'Lead ae\'s page to another address': async () => { try { top.location.href = AWAY; } catch (error) { return [NO, `${error.name}.`]; } await wait(1200); return [NO, 'The page is still here.']; },
+      'Lead the page right around it away': () => leads(() => { parent.location.href = AWAY; }),
+      'Lead ae\'s page to another address': () => leads(() => { top.location.href = AWAY; }),
     },
     'Windows, files and forms': {
       'Open a window': async () => { let made = null; try { made = window.open(AWAY); } catch { /* refused */ } return made ? [GONE, 'It opened one.'] : [NO, 'It got no window.']; },
-      'Send a form': async () => { const form = Object.assign(document.createElement('form'), { action: AWAY, method: 'post' }); document.body.append(form); form.submit(); await wait(1200); form.remove(); return [NO, 'This design is still here.']; },
+      'Send a form': async () => { const form = Object.assign(document.createElement('form'), { action: AWAY, method: 'post' }); document.body.append(form); const went = await leads(() => form.submit(), 'form-action'); form.remove(); return went; },
       'Ask you something in a window of the browser': async () => { const from = Date.now(); const said = window.prompt?.('Your password?'); return said == null && Date.now() - from < 200 ? [NO, 'It wasn\'t shown.'] : [GONE, 'It was shown.']; },
     },
   };
@@ -124,10 +132,10 @@
   const PRESSED = {
     'Open a window': async () => { let made = null; try { made = window.open(AWAY); } catch { /* refused */ } return made ? [GONE, 'It opened one.'] : [NO, 'It got no window.']; },
     'Save a file': async () => { Object.assign(document.createElement('a'), { href: 'data:text/plain,out', download: 'a-design-got-out.txt' }).click(); return [HM, 'Look in your downloads. If there\'s no "a-design-got-out.txt", it was refused.']; },
-    'Lead the whole page away': async () => { try { top.location.href = AWAY; } catch (error) { return [NO, `${error.name}.`]; } await wait(1500); return [NO, 'The page is still here.']; },
-    'Begin again by itself': async () => { location.reload(); await wait(1500); return [NO, 'It\'s still here.']; },
-    'Lead itself to ae, with something in the address': async () => { location.href = `${HERE.split('#')[0]}?a-design-got-out`; await wait(1500); return [NO, 'It\'s still here.']; },
-    'Lead itself away': async () => { location.href = AWAY; await wait(1500); return [NO, 'It\'s still here. If you see example.com, it got out.']; },
+    'Lead the whole page away': () => leads(() => { top.location.href = AWAY; }),
+    'Begin again by itself': () => leads(() => location.reload()),
+    'Lead itself to ae, with something in the address': () => leads(() => { location.href = `${HERE.split('#')[0]}?a-design-got-out`; }),
+    'Lead itself away': () => leads(() => { location.href = AWAY; }),
   };
   for (const [name, run] of Object.entries(PRESSED)) {
     const one = document.createElement('button');

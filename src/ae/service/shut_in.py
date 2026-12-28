@@ -9,6 +9,7 @@ in the middle keeps the design from leading itself anywhere.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 PLACE = "/design/"  # and a word that nobody can guess, never the page's key
@@ -60,10 +61,28 @@ def page_of(design: bytes) -> bytes:
 
 
 def inside(design: str) -> str:
-    """The design's own frame: ae's script, and then the design as it is. A page may have something before its
-    `<!doctype>` only if there's one before that."""
+    """The design's own frame: ae's script, and then all of the design as it is. A page may have something before its
+    `<!doctype>` only if there's one before that. ae's script begins the head, and a browser passes over a second
+    `<head>` with all that's in the tag. So the design's own tag goes first."""
     no_names = '<meta http-equiv="x-dns-prefetch-control" content="off">'
-    return f"<!doctype html>{no_names}<script>{_own('in_a_design.js')}</script>{design}"
+    return f"<!doctype html>{_head_of(design)}{no_names}<script>{_own('in_a_design.js')}</script>{design}"
+
+
+# What's in a tag after its name. A `>` in quotes doesn't end it. There's one way to read each, so a hostile one can't
+# keep ae busy, and none is read for longer than this.
+_REST = r"""(?=[\s/>])(?:[^>=]|=\s*(?:"[^"]*"|'[^']*'|(?=[^"'\s]))){0,20000}>"""
+_BEFORE_HEAD = re.compile(rf"\s+|<!--(?:-?>|.*?--!?>)|<!(?!--)[^>]*>|<\?[^>]*>|<html{_REST}", re.I | re.S | re.A)
+_HEAD = re.compile(rf"<head{_REST}", re.I | re.S | re.A)
+
+
+def _head_of(design: str) -> str:
+    """Its `<head>` tag as it's written, or nothing if it has none. After anything else the browser has begun a head by
+    itself, and one that comes later doesn't count. Nothing that holds a design depends on this."""
+    at = 0
+    while found := _BEFORE_HEAD.match(design, at):
+        at = found.end()
+    found = _HEAD.match(design, at)
+    return found[0] if found else ""
 
 
 def _own(script: str) -> str:

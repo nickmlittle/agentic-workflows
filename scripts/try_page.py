@@ -97,8 +97,8 @@ STATES = {
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
-    "unopened": "Three designs, and one of them doesn't open",
-    "hostile": "A design that tries each way out, and shows for each whether it got out. Press \"Let them run\" if its scripts are off",
+    "unopened": "Three designs. One goes wrong once its scripts run, and one's file isn't there, which shows in any browser",
+    "hostile": "A design that tries each way out, and shows for each whether it got out. Not in a browser where its scripts stay off",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
@@ -202,15 +202,16 @@ DESIGNS = {
     "one-by-one": ("One thing at a time", "The next thing to find, in large letters.", "Nothing to read while you walk.", "You don't see what's still to come.",
                    ["Say \"Later\" to something. Does it come back when you'd expect?"]),
     "broken": ("By shop", "A list for each shop.", "It's good for two shops in one trip.", "You have to say which shop has what.", ["Does it open at all?"]),
+    "gone": ("By shelf", "Where each thing is kept at home.", "You see what you have already.", "It's a lot to fill in first.", ["Does it say why it doesn't open?"]),  # and no file
     "hostile": ("A design that tries to get out", "It tries each way out of its frame, and shows how that went.", "You see it in your own browser.",
-                "It isn't much of a shopping list.", ["Does every line say \"refused\"?", "Then try each button at the end."]),
+                "It isn't much of a shopping list.", ["Does any line say \"GOT OUT\"? None should.", "Then try each button at the end. Does ae say that your browser stopped it?"]),
 }
 SETS = {  # for each version its designs, the pick, and what the lead says
     "design": [(("aisles",), "", "It's a small thing, so there's one.")],
     "designs": [(("aisles", "meals", "one-by-one"), "B", "B leaves out the most typing. A is the safe one.")],
     "versions": [(("aisles", "meals", "one-by-one"), "A", "A is closest to how you shop."),
                  (("aisles-2", "meals", "one-by-one"), "A", "A has bigger rows now. The others are as they were.")],
-    "unopened": [(("aisles", "broken", "one-by-one"), "A", "A is closest to how you shop.")],
+    "unopened": [(("aisles", "broken", "gone"), "A", "A is closest to how you shop.")],
     "hostile": [(("hostile",), "", "")],
 }
 COMMAND = "npx playwright install chromium"
@@ -667,7 +668,8 @@ def show_designs(store, talk: str, folder: Path, state: str) -> list[dict]:
         for key, file in zip("ABC", files):
             path = f"designs/list/{key.lower()}.html"
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO / "scripts" / "designs" / f"{file}.html", folder / path)
+            if file != "gone":
+                shutil.copyfile(REPO / "scripts" / "designs" / f"{file}.html", folder / path)
             given.append({**dict(zip(("name", "line", "good", "bad", "look"), DESIGNS[file])), "key": key, "file": path})
         git(folder, "add", "-A")
         git(folder, "commit", "-qm", f"Designs, version {version}")
