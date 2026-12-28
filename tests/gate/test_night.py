@@ -64,3 +64,33 @@ def test_a_commit_has_one_night_unless_only_a_machine_was_missing(given, due):
 
 def test_a_night_is_not_put_off_by_itself():
     assert night["is_due"]("a", *runs((0, "a", None)), own="1")
+
+
+@pytest.fixture
+def github(monkeypatch):
+    """What GitHub says of the nights there were."""
+    def has(*given):
+        made, _ = runs(*given)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        for run, (ago, *_) in zip(made, given):
+            run["created_at"] = (now - datetime.timedelta(hours=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        monkeypatch.setitem(night["main"].__globals__, "ask", lambda path: {"workflow_runs": made})
+        monkeypatch.setitem(night["main"].__globals__, "jobs_of", lambda run: run["jobs"])
+
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return has
+
+
+@pytest.mark.parametrize("given, code", [
+    ([(9, "a", PASSED)], 0), ([(9, "a", A_TEST_FAILED)], 1), ([(9, "a", NO_MAC)], 1), ([], 1)])
+def test_only_a_good_night_is_green_on_main(github, given, code):
+    github(*given)
+    assert night["main"]([]) == code
+
+
+@pytest.mark.parametrize("event, due", [("schedule", "no"), ("workflow_dispatch", "yes")])
+def test_by_hand_there_is_a_night_whatever_there_was_before(github, monkeypatch, tmp_path, event, due):
+    github((9, "a", PASSED))
+    for name, value in (("GITHUB_EVENT_NAME", event), ("GITHUB_SHA", "a"), ("GITHUB_OUTPUT", str(tmp_path / "told"))):
+        monkeypatch.setenv(name, value)
+    assert night["main"](["due"]) == 0 and (tmp_path / "told").read_text() == f"due={due}\n"
