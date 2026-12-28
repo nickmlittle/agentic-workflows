@@ -107,7 +107,7 @@ def test_a_file_that_it_only_reads():
 
 def test_it_says_when_a_yes_could_show_what_ae_keeps_shut():
     text, code, _, _ = asked("python x.py /ours/papers", {"may_show": "/ours/papers", "plainly": plainly.command("python x.py /ours/papers", "/ours/shop", Places())})
-    assert "It could show more than reading there does." in text and "/ours/papers" in code and "if you say yes" in text
+    assert "A yes could show it sign-ins and keys." in text and "/ours/papers" in code and "can't for this" in text
 
 
 # A folder that the lead may read in for good
