@@ -1742,11 +1742,42 @@ def _git_folders(folder: Path) -> tuple[Path, Path] | None:
     """
     if not folder.is_dir():
         return None
+    known = _read_git_folders(folder)
+    if known:
+        return known
     asked = _ask(folder, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir")
     if asked.returncode:
         return None
     top, own, shared = ((folder / line).resolve() for line in asked.stdout.splitlines())
     return (own, shared) if os.path.samefile(top, folder) else None
+
+
+def _read_git_folders(folder: Path) -> tuple[Path, Path] | None:
+    """The same from git's own files, as starting git is slow on Windows. None if anything is unusual: then git says.
+
+    A trial (#176). Not reviewed: git's own checks, such as whose folder it is, don't happen here.
+    """
+    if any(name in os.environ for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")):
+        return None
+    dot = folder / ".git"
+    try:
+        if dot.is_symlink():
+            return None
+        if dot.is_dir():
+            own = shared = dot
+        else:
+            said = dot.read_text(encoding="utf-8")
+            if not said.startswith("gitdir: "):
+                return None
+            own = folder / said[len("gitdir: "):].rstrip("\n")
+            shared = own / (own / "commondir").read_text(encoding="utf-8").rstrip("\n")
+        if not (own / "HEAD").exists() or not (shared / "objects").is_dir():
+            return None
+        if "worktree" in (shared / "config").read_text(encoding="utf-8").lower():  # it can say that it's elsewhere
+            return None
+        return own.resolve(), shared.resolve()
+    except (OSError, ValueError):
+        return None
 
 
 def _on_this_laptop(tree: Worktree) -> Base | None:
