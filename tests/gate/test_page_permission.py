@@ -7,7 +7,7 @@ from test_page_copy import page
 
 from ae.rules import plainly, reading
 
-pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+pytestmark = [pytest.mark.skipif(not NODE, reason="needs Node"), pytest.mark.night_on_windows]
 FAKE = "nothing. ae has checked this, and it only looks"
 
 

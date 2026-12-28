@@ -82,7 +82,7 @@ The marks:
 | Mark | For |
 | --- | --- |
 | `timing` | What depends on how fast things go. At night it runs five times over |
-| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git a lot and what it checks is the same on every system |
+| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git or Node a lot and what it checks is the same on every system |
 | `old` | What only protects the terminal ae. Never on Linux, where that never ran. Not for new tests |
 | `unheld` | What a Mac's sandbox refuses: looking at other programs with `ps`, or having a sandbox of its own. It's skipped in there, which is where `ae` runs the checks of a change to itself, and runs everywhere else |
 

@@ -81,12 +81,19 @@ def test_every_usual_kind_is_shut_as_a_file_and_as_a_folder(ours, name):
         assert how(ours, RUN, f"cat OURS/papers/letters/{name}").how == reading.SHUT
 
 
-def test_another_spelling_of_a_name_never_gets_through(ours):
+def test_another_spelling_never_gets_a_secret_through(ours):
     """On a Mac and Windows it's the same file. ae then goes by what the disk calls it, or asks."""
-    for file in ("papers/.ENV", "papers/Secrets/a.md", "PAPERS/.env", "papers/.\u017fecrets/a.md"):
-        assert how(ours, READ, f"OURS/{file}").how != reading.YES
-    said = how(ours, READ, "OURS/papers/COSTS.md")
-    assert said.how == reading.ASK or sys.platform == "win32" and said.place == str(ours / "papers/costs.md")  # Windows itself says
+    for file in ("papers/.ENV", "papers/Secrets/a.md", "PAPERS/.env", "papers/.\u017fecrets/a.md",
+                 # On Windows these are `.env` and what's in `secrets` too.
+                 "papers/.env.", "papers/.env ", "papers/.env::$DATA", "papers/secrets./a.md", "papers/secrets::$INDEX_ALLOCATION/a.md",
+                 "papers/SECRET~1/a.md", "papers/ENV~1", "papers\\.env", "papers\\secrets\\a.md"):
+        assert how(ours, READ, f"OURS/{file}").how != reading.YES, file
+
+
+def test_another_spelling_of_what_is_no_secret_is_asked_about_or_read_by_its_real_name(ours):
+    """Windows says what a file is really called, whatever it was asked by. A Mac doesn't."""
+    real = (reading.YES, str(ours / "papers/costs.md"), "")
+    assert how(ours, READ, "OURS/papers/COSTS.md") == (real if sys.platform == "win32" else (reading.ASK, "", ""))
 
 
 @POSIX
