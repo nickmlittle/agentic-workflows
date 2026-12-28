@@ -485,7 +485,7 @@ def try_the_first_run():
         owner.choose("high")
         owner.sees("large, high effort", "Leave without saving")
         owner.choose("Agents at once")
-        owner.sees("How many may be open at once in each project?")
+        owner.sees("How many may be open at once?")
         owner.press(BACKSPACE, "5", ENTER)
         owner.sees("Agents at once            5", "Leave without saving")
         owner.show("Setup")
