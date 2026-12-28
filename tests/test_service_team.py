@@ -13,6 +13,7 @@ from test_service_merging import check, commit, github, programs, ran  # noqa: F
 from ae import sessions, tickets
 from ae.errors import AeError
 from ae.rules import workflow
+from ae.service import merging
 from ae.service import work as engine
 from ae.service.desk import tickets_of
 from ae.service.store import Store
@@ -455,6 +456,7 @@ def test_each_kind_of_project_from_the_switch_to_the_merge(kind, office, chat, r
     if kind == "goes to GitHub":
         pulls = request.getfixturevalue("github")
         pulls.rollup = [check()]
+        request.getfixturevalue("monkeypatch").setattr(merging, "ASKS_EVERY", 0.05)
         save_project("shop", ProjectSettings())
     commit(repo, ".gitignore", "made.txt\n.env\n")
     if kind == "goes to GitHub":
