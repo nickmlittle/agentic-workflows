@@ -151,10 +151,10 @@ async function again() {
 }
 function carryOn() { ui.stuck = true; tell('say', { conversation: ui.view, text: 'Carry on where you stopped.', once: crypto.randomUUID() }); toBox(); }
 async function takeBack(entry) {
+  const id = ui.view;
   if (!await tell('take_back', { entry: entry.id })) return;
-  const box = $('say');
-  box.value = box.value ? `${entry.text}\n${box.value}` : entry.text;
-  shut(); typed(); box.focus();
+  putBack(id, entry.text);
+  if (ui.view === id) box.focus(); else changed();
 }
 async function addProject(name, folder) {
   name = name.trim();
@@ -479,6 +479,10 @@ function typed() {
   draft(ui.view, box.value);
   grow();
 }
+/** Puts a message before what's written in its own project, also if they went elsewhere meanwhile. */
+function putBack(id, words) {
+  if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; shut(); typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
+}
 const toBox = () => { if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
 box.oninput = () => { typed(); offer(); if (ui.hint) { hint(''); drawDock(current); } };
 
@@ -517,9 +521,7 @@ $('line').onsubmit = async (e) => {
   shut(); menu.left = false;
   hint('');
   box.value = ''; typed();
-  if (!await send(command || words)) { // it stays in the box, also if they went elsewhere meanwhile
-    if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; shut(); typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
-  }
+  if (!await send(command || words)) putBack(id, words);
   changed();
 };
 const stop = () => { tell('stop', { conversation: ui.view }); toBox(); };

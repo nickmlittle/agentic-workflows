@@ -187,6 +187,48 @@ def test_a_message_taken_back_is_not_lost_if_a_command_was_begun_meanwhile():
     assert got == [["/fresh", "/fresh"], None, "Mind the email\n/f"]
 
 
+TWO_PROJECTS = """
+answers.state = () => ({ ...none(), rev, problem: '',
+  projects: [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }, { id: 'q', rev: 1, name: 'garden', folders: [], settings: '' }],
+  conversations: [{ id: 'talk', rev: 1, project: 'p', seen: 99 }, { id: 'other', rev: 1, project: 'q', seen: 99 }] });
+answers.conversation = (path) => ({ entries: path.includes('talk') ? entries : [], decisions: [], earlier: 0, more: false });
+const place = (name) => $$('places').querySelectorAll('.place').find((el) => el.textContent.includes(name));
+const goes = async (name) => { $$('back').onclick(); await settle(); if (name) { place(name).onclick(); await settle(); } };
+const written = () => [box.value, JSON.parse(kept['ae-drafts'] || '{}')];
+let reply;
+"""
+WAITS = {**entry(1, by="owner", text="Mind the email", state="waiting"), "conversation": "talk"}
+
+
+@pytest.mark.parametrize("name, answer", [("take_back", "{ ok: true, status: 200, json: async () => ({}) }"),
+                                          ("say", "{ ok: false, status: 409, json: async () => ({ error: 'No.' }) }")])
+@pytest.mark.parametrize("draft", ["", "And the receipt"])
+@pytest.mark.parametrize("others", ["", "Water the beds"])
+@pytest.mark.parametrize("to", ["garden", "", "shop"])
+def test_a_message_that_comes_back_lands_in_the_project_it_was_written_in(name, answer, draft, others, to):
+    """Taken back or refused, wherever they went before ae replied. Nothing they wrote anywhere is lost."""
+    away, back = play("""
+        await goes('garden'); await type(others); await goes('shop');
+        hears.then({ ...none(), rev: ++rev, entries: name === 'take_back' ? [one] : [] }); await settle();
+        const at_once = globalThis.fetch;
+        globalThis.fetch = (path, given) => (path === `/api/${name}` ? new Promise((then) => { reply = () => then(""" + answer + """); }) : at_once(path, given));
+        if (name === 'say') { await type('Mind the email'); await key('Enter'); await type(draft); } else { await type(draft); $$('above').querySelector('button').onclick(); await settle(); }
+        await goes('garden'); if (to !== 'garden') await goes(to);
+        const focused = document.activeElement;
+        reply(); await settle();
+        out.push([...written(), document.activeElement === focused, to ? null : place('shop').textContent.includes('draft')]);
+        await goes('shop'); out.push(box.value);
+    """, setup=TWO_PROJECTS, name=name, draft=draft, others=others, to=to, one=WAITS)
+    whole = f"Mind the email\n{draft}" if draft else "Mind the email"
+    in_box, drafts, stays, listed = away
+    assert drafts == {"talk": whole, **({"other": others} if others else {})}
+    assert back == whole and stays
+    if to:
+        assert in_box == {"garden": others, "shop": whole}[to]
+    else:
+        assert listed  # the list says at once that there's a draft
+
+
 def test_the_first_escape_closes_the_list_and_the_second_stops_the_lead():
     got = play("""
         hears.then({ ...none(), rev: ++rev, sessions: [{ id: 's', rev, conversation: 'talk', state: 'working', why: '' }] }); await settle();
