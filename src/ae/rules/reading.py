@@ -7,18 +7,14 @@ open. Where things really are is looked up in `ae.service.opened`.
 from __future__ import annotations
 
 import re
-from fnmatch import fnmatchcase
 from typing import Iterable, Sequence
 
-from ae.rules import plainly, worker
+from ae.rules import plainly, secrets
 
 YES, ASK, SHUT = "yes", "ask", "shut"
-# Files with sign-ins and keys, by their name. They stay shut in a folder that's open too.
-SECRETS: tuple[str, ...] = worker.ENV_FILES
-SECRET_FOLDERS: tuple[str, ...] = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
 # What git keeps of a repository: addresses with a password in them, and all that was ever committed.
 ASKED = (".git",)
-KEPT_SHUT = "ae keeps files with sign-ins and keys shut, also in a folder that the owner opened"
+KEPT_SHUT = "ae keeps what usually holds sign-ins and keys, by its name, shut, also in a folder that the owner opened"
 
 # One command, and the options with which it only shows what's in the files it names. `ls` shows names alone, and with
 # -R it goes into folders and follows no link.
@@ -74,9 +70,17 @@ def searched(where: str) -> tuple[str, ...]:
 def kind(names: Iterable[str]) -> str:
     """Whether something may be read by the names on the way to it, in a folder that's open."""
     names = [name.casefold() for name in names]
-    if any(name in SECRET_FOLDERS or any(fnmatchcase(name, one.casefold()) for one in SECRETS) for name in names):
+    if shut(names):
         return SHUT
     return ASK if any(name in ASKED for name in names) else YES
+
+
+def shut(names: Iterable[str]) -> str:
+    """The first of these that usually holds a secret, as a file or as a folder. Empty if none does.
+
+    An example or code with such a name counts too: outside the project, git can't tell ae whether that's all it is.
+    """
+    return next((name for name in names if secrets.usual(f"{name.casefold()}/")), "")
 
 
 def may_open(folder: Sequence[str], holds: Iterable[Sequence[str]], apart: Iterable[Sequence[str]]) -> bool:

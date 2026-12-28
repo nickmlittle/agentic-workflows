@@ -41,13 +41,13 @@ def test_where_a_search_has_to_be_allowed(where, places):
     assert reading.searched(where) == places
 
 
-@pytest.mark.parametrize("name", [".env", ".ENV", ".env.local", ".envrc", ".ssh", "Secrets", ".aws"])
+@pytest.mark.parametrize("name", [".env", ".ENV", ".env.local", ".envrc", ".ssh", "Secrets", ".aws", "server.pem", "KEY.P12", "prod.env", "credentials.json", ".env.example", "secrets.py"])
 def test_a_secret_is_shut_wherever_it_is(name):
     assert reading.kind([name]) == reading.kind(["a", name]) == reading.kind([name, "a.md"]) == reading.SHUT
 
 
 def test_other_names_are_not_and_what_git_keeps_is_asked_about():
-    assert reading.kind(["letters", "harbour.md"]) == reading.kind([]) == reading.kind([".env.example"]) == reading.YES
+    assert reading.kind(["letters", "harbour.md"]) == reading.kind([]) == reading.kind(["keys.md", "environment"]) == reading.YES
     assert reading.kind([".git", "config"]) == reading.ASK
 
 

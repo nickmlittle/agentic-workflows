@@ -19,7 +19,7 @@ from typing import Any, Callable, Sequence
 
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, lead, plainly, reading
+from ae.rules import commands, decisions, lead, plainly, reading, secrets
 from ae.service import Runner, making, opened
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
@@ -382,7 +382,8 @@ class Lead:
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder,
-                shut_in=tuple(map(Path, may_read)), shut_files=reading.SECRETS, shut_folders=reading.SECRET_FOLDERS),
+                shut_in=tuple(map(Path, may_read)), shut_files=secrets.NAMES,
+                shut_folders=(*secrets.NAMES, *secrets.FOLDERS)),
         )
         if row["state"] != "starting":
             self._store.resume_session(row["id"])

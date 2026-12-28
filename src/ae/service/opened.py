@@ -88,7 +88,7 @@ def _look(named: str, folders: Sequence[str], lists: bool) -> Answer:
         for names in (below, path.relative_to(folder).parts if folder in path.parents else (path.name,) if real != folder else ()):
             how = reading.kind(names)
             if how != reading.YES:
-                return Answer(how, name=names[-1])
+                return Answer(how, name=reading.shut(names))
         at = folder
         for name in below:  # as the disk has it. Another spelling, such as SECRET~1 on Windows, could hide what it is
             if name not in os.listdir(at):

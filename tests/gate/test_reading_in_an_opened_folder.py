@@ -9,7 +9,7 @@ import pytest
 
 from ae import sessions, settings
 from ae.errors import AeError
-from ae.rules import decisions, reading
+from ae.rules import decisions, reading, secrets
 from ae.service import opened
 from ae.sessions import PERMISSION, READ, RUN, SEARCH, Asks
 
@@ -65,6 +65,19 @@ def test_a_secret_stays_shut_by_either_name(ours, file):
     assert how(ours, READ, f"OURS/{file}").how == reading.SHUT
     if sys.platform != "win32":
         assert how(ours, RUN, f"cat OURS/papers/costs.md OURS/{file}").how == reading.SHUT
+
+
+@pytest.mark.parametrize("name", ["server.pem", "shop.key", "credentials.json", "prod.env", "id_ed25519", ".npmrc", "Server.PEM", "secrets.py"])
+def test_every_usual_kind_is_shut_as_a_file_and_as_a_folder(ours, name):
+    """The one list of all of ae. Outside the project git can't tell which of them hold nothing."""
+    (ours / "papers/letters" / name).write_text("30", encoding="utf-8")
+    assert how(ours, READ, f"OURS/papers/letters/{name}") == (reading.SHUT, "", name)
+    (ours / "papers" / name).mkdir()
+    (ours / "papers" / name / "a.md").write_text("30", encoding="utf-8")
+    assert how(ours, READ, f"OURS/papers/{name}/a.md") == (reading.SHUT, "", name)
+    assert opened.has_secrets(str(ours / "papers/letters"))
+    if sys.platform != "win32":
+        assert how(ours, RUN, f"cat OURS/papers/letters/{name}").how == reading.SHUT
 
 
 def test_another_spelling_of_a_name_never_gets_through(ours):
@@ -331,7 +344,7 @@ def test_a_search_waits_until_the_tool_itself_keeps_secrets_shut(bench, lead, ou
     bench.until(lambda: len(bench.tool.opened) == 2, "the next opening")
     limits = bench.tool.last.start.limits
     assert bench.tool.last.resumed and limits.shut_in == (ours / "papers",)
-    assert (limits.shut_files, limits.shut_folders) == (reading.SECRETS, reading.SECRET_FOLDERS)
+    assert (limits.shut_files, limits.shut_folders) == (secrets.NAMES, (*secrets.NAMES, *secrets.FOLDERS))
     bench.idle()
     bench.tool.answer = lambda session, text: session.asks("30", SEARCH, where=str(ours / "papers"))
     bench.say(lead, "Look for 30")

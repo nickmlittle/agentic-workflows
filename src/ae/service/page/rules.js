@@ -90,7 +90,7 @@ export function opened(decisions, project) {
   return [...on.values()].sort((a, b) => a.about.opens.localeCompare(b.about.opens));
 }
 /** The secret file that ae kept shut at this step, in a folder that the owner opened. As `ae.rules.reading` says it. */
-export const keptShut = (step) => (step.state === 'failed' && /^ae keeps files with sign-ins and keys shut, also in a folder that the owner opened: (.+)$/.exec(step.out?.trim() || '')?.[1]) || '';
+export const keptShut = (step) => (step.state === 'failed' && /^ae keeps what usually holds sign-ins and keys, by its name, shut, also in a folder that the owner opened: (.+)$/.exec(step.out?.trim() || '')?.[1]) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */
 export function tried({ about, outcome }) {
   if (!about.setup && !about.checks) return 'passed';

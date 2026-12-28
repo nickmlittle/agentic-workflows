@@ -125,7 +125,7 @@ def test_the_lasting_yes_is_the_second_and_says_what_it_means():
         out.push(all.map((el) => el.textContent), all[1].querySelector('code').textContent);
     """, d=permission(folder), one=entry(1, "question", "lead", decision="d"))
     assert buttons[0].startswith("Yes, this once") and "from now on" not in buttons[0] and buttons[2].startswith("No")
-    for words in ("from now on", "For good", "only reading", "goes to the company of its AI tool", "keys stay shut", "take it back"):
+    for words in ("from now on", "For good", "only reading", "goes to the company of its AI tool", "by their names, stay shut", "take it back"):
         assert words in buttons[1]
     assert code == folder and "ae has checked" not in buttons[1].replace(folder, "")
 
@@ -156,4 +156,4 @@ def test_a_file_that_stayed_shut_says_why_without_being_opened_up(output, says):
     step = entry(1, "activity", "lead", "/ours/papers/.env", state="failed", what="read", output=output)
     notes, line = page("await says(one); out.push(log.querySelectorAll('.note').map((el) => el.textContent), log.textContent);", one=step)
     assert ("Read nothing" in line, "Read 1 file" in line) == (says, not says)
-    assert any("ae kept .env shut. Files with sign-ins and keys can't be opened" in one for one in notes) == says
+    assert any("ae kept .env shut. By its name it may hold sign-ins or keys." in one for one in notes) == says
