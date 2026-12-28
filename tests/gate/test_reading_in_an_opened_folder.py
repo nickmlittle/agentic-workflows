@@ -85,7 +85,8 @@ def test_another_spelling_of_a_name_never_gets_through(ours):
     """On a Mac and Windows it's the same file. ae then goes by what the disk calls it, or asks."""
     for file in ("papers/.ENV", "papers/Secrets/a.md", "PAPERS/.env", "papers/.\u017fecrets/a.md"):
         assert how(ours, READ, f"OURS/{file}").how != reading.YES
-    assert how(ours, READ, "OURS/papers/COSTS.md").how == reading.ASK
+    said = how(ours, READ, "OURS/papers/COSTS.md")
+    assert said.how == reading.ASK or sys.platform == "win32" and said.place == str(ours / "papers/costs.md")  # Windows itself says
 
 
 @POSIX
@@ -270,7 +271,9 @@ def test_a_secret_there_is_refused_and_it_says_why(bench, lead, ours):
 
 
 @pytest.mark.parametrize("asked", [
-    ("grep -r 30 OURS/papers", RUN, ""), ("cat OURS/papers/costs.md; grep -r 30 OURS/papers/letters", RUN, ""), ("30", SEARCH, "OURS/papers")])
+    pytest.param(("grep -r 30 OURS/papers", RUN, ""), marks=POSIX),
+    pytest.param(("cat OURS/papers/costs.md; grep -r 30 OURS/papers/letters", RUN, ""), marks=POSIX),
+    ("30", SEARCH, "OURS/papers")])
 @pytest.mark.parametrize("secrets", [True, False])
 def test_the_lasting_yes_runs_what_was_asked_only_if_nothing_secret_is_in_there(bench, lead, ours, asked, secrets):
     """Found with the real Claude Code: it asked with `grep -r`, and that printed the key in `.env`."""
@@ -370,8 +373,9 @@ def test_words_said_just_after_a_folder_was_closed_wait_for_the_next_opening(ben
 
 def test_taking_it_back_ends_every_yes_to_it(bench, lead, ours):
     """Two questions that waited at once can give two."""
+    (ours / "papers/into-it.md").write_text("30", encoding="utf-8")
     bench.answer(bench.question("permission"), ["no"])
-    bench.tool.last.asks(f"cat {ours}/papers/costs.md; ls {ours}/papers")
+    bench.tool.last.asks(str(ours / "papers/into-it.md"), READ)
     bench.tool.last.asks(str(ours / "papers/costs.md"), READ)
     bench.until(lambda: len(open_ones(bench)) == 2, "both questions")
     for one in open_ones(bench):
