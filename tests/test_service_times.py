@@ -401,6 +401,27 @@ def test_waiting_for_other_work_is_kept_from_the_yes_until_its_turn(bench, clock
 
 
 @pytest.mark.git
+def test_waiting_for_other_work_begins_with_the_yes_and_not_with_an_earlier_answer(bench, clock, path, tmp_path):
+    first = bench.propose()
+    second = bench.propose("The shed")
+    bench.goes_on()
+    asked = {one["task"]: one["id"] for one in bench.open_questions()}
+    bench.works.answered(bench.store.answer(asked[first], ["yes"]))
+    clock.at("8:00")
+    bench.store.answer(asked[second], ["change"])
+    clock.at("8:10")
+    again = bench.store.ask_about(second, "work")
+    clock.at("9:00")
+    bench.works._looked = stores._now()
+    clock.at("12:00")
+    bench.store.answer(again["id"], ["yes"])
+    clock.at("12:05")
+    bench.goes_on()
+    (waits,) = of(table(path, tmp_path), "wait")
+    assert waits["began"][11:16] == "12:00"
+
+
+@pytest.mark.git
 def test_work_that_waits_for_the_owner_waits_for_nothing_else(bench, path, tmp_path):
     bench.propose()
     bench.propose("The shed")
@@ -486,6 +507,35 @@ def test_a_turn_that_is_seen_to_be_over_has_its_time(store, talk, monkeypatch):
             seen = [one["how"] for one in store._db.execute("SELECT how FROM span WHERE kind = 'turn'")]
     ends.join()
     assert seen == ["finished"]
+
+
+def test_a_turn_whose_end_could_not_be_saved_does_not_get_the_next_ones(store, talk, clock, path, capsys):
+    def used(tokens):
+        store.record(talk, {"kind": "used", "tokens_in": tokens, "tokens_out": 1})
+
+    used(100)
+    clock.at("9:05")
+    store._db.execute("CREATE TRIGGER no BEFORE UPDATE ON span BEGIN SELECT RAISE(ABORT, 'no room'); END")
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    store._db.execute("DROP TRIGGER no")
+    clock.at("15:00")
+    store.record(talk, {"kind": "turn_began"})
+    used(7)
+    clock.at("15:10")
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    first, second = of(times.read(path), "turn")
+    assert (first["how"], first["seconds"], first["tokens_in"]) == ("lost", "", 100)
+    assert first["note"].startswith(times.LOST)
+    assert (second["how"], second["seconds"], second["tokens_in"]) == ("finished", 600, 7)
+
+
+def test_whatever_goes_wrong_with_a_time_the_event_is_saved(store, talk, monkeypatch, capsys):
+    monkeypatch.setattr(stores, "_used", lambda event: {"tokens_in": object()})
+    store.record(talk, {"kind": "used", "tokens_in": 1, "tokens_out": 1})
+    monkeypatch.setattr(store, "_time", lambda *_: 1 / 0)
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    assert store.last_session(store.state()["conversations"][0]["id"])["state"] == "ready"
+    assert capsys.readouterr().err.count("ae can't keep how long") == 1
 
 
 def test_a_full_disk_takes_the_time_and_leaves_the_work(store, talk, capsys):
@@ -577,6 +627,8 @@ def test_a_clock_that_was_put_back_gives_no_time(store, clock, path):
 @pytest.mark.parametrize("said", [
     "Command running in background with ID: b1. Output is being written to: /tmp/b1.output",
     "Command did not complete within its 120s timeout and was moved to the background (ID: b1).",
+    "Command was moved to the background (ID: b1).",
+    "Command was manually backgrounded by user with ID: b1.",
     "Async agent launched successfully.",
 ])
 def test_what_went_on_in_the_background_did_not_take_no_time(store, talk, path, said):

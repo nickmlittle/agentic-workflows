@@ -292,7 +292,8 @@ class Works:
             task = work.task["id"]
             if task in waits and task not in self._waits:
                 # ae may have been busy when they said yes. It didn't wait yet when ae last looked.
-                began = max(self._looked, going.approved_at(work)) if waits[task] == OTHER_WORK else ""
+                yes = [one for one in work.decisions if one["kind"] == decisions.WORK][-1]
+                began = max(self._looked, yes["answered"]) if waits[task] == OTHER_WORK else ""
                 self._waits[task] = waits[task], self.store.begins("wait", waits[task], task=task, began=began)
         self._looked = _now()
 

@@ -326,7 +326,10 @@ class Store:
 
     def record(self, session: str, event: Mapping[str, Any]) -> None:
         """What a session reports, as in `ae.sessions`. A kind that isn't kept is passed over."""
-        self._keep_turn(session, event)  # first, as whoever sees that a turn is over goes on at once
+        try:
+            self._keep_turn(session, event)  # first, as whoever sees that a turn is over goes on at once
+        except Exception as error:  # nothing here depends on it
+            self.cannot_time(error)
         self._record(session, event)
 
     def _record(self, session: str, event: Mapping[str, Any]) -> None:
@@ -951,6 +954,7 @@ class Store:
     def _keep_turn(self, session: str, event: Mapping[str, Any]) -> None:
         kind = event.get("kind")
         if kind == "turn_began":
+            self._time(f"UPDATE span SET how = 'lost' WHERE {TURN}", session)  # one whose end couldn't be saved
             self.begins("turn", session=session)
         elif kind == "used":
             self._time(f"UPDATE span SET used = ? WHERE {TURN}", _json(_used(event)), session)
