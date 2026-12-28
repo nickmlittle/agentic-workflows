@@ -24,12 +24,12 @@
   });
 
   const fix = (where, name, value) => { try { Object.defineProperty(where, name, { value, writable: false, configurable: false }); } catch { /* it isn't there, or stays as it is */ } };
-  // It can reach another computer without asking the policy
+  // It can reach another computer without asking the policy. A design that's made to can get it back, and that's known
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection']) if (name in window) fix(window, name, undefined);
   // These go through what the whole tab was at before, so also through ae's own pages
   for (const name of ['back', 'forward', 'go']) fix(History.prototype, name, () => {});
-  // A page within the design would have all of it again. This misses one in a shadow root that the browser's own parser
-  // made, so where the browser itself doesn't hold WebRTC, ae's page leaves a design's scripts off
+  // A page within the design would have all of it again. This misses one
+  // in a shadow root that the browser's own parser made
   const shut = (root) => new MutationObserver(() => { for (const el of root.querySelectorAll('iframe, frame, object, embed')) el.remove(); }).observe(root, { childList: true, subtree: true });
   const attach = Element.prototype.attachShadow;
   fix(Element.prototype, 'attachShadow', function attachShadow(how) { const root = attach.call(this, how); shut(root); return root; });
