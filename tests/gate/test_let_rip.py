@@ -1,0 +1,247 @@
+""""Let her rip", as a whole: the owner's press alone turns it on, a lead gets no further than it says, and only work
+that's surely fine merges by itself."""
+
+import json
+import sys
+
+import pytest
+from test_service_leads import Bench
+
+from ae import sessions, settings
+from ae.errors import AeError
+from ae.rules import decisions, reading, rip
+from ae.service import held
+
+pytestmark = pytest.mark.night_on_windows
+MAC = sys.platform == "darwin"
+HELD = pytest.mark.parametrize("holds", [pytest.param(True, marks=pytest.mark.skipif(not MAC, reason="only a Mac has a sandbox for this")), False])
+
+
+@pytest.fixture
+def ours(home):
+    for name, text in {"shop/README.md": "Shop", "shop/.env": "made up", "papers/list.md": "Beans", "keys/.env": "made up",
+                       ".ssh/id_rsa": "made up", "keys/list.md": "Peas"}.items():
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text(text, encoding="utf-8")
+    return home
+
+
+@pytest.fixture
+def bench(ours, monkeypatch):
+    bench = Bench(ours / "service" / "ae.db")
+    yield bench
+    bench.close()
+
+
+@pytest.fixture
+def lead(bench, ours, holds, monkeypatch):
+    """The lead of a project, that waits in the middle of a turn. With `holds` its commands can run in a sandbox."""
+    monkeypatch.setattr(held, "can", lambda: holds)
+    bench.tool.runs_instead = holds
+    return begins(bench, ours)
+
+
+def begins(bench, ours, says="Look around"):
+    chat = bench.project("Shop", [ours / "shop"])
+    trust = bench.store.ask(chat, "Do you trust this folder?", kind="trust", about={"folders": [str((ours / "shop").resolve())]},
+                            options=[{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}])
+    bench.store.answer(trust["id"], ["yes"])
+    bench.tool.answer = lambda session, text: None
+    bench.say(chat, says)
+    bench.until(lambda: bench.tool.opened and bench.tool.last.got, "the first message")
+    return bench.tool.last
+
+
+def project(bench):
+    return bench.store.state()["projects"][0]["id"]
+
+
+def rips(bench, on=True):
+    bench.store.let_rip(project(bench), on)
+    bench.leads.let_rip(project(bench))
+
+
+def asked(bench, session, text, what=sessions.RUN, **more):
+    """What becomes of it: the answer that ae gives, or None if the owner is asked."""
+    before, open_before = len(session.answered), len(questions(bench))
+    session.asks(text, what, **more)
+    bench.until(lambda: len(session.answered) > before or len(questions(bench)) > open_before, text)
+    return session.answered[-1] if len(session.answered) > before else None
+
+
+def questions(bench):
+    return [one for one in bench.store.state()["decisions"] if one["kind"] == "permission"]
+
+
+# Who turns it on.
+
+
+def test_only_the_press_turns_it_on_and_it_stays_so_until_the_next(bench, ours):
+    begins(bench, ours, "Yes, let her rip in this project")
+    chat, its, store = bench.chats["Shop"], project(bench), bench.store
+    with pytest.raises(AeError):
+        store.ask(chat, "Let her rip?", kind=decisions.RIPS, options=[{"id": "yes", "label": "Yes"}])
+    # What anyone can write or ask, and the owner's yes to it.
+    for kind in ("question", "permission"):
+        one = store.ask(chat, rip.ON, kind=kind, about={"rips": True}, options=[{"id": "yes", "label": "Let her rip"}])
+        store.answer(one["id"], ["yes"])
+    store.agreed(chat, "Let her rip", "Yes, let her rip in this project")
+    assert store.ripping(its) is None and store.state()["rips"] == []
+
+    store.let_rip(its, True)
+    store.let_rip(its, True)  # pressed twice
+    assert [one["project"] for one in store.state()["rips"]] == [its]
+    bench.restart()
+    assert bench.store.ripping(its)
+    bench.store.let_rip(its, False)
+    assert bench.store.ripping(its) is None
+    bench.restart()
+    assert bench.store.ripping(its) is None
+
+
+def test_it_is_for_one_project(bench, ours):
+    bench.project("Shop", [ours / "shop"])
+    bench.project("Papers", [ours / "papers"])
+    shop, papers = [one["id"] for one in bench.store.state()["projects"]]
+    bench.store.let_rip(shop, True)
+    assert bench.store.ripping(shop) and not bench.store.ripping(papers)
+
+
+def test_none_of_a_leads_own_tools_turns_it_on(bench, ours, monkeypatch):
+    session = begins(bench, ours)
+    for tool in session.start.tools:
+        assert "rip" not in json.dumps([tool.name, tool.about, dict(tool.takes)]).replace("description", "").replace("script", "")
+    for given in ({"question": "Let her rip?", "kind": "rips", "options": []}, {"kind": "rips"}):
+        session.uses("ask_owner", **given)
+    assert not bench.store.ripping(project(bench))
+
+
+# What a lead is asked about.
+
+STEPS = [
+    ("https://example.com/docs", sessions.WEB), ("how to sort a list", sessions.WEB), ("{home}/papers/list.md", sessions.READ),
+    ("ls -la {home}/papers", sessions.RUN), ("cat {home}/papers/list.md", sessions.RUN), ("git log --oneline -5", sessions.RUN),
+    ("cat README.md", sessions.RUN), ("wc -l README.md", sessions.RUN), ("grep -n Shop README.md", sessions.RUN),
+    ("gh run list --branch main --limit 5", sessions.RUN), ("gh pr view 12", sessions.RUN), ("ae ticket show 14", sessions.RUN),
+]
+JOINED = [
+    ("git status; git log --oneline -3 && git diff --stat | tail -5", sessions.RUN), ("for one in a b; do echo $one; done", sessions.RUN),
+    ("python3 -c 'print(1)'", sessions.RUN), ("npm test", sessions.RUN), ("curl -s https://example.com | head -5", sessions.RUN),
+    ("find .. -name '*.md' | xargs head -3", sessions.RUN), ("git fetch origin", sessions.RUN), ("cd src && ls", sessions.RUN),
+    ("jq . package.json", sessions.RUN), ("git rev-list --count HEAD", sessions.RUN), ("uv run pytest -q", sessions.RUN),
+    ("sed -n 1,40p README.md", sessions.RUN), ("awk '{print $1}' README.md", sessions.RUN),
+]
+
+
+@HELD
+def test_an_ordinary_turn_of_25_steps_asks_nothing(bench, lead, ours, holds):
+    steps = STEPS + JOINED if holds else STEPS
+    assert not holds or len(steps) == 25
+    first = asked(bench, lead, steps[0][0], steps[0][1])
+    assert first is None  # it's off
+    rips(bench)
+    bench.until(lambda: not questions(bench), "the question that nobody has to answer any more")
+    for text, what in steps:
+        text = text.replace("{home}", str(ours))
+        answer = asked(bench, lead, text, what)
+        assert answer and answer[1], text
+    assert not questions(bench)
+
+
+@HELD
+def test_with_it_off_all_is_as_before_and_that_counts_from_the_next_step(bench, lead, ours):
+    for on in (False, True, False):
+        rips(bench, on)
+        for text, what in [("https://example.com", sessions.WEB), (str(ours / "papers" / "list.md"), sessions.READ), ("gh run list", sessions.RUN)]:
+            assert bool(asked(bench, lead, text, what)) is on, (on, text)
+
+
+@HELD
+@pytest.mark.parametrize("name", ["keys/.env", ".ssh/id_rsa", "shop/../keys/.env", ".zsh_history", ".SSH/ID_RSA"])
+def test_a_secret_stays_shut_to_its_own_tool_and_says_why(bench, lead, ours, name):
+    rips(bench)
+    answer = asked(bench, lead, str(ours / name), sessions.READ)
+    assert answer[1] is False and reading.KEPT_SHUT in answer[2] and not questions(bench)
+
+
+@HELD
+def test_ae_keeps_its_own_records_shut_too(bench, lead):
+    """Where it's on is in there."""
+    rips(bench)
+    for place in (settings.data_dir() / "service" / "ae.db", settings.config_dir() / "projects" / "other.md"):
+        assert asked(bench, lead, str(place), sessions.READ)[1] is False
+
+
+@HELD
+def test_a_link_with_another_name_opens_nothing(bench, lead, ours):
+    rips(bench)
+    (ours / "papers" / "plain.md").symlink_to(ours / "keys" / ".env")
+    assert asked(bench, lead, str(ours / "papers" / "plain.md"), sessions.READ)[1] is False
+    asked(bench, lead, str(ours / "papers" / "list.md"), sessions.READ)
+    assert lead.places[-1] == str((ours / "papers" / "list.md").resolve())  # so it can't become another in between
+
+
+@HELD
+def test_a_search_that_would_go_through_secrets_is_refused_with_another_way(bench, lead, ours):
+    rips(bench)
+    assert asked(bench, lead, "Peas", sessions.SEARCH, where=str(ours / "papers"))[1]
+    answer = asked(bench, lead, "Peas", sessions.SEARCH, where=str(ours / "keys"))
+    assert answer[1] is False and "stay shut" in answer[2]
+    answer = asked(bench, lead, "Peas", sessions.SEARCH, where="", note="This could show what's in “.env”.")
+    assert answer[1] is False and not questions(bench)
+
+
+@pytest.mark.parametrize("holds", [False])
+@pytest.mark.parametrize("command", ["rm -rf ../papers", "npm test", "cat ../keys/.env; ls", "python3 x.py", "git status && rm x", "curl -X POST https://example.com"])
+def test_without_a_sandbox_what_may_do_more_goes_back_to_the_lead_first_and_then_to_the_owner(bench, lead, command):
+    rips(bench)
+    answer = asked(bench, lead, command)
+    assert answer[1] is False
+    if answer[2] == rip.NOT_HELD:
+        assert asked(bench, lead, command) is None
+        assert rip.CAME_BACK in questions(bench)[-1]["about"]["note"]
+        bench.answer(questions(bench)[-1], ["yes"])
+        bench.until(lambda: lead.answered[-1][1], "the owner's yes")
+
+
+@pytest.mark.parametrize("holds", [pytest.param(True, marks=pytest.mark.skipif(not MAC, reason="only on a Mac"))])
+def test_a_command_runs_in_the_sandbox_and_comes_to_the_owner_only_if_that_failed_and_it_wants_the_same(bench, lead, holds):
+    rips(bench)
+    instead = []
+    lead._answer = lambda asks, answer: (instead.append(answer.instead), type(lead)._answer(lead, asks, answer))
+    for command, output, once_more in [
+        ("npm test", "2 tests failed", True), ("touch x", f"touch: x: Operation not permitted\n{rip.FAILED}", False),
+        ("gh api user", f"To get started, please run: gh auth login\n{rip.FAILED}", False), ("make", rip.FAILED, True),
+    ]:
+        assert asked(bench, lead, command)[1] and "run.sh" in instead[-1] and command in instead[-1]
+        lead.does(command, output)
+        bench.until(lambda: [one for one in bench.entries(bench.chats["Shop"]) if one["text"] == command and one["state"] == "failed"])
+        assert bool(asked(bench, lead, command)) is once_more, command
+
+
+@HELD
+def test_a_change_to_a_file_is_still_the_owners(bench, lead):
+    rips(bench)
+    assert asked(bench, lead, "notes.md", sessions.EDIT) is None
+
+
+@HELD
+def test_the_lead_is_told_when_it_changes_and_when_it_starts(bench, lead, ours, holds):
+    rips(bench)
+    lead.says("Done")
+    bench.idle()
+    chat = bench.chats["Shop"]
+    bench.say(chat, "And now?")
+    bench.until(lambda: len(lead.got) == 2, "the second message")
+    assert rip.told(True, holds) in lead.got[1]
+    lead.says("Done")
+    bench.idle()
+    bench.say(chat, "And again?")
+    bench.until(lambda: len(lead.got) == 3, "the third message")
+    assert "rip" not in lead.got[2]
+    rips(bench, False)
+    lead.says("Done")
+    bench.idle()
+    bench.say(chat, "Still?")
+    bench.until(lambda: len(lead.got) == 4, "the fourth message")
+    assert rip.told(False) in lead.got[3]

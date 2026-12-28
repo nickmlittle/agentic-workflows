@@ -82,6 +82,7 @@ class Claude(SessionTool):
     name = "claude"
     label = "Claude Code"
     command = "claude"
+    runs_instead = True
     how_to_install = "See https://code.claude.com/docs/en/setup"
 
     def no_sandbox(self) -> str:
@@ -268,7 +269,8 @@ class ClaudeSession(Session):
             chosen = {question: ", ".join(words) for question, words in answer.choices.items()}
             result = PermissionResultAllow(updated_input={**given, "answers": chosen})
         else:
-            result = PermissionResultAllow(updated_input={**given, **_at(asked, given, answer.place)})
+            instead = {"command": answer.instead} if answer.instead and asked.what == RUN else {}
+            result = PermissionResultAllow(updated_input={**given, **_at(asked, given, answer.place), **instead})
         waiting = self._waiting.pop(asked.id)
 
         def settle() -> None:

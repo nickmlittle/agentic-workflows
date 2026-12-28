@@ -1,0 +1,326 @@
+"""While the owner lets her rip, approved work merges by itself: only if all of it is surely fine, and never as their own answer."""
+
+import pytest
+from outside import on_main
+from simulated_work import MUST
+
+from ae.rules import decisions, workflow
+from ae.service.work import MAIN_AGAIN
+
+pytestmark = pytest.mark.night_on_windows
+LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
+
+
+def rips(world, on=True):
+    world.store.let_rip(world.store.state()["projects"][0]["id"], on)
+    world.works.wake()
+
+
+def goes(world):
+    world.goes_on()
+    world.again()  # nothing of it is only in memory
+    world.goes_on()
+
+
+def merges_asked(world):
+    return [one for one in world.work.decisions if one["kind"] == "merge" and one["state"] == "answered"]
+
+
+@LANDS
+def test_it_merges_once_and_is_kept_as_that_and_not_as_the_owners_answer(world, lands):
+    world.at("agreed", lands)
+    rips(world)
+    world.answer("work", "yes")
+    world.goes_on()
+    sha = world.work.stages[-1]["sha"]
+    world.is_merged_once(sha)
+    assert not merges_asked(world)
+    press = world.store.state()["rips"][0]["id"]
+    assert world.work.attempts[-1]["said"]["by_itself"] == press
+    assert workflow.merged_by_itself(world.work)
+    checked = world.work.seen("checks", sha=sha)
+    assert checked["passed"] and sum("review" in one["plan"]["shows"] for one in world.work.stages) >= 2
+    rips(world, False)
+    assert workflow.merged_by_itself(world.work)  # what happened stays so
+
+
+@LANDS
+def test_without_it_the_owner_is_asked_as_before(world, lands):
+    world.at("merge", lands)
+    before = world.main()
+    goes(world)
+    assert world.question("merge") and world.main() == before
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert not workflow.merged_by_itself(world.work) and "by_itself" not in world.work.attempts[-1]["said"]
+
+
+def test_the_yes_to_the_work_is_still_the_owners(world):
+    world.at("agreed")
+    rips(world)
+    goes(world)
+    assert world.question("work") and not world.work.attempts
+
+
+@LANDS
+def test_turning_it_on_answers_an_open_question_about_a_merge(world, lands):
+    world.at("merge", lands)
+    asked = world.question("merge")["id"]
+    rips(world)
+    world.goes_on()
+    world.is_merged_once(world.work.stages[-1]["sha"])
+    assert world.store.decision(asked)["state"] == "withdrawn" and not merges_asked(world)
+
+
+@LANDS
+def test_turned_off_before_the_merge_begins_it_asks(world, lands):
+    world.at("agreed", lands)
+    rips(world)
+    world.answer("work", "yes")
+    before = world.main()
+    while workflow.next_step(world.work).stage != "done":
+        world.begins() if not world.agent and not world.beside else None
+        world.until(lambda: world.agent is None or world.agent._worker.outcome)
+        if world.beside:
+            world.until(lambda: not world.beside or not world.beside._thread.is_alive())
+        if world.work.stage["name"] == "second review":
+            break
+    rips(world, False)
+    goes(world)
+    assert world.question("merge") and world.main() == before
+
+
+def test_turned_off_while_github_checks_the_merge_stops(world, github):
+    """It's looked at again right before what can't be taken back."""
+    world.at("merge", "github")
+    before = world.main()
+    github.each_look = [lambda: None, lambda: rips(world, False)]
+    rips(world)
+    goes(world)
+    assert world.main() == before and github.merges == 0 and world.question("merge")
+
+
+def holds(world, why=""):
+    before = world.main()
+    rips(world)
+    goes(world)
+    assert world.main() == before and world.question("merge")
+    assert why in workflow.why_not_by_itself(rest(world.work))
+
+
+def rest(work):
+    from dataclasses import replace
+    return replace(work, decisions=[one for one in work.decisions if one["kind"] != "merge" or one["state"] != "open"])
+
+
+# What isn't surely fine is the owner's.
+
+
+def test_after_the_owner_said_no_or_wanted_something_else_they_are_asked_again(world):
+    world.at("merge")
+    world.answer("merge", "first", words="Paint it green")
+    holds(world, "wanted something else")
+
+
+def test_after_a_no_nothing_merges_and_nothing_is_asked(world):
+    world.at("merge")
+    before = world.main()
+    world.answer("merge", "no")
+    rips(world)
+    goes(world)
+    assert world.main() == before and world.work.task["state"] != "done"
+
+
+def test_something_that_must_be_fixed_and_was_left_holds_it(world):
+    world.at("agreed")
+    world.finds = [[MUST], []]
+    really = world.builds
+    world.builds = lambda session, stage, **more: really(session, stage, answers=[
+        {"finding": str(number), "state": "left", "came": "I'd rather not."} for number, _ in enumerate(world.at_work.to_answer, 1)])
+    world.answer("work", "yes")
+    holds(world, "must be fixed")
+
+
+def test_without_checks_it_asks(world):
+    world.propose(checks="")
+    world.goes_on()
+    world.answer("work", "yes")
+    holds(world, "no checks")
+
+
+def test_a_file_that_may_hold_a_secret_holds_it(world):
+    world.at("agreed")
+    really = world.builds
+
+    def builds(session, stage, **more):
+        if stage == "build":
+            world.commit(session.start.folder, "server.pem", "made up\n")
+        really(session, stage, **more)
+    world.builds = builds
+    world.answer("work", "yes")
+    holds(world, "secret")
+
+
+def test_what_no_agent_heard_holds_it(world):
+    world.at("merge")
+    before = world.main()
+    world.works._not_heard = lambda work: ([{"text": "Wait, not like that"}], [])
+    rips(world)
+    world.goes_on()
+    assert world.main() == before and "Wait, not like that" in world.question("merge")["question"]
+
+
+def test_checks_that_fail_never_merge(world, ran):
+    world.at("agreed")
+    ran.why = "It failed."
+    before = world.main()
+    rips(world)
+    world.answer("work", "yes")
+    goes(world)
+    assert world.main() == before and world.work.task["state"] != "done"
+
+
+# Last changes that no reviewer saw.
+
+
+def test_last_changes_get_one_more_look_and_then_it_merges(world):
+    world.at("agreed")
+    world.finds = [[MUST], [MUST], []]
+    rips(world)
+    world.answer("work", "yes")
+    world.goes_on()
+    stages = [one["name"] for one in world.work.stages]
+    assert stages == ["build", "first review", "fix", "second review", "final fixes", "review 3", "fixes 3", "done"]
+    seen = world.work.stages[3]["sha"]
+    assert any(f"git diff {seen} " in text for _, text in world.asked)
+    world.is_merged_once(world.work.stages[-1]["sha"])
+
+
+def test_after_two_more_looks_that_found_something_the_owner_is_asked(world):
+    world.at("agreed")
+    world.finds = [[MUST]] * 9
+    world.answer("work", "yes")
+    holds(world, "Nobody reviewed")
+    assert sum("review" in one["plan"]["shows"] for one in world.work.stages) == 4
+
+
+def test_what_is_new_on_main_comes_in_and_is_checked_first(world, github, git, origin):
+    world.at("merge", "github")
+    colleague = world.home / "colleague"
+    git("clone", "-q", str(origin), str(colleague), cwd=world.home)
+    world.commit(colleague, "other.txt", "new\n")
+    git("push", "-q", cwd=colleague)
+    rips(world)
+    world.goes_on()
+    sha = world.work.stages[-1]["sha"]
+    assert world.work.seen("main")["sha"] == sha and world.work.seen("checks", sha=sha)["passed"]
+    world.is_merged_once(sha)
+
+
+# A broken main.
+
+
+@pytest.fixture
+def workflows(world, git):
+    """What the project has on GitHub: one that runs for pull requests too, and one that doesn't."""
+    def there():
+        for name, on in {"checks.yml": "on:\n  pull_request:\n  push:\n", "night.yml": "on:\n  schedule:\n    - cron: 1\n", "odd.yml": "jobs:\n"}.items():
+            file = world.repo / ".github" / "workflows" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(on, encoding="utf-8")
+        git("add", "-A", cwd=world.repo)
+        git("commit", "-m", "Checks", cwd=world.repo)
+        git("push", "-q", "origin", "main", cwd=world.repo)
+    return there
+
+
+RED, FINE, GOING, CUT = "FAILURE", "SUCCESS", None, "CANCELLED"
+
+
+@pytest.mark.parametrize("main, broken", [
+    ([[on_main(RED)]], True), ([[on_main(FINE)]], False), ([], False), ([[]], False), ([[on_main(GOING)], [on_main(RED)]], True),
+    ([[on_main(GOING)], [on_main(FINE)], [on_main(RED)]], False), ([[on_main(FINE)], [on_main(RED)]], False),
+    ([[on_main(CUT)], [on_main(RED)]], True), ([[on_main(CUT)], [on_main(FINE)]], False),
+    ([[on_main(RED, "night.yml")]], False), ([[on_main(RED, "night.yml"), on_main(FINE)]], False), ([[on_main(RED, "night.yml"), on_main(RED)]], True),
+    ([[on_main(RED, "odd.yml")]], True), ([[on_main(RED, "gone.yml")]], True), ([[{"__typename": "StatusContext", "context": "x", "state": "FAILURE"}]], True),
+    ([[on_main(FINE), on_main(RED, name="Lint")]], True),
+], ids=["red", "green", "no commits", "no checks", "going after red", "going after green", "mended", "cut off after red", "cut off after green",
+        "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two"])
+def test_main_is_broken_if_what_also_runs_for_pull_requests_failed_there(world, workflows, github, main, broken):
+    world.at("merge", "github")
+    workflows()
+    github.main = main
+    now = world.works.merging.how_main_is(world.task)
+    assert bool(now.broken) is broken
+    assert bool(now.red) is any(one.get("name") and one["checkSuite"]["workflowRun"]["workflow"]["name"] == "night" for each in main for one in each)
+
+
+def test_nothing_merges_by_itself_while_main_is_broken_and_it_goes_on_once_that_is_mended(world, workflows, github):
+    world.at("merge", "github")
+    github.main, github.rollup = [[on_main(RED)]], [on_main(FINE)]
+    before = world.main()
+    rips(world)
+    goes(world)
+    asked = world.question("merge")
+    assert world.main() == before and "main is broken" in asked["question"]
+    github.main = [[on_main(FINE)]]
+    world.goes_on()
+    assert world.main() == before or world.work.task["state"] == "done"
+    world.now += MAIN_AGAIN + 1
+    world.goes_on()
+    world.is_merged_once(world.work.stages[-1]["sha"])
+    assert not merges_asked(world)
+
+
+def test_main_that_breaks_while_github_checks_holds_it_too(world, github):
+    world.at("merge", "github")
+    before = world.main()
+    github.each_look = [lambda: setattr(github, "main", [[on_main(RED)]])]
+    rips(world)
+    goes(world)
+    assert world.main() == before and "main is broken" in world.question("merge")["question"]
+
+
+def test_if_github_cannot_say_how_main_is_nothing_merges(world, github):
+    world.at("merge", "github")
+    before = world.main()
+    github.down = "api graphql"
+    rips(world)
+    goes(world)
+    assert world.main() == before and "can't tell" in world.question("merge")["question"]
+
+
+def test_a_red_night_is_told_with_the_merge_and_holds_nothing_up(world, workflows, github):
+    world.at("agreed", "github")
+    workflows()
+    github.main, github.rollup = [[on_main(RED, "night.yml"), on_main(FINE)]], [on_main(FINE)]
+    rips(world)
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.work.task["state"] == "done" and world.work.attempts[-1]["said"]["red"] == ["night / Tests"]
+
+
+# The network.
+
+
+def test_who_works_there_may_use_the_network_from_the_next_one_on(world, ran):
+    world.at("agreed")
+    world.answer("work", "yes")
+    first = world.begins()
+    assert not first.start.limits.sandbox.network
+    rips(world)
+    world.goes_on()
+    later = [one for one in world.tools.opened if one is not first]
+    assert later and all(one.start.limits.sandbox.network for one in later) and ran.networks[-1]
+    assert not first.start.limits.sandbox.network
+    rips(world, False)
+    assert not workflow.may_use_network(world.work)
+
+
+def test_nothing_of_this_makes_a_decision_that_counts_as_a_merge(world):
+    world.at("agreed")
+    rips(world)
+    world.answer("work", "yes")
+    world.goes_on()
+    kinds = {(one["kind"], one["state"]) for one in world.work.decisions}
+    assert ("merge", "answered") not in kinds and decisions.RIPS not in {one for one, _ in kinds}

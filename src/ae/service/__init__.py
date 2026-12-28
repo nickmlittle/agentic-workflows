@@ -75,6 +75,10 @@ class Runner:
         """Nothing is built there any more, and what goes on is stopped. All that's there stays."""
         raise AeError("No agent works here.")
 
+    def let_rip(self, project: str, on: bool) -> None:
+        """Let everything through in this project, or not any more. Only for the owner's own press."""
+        self.store.let_rip(project, on)
+
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
     def hold(self, task: str) -> None:

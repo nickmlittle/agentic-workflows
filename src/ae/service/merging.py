@@ -21,7 +21,7 @@ import threading
 import time
 from contextlib import AbstractContextManager, suppress
 from copy import copy as the_same
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
 
@@ -79,6 +79,12 @@ class Moved(AeError):
 
 class NoMachine(AeError):
     """GitHub's checks wait for a machine that doesn't come."""
+
+
+@dataclass(frozen=True)
+class MainNow:
+    broken: str = ""  # why nothing may merge by itself
+    red: tuple[str, ...] = ()  # what failed there without that, as it never runs for a pull request
 
 
 def why_not_passed(ran: checks.Ran, sha: str, after: str, left: str) -> str:
@@ -273,8 +279,21 @@ class Merging:
             work = self.store.work(task)
             return self._catch_up(work, self._base(work.task, self._main(work.task)))
 
-    def merge(self, task: str) -> bool:
-        """Merge the commit that the owner approved. Whether main has it now.
+    def how_main_is(self, task: str) -> MainNow:
+        """Whether main is broken, by its own checks on GitHub. For work that merges by itself.
+
+        On the laptop nothing else checks main. There the agreed checks passed on what main becomes.
+        """
+        work = self.store.work(task)
+        main = self._main(work.task)
+        if _stays_here(work.task):
+            return MainNow()
+        base = self._base(work.task, main)
+        return _how_main_is(_repo_of(main), main, base)
+
+    def merge(self, task: str, red: Sequence[str] = ()) -> bool:
+        """Merge the commit that the owner approved, or that merges by itself. Whether main has it now. `red` is what's
+        to be told of main then.
 
         If not, the records say why: main moved on, so they have to be asked again, or something is
         in the way, and then the work is held. It raises only if this can't be merged yet, or if ae
@@ -298,7 +317,9 @@ class Merging:
             except AeError as error:
                 self._hold(task, error)
                 return False
-            attempt = self.store.start(task, sha)["id"]
+            # If someone merged it by hand, it didn't go by itself.
+            by_itself = there is None and workflow.goes_by_itself(work)
+            attempt = self.store.start(task, sha, **({"ours": {"red": list(red)}} if by_itself else {}))["id"]
             in_the_way = None
             if there is None:
                 in_the_way = self._try_to_land(attempt, self.store.work(task), main, base, sha)
@@ -595,8 +616,10 @@ class Merging:
         return None
 
     def _must_be_on(self, task: str) -> None:
-        """Right before what can't be taken back, as the owner can have switched work off since it began."""
-        why = workflow.why_not_here(self.store.work(task))
+        """Right before what can't be taken back, as the owner can have switched work off since it began, or let her rip no
+        longer."""
+        work = self.store.work(task)
+        why = workflow.why_not_here(work) or (workflow.why_not_by_itself(work) if _by_itself(work) else "")
         if why:
             raise checks.Stopped(why)
 
@@ -625,6 +648,8 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
+        if _by_itself(self.store.work(task["id"])) and (why := _how_main_is(repo, main, now).broken):
+            raise checks.Stopped(why)  # it asks the owner next
         self._must_be_on(task["id"])
         self.tell(f"Merging pull request {pull['number']}.")
         with timed(self.store, "merge", task=task["id"]):
@@ -969,6 +994,70 @@ def _pulls(repo: str, task: Row, main: Path) -> list[Row]:
     found = _told(main, "pr", "list", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
                   "--state", "all", "--limit", "100", "--json", "number,state,headRefOid,isCrossRepository,mergeCommit")
     return [one for one in found if not one["isCrossRepository"]]
+
+
+# The last commits of main, each with its checks and the workflow that each is from.
+OF_MAIN = """\
+query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) {
+  target { ... on Commit { history(first: 20) { nodes { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
+    __typename
+    ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { workflow { name resourcePath } } } }
+    ... on StatusContext { context state }
+  } } } } } } } } } }"""
+GIVEN_UP = ("CANCELLED", "STALE")  # nobody knows what it would have come to
+
+
+def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
+    """By the last that each check there came to, back to the last commit on which all of them are over.
+
+    Only what also runs for pull requests can say that main is broken. If ae can't tell that of one, it counts.
+    """
+    server, owner, name = _place_of(repo)
+    told = _told(main, "api", "graphql", "--hostname", server, "-f", f"query={OF_MAIN}", "-f", f"owner={owner}", "-f", f"name={name}",
+                 "-f", f"ref=refs/heads/{base.main}")
+    try:
+        commits = [one["statusCheckRollup"] for one in told["data"]["repository"]["ref"]["target"]["history"]["nodes"]]
+        came_to, other, counts = {}, {}, {}
+        for rollup in filter(None, commits):
+            if rollup["contexts"]["pageInfo"]["hasNextPage"]:
+                return MainNow(f"{base.main} has more checks on GitHub than ae can look through.")
+            runs, over = [_flat(one) for one in rollup["contexts"]["nodes"]], []
+            for check, how in _last_runs(runs).items():
+                its = [one for one in runs if (one.get("context") or _name_of(one)) == check]
+                file = its[0].get("file")
+                if file not in counts:
+                    counts[file] = not file or _runs_for_pulls(main, base, file)
+                if how == "failed" and all(one.get("conclusion") in (*FINE, *GIVEN_UP) for one in its):
+                    how = "waiting"
+                if how in ("fine", "failed"):
+                    (came_to if counts[file] else other).setdefault(check, how)
+                if counts[file]:
+                    over.append(how in ("fine", "failed"))
+            if over and all(over):
+                break
+    except (KeyError, TypeError) as error:
+        raise AeError("GitHub gave an answer about main that ae doesn't understand.") from error
+    failed = [check for check, how in came_to.items() if how == "failed"]
+    broken = f"{base.main} is broken: {_listed(failed)} failed there on GitHub." if failed else ""
+    return MainNow(broken, tuple(check for check, how in other.items() if how == "failed"))
+
+
+def _flat(one: Row) -> Row:
+    """As `gh pr view` has it, with the file of its workflow."""
+    flow = ((one.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}
+    return {**one, "workflowName": flow.get("name"), "file": (flow.get("resourcePath") or "").rpartition("/")[2]}
+
+
+def _runs_for_pulls(main: Path, base: Base, file: str) -> bool:
+    """Also if ae can't tell."""
+    said = _ask(main, "show", f"{base.main_ref}:.github/workflows/{file}")
+    known = not said.returncode and any(ON.match(line) for line in said.stdout.splitlines())
+    return not known or _begins(said.stdout, base.main) != "never"
+
+
+def _by_itself(work: workflow.Work) -> bool:
+    """Whether the merge that's going on isn't by a yes of the owner's."""
+    return bool(work.going and work.going["role"] == workflow.AE and work.going["said"].get("by_itself"))
 
 
 def _is_it_merged(pull: Row, sha: str) -> bool:

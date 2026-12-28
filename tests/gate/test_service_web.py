@@ -63,6 +63,9 @@ class StandIn(service.Runner):
     def switch_off(self, project):
         self._note("switch_off", project)
 
+    def let_rip(self, project, on):
+        self._note("let_rip", project, on)
+
     def carry_on(self, task):
         self._note("carry_on", task)
 
@@ -189,6 +192,7 @@ EVERY_REQUEST = [
     ("POST", "anyway", {"decision": "{decision}"}),
     ("POST", "switch_off", {"project": "{project}"}),
     ("POST", "close_folder", {"project": "{project}", "folder": "/ours/papers"}),
+    ("POST", "let_rip", {"project": "{project}", "on": True}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
     ("POST", "drop", {"task": "{task}"}),
@@ -919,7 +923,7 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     task = propose(served, chat)
     status, told = api(served, f"work?id={task}")
     assert status == 200 and told["work"]["task"]["title"] == "The gate"
-    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch"}
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "rips"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
     assert api(served, "work?id=nothing")[0] == 400

@@ -10,7 +10,7 @@ the same ones, so what it names is never refused.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
@@ -43,6 +43,7 @@ NAMED = 5  # files, in a question
 TIDIED = ("yes", "kept")  # nothing more to do about its worktree
 TOLD = ("know", "changed")  # what a proposal tells the owner. Nothing is built from it.
 REPAIRS = 2  # in a row, before the owner is asked
+LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
 
 # How much a finding matters, and what came of it. `FIXED` is the builder's word for it: only a
 # review after that has looked.
@@ -110,6 +111,10 @@ def another_round(work: Work) -> list[dict[str, Any]]:
             "main": work.seen(MAIN)["data"]["main"], "why": _why_not_fit(work),
             "files": list(work.seen(MAIN)["data"].get("files") or ()), "answers": _answers_to_merge(work),
         }}, agents)]
+    if not why_not_look(work):
+        number, seen = work.reviews + 1, _reviewed(work)[0]
+        stages = [{**_review(f"review {number}"), "looks": seen}, _fix(f"fixes {number}")]
+        return [_with_agent(one, agents) for one in stages]
     if _chose(work, MERGE) == FIRST:
         number = 1 + sum("wanted" in one["plan"]["given"] for one in work.stages)
         return [_with_agent(_stage(f"changes {number}", BUILDER, ["agreed", "wanted"], ["clean", "checks"]), agents)]
@@ -263,6 +268,7 @@ class Work:
     findings: Sequence[Row]
     decisions: Sequence[Row]
     switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
+    rips: Row | None = None  # the owner's press that lets everything through there: see `rip`
 
     @property
     def stage(self) -> Row | None:
@@ -527,7 +533,7 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     """What the owner can choose when it can't go on by itself."""
     plan = work.stage["plan"]
     found = [{"id": AGAIN, "label": "Ask me again" if to_ask_again(work) else "Carry on"}]
-    if plan["role"] == AE and next_step(work).do != FINISH and not _why_not_merge(work):
+    if plan["role"] == AE and next_step(work).do != FINISH and _said_yes(work):
         found[0]["detail"] = "It's merged then, as you said yes to that. If you write anything, you're asked again first."
     if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
         found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
@@ -561,9 +567,9 @@ def _went_wrong(work: Work) -> bool:
 
 def may_use_network(work: Work) -> bool:
     """Whether the owner let this work use it: when they approved it, or later when it was needed. What
-    is proposed after that says so itself."""
+    is proposed after that says so itself. While they let her rip, all work there may."""
     agreed = work.task["agreed"]
-    return agreed.get("network") is True or any(
+    return bool(work.rips) or agreed.get("network") is True or any(
         one["kind"] == HELD and one["choices"] == [NETWORK] and one["about"]["version"] == work.task["version"]
         for one in work.decisions
     )
@@ -755,12 +761,84 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
 
 
 def _why_not_merge(work: Work) -> str:
-    chosen, takes = _chose(work, MERGE), _merges(work)["id"]
-    if chosen == takes:
+    chosen = _chose(work, MERGE)
+    if _said_yes(work) or not why_not_by_itself(work):
         return ""
     if chosen == YES:
         return "Nobody reviewed the last changes, and the yes didn't say that it may merge without a review."
     return "You haven't approved merging exactly this commit."
+
+
+def _said_yes(work: Work) -> bool:
+    """The owner's own yes to merging exactly this."""
+    return _chose(work, MERGE) == _merges(work)["id"]
+
+
+def goes_by_itself(work: Work) -> bool:
+    """Whether what would let it merge now is that the owner lets her rip, and not a yes of theirs to this."""
+    return not _said_yes(work) and not why_not_by_itself(work)
+
+
+def merged_by_itself(work: Work) -> bool:
+    """Kept with the merge as it began, so it stays true whatever the owner turns on or off later."""
+    last = work.attempts[-1] if work.attempts else None
+    return bool(work.task["state"] == DONE and last and last["role"] == AE and last["said"].get("by_itself"))
+
+
+def why_not_by_itself(work: Work) -> str:
+    """Why the owner is asked before this merges, though they let her rip. That main isn't broken, and that no word of theirs is
+    unheard, isn't on record here: `ae.service.work` looks at those."""
+    return _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
+
+
+def _why_ask(work: Work) -> str:
+    """The same, but for last changes that a reviewer can still look at."""
+    if not work.rips:
+        return "“Let her rip” is off in this project."
+    if not approved(work):
+        return "You haven't approved this work."
+    if _is_open(work, MERGE):
+        return "You're asked about it."
+    now, mine = about(work, MERGE), {one["id"] for one in work.stages}
+    if any(one["kind"] == MERGE and one["state"] == "answered" and one["about"]["version"] == now["version"]
+           and (one["choices"] not in ([YES], [UNREVIEWED]) or _says(one["words"])) for one in work.decisions):
+        return "You wanted something else when you were asked, so you're asked again."
+    if _said_at_the_merge(work):
+        return "You said something as you let it go on."
+    if now["skipped"]:
+        return f"The {now['skipped'][0]} was skipped."
+    if sum("review" in one["plan"]["shows"] and one["state"] == DONE for one in work.stages) < len(REVIEWS):
+        return "It hasn't had both reviews."
+    if any(one["stage"] in mine and one["weight"] == MUST and one["state"] != FIXED for one in work.findings):
+        return "Something that must be fixed is still open."
+    if not now["checked"]:
+        return "The project has no checks, so ae checked nothing."
+    if now.get("secrets"):
+        return "A file in it may hold a secret, by its name."
+    return _why_not_checked(work)
+
+
+def why_not_look(work: Work) -> str:
+    """Why nobody looks once more at the last changes, before it merges by itself. A reviewer who's new to it does."""
+    why = _why_not_now(work) or work.task["held"]
+    if why:
+        return why
+    if work.stage["plan"]["role"] != AE:
+        return "It isn't ready to be merged."
+    why = _why_not_looked_at(work) or _loose(work) or _why_not_fit(work) or _why_ask(work)
+    if why:
+        return why
+    if _reviewed(work)[1]:
+        return "A reviewer saw the last changes."
+    return "" if sum("looks" in one["plan"] for one in work.stages) < LOOKS else "It was looked at once more twice, and changed again."
+
+
+def needs_no_answer(work: Work) -> str:
+    """The open question about merging this, if it would go on without one by now. Empty if not."""
+    if not work.rips or not _is_open(work, MERGE):
+        return ""
+    rest = [one for one in work.decisions if one["kind"] != MERGE or one["state"] != "open"]
+    return _asked(work, MERGE)["id"] if next_step(replace(work, decisions=rest)).do in (START, ADD_ROUND) else ""
 
 
 def _why_not_fit(work: Work) -> str:
@@ -1126,7 +1204,7 @@ def next_step(work: Work) -> Step:
     why = why_not_start(work, work.sha)
     if not why:
         return Step(START, name)
-    if not why_not_repair(work):
+    if not why_not_repair(work) or not why_not_look(work):
         return Step(ADD_ROUND, name)
     if stage["plan"]["role"] == AE and not _loose(work) and (_why_not_fit(work) or why == _why_not_merge(work)):
         return _ask(work, MERGE, name)
