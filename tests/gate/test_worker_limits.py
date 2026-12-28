@@ -211,10 +211,10 @@ def test_only_works_in_a_worktree_on_a_branch(start, tree):
 
 
 def test_has_no_sign_in_for_github_and_not_the_key_of_the_page(start, role, monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "secret-1")
-    monkeypatch.setenv("SSH_AUTH_SOCK", "/secret-2")
+    monkeypatch.setenv("GITHUB_TOKEN", "made-up-7c41e9")  # as no folder is called by chance
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/made-up-7c41e9")
     env = {**program.environment("a", "b"), **start(role).env}
-    assert not [name for name, value in env.items() if "secret-" in value]
+    assert not [name for name, value in env.items() if "made-up-7c41e9" in value]
     assert env["GH_TOKEN"] == "none"  # or `gh` would ask the system's own store
     done = subprocess.run(["git", "config", "--get-all", "credential.helper"], env=env, capture_output=True, text=True)
     assert done.stdout.splitlines()[-1] == ""

@@ -24,6 +24,7 @@ from ae.worktrees import _ask, _git_folders
 
 OWN = ".git"
 ANYTHING = "ae-asks-about-this"  # no file: whether git would ignore any in that folder
+PUT_THERE = (*secrets.BUILT, *secrets.VENDORED)
 MANY = 100  # in one folder for secrets. Then the folder is shut, and not each file
 # As tried with Codex 0.180.0 on a Mac, which takes the least: over 650 places with short names, and 400 with long ones.
 MOST = 500  # places
@@ -76,22 +77,30 @@ def of(names: Iterable[str], folder: Path, main: Path | None = None, packages: b
               and secrets.may_hold(name, True, packages)}
     asked = list(dict.fromkeys(unsure.values()))
     ignored = _ignored(folder, asked) | (_ignored(main, asked) if main and main != folder else set())
-    made = {} if packages else _made(names, folder, main)
+    made = {} if packages else _made(names, folder)
     found = {name for name in names if secrets.may_hold(name, unsure.get(name) in ignored, packages, made.get(name, ""))}
     # A build of the owner's own can have put a copy of a shut file there, with the real thing in it.
-    shut = {_last(name) for name in found if name not in made}
+    shut = {_last(name) for name in found}
     return [name for name in names if name in found or name in made and _last(name) in shut
             and _last(made[name]) in secrets.BUILT]
 
 
-def _made(names: Iterable[str], folder: Path, main: Path | None) -> dict[str, str]:
-    """Those in a folder for what was built or installed that git ignores as a whole, with that folder. That one file in
-    it is ignored says nothing, and here what git can't tell of doesn't count."""
-    can = {name: found for name in names if (found := secrets.made_in(name))}
-    asked = list(dict.fromkeys(f"{one}/{ANYTHING}" for found in can.values() for one in found))
-    ignored = _ignored(folder, asked, unsure=False)
-    ignored |= _ignored(main, asked, unsure=False) if main and main != folder else set()
-    first = {name: next((one for one in found if f"{one}/{ANYTHING}" in ignored), "") for name, found in can.items()}
+def _made(names: Iterable[str], folder: Path) -> dict[str, str]:
+    """Those in a folder for what was built or installed that git ignores as a whole, with that folder. What git can't tell
+    of doesn't count, and no link, as that can lead to anything.
+
+    In a folder that git ignores itself, no rule can let anything through again. If it's only what's in there that is
+    ignored, as with `vendor/*`, that has to be so for the folder in it too: `!vendor/ours/` is the project's own."""
+    can = {name: found for name in names if (found := secrets.made_in(name)) and not (folder / name).is_symlink()}
+    nexts = {(name, one): f"{one}/{name[len(one) + 1:].split('/')[0]}" for name, found in can.items() for one in found
+             if "/" in name[len(one) + 1:]}
+    asked = dict.fromkeys(each for found in can.values() for one in found for each in (one, f"{one}/{ANYTHING}"))
+    ignored = _ignored(folder, [*asked, *dict.fromkeys(nexts.values())], unsure=False)
+
+    def whole(name: str, one: str) -> bool:
+        return one in ignored or f"{one}/{ANYTHING}" in ignored and nexts.get((name, one)) in ignored
+
+    first = {name: next((one for one in found if whole(name, one)), "") for name, found in can.items()}
     return {name: one for name, one in first.items() if one}
 
 
@@ -118,13 +127,22 @@ def _named(folder: Path) -> tuple[list[str], list[Path]]:
         if real == folder or folder in real.parents or real in folder.parents or secrets.is_installed(real.parts):
             continue  # it's looked at where it is, or holds all that an agent works on, or is something installed
         if not is_folder:
-            outside += [real] * secrets.may_hold(f"{real.parent.name}/{real.name}")
+            outside += [real] * secrets.may_hold(f"{_called(real.parent, folder)}{real.name}")
         else:
             # Such as `vendor` in a reviewer's copy, which is a link to the worktree's.
-            made = real.name if _made([f"{real.name}/x"], real.parent, None) else ""
-            there = (f"{at}{each}" for at, each, _ in islice(_walk(real), BEHIND_A_LINK))
-            outside += [(real / one).resolve() for one in there if secrets.may_hold(f"{real.name}/{one}", made=made)]
+            called = _called(real, folder)
+            looked = (f"{at}{each}" for at, each, _ in islice(_walk(real), BEHIND_A_LINK))
+            there = [one for one in looked if secrets.may_hold(f"{called}{one}")]
+            made = _made([f"{real.name}/{one}" for one in there], real.parent) if real.name.lower() in PUT_THERE else {}
+            outside += [(real / one).resolve() for one in there
+                        if secrets.may_hold(f"{called}{one}", made=made.get(f"{real.name}/{one}", ""))]
     return named, [one for one in outside if one != folder and one not in folder.parents and folder not in one.parents]
+
+
+def _called(outside: Path, folder: Path) -> str:
+    """Its name, as that counts for what's in it. But what a worktree of the project itself is called says nothing."""
+    own = secrets.usual(f"{outside.name}/") and (outside / OWN).exists() and main_of(folder)
+    return "" if own and main_of(outside) == own else f"{outside.name}/"
 
 
 def _walk(folder: Path) -> Iterator[tuple[str, str, bool]]:

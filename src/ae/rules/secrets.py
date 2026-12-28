@@ -43,6 +43,7 @@ VENDORED = ("vendor", "deps", "pods", "carthage", "bower_components")
 # In what was built, these can come from a page called `/secrets`. A build has to be able to clear them.
 WORDS = ("credentials", "credentials.*", "*credential*.json", "*credentials*.y*ml", "secret.*", "secrets.*", "*.secret",
          "*.secrets", "*secrets*.json", "*secrets*.y*ml")
+ENV = re.compile("|".join(map(translate, ("*.env", "*.env.*"))))
 CLEAR = re.compile("|".join(translate(one) for one in NAMES if one not in WORDS))
 
 # By these names a sandbox shuts them also where ae doesn't look at each file, such as in another project, and if one is
@@ -85,7 +86,7 @@ def may_hold(name: str, ignored: bool = False, packages: bool = False, made: str
             return False
         within = _parts(name)[len(_parts(made)):]
         if _parts(made)[-1] not in BUILT:
-            return any(part.startswith(".env") for part in within)
+            return any(part.startswith(".env") for part in within) or not code and bool(ENV.match(last))
         return not code and any(CLEAR.match(part) or part in FOLDERS and part != "secrets" for part in within)
     if last.endswith(EXAMPLES):
         return ignored

@@ -143,19 +143,19 @@ def test_refuses_to_run_nothing(run):
 @pytest.mark.unheld
 def test_gets_none_of_the_owners_sign_ins(python, monkeypatch, tmp_path):
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "SHOP_API_KEY", "SHOP_PASSWORD", "SSH_AUTH_SOCK"):
-        monkeypatch.setenv(name, "secret-one")
-    monkeypatch.setenv("SHOP_DATABASE", "postgres://me:secret-two@db/shop")
-    monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "secret-three"))
+        monkeypatch.setenv(name, "made-up-7c41e9")
+    monkeypatch.setenv("SHOP_DATABASE", "postgres://me:made-up-7c41e9@db/shop")
+    monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "made-up-7c41e9"))
     monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Authorization: secret-four")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Authorization: made-up-7c41e9")
     monkeypatch.setenv("GIT_CONFIG_KEY_1", "user.name")
     monkeypatch.setenv("GIT_CONFIG_VALUE_1", "Someone")
     monkeypatch.setenv("SHOP_COLOUR", "green")
 
     said = python("import os\nfor name, value in os.environ.items(): print(name, value)").said
 
-    assert "secret" not in said
+    assert "made-up-7c41e9" not in said
     assert "SHOP_COLOUR green" in said and "Someone" in said
 
 

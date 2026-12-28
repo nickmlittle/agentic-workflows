@@ -239,6 +239,48 @@ def test_a_folder_of_the_projects_own_with_such_a_name_opens_nothing(put, tree):
     assert around(tree) == there
 
 
+@pytest.mark.parametrize("rules, own, installed", [
+    ("vendor/*\n!vendor/ours/\n*.key\n*.pem\n", ["vendor/ours/server.key", "vendor/ours/in/dev.pem", "vendor/a.pem"], ["vendor/aws/res/cacert.pem"]),
+    ("*\n!*/\n!*.c\n!.gitignore\n", ["deps/net/server.pem", "deps/a.pem", "build/credentials.json"], []),  # usual for C
+    ("*\n!*/\n!*.*\n", ["deps/server.pem", "vendor/ours/server.key", "build/credentials.json", "out/secrets.yml"], []),
+    ("build/*\n!build/keep/\ncredentials.json\n", ["build/keep/credentials.json"], ["build/js/secrets.json"]),
+    ("keys/\n", ["app/vendor/keys/live.pem"], []),
+])
+def test_a_folder_that_git_ignores_only_in_part_opens_only_that_part(put, tree, rules, own, installed):
+    """What's in the main folder is the owner's, and `.gitignore` there is an ordinary one."""
+    main = tree.parent / "shop"
+    put(".gitignore", rules, at=main)
+    there = {put(name, at=main) for name in own}
+    for name in installed:
+        put(name, at=main)
+    assert around(tree) == there
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
+def test_a_link_in_what_was_built_is_shut_where_it_leads(put, tree, tmp_path):
+    put(".gitignore", "build/\ndist/\n")
+    (tree / "build").mkdir(), (tree / "dist").mkdir()
+    there = {put("live/server.key", at=tmp_path), put("one.txt", at=tmp_path), put("config/live/token.txt")}
+    (tree / "build/secrets").symlink_to(tmp_path / "live")
+    (tree / "dist/credentials.json").symlink_to(tmp_path / "one.txt")
+    (tree / "dist/secrets").symlink_to(tree / "config/live")
+    found = around(tree)
+    assert all(any(one == place or place in one.parents for place in found) for one in there), found
+
+
+def test_other_env_files_among_what_is_installed_stay_shut(put, tree):
+    put(".gitignore", "vendor/\n")
+    there = {put("vendor/prod.env"), put("vendor/a/shop.env.live"), put("vendor/a/.envs/b")}
+    put("vendor/a/prod.env.js"), put("vendor/a/.env.example")
+    assert around(tree) == there
+
+
+def test_a_copy_in_a_build_of_a_file_from_a_folder_for_secrets_is_shut(put, tree):
+    put(".gitignore", "dist/\n")
+    there = {put("secrets/dist/pw.txt"), put("dist/secrets/pw.txt")}
+    assert around(tree) == there
+
+
 def test_a_build_of_a_page_about_secrets_can_be_cleared(put, tree):
     put(".gitignore", ".next/\n")
     for name in ("app/secrets/page.js.nft.json", "app/credentials.rsc", "pages/secrets.json", "app/credentials/a.meta"):
@@ -266,6 +308,33 @@ def test_what_is_installed_is_open_through_a_link_too(put, tree, tmp_path):
     assert not around(tree)
     (tree / "deps").symlink_to(tmp_path / "deps")
     assert around(tree) == set() and {put("deps/cacert.pem", at=tmp_path)} == around(tree)  # no git there that says so
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
+@pytest.mark.parametrize("name", ["185-secret-files", "secrets", "secrets.app", "kubeconfig-view", "prod.env"])
+def test_what_the_project_is_called_shuts_nothing(tmp_path, put, name):
+    """In a reviewer's copy, what git ignores is a link to the worktree's."""
+    main, tree, copy = tmp_path / name, tmp_path / f"{name}-7", tmp_path / f"{name}-7-review"
+    for words in (["init", "-q", str(main)], ["-C", str(main), "config", "user.name", "a"], ["-C", str(main), "config", "user.email", "a@b"],
+                  ["-C", str(main), "commit", "-q", "--allow-empty", "-m", "One"],
+                  *(["-C", str(main), "worktree", "add", "-q", str(at)] for at in (tree, copy))):
+        subprocess.run(["git", *words], check=True, capture_output=True)
+    for at in (main, tree):
+        put("cache", at=at), put("kept/a.txt", at=at)
+    (copy / "cache").symlink_to(tree / "cache"), (copy / "kept").symlink_to(tree / "kept"), (tree / "all").symlink_to(main)
+    assert not any(around(at) for at in (main, tree, copy))
+    key = put("kept/server.pem", at=tree)
+    assert around(tree) == around(copy) == {key}
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
+def test_what_another_repo_is_called_still_counts(put, tree, tmp_path):
+    """Some keep a repo of its own for them, called just that."""
+    key = put("secrets/db", at=tmp_path)
+    subprocess.run(["git", "init", "-q", str(tmp_path / "secrets")], check=True)
+    (tree / "conf").symlink_to(tmp_path / "secrets")
+    (tree / "one").symlink_to(key)
+    assert key in around(tree)
 
 
 def test_an_env_file_in_a_language_is_shut_until_git_has_it(put, add, tree):
