@@ -590,6 +590,18 @@ def test_what_they_wanted_first_is_in_the_question_if_they_then_change_the_work(
     assert "Paint it green." in approved.question("work")["question"]
 
 
+def test_nor_if_the_agent_for_it_could_not_even_sign_in(approved):
+    approved.goes_on()
+    for tool in approved.tools.each.values():
+        tool.fails = [sessions.SignedOut("Sign in first")] * 3
+    approved.works.answered(approved.store.answer(approved.question("merge")["id"], ["first"], "Paint it green."))
+    approved.goes_on()
+    assert approved.question("held")
+    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "The gate shuts slowly."})
+    approved.goes_on()
+    assert "Paint it green." in approved.question("work")["question"]
+
+
 def test_an_agent_that_had_done_nothing_yet_is_told_all_of_it_again(approved):
     session = works_on(approved)
     approved.works.hold(approved.task)

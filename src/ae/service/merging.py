@@ -390,7 +390,10 @@ class Merging:
             raise AeError(f"The settings of {main.name} say that its work stays on this laptop, so ae won't push it.",
                           "Change that in `ae setup`, or agree that this work stays here too.")
         with self._git_of(main), timed(self.store, "fetch", task=task["id"]):
-            base = worktrees._fetch(main)
+            try:
+                base = worktrees._fetch(main)
+            except AeError:  # another work's push can have changed what's known of origin at the same moment
+                base = worktrees._fetch(main)
         if into not in base.branches:
             raise AeError(f"origin has no branch called {into}.")
         return replace(base, main=into, main_ref=worktrees._on_origin(into))

@@ -9,7 +9,7 @@ import pytest
 from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
-from ae import settings, tickets
+from ae import sessions, settings, tickets
 from ae.errors import AeError
 from ae.service.desk import in_lines, tickets_of
 from ae.service.work import Works
@@ -281,6 +281,59 @@ def test_an_agent_that_asked_two_things_goes_on_once_both_are_answered(bench):
     bench.works.hold(two)
     bench.settles()
     assert len(session.answered) == 2
+
+
+def test_it_is_told_nothing_while_it_still_asks_also_where_there_is_a_place(bench):
+    one = bench.wants("Gate")
+    session = bench.at[one]
+    session.asks("make water")
+    session.asks("make fire")
+    bench.until(lambda: len(bench.open_questions()) == 2)
+    bench.says_yes(one, "permission")
+    bench.settles()
+    assert session.answered == []
+    bench.says_yes(one, "permission")
+    bench.settles()
+    assert len(session.answered) == 2
+
+
+def test_one_that_does_not_wait_for_the_answer_any_more_has_its_place_and_can_ask_again(bench):
+    """Its tool dropped what it asked, once half of that was answered, and its turn goes on."""
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    one = bench.wants("Gate")
+    session = bench.at[one]
+    session._ask(sessions.Asks("both", sessions.CHOICE, questions=tuple(
+        {"question": asked, "options": [{"label": "Red", "detail": ""}, {"label": "Blue", "detail": ""}], "many": False}
+        for asked in ("Which door?", "Which roof?"))))
+    bench.until(lambda: len(bench.open_questions()) == 2)
+    bench.works.answered(bench.store.answer(bench.asks(one)["id"], ["1"]))
+    session._drop("both")
+    bench.until(lambda: not bench.asks(one))
+    bench.settles()
+    two = bench.wants("Pond", project="pond")
+    assert bench.goes() == {one} and bench.why(two)
+    session.asks("make water")
+    bench.until(lambda: bench.asks(one))
+    bench.settles()
+    assert bench.goes() == {one, two}
+    bench.says_yes(one, "permission")
+    bench.works.hold(two)
+    bench.settles()
+    assert len(session.answered) == 1
+
+
+def test_what_is_said_to_an_agent_that_is_just_starting_waits_for_it(bench):
+    one = bench.wants("Gate")
+    agent = bench.works._lane(one).agent
+    worker, agent._worker = agent._worker, None
+    try:
+        bench.store.say(agent.talk, "Paint it green.", "")
+        bench.works.said(agent.talk)
+        assert not agent.sent
+    finally:
+        agent._worker = worker
+    agent.pass_on()
+    assert len(agent.sent) == 1
 
 
 def test_a_ticket_that_cannot_be_read_names_nothing(bench, monkeypatch):

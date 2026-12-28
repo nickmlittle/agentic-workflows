@@ -202,7 +202,8 @@ class Works:
             one for each in work.attempts if each["role"] != workflow.AE and each["stage"] not in now
             for one in self.store.waiting(self.store.talk_of(each["id"])["id"]) if one["made"] >= max(yes, default="")
         ]
-        began = max((one["began"] for one in work.attempts if one["role"] != workflow.AE), default="")
+        began = max((one["began"] for one in work.attempts
+                     if one["role"] != workflow.AE and self.store.has_worked(one["id"])), default="")
         said += [
             {"text": one["words"]} for one in work.decisions
             if one["kind"] == decisions.MERGE and one["words"] and one["answered"] >= max([began, *yes])
@@ -242,8 +243,9 @@ class Works:
                 lane.halt.set()
         self.merging.stop.set()
         for lane in lanes:
-            if lane.beside:
-                lane.beside.stop()
+            beside = lane.beside  # once, as it can be over any moment
+            if beside:
+                beside.stop()
 
     def join(self) -> None:
         if self._thread.ident:
@@ -382,12 +384,13 @@ class Works:
             for one in self._all_lanes():
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
             self._most = _most_at_once()
+            agents = {task: one.agent for task, one in lanes.items()}  # once, as each can be gone any moment
             turns = going.turns(
                 works.values(), self._most,
                 busy={task for task, one in lanes.items() if self._is_busy(one, works[task])},
                 holds={task for task, one in lanes.items() if one.has_place},
                 rests={task for task, one in lanes.items() if self._rests(one, works[task])},
-                answered={task for task, one in lanes.items() if one.agent and one.agent.asks() == ANSWERED},
+                answered={task for task, agent in agents.items() if agent and agent.asks() == ANSWERED},
                 touches={task: one.touches or "" for task, one in lanes.items()},
             )
             for one in self._all_lanes():
@@ -981,14 +984,16 @@ class Agent:
                 told.update(how=AE_STOPPED if self._stopped == AE_STOPPED else sessions.INTERRUPTED, why="")
             elif isinstance(event, sessions.Ended):
                 told["why"] = ""
+        if isinstance(event, sessions.Settled):
+            self._handed.add(event.id)  # also if it doesn't wait for the answer any more, as then it goes on without
         self._store.record(self._row, told)
         if isinstance(event, sessions.Began):
             self._began = True
             now = self._store.attempt(self.attempt)
             if now["state"] != workflow.GOING:  # such as a reviewer that isn't new. This ends it
                 raise AeError(now["why"])
-        elif isinstance(event, sessions.Asks):
-            self._works.wake(self.task)  # another can go on until they answered
+        elif isinstance(event, (sessions.Asks, sessions.Settled)):
+            self._works.wake(self.task)  # another can go on until they answered, and not after
         elif isinstance(event, sessions.TurnBegan):
             self.pass_on()
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)) and (self._entries or self._answers):

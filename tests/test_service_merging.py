@@ -1267,19 +1267,36 @@ def test_a_push_keeps_no_other_work_in_the_repo_from_its_git(there, github, repo
     really, free = merging._push, []
 
     def push(main, *given):
+        has_it = threading.Event()
+
         def other():
             with there.merging._git_of(main):
-                free.append(True)
+                has_it.set()
 
-        one = threading.Thread(target=other, daemon=True)
-        one.start()
-        one.join(5)
+        threading.Thread(target=other, daemon=True).start()
+        free.append(has_it.wait(5))
         really(main, *given)
 
     monkeypatch.setattr(merging, "_push", push)
     there.approved()
     there.go()
     assert free == [True] and github.merges == 1
+
+
+def test_a_fetch_that_a_push_got_in_the_way_of_is_done_again(there, github, monkeypatch):
+    """Both change what git here knows of origin, and then the fetch fails though nothing is wrong."""
+    really, tried = worktrees._fetch, []
+
+    def fetch(main):
+        tried.append(main)
+        if len(tried) % 2:
+            raise AeError("fetching ref refs/remotes/origin/14-the-gate failed: incorrect old value provided")
+        return really(main)
+
+    monkeypatch.setattr(worktrees, "_fetch", fetch)
+    there.approved()
+    there.go()
+    assert github.merges == 1 and not there.held
 
 
 def test_another_commit_on_the_pull_request_is_not_merged(there, github, colleague, git, commit):
