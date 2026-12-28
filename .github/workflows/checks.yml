@@ -74,7 +74,8 @@ jobs:
           TESTS: ${{ steps.tests.outputs.took }}
         run: python3 scripts/checks/times.py linux report.xml
 
-  # Starting a program takes far longer there, so four machines share the tests.
+  # Starting a program takes far longer there, so four machines share the tests,
+  # and those marked `night_on_windows` wait for the night: what they check is the same on every system.
   windows:
     name: Windows / ${{ matrix.part }}
     runs-on: windows-latest
@@ -117,7 +118,7 @@ jobs:
           AE_PART: ${{ matrix.part }}
         run: |
           result=0
-          uv run --no-sync pytest --durations=15 --junitxml=report.xml || result=$?
+          uv run --no-sync pytest -m "not night_on_windows" --durations=15 --junitxml=report.xml || result=$?
           echo "took=$SECONDS" >> "$GITHUB_OUTPUT"
           exit $result
       - name: How long it took

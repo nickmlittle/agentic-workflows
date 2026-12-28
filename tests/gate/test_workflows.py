@@ -107,7 +107,7 @@ def test_the_machines_that_share_the_set_on_windows_leave_none_of_it_out(monkeyp
     parts = json.loads(re.search(r"^        part: (.+)$", CHECKS["windows"], re.M)[1])
     assert parts == [f"{number}/{len(parts)}" for number in range(1, len(parts) + 1)]
     assert dict(steps(CHECKS["windows"]))["Tests"].count("\n          AE_PART: ${{ matrix.part }}\n") == 1
-    assert "AE_PART" not in CHECKS["checks"]
+    assert "AE_PART" not in CHECKS["checks"] and "night_on_windows" not in CHECKS["checks"]  # Linux has all of it
     shares, ran = request.config.pluginmanager.getplugin(str(Path(__file__).with_name("conftest.py"))), []
     config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
     for part in parts:
