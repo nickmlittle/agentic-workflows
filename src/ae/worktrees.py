@@ -6,7 +6,6 @@ anywhere else. Whatever happens along the way goes to `tell`, a line at a time.
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import queue
@@ -24,6 +23,7 @@ from typing import Callable, Iterable
 
 from ae import process
 from ae.errors import AeError
+from ae.rules import secrets
 from ae.settings import ProjectSettings, load_project, load_settings, project_path
 
 Tell = Callable[[str], None]
@@ -427,19 +427,8 @@ COMMITS_WITHIN = 60  # seconds, as the owner may have to approve a signature
 
 BESIDE = ".from-"  # and the task, in the name of a .env file kept beside the main folder's own
 
-# Files that usually hold secrets, by name, whatever the capitals, and folders of such a name. The
-# lead dev can't open them, and ae never commits one.
-SECRETS = (
-    ".env*", "*.env", "*.env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
-    "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_rsa", "*_ed25519", ".netrc", "_netrc", ".npmrc",
-    ".yarnrc.yml", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials", ".dockercfg",
-    "credentials", "credentials.*", "*credential*.json", "*credentials*.csv", "*credentials*.y*ml",
-    "secret.*", "secrets.*", "*.secret", "*.secrets", "*secrets*.json", "*secrets*.y*ml",
-    "*service-account*.json", "*service_account*.json", "*serviceaccount*.json",
-    "*firebase-adminsdk*.json", "client_secret*.json", "client-secret*.json", "*accesskeys*.csv", "rootkey*.csv", "kubeconfig*", "*.tfvars",
-    "*.tfvars.json", "*.tfstate*", "*.ovpn", ".vault*", ".my.cnf", ".s3cfg",
-)
-SECRET_FOLDERS = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
+# The lead dev can't open these, and ae never commits one for the owner.
+SECRETS, SECRET_FOLDERS, holds_secrets = secrets.NAMES, secrets.FOLDERS, secrets.usual
 
 SHOWN = 60_000  # characters of a diff, for the lead dev
 
@@ -461,14 +450,6 @@ class NotFixed(AeError):
     def __init__(self, error: Exception, now: Found) -> None:
         super().__init__(str(error), getattr(error, "next_step", ""))
         self.now = now
-
-
-def holds_secrets(name: str) -> bool:
-    """As far as the names of a file and its folders say."""
-    parts = name.replace("\\", "/").lower().split("/")
-    if any(folder in SECRET_FOLDERS for folder in parts[:-1]):
-        return True
-    return any(fnmatch.fnmatchcase(part, one) for part in parts for one in SECRETS)
 
 
 def fix_for(found: Found, files: str, env: str) -> Fix | None:

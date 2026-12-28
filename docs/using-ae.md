@@ -271,7 +271,7 @@ If `ae` is ended in the middle, start it again. It ends what its agents left run
 
 ### What holds an agent that `ae` runs for one piece of work
 
-A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, `.env` files or what `ae` keeps.
+A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither may use the network unless the work you approved says so, or read your sign-ins, keys, files that usually hold secrets or what `ae` keeps.
 
 **Nobody has finished an independent check of this.** Whoever built it tried each thing that's listed here, in a made-up project. Someone else began to look for ways out, but didn't finish. An agent can read most files on your laptop, and what it reads goes to the company of its AI tool. So if a project or the laptop has something sensitive on it, whether agents work there is your own choice, and you make it for each project. The page says this too before you switch work on.
 
@@ -286,11 +286,21 @@ On Windows, choose Codex for work where that matters.
 
 On a Mac, the sandboxes also hold these, for a builder and a reviewer:
 
-- **`.env` files** by their usual names, such as `.env.local`, `.env.uat` and `.envrc`, also under another name or in a folder that was moved. `.env.example` can be read. A name that isn't usual, such as `shop.env`, isn't shut.
+- **Files that usually hold secrets,** in the worktree and in the project's main folder: `.env` files of any name, `server.pem`, `service_account.json`, `prod.env`, `.npmrc` and what's in `secrets/` or `.envs/`, also under another name or in a folder that was moved. The whole list is in `src/ae/rules/secrets.py`. See below for what stays open.
+- **`.env` files elsewhere,** such as in another project, by their usual names: `.env.local`, `.env.uat`, `.envrc`.
 - **What browsers, shells and AI tools keep** in your home folder: history, cookies, conversations and settings, in their usual places. The tool itself still reads its own, to run and sign in. An agent's commands can't, so it can't look up your skills there, or a very long output that Claude Code put aside. It's told to keep such output short.
 - **Your open terminals.** What you type there can't be read, and nothing can be written there.
 - **Your proxy.** The AI tool uses it to get out. What the agent runs gets its address only if the work has the network.
 - **The worktree's cache of packages.** What's in it can change, but it can't be moved, deleted or replaced.
+
+Some files with such a name stay open, as a project can't be built without them:
+
+- **What's in the last commit, with exactly that content,** such as a `.npmrc` or a made-up key for tests, also under another name. An agent can read that in git anyway. Once the file has something else in it, it's shut from the next start on. An `.env` file with a usual name is always shut.
+- **Examples and source code,** such as `.env.example` and `secrets.py`, unless git ignores them. An `.env.php` or `.env.js` isn't taken for code. Code of such a name in a submodule is shut.
+- **What a build made,** in a folder such as `dist`, `target` or `.next` that git ignores as a whole. Keys, `.env` files and links in there stay shut, and so does a file with the same name as a shut one, as it can be a copy. A copy with another name, such as `dist/credentials.json`, can be read.
+- **Installed packages,** in `node_modules` and `site-packages`, in a `vendor`, `deps` or `Pods` that git ignores as a whole, and a Python environment, also one called `.env`. So keep no secrets of your own in there. If git ignores only part of such a folder, as with `vendor/*` and `!vendor/ours/`, only that part is open.
+
+So if a test needs a file that's shut and holds no secret, commit it. `ae` goes by names: a secret in a file called `notes.txt` can be read. It looks at what's there when an agent or the checks begin. So don't put a secret in the project while one is at work: in a new file it's only shut by name if that's an `.env` file, and in one that's committed, such as `.npmrc`, it isn't shut at all until the next start. In a folder outside the project that a link leads to, `ae` looks at the first 20,000 files, and doesn't follow links in there. And if an agent is stopped before it commits a made-up key that it wrote itself, that's shut for the next one: delete it, or commit it.
 
 With Claude Code this was tried with a real agent. With Codex it was tried with Codex's own command for its sandbox, `codex sandbox`, and variables that the test set itself. So it wasn't tried what a real Codex agent's own commands can do.
 
@@ -305,7 +315,7 @@ What a sandbox leaves open:
 - **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
 - **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them, but not a proxy's. What Claude Code or Codex itself signs in with stays, so its commands can read that too. If a program of yours fetches a key for Claude Code (`apiKeyHelper`) and needs a variable for that, name the variable in that setting.
 - **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
-- **`.env` files on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are.
+- **Files with secrets on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are. Claude Code has no sandbox there: its own tools for files refuse them, and you're asked about a command that names one, but a script that it runs can read them.
 - **What browsers, shells and AI tools keep, with Codex on Windows.** Only Codex's and Claude Code's sign-ins are shut there. Codex's sandbox needs some of Codex's own folder, and nobody could try yet what it does without the rest.
 - **Linux.** Nobody tried any of this there, with either tool. Codex may also miss something of its own folder, which is shut there.
 - **What an AI tool keeps somewhere else,** if you moved its folder with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
@@ -320,15 +330,15 @@ A project's tests may need what's shut, such as looking at other programs or ope
 
 **With Codex on a Mac, a builder can't rename or delete a folder,** only files. That comes with how its sandbox keeps `.env` files shut. So for work that moves folders around, or checks that clear one, choose Claude Code.
 
-**While the checks run in the worktree, a reviewer reads in a copy of its own.** It's a folder next to the worktree with `-review` at the end, with exactly the commit it's asked about. So nothing that a test leaves behind, or changes for a moment, shows up in the review. What's installed in the worktree is linked in there, but no `.env` file, and it's as closed to writing as the rest. If it can't be linked, the reviewer only reads and is told so. `ae` removes the copy after the review. If it can't be removed then, that stops nothing, and `ae` tries again when it starts. A project without checks has no copy. The copy goes by your own git settings, not by those that only this project's `.git/config` has. So if one of those changes files as git reads them, such as a filter, the reviewer sees them without that.
+**While the checks run in the worktree, a reviewer reads in a copy of its own.** It's a folder next to the worktree with `-review` at the end, with exactly the commit it's asked about. So nothing that a test leaves behind, or changes for a moment, shows up in the review. What's installed in the worktree is linked in there, but no file that usually holds secrets, and it's as closed to writing as the rest. If it can't be linked, the reviewer only reads and is told so. `ae` removes the copy after the review. If it can't be removed then, that stops nothing, and `ae` tries again when it starts. A project without checks has no copy. The copy goes by your own git settings, not by those that only this project's `.git/config` has. So if one of those changes files as git reads them, such as a filter, the reviewer sees them without that.
 
 ### What holds a project's checks
 
 `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
 
-**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, `.env` files with the usual names (also not once they or their folder were moved), the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, and don't get your proxy, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
+**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, the same files with secrets as an agent (also not once they or their folder were moved), any `.env` file elsewhere but an example, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, and don't get your proxy, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
 
-**On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can. `ae` keeps that with each result.
+**On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can, so it can also read every file with secrets. `ae` keeps that with each result.
 
 What the sandbox leaves open:
 
@@ -341,12 +351,13 @@ Some of what git does with a project isn't held either, as `ae` runs git itself:
 - **Filters in your own git settings.** If one runs a script from the project, `ae` runs it too when it looks at a worktree, as an agent may have changed it. Git LFS isn't like that.
 - **Hooks that the project keeps in git.** `ae` runs none in a worktree. But when work lands on this laptop, git runs yours in the main checkout as always, and that includes a hook that came with the work you approved.
 
-If your checks need something that's shut, they fail and say so. That goes for a `.env` file, a private package server that you sign in to, and `ps`. Files that they leave behind have to be ignored by git, or they count as failed.
+If your checks need something that's shut, they fail and say so. If that can be because of a file that usually holds secrets, `ae` names it. That also goes for one that your tests left in the project the last time, such as a key that they made: have them make it in the temporary folder. The same goes for a private package server that you sign in to, and `ps`. Files that they leave behind have to be ignored by git, or they count as failed.
 
 When something new comes onto main with a new package, `ae` gets that ready in a copy of main. Tools that keep packages in the worktree itself, such as npm in `node_modules`, don't have it there yet. Then the checks fail, and the work needs the network to go on. The same goes for uv if the setup uses another version of Python than the checks, so give both the same one.
 
 ### How finished work lands
 
+- If any commit of the work has a file that usually holds secrets, the question about the merge names it first, also if it was deleted again. `ae` goes by the name and never shows what's in it.
 - `ae` merges the commit you said yes to, by its number. Anything that's committed later stays out, and if it's there before the merge begins, you're asked again.
 - If main moved on, `ae` brings that in, runs the checks again and asks again. If that conflicts, or the checks fail with it, a builder repairs it first.
 - Work that stays on this laptop is never pushed, and nothing is asked of `origin`.

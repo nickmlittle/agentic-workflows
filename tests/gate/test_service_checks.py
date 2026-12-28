@@ -143,19 +143,19 @@ def test_refuses_to_run_nothing(run):
 @pytest.mark.unheld
 def test_gets_none_of_the_owners_sign_ins(python, monkeypatch, tmp_path):
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "SHOP_API_KEY", "SHOP_PASSWORD", "SSH_AUTH_SOCK"):
-        monkeypatch.setenv(name, "secret-one")
-    monkeypatch.setenv("SHOP_DATABASE", "postgres://me:secret-two@db/shop")
-    monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "secret-three"))
+        monkeypatch.setenv(name, "made-up-7c41e9")
+    monkeypatch.setenv("SHOP_DATABASE", "postgres://me:made-up-7c41e9@db/shop")
+    monkeypatch.setenv("AE_DATA_DIR", str(tmp_path / "made-up-7c41e9"))
     monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Authorization: secret-four")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Authorization: made-up-7c41e9")
     monkeypatch.setenv("GIT_CONFIG_KEY_1", "user.name")
     monkeypatch.setenv("GIT_CONFIG_VALUE_1", "Someone")
     monkeypatch.setenv("SHOP_COLOUR", "green")
 
     said = python("import os\nfor name, value in os.environ.items(): print(name, value)").said
 
-    assert "secret" not in said
+    assert "made-up-7c41e9" not in said
     assert "SHOP_COLOUR green" in said and "Someone" in said
 
 
@@ -303,6 +303,77 @@ def test_cannot_read_an_env_file_by_another_name(refused, tree):
     # In its temporary folder the names aren't shut, as tests make such files there.
     refused('mv in "$TMPDIR/in" && cat "$TMPDIR/in/deep/.env"')
     refused('mv in/deep "$TMPDIR/deep" && cat "$TMPDIR/deep/.env"')
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_read_a_file_that_usually_holds_secrets(refused, run, tree, home):
+    (tree / "in/secrets").mkdir(parents=True)
+    for name in ("server.pem", "service_account.json", "prod.env", ".env.shop", "in/secrets/db", "in/Till.KEY"):
+        (tree / name).write_text("KEY=secret", encoding="utf-8")
+        refused(f"cat {name}")
+        refused(f"mv {name} plain && cat plain")
+        refused(f"ln {name} plain && cat plain")
+        refused(f"ln -s {name} plain; cat plain")
+    refused('mv in "$TMPDIR/in" && cat "$TMPDIR/in/secrets/db"')
+    # An `.env` file by its name too, so also in another project.
+    (home / "pond").mkdir()
+    (home / "pond/.ENV.fish").write_text("KEY=secret", encoding="utf-8")
+    refused(f'cat "{home}/pond/.ENV.fish"')
+    # What the checks make themselves is theirs.
+    assert run('echo a > new.pem && cat new.pem && echo b > "$TMPDIR/new.key" && cat "$TMPDIR/new.key"').said == "a\nb"
+    (tree / ".env.example").write_text("KEY=\n", encoding="utf-8")
+    assert run("cat .env.example").passed
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_cannot_read_those_of_the_main_folder_either(tmp_path, refused, run, tree):
+    main, there = tmp_path / "pond", tree
+    subprocess.run(["git", "init", "-q", main], check=True)
+    for words in (["config", "user.name", "a"], ["config", "user.email", "a@b"], ["commit", "-q", "--allow-empty", "-m", "One"],
+                  ["worktree", "add", "-q", there / "in"]):
+        subprocess.run(["git", *words], cwd=main, check=True, capture_output=True)
+    (main / "prod.env").write_text("KEY=secret", encoding="utf-8")
+    (main / "plain.txt").write_text("a", encoding="utf-8")
+    assert checks.run(f'cat "{main}/plain.txt"', there / "in", tmp_path / "cache").passed
+    ran = checks.run(f'cat "{main}/prod.env"', there / "in", tmp_path / "cache")
+    assert ran.code and "not permitted" in ran.said and "KEY" not in ran.said and "prod.env" in ran.why
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_an_env_file_that_git_has_is_open_unless_its_name_is_a_usual_one(run, tree):
+    """The checks go by the same rule as an agent. If a usual one is why they fail, that's said too."""
+    for name in (".env.defaults", ".env.js", ".env.schema", ".env.test"):
+        (tree / name).write_text("KEY=made-up", encoding="utf-8")
+    for words in (["add", "-f", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "Tests"]):
+        subprocess.run(["git", *words], cwd=tree, check=True)
+    assert run("cat .env.defaults .env.js .env.schema").passed
+    for command in ("cat .env.test", "cat .env.t* 2>/dev/null || echo PermissionError; exit 1"):
+        ran = run(command)
+        assert not ran.passed and ".env.test" in ran.why and ".env.js" not in ran.why, ran
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_says_which_file_was_shut_if_that_can_be_why_they_fail(run, tree):
+    (tree / "server.pem").write_text("secret", encoding="utf-8")
+    for command in ("cat server.pem", "cat *.pem 2>/dev/null || echo PermissionError; exit 1"):
+        why = run(command).why
+        assert "server.pem" in why and "commit" in why and "secret:" not in why, why
+    assert "server.pem" not in run("echo 1 failed; exit 1").why
+    assert run("cat server.pem; true").passed
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_what_git_has_is_there_for_the_checks(run, tree):
+    (tree / "tests").mkdir()
+    (tree / "tests/server.pem").write_text("made-up", encoding="utf-8")
+    for words in (["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "Tests"]):
+        subprocess.run(["git", *words], cwd=tree, check=True)
+    assert run("cat tests/server.pem").said == "made-up"
 
 
 @only_on_a_mac

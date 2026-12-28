@@ -468,6 +468,8 @@ export function mergeAsks(decision, work) {
   if (!about.seen?.length) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
   if (about.leaves_out) nobody.push({ head: 'What the checks leave out.', text: about.leaves_out });
   nobody.push(...together(work, about.unchecked || []));
+  const secret = [false, true].map((gone) => [gone, (about.secrets || []).filter((one) => one.gone === gone).map((one) => one.name)]).filter(([, names]) => names.length)
+    .map(([gone, names]) => ({ names, text: `${names.length === 1 ? 'By its name, this file may hold a secret' : 'By their names, these files may hold secrets'}. ${gone ? `${names.length === 1 ? 'It was' : 'They were'} deleted again, but the earlier commits of this work still have ${names.length === 1 ? 'it' : 'them'}.` : `A yes puts ${names.length === 1 ? 'it' : 'them'} into ${work.task.agreed.into}.`}` }));
   const mark = works ? '✓' : '-', checks = [];
   if (about.checked && ran) checks.push({ mark: ran.passed ? '✓' : '!', code: true, text: ran.data.command, words: gave(ran), out: ran.data.said || '' });
   checks.push(about.fits ? { mark, text: `It goes into ${work.task.agreed.into} without conflicts` } : { mark: '!', text: 'It can\'t go in as it is' });
@@ -483,7 +485,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    sha, plain, works, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, unheard: unheard(decision.question.replace(answered, '')),
+    sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
     yes: plain ? { id: 'yes', name: `Merge ${sha}` } : null, no: { id: 'no', name: 'No, don\'t merge it' },

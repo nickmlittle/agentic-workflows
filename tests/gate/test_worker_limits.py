@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -138,8 +139,51 @@ def test_an_env_file_is_shut_by_its_own_place_too(start, tree):
         (tree / name).write_text("A=made-up", encoding="utf-8")
     subprocess.run(["git", "add", "-f", "in/.env.test"], cwd=tree, check=True)
     hides = [path for path in start().limits.sandbox.hides if tree.resolve() in path.parents]
-    # A package's own can go with its folder, and what git has can be read there anyway.
-    assert sorted(hides) == sorted(tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat"))
+    # A package's own can go with its folder. git ignores this example, and has the other only once it's committed.
+    assert sorted(hides) == sorted(
+        tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat", "in/.env.example", "in/.env.test"))
+
+
+def test_neither_reads_a_file_that_usually_holds_secrets(start, role, tree):
+    """Which ones is in `test_rules_secrets` and `test_shut`. Here that both tools get them, for each folder it can read."""
+    main = tree.parent / "shop"
+    for folder in (tree, main):
+        for name in ("server.pem", "prod.env", "secrets/db", ".env.shop"):
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("made-up", encoding="utf-8")
+    started = start(role)
+    for folder in (tree, main):
+        for name in ("server.pem", "prod.env", "secrets/db", "SECRETS/DB", ".env.shop"):
+            assert not started.limits.sandbox.may_read(folder / name), name
+    place = (main / "server.pem").resolve()
+    assert f"Read(/{place.as_posix()})" in claude._rules(started)["deny"] or sys.platform == "win32"
+    assert str(place) in claude._sandbox(started, [])["filesystem"]["denyRead"]
+    files = codex._profile(started, "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert files[str(place)] == "deny"
+
+
+def test_codex_does_not_take_a_folder_with_brackets_for_a_pattern(start, tree):
+    """Next.js has such folders. By `app/[id]` as it is, Codex shuts `app/i` and `app/d`: tried with the real one."""
+    (tree / "app/[id]").mkdir(parents=True)
+    (tree / "app/[id]/server.pem").write_text("made-up", encoding="utf-8")
+    files = codex._profile(start(), "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert [one for one in files if "app" in one and one.endswith("server.pem") and "[[]id]" in one and files[one] == "deny"]
+
+
+def test_codex_does_not_take_a_projects_own_folder_for_a_pattern_either(start, monkeypatch, tmp_path):
+    began = start()
+    box = replace(began.limits.sandbox, hides_in=(tmp_path / "shop [2]",))
+    began = replace(began, limits=replace(began.limits, sandbox=box))
+    files = codex._profile(began, "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert [one for one in files if one.endswith("/shop [[]2]/**/.env")] and not [one for one in files if "/shop [2]/**" in one]
+
+
+def test_a_reviewer_in_a_copy_reads_none_in_the_worktree_either(start, tree, tmp_path):
+    (tree / "server.pem").write_text("made-up", encoding="utf-8")
+    copy = tmp_path / "shop-1-review"
+    subprocess.run(["git", "clone", "-q", str(tree), str(copy)], check=True)
+    box = workers._start(workers.Job("reviewer", "a", copy, "x", "claude", copy_of=tree), tmp_path, None).limits.sandbox
+    assert not box.may_read(tree / "server.pem")
 
 
 @pytest.mark.parametrize("place", [
@@ -167,10 +211,10 @@ def test_only_works_in_a_worktree_on_a_branch(start, tree):
 
 
 def test_has_no_sign_in_for_github_and_not_the_key_of_the_page(start, role, monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "secret-1")
-    monkeypatch.setenv("SSH_AUTH_SOCK", "/secret-2")
+    monkeypatch.setenv("GITHUB_TOKEN", "made-up-7c41e9")  # as no folder is called by chance
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/made-up-7c41e9")
     env = {**program.environment("a", "b"), **start(role).env}
-    assert not [name for name, value in env.items() if "secret-" in value]
+    assert not [name for name, value in env.items() if "made-up-7c41e9" in value]
     assert env["GH_TOKEN"] == "none"  # or `gh` would ask the system's own store
     done = subprocess.run(["git", "config", "--get-all", "credential.helper"], env=env, capture_output=True, text=True)
     assert done.stdout.splitlines()[-1] == ""

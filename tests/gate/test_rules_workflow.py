@@ -1481,3 +1481,28 @@ def test_work_from_before_this_goes_on(name):
     assert made.next == ("start", name)
     made.began()
     assert not rules.checks_beside(made.work)
+
+
+# Files that may hold a secret
+
+
+def test_a_file_that_may_hold_a_secret_is_named_before_anything_else():
+    made = Made().to_the_merge()
+    assert "secrets" not in rules.about(made.work, "merge")  # so a question from before this still counts
+    made.evidence[-1]["data"].pop("secrets", None)
+    look = made.work.seen(rules.LOOK)
+    look["data"]["secrets"] = [{"name": "conf/server.pem", "gone": False}]
+    said = rules.question(made.work, "merge")
+    assert said.startswith("Look at this first: conf/server.pem may hold a secret, by its name, and is part of this work. Merge ")
+    look["data"]["secrets"] = [*({"name": f"{number}.pem", "gone": False} for number in range(7)), {"name": "a\n.key", "gone": True}]
+    said = rules.question(made.work, "merge")
+    assert "4.pem and 2 more may hold secrets, by their names, and are part" in said and "5.pem" not in said
+    assert "a .key may hold a secret, by its name, and was deleted again, but is still in this work's earlier commits." in said
+
+
+def test_a_yes_does_not_count_for_another_such_file():
+    made = Made().to_the_merge()
+    made.answered("merge", ["yes"])
+    assert not rules._why_not_merge(made.work)
+    made.work.seen(rules.LOOK)["data"]["secrets"] = [{"name": "server.pem", "gone": False}]
+    assert rules._why_not_merge(made.work)

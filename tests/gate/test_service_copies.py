@@ -66,6 +66,17 @@ def test_it_is_exactly_that_commit_whatever_is_in_the_worktree(make, tree, git):
                         cwd=copy.folder)
 
 
+def test_no_other_file_for_secrets_is_there_either(make, tree):
+    (tree / ".gitignore").write_text("*.pem\nsecrets/\nsecrets.py\n.env.*\nout/\n")
+    for name in ("server.pem", "secrets/db", "secrets.py", ".env.shop", "out/till.js"):
+        (tree / name).parent.mkdir(exist_ok=True)
+        (tree / name).write_text("made-up")
+    copy = make()
+    assert (copy.folder / "out/till.js").exists()
+    for name in ("server.pem", "secrets", "secrets.py", ".env.shop"):
+        assert not os.path.lexists(copy.folder / name), name
+
+
 def test_what_git_ignores_is_there_but_no_secret_and_git_overlooks_it(make, tree, git):
     installed(tree)
     (tree / "version.gen").write_text("1.2")

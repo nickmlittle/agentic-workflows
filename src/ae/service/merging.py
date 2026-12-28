@@ -28,7 +28,7 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 from ae import process, worktrees
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import checks, copies, workers
+from ae.service import checks, copies, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
@@ -183,6 +183,16 @@ class Merging:
             if work.last and work.last["role"] == workflow.AE:
                 return self._look_for_merge(work)
             return self._look(work)
+
+    def look_for_secrets(self, task: str) -> bool:
+        """For work that ae last looked at before it did that. Whether it had to."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            seen = work.seen(workflow.LOOK)
+            if seen and "secrets" in seen["data"]:
+                return False
+            self._look(work)
+            return True
 
     def copy(self, task: str) -> copies.Copy | None:
         """A folder for the reviewer of the commit that's there. The checks run in the worktree meanwhile,
@@ -446,7 +456,8 @@ class Merging:
         # If ae was killed nobody can say what's theirs, so it's what the first look finds.
         if why and note.get("left", why) == why:
             self._cut_off(work, sha, why, note)
-        seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why}, _last(work))
+        secret = _may_hold_secrets(work, self._tree(work), sha)
+        seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why, "secrets": secret}, _last(work))
         _begun(task).unlink(missing_ok=True)
         return seen
 
@@ -764,6 +775,22 @@ def _what_is_loose(tree: Worktree, own: Path, branch: str) -> str:
     marked = [line.split(" ", 1) for line in _git(tree.folder, "ls-files", "-v", "-z").split("\0") if line]
     hidden = [name for tag, name in marked if (tag.islower() or tag == "S") and (tree.folder / name).exists()]
     return f"git was told to overlook changes to {_listed(hidden)}." if hidden else ""
+
+
+def _may_hold_secrets(work: workflow.Work, tree: Worktree, sha: str) -> list[Row]:
+    """The files in any commit of this work that may hold a secret, by their names: also one that was deleted again,
+    as it's still in what's pushed or merged. What came from main is already there."""
+    mains = [work.task["base"], *(one["data"]["main"] for one in work.evidence if one["kind"] == workflow.MAIN)]
+    commits = _git(tree.main, "rev-list", "--ignore-missing", sha, "--not", *mains)
+    said = process.run(
+        ["git", "diff-tree", "--stdin", "--root", "-r", "-c", "--name-only", "--no-renames", "--no-commit-id", "--diff-filter=d", "-z"],
+        cwd=tree.main, text=f"{commits}\n")
+    if said.returncode:
+        raise AeError(f"git can't tell which files are in this work. {_why(said)}")
+    names = shut.of(dict.fromkeys(one for one in said.stdout.split("\0") if one), tree.folder, tree.main,
+                    packages=True)  # nobody commits those as a rule
+    there = set(_git(tree.main, "ls-tree", "-r", "-z", "--name-only", sha).split("\0")) if names else ()
+    return [{"name": name, "gone": name not in there} for name in names]
 
 
 def _listed(names: Sequence[str]) -> str:

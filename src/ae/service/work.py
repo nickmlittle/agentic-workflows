@@ -611,7 +611,7 @@ class Works:
 
     def _ask(self, lane: Lane, work: workflow.Work) -> Any:
         """For a yes to merging it. That it may start is asked without a place."""
-        if self._merging(lane).catch_up(lane.task):
+        if self._merging(lane).look_for_secrets(lane.task) or self._merging(lane).catch_up(lane.task):
             return True
         # No agent comes after this by itself, such as when they skipped the one that they said it to.
         return self.store.ask_about(lane.task, decisions.MERGE, also=_unheard(self._not_heard(work)[0]))
@@ -744,7 +744,7 @@ class Works:
     def _start(self, lane: Lane, work: workflow.Work) -> Any:
         task, stage, merging = lane.task, work.stage, self._merging(lane)
         if stage["plan"]["role"] == workflow.AE:
-            return merging.merge(task) or True
+            return merging.look_for_secrets(task) or merging.merge(task) or True
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]

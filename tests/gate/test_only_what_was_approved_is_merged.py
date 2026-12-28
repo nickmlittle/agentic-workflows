@@ -1,12 +1,14 @@
 """Main gets exactly the commit that the owner said yes to, once, and nothing else ever moves it."""
 
+import subprocess
+
 import pytest
 
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import merging
 from ae.settings import ProjectSettings, save_project
-from simulated_work import switched_on
+from simulated_work import BUILT, switched_on
 
 LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
 
@@ -319,3 +321,136 @@ def test_the_question_names_what_nobody_checked(world):
     assert about["checked"] is True and about["sha"] == world.work.sha
     assert "Whether it shuts in the wind." in str(about)
     assert workflow.next_step(world.work).do == "owner"
+
+
+# What the owner should see before their yes
+
+
+@LANDS
+def test_a_file_that_may_hold_a_secret_is_named_before_the_yes_whatever_the_agents_say(world, lands, git, commit, repo):
+    """Also one that was deleted again. Not one that came from main, and not what's in it."""
+    world.at("agreed", lands)
+    commit(repo, "main.pem", "made-up")
+    if lands == "github":
+        git("push", "-q", "origin", "main", cwd=repo)
+    builds = world.builds
+
+    def with_secrets(session, stage, **report):
+        folder = session.start.folder
+        for name in ("conf/server.pem", "old.key", "src/secrets.py", ".env.example") if stage == "build" else ():
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("hush-hush", encoding="utf-8")
+        world.git_add(folder) if stage == "build" else None
+        if stage == "build":
+            git("rm", "-q", "old.key", cwd=folder)
+            git("commit", "-qm", "Not that one", cwd=folder)
+        builds(session, stage, **report)
+
+    world.builds = with_secrets
+    world.answer("work", "yes")
+    world.goes_on()
+    asked = world.question("merge")
+    assert asked["about"]["secrets"] == [{"name": "conf/server.pem", "gone": False}, {"name": "old.key", "gone": True}]
+    assert asked["question"].startswith("Look at this first: conf/server.pem may hold a secret")
+    assert "main.pem" not in asked["question"] and "hush-hush" not in str(world.store.state())
+
+
+def test_a_file_that_git_ignores_and_an_agent_committed_all_the_same_is_named(world, git, commit, repo):
+    world.at("agreed")
+    commit(repo, ".gitignore", "secrets.h\n")
+    builds = world.builds
+
+    def with_one(session, stage, **report):
+        if stage == "build":
+            (session.start.folder / "secrets.h").write_text("made-up", encoding="utf-8")
+            git("add", "-f", "secrets.h", cwd=session.start.folder)
+            git("commit", "-qm", "Mine", cwd=session.start.folder)
+        builds(session, stage, **report)
+
+    world.builds = with_one
+    world.answer("work", "yes")
+    world.goes_on()
+    assert [one["name"] for one in world.question("merge")["about"]["secrets"]] == ["secrets.h"]
+
+
+def test_a_file_from_a_merge_is_named_only_if_the_work_put_it_there(world, git, commit, repo):
+    """Main had moved on and clashed. What came with it is there already, and what the merge itself added isn't."""
+    world.at("merge")
+    commit(repo, "gate.txt", "another gate\n")
+    commit(repo, "main.pem", "made-up")
+    builds = world.builds
+
+    def merges(session, stage, **report):
+        folder = session.start.folder
+        subprocess.run(["git", "merge", "-q", "main"], cwd=folder, capture_output=True)
+        for name in ("gate.txt", "added.key", "node_modules/a.pem"):
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("both", encoding="utf-8")
+        world.git_add(folder)
+        world.builds = builds
+        world.reports(session, {**BUILT, "answers": []})
+
+    world.builds = merges
+    world.answer("merge", "yes")
+    world.goes_on()
+    if world.question("merge")["about"]["fits"] is False:
+        world.answer("merge", "round")
+        world.goes_on()
+    assert world.work.evidence and [one["name"] for one in world.question("merge")["about"]["secrets"]] == [
+        "added.key", "node_modules/a.pem"]
+
+
+def test_work_from_before_ae_looked_for_them_is_looked_at_again_before_it_is_merged(world, git):
+    """The yes was to a question that didn't know."""
+    builds = world.builds
+
+    def with_one(session, stage, **report):
+        (session.start.folder / "server.pem").write_text("made-up", encoding="utf-8")
+        world.git_add(session.start.folder) if stage == "build" else None
+        builds(session, stage, **report)
+
+    world.builds = with_one
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(merging.Merging, "look_for_secrets", lambda *_: False)
+        patch.setattr(world.store.__class__, "saw", _without_the_names(world.store.__class__.saw))
+        world.at("agreed")
+        world.answer("work", "yes")
+        world.goes_on()
+        assert "secrets" not in world.question("merge")["about"]
+    main = world.main()
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() == main and world.question("merge")["about"]["secrets"] == [{"name": "server.pem", "gone": False}]
+    world.answer("merge", "yes")
+    world.goes_on()
+    assert world.main() != main
+
+
+def test_work_from_before_ae_looked_for_them_is_looked_at_again_before_the_question(world, monkeypatch):
+    builds, again = world.builds, []
+
+    def with_one(session, stage, **report):
+        (session.start.folder / "server.pem").write_text("made-up", encoding="utf-8")
+        world.git_add(session.start.folder) if stage == "build" else None
+        builds(session, stage, **report)
+
+    kind = world.store.__class__
+    saw, look, older = kind.saw, merging.Merging.look_for_secrets, _without_the_names(kind.saw)
+
+    def looks(self, task):
+        again.append(task)
+        return look(self, task)
+
+    monkeypatch.setattr(kind, "saw", lambda *given: (saw if again else older)(*given))
+    monkeypatch.setattr(merging.Merging, "look_for_secrets", looks)
+    world.builds = with_one
+    world.at("agreed")
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.question("merge")["about"]["secrets"] == [{"name": "server.pem", "gone": False}]
+
+
+def _without_the_names(saw):
+    def older(store, task, kind, sha, passed, data, *more):
+        return saw(store, task, kind, sha, passed, {name: value for name, value in data.items() if name != "secrets"}, *more)
+    return older

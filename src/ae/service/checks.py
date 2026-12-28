@@ -8,6 +8,7 @@ the owner agreed to that. Elsewhere nothing holds it: `not_held` says so.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -16,11 +17,12 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 from ae import settings
 from ae.errors import AeError
-from ae.rules import worker
-from ae.service import workers
+from ae.rules import secrets, worker
+from ae.service import shut, workers
 from ae.sessions.program import WINDOWS, Program
 
 MAC = sys.platform == "darwin"
@@ -28,6 +30,8 @@ HOUR = 60 * 60
 KEPT = 30_000  # letters of what it said, from the end, where the reason is
 SHOWN = 2_000  # letters of that while it still runs
 LOOKS_EVERY = 0.2
+NAMED = 3  # files that were shut
+REFUSED = re.compile(r"Operation not permitted|Permission denied|PermissionError|\bE(PERM|ACCES)\b", re.IGNORECASE)
 SANDBOX = "/usr/bin/sandbox-exec"
 
 # What a program needs of the system. Everything that isn't here is shut, such as the keychain, and
@@ -106,7 +110,7 @@ def not_held() -> str:
         return ""
     return (
         f"On {'Windows' if WINDOWS else 'this system'} ae has nothing that holds what the checks run. They don't get "
-        "your sign-ins from ae, but a test that an agent wrote can do whatever you can."
+        "your sign-ins from ae, but a test that an agent wrote can do whatever you can. It can also read files with secrets."
     )
 
 
@@ -148,9 +152,10 @@ def _run(
         codes.append(code)
         over.set()
 
+    closed = shut.around(folder) if MAC else []
     began = time.monotonic()
     one = Program(
-        _held_in(command, folder, cache, temporary, network), folder, "checks", said.add, ended,
+        _held_in(command, folder, cache, temporary, network, closed), folder, "checks", said.add, ended,
         env=_environment(cache, temporary, network), spoken_to=False,
     )
     one.watch(True)
@@ -171,7 +176,25 @@ def _run(
     took = time.monotonic() - began
     if late:
         return Ran(None, said.text(), took, f"It took longer than {within / 60:g} minutes, so ae ended it.")
-    return Ran(codes[0], said.text(), took, f"It ended with {codes[0]}." if codes[0] else "")
+    why = f"It ended with {codes[0]}. {_why_shut(said.text(), folder, closed)}".strip() if codes[0] else ""
+    return Ran(codes[0], said.text(), took, why)
+
+
+def _why_shut(said: str, folder: Path, closed: Sequence[Path]) -> str:
+    """Which of the files that ae shut can be why it failed: those it names, or else those in there if it was refused
+    something."""
+    refused = REFUSED.search(said)
+    closed = dict.fromkeys([*closed, *(shut.by_name(folder) if refused else ())])
+    names = [one.name for one in closed if re.search(rf"(?<![\w.-]){re.escape(one.name)}(?![\w-])", said)]
+    if not names and refused:
+        names = [one.relative_to(folder).as_posix() for one in closed if folder in one.parents]
+    names = list(dict.fromkeys(names))
+    if not names:
+        return ""
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    its = "its name says that it" if len(names) == 1 else "their names say that they"
+    return (f"That can be because ae keeps {', '.join(names[:NAMED])}{more} shut here, as {its} may hold a secret. One "
+            "that holds none can be used once it's committed. An `.env` file stays shut.")
 
 
 @dataclass(frozen=True)
@@ -217,19 +240,21 @@ _running: dict[Path, tuple[str, float, _End]] = {}  # by the worktree
 _lock = threading.Lock()
 
 
-def _held_in(command: str, folder: Path, cache: Path, temporary: Path, network: bool) -> list[str] | str:
+def _held_in(
+    command: str, folder: Path, cache: Path, temporary: Path, network: bool, closed: Sequence[Path] = ()
+) -> list[str] | str:
     if WINDOWS:
         return f'cmd.exe /d /s /c "{command}"'
     shell = ["/bin/sh", "-c", command]
-    return [SANDBOX, "-p", _profile(folder, cache, temporary, network), *shell] if MAC else shell
+    return [SANDBOX, "-p", _profile(folder, cache, temporary, network, closed), *shell] if MAC else shell
 
 
-def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
-    """For the Mac's sandbox. Of the rules about one thing, the last counts."""
+def _profile(folder: Path, cache: Path, temporary: Path, network: bool, closed: Sequence[Path] = ()) -> str:
+    """For the Mac's sandbox. Of the rules about one thing, the last counts. `closed` are files that may hold secrets."""
     home = Path.home()
     hides = [home / name for name in (*worker.SIGN_INS, *worker.REMEMBERS)] + [settings.config_dir(), settings.data_dir()]
-    # And the folders that an `.env` is in: in the temporary folder its name isn't shut.
-    stays = dict.fromkeys(parent for file in workers.env_files(folder) for parent in file.parents if folder in parent.parents)
+    # And the folders that a shut file is in, as only its place is shut.
+    stays = dict.fromkeys(parent for file in closed for parent in file.parents if folder in parent.parents)
     return "\n".join([
         SYSTEM, NETWORK if network else LAPTOP,
         f"(allow file-write* {_in(folder, cache, temporary)})",
@@ -239,8 +264,12 @@ def _profile(folder: Path, cache: Path, temporary: Path, network: bool) -> str:
         f"(deny file-write* {_in(folder / '.git')})",
         f"(deny file-write-unlink {' '.join(f'(literal {_quoted(one)})' for one in (folder, cache, *stays))})",
         f"(deny file-read* file-write* {_in(*hides, *(path.resolve() for path in hides))})",
-        # Nor by another name. One rule each, as it can't read a very long one.
-        *(f"(deny file-read* file-write-unlink (regex #\"{_named(name)}\"))" for name in worker.ENV_FILES),
+        # Nor by another name. One rule each, as it can't read a very long one. In the project `closed` has the others,
+        # without what git has.
+        *(f"(deny file-read* file-write-unlink {_named(name)})" for name in secrets.ENV_FILES),
+        "(deny file-read* file-write-unlink (require-all "
+        f"{' '.join(f'(require-not {_in(one)})' for one in (folder, shut.main_of(folder)) if one)} {_named('.env.*')} {' '.join(f'(require-not {_named(one)})' for one in (f'.env*{end}' for end in secrets.EXAMPLES))}))",
+        *(f"(deny file-read* file-write-unlink {_in(file)})" for file in closed),
         # Tests make such files, and talk to their own programs through one.
         f"(allow file-read* file-write-unlink {_in(temporary)})",
         f"(allow network-bind (local unix-socket {_in(temporary)}))",
@@ -262,7 +291,7 @@ def _named(pattern: str) -> str:
     def one(letter: str) -> str:
         return "[^/]*" if letter == "*" else f"[{letter}{letter.upper()}]" if letter.isalpha() else f"[{letter}]"
 
-    return f"/{''.join(map(one, pattern))}$"
+    return f"(regex #\"/{''.join(map(one, pattern))}$\")"
 
 
 def _environment(cache: Path, temporary: Path, network: bool) -> dict[str, str]:

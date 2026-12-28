@@ -43,7 +43,7 @@ function holds(told) {
 }
 function around(told) {
   const { secrets = [], terminal = [] } = told || {};
-  return [secrets.length > 0 && fact('-', '', `Your ${names(secrets)} ${secrets.length > 1 ? 'files never get' : 'file never gets'} into an agent's folder. So what needs ${secrets.length > 1 ? 'them' : 'it'} can't run there.`),
+  return [secrets.length > 0 && fact('-', '', `Your ${names(secrets.length > 6 ? [...secrets.slice(0, 5), `${secrets.length - 5} more`] : secrets)} ${secrets.length > 1 ? 'files never get' : 'file never gets'} into an agent's folder. So what needs ${secrets.length > 1 ? 'them' : 'it'} can't run there.`),
     terminal.length > 0 && fact('!', 'unsure', h('b', {}, `${names(terminal.map((one) => one.name))} may still be open in a terminal. `), 'This page can\'t see what they do, and both could change the same thing. Let them finish or close them: type ', h('code', {}, 'ae'), ' in a terminal to go there. Their folders and branches stay as they are.')].filter(Boolean);
 }
 const tail = (said) => said.trim().split('\n').slice(-8).join('\n');

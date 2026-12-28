@@ -14,12 +14,11 @@ import stat
 import tempfile
 from contextlib import suppress
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Callable
 
 from ae.errors import AeError
-from ae.rules import worker
+from ae.rules import secrets
 from ae.sessions.program import WINDOWS
 from ae.worktrees import COPY_FOR, _git, _without_hooks
 
@@ -94,7 +93,8 @@ def _link_what_git_ignores(worktree: Path, folder: Path) -> tuple[list[str], boo
     linked, whole = [], True
     for name in filter(None, (one.rstrip("/") for one in listed.split("\0"))):
         last = name.rpartition("/")[2]
-        if "\n" in name or last == "__pycache__" or any(fnmatchcase(last.lower(), one) for one in worker.ENV_FILES):
+        # What's in a folder is shut by its own place in the worktree, where the link leads.
+        if "\n" in name or last == "__pycache__" or secrets.may_hold(f"{name}/", ignored=True):
             continue
         try:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
