@@ -37,6 +37,7 @@ RULES = [
     (("scripts/try_worker.py", "scripts/try_work.py", "scripts/try_real.py"), (),
      "tried by hand, with the real AI tools"),
     (("scripts/try_page.py",), (), "tried by hand, with made-up agents"),
+    (("scripts/try_docker.py",), (), "tried by hand, with Docker"),
     (
         (
             "src/ae/process.py", "tests/test_process.py", "tests/session_contract.py",
