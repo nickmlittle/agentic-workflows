@@ -2,15 +2,18 @@
 
 The browser does it, by what's sent with a design: it runs its own scripts, in an origin that's nobody's, and gets no
 network, no storage and no way to ae's page. `docs/designs-shut-in.md` says what each rule is for, and what a browser
-can't be made to stop. The page adds to that: its own policy lets a frame go to a design's address and nowhere else.
+can't be made to stop. There are two frames: ae's page shows a page of ae's own, and that one shows the design. The one
+in the middle keeps the design from leading itself anywhere.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 PLACE = "/design/"  # and a word that nobody can guess, never the page's key
 FRAME = "iframe"  # what a browser says it asks for a design for. It says something else for a tab
+OURS = "same-origin"  # who it says asks for it. For a design, which has no origin, it says something else
 NOT_HERE = b"<!doctype html><title>ae</title><p>A design only opens in ae's own page."
 BOM = b"\xef\xbb\xbf"
 KEEPS_OUT = (  # none of these asks for anything that a design can have anyway
@@ -29,7 +32,7 @@ def policy(address: str) -> str:
         "media-src data: blob:", "font-src data:", "connect-src 'none'", "frame-src 'none'", "worker-src 'none'",
         "object-src 'none'", "base-uri 'none'", "form-action 'none'", f"frame-ancestors {address}",
         "sandbox allow-scripts",  # so it's as shut in without the page's frame around it
-        "webrtc 'block'",  # not every browser knows this one: see `in_a_design.js`
+        "webrtc 'block'",  # not every browser knows this one, and there a design's scripts are off: see `page/designs.js`
     ))
 
 
@@ -46,7 +49,22 @@ def headers(address: str) -> dict[str, str]:
 
 
 def page_of(design: bytes) -> bytes:
-    """What's sent: ae's own script, and then the design as it is. A page may have something before its `<!doctype>`
-    only if there's one before that."""
-    first = Path(__file__).with_name("in_a_design.js").read_bytes()
-    return b"<!doctype html><script>" + first + b"</script>" + design.removeprefix(BOM)
+    """What's sent: a page of ae's own, which has the design as text and shows it in a frame within. So the rules for
+    where a design can lead its frame are this page's, and these let it go nowhere."""
+    text = json.dumps(inside(design.removeprefix(BOM).decode("utf-8")), ensure_ascii=False).replace("<", "\\u003c")
+    return "".join((
+        '<!doctype html><html lang="en"><title>ae</title>',
+        "<style>html, body, iframe { display: block; width: 100%; height: 100%; margin: 0; border: 0; overflow: hidden; }</style>",
+        '<body><script type="application/json" id="design">', text, "</script><script>", _own("around_a_design.js"), "</script>",
+    )).encode("utf-8")
+
+
+def inside(design: str) -> str:
+    """The design's own frame: ae's script, and then the design as it is. A page may have something before its
+    `<!doctype>` only if there's one before that."""
+    no_names = '<meta http-equiv="x-dns-prefetch-control" content="off">'
+    return f"<!doctype html>{no_names}<script>{_own('in_a_design.js')}</script>{design}"
+
+
+def _own(script: str) -> str:
+    return Path(__file__).with_name(script).read_text(encoding="utf-8")

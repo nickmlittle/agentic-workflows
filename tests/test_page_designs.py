@@ -108,6 +108,39 @@ def test_silence_is_not_opened_and_neither_is_going_somewhere_else():
     assert got[6] == ["It said nothing for 10 seconds.", "It went to another address, or began again by itself."]
 
 
+def test_ae_s_own_page_around_it_says_that_it_left():
+    got = played("await click('A. Way A', log); await word(frames()[0], 'opened'); await says_(frames()[0], { ae: 'left' });"
+                 "out.push(over()[0], names(), failures().map((one) => one.words));", [a_set()])
+    assert "It went to another address" in got[0] and got[1:] == [[], ["It went to another address, or began again by itself."]]
+
+
+def test_one_that_was_closed_for_another_version_says_nothing_afterwards():
+    """Also while ae still has to answer for the new one."""
+    got = played("""
+        await click('Open', log); await passes(9000);
+        answers.design = () => new Promise(() => {});
+        await click('See version 2', el('about')); out.push(names()); await passes(5000); out.push(failures());
+        await pressed('Escape'); await passes(20000); out.push(failures());
+    """, [a_set(), a_set("s2", 2)])
+    assert got == [[], [], []]
+
+
+def test_a_failure_reaches_ae_once_it_is_back_and_only_the_last_word_counts():
+    got = played("""
+        const usual = globalThis.fetch; let away = false, tries = 0;
+        globalThis.fetch = async (path, how) => { const its = path.endsWith('design_opened'); if (away) { if (its) tries++; throw new Error('gone'); } if (its) sets[0].failed = { A: JSON.parse(how.body).words }; return usual(path, how); };
+        await click('A. Way A', log); await click('B Way B', el('tools')); away = true;
+        await word(frames()[0], 'failed', 'At first'); await stops(); await passes(4000);
+        await click('A Way A', el('tools')); away = false; await click('Start it again', stage()); away = true;
+        await word(frames()[0], 'failed', 'Oh'); out.push(tries > 1, failures(), over().length);
+        away = false; await passes(1600); out.push(failures(), el('trystate').textContent);
+        await passes(3000); out.push(failures().length); // B would go silent after that
+    """, [a_set()])
+    assert got[:3] == [True, [], 1]
+    assert got[3] == [{"set": "s1", "key": "A", "opened": False, "words": "Oh"}]
+    assert got[4] == "Two to try, and one that doesn't open" and got[5] == 1
+
+
 def test_one_that_is_gone_says_what_ae_says():
     got = played("told = () => ({ problem: \"Its file isn't in commit 0000000.\", address: '' }); await click('A. Way A', log);"
                  "out.push(over(), names(), failures());", [a_set()])
@@ -120,8 +153,8 @@ def test_an_older_version_can_be_opened_and_says_that_there_is_a_newer_one():
         await click('See version 2', el('about')); out.push(frames().map((one) => one.attrs.src), el('about').textContent.includes('This is version'));
         el('tools').querySelector('select').onchange({ target: { value: 's1' } }); await settle(); out.push(frames()[0].attrs.src);
     """, [a_set(), a_set("s2", 2)])
-    assert got[0] == "/design/s1-A-word" and "This is version 1. Version 2 is ready." in got[1] and "version 1" in got[2]
-    assert got[3:] == [["/design/s2-A-word"], False, "/design/s1-A-word"]
+    assert got[0] == "/design/s1-A-word#run" and "This is version 1. Version 2 is ready." in got[1] and "version 1" in got[2]
+    assert got[3:] == [["/design/s2-A-word#run"], False, "/design/s1-A-word#run"]
 
 
 def test_starting_again_the_whole_window_and_escape():

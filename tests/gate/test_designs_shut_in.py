@@ -58,13 +58,23 @@ def ask(served, path, method="GET", **headers):
     return answer.status, dict(answer.getheaders()), body
 
 
+FRAMED = {"Sec_Fetch_Dest": "iframe", "Sec_Fetch_Site": "same-origin"}  # as a browser asks when ae's own page shows one
+
+
+def design_in(body):
+    """What ae's own page around a design puts in the frame within."""
+    page = body.decode()
+    assert page.count("<script") == page.count("</script>") == 2  # ae's own, whatever the design has
+    return json.loads(re.search(r'<script type="application/json" id="design">(.*?)</script>', page, re.S)[1])
+
+
 def rules_of(headers):
     return dict((*one.strip().split(" ", 1), "")[:2] for one in headers["Content-Security-Policy"].split(";"))
 
 
 def test_a_design_runs_its_own_scripts_and_reaches_nothing(served, shown):
-    status, headers, body = ask(served, shown, Sec_Fetch_Dest="iframe")
-    assert status == 200 and body.endswith(PAGE.encode())  # exactly as it is, after ae's own script
+    status, headers, body = ask(served, shown, **FRAMED)
+    assert status == 200 and design_in(body).endswith(f"</script>{PAGE}")  # exactly as it is, after ae's own script
     rules = rules_of(headers)
     assert rules.pop("script-src") == rules.pop("style-src") == "'unsafe-inline'"
     assert rules.pop("img-src") == rules.pop("media-src") == "data: blob:"  # what's in its own file
@@ -82,24 +92,41 @@ def test_a_design_runs_its_own_scripts_and_reaches_nothing(served, shown):
 @pytest.mark.parametrize("what_for", [None, "document", "empty", "script", "embed", "object", "frame", "IFRAME", "iframe, document"])
 def test_in_a_tab_or_anywhere_else_there_is_no_design_and_it_is_as_shut_in(served, shown, what_for):
     """In a tab of its own nothing could keep it from leading that tab away, with whatever was typed in it."""
-    status, headers, body = ask(served, shown, **({"Sec_Fetch_Dest": what_for} if what_for else {}))
+    status, headers, body = ask(served, shown, Sec_Fetch_Site="same-origin", **({"Sec_Fetch_Dest": what_for} if what_for else {}))
     assert (status, body) == (403, shut_in.NOT_HERE)
-    assert headers["Content-Security-Policy"] == ask(served, shown, Sec_Fetch_Dest="iframe")[1]["Content-Security-Policy"]
+    assert headers["Content-Security-Policy"] == ask(served, shown, **FRAMED)[1]["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize("path, headers, status", [
+    ("?out", FRAMED, 404), ("?", FRAMED, 404), ("?a=b&c", FRAMED, 404), ("%3Fout", FRAMED, 404), ("/out", FRAMED, 404),
+    *(("", {**FRAMED, "Sec_Fetch_Site": site}, 403) for site in ("cross-site", "same-site", "none", "same-origin, cross-site")),
+    ("", {"Sec_Fetch_Dest": "iframe"}, 403),
+])
+def test_where_a_design_leads_itself_is_refused_before_anything_is_looked_up(served, shown, monkeypatch, path, headers, status):
+    """A browser stops it before it asks: `frame-src` of the page around it. This is for one that doesn't."""
+    monkeypatch.setattr(designs, "read", lambda *_: pytest.fail("it was looked up"))
+    got, _, body = ask(served, f"{shown}{path}", **headers)
+    assert got == status and b"Way A" not in body
+
+
+def test_a_design_cannot_end_the_page_around_it():
+    for nasty in ("</script><script>out()</script>", "<!--<script>", "\u2028</SCRIPT >\\u003c\"'", "<h1>\r\n caf\u00e9 </h1>"):
+        assert design_in(shut_in.page_of(shut_in.BOM + nasty.encode())).endswith(f"</script>{nasty}")
 
 
 def test_only_its_own_address_shows_it(served, shown):
     word = shown.removeprefix(shut_in.PLACE)
     assert len(word) >= 40  # nobody guesses that
     for path in ("/design/", "/design/x", shown[:-1], f"{shown}/", f"/design/../{word}", "/design/index.html"):
-        assert ask(served, path, Sec_Fetch_Dest="iframe")[0] == 404, path
-    assert ask(served, shown, Sec_Fetch_Dest="iframe", Host="ae.example.com")[0] in (400, 403, 421)
-    assert ask(served, shown, "POST", Sec_Fetch_Dest="iframe")[0] != 200
+        assert ask(served, path, **FRAMED)[0] == 404, path
+    assert ask(served, shown, Host="ae.example.com", **FRAMED)[0] in (400, 403, 421)
+    assert ask(served, shown, "POST", **FRAMED)[0] != 200
 
 
 def test_ae_s_key_is_in_nothing_that_a_design_gets(served, shown):
     key = key_of(served)
-    _, headers, body = ask(served, f"{shown}?a=b", Sec_Fetch_Dest="iframe")
-    assert key not in f"{shown}{headers}" and key.encode() not in body and shown.removeprefix(shut_in.PLACE) not in key
+    status, headers, body = ask(served, shown, **FRAMED)
+    assert status == 200 and key not in f"{shown}{headers}" and key.encode() not in body and shown.removeprefix(shut_in.PLACE) not in key
 
 
 def test_a_design_that_has_no_key_gets_nothing_from_ae(served, shown):
@@ -155,9 +182,67 @@ def test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else():
     """, [a_set()])
     for one in (*talk, *tried):
         assert one["sandbox"] == "allow-scripts" and one["referrerpolicy"] == "no-referrer"
-        assert re.fullmatch(r"/design/s1-[ABC]-word", one["src"])
+        assert re.fullmatch(r"/design/s1-[ABC]-word#run", one["src"])
         assert set(one) <= {"sandbox", "referrerpolicy", "title", "src", "inert", "tabindex", "aria-hidden", "loading"}
     assert sent == []
+
+
+@needs_node
+def test_its_scripts_are_off_unless_the_browser_says_that_it_holds_webrtc_or_the_owner_lets_them_run():
+    got = played("""
+        out.push(frames(log).length); await passes(1000); // it had the time to say so
+        const all = (where) => frames(where).map((one) => one.attrs.src);
+        out.push(all(log)); await click('A. Way A', log); await word(frames()[0], 'opened');
+        out.push(all(), el('about').textContent.includes('Scripts are off'), el('about').textContent.includes('It opened here'), failures());
+        await click('Let them run', el('about')); out.push(all(), el('about').textContent.includes('Scripts are off'));
+        await click('B Way B', el('tools')); out.push(all());
+        await pressed('Escape'); out.push(all(log)); // those in the talk begin without a press, so they stay off
+    """, [a_set()], holds=False)
+    cards = [f"/design/s1-{key}-word" for key in "ABC"]
+    assert got[:2] == [0, cards]
+    assert got[2:6] == [["/design/s1-A-word"], True, False, []]
+    assert got[6:9] == [["/design/s1-A-word#run"], False, ["/design/s1-A-word#run", "/design/s1-B-word#run"]]
+    assert not any(one.endswith("#run") for one in got[9])
+
+
+# ae's own page around a design
+
+AROUND = r"""
+const told = [], heard = {}, put = [];
+globalThis.window = { parent: { postMessage: (...what) => told.push(what) }, location: { origin: 'http://127.0.0.1:9', hash }, addEventListener: (name, run) => { heard[name] = run; } };
+const inner = { attrs: {}, contentWindow: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, run) { this[name] = run; }, set srcdoc(text) { put.push(text); }, remove() { this.gone = true; } };
+globalThis.document = { getElementById: () => ({ textContent: '"<h1>Hi"' }), createElement: () => inner, body: { append() {} } };
+"""
+
+
+def around(hash, scenario):
+    script = shut_in.page_of(b"").decode().rsplit("<script>", 1)[1].removesuffix("</script>")
+    code = f"const hash = {json.dumps(hash)};{AROUND}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_the_page_around_it_passes_on_two_words_once_and_says_when_it_left():
+    ours = "http://127.0.0.1:9"
+    attrs, put, told, gone = around("#run", """
+        for (const data of [null, 'opened', { ae: 'left' }, { ae: 'key' }, { ae: ['opened'] }]) heard.message({ source: inner.contentWindow, data });
+        for (const source of [null, {}, window.parent]) heard.message({ source, data: { ae: 'failed' } });
+        inner.load();
+        for (const ae of ['opened', 'failed']) heard.message({ source: inner.contentWindow, data: { ae, words: 'x'.repeat(999), more: 1 } });
+        inner.load(); out.push(inner.attrs, put, told, inner.gone);
+    """)
+    assert attrs["sandbox"] == "allow-scripts" and put == ["<h1>Hi"] and gone
+    assert told == [[{"ae": "opened", "words": "x" * 300}, ours], [{"ae": "left", "words": ""}, ours]]
+
+
+@needs_node
+@pytest.mark.parametrize("hash", ["", "#", "#running", "#run#run"])
+def test_without_the_word_for_it_none_of_its_scripts_run(hash):
+    attrs, told, put = around(hash, "inner.load(); inner.load(); inner.load(); out.push(inner.attrs, told, put.length);")
+    assert attrs["sandbox"] == "" and told == [[{"ae": "opened", "words": ""}, "http://127.0.0.1:9"]]
+    assert put == 2  # a press on a link led it away, and it's shown again
 
 
 # What ae puts before a design
@@ -177,7 +262,7 @@ globalThis.window = globalThis; globalThis.parent = page;
 
 
 def in_a_design(scenario):
-    script = shut_in.page_of(b"").decode().removeprefix("<!doctype html><script>").removesuffix("</script>")
+    script = shut_in.inside("").split("<script>", 1)[1].removesuffix("</script>")
     assert "</script" not in script
     code = f"{WINDOW}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=30)
@@ -193,7 +278,16 @@ def in_a_design(scenario):
      {"ae": "failed", "words": "TypeError: no"}),
 ])
 def test_a_design_says_once_whether_it_opened(scenario, told):
-    assert in_a_design(f"{scenario} out.push(...posted);") == [[told, "http://127.0.0.1:9"]]  # to ae's page and no other
+    assert in_a_design(f"{scenario} out.push(...posted);") == [[told, "*"]]  # to ae's page around it, which has no origin to name
+
+
+@needs_node
+def test_a_link_to_a_place_in_the_design_does_not_lead_it_away():
+    got = in_a_design("""
+        const press = (href, more) => { let stopped = false; heard.click({ composedPath: () => [{ localName: 'b' }, { localName: 'a', getAttribute: () => href }], preventDefault() { stopped = true; }, ...more }); out.push([stopped, location.hash ?? null]); };
+        press('/away'); press(null); press('#mine', { defaultPrevented: true }); press('#there');
+    """)
+    assert got == [[False, None], [False, None], [False, None], [True, "#there"]]
 
 
 @needs_node

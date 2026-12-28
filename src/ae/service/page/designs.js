@@ -8,6 +8,8 @@ import * as rules from './design-rules.js';
 import { fact, facts, sec } from './work.js';
 
 const SILENT = 10000; // ms without a word, after which it counts as not opened
+const ASKING = 1000; // ms in which the browser can say that it holds WebRTC
+const RETRY = 1500; // ms, as for the page itself
 const LOOKED = 'ae-looked', MOST_LOOKED = 100; // designs whose ticks are kept in this browser
 const wide = matchMedia('(min-width: 1200px)');
 
@@ -18,6 +20,8 @@ const verdicts = new Map(); // design -> { how, words }: how it went the last ti
 const cells = new Map(); // design -> { el, screen, over, head }, of the version on screen
 const view = { size: 'phone', side: false, whole: false, sheet: false };
 const looked = remembered(LOOKED, {});
+const trusted = new Set(); // sets whose scripts the owner let run, until the page is loaded again
+const untold = new Map(); // design -> how it went, until ae has taken it
 
 const sets = () => [...page.kept.design_sets.values()];
 const setOf = (id) => page.kept.design_sets.get(id);
@@ -30,29 +34,53 @@ function wrongWith(set, key) {
 const badIn = (set) => set.designs.filter((one) => wrongWith(set, one.key)).length;
 const beside = (set) => view.side && wide.matches && set.designs.length > 1;
 
+/* ---- whether its scripts may run ---- */
+
+/** Whether this browser keeps a page from calling another computer by WebRTC, as `webrtc 'block'` asks of it. Nothing in
+    a design could make up for that. The page tries it itself, under the same rule, and only the browser's own word that
+    it stopped it counts: that nothing came of it can have other reasons. */
+let holds = false, asked;
+const ask = () => (asked ||= new Promise((then) => {
+  const Rtc = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+  let link = null;
+  const done = (held) => { clearTimeout(timer); link?.close?.(); holds ||= held; then(); };
+  const timer = setTimeout(() => done(false), Rtc ? ASKING : 0);
+  addEventListener('securitypolicyviolation', (e) => { if (e.effectiveDirective === 'webrtc') done(true); });
+  try { link = new Rtc(); link.createDataChannel('ae'); link.createOffer().then((offer) => link.setLocalDescription(offer)).catch(() => {}); } catch { /* the browser says why, or it doesn't count */ }
+}));
+/** One in the talk only runs where the browser holds it, also if the owner let its set run. */
+const runs = (set, thumb) => holds || (!thumb && trusted.has(set.id));
+function letRun(set) {
+  trusted.add(set.id);
+  for (const cell of cells.values()) if (cell.begun) cell.anew();
+  $('about').focus({ preventScroll: true }); // the button goes
+}
+
 /* ---- a design in its frame ---- */
 
 /** Opens it, or opens it anew. ae gives its address, or says why it can't be shown. */
 async function mount(holder, set, one, thumb) {
   close(lives.get(holder));
-  const live = { holder, set, one, thumb, how: 'opening', frame: null, loads: 0, timer: null };
+  const live = { holder, set, one, thumb, how: 'opening', frame: null, loads: 0, timer: null, runs: false };
   lives.set(holder, live);
   verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' }); // also if it didn't open before
   follow();
   let told;
-  try { told = await api.get('design', { set: set.id, key: one.key }); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
+  try { [told] = await Promise.all([api.get('design', { set: set.id, key: one.key }), ask()]); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
   if (lives.get(holder) !== live) return; // it was closed or opened anew meanwhile
   if (told.problem) { became(live, 'gone', told.problem); return; }
-  // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with it
-  live.frame = h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: thumb ? '' : `${rules.called(set, one)}, to try`, ...(thumb && { inert: true, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy' }), onload: () => loaded(live), src: told.address });
+  live.runs = runs(set, thumb);
+  // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
+  // it. What's there is ae's own page, which has the design in a frame within, and keeps its scripts off without this word
+  live.frame = h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: thumb ? '' : `${rules.called(set, one)}, to try`, ...(thumb && { inert: true, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy' }), onload: () => loaded(live), src: `${told.address}${live.runs ? '#run' : ''}` });
   holder.prepend(live.frame);
   live.window = live.frame.contentWindow;
-  fit();
+  if (thumb) fit(); else follow(); // also whether its scripts are off
   if (!thumb) wait(live); // one in the talk only begins once it's near the screen
 }
 function wait(live) {
   clearTimeout(live.timer);
-  live.timer = setTimeout(() => { if (live.how !== 'opening') return; if (document.hidden) wait(live); else became(live, 'silent'); }, SILENT);
+  live.timer = setTimeout(() => { if (live.how !== 'opening' || lives.get(live.holder) !== live) return; if (document.hidden) wait(live); else became(live, 'silent'); }, SILENT);
 }
 /** A frame loads once. If it does so again, the design led it somewhere, or tried to. */
 function loaded(live) {
@@ -74,19 +102,35 @@ function became(live, how, words = '') {
   const { set, one } = live, was = live.how;
   live.how = how;
   if (how === 'down') { live.frame?.remove(); follow(); return; }
-  verdicts.set(rules.idOf(set, one.key), { how, words });
+  const id = rules.idOf(set, one.key);
+  verdicts.set(id, { how, words, ran: live.runs });
   clearTimeout(live.timer);
   if (how !== 'opened') { live.frame?.remove(); live.frame = null; }
-  // ae keeps it with this version. What it said itself of a file, it knows already
-  const kept = one.key in (setOf(set.id) || set).failed;
-  if (how === 'opened' ? kept : how !== 'gone') api.post('design_opened', { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words }).catch(() => {});
+  // ae keeps it with this version. What it said itself of a file, it knows already. Without its scripts nobody knows
+  // whether it opens, so that takes nothing back
+  const kept = one.key in (setOf(set.id) || set).failed || untold.has(id);
+  if (how === 'opened' ? kept && live.runs : how !== 'gone') pass(id, { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words });
   if (how !== 'opened' && was !== how && !live.thumb) say(`${rules.called(set, one)} doesn't open.`);
   follow();
 }
-/** The only thing that a design can tell the page. It counts for the frame it came from, and once. */
+/** Has ae keep how it went, and tries again until ae has it: ae can be away just then. Only the last one counts. */
+async function pass(id, went) {
+  const goes = untold.has(id);
+  untold.set(id, went);
+  if (goes) return; // the one before is still on its way, and this goes after it
+  while (untold.has(id)) {
+    const now = untold.get(id);
+    try { await api.post('design_opened', now); } catch (error) {
+      if (error instanceof api.Down || error instanceof api.Locked) { await new Promise((then) => { setTimeout(then, RETRY); }); continue; }
+    } // anything else is ae's answer: it doesn't take this one
+    if (untold.get(id) === now) untold.delete(id);
+  }
+}
+/** The only thing that a design can tell the page. It counts for the frame it came from, and once. That it left comes
+    from ae's own page around it, and counts at any time. */
 function hear(e) {
   const live = e.source && [...lives.values()].find((one) => one.frame && one.frame.contentWindow === e.source), word = live && rules.wordOf(e.data, e.origin);
-  if (word && live.how === 'opening') became(live, word.how, word.words);
+  if (word && (live.how === 'opening' || word.how === 'left')) became(live, word.how, word.words);
 }
 /** What isn't on the screen any more doesn't run any more. */
 function sweep() {
@@ -138,10 +182,15 @@ function drawTools(set, one) {
     h('span', { class: 'gap' }), seg('Size', [['phone', 'Phone'], ['laptop', 'Laptop']], view.size, (size) => press(() => { view.size = size; })()),
     button(view.whole ? 'Show ae again' : 'Whole window', press(() => { view.whole = !view.whole; }), 'plain wholebtn', { 'data-f': 'whole' })];
 }
+/** Closes each design here before its place goes, so that none can still say something afterwards. */
+function empty() {
+  for (const { screen } of cells.values()) close(lives.get(screen));
+  cells.clear();
+}
 /** One place for each design of this version. They stay, so going from one to another opens nothing again. */
 function drawStage(set, one) {
   if (!cells.has(rules.idOf(set, set.designs[0].key))) {
-    cells.clear();
+    empty();
     $('stage').replaceChildren(...set.designs.map((each) => {
       const over = h('div', { class: 'shutdown', hidden: true }), screen = h('div', { class: 'screen' }, over), called = h('b'), anew = () => mount(screen, set, each);
       const head = h('div', { class: 'colhead' }, h('b', {}, rules.called(set, each)), set.pick === each.key && h('span', { class: 'tag' }, 'the lead\'s pick'), h('small', {}, each.line));
@@ -178,20 +227,23 @@ function tick(set, one, i) {
   } }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', {}, one.look[i])));
 }
 function drawAbout(set, one) {
-  const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set);
-  return [last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(one.key, last.id))),
+  const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
+  return [off(set) && h('div', { class: 'stand' }, h('p', {}, h('b', {}, 'Scripts are off'), `, so ${two ? 'these only show how they look' : 'this only shows how it looks'}. This browser doesn't promise to keep a design from calling another computer (WebRTC). If you let them run, don't type anything secret: a hostile design could send it out.`), button('Let them run', () => letRun(set), 'plain', { 'data-f': 'run' })),
+    last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(one.key, last.id))),
     h('h3', { class: 'head' }, rules.called(set, one), set.pick === one.key && h('span', { class: 'tag' }, 'the lead\'s pick')),
     wrong ? prose(`It doesn't open.${others ? ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.` : ''}`) : prose(one.line),
     facts(fact('+', '', h('span', { class: 'unseen' }, 'Good: '), one.good), fact('−', '', h('span', { class: 'unseen' }, 'Bad: '), one.bad)),
     set.says && (!set.pick || set.pick === one.key) && h('p', { class: 'muted' }, `The lead: "${set.says}"`),
     two && h('p', { class: 'muted' }, 'About the others: ', set.designs.filter((each) => each !== one).map((each) => [button(rules.called(set, each), () => show(each.key)), ' '])),
-    h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), verdicts.get(rules.idOf(set, one.key))?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
+    h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && went.ran && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
     sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`))];
 }
+/** Whether one of these is shown without its scripts now. */
+const off = (set) => set.designs.some((each) => { const live = lives.get(cells.get(rules.idOf(set, each.key))?.screen); return live?.frame && !live.runs; });
 const projectOf = (set) => { const chat = page.kept.conversations.get(set.conversation); return page.kept.projects.get(chat?.project)?.name || 'The project'; };
 function drawDock(set, one) {
   if (!small.matches && !beside(set)) return null; // it stands beside the design
-  return [h('p', { class: 'muted' }, `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' })];
+  return [h('p', { class: 'muted' }, off(set) ? 'Scripts are off. "About it" says why.' : `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' })];
 }
 
 /** How large each one is. Its frame has the width of a phone or laptop, and is made smaller to fit. */
@@ -216,6 +268,7 @@ function drawTrying() {
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);
   drawWrong(set);
+  sig.push(off(set));
   if (fresher('about', [sig, looked[rules.idOf(set, one.key)], verdicts.get(rules.idOf(set, one.key)), projectOf(set)])) redraw($('about'), drawAbout(set, one));
   if (fresher('sdock', [sig])) { const dock = drawDock(set, one); redraw($('sdo'), dock); $('sdock').hidden = !dock; }
   fit();
@@ -227,7 +280,7 @@ export function follow(all) {
   if (following) return; // opening one changes what's said about it, and that's being drawn
   following = true;
   try {
-    if (!ui.design && cells.size) { cells.clear(); $('stage').replaceChildren(); }
+    if (!ui.design && cells.size) { empty(); $('stage').replaceChildren(); }
     sweep();
     drawCards();
     if (ui.design) drawTrying();
@@ -242,7 +295,8 @@ export function key(e) {
   e.preventDefault();
   if (view.whole && !small.matches) { view.whole = false; drawTrying(); $('tools').querySelector('[data-f="whole"]')?.focus(); } else leave();
 }
-export function clear() { verdicts.clear(); }
+/** All is asked for again. What ae hasn't heard yet stays, as it can't tell of that. */
+export function clear() { for (const id of [...verdicts.keys()]) if (!untold.has(id)) verdicts.delete(id); }
 export function begin(its) {
   page = its;
   $('tryback').onclick = leave;

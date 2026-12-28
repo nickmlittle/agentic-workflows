@@ -100,7 +100,9 @@ def _same(one: Path, other: Path) -> bool:
 
 
 def _has(main: Path, commit: str) -> bool:
-    return main.is_dir() and _said(main, "cat-file", "-t", commit).strip() == "commit"
+    """Whether that's the whole id of a commit there. A branch can have a name that looks like one, and moves: git then
+    gives another id than the one it was asked for."""
+    return main.is_dir() and _said(main, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip() == commit
 
 
 def _said(main: Path, *args: str) -> str:

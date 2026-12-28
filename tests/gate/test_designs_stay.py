@@ -158,6 +158,19 @@ def test_only_a_commit_of_the_projects_own(store, take, commit, repo, git, tmp_p
     assert take(sha, folder=tree)["repo"] == str(repo.resolve())  # a worktree goes, and the repo stays
 
 
+@pytest.mark.parametrize("length", [40, 64])
+def test_a_branch_that_is_named_like_a_commit_is_none(store, take, commit, repo, git, length):
+    """It moves, and what was kept would change with it."""
+    sha = commit(a=ONE)
+    name = "b" * length
+    (repo / ".git/refs/heads" / name).write_text(f"{sha}\n", encoding="utf-8")  # as git itself may refuse to make one
+    if length == 64:
+        assert git("rev-parse", name, cwd=repo) == sha
+    with pytest.raises(AeError, match="isn't in"):
+        take(name)
+    assert store.state()["design_sets"] == []
+
+
 # The one way in
 
 

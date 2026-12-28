@@ -98,7 +98,7 @@ STATES = {
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
     "unopened": "Three designs, and one of them doesn't open",
-    "hostile": "A design that tries each way out, and shows for each whether it got out",
+    "hostile": "A design that tries each way out, and shows for each whether it got out. Press \"Let them run\" if its scripts are off",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.

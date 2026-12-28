@@ -524,6 +524,7 @@ def test_a_page_may_run_only_its_own_files_and_reach_only_ae(served):
     assert {rules.pop(f"{one}-src") for one in ("script", "style", "font", "connect")} == {"'self'"}
     assert rules.pop("require-trusted-types-for") == "'script'"  # text can't be made HTML by mistake
     assert rules.pop("frame-src") == f"{here(served)}/design/"  # a design to try, and nothing else of ae's
+    assert rules.pop("webrtc") == "'block'"
     assert set(rules) == {"base-uri", "form-action", "frame-ancestors"}
     assert set(rules.values()) == {"'none'"}
     assert answer.getheader("Cache-Control") == "no-store"

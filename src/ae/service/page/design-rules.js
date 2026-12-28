@@ -24,9 +24,10 @@ export function letters(set) {
 }
 
 /** What a design says of itself: that it opened or that it failed, and nothing else. It can lie, so this only ever changes
-    what's shown for that design. `from` is the origin that the browser gives, which is nobody's for a design. */
+    what's shown for that design. `from` is the origin that the browser gives, which is nobody's for a design. A third word,
+    that it left, comes from ae's own page around it, which passes only the first two on from a design. */
 export function wordOf(data, from) {
-  if (from !== 'null' || !data || typeof data !== 'object' || !['opened', 'failed'].includes(data.ae)) return null;
+  if (from !== 'null' || !data || typeof data !== 'object' || !['opened', 'failed', 'left'].includes(data.ae)) return null;
   return { how: data.ae, words: data.ae === 'failed' && typeof data.words === 'string' ? plain(data.words) : '' };
 }
 /** One line of it, without what could turn the text around it. */

@@ -53,8 +53,10 @@ POLICY = (
     "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
     # So that a slip in the page can't make HTML of what an agent wrote.
     "frame-ancestors 'none'; require-trusted-types-for 'script'; "
-    # Only a design's own address. It also holds for where a design leads its frame to.
-    "frame-src {address}{place}"
+    # Only ae's own page around a design. What that one lets a design do is in `ae.service.shut_in`.
+    "frame-src {address}{place}; "
+    # The page has no use for it, and so sees whether this browser holds to it: see `page/designs.js`.
+    "webrtc 'block'"
 )
 HEADERS = {
     "Cache-Control": "no-store",
@@ -336,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "That request has more than it should.")
         path, _, query = self.path.partition("?")
         if path.startswith(shut_in.PLACE):
-            return self._design(path)
+            return self._design(self.path)  # with all that's behind it: a design's address has nothing there
         if not path.startswith("/api/"):
             kind, body = self._file(path)
             return self._send(200, kind, body)
@@ -355,11 +357,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _design(self, path: str) -> None:
         """Only in a frame. In a tab of its own nothing could keep it from leading that tab to another address, so
-        there it isn't sent at all. A browser that doesn't say what it's for doesn't get it either."""
+        there it isn't sent at all. A browser that doesn't say what it's for, or that ae's own page asks, doesn't get it
+        either. All of that comes before anything is looked up."""
         found = self.server.requests.addresses.design(path)
         if not found:
             raise Refused(404, "There's nothing here.")
-        framed = self.headers.get_all("Sec-Fetch-Dest") == [shut_in.FRAME]
+        framed = self.headers.get_all("Sec-Fetch-Dest") == [shut_in.FRAME] and self.headers.get_all("Sec-Fetch-Site") == [shut_in.OURS]
         body = shut_in.page_of(designs.read(self.server.requests.store, *found)) if framed else shut_in.NOT_HERE
         self._send(200 if framed else 403, KINDS[".html"], body, shut_in.headers(self.server.address))
 
