@@ -552,7 +552,8 @@ export function whoLine(workflow) {
 /* ---- the line above the conversation. It changes when a stage does, and not in between ---- */
 export function line(work, { question, down, until, clock = String, seen: known } = {}) {
   const { task } = work, stage = current(work);
-  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do))) return null;
+  const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since
+  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !(work.switch === null && approved))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
   if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };

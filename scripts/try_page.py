@@ -569,10 +569,10 @@ TALKS = {
 }
 
 
-def switch_on(store, talk: str, state: str) -> None:
+def switch_on(store, talk: str, state: str, repo: str = "harbor-shop") -> None:
     """As if the owner had said yes to that before, and the checks had passed."""
     checks = "" if state == "nochecks" else WORK["checks"]
-    asked = store.offer(talk, {"repo": "harbor-shop", "setup": "", "checks": checks, "leaves_out": "The tests in a browser." if checks else "",
+    asked = store.offer(talk, {"repo": repo, "setup": "", "checks": checks, "leaves_out": "The tests in a browser." if checks else "",
                                "network": False, "into": "main", "lands": "laptop"})
     store.answer(asked["id"], ["yes"])
     store.outcome(asked["id"], "try", {"state": "passed", "seconds": 4.0})
@@ -600,8 +600,8 @@ def make_talks(store, state_of: str) -> None:
             store.given(entry["id"], row)
             for event in ({"kind": "began", "session": f"before-{talk}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
                 store.record(row, event)
-        if project["name"] == "harbor-shop" and state_of not in SWITCHES:
-            switch_on(store, talk, state_of)
+        if project["name"] == "harbor-shop" and state_of not in SWITCHES or state_of == "several" and project["settings"]:
+            switch_on(store, talk, state_of, project["settings"])
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
 
 
@@ -692,7 +692,7 @@ class Drives:
                 ticket = tickets.open_store(project, settings.ProjectSettings(local_main="main")).new(tickets.Draft(title, touches=touches)).id
                 self.store.propose(self.talk(project), ticket=ticket, title=title, agents=AGENTS, agreed={
                     "what": f"- {title}, as it says on the ticket.", "right": ["Open it, and look."], "checks": WORK["checks"],
-                    "lands": "laptop", "repo": project, "into": "main"})
+                    "leaves_out": "The tests in a browser.", "lands": "laptop", "repo": project, "into": "main"})
                 self.runner.works.wake()
                 self.answer("work", "yes")
             self.until(lambda: len([one for one in self.tasks() if one["turn"]]) == 2 and self.open("permission"), "two that wait")

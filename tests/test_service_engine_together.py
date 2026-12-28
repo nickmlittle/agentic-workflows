@@ -250,6 +250,7 @@ def test_one_that_ends_while_it_asks_goes_on_only_once_there_is_a_place(bench, m
     settings.save_settings(settings.Settings(agents_at_once=1))
     one, two = bench.wants("Gate"), bench.wants("Pond", project="pond")
     bench.at[one].asks("make water")
+    bench.until(lambda: bench.asks(one))
     bench.settles()
     assert bench.goes() == {one, two}
     over, turns = bench.works._over, []
@@ -271,6 +272,7 @@ def test_an_agent_that_asked_two_things_goes_on_once_both_are_answered(bench):
     session = bench.at[one]
     session.asks("make water")
     session.asks("make fire")
+    bench.until(lambda: len(bench.open_questions()) == 2)
     bench.settles()
     assert bench.goes() == {one, two}  # the first waits for the owner
     for left in (1, 0):

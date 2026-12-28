@@ -553,6 +553,10 @@ def test_what_the_checks_leave_out_is_something_that_nobody_checked():
 def test_work_that_is_off_or_waits_for_the_checks_says_so_and_never_that_it_goes_on():
     off = {**work("build", [attempt("build", state="stopped")]), "switch": None}
     assert stands(off, "build") == ("off", "Stands still, as work is off in this project")
+    asked = {"id": "d", "kind": "work", "state": "answered", "choices": ["yes"], "about": {}}
+    new = {**work("build", do="owner", base=None, state="proposed"), "switch": None}
+    assert r("w.line(one)", one={**new, "decisions": [asked]})["words"] == "Stands still, as work is off in this project"
+    assert r("w.line(one)", one={**new, "decisions": [{**asked, "state": "open", "choices": []}]}) is None
     waits = work("build", do="trying", base=None)
     assert stands(waits, "build") == ("turn", "Waits until the project's checks have passed once")
     assert r("w.line(one)", one=waits)["words"] == "Waits until the project's checks have passed once"
