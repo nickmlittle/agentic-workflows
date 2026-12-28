@@ -7,7 +7,7 @@ import threading
 
 import pytest
 from simulated_work import BUILT, FINE, MUST, Bench
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions
 from ae.errors import AeError

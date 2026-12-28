@@ -30,9 +30,11 @@ packages = ["src/ae"]
 no-binary-package = ["claude-agent-sdk"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# What decides what may merge. `pytest tests` is all there is, which runs each night.
+testpaths = ["tests/gate"]
+pythonpath = ["tests", "tests/gate"]
 # In parallel, but not on every core: several agents may be testing on one laptop.
-addopts = "-n auto --maxprocesses 8 --strict-markers"
+addopts = "-n auto --maxprocesses 8 --dist worksteal --strict-markers"
 # Which tests run where on GitHub. One without a mark runs for every pull request.
 markers = [
   "old: only protects the terminal ae. Runs when that changes, and after merging",

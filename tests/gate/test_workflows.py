@@ -3,13 +3,12 @@
 import ast
 import re
 import runpy
-from itertools import combinations
 from pathlib import Path
 
 import conftest
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 FOLDER = REPO / ".github" / "workflows"
 WORKFLOWS = sorted(FOLDER.glob("*.yml"))
 ready = runpy.run_path(str(REPO / "scripts" / "checks" / "ready.py"))
@@ -48,27 +47,50 @@ def test_the_jobs_are_called_what_ready_to_merge_looks_for():
         assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] == called
 
 
-@pytest.mark.parametrize("name", [name for name in CHECKS if name not in ("checks", "ready")])
-def test_each_job_runs_when_the_sorting_says_so_and_only_then(name):
-    condition = f"contains(fromJSON(needs.checks.outputs.needed), '{name}')"
-    assert f"\n    needs: checks\n    if: {condition}\n" in CHECKS[name]
+def test_linux_and_windows_always_run_and_installing_when_the_sorting_says_so():
+    condition = "contains(fromJSON(needs.checks.outputs.needed), 'install')"
+    assert f"\n    needs: checks\n    if: {condition}\n" in CHECKS["install"]
+    for name in ready["ALWAYS"]:
+        assert "\n    if:" not in CHECKS[name] and "\n    needs:" not in CHECKS[name]
+    assert "continue-on-error" not in "".join(CHECKS.values())
 
 
-def test_checks_leaves_out_its_tests_only_at_a_clear_no():
-    conditions = re.findall(r"^        if: (.+)$", CHECKS["checks"], re.M)
+@pytest.mark.parametrize("name", sorted(ready["ALWAYS"]))
+def test_the_tests_are_left_out_only_at_a_clear_no(name):
+    conditions = re.findall(r"^        if: (.+)$", CHECKS[name], re.M)
     assert set(conditions) == {"steps.needs.outputs.tests != 'no'", "${{ !cancelled() && steps.needs.outcome == 'success' }}"}
-    assert "\n    if:" not in CHECKS["checks"] and "continue-on-error" not in "".join(CHECKS.values())
 
 
-def test_every_pull_request_is_checked():
+@pytest.mark.parametrize("name", sorted(ready["ALWAYS"]))
+def test_what_decides_a_merge_is_all_of_the_set_and_nothing_picked_from_it(name):
+    """The same as `pytest` by itself runs on a laptop."""
+    (options,) = re.findall(r"uv run --no-sync pytest (.*?) *\|\|", CHECKS[name])
+    assert not re.search(r"-m\b|-k\b|ignore|deselect|tests", options)
+    assert '\ntestpaths = ["tests/gate"]\n' in (REPO / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_the_privacy_check_is_in_front_of_every_merge():
+    (check,) = [step for name, step in steps(CHECKS["checks"]) if name == "Nothing personal"]
+    assert 'privacy_check.py "$FROM..$TO"' in check and "if:" not in check
+    assert "FROM: ${{ github.event.pull_request.base.sha || github.event.before }}" in check
+    assert "TO: ${{ github.event.pull_request.head.sha || github.sha }}" in check
+
+
+def test_every_pull_request_is_checked_and_main_after_each_merge():
     text = (FOLDER / "checks.yml").read_text(encoding="utf-8")
-    assert "\non:\n  pull_request:\n\n" in text  # with no branches or paths left out
+    assert "\non:\n  pull_request:\n  push:\n    branches: [main]\n\n" in text  # with no branches or paths left out
+
+
+def test_a_pull_request_goes_by_the_merge_and_not_by_what_was_pushed_before():
+    """GitHub has a `before` for those too: what the branch was. A second push would then hide what the first changed."""
+    for name in ready["ALWAYS"]:
+        assert "BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}" in CHECKS[name]
 
 
 def test_only_a_pull_request_into_main_gets_the_name_that_main_asks_for():
     """A check stays with its commit, so one for another branch would count for main later."""
-    main, other = ready["OWN_NAMES"]
-    name = f"${{{{ github.base_ref == 'main' && '{main}' || '{other}' }}}}"
+    main, other, after = ready["OWN_NAMES"]
+    name = f"${{{{ github.event_name == 'push' && '{after}' || github.base_ref == 'main' && '{main}' || '{other}' }}}}"
     assert main == "Ready to merge" and f"\n    name: {name}\n" in "\n" + CHECKS["ready"]
 
 
@@ -79,11 +101,12 @@ def test_every_job_has_a_limit_and_names_its_steps(job):
         assert all(name for name, _ in steps(job))
 
 
-def test_the_limit_for_checks_is_far_above_its_budget():
+@pytest.mark.parametrize("name, system", [("checks", "linux"), ("windows", "windows")])
+def test_the_limits_are_well_above_the_budgets(name, system):
     """Or a slow machine would be taken for a test that hangs."""
-    minutes = int(re.search(r"timeout-minutes: (\d+)", CHECKS["checks"])[1])
-    budget = runpy.run_path(str(REPO / "scripts" / "checks" / "times.py"))["JOB"]
-    assert 2 <= minutes <= 3 and minutes * 60 >= 4 * budget
+    minutes = int(re.search(r"timeout-minutes: (\d+)", CHECKS[name])[1])
+    budget = runpy.run_path(str(REPO / "scripts" / "checks" / "times.py"))["BUDGETS"][system][2]
+    assert 2.5 * budget <= minutes * 60 <= 4 * budget
 
 
 def test_getting_ready_only_fetches_things():
@@ -115,48 +138,22 @@ def test_what_others_wrote_is_pinned_and_gets_no_password(path):
 
 
 EVERYTHING = jobs(FOLDER / "everything.yml")
-A_PULL_REQUEST = "github.event_name == 'pull_request'"
 
 
-def selected(job):
-    """What the job's tests are chosen by: on a pull request, and otherwise."""
-    (options,) = re.findall(r"pytest (.*)$", job, re.M)
-    chosen = re.search(r"\$\{\{ " + re.escape(A_PULL_REQUEST) + r" && '(.*?)' \|\| '(.*?)' \}\}", options)
-    pull_request, otherwise = chosen.groups() if chosen else (options, options)
-    return [re.search('-m "(.+?)"', one)[1] if one else "" for one in (pull_request, otherwise)]
-
-
-def takes(expression, marks):
-    """Whether pytest runs a test with these marks."""
-    names = {name: name in marks for name in ("old", "git", "slow", "timing")}
-    return not expression or eval(expression, {}, names)
-
-
-EVERY_MIX = [set(mix) for size in range(5) for mix in combinations(("old", "git", "slow", "timing"), size)]
-
-
-def test_a_pull_request_that_needs_everything_runs_each_test_once():
-    """`Checks` and `Windows` run then too, so `everything` has only what they leave out."""
-    on_linux = selected(CHECKS["checks"])[0], selected(EVERYTHING["linux"])[0]
-    on_windows = selected(CHECKS["windows"])[0], selected(EVERYTHING["windows-tests"])[0]
-    for marks in EVERY_MIX:
-        assert sum(takes(one, marks) for one in on_windows) == 1, marks
-        # The terminal ae never ran on Linux.
-        assert sum(takes(one, marks) for one in on_linux) == ("old" not in marks), marks
-
-
-def test_without_a_pull_request_everything_leaves_out_no_test():
-    for marks in EVERY_MIX:
-        assert takes(selected(EVERYTHING["linux"])[1], marks) == ("old" not in marks)
-        assert takes(selected(EVERYTHING["windows-tests"])[1], marks)
-    assert re.findall(r"pytest (.*)$", EVERYTHING["mac"], re.M) == ["--durations=15"]
+def test_everything_leaves_out_no_test():
+    """But the terminal ae's on Linux, where it never ran. tests/gate/test_parts.py has the parts on Windows."""
+    options = {name: re.findall(r"pytest (.*)$", job, re.M) for name, job in EVERYTHING.items()}
+    assert options["linux"] == ['tests --durations=15 -m "not old"'] and options["mac"] == ["tests --durations=15"]
+    assert options["windows-tests"] == ["--durations=15 ${{ matrix.files }}"]
+    assert options["timing"] == ['tests -m "$WHICH"; done']
     for name in ("linux", "windows-tests", "install", "vscode"):
         assert "\n    if:" not in EVERYTHING[name]
 
 
-def test_the_slow_tests_run_on_windows_whenever_it_is_needed():
-    """So a change to a slow test can count on it: see `by_its_marks`."""
-    assert takes(selected(CHECKS["windows"])[0], {"slow"})
+def test_no_merge_waits_for_everything():
+    assert "everything.yml" not in "".join(CHECKS.values())
+    text = (FOLDER / "everything.yml").read_text(encoding="utf-8")
+    assert re.findall(r"^  (\w+):", text.split("\non:\n")[1].split("\n\n")[0], re.M) == ["workflow_dispatch", "workflow_call"]
 
 
 # Macs and the newest Python: each night and before a release only.
@@ -178,10 +175,8 @@ def test_a_mac_is_only_used_when_asked_for():
     assert "\n      macs: ${{ inputs.thorough == true }}\n" in EVERYTHING["install"]
 
 
-def test_a_pull_request_asks_for_no_macs_and_no_second_python():
-    """Both are left out unless asked for, so it may hand nothing on."""
-    for name in ("install", "everything"):
-        assert "\n    uses: ./" in CHECKS[name] and "with:" not in CHECKS[name]
+def test_a_pull_request_asks_for_no_macs():
+    assert "\n    uses: ./" in CHECKS["install"] and "with:" not in CHECKS["install"]
 
 
 def test_there_is_one_python_unless_more_is_asked_for():
@@ -202,23 +197,23 @@ def test_only_a_night_a_release_or_someone_by_hand_asks_for_more():
     assert "\n        default: false\n" in (FOLDER / "install.yml").read_text(encoding="utf-8")
 
 
-def test_a_night_says_that_it_was_one():
-    """GitHub puts no cross on a commit for it, so it has to stand out among main's runs."""
-    assert "\nrun-name: The night's run " in (FOLDER / "nightly.yml").read_text(encoding="utf-8")
+# The night
 
 
-def test_only_a_real_mark_keeps_a_file_from_being_loaded():
-    """`conftest.py` goes by the text, which is quick. Here it's compared with the code."""
-    for path in (REPO / "tests").glob("test_*.py"):
-        text = path.read_text(encoding="utf-8")
-        marks = [
-            ast.unparse(line.value) for line in ast.parse(text).body
-            if isinstance(line, ast.Assign) and ast.unparse(line.targets[0]) == "pytestmark"
-        ]
-        assert bool(conftest.OLD.search(text)) == ("pytest.mark.old" in " ".join(marks)), path.name
+def test_a_night_can_come_late_or_be_started_by_hand_and_says_that_it_was_one():
+    text = (FOLDER / "nightly.yml").read_text(encoding="utf-8")
+    assert "\nrun-name: The night's run " in text and "\n  workflow_dispatch:\n" in text
+    assert len(re.findall(r"^    - cron: ", text, re.M)) == 3
+    assert "\n    if: ${{ !cancelled() && needs.due.outputs.due != 'no' }}\n" in jobs(FOLDER / "nightly.yml")["everything"]
 
 
-def test_the_privacy_check_after_merging_is_not_for_a_tag():
-    """A new tag has no commit before it to start from."""
-    job = EVERYTHING["privacy"]
-    assert "\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in job
+def test_main_shows_after_each_merge_how_the_last_night_went():
+    text = (FOLDER / "last-night.yml").read_text(encoding="utf-8")
+    assert "\non:\n  push:\n    branches: [main]\n" in text and "run: python3 scripts/checks/night.py\n" in text
+
+
+def test_a_release_has_everything_on_its_own_commit():
+    text = (FOLDER / "release.yml").read_text(encoding="utf-8")
+    job = jobs(FOLDER / "release.yml")["everything"]
+    assert '\n    tags: ["v*"]\n' in text and "uses: ./.github/workflows/everything.yml" in job
+    assert "\n    if:" not in job and "\n      thorough: true" in job

@@ -3,7 +3,7 @@
 import sys
 
 import pytest
-from test_service_merging import commit  # noqa: F401
+from outside import commit  # noqa: F401
 
 from ae.errors import AeError
 from ae.service import changed

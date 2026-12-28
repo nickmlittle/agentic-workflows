@@ -1,6 +1,6 @@
-"""How long `Checks` took, against its budget, and which tests took longest.
+"""How long `Checks` or `Windows` took, against its budget, and which tests took longest.
 
-    python scripts/checks/times.py report.xml
+    python scripts/checks/times.py linux report.xml
 
 `report.xml` is what pytest wrote with `--junitxml`. BEGAN is when the job began and TESTS how
 long the tests took, in seconds. Being over budget is a warning, which `ready.py` passes on.
@@ -11,7 +11,8 @@ import sys
 import time
 from xml.etree import ElementTree
 
-TESTS, JOB = 20, 30  # seconds, on GitHub. The job's own work, not waiting for a machine.
+# The tests and the whole job, in seconds, on GitHub. The job's own work, not waiting for a machine.
+BUDGETS = {"linux": ("Checks", 60, 90), "windows": ("Windows", 120, 180)}
 SHOWN = 10
 
 
@@ -24,23 +25,25 @@ def slowest(report):
     return len(tests), sorted(tests, reverse=True)[:SHOWN]
 
 
-def over(tests, job):
+def over(system, tests, job):
     """What to warn about, or nothing."""
+    name, for_tests, for_job = BUDGETS[system]
     said = []
-    if tests > TESTS:
-        said.append(f"The tests took {tests:.0f} seconds, over their budget of {TESTS}.")
-    if job > JOB:
-        said.append(f"Checks took {job:.0f} seconds, over its budget of {JOB}.")
+    if tests > for_tests:
+        said.append(f"The tests in {name} took {tests:.0f} seconds, over their budget of {for_tests}.")
+    if job > for_job:
+        said.append(f"{name} took {job:.0f} seconds, over its budget of {for_job}.")
     return " ".join(said)
 
 
-def main(report):
+def main(system, report):
+    _, for_tests, for_job = BUDGETS[system]
     tests, job = float(os.environ.get("TESTS") or 0), time.time() - float(os.environ["BEGAN"])
-    too_long = over(tests, job)
-    said = ["### Time", "", f"The whole job: {job:.0f} of {JOB} seconds."]
+    too_long = over(system, tests, job)
+    said = ["### Time", "", f"The whole job: {job:.0f} of {for_job} seconds."]
     if os.path.exists(report):
         count, longest = slowest(report)
-        said += [f"The {count} tests: {tests:.0f} of {TESTS} seconds.", ""]
+        said += [f"The {count} tests: {tests:.0f} of {for_tests} seconds.", ""]
         said += ["| Seconds | Slowest tests |", "| --- | --- |"]
         said += [f"| {took:.1f} | `{name.replace('|', '¦')}` |" for took, name in longest]
     if too_long:
@@ -55,4 +58,4 @@ def main(report):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    main(sys.argv[1])
+    main(*sys.argv[1:])

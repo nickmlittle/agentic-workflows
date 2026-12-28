@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-CHECK = Path(__file__).parent.parent / "scripts" / "privacy_check.py"
+CHECK = Path(__file__).parents[2] / "scripts" / "privacy_check.py"
 PERSON = "sam" + "@" + "shop.co.uk"
 
 

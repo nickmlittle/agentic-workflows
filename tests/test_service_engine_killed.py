@@ -22,7 +22,7 @@ import threading
 
 import pytest
 from simulated_work import BUILT, FINE, Bench, Several
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import process, sessions
 from ae.rules import workflow

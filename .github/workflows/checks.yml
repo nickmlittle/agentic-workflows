@@ -1,30 +1,36 @@
 name: Checks
 
-# What a pull request has to pass before it can merge. CONTRIBUTING.md says what runs when.
+# What a pull request has to pass before it can merge, and once more on main after it did. It's the
+# tests in `tests/gate` and the privacy check, and nothing else: the rest runs at night. CONTRIBUTING.md
+# says what belongs where.
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
-# A new push cancels the older run.
+# A new push to a pull request cancels the older run. Runs on main are never cancelled.
 concurrency:
-  group: checks-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # For every pull request, so it has to be quick: scripts/checks/times.py has its budget. The
-  # limit is far above that, so that a slow machine isn't taken for a test that hangs.
+  # Linux and Windows go side by side, and each finds out by itself what the change needs. Anything
+  # but a clear "no" runs the tests. scripts/checks/times.py has their budgets. The limits are far
+  # above those, so that a slow machine isn't taken for a test that hangs.
   checks:
     name: Checks
     runs-on: ubuntu-24.04-arm # a third faster than ubuntu-latest, which Everything uses
-    timeout-minutes: 3
+    timeout-minutes: 5
     outputs:
       needed: ${{ steps.needs.outputs.needed }}
       getting_ready: ${{ steps.needs.outputs.getting_ready }}
       over: ${{ steps.times.outputs.over }}
     steps:
       - name: Look at the clock
+        shell: bash
         run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,13 +39,16 @@ jobs:
           persist-credentials: false
       - name: What this change needs
         id: needs
-        run: python3 scripts/checks/needs.py
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }} # a pull request has one too
+        shell: bash
+        run: python3 scripts/checks/needs.py $BEFORE
+      # After a merge too, as what it's called when it merges is new.
       - name: Nothing personal
         env:
-          FROM: ${{ github.event.pull_request.base.sha }}
-          TO: ${{ github.event.pull_request.head.sha }}
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}
         run: python3 scripts/privacy_check.py "$FROM..$TO"
-      # From here on, not for documents only. Anything but a clear "no" runs the tests.
       - name: Get uv
         if: steps.needs.outputs.tests != 'no'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -52,9 +61,10 @@ jobs:
       - name: Tests
         id: tests
         if: steps.needs.outputs.tests != 'no'
+        shell: bash
         run: |
           result=0
-          uv run --no-sync pytest -n 6 -m "not old and not slow" --junitxml=report.xml || result=$?
+          uv run --no-sync pytest -n 6 --junitxml=report.xml || result=$?
           echo "took=$SECONDS" >> "$GITHUB_OUTPUT"
           exit $result
       - name: How long it took
@@ -62,51 +72,68 @@ jobs:
         if: ${{ !cancelled() && steps.needs.outcome == 'success' }}
         env:
           TESTS: ${{ steps.tests.outputs.took }}
-        run: python3 scripts/checks/times.py report.xml
+        run: python3 scripts/checks/times.py linux report.xml
 
-  # The next three only when the change needs them. If Checks failed, they don't start. None is
-  # on a Mac, as GitHub's can be a long wait: the owner's own stands in for them.
   windows:
     name: Windows
-    needs: checks
-    if: contains(fromJSON(needs.checks.outputs.needed), 'windows')
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
+    outputs:
+      over: ${{ steps.times.outputs.over }}
     steps:
+      - name: Look at the clock
+        shell: bash
+        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # to see what changed
           persist-credentials: false
+      - name: What this change needs
+        id: needs
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }} # a pull request has one too
+        shell: bash
+        run: python scripts/checks/needs.py $BEFORE
       - name: Get uv
+        if: steps.needs.outputs.tests != 'no'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.10"
+          python-version: "3.10" # the oldest that the new engine runs on
           enable-cache: false
       - name: Get what the tests need
+        if: steps.needs.outputs.tests != 'no'
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest -m "not old and not git" --durations=15
+        id: tests
+        if: steps.needs.outputs.tests != 'no'
+        shell: bash
+        run: |
+          result=0
+          uv run --no-sync pytest --durations=15 --junitxml=report.xml || result=$?
+          echo "took=$SECONDS" >> "$GITHUB_OUTPUT"
+          exit $result
+      - name: How long it took
+        id: times
+        if: ${{ !cancelled() && steps.needs.outcome == 'success' }}
+        env:
+          TESTS: ${{ steps.tests.outputs.took }}
+        run: python scripts/checks/times.py windows report.xml
 
+  # Only when installing changed. None of these is on a Mac, as GitHub's can be a long wait.
   install:
     name: Install
     needs: checks
     if: contains(fromJSON(needs.checks.outputs.needed), 'install')
     uses: ./.github/workflows/install.yml
 
-  # Only the tests that Checks and Windows leave out, as those run as well.
-  everything:
-    name: Everything
-    needs: checks
-    if: contains(fromJSON(needs.checks.outputs.needed), 'everything')
-    uses: ./.github/workflows/everything.yml
-
   # The only check that main asks for. It has to run whatever happened to the others, as GitHub
-  # lets a skipped check pass. tests/test_workflows.py checks that it waits for every job.
+  # lets a skipped check pass. tests/gate/test_workflows.py checks that it waits for every job.
   # A check stays with its commit. So into another branch it has another name, or it would still
   # count once the pull request goes to main, where it may need more.
   ready:
-    name: ${{ github.base_ref == 'main' && 'Ready to merge' || 'Ready, but not for main' }}
-    needs: [checks, windows, install, everything]
+    name: ${{ github.event_name == 'push' && 'Main is fine' || github.base_ref == 'main' && 'Ready to merge' || 'Ready, but not for main' }}
+    needs: [checks, windows, install]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3

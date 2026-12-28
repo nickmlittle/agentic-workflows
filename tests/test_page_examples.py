@@ -12,7 +12,7 @@ from simulated_work import BUILT, MUST
 from test_page_rules import NODE, RULES, js
 from test_page_work import r
 from test_service_engine import approved, bench  # noqa: F401
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae.errors import AeError
 from ae.service.web import Requests

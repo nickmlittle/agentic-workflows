@@ -2,38 +2,49 @@ name: Nightly
 run-name: The night's run of every test
 
 # Everything, also on Macs and the newest Python, and the tests that depend on timing several times
-# over. Only if main changed. GitHub puts no cross on a commit for it: CONTRIBUTING.md says how to look.
+# over. By hand: gh workflow run nightly.yml. `Last night` says on main if it failed or never came.
+#
+# GitHub starts these late when it's busy: the first ever was seven and a half hours late. So there are
+# three, and one that comes when it isn't needed any more does nothing. See scripts/checks/night.py.
 on:
   schedule:
-    - cron: "17 2 * * *" # not on the hour, when GitHub is busiest
+    - cron: "17 22 * * *" # not on the hour, when GitHub is busiest
+    - cron: "43 0 * * *"
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  push: # TEMPORARY, to see one whole night from this branch
+    branches: [176-gate]
 
 permissions:
   contents: read
 
 jobs:
-  changed:
-    name: Did main change?
+  due:
+    name: Is it due?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       actions: read
+      checks: read
     outputs:
-      last: ${{ steps.last.outputs.commit }}
+      due: ${{ steps.due.outputs.due }}
     steps:
-      - name: The commit of the last night that passed
-        id: last # one that failed is tried again
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Whether this commit had its night
+        id: due
         env:
           GH_TOKEN: ${{ github.token }}
-          RUNS: repos/${{ github.repository }}/actions/workflows/nightly.yml/runs
-        run: |
-          commit=$(gh api "$RUNS?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        run: python3 scripts/checks/night.py due
 
   everything:
     name: Everything
-    needs: changed
+    needs: due
     # Also when GitHub couldn't say.
-    if: ${{ !cancelled() && needs.changed.outputs.last != github.sha }}
+    if: ${{ !cancelled() && needs.due.outputs.due != 'no' }}
     uses: ./.github/workflows/everything.yml
     with:
       thorough: true

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import patience
 import pytest
-from test_service_merging import commit, ran  # noqa: F401
+from outside import commit, ran  # noqa: F401
 
 from ae.errors import AeError
 from ae.service import trying

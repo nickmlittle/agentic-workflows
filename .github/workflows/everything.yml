@@ -1,11 +1,8 @@
 name: Everything
 
-# Every test, the terminal ae's too, once on Linux and once on Windows. After merging, by hand, and
-# whenever another workflow calls it: each night, for a release, or for a change that needs it. For
-# a change, `Checks` and `Windows` run too, so then it has only the tests that they leave out.
+# Every test, the terminal ae's too, on Linux and on Windows. Each night, for a release, and by hand,
+# also for a branch: gh workflow run everything.yml --ref <branch>. No merge waits for it.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       thorough:
@@ -22,7 +19,7 @@ on:
 permissions:
   contents: read
 
-# On the oldest Python that the new engine runs on. Runs on main are never cancelled.
+# On the oldest Python that the new engine runs on.
 jobs:
   linux:
     name: Tests (Linux, Python ${{ matrix.python }})
@@ -46,7 +43,7 @@ jobs:
         run: uv sync
       - name: Tests
         # The terminal ae never ran on Linux.
-        run: uv run --no-sync pytest --durations=15 ${{ github.event_name == 'pull_request' && '-m "slow and not old"' || '-m "not old"' }}
+        run: uv run --no-sync pytest tests --durations=15 -m "not old"
 
   mac:
     name: Tests (macOS, Python ${{ matrix.python }})
@@ -70,20 +67,22 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest --durations=15
+        run: uv run --no-sync pytest tests --durations=15
 
   # In parts side by side, as starting git is slow on Windows. The last part is every file that
-  # isn't in another, so a new one is always in one. tests/test_parts.py checks that.
+  # isn't in another, so a new one is always in one. tests/gate/test_parts.py checks that.
   windows-tests:
     name: Tests (Windows, Python ${{ matrix.python }}, ${{ matrix.part }})
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         python: ${{ fromJSON(inputs.thorough && '["3.10", "3.13"]' || '["3.10"]') }}
-        part: [worktrees, tidying up, lead dev, control panel, merging, engine, engine stopped, the rest]
+        part: [what decides a merge, worktrees, tidying up, lead dev, control panel, merging, engine, engine stopped, the rest]
         include:
+          - part: what decides a merge
+            files: tests/gate
           - part: worktrees
             files: tests/test_worktrees.py
           - part: tidying up
@@ -100,6 +99,8 @@ jobs:
             files: tests/test_service_engine_ends.py tests/test_service_engine_killed.py tests/test_service_engine_random.py
           - part: the rest
             files: >-
+              tests
+              --ignore=tests/gate
               --ignore=tests/test_worktrees.py
               --ignore=tests/test_tidy_up.py
               --ignore=tests/test_lead_dev.py
@@ -123,7 +124,7 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
-        run: uv run --no-sync pytest --durations=15 ${{ github.event_name == 'pull_request' && '-m "old or git"' || '' }} ${{ matrix.files }}
+        run: uv run --no-sync pytest --durations=15 ${{ matrix.files }}
       - name: Press keys in the control panel
         if: matrix.part == 'control panel'
         run: uv run --with pyte==0.8.2 --with pywinpty==2.0.15 python scripts/panel_in_a_terminal.py
@@ -153,7 +154,7 @@ jobs:
         run: uv sync
       - name: Tests, five times over
         shell: bash
-        run: for time in 1 2 3 4 5; do uv run --no-sync pytest -m "$WHICH"; done
+        run: for time in 1 2 3 4 5; do uv run --no-sync pytest tests -m "$WHICH"; done
 
   install:
     name: Install
@@ -181,21 +182,3 @@ jobs:
         run: choco install vscode --yes --no-progress
       - name: Try it
         run: uv run --no-sync python scripts/try_vscode.py
-
-  # A pull request has had this already. But what it's called when it merges is new.
-  privacy:
-    name: Nothing personal
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' # not for a tag
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      FROM: ${{ github.event.before }}
-      TO: ${{ github.sha }}
-    steps:
-      - name: Get the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Nothing personal
-        run: python3 scripts/privacy_check.py "$FROM..$TO"

@@ -3,7 +3,7 @@
 import pytest
 from simulated_work import BUILT
 from test_service_engine import approved, bench  # noqa: F401
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions
 

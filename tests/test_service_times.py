@@ -11,7 +11,7 @@ import time
 import patience
 import pytest
 from simulated_work import Bench
-from test_service_merging import commit, github, programs, ran  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 from test_service_work import AGENTS, AGREED, World, propose
 
 from ae import owner, service, sessions, settings
