@@ -65,10 +65,21 @@ def test_the_tests_are_left_out_only_at_a_clear_no(name):
 
 @pytest.mark.parametrize("name", sorted(ready["ALWAYS"]))
 def test_what_decides_a_merge_is_all_of_the_set_and_nothing_picked_from_it(name):
-    """The same as `pytest` by itself runs on a laptop."""
+    """The same as `pytest` by itself runs on a laptop. But some of it waits for the night on Windows."""
     (options,) = re.findall(r"uv run --no-sync pytest (.*?) *\|\|", CHECKS[name])
+    if name == "windows":
+        assert options.count('-m "not night_on_windows" ') == 1
+        options = options.replace('-m "not night_on_windows" ', "")
     assert not re.search(r"-m\b|-k\b|ignore|deselect|tests", options)
     assert '\ntestpaths = ["tests/gate"]\n' in (REPO / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_only_these_wait_for_the_night_on_windows():
+    """What they check is the same on every system. One more here means that Windows checks less before a merge."""
+    marked = {path.name for path in Path(__file__).parent.glob("test_*.py")
+              if path != Path(__file__) and "night_on_windows" in path.read_text(encoding="utf-8")}
+    assert marked == {f"test_{name}.py" for name in (
+        "engine_guards", "finish_loses_nothing", "merging_guards", "page_to_agents", "tidying_loses_nothing", "trying_guards")}
 
 
 def test_the_privacy_check_is_in_front_of_every_merge():
@@ -107,7 +118,7 @@ def test_the_machines_that_share_the_set_on_windows_leave_none_of_it_out(monkeyp
     parts = json.loads(re.search(r"^        part: (.+)$", CHECKS["windows"], re.M)[1])
     assert parts == [f"{number}/{len(parts)}" for number in range(1, len(parts) + 1)]
     assert dict(steps(CHECKS["windows"]))["Tests"].count("\n          AE_PART: ${{ matrix.part }}\n") == 1
-    assert "AE_PART" not in CHECKS["checks"] and "night_on_windows" not in CHECKS["checks"]  # Linux has all of it
+    assert "AE_PART" not in CHECKS["checks"]
     shares, ran = request.config.pluginmanager.getplugin(str(Path(__file__).with_name("conftest.py"))), []
     config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
     for part in parts:
