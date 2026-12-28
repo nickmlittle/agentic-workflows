@@ -5,7 +5,7 @@ from outside import colleague, commit, github, programs, ran  # noqa: F401
 from simulated_work import switched_on
 
 from ae.rules import workflow
-from ae.service import merging
+from ae.service import checks, merging
 from ae.service.merging import Merging
 from ae.service.store import Store
 
@@ -164,3 +164,21 @@ def push_new(colleague, commit, git, name="new.txt"):
 
 def switched_off(engine):
     engine.store.switch_off(engine.store.project_of(engine.work.task["conversation"])["id"])
+
+
+def cut_off(here, ran, how=checks.Stopped, does=lambda folder: None):
+    """A review, with checks beside it that ae never got to the end of."""
+    here.go("start first review")
+    attempt = here.store.start(here.task, here.work.sha)
+
+    def ends(folder):
+        does(folder)
+        raise how
+
+    before, ran.does = ran.does, ends
+    with pytest.raises(how):
+        here.merging.check(here.task, beside=True)
+    ran.does = before
+    here.again()  # so it isn't only in memory
+    if here.work.going:
+        here.store.ended(attempt["id"], "stopped")

@@ -1,7 +1,7 @@
 """What is merged, pushed and removed, and what the checks have to say of it, with real git."""
 
 import pytest
-from merging_tools import check, engine, here, loose_file, main_of, push_new, refs, switched_off, there  # noqa: F401
+from merging_tools import check, cut_off, engine, here, loose_file, main_of, push_new, refs, switched_off, there  # noqa: F401
 from outside import Killed, colleague, commit, github, programs, ran  # noqa: F401
 
 from ae.errors import AeError
@@ -103,6 +103,25 @@ def test_main_that_moves_at_the_last_moment_loses_nothing_when_it_is_not_checked
     here.store.start = start
     assert here.merging.merge(here.task) is False
     assert new and main_of(git, repo) == new[0]
+
+
+@pytest.mark.parametrize("how", [checks.Stopped, Killed])
+def test_what_cut_off_checks_had_there_is_not_in_the_reviews_way(here, ran, git, how):
+    cut_off(here, ran, how, lambda folder: loose_file(folder, git))
+    here.merging.look(here.task)
+    seen = here.work.seen("checks", sha=here.work.sha)
+    assert not seen["passed"] and seen["data"]["cut"] and "forgotten.txt" in seen["data"]["left"]
+    assert workflow.next_step(here.work) == workflow.Step("start", "first review")
+
+
+def test_a_push_never_replaces_a_commit_that_someone_else_put_there(there, github, git, repo, colleague, commit):
+    sha = there.approved()
+    git("switch", "-c", "14-the-gate", cwd=colleague)
+    theirs = commit(colleague, "theirs.txt")
+    git("push", "origin", "14-the-gate", cwd=colleague)
+    with pytest.raises(AeError, match="couldn't be pushed"):
+        merging._push(repo, there.work.task, sha)
+    assert git("ls-remote", "origin", "refs/heads/14-the-gate", cwd=repo).split()[0] == theirs
 
 
 def test_nothing_is_merged_before_its_turn(here, git, repo):

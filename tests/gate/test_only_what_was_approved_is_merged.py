@@ -171,7 +171,8 @@ def test_checks_that_fail_with_what_is_new_on_main_stop_the_merge_and_go_to_a_bu
 
 @pytest.mark.parametrize("rollup, state", [
     ([{"conclusion": "FAILURE"}], "BLOCKED"), ([{"conclusion": "SUCCESS"}, {"name": "Privacy", "conclusion": "FAILURE"}], "UNSTABLE"),
-    ([{"conclusion": "CANCELLED"}], "BLOCKED")], ids=["red", "one of two is red", "cancelled"])
+    ([{"conclusion": "CANCELLED"}], "CLEAN"), ([{"conclusion": "TIMED_OUT"}], "CLEAN")],
+    ids=["red", "one of two is red", "cancelled", "out of time"])
 def test_what_github_does_not_find_good_is_not_merged(world, rollup, state):
     done = {"__typename": "CheckRun", "name": "Tests", "workflowName": "Checks", "status": "COMPLETED",
             "startedAt": "2026-01-01T10:00:00Z", "completedAt": "2026-01-01T10:05:00Z"}

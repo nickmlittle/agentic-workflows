@@ -11,7 +11,7 @@ import threading
 
 import pytest
 from merging_tools import (  # noqa: F401
-    AGREED, check, engine, here, loose_file, main_of, push_new, refs, switched_off, there,
+    AGREED, check, cut_off, engine, here, loose_file, main_of, push_new, refs, switched_off, there,
 )
 from outside import Killed, colleague, commit, github, programs, ran  # noqa: F401
 from simulated_work import switched_on
@@ -187,33 +187,6 @@ def test_beside_a_reviewer_what_they_gave_is_kept_and_nothing_is_looked_at(here,
     here.store.ended(attempt["id"], "failed")
     here.merging.look(here.task)
     assert workflow.next_step(here.work) == workflow.Step("start", "first review")  # the file isn't in its way
-
-
-def cut_off(here, ran, how=checks.Stopped, does=lambda folder: None):
-    """A review, with checks beside it that ae never got to the end of."""
-    here.go("start first review")
-    attempt = here.store.start(here.task, here.work.sha)
-
-    def ends(folder):
-        does(folder)
-        raise how
-
-    before, ran.does = ran.does, ends
-    with pytest.raises(how):
-        here.merging.check(here.task, beside=True)
-    ran.does = before
-    here.again()  # so it isn't only in memory
-    if here.work.going:
-        here.store.ended(attempt["id"], "stopped")
-
-
-@pytest.mark.parametrize("how", [checks.Stopped, Killed])
-def test_what_cut_off_checks_had_there_is_not_in_the_reviews_way(here, ran, git, how):
-    cut_off(here, ran, how, lambda folder: loose_file(folder, git))
-    here.merging.look(here.task)
-    seen = here.work.seen("checks", sha=here.work.sha)
-    assert not seen["passed"] and seen["data"]["cut"] and "forgotten.txt" in seen["data"]["left"]
-    assert workflow.next_step(here.work) == workflow.Step("start", "first review")
 
 
 def test_what_someone_changed_after_a_stop_is_not_taken_for_the_checks_own(here, ran, git):

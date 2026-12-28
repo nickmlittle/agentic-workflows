@@ -156,6 +156,20 @@ def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
     assert approved.open_questions() and len(session.answered) == 1
 
 
+def test_a_yes_for_good_in_another_project_does_not_count_here(approved, home):
+    store = approved.store
+    other = store.make_project("Pond", [str(home)])["conversation"]["id"]
+    asks = store.begin_session(other, "claude")["id"]
+    store.record(asks, sessions.Asks("q", sessions.PERMISSION, sessions.RUN, "npm test").as_data())
+    (asked,) = approved.open_questions()
+    store.answer(asked["id"], ["always"], "")
+    session = works_on(approved)
+    assert not session.start.limits.unasked("npm test")
+    session.asks("npm test")
+    approved.until(lambda: approved.open_questions() or session.answered)
+    assert approved.open_questions() and not session.answered
+
+
 def test_the_network_can_be_set_until_it_begins(bench):
     bench.propose()
     bench.goes_on()

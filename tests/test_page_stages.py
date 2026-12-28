@@ -16,6 +16,7 @@ pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 STAGES = r"""
 location.hash = '#work/t';
+const now_ = Date.now(); Date.now = () => now_; // or a second that goes by is in what's shown
 let shown_ = ones[0];
 const task = () => ({ ...shown_.task, project: 'p', rev });
 answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }], conversations: [{ id: 'lead', rev: 1, project: 'p', seen: 99 }], tasks: [task()], decisions: shown_.decisions });

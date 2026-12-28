@@ -175,6 +175,21 @@ def test_what_the_owner_does_goes_to_whom_it_belongs(office, chat, on):
     assert office.store.tasks()[0]["state"] == "dropped"
 
 
+def test_stop_and_the_network_on_the_page_reach_the_work(office, chat, on):
+    lead = office.lead(chat)
+    propose(lead)
+    task = office.store.tasks()[0]["id"]
+    for wanted in (True, False):
+        office.team.network(task, wanted)
+        assert office.question("work")["about"]["agreed"]["network"] is wanted
+    office.answer(office.question("work"), ["yes"])
+    worker = office.worker()
+    office.team.hold(task)
+    assert worker._over.is_set() and office.store.work(task).task["held"] and not lead._over.is_set()
+    office.team.carry_on(task)
+    office.until(lambda: [one for one in office.tools.opened if one not in (lead, worker) and one.got], "the next one")
+
+
 def test_it_can_be_ended_while_everyone_is_at_work(office, chat, on):
     propose(office.lead(chat))
     office.answer(office.question("work"), ["yes"])

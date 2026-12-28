@@ -82,6 +82,19 @@ def test_only_these_wait_for_the_night_on_windows():
         "engine_guards", "finish_loses_nothing", "merging_guards", "page_to_agents", "tidying_loses_nothing", "trying_guards")}
 
 
+def test_what_fails_makes_its_job_fail():
+    for name in ready["ALWAYS"]:
+        (tests,) = [step for title, step in steps(CHECKS[name]) if title == "Tests"]
+        assert tests.count("|| result=$?") == 1 and tests.rstrip().endswith("\n          exit $result")
+    for file in FOLDER.glob("*.yml"):
+        text = file.read_text(encoding="utf-8")
+        assert "continue-on-error" not in text and not re.search(r"\|\|\s*(true|:|exit 0)\b", text), file.name
+    (check,) = [step for title, step in steps(CHECKS["checks"]) if title == "Nothing personal"]
+    assert "||" not in check.partition("run:")[2] and "||" not in CHECKS["ready"].rpartition("run:")[2]
+    (options,) = re.findall(r'^addopts = "(.*)"$', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    assert options == "-n auto --maxprocesses 8 --dist worksteal --strict-markers"
+
+
 def test_the_privacy_check_is_in_front_of_every_merge():
     (check,) = [step for name, step in steps(CHECKS["checks"]) if name == "Nothing personal"]
     assert 'privacy_check.py "$FROM..$TO"' in check and "if:" not in check

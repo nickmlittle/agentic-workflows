@@ -9,7 +9,7 @@ from tidy_tools import (  # noqa: F401
     branches, commit, flat, github, new_repo, new_tree, on_github, press, squash, tidy_up, under,
 )
 
-from ae import agents
+from ae import agents, worktrees
 from ae.commands import terminals as opening
 from ae.settings import ProjectSettings, save_project
 
@@ -277,6 +277,21 @@ def test_one_that_has_changed_since_the_look_stays(
     here.panel.message = ""
     row = next(line for line in here.lines() if "[ ]" in line)
     assert "merged as #7" not in row  # it's shown as it is now
+
+
+def test_what_comes_after_the_last_look_is_kept(new_repo, new_tree, squash, git, monkeypatch):
+    repo = new_repo("shop")
+    tree = new_tree(repo, "fix", pushed=True)
+    squash(tree, 7)
+    here, remove = tidy_up().to("fix"), worktrees._remove
+
+    def later(*args):
+        (tree / "late.txt").write_text("x", encoding="utf-8")
+        remove(*args)
+
+    monkeypatch.setattr(worktrees, "_remove", later)
+    press(here, "d")
+    assert (tree / "late.txt").exists() and "fix" in branches(git, repo)
 
 
 @pytest.mark.parametrize("change", CHANGES)
