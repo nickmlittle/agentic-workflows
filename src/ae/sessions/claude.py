@@ -105,6 +105,7 @@ class ClaudeSession(Session):
         self._writing: dict[str, list[str]] = {}  # message -> its texts that aren't whole yet
         self._limits: dict[int, dict[str, float]] = {}
         self._reached = self._until = 0.0
+        self._model = ""
         self._error = ""
         self._has_said = False
         # A turn begins with `send`, and Claude Code says so a moment later. Before that it
@@ -337,6 +338,7 @@ class ClaudeSession(Session):
             if message.error:  # its words are about the error
                 self._error = message.error
                 return
+            self._runs_on(message.model)
             for block in message.content:
                 if isinstance(block, sdk.TextBlock):
                     started = self._writing.get(message.message_id or "")
@@ -356,9 +358,14 @@ class ClaudeSession(Session):
                     self._did(block.tool_use_id, not block.is_error, _words(block.content))
         elif isinstance(message, sdk.SystemMessage) and message.subtype == "init":
             self._begins(str(message.data.get("session_id") or ""))
+            self._runs_on(message.data.get("model"))
             self._begins_work()
         elif type(message).__name__ == "ConversationResetMessage":  # it was told to forget it all
             self._begins(message.new_conversation_id)
+
+    def _runs_on(self, model: Any) -> None:
+        if isinstance(model, str) and model and not model.startswith("<"):  # what it says itself has no real one
+            self._model = model
 
     def _begins_work(self) -> None:
         with self._lock:
@@ -421,6 +428,9 @@ class ClaudeSession(Session):
                 sum(int(used.get(name) or 0) for name in into),
                 int(used.get("output_tokens") or 0),
                 tuple(self._limits[hours] for hours in sorted(self._limits)),
+                int(used.get("cache_read_input_tokens") or 0),
+                self._model,
+                "" if self._start.effort == AUTO else self._start.effort,  # it doesn't tell which one it takes itself
             ))
             self._writing.clear()
             self._at_work = self._interrupted = self._interrupt_next = False

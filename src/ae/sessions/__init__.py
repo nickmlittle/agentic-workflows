@@ -267,10 +267,14 @@ class Used(Event):
     """What one turn took, and how much of the owner's allowance is gone, if the tool says so."""
 
     kind = "used"
-    tokens_in: int = 0
+    tokens_in: int = 0  # all of them, also the cached ones
     tokens_out: int = 0
     # {"hours": how long the allowance is for, "used": 0 to 1, "until": when it starts again}
     limits: tuple[Mapping[str, float], ...] = ()
+    tokens_cached: int = 0  # of those that went in, the ones that the tool had there already
+    # What it really ran with, also if ae left that to the tool. Empty if the tool doesn't tell.
+    model: str = ""
+    effort: str = ""
 
 
 @dataclass(frozen=True)

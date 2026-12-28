@@ -271,6 +271,7 @@ def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github,
     killable.goes_all_the_way()
     moments.on = False
     killable.is_right()
+    killable.times_are_right()
     assert len(moments.names) > 200
     wrong = []
     for number, what, outside in moments.taken:
@@ -285,6 +286,7 @@ def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github,
                 continue  # it was never proposed
             killable.goes_all_the_way()
             killable.is_right()
+            killable.times_are_right()
         except Exception as error:  # so that one run tells all of them
             if EVERY > 1:
                 raise AssertionError(f"killed before moment {number}, {what}") from error

@@ -6,6 +6,9 @@ import signal
 import threading
 import webbrowser
 from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
 
 from ae import files, owner, settings
 
@@ -15,12 +18,18 @@ ANSWERS_WITHIN = 5  # seconds
 HERE = "127.0.0.1"
 
 
-def app() -> None:
+def app(
+    times: Annotated[Optional[Path], typer.Option(
+        "--times", metavar="FILE",
+        help="Only write how long everything took to this file, as a table (CSV). Also while ae runs.")] = None,
+) -> None:
     """Talk to your projects' leads in the browser. It runs until you press Ctrl-C.
 
     If it's running already, this opens one more page.
     """
     owner.must_be_here("Only the owner can open ae's page.", "Run `ae app` in a terminal of your own.")
+    if times is not None:
+        return take_out_times(times)
     if open_another():
         print("ae is running already, so this opened its page once more.")
         return
@@ -49,6 +58,15 @@ def run(port: int | None = None) -> None:
     finally:
         for one, handler in before.items():
             signal.signal(one, handler)
+
+
+def take_out_times(file: Path) -> None:
+    from ae.service import times
+
+    file = file.expanduser()
+    count = times.take_out(settings.data_dir() / "service" / "ae.db", file)
+    rows = f"{count:,} row{'' if count == 1 else 's'}"
+    print(f"Wrote {file.absolute()}, with {rows}: what took time, when it began and ended, and how.")
 
 
 def open_another() -> bool:

@@ -202,6 +202,7 @@ def test_whatever_happens_only_what_was_approved_is_merged_once(part, tmp_path, 
             if bench.work.task["state"] == "done":
                 bench.goes_on()
                 bench.is_right()
+                bench.times_are_right()
         except Exception as error:
             raise AssertionError(f"seed {seed}:\n" + "\n".join(bench.log[-40:])) from error
         finally:

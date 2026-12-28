@@ -28,6 +28,7 @@ from ae.rules import workflow
 from ae.service import checks, copies, workers
 from ae.service.known import with_folders
 from ae.service.store import Store
+from ae.service.times import timed
 from ae.settings import data_dir, load_project
 from ae.worktrees import Base, Worktree, _ask, _contains, _git, _git_folders, _why, _without_hooks
 
@@ -125,13 +126,14 @@ class Merging:
             _git_can_merge(main)
             worktrees._must_know_who(main)
             base = self._base(work.task, main)
-            tree = self._made_for(task, main) or self._make(work.task, main, base)
+            with timed(self.store, "worktree", task=task):
+                tree = self._made_for(task, main) or self._make(work.task, main, base)
             sha, _ = self._there(tree)
             if not _contains(main, base.main_ref, sha):
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
             if setup:
                 self.tell("Getting the worktree ready.")
-                self._set_up(setup, tree.folder, workers.cache_of(tree.folder))
+                self._set_up(task, setup, tree.folder, workers.cache_of(tree.folder))
                 after, loose = self._there(tree)
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
@@ -154,7 +156,8 @@ class Merging:
             if not work.task["agreed"]["checks"]:
                 return None
             tree = self._tree(work)
-            return copies.make(tree.main, tree.folder, work.sha, task)
+            with timed(self.store, "copy", task=task):
+                return copies.make(tree.main, tree.folder, work.sha, task)
 
     def put_away(self, task: str) -> None:
         """Nobody reads in the copy any more. If it can't go now, it does later."""
@@ -187,10 +190,12 @@ class Merging:
             note = {"sha": sha, "command": command}
             _note(task, note)  # so what's loose there can be told apart afterwards, also if ae is killed
             try:
-                ran = checks.run(
-                    command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
-                    stop=stop or self.stop,
-                )
+                with timed(self.store, "checks", task=task) as took:
+                    ran = checks.run(
+                        command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
+                        stop=stop or self.stop,
+                    )
+                    took.how = "passed" if ran.passed else "failed"
             except checks.Stopped:
                 with suppress(AeError, OSError):  # only this is theirs, and not what someone changes later
                     _note(task, {**note, "left": self._there(tree)[1]})
@@ -346,7 +351,8 @@ class Merging:
         if settings and settings.local_main:
             raise AeError(f"The settings of {main.name} say that its work stays on this laptop, so ae won't push it.",
                           "Change that in `ae setup`, or agree that this work stays here too.")
-        base = worktrees._fetch(main)
+        with timed(self.store, "fetch", task=task["id"]):
+            base = worktrees._fetch(main)
         if into not in base.branches:
             raise AeError(f"origin has no branch called {into}.")
         return replace(base, main=into, main_ref=worktrees._on_origin(into))
@@ -378,8 +384,10 @@ class Merging:
             worktrees._must_be_ours(tree)
         return tree
 
-    def _set_up(self, command: str, folder: Path, cache: Path) -> None:
-        ran = checks.run(command, folder, cache, network=True, stop=self.stop)
+    def _set_up(self, task: str, command: str, folder: Path, cache: Path) -> None:
+        with timed(self.store, "setup", task=task) as took:
+            ran = checks.run(command, folder, cache, network=True, stop=self.stop)
+            took.how = took.how if ran.passed else "failed"
         if not ran.passed:
             raise AeError(f"`{command}` didn't work. {ran.why}\n{_end_of(ran.said)}".strip())
 
@@ -462,12 +470,14 @@ class Merging:
         if before and not before["passed"] and (before["sha"], before["data"]["main"]) == (sha, now):
             return None  # it's known, and the owner can be asked
         self.tell(f"There's something new on {base.main}, so that's brought in first.")
-        both, conflicts = _put_together(main, sha, now)
-        if conflicts:
-            return self.store.saw(task, workflow.MAIN, sha, False, {**_from(sha, now), "files": conflicts}, last)
-        self._get_what_is_new(work, tree, now)
-        new = _git(main, "commit-tree", both, "-p", sha, "-p", now, "-m", f"Bring in {base.main}")
-        _move_forward(tree.folder, new, _without_hooks(tree.folder))
+        with timed(self.store, "main", task=task) as took:
+            both, conflicts = _put_together(main, sha, now)
+            if conflicts:
+                took.how = "conflict"
+                return self.store.saw(task, workflow.MAIN, sha, False, {**_from(sha, now), "files": conflicts}, last)
+            self._get_what_is_new(work, tree, now)
+            new = _git(main, "commit-tree", both, "-p", sha, "-p", now, "-m", f"Bring in {base.main}")
+            _move_forward(tree.folder, new, _without_hooks(tree.folder))
         return self.store.saw(task, workflow.MAIN, new, True, _from(sha, now), last)
 
     def _get_what_is_new(self, work: workflow.Work, tree: Worktree, now: str) -> None:
@@ -481,7 +491,7 @@ class Merging:
             copy = place / tree.main.name
             _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
             _git(copy, "checkout", "--quiet", "--detach", now)
-            self._set_up(setup, copy, place / "cache")
+            self._set_up(work.task["id"], setup, copy, place / "cache")
             cache = workers.cache_of(tree.folder)
             # Moved away before it's deleted, as something in there may refuse that.
             old = Path(tempfile.mkdtemp(prefix="old-", dir=cache.parent))
@@ -502,7 +512,8 @@ class Merging:
         """What's in the way, if it's for the owner. How it ended is recorded."""
         try:
             if base.local:
-                _move_main(main, base.main, sha)
+                with timed(self.store, "merge", task=work.task["id"]):
+                    _move_main(main, base.main, sha)
             else:
                 self._land_on_github(work, main, base, sha)
         except Moved as error:
@@ -533,18 +544,24 @@ class Merging:
         pulls = _pulls(repo, task, main)
         if any(_is_it_merged(one, sha) for one in pulls):
             return
-        _push(main, task, sha)
-        pull = next((one for one in pulls if one["state"] == "OPEN"), None) or self._open(repo, task, main)
-        self._wait_for_checks(repo, pull["number"], base.main, sha, main)
+        with timed(self.store, "push", task=task["id"]):
+            _push(main, task, sha)
+        pull = next((one for one in pulls if one["state"] == "OPEN"), None)
+        if not pull:
+            with timed(self.store, "pull request", task=task["id"]):
+                pull = self._open(repo, task, main)
+        with timed(self.store, "github", task=task["id"]):
+            self._wait_for_checks(repo, pull["number"], base.main, sha, main)
         # The wait can be long. GitHub itself only makes sure of the commit that's merged.
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
         self.tell(f"Merging pull request {pull['number']}.")
-        done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,
-                   "--author-email", _address(main), "--subject", f"{task['title']} (#{pull['number']})",
-                   "--body-file", "-", text=_about(task))
-        self._wait_until_merged(repo, pull["number"], main, _why(done) if done.returncode else "")
+        with timed(self.store, "merge", task=task["id"]):
+            done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,
+                       "--author-email", _address(main), "--subject", f"{task['title']} (#{pull['number']})",
+                       "--body-file", "-", text=_about(task))
+            self._wait_until_merged(repo, pull["number"], main, _why(done) if done.returncode else "")
 
     def _open(self, repo: str, task: Row, main: Path) -> Row:
         done = _gh(main, "pr", "create", "--repo", repo, "--head", task["branch"], "--base", task["agreed"]["into"],
