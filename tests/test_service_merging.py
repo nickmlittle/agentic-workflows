@@ -8,10 +8,11 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
-import threading
+from simulated_work import switched_on
 
 from ae import process, worktrees
 from ae.errors import AeError
@@ -209,6 +210,7 @@ class Engine:
 
     def propose(self, **more):
         chat = self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"]
+        switched_on(self.store, chat, {**AGREED, **more})
         self.task = self.store.propose(
             chat, ticket="14", title="The gate", agreed={**AGREED, **more}, agents=AGENTS)["id"]
 
@@ -1528,3 +1530,105 @@ def test_the_ways_to_make_and_finish_for_the_terminal_are_as_they_were(repo, git
     git("merge", "--ff-only", "by-hand", cwd=repo)
     worktrees.finish(tree, lambda line: None, lambda question, answer: pytest.fail(question), lambda: None)
     assert not tree.folder.exists()
+
+
+# Work can be switched off at any moment.
+
+
+def switched_off(engine):
+    engine.store.switch_off(engine.store.project_of(engine.work.task["conversation"])["id"])
+
+
+def test_what_was_switched_off_before_the_merge_is_not_merged(here, git, repo):
+    before = main_of(git, repo)
+    here.approved()
+    switched_off(here)
+    with pytest.raises(AeError, match="switched off"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before and here.folder.exists()
+
+
+def test_switching_it_off_while_github_checks_merges_nothing_and_it_can_go_on_later(there, github):
+    there.approved()
+    github.rollup = [check()]
+    github.each_look = [lambda: None, lambda: switched_off(there)]
+    with pytest.raises(checks.Stopped, match="switched off"):
+        there.merging.merge(there.task)
+    assert not github.merges and not there.work.going
+    there.go()
+    assert not github.merges and there.work.task["state"] == "going"
+    switched_on(there.store, there.work.task["conversation"], there.work.task["agreed"])
+    there.go()
+    assert github.merges == 1 and there.work.task["state"] == "done"
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_what_was_merged_as_it_was_switched_off_is_said_to_be_merged(killed, there, github, monkeypatch):
+    there.approved()
+    really = github._pr_merge
+
+    def merges(*given):
+        done = really(*given)
+        switched_off(there)
+        if killed:
+            raise Killed
+        return done
+
+    monkeypatch.setattr(github, "_pr_merge", merges)
+    if killed:
+        with pytest.raises(Killed):
+            there.merging.merge(there.task)
+        there.again()
+    else:
+        there.merging.merge(there.task)
+    assert github.merges == 1
+    there.go()
+    assert there.work.task["state"] == "done" and github.merges == 1
+
+
+def test_what_is_switched_off_as_it_is_pushed_gets_no_pull_request(there, github, programs):
+    there.approved()
+    programs.before["push"] = lambda: switched_off(there)
+    with pytest.raises(checks.Stopped, match="switched off"):
+        there.merging.merge(there.task)
+    assert not github.pulls and not github.merges
+
+
+def test_what_is_switched_off_before_the_push_is_not_pushed(there, github, git, repo):
+    there.approved()
+    switched_off(there)
+    with pytest.raises(AeError, match="switched off"):
+        there.merging._land_on_github(there.work, repo, there.merging._base(there.work.task, repo), there.work.sha)
+    assert there.work.task["branch"] not in git("ls-remote", "origin", cwd=repo) and not github.pulls
+
+
+def test_once_work_stays_on_this_laptop_what_was_agreed_for_github_is_not_pushed(there, github, git, repo):
+    there.approved()
+    switched_off(there)
+    switched_on(there.store, there.work.task["conversation"], {**there.work.task["agreed"], "lands": "laptop"})
+    there.go()
+    assert not github.pulls and not github.merges
+    assert there.work.task["branch"] not in git("ls-remote", "origin", cwd=repo)
+    now = workflow.next_step(there.work)
+    assert now.do == workflow.OWNER and now.why == workflow.STAYS_BY_NOW
+
+
+def test_once_work_stays_on_this_laptop_nothing_for_github_begins_either(there):
+    there.store.answer(there.store.ask_about(there.task, "work")["id"], ["yes"])
+    switched_on(there.store, there.work.task["conversation"], {**there.work.task["agreed"], "lands": "laptop"})
+    assert workflow.why_not_place(there.work) == workflow.next_step(there.work).why == workflow.STAYS_BY_NOW
+
+
+def test_what_is_switched_off_right_before_a_merge_on_this_laptop_is_not_merged(here, git, repo, monkeypatch):
+    here.approved()
+    before, really = main_of(git, repo), here.store.start
+
+    def starts(*given, **more):
+        attempt = really(*given, **more)
+        switched_off(here)
+        return attempt
+
+    monkeypatch.setattr(here.store, "start", starts)
+    with pytest.raises(checks.Stopped, match="switched off"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before and not here.work.going

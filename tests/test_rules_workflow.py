@@ -24,12 +24,17 @@ def commit(number):
 BASE, ONE, TWO, THREE = (commit(number) for number in range(4))
 
 
+def switched_on(agreed):
+    """The owner's yes to building in this project, with the checks tried."""
+    return {"id": "on", "about": {"setup": "", "network": False, **agreed}, "outcome": {"try": {"state": "passed"}}}
+
+
 class Made:
     """A piece of work as rows. It checks nothing, so it can also be wrong."""
 
     def __init__(self, agreed=AGREED, approved=True):
         self.task = {
-            "id": "t", "ticket": "14", "title": "The gate", "agreed": copy.deepcopy(agreed), "workflow": rules.plan(AGENTS),
+            "id": "t", "project": "p", "ticket": "14", "title": "The gate", "agreed": copy.deepcopy(agreed), "workflow": rules.plan(AGENTS),
             "version": 1, "state": rules.PROPOSED, "held": "", "base": BASE, "worktree": "w", "branch": "b", "tidied": "",
         }
         self.stages = [
@@ -38,12 +43,14 @@ class Made:
             for place, plan in enumerate(self.task["workflow"], 1)
         ]
         self.attempts, self.evidence, self.findings, self.decisions = [], [], [], []
+        self.switch = switched_on(self.task["agreed"])
         if approved:
             self.answered("work", ["yes"])
 
     @property
     def work(self):
-        return rules.Work(self.task, self.stages, self.attempts, self.evidence, self.findings, self.decisions)
+        return rules.Work(
+            self.task, self.stages, self.attempts, self.evidence, self.findings, self.decisions, self.switch)
 
     @property
     def stage(self):

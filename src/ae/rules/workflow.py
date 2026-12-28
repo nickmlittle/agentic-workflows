@@ -57,6 +57,10 @@ AGAIN, NETWORK, USE, DROP = "again", "network", "use ", "drop"
 TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 
 LANDS = ("laptop", "github")
+OFF_HERE = "Work is switched off in this project."
+STAYS_BY_NOW = ("Work in this project stays on this laptop by now, and this was agreed for GitHub. "
+                "Have the lead propose it again.")
+BEING_TRIED = "The project's checks are being tried once, before anyone begins."
 TRIES = 3
 # Not every end counts as a try, such as a limit. But no stage begins more often than this without the owner.
 STARTS = 10
@@ -258,6 +262,7 @@ class Work:
     evidence: Sequence[Row]
     findings: Sequence[Row]
     decisions: Sequence[Row]
+    switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
 
     @property
     def stage(self) -> Row | None:
@@ -355,6 +360,7 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         "skipped": [one["name"] for one in work.stages if one["state"] == SKIPPED and one["skipped_by"]],
         # The agents' own word, each with its stage. ae can't tell what else they left out.
         "unchecked": unchecked(work),
+        **({"leaves_out": task["agreed"]["leaves_out"]} if task["agreed"].get("leaves_out") else {}),
         "seen": seen_on_screen(work),
         # What an agent put right by itself since the last review, as main had moved on.
         "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
@@ -595,6 +601,8 @@ def why_not_ask(work: Work, kind: str) -> str:
 
 
 def why_not_about(work: Work, kind: str) -> str:
+    if not work.switch and kind != FOLDER:
+        return OFF_HERE
     if kind == WORK:
         if work.task["state"] != PROPOSED:
             return "It has begun, or is over."
@@ -634,11 +642,57 @@ def _why_not_now(work: Work) -> str:
         return "That work is over."
     if work.going:
         return "An agent is going at it already."
+    if not work.switch:
+        return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if why_not_here(work):
+        return why_not_here(work)
     if not work.task["base"]:
         return "It has no worktree yet."
     return ""
+
+
+def why_not_here(work: Work) -> str:
+    """Why the project itself doesn't let it go on, also where it had begun already."""
+    if not work.switch:
+        return OFF_HERE
+    if work.switch["about"].get("lands") == "laptop" and work.task["agreed"].get("lands") == "github":
+        return STAYS_BY_NOW
+    return ""
+
+
+def why_not_place(work: Work) -> str:
+    """Why its worktree can't be made. That's how it begins, so its checks have to have passed here once:
+    otherwise an agent works, and only then it shows that nothing can pass."""
+    if work.task["state"] in (DONE, DROPPED):
+        return "That work is over."
+    if not work.switch:
+        return OFF_HERE
+    if not approved(work):
+        return "You haven't approved exactly this work."
+    if why_not_here(work):
+        return why_not_here(work)
+    if work.task["held"]:
+        return work.task["held"]
+    waits = why_not_yet(work.switch)
+    if waits:
+        return waits
+    yes, agreed = work.switch["about"], work.task["agreed"]
+    if any(yes[name] != (agreed.get(name) or "").strip() for name in ("setup", "checks", "leaves_out")):
+        return "This project is got ready or checked another way by now. Have the lead propose the work again."
+    if yes["network"] and not may_use_network(work):
+        return "This project's checks need the network, and this work may not use it. Have the lead propose the work again."
+    return ""
+
+
+def why_not_yet(yes: Row) -> str:
+    """Why nothing new begins in a project that's on: its checks haven't passed there yet."""
+    how = decisions.tried(yes)
+    if how == decisions.FAILED:
+        why = yes["outcome"]["try"].get("why") or ""
+        return f"The project's checks didn't pass when ae tried them, before anything was changed. {why}".strip()
+    return BEING_TRIED if how == decisions.TRYING else ""
 
 
 def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
@@ -996,8 +1050,8 @@ def given(work: Work) -> dict[str, Any]:
 
 # What's next.
 
-ASK, OWNER, PLACE, START, SKIP_IT, RUNNING, LOOK_AT_IT, CHECK, READ, FINISH, ADD_ROUND, OVER = (
-    "ask", "owner", "place", "start", "skip", "running", "look", "check", "read", "finish", "round", "over"
+ASK, OWNER, TRYING, PLACE, START, SKIP_IT, RUNNING, LOOK_AT_IT, CHECK, READ, FINISH, ADD_ROUND, OVER = (
+    "ask", "owner", "trying", "place", "start", "skip", "running", "look", "check", "read", "finish", "round", "over"
 )
 
 
@@ -1018,10 +1072,19 @@ def next_step(work: Work) -> Step:
         return Step(RUNNING, name)
     if last and last["role"] == AE and not why_not_finish(work, name, last["sha"]):
         return Step(FINISH, name)  # it's merged, whatever was changed since
+    if not work.switch:
+        # It can have been on its way into main as they switched it off. Then they have to know whether it's there.
+        landing = last and last["role"] == AE and _unknown(work) == LOOK_AT_IT
+        return Step(LOOK_AT_IT, name) if landing else Step(OWNER, name if task["base"] else None, OFF_HERE)
     if not approved(work):
         return _ask(work, WORK, None)
     if not task["base"]:
-        return Step(OWNER, None, task["held"]) if task["held"] else Step(PLACE)
+        if task["held"]:
+            return Step(OWNER, None, task["held"])
+        if why_not_here(work):
+            return Step(OWNER, None, why_not_here(work))
+        waits = why_not_yet(work.switch)
+        return Step(TRYING, None, waits) if waits else Step(PLACE)
     unknown = _unknown(work)
     if unknown == CHECK and task["held"]:
         return Step(OWNER, name, task["held"])
@@ -1029,6 +1092,8 @@ def next_step(work: Work) -> Step:
         return Step(unknown, name)
     if last and not why_not_finish(work, name, work.sha):
         return Step(FINISH, name)
+    if why_not_here(work):
+        return Step(OWNER, name, why_not_here(work))
     if not why_not_skip(work, name):
         return Step(SKIP_IT, name, "" if _chose(work, SKIP) == YES else "Nothing had to be fixed.")
     if not why_not_round(work):
@@ -1043,6 +1108,11 @@ def next_step(work: Work) -> Step:
     if stage["plan"]["role"] == AE and not _loose(work) and (_why_not_fit(work) or why == _why_not_merge(work)):
         return _ask(work, MERGE, name)
     return Step(OWNER, name, why)
+
+
+def may_go_on(work: Work) -> bool:
+    """Whether ae does anything for it by itself. Where work is off, it only sees what became of what had begun."""
+    return bool(work.switch) or next_step(work).do in (RUNNING, LOOK_AT_IT, FINISH)
 
 
 def why_it_waits(work: Work) -> str:

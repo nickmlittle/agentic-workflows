@@ -125,3 +125,24 @@ def test_what_a_project_shows_first():
     assert stands(session={"state": "working"}, list=[*drawn, ask]) == {
         "you": True, "about": "Done"}  # what it asks is on the list of all that needs the owner
     assert stands(list=[ask]) == {"you": True, "about": "May the lead run this? npm test"}
+
+
+def test_where_work_is_on_is_the_same_on_the_page_as_in_ae():
+    from ae.rules import decisions
+
+    def one(id, choice, asked, **about):
+        return {"id": id, "kind": "switch", "project": "p", "state": "answered", "choices": [choice], "asked": asked,
+                "about": {"repo": "shop", "setup": "", "checks": "make check", **about}, "outcome": {}}
+
+    first, second, no = one("1", "yes", "1"), one("2", "yes", "2", checks="make all"), one("3", "no", "3")
+    off = {**one("4", "off", "4"), "about": {"ends": ["2"]}}
+    still = {**one("5", "yes", "5", repo="pond"), "state": "open", "choices": None}
+    for made in ([], [first], [first, second], [second, no], [second, off], [off, second], [first, still],
+                 [first, one("6", "yes", "6", repo="pond")]):
+        there = js("r.switched(d, 'p').map((one) => one.id)", d=made)
+        assert sorted(there) == sorted(each["id"] for each in decisions.switched(made).values())
+    assert js("r.switched(d, 'other')", d=[first]) == []
+    for outcome in ({}, {"try": {"state": "going"}}, {"try": {"state": "passed"}}, {"try": {"state": "failed"}},
+                    {"try": {"state": "failed", "anyway": True}}):
+        for each in ({**first, "outcome": outcome}, {**one("7", "yes", "7", checks=""), "outcome": outcome}):
+            assert js("r.tried(d)", d=each) == decisions.tried(each)

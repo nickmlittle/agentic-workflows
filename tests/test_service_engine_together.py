@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench
+from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench, switched_on
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings, tickets
@@ -29,6 +29,7 @@ class Together(Bench):
         for repo in (self.repo, self.other):
             made = self.store.make_project(repo.name, [str(repo)])
             self.chats[repo.name] = made["conversation"]["id"]
+            switched_on(self.store, self.chats[repo.name], {**AGREED, "repo": repo.name})
         self.at = {}  # each that's at work now, by its work
         self.tools.does = self.takes_its_time
 
@@ -138,7 +139,7 @@ def test_three_go_on_at_once_and_the_fourth_says_what_it_waits_for(bench):
     folders = {bench.store.work(task).task["worktree"] for task in (one, two, three)}
     assert len(folders) == 3 and not bench.store.work(four).task["base"]
     assert bench.why(four) == "It waits its turn. Three others are at it now."
-    assert bench.why(four) in in_lines(bench.store, bench.store.work(four).task["project"])[0]
+    assert bench.why(four) in in_lines(bench.store, bench.store.work(four).task["project"])[1]
     bench.works.hold(two)
     bench.settles()
     assert bench.goes() == {one, three, four} and not bench.why(four)
@@ -415,6 +416,136 @@ def test_ending_ae_ends_all_three_and_each_goes_on(bench):
     bench.settles()
     assert bench.goes() == set(tasks)
     assert [len(bench.store.work(task).attempts) for task in tasks] == [2, 2, 2]
+
+
+# A project that's switched off while others go on
+
+
+def off(bench, project="shop"):
+    bench.works.switch_off(bench.store.project_of(bench.chats[project])["id"])
+
+
+def on(bench, project="shop"):
+    switched_on(bench.store, bench.chats[project], {**AGREED, "repo": project})
+    bench.works.wake()
+
+
+def test_off_stops_all_that_goes_on_there_and_nothing_elsewhere(bench):
+    one, two = bench.wants("Gate", "Shed")
+    other = bench.wants("Pond", project="pond")
+    waits = bench.wants("Reed", project="pond")
+    here, there = [bench.at.pop(task) for task in (one, two)], bench.at[other]
+    assert bench.goes() == {one, two, other} and bench.why(waits)
+    before = bench.store.work(other)
+    off(bench)
+    assert all(session._over.is_set() for session in here) and bench.goes() == {other}
+    bench.settles()
+    assert bench.goes() == {other, waits}, "the places are free"
+    assert bench.at[other] is there and not there._stopping and bench.store.work(other) == before
+    assert not bench.why(one) and not bench.why(two) and not bench.store.work(one).going
+    on(bench)
+    for task in (one, two):
+        bench.works.carry_on(task)
+    bench.settles()
+    assert bench.goes() == {other, waits, one}
+    assert bench.why(two)
+
+
+def test_new_work_where_it_is_off_takes_no_place_and_goes_on_later(bench):
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    first = bench.wants("Fish", project="pond")
+    one = bench.wants("Gate")
+    assert bench.goes() == {first} and bench.why(one)
+    off(bench)
+    bench.settles()
+    assert not bench.why(one)
+    later = bench.wants("Reed", project="pond")
+    bench.to_the_merge(first)
+    assert bench.goes() == {later}
+    on(bench)
+    bench.settles()
+    assert bench.why(one)
+    bench.to_the_merge(later)
+    assert bench.goes() == {one}
+
+
+def test_new_work_whose_checks_are_still_tried_takes_no_place(bench):
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    first = bench.wants("Fish", project="pond")
+    one = bench.wants("Gate")
+    (yes,) = bench.store.switched(bench.store.project_of(bench.chats["shop"])["id"]).values()
+    bench.store.outcome(yes["id"], "try", {"state": "going"})
+    later = bench.wants("Reed", project="pond")
+    bench.to_the_merge(first)
+    assert bench.goes() == {later} and not bench.why(one)
+
+
+def test_off_stops_each_agent_though_other_work_there_can_not_be_cut_short(bench, monkeypatch):
+    """Such as GitHub, which is merging one just now."""
+    one, two = bench.wants("Gate", "Shed")
+    session = bench.at.pop(two)
+    going, go = threading.Event(), threading.Event()
+
+    def busy():
+        with bench.works._lane(one).acting:
+            going.set()
+            go.wait(20)
+
+    holds = threading.Thread(target=busy)
+    holds.start()
+    assert going.wait(10)
+    ends = threading.Thread(target=off, args=(bench,))
+    ends.start()
+    try:
+        assert session._over.wait(10) and ends.is_alive()
+    finally:
+        go.set()
+        holds.join(20)
+        ends.join(20)
+    assert not ends.is_alive() and bench.goes() == set()
+
+
+def test_a_try_waits_for_the_tests_there_and_the_other_way_round(bench, ran):  # noqa: F811
+    tests, trials, project = bench.works.merging._tests, bench.works.trials, bench.store.project_of(bench.chats["shop"])["id"]
+    asked = bench.store.offer(bench.chats["shop"], {
+        "repo": "shop", "setup": "", "checks": "make other", "leaves_out": "", "network": False, "into": "main", "lands": "laptop"})
+    before = len(ran.commands)
+    with tests.turn(project, "Gate", threading.Event()):
+        yes = bench.store.answer(asked["id"], ["yes"])
+        trials.begin(yes["id"])
+        bench.until(lambda: tests._queue)
+        assert len(ran.commands) == before
+        trials.tell_to_stop(project)  # it also ends the wait
+        bench.until(lambda: not trials._going)
+    assert len(ran.commands) == before
+    heard = []
+    ran.does = lambda folder: heard.append([one.project for one in tests._going])
+    trials.begin(yes["id"])
+    bench.until(lambda: not trials._going)
+    assert heard == [[project]] and not tests._going
+
+
+def test_a_try_changes_nothing_in_the_git_of_a_repo_while_a_merge_does(bench, ran):  # noqa: F811
+    trials, main, (has_it, go) = bench.works.trials, bench.repo, (threading.Event(), threading.Event())
+
+    def merges():
+        with bench.works.merging._git_of(main):
+            has_it.set()
+            go.wait(20)
+
+    one = threading.Thread(target=merges)
+    one.start()
+    assert has_it.wait(10)
+    asked = bench.store.offer(bench.chats["shop"], {
+        "repo": "shop", "setup": "", "checks": "make other", "leaves_out": "", "network": False, "into": "main", "lands": "laptop"})
+    trials.begin(bench.store.answer(asked["id"], ["yes"])["id"])
+    threading.Event().wait(0.5)
+    folder = main.with_name("shop-trying-checks")
+    assert not folder.exists() and not ran.commands and trials._going
+    go.set()
+    one.join(20)
+    bench.until(lambda: not trials._going)
+    assert len(ran.commands) == 1 and not folder.exists()
 
 
 # For real: each in a thread of its own

@@ -14,7 +14,7 @@ import os
 import random
 
 import pytest
-from simulated_work import BUILT, FINE, MUST, Several
+from simulated_work import BUILT, FINE, MUST, Several, switched_on
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, settings
@@ -136,12 +136,22 @@ class Any(Several):
             "clash": lambda: self.commit(self.one.repo, self.one.file, f"{self.random.random()}\n"),
             "checks": lambda: setattr(self.ran, "why", self.random.choice(["", "It ended with 1."])),
         }
-        name = self.random.choice([*does, "answers", "answers", "answers"])
+        its = self.store.project_of(self.work.task["conversation"])["id"]
+        if self.store.switched(its):
+            does["off"] = lambda: self.works.switch_off(its)
+        else:
+            does["on"] = self.on
+        name = self.random.choice([*does, "answers", "answers", "answers", *(["on"] * 6 if "on" in does else [])])
         self.log.append(f"{self.one.file}: {name}")
         try:
             does[name]()
         except AeError as error:
             self.log.append(f"  refused: {error}")
+
+    def on(self):
+        """The owner switches work on in the project of this one. If it's on, nothing changes."""
+        switched_on(self.store, self.work.task["conversation"], self.work.task["agreed"])
+        self.works.wake()
 
     def later(self):
         self.now += 200
@@ -173,6 +183,7 @@ class Any(Several):
         self.log.append("calm")
         for task in self.each:
             self.task = task
+            self.on()
             if self.work.task["state"] != "done" and (self.waits(task) or self.works._lane(task).agent):
                 self.works.hold(task)
             if self.work.task["base"]:

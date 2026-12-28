@@ -22,19 +22,16 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, workflow
-from ae.service import Runner, changed, checks, copies, workers
+from ae.rules import commands, decisions, going, switch, workflow
+from ae.service import Runner, building, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import Merging
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
+from ae.service.trying import Trials
 
 Row = dict[str, Any]
-
-# Whether a lead offers to build something. Nobody can approve it on the page yet, so ticket 133,
-# which brings that, takes this out.
-OFFERED = False
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
 NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have changed how many there are
@@ -83,8 +80,10 @@ class Works:
         tool: Callable[[str], sessions.SessionTool] = sessions.get,
         clock: Callable[[], float] = time.time,
         runs: bool = True,
+        tried: Callable[[Row], None] = lambda yes: None,
     ) -> None:
-        """Without `runs`, it only goes on when `go_on` is called."""
+        """Without `runs`, it only goes on when `go_on` is called. `tried` hears what came of a project's
+        checks, once they were tried."""
         self.store, self.tool, self.clock = store, tool, clock
         self.merging = Merging(store, lambda line: None)
         self.merging.waits = self._waits_for_tests
@@ -97,6 +96,8 @@ class Works:
         self._looked = _now()  # at what waits
         self._most = 0  # how many places there were then
         self._thread = threading.Thread(target=self._work, daemon=True)
+        self._tried = tried
+        self.trials = Trials(store, self.merging, self._have_been_tried)
         if runs:
             self._thread.start()
 
@@ -159,7 +160,12 @@ class Works:
         with self._instead(task) as lane:
             self._stop_agent(lane, why)
 
+    def _must_be_on(self, task: str) -> None:
+        if not self.store.work(task).switch:
+            raise AeError(workflow.OFF_HERE)
+
     def carry_on(self, task: str) -> None:
+        self._must_be_on(task)
         with self._instead(task) as lane:
             self._carry_on(lane)
 
@@ -170,11 +176,34 @@ class Works:
         with self._instead(task) as lane:
             self._drop(lane, why or "You stopped it.")
 
+    def switched_on(self, decision: Row) -> None:
+        """The owner said yes to building in a project. Its checks are tried first."""
+        self.trials.begin(decision["id"])
+        self.wake()
+
+    def switch_off(self, project: str) -> None:
+        """Nothing of any work there goes on, and what goes on now is stopped. All that's there stays, and once
+        it's on again it goes on from there."""
+        self.store.switch_off(project)  # first, so that nothing begins meanwhile
+        self.trials.tell_to_stop(project)  # before the rest, which can have to wait for what ae does elsewhere
+        # All at once, so that no agent goes on while another work is at something that can't be cut short.
+        _at_once(self._stop_as_it_is_off, [one["id"] for one in self.store.tasks(project) if one["state"] not in (workflow.DONE, workflow.DROPPED)])
+        self.trials.stop(project)  # last, as it waits until they have
+
+    def _stop_as_it_is_off(self, task: str) -> None:
+        with self._instead(task) as lane:
+            self._stop_agent(lane, switch.OFF_AGAIN)
+
+    def _have_been_tried(self, yes: Row) -> None:
+        self.wake()
+        self._tried(yes)
+
     def change(
         self, task: str, *, title: str | None = None, agreed: Row | None = None,
         agents: Mapping[str, Mapping[str, str]] | None = None,
     ) -> Row:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
+        self._must_be_on(task)
         with self._instead(task) as lane:
             self._stop_agent(lane, "What was approved changed.")
             self._look_if_needed(lane)
@@ -241,6 +270,7 @@ class Works:
             lanes = list(self._lanes.values())
             for lane in lanes:
                 lane.halt.set()
+        self.trials.closing()
         self.merging.stop.set()
         for lane in lanes:
             beside = lane.beside  # once, as it can be over any moment
@@ -255,12 +285,8 @@ class Works:
             if thread:
                 thread.join()
         # All at once, as an agent can take a while to end.
-        ends = [threading.Thread(target=self._stop_agent, args=(lane, AE_STOPPED)) for lane in self._all_lanes()
-                if lane.agent or lane.beside]
-        for one in ends:
-            one.start()
-        for one in ends:
-            one.join()
+        _at_once(lambda lane: self._stop_agent(lane, AE_STOPPED), [one for one in self._all_lanes() if one.agent or one.beside])
+        self.trials.join()
         for lane in self._all_lanes():
             if lane.waits:
                 self.store.over(lane.waits[1], AE_STOPPED)
@@ -492,6 +518,10 @@ class Works:
             lane.ready_at, lane.doing = 0, ""
             self._decide(lane)  # its place is free
             return work.task["state"] == workflow.DONE and self._after(lane)
+        if not workflow.may_go_on(work):  # it's off in that project
+            lane.ready_at = 0
+            self._decide(lane)
+            return False
         if not going.has_begun(work) and self._proposed(work):
             return True
         if self._as_chosen(lane, work):
@@ -1068,8 +1098,8 @@ class Team(Runner):
         clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__(store)
-        self.works = Works(store, tool, clock)
-        self.leads = Leads(store, tool, clock, self.works if OFFERED else None)
+        self.works = Works(store, tool, clock, tried=self._tried)
+        self.leads = Leads(store, tool, clock, self.works)
 
     def said(self, conversation: str) -> None:
         (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)
@@ -1079,6 +1109,8 @@ class Team(Runner):
             return self.works.answered(decision)
         if decision["kind"] in decisions.ABOUT_WORK:
             self.works.wake(decision["task"] or ALL)
+        if decision["kind"] == decisions.SWITCH and decision["choices"] == [decisions.YES]:
+            self.works.switched_on(decision)
         if decision["kind"] not in decisions.AES_OWN:
             self.leads.answered(decision)
 
@@ -1103,8 +1135,25 @@ class Team(Runner):
         whose = self.works if self._is_a_workers(self.store.conversation_of(entry)) else self.leads
         return whose.take_back(entry)
 
+    def _tried(self, yes: Row) -> None:
+        """The lead gets the owner's yes only now, with what came of the checks."""
+        if hasattr(self, "leads"):  # one that begins later looks for itself
+            self.leads.answered(yes)
+
     def retry(self, decision: str, part: str) -> None:
+        if self.store.decision(decision)["kind"] == decisions.SWITCH:
+            return self.works.trials.again(decision)
         self.leads.retry(decision, part)
+
+    def building(self, project: str) -> Row:
+        return building.seen(self.store.project(project))
+
+    def anyway(self, decision: str) -> None:
+        self.store.anyway(decision)
+        self.works.wake()
+
+    def switch_off(self, project: str) -> None:
+        self.works.switch_off(project)
 
     def hold(self, task: str) -> None:
         self.works.hold(task)
@@ -1167,6 +1216,25 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
     usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER)
     return {**agents, **{one: {"tool": tool, "model": model or usual.model, "effort": effort or usual.effort}
                          for one in whose}}
+
+
+def _at_once(does: Callable[[Any], None], each: Sequence[Any]) -> None:
+    """For each in a thread of its own, until all are done. What goes wrong with one keeps none of the others."""
+    wrong: list[Exception] = []
+
+    def do(one: Any) -> None:
+        try:
+            does(one)
+        except Exception as error:
+            wrong.append(error)
+
+    threads = [threading.Thread(target=do, args=(one,), daemon=True) for one in each]
+    for one in threads:
+        one.start()
+    for one in threads:
+        one.join()
+    if wrong:
+        raise wrong[0]
 
 
 def _most_at_once() -> int:

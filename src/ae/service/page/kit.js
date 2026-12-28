@@ -6,7 +6,7 @@ export const $ = (id) => document.getElementById(id);
 export const small = matchMedia('(max-width: 699px)');
 
 /* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox */
-export const ui = { view: '', desk: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
+export const ui = { view: '', desk: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
 
 const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
 const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };

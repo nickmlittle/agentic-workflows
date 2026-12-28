@@ -8,7 +8,7 @@ import time
 import traceback
 
 import pytest
-from simulated_work import AGENTS, AGREED
+from simulated_work import AGENTS, AGREED, switched_on
 from test_service_engine_together import bench, lively  # noqa: F401
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
@@ -140,15 +140,23 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
             lively.store.say(talk, "Mind the paint.", "")
             works.said(talk)
 
+    def off_and_on(task, after):
+        work = lively.store.work(task).task
+        works.switch_off(work["project"])
+        time.sleep(after)
+        switched_on(lively.store, work["conversation"], work["agreed"])
+        works.wake()
+
     def owner(number):
         dice, ends = random.Random(seed * 100 + number), time.monotonic() + 4
         does = {"answers": lambda task: answers(), "hold": works.hold, "carry on": works.carry_on, "say": says, "files": works.files,
-                "change": lambda task: works.change(task, title=lively.store.work(task).task["title"])}
+                "change": lambda task: works.change(task, title=lively.store.work(task).task["title"]),
+                "off": lambda task: off_and_on(task, dice.random() * 0.2)}
         while time.monotonic() < ends:
             time.sleep(dice.random() * 0.08)
             name = dice.choice(["answers"] * 6 + ["carry on"] * 3 + list(does))
             task = dice.choice(mine)
-            if name == "change" and dice.random() > 0.3:
+            if name in ("change", "off") and dice.random() > 0.3:
                 continue
             try:
                 does[name](task)
@@ -169,6 +177,9 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
         one.join(40)
     assert not any(one.is_alive() for one in owners), "what they asked for never ends"
     calm.set()
+    for project, chat in lively.chats.items():
+        switched_on(lively.store, chat, {**AGREED, "repo": project})
+    works.wake()
     for task in mine:  # an agent that waits for nothing would wait for ever
         if works._lane(task).agent:
             works.hold(task)

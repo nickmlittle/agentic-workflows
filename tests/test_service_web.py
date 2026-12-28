@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit
 
 import pytest
-from simulated_work import AGENTS, AGREED
+from simulated_work import AGENTS, AGREED, switched_on
 
 from ae import service, settings
 from ae.errors import AeError
@@ -56,6 +56,12 @@ class StandIn(service.Runner):
 
     def hold(self, task):
         self._note("hold", task)
+
+    def anyway(self, decision):
+        self._note("anyway", decision)
+
+    def switch_off(self, project):
+        self._note("switch_off", project)
 
     def carry_on(self, task):
         self._note("carry_on", task)
@@ -156,6 +162,7 @@ def raw(served, text):
 
 
 def propose(served, chat):
+    switched_on(served.store, chat, AGREED)
     return served.store.propose(
         chat, ticket="7", title="The gate", agreed=AGREED, agents=AGENTS)["id"]
 
@@ -178,6 +185,9 @@ EVERY_REQUEST = [
     ("GET", "work?id={task}", None),
     ("GET", "tools", None),
     ("GET", "files?task={task}", None),
+    ("GET", "building?project={project}", None),
+    ("POST", "anyway", {"decision": "{decision}"}),
+    ("POST", "switch_off", {"project": "{project}"}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
     ("POST", "drop", {"task": "{task}"}),
@@ -190,7 +200,8 @@ EVERY_REQUEST = [
 def request_of(request, served, chat):
     """Each request there is, as (path, body, headers) that would work."""
     decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
-    given = {"{chat}": chat, "{decision}": decision, "{entry}": entry, "{task}": propose(served, chat)}
+    project = served.store.project_of(chat)["id"]
+    given = {"{project}": project, "{chat}": chat, "{decision}": decision, "{entry}": entry, "{task}": propose(served, chat)}
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)
@@ -901,7 +912,7 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     task = propose(served, chat)
     status, told = api(served, f"work?id={task}")
     assert status == 200 and told["work"]["task"]["title"] == "The gate"
-    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions"}
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
     assert api(served, "work?id=nothing")[0] == 400

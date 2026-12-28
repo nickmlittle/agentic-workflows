@@ -98,6 +98,8 @@ export function stands(work, stage, { question, down, until } = {}) {
   if (stage !== current(work)) return { how: 'waiting', words: waitsFor(work, stage) };
   if (work.task.state === 'dropped') return { how: 'ended', words: 'You ended the work here' };
   if (down) return { how: 'cut', words: 'Stopped, as ae isn\'t running' };
+  if (work.switch === null) return { how: 'off', words: 'Stands still, as work is off in this project' };
+  if (work.next?.do === 'trying') return { how: 'turn', words: 'Waits until the project\'s checks have passed once' };
   if (question && !quiet(question, work)) return { how: 'asks', words: headOf(question, work) };
   const why = question?.kind === 'held' ? whyHeld(question, work) : work.task.held === STOPPED_BY_YOU ? 'stopped' : '';
   if (why === 'stopped') return { how: why, words: 'Stopped' };
@@ -106,7 +108,7 @@ export function stands(work, stage, { question, down, until } = {}) {
   if (waitsIn(work, false)) return { how: 'turn', words: waitsIn(work, false) };
   return { how: 'going', words: 'Going on now' };
 }
-export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], halfway: ['■', ''], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
+export const MARKS = { waiting: ['#', ''], done: ['✓', 'ok'], unsure: ['?', 'unsure'], skipped: ['-', ''], failed: ['✗', 'bad'], halfway: ['■', ''], asks: ['●', 'you'], stopped: ['■', 'ok'], ended: ['■', ''], off: ['■', ''], cut: ['■', 'ok'], limit: ['■', 'ok'], refused: ['-', ''], turn: ['#', ''], going: ['', ''] };
 
 /** The tries whose checks failed when ae ran them. During a review that says nothing of the reviewer. */
 export const failures = (work, stage) => (reviews(stage) ? [] : triesOf(work, stage)).map((one) => ({ ran: seen(work, 'checks', one), attempt: one })).filter(({ ran }) => ran && !ran.passed && !ran.data.cut).map(({ ran, attempt }) => ({ id: ran.id, number: attempt.number, words: gave(ran), out: ran.data.said || ran.data.why || '' }));
@@ -464,6 +466,7 @@ export function mergeAsks(decision, work) {
   if (!works) nobody.push({ head: 'Whether it works.', text: about.checked ? 'The checks haven\'t passed for this commit.' : 'This project has no checks, so ae checked nothing.' });
   for (const name of about.skipped || []) nobody.push({ head: `The ${name}.`, text: 'You said that it can be skipped.' });
   if (!about.seen?.length) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
+  if (about.leaves_out) nobody.push({ head: 'What the checks leave out.', text: about.leaves_out });
   nobody.push(...together(work, about.unchecked || []));
   const mark = works ? '✓' : '-', checks = [];
   if (about.checked && ran) checks.push({ mark: ran.passed ? '✓' : '!', code: true, text: ran.data.command, words: gave(ran), out: ran.data.said || '' });
@@ -549,7 +552,7 @@ export function whoLine(workflow) {
 /* ---- the line above the conversation. It changes when a stage does, and not in between ---- */
 export function line(work, { question, down, until, clock = String, seen: known } = {}) {
   const { task } = work, stage = current(work);
-  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && work.next.do !== 'place')) return null;
+  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
   if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };

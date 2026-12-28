@@ -673,7 +673,7 @@ def test_a_question_about_work_that_changed_says_when_it_was_withdrawn(store, cl
     store.ask_about(task, "work")
     clock.at("9:20")
     store.change(task, title="The other gate")
-    (asked,) = of(times.read(path), "question")
+    (asked,) = of(times.read(path), "question", what="work")
     assert (asked["how"], asked["seconds"]) == ("withdrawn", 1200)
 
 

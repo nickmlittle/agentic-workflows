@@ -81,6 +81,17 @@ class NoMachine(AeError):
     """GitHub's checks wait for a machine that doesn't come."""
 
 
+def why_not_passed(ran: checks.Ran, sha: str, after: str, left: str) -> str:
+    """Why a run of the checks doesn't count as passed, or nothing. They began on `sha`, and found `after` and
+    what's `left` behind there at the end."""
+    why = [ran.why]
+    if after != sha:
+        why.append("Something was committed while they ran, so nobody knows what they checked.")
+    elif left:
+        why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
+    return " ".join(filter(None, why))
+
+
 def _begun(task: str) -> Path:
     """That its checks began, and for which commit. In ae's own folder, where no agent can write."""
     return data_dir() / "service" / "checks" / task
@@ -146,8 +157,7 @@ class Merging:
             work = self.store.work(task)
             if work.task["base"]:
                 return work.task
-            if not workflow.approved(work) or work.task["held"]:
-                raise AeError(work.task["held"] or "You haven't approved exactly this work.")
+            _refuse(workflow.why_not_place(work))
             main, setup = self._main(work.task), _setup(work.task)
             _git_can_merge(main)
             worktrees._must_know_who(main)
@@ -233,12 +243,7 @@ class Merging:
                 _note(task, {**note, "left": self._there(tree)[1]})
             raise
         after, left = self._there(tree)
-        why = [ran.why]
-        if after != sha:
-            why.append("Something was committed while they ran, so nobody knows what they checked.")
-        elif left:
-            why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
-        why = " ".join(filter(None, why))
+        why = why_not_passed(ran, sha, after, left)
         seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
             **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
             "held": not checks.not_held(), "left": left if after == sha else "",
@@ -555,6 +560,7 @@ class Merging:
         try:
             if base.local:
                 with self._git_of(main), timed(self.store, "merge", task=work.task["id"]):
+                    self._must_be_on(work.task["id"])
                     _move_main(main, base.main, sha)
             else:
                 self._land_on_github(work, main, base, sha)
@@ -577,6 +583,12 @@ class Merging:
             self.store.ended(attempt, workflow.FINISHED)
         return None
 
+    def _must_be_on(self, task: str) -> None:
+        """Right before what can't be taken back, as the owner can have switched work off since it began."""
+        why = workflow.why_not_here(self.store.work(task))
+        if why:
+            raise checks.Stopped(why)
+
     def _hold(self, task: str, error: AeError) -> None:
         """So that it isn't tried over and over. The owner lets it go on."""
         self.store.hold(task, f"{error} {error.next_step or ''}".strip())
@@ -586,12 +598,14 @@ class Merging:
         pulls = _pulls(repo, task, main)
         if any(_is_it_merged(one, sha) for one in pulls):
             return
+        self._must_be_on(task["id"])
         # Without this repo's git, as the project's own hook for a push can take minutes. It's one commit that's there
         # already, to a branch that's only this work's.
         with timed(self.store, "push", task=task["id"]):
             _push(main, task, sha)
         pull = next((one for one in pulls if one["state"] == "OPEN"), None)
         if not pull:
+            self._must_be_on(task["id"])
             with timed(self.store, "pull request", task=task["id"]):
                 pull = self._open(repo, task, main)
         with timed(self.store, "github", task=task["id"]):
@@ -600,6 +614,7 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
+        self._must_be_on(task["id"])
         self.tell(f"Merging pull request {pull['number']}.")
         with timed(self.store, "merge", task=task["id"]):
             done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,

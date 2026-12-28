@@ -325,7 +325,7 @@ def test_all_of_one_keeps_what_ae_knows_apart_from_what_an_agent_says():
 
 
 def test_every_step_there_is_can_be_said():
-    steps = {workflow.ASK, workflow.PLACE, workflow.START, workflow.SKIP_IT, workflow.RUNNING, workflow.LOOK_AT_IT,
+    steps = {workflow.ASK, workflow.TRYING, workflow.PLACE, workflow.START, workflow.SKIP_IT, workflow.RUNNING, workflow.LOOK_AT_IT,
              workflow.CHECK, workflow.READ, workflow.FINISH, workflow.ADD_ROUND}
     assert set(going.NEXT) == steps
 
