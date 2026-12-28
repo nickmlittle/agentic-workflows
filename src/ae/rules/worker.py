@@ -129,8 +129,8 @@ judge, as nobody else knows.
 - `.env` files, sign-ins and keys are shut for you, and so are the owner's add-ons. Do without.
 - If a command says a lot, keep only what you need of it, such as with `tail`, or send it to a file in your \
 temporary folder. What your tool puts aside for you, you can't read.
-- If something is refused, it's meant to be. Don't look for a way around it. If you can't do the work \
-without it, say so in your report.\
+- If something is refused, it's meant to be. Don't look for a way around it, but if ae's answer says to run a \
+plain command by itself, do that, once. If you can't do the work without it, say so in your report.\
 """
 OFFLINE = (
     "There's no network. What the project needs is there already: run its tests as they are, and "
@@ -164,7 +164,8 @@ and not everything may be there: report it only if the code shows why.
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
 MERGING = (
     "You may use `git merge` to bring what you were told to into your own branch, settle what clashes and commit "
-    "that. You can't push, merge anything elsewhere or change a ticket: ae does that once the owner has agreed."
+    "that. Run it by itself, with nothing before or after it. You can't push, merge anything elsewhere or change a "
+    "ticket: ae does that once the owner has agreed."
 )
 REMINDER = (
     "Your turn ended without a report, so nobody knows how it went. If you're done, or can't go on, call "
