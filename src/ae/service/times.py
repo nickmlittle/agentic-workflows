@@ -55,12 +55,12 @@ ASKED_FOR = "The model is what ae asked for. The tool didn't say what it took."
 class timed:
     """`with timed(store, "push", task=task):` keeps how long that took and how it ended."""
 
-    def __init__(self, store: Store, kind: str, what: str = "", *, task: str | None = None) -> None:
-        self._store, self._kind, self._what, self._task = store, kind, what, task
+    def __init__(self, store: Store, kind: str, what: str = "", *, task: str | None = None, project: str | None = None) -> None:
+        self._store, self._kind, self._what, self._task, self._project = store, kind, what, task, project
         self.how = FINISHED  # unless it's set, or something is raised
 
     def __enter__(self) -> timed:
-        self._span = self._store.begins(self._kind, self._what, task=self._task)
+        self._span = self._store.begins(self._kind, self._what, task=self._task, project=self._project)
         return self
 
     def __exit__(self, kind: Any, error: BaseException | None, _: Any) -> None:
@@ -260,7 +260,7 @@ class _Records:
         """What the owner was asked. Until it's answered or withdrawn, something may wait for them."""
         for one in self._db.execute(
             "SELECT id, conversation, session, task, kind, about, state, asked, answered, withdrawn FROM decision "
-            "WHERE kind != 'said'"
+            "WHERE kind != 'said' AND COALESCE(choices, '') != '[\"off\"]'"  # that's a button, and no question
         ):
             by_itself = one["kind"] == decisions.HELD and self._is_for_a_limit(one)
             whose = self._of_task(one["task"]) if one["task"] else self._of_talk(one["conversation"])

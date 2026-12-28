@@ -58,8 +58,9 @@ NOTES = f"""\
 
 - This is ae itself. `CONTRIBUTING.md` says how to work on it, and `PRODUCT.md` where it's going.
 - The repo is public. Nothing about the owner goes into code, commits or pull requests.
-- When you propose work, leave out `setup`, `checks` and `lands`: ae has the right ones. The command for the
-  full tests in `CONTRIBUTING.md` is for doing it by hand, and doesn't work for a builder here.
+- When you offer to switch work on, leave out `setup`, `checks` and `lands`: ae has the right ones. The command for
+  the full tests in `CONTRIBUTING.md` is for doing it by hand, and doesn't work for a builder here. As `leaves_out`, say
+  that the tests marked `unheld` can't run in ae's sandbox, and that nothing is tried on Windows or Linux.
 - ae runs the tests in a sandbox. Those marked `unheld` can't run in there and are skipped, so their passing
   isn't known from ae's own checks. GitHub runs them, some only after the merge or at night.
 - GitHub has to say `Ready to merge` before anything merges. ae waits for it.
@@ -161,9 +162,8 @@ def apart(own: Path, yours: dict[str, list[Path]]) -> None:
             folder for folder in os.environ.get("PATH", "").split(os.pathsep) if folder not in ours)
 
     from ae.rules import worker
-    from ae.service import desk, work
+    from ae.service import desk
 
-    work.OFFERED = True
     # ae shuts the settings and data that it uses itself. Those of the owner's real ae have to be shut too.
     worker.REMEMBERS = (*worker.REMEMBERS, *(str(place) for place in yours["ae"]))
     usual = desk._setup_of

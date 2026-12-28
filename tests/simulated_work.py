@@ -11,7 +11,7 @@ import time
 from simulated_leads import Simulated
 
 from ae import sessions, tickets
-from ae.rules import workflow
+from ae.rules import switch, workflow
 from ae.service import times
 from ae.service.desk import tickets_of
 from ae.service.store import Store
@@ -26,6 +26,19 @@ AGENTS = {"builder": {"tool": "claude", "model": "big", "effort": "high"},
 BUILT = {"summary": "It shuts now.", "finished": True, "unchecked": [], "left": [], "answers": []}
 FINE = {"summary": "It's fine.", "findings": [], "unchecked": ["Whether it shuts in the wind."]}
 MUST = {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": "Oil it."}
+
+
+def switched_on(store, chat, agreed, **outcome):
+    """The owner said yes to building there, just as `agreed` has it, and the checks passed when ae tried them."""
+    about = {"leaves_out": "", "setup": "", "network": False,
+             **{name: value for name, value in agreed.items() if name in switch.SAME}}
+    on = store.switched(store.project_of(chat)["id"]).get(about["repo"])
+    if on and all(on["about"][name] == about[name] for name in switch.SAME):
+        return on["id"]
+    asked = store.offer(chat, about)["id"]
+    store.answer(asked, ["yes"])
+    store.outcome(asked, "try", {"state": "passed", "seconds": 1.0, **outcome})
+    return asked
 
 
 class Tools:
@@ -104,6 +117,7 @@ class Bench:
                 self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"])
         if ticket is None:
             ticket = self.tickets.new(tickets.Draft(title)).id
+        switched_on(self.store, chat, {**AGREED, **more})
         task = self.store.propose(chat, ticket=ticket, title=title, agreed={**AGREED, **more}, agents=AGENTS)["id"]
         self.task = getattr(self, "task", None) or task
         return task

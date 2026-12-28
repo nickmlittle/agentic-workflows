@@ -77,6 +77,17 @@ class NoMachine(AeError):
     """GitHub's checks wait for a machine that doesn't come."""
 
 
+def why_not_passed(ran: checks.Ran, sha: str, after: str, left: str) -> str:
+    """Why a run of the checks doesn't count as passed, or nothing. They began on `sha`, and found `after` and
+    what's `left` behind there at the end."""
+    why = [ran.why]
+    if after != sha:
+        why.append("Something was committed while they ran, so nobody knows what they checked.")
+    elif left:
+        why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
+    return " ".join(filter(None, why))
+
+
 def _begun(task: str) -> Path:
     """That its checks began, and for which commit. In ae's own folder, where no agent can write."""
     return data_dir() / "service" / "checks" / task
@@ -120,8 +131,7 @@ class Merging:
             work = self.store.work(task)
             if work.task["base"]:
                 return work.task
-            if not workflow.approved(work) or work.task["held"]:
-                raise AeError(work.task["held"] or "You haven't approved exactly this work.")
+            _refuse(workflow.why_not_place(work))
             main, setup = self._main(work.task), _setup(work.task)
             _git_can_merge(main)
             worktrees._must_know_who(main)
@@ -201,12 +211,7 @@ class Merging:
                     _note(task, {**note, "left": self._there(tree)[1]})
                 raise
             after, left = self._there(tree)
-            why = [ran.why]
-            if after != sha:
-                why.append("Something was committed while they ran, so nobody knows what they checked.")
-            elif left:
-                why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
-            why = " ".join(filter(None, why))
+            why = why_not_passed(ran, sha, after, left)
             seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
                 **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
                 "held": not checks.not_held(), "left": left if after == sha else "",

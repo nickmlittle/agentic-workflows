@@ -4,6 +4,7 @@ import threading
 import time
 
 import pytest
+from simulated_work import switched_on
 from simulated_leads import Simulated, SimulatedSession
 
 from ae import agents, files, sessions, tickets
@@ -1068,6 +1069,7 @@ def worker_talk(bench, chat):
     agreed = {"what": "The gate shuts.", "right": ["It shuts."], "checks": "", "repo": "garden", "into": "main",
               "lands": "laptop"}
     store = bench.store
+    switched_on(store, chat, agreed)
     task = store.propose(chat, ticket="14", title="The gate", agreed=agreed, agents=agents)["id"]
     store.answer(store.ask_about(task, "work")["id"], ["yes"])
     store.placed(task, "/garden-14", "14-the-gate", "a" * 40)

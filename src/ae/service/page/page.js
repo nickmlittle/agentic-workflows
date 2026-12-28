@@ -5,6 +5,7 @@ import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
+import * as switches from './switch.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -42,6 +43,7 @@ const keep = (name, one) => { const had = kept[name].get(one.id); if (!had || !(
 function merge(changes) {
   rev = changes.rev;
   for (const name of Object.keys(kept)) for (const one of changes[name] || []) keep(name, one);
+  for (const one of changes.switches || []) keep('decisions', one);
   for (const one of changes.entries || []) {
     if (!talks.has(one.conversation)) talks.set(one.conversation, { entries: new Map(), earlier: 0, more: false });
     talks.get(one.conversation).entries.set(one.id, one);
@@ -53,7 +55,7 @@ function merge(changes) {
 async function load() {
   const state = await api.get('state');
   for (const all of Object.values(kept)) all.clear();
-  talks.clear(); work.clear();
+  talks.clear(); work.clear(); switches.clear();
   merge(state);
   problem = state.problem;
   await Promise.all([...chats().map((one) => fetchPart(one.id)), work.load()]);
@@ -251,6 +253,7 @@ const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ 
 
 /** `its` says whose question it is, if it's not the lead's: { who, folder, offline }. */
 function drawAsk(it, p, its = {}) {
+  if (it.decision.kind === 'switch') return switches.draw(it);
   const { decision } = it, { kind, about } = decision, head = rules.heading(decision, its.who), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : its.folder ?? p?.folder ?? '';
   if (!ui.shown.has(decision.id)) ui.shown.set(decision.id, Date.now());
   const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? 'It writes in' : 'It runs in'} ${folder}, as you.${its.offline && about.what !== 'edit' ? ' The network is off for this work.' : ''}` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : `It runs in ${folder || `the folder ae keeps for ${p.name}`}, as you. It can read and change files there.`;
@@ -371,7 +374,7 @@ function drawLog(p, all) {
   let grew = all, before = null;
   for (const [key, one] of drawn) if (!keep.has(key)) { one.el.remove(); drawn.delete(key); grew = true; }
   for (const it of list) {
-    const ask = it.decision?.state === 'open', sig = JSON.stringify([it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision)]), had = drawn.get(it.id);
+    const ask = it.decision?.state === 'open', sig = JSON.stringify([it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
     if (ask && !ui.shown.has(it.decision.id)) ui.shown.set(it.decision.id, Date.now());
     if (!had) {
       const el = h('li', { class: it.k === 'day' ? 'day' : null }, it.k === 'day' ? it.text : DRAW[it.k](it, p));
@@ -463,7 +466,7 @@ function changed(all) {
   $('talk').hidden = !current; $('desk').hidden = !ui.desk;
   drawPlaces(every);
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); drawLog(current, all); noteSeen(); }
+  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); drawLog(current, all); noteSeen(); }
 }
 
 /* ---- the box and the keys ---- */
@@ -549,7 +552,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chan
 new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scroll);
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
-work.begin({ kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+switches.begin({ kept, tell, answer, send, changed });
+work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

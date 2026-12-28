@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, going, lead, workflow
+from ae.rules import backlog, decisions, going, lead, switch, workflow
 from ae.sessions import Tool
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -101,9 +101,26 @@ class Desk:
             Tool("work", "How work that's proposed, going or finished is doing, one line each. Or give the id of one "
                  "for all of it: its stages, what was found, what ae checked and what nobody did.",
                  _object({"work": TEXT}), self._work, "work", "work"),
+            Tool("offer_work", "Ask the owner to switch work on in this project, with exactly how a fresh copy of it is got "
+                 "ready and checked. Also to have that done another way from now on. After a yes ae tries it once, and tells "
+                 "you what came of it. It runs held in a folder of its own: without `.env` files, sign-ins or the keychain.",
+                 _object({
+                     "checks": {"type": "string", "description": "The one command that checks the project: all that can run "
+                                "without a screen, a sign-in or `.env` files. Empty if there really is none"},
+                     "setup": {"type": "string", "description": "The one command that gets a fresh copy ready, such as "
+                               "`npm ci`. It may use the network. Empty for none. ae goes by the files if you leave it out"},
+                     "leaves_out": {"type": "string", "description": "What those checks don't cover though the project has "
+                                    "tests for it, in a sentence, such as the tests in a browser. The owner sees it before "
+                                    "each merge, as something nobody checked"},
+                     "network": {"type": "boolean", "description": "Whether the checks need the network. Usually not"},
+                     "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
+                     "into": {"type": "string", "description": "The branch that work goes into, if it isn't the main one"},
+                     "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
+                               "Whether work stays on this laptop, or goes to GitHub as a pull request"},
+                 }), self._offer_work, "offers", "checks"),
             Tool("propose_work", "Propose to have one ticket built. The owner approves exactly this. Then ae has it "
                  "built, reviewed twice by agents that are new to it, checked, and merged once the owner says so. "
-                 "Leave out what you don't know: ae fills in what the project's settings say, and tells you.",
+                 "Leave out what you don't know: ae fills in what the owner said yes to for this project, and tells you.",
                  _object({
                      "ticket": {"type": "string", "description": "Its id"},
                      "title": {"type": "string", "description": "The ticket's own, if you leave it out"},
@@ -117,9 +134,6 @@ class Desk:
                                  "one sentence"},
                      "right": {"type": "array", "items": TEXT,
                                "description": "How anyone can see that it's right, one thing each"},
-                     "checks": {"type": "string", "description": "The one command that checks the project"},
-                     "setup": {"type": "string", "description": "The one command that gets a fresh copy ready, such as "
-                               "`npm ci`. Empty for none"},
                      "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
                      "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
                      "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
@@ -211,7 +225,38 @@ class Desk:
         if given.get("work"):
             work = self._store.work(self._its_work(given["work"]))
             return going.described(work, _has_turn(self._store, work.task["id"]))[:LONGEST]
-        return "\n".join(in_lines(self._store, self._project["id"]))[:LONGEST] or "There's no work yet."
+        told = in_lines(self._store, self._project["id"])
+        return "\n".join([*told, *([] if len(told) > 1 else ["There's no work yet."])])[:LONGEST]
+
+    def _offer_work(self, given: Given) -> str:
+        given = {name: value for name, value in given.items() if value is not None}
+        main = self._repo(str(given.get("repo") or ""))
+        repo, chosen = self._called(main), settings.load_project(main.name)
+        before = self._store.switched(self._project["id"]).get(repo)
+        about = {name: before["about"][name] for name in switch.SAME} if before else {}
+        about.update({name: given[name] for name in switch.SAME if name in given}, repo=repo)
+        about["into"], about["lands"] = _where_it_lands(
+            main, chosen, str(about.get("into") or ""), str(about.get("lands") or ""))
+        if "checks" not in about:
+            if not chosen or not chosen.check_command:
+                raise AeError("Say which command checks this project.", "Look in its files. If it has none, give an empty one.")
+            about["checks"] = chosen.check_command
+        about.setdefault("setup", _setup_of(main) if not chosen or chosen.install_dependencies else "")
+        about.setdefault("leaves_out", "")
+        about.setdefault("network", False)
+        for name in switch.COMMANDS:
+            if isinstance(about[name], str):
+                about[name] = about[name].strip()
+        if about["checks"] == "":  # nothing's left that could leave something out, or need the network
+            about.update(leaves_out="", network=False)
+        if before and all(before["about"][name] == about[name] for name in switch.SAME):
+            return f"That's how it is already, so the owner isn't asked. {switch.told(before)}"
+        made = self._store.offer(self._conversation, about)
+        ready = f"got ready with `{about['setup']}`" if about["setup"] else "with nothing to get it ready"
+        checks = f"checked with `{about['checks']}`" if about["checks"] else "checked by nothing"
+        where = "stays on this laptop" if about["lands"] == "laptop" else "goes to GitHub as a pull request"
+        return (f"The owner is asked as {lead.short(made['id'])}: {ready} and {checks}. It goes into {about['into']} and "
+                f"{where}. The answer comes as a message, once ae has tried that. End your turn now.")
 
     def _propose_work(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}
@@ -220,6 +265,8 @@ class Desk:
         id = str(given.get("ticket") or "").strip().lstrip("#")
         if not id:
             raise AeError("Say which ticket the work is for.")
+        _refuse(switch.why_not_proposed(
+            self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
         for one in self._store.tasks(self._project["id"]):
             if one["ticket"] == ticket.id and one["state"] in (workflow.PROPOSED, workflow.GOING):
@@ -277,7 +324,7 @@ class Desk:
         reviewers = " and then ".join(dict.fromkeys(by[name] for name in workflow.REVIEWS))
         where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
-            "checked by nothing, as neither you nor the project's settings name a command")
+            "checked by nothing, as this project has no checks")
         return (
             f"The owner is asked to approve it as {lead.short(made['id'])}: built by {by['build']}, reviewed by "
             f"{reviewers}, {checks}. It goes into {agreed['into']} and {where}. Nothing has begun. The answer "
@@ -292,21 +339,33 @@ class Desk:
         return found[0]
 
     def _agreed(self, given: Given, before: Row) -> Row:
-        """What the owner is asked to approve. What isn't given stays, or is as the project's settings say."""
-        takes = ("what", "right", "not", "know", "changed", "checks", "setup", "network", "into", "lands")
-        agreed = {**before, **{name: given[name] for name in takes if name in given}}
+        """What the owner is asked to approve. What isn't given stays, or is as they said for this project. How
+        it's got ready and checked is only ever theirs to say, with `offer_work`."""
+        takes = ("what", "right", "not", "know", "changed", "network", "into", "lands")
         main = self._repo(str(given.get("repo") or before.get("repo") or ""))
-        chosen = settings.load_project(main.name)
-        into, lands = _where_it_lands(main, chosen, str(agreed.get("into") or ""), str(agreed.get("lands") or ""))
-        agreed.setdefault("checks", chosen.check_command if chosen else "")
-        agreed.setdefault("setup", _setup_of(main) if not chosen or chosen.install_dependencies else "")
-        agreed.setdefault("network", False)
-        for name in ("checks", "setup"):
-            agreed[name] = str(agreed[name]).strip()
+        repo = self._called(main)
+        yes = self._store.switched(self._project["id"]).get(repo)
+        if not yes:
+            raise AeError(workflow.OFF_HERE, "Offer to switch it on with `offer_work` first.")
+        about = yes["about"]
+        usual = {name: about[name] for name in ("into", "lands", "network")}
+        agreed = {**usual, **before, **{name: given[name] for name in takes if name in given}}
         if type(agreed["network"]) is not bool:
             raise AeError("Say whether the agents need the network with true or false.")
-        same_name = [one for one in self._repos() if one.name == main.name]
-        return {**agreed, "repo": main.name if len(same_name) == 1 else str(main), "into": into, "lands": lands}
+        if about["network"] and not agreed["network"]:
+            raise AeError("This project's checks need the network, so the work does too.")
+        if about["lands"] == "laptop" and agreed["lands"] != "laptop":
+            raise AeError("The owner said that this project's work stays on this laptop.",
+                          "If they want that to change, ask with `offer_work`.")
+        into, lands = _where_it_lands(main, settings.load_project(main.name), str(agreed["into"]), str(agreed["lands"]))
+        agreed.pop("leaves_out", None)
+        if about["leaves_out"]:
+            agreed["leaves_out"] = about["leaves_out"]
+        return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
+
+    def _called(self, main: Path) -> str:
+        """Its name, or its whole path if the project has another of that name."""
+        return main.name if [one.name for one in self._repos()].count(main.name) == 1 else str(main)
 
     def _repos(self) -> list[Path]:
         folders = with_folders([self._project])[0][0]["folders"]
@@ -342,9 +401,9 @@ class Desk:
 
 
 def in_lines(store: Store, project: str) -> list[str]:
-    """How each piece of the project's work is doing."""
+    """Whether work is on in the project, and how each piece of it is doing."""
     rows = store.tasks(project)
-    return [going.in_a_line(store.work(one["id"]), _has_turn(store, one["id"])) for one in rows]
+    return [switch.in_a_line(store.switched(project)), *[going.in_a_line(store.work(one["id"]), _has_turn(store, one["id"])) for one in rows]]
 
 
 def _has_turn(store: Store, task: str) -> bool:
@@ -367,6 +426,11 @@ def _usual_tool() -> str:
 def _reviews_with(tool: Any, builder: str) -> str:
     """Codex if it's there, as another tool than the one that built it sees other things."""
     return "codex" if tool("codex").find() else builder
+
+
+def _refuse(why: str) -> None:
+    if why:
+        raise AeError(why)
 
 
 def _line(text: Any) -> str:

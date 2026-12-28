@@ -6,6 +6,7 @@ from contextlib import suppress
 from random import Random
 
 import pytest
+from simulated_work import switched_on
 
 from ae.errors import AeError
 from ae.rules import workflow as rules
@@ -57,6 +58,7 @@ def task(store, chat):
 
 
 def propose(store, chat, **more):
+    switched_on(store, chat, more.get("agreed", AGREED))
     return store.propose(chat, **{"ticket": "14", "title": "The gate", "agreed": AGREED, "agents": AGENTS, **more})
 
 
@@ -333,7 +335,7 @@ def test_the_questions_of_ae_stay_out_of_the_talk_with_the_lead(store, chat, tas
     store.answer(skip["id"], ["yes"])
     store.skip(task, "first review")
     assert len(store.conversation(chat)["entries"]) == before
-    assert [one["kind"] for one in store.untold(chat)] == ["work"]  # the lead proposed that one
+    assert [one["kind"] for one in store.untold(chat)] == ["switch", "work"]  # the lead asked those
     (stage,) = [one for one in store.work(task).stages if one["name"] == "first review"]
     assert (stage["state"], stage["skipped_by"]) == ("skipped", skip["id"])
     assert rules.about(store.work(task), "merge")["skipped"] == ["first review"]

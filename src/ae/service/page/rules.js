@@ -76,8 +76,22 @@ export function set(decision) {
   return { name: about.name, why: about.why, rows, state: standing, made: count('made'), failed: count('failed'), chosen: chosen.length };
 }
 
-export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', work: 'Looking at the work', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', work: 'Work', other: 'Used' };
+/** The owner's yes for each repo where work can be built. As `ae.rules.decisions` has it: what's switched off names what it ends. */
+export function switched(decisions, project) {
+  const all = [...decisions].filter((one) => one.kind === 'switch' && one.project === project && one.state === 'answered'), over = new Set(all.filter((one) => one.choices[0] === 'off').flatMap((one) => one.about.ends));
+  const on = new Map();
+  for (const one of all.sort((a, b) => a.asked.localeCompare(b.asked))) if (one.choices[0] === 'yes' && !over.has(one.id)) on.set(one.about.repo, one);
+  return [...on.values()];
+}
+/** How the one try of its checks went: going, passed, failed or anyway. */
+export function tried({ about, outcome }) {
+  if (!about.setup && !about.checks) return 'passed';
+  const how = outcome.try || {};
+  return how.state === 'failed' && how.anyway ? 'anyway' : how.state || 'going';
+}
+
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', offers: 'Writing a question', work: 'Looking at the work', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', work: 'Work', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(steps) {
@@ -90,7 +104,7 @@ export function sumUp(steps) {
   if (count('edit')) words.push(`changed ${many(count('edit'), 'file')}`);
   if (count('web')) words.push('looked on the web');
   if (count('helper')) words.push('asked a helper');
-  if (count('asks')) words.push('wrote a question');
+  if (count('asks') + count('offers')) words.push('wrote a question');
   if (count('writes')) words.push('wrote down what you agreed');
   if (count('proposes')) words.push('wrote up a proposal');
   if (count('work')) words.push('looked at the work');

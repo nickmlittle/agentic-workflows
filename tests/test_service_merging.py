@@ -11,6 +11,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from simulated_work import switched_on
 
 from ae import process, worktrees
 from ae.errors import AeError
@@ -208,6 +209,7 @@ class Engine:
 
     def propose(self, **more):
         chat = self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"]
+        switched_on(self.store, chat, {**AGREED, **more})
         self.task = self.store.propose(
             chat, ticket="14", title="The gate", agreed={**AGREED, **more}, agents=AGENTS)["id"]
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
-from ae.rules import commands, decisions
+from ae.rules import commands, decisions, switch
 from ae.rules.decisions import COUNTS, OPEN, PASSING, REPLACED, SAID, TICKETS
 
 Row = Mapping[str, Any]
@@ -123,10 +123,15 @@ WORK = {
 **I've put the work in front of you.** Once you approve it, someone builds it and two others review it. \
 You're asked again before anything is merged.""",
     "can": """\
-Talk to you, answer your questions, approve ticket changes and approve work. Work goes one piece at a time: \
+Talk to you, answer your questions, approve ticket changes and approve work. Work is off in each project until \
+they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. It goes one piece at a time: \
 build, first review, fix, second review, final fixes, and then the owner says whether it's merged. The questions \
 about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
     "tools": """
+- `offer_work`: ask the owner to switch work on in this project, or to have it checked another way. ae then tries \
+the commands once and tells you what came of it. `work` says whether it's on. Do this first if they want something built \
+and it's off, and don't propose anything before you know that the checks pass. Look the commands up, and don't guess: in \
+the project's notes, its instructions, its settings for CI and its files. If the notes name some for ae, take those.
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. To change work that was proposed or is going, give its id.
@@ -187,6 +192,8 @@ def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:
     """The owner's answer, for the lead that asked. `rows` are the ticket changes, once made."""
     if one["kind"] == TICKETS:
         return _set_told(one)
+    if one["kind"] == decisions.SWITCH:
+        return switch.told(one)
     said = decisions.answer_to(one)
     told = f"The owner answered your question {short(one['id'])}, “{one['question']}”: {said}"
     if one["replaces"]:

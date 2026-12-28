@@ -26,6 +26,7 @@ export async function fetchWork(task) {
     works.set(task, one);
   } finally { const more = loading.get(task); loading.delete(task); if (more) await fetchWork(task); }
 }
+export const toolsThere = () => tools;
 export async function fetchTools() { try { ({ tools } = await api.get('tools')); } catch { tools = []; } }
 /** All that isn't over, and merged work that the owner hasn't looked at yet. */
 export const load = () => Promise.all([fetchTools(), ...[...page.kept.tasks.values()].filter((one) => one.state !== 'dropped' && !(one.state === 'done' && hasSeen(one.id))).map((one) => tryWork(one.id)), ui.desk?.task && page.kept.tasks.has(ui.desk.task) && tryWork(ui.desk.task)]);
@@ -40,7 +41,9 @@ async function tryWork(task) {
 export async function follow(changes) {
   const ids = new Set(changes.tasks.map((one) => one.id));
   for (const name of ['stages', 'attempts', 'evidence', 'findings', 'decisions']) for (const one of changes[name]) if (one.task) ids.add(one.task);
-  if (changes.decisions.some((one) => one.kind === 'work' && one.state === 'open')) fetchTools().then(() => page.changed());
+  const switched = new Set(changes.decisions.filter((one) => one.kind === 'switch').map((one) => one.project)); // that's no change of the work itself
+  for (const [id, one] of works) if (switched.has(one.task.project)) ids.add(id);
+  if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools().then(() => page.changed());
   await Promise.all([...ids].map((id) => fetchWork(id).catch(() => {})));
 }
 
@@ -63,7 +66,7 @@ function untilOf(one) {
 }
 /** What `work-rules.js` needs to know besides the records. */
 function around(one) {
-  const other = one.next.do === 'place' && [...works.values()].find((each) => each !== one && each.task.base && !work.over(each));
+  const other = one.next.do === 'place' && [...works.values()].find((each) => each !== one && each.task.base && each.switch !== null && !work.over(each));
   return { question: questionOf(one), down: Boolean(ui.down), turn: other ? other.task.title : '', until: untilOf(one), clock: when, seen: hasSeen(one.task.id), tools };
 }
 
@@ -104,6 +107,7 @@ export function aboutOf({ decision, one }) {
   const { kind, about } = decision;
   if (kind === 'merge') { const all = filesAt(one, about.sha); return [work.short(about.sha), all && !all.problem && work.sum(all)].filter(Boolean).join(', '); }
   if (kind === 'work') return 'Nothing has started yet';
+  if (kind === 'switch') return about.checks ? rules.oneLine(about.checks) : 'It has no checks';
   if (kind === 'held' || kind === 'skip') return 'The work waits';
   if (kind === 'tickets') return 'Approve all, some or none';
   if (kind === 'trust') return about.folders.map(homeless).join(', ');
@@ -130,9 +134,9 @@ function filesOf(one, stage, sig, given = {}) {
 const filesAt = (one, sha, given) => work.onlyOf(filesOf(one, '', sha, given), sha);
 
 /* ---- drawing ---- */
-const sec = (head, ...inside) => h('section', { class: 'sec' }, h('h4', {}, head), inside);
-const fact = (mark, cls, ...words) => h('li', {}, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
-const facts = (...list) => h('ul', { class: 'facts' }, list);
+export const sec = (head, ...inside) => h('section', { class: 'sec' }, h('h4', {}, head), inside);
+export const fact = (mark, cls, ...words) => h('li', {}, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+export const facts = (...list) => h('ul', { class: 'facts' }, list);
 const diffLines = (text) => work.diffOf(text).map((one) => h('span', { class: one.k }, one.text || ' '));
 function drawFile(key, f) {
   const what = f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.') : f.text ? [h('pre', { class: 'exact' }, diffLines(f.text)), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')] : h('p', { class: 'muted' }, f.how === 'renamed' ? 'Only its name is different.' : 'Nothing in it is different.');
@@ -416,19 +420,20 @@ const WAITS = (one, stage) => {
 /** One stage: first what came of it, then all that was said and done. Kept apart: what ae checked, and what an agent only says. */
 function stageParts(one, step, columns) {
   const { stage, how } = step, parts = [], more = around(one), role = work.roleOf(stage), tries = work.triesOf(one, stage), last = tries.at(-1), mine = stage === work.current(one) && !work.over(one), done = how === 'done' || how === 'unsure';
-  const question = mine && more.question && !work.quiet(more.question, one) ? more.question : null, live = mine && ['going', 'stopped', 'limit', 'cut'].includes(how) && Boolean(last) && Boolean(role), going = live && last.state === 'going';
+  const question = mine && more.question && !work.quiet(more.question, one) ? more.question : null, live = mine && ['going', 'stopped', 'off', 'limit', 'cut'].includes(how) && Boolean(last) && Boolean(role), going = live && last.state === 'going';
   const part = (id, sig, make) => parts.push({ id, sig: JSON.stringify([sig, ui.down]), make }), found = work.findingsOf(one, stage), isReview = stage.plan.shows.includes('review'), task = one.task;
   const beside = work.besideOf(columns, step), now = work.stands(one, stage, more);
   if (!(how === 'asks' && !role && question?.kind === 'merge')) part('head', [how, last?.tool, last?.model, tries.length, stage.ended, more.until, more.turn], () => h('div', { class: 'stagehead' }, h('h3', {}, step.name),
     role && last && h('p', { class: 'muted' }, `The ${role}: ${work.labelOf(last)} · ${done ? `took ${work.about(work.spent(one, stage))}` : `since ${when(Date.parse(tries[0].began))}`}${tries.length > 1 ? ` · try ${tries.length}` : ''}`),
     how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ${!role ? 'You\'re asked before anything is merged. The question names one exact commit, and says what nobody checked.' : WAITS(one, stage)}`),
-    how === 'turn' && h('p', { class: 'prose' }, `${now.words}. One piece of work goes on at a time.`),
+    how === 'turn' && h('p', { class: 'prose' }, `${now.words}.${one.next.do === 'trying' ? '' : ' One piece of work goes on at a time.'}`),
     how === 'skipped' && h('p', { class: 'prose' }, `${stage.skipped_by ? '' : 'Not needed. '}${now.words.replace(/^Skipped\. /, '')}.`), how === 'refused' && h('p', { class: 'prose' }, 'You said no, so nothing was merged. The work waits, on its own branch.'),
     how === 'ended' && h('p', { class: 'prose' }, 'You ended this work. Nothing was merged.', task.worktree && [' Its files are kept in ', h('code', {}, homeless(task.worktree)), ', on branch ', h('code', {}, task.branch), '.'])));
   if (ui.down && mine) part('down', [ui.trying], () => page.wrong({ how: ui.down }));
   if (how === 'limit' && !ui.down) part('held', [ui.trying, more.until, more.question?.id], () => drawLimit(one, more, role));
   if (question) part(`ask${question.id}`, [question, question.kind === 'permission' ? '' : sigOfAsk(question)], () => (work.ABOUT_WORK.includes(question.kind) ? drawAskW(question) : page.draw('ask', { id: question.id, k: 'ask', decision: question }, page.look(task.conversation), { who: `the ${role}`, folder: homeless(task.worktree || ''), offline: !one.network })));
   if (how === 'refused') part('refused', [ui.ending], () => h('div', { class: 'do' }, button('Ask me again', () => page.tell('carry_on', { task: task.id }), 'solid'), endButton(one)));
+  if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
   if (how === 'turn') part('turn', [ui.ending], () => h('div', { class: 'do' }, endButton(one)));
   if (!role) { const list = work.landed(one); if (list.length) part('merge', [list, task.tidied, more.question], () => [sec('ae did this itself', drawChecks(list, stage.id)), !['', 'yes', 'kept'].includes(task.tidied) && drawUntidy(one, more.question?.kind === 'folder' ? more.question : null)]); }
   // The tests that go on while someone reads: how far they are, and what it means if they fail.
@@ -566,7 +571,7 @@ export function drawDesk(all) {
   if (partFor !== on) { partDrawn = new Map(); view.replaceChildren(); partFor = on; ui.follow = true; ui.whint = ''; ui.ending = false; scrollTo(0); } else if (all) { for (const each of partDrawn.values()) each.sig = ''; }
   if (inboxed) {
     const it = items.find((each) => each.key === desk.item);
-    parts = it || !small.matches || !items.length ? [{ id: `one${desk.item}`, sig: JSON.stringify([it && [it.decision, it.open, sigOfAsk(it.decision), ui.own[it.decision.id], turned(it.decision.id), [...(ui.ticked.get(it.decision.id) || [])], page.look(it.conversation).working], !it?.open && items.find((each) => each.open)?.key, ui.down]), make: () => drawInboxItem(it, items) }] : [];
+    parts = it || !small.matches || !items.length ? [{ id: `one${desk.item}`, sig: JSON.stringify([it && [it.decision, it.open, sigOfAsk(it.decision), page.sigOfSwitch(it.decision), ui.own[it.decision.id], turned(it.decision.id), [...(ui.ticked.get(it.decision.id) || [])], page.look(it.conversation).working], !it?.open && items.find((each) => each.open)?.key, ui.down]), make: () => drawInboxItem(it, items) }] : [];
   } else parts = !one ? [] : !step ? agreedParts(one) : step.kind === 'tests' ? testsParts(one, step, columns) : stageParts(one, step, columns);
   const stays = held(view), grew = keyed(view, partDrawn, parts, (each) => (each.it ? drawIt(each.it) : each.make()));
   drawBox(one, step); // first, as it takes some of the pane's height
