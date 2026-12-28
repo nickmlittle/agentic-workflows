@@ -376,10 +376,10 @@ class Claude(Agent):
     def ran(self, id, command, output, code):
         self.used_it(id, output, bad=bool(code))
 
-    def may(self, tool, given, action):
+    def may(self, tool, given, action, **more):
         id = str(uuid.uuid4())
         return self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
-            "subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": action}}))
+            "subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": action, **more}}))
 
     def settings(self):
         return json.loads(self.file("--settings")) if "--settings" in self.args else {}
@@ -404,6 +404,13 @@ class Claude(Agent):
         id, given = self.new("action"), {"file_path": file, "old_string": "old", "new_string": "new"}
         self.uses(id, "Edit", given)
         self.used_it(id, "", bad=self.may("Edit", given, id)["behavior"] != "allow")
+
+    def do_unsure(self, command):
+        """It asks about some commands also in its sandbox, and says why."""
+        id = self.new("action")
+        self.runs(id, command)
+        answer = self.may("Bash", {"command": command}, id, decision_reason="It can't be checked")
+        self.used_it(id, answer.get("message", ""), bad=answer["behavior"] != "allow")
 
     def do_choose(self, _):
         id = self.new("action")

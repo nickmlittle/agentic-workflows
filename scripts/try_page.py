@@ -41,6 +41,7 @@ from simulated_leads import Simulated, SimulatedSession  # noqa: E402
 
 from ae import agents, sessions, settings, tickets  # noqa: E402
 from ae.errors import AeError  # noqa: E402
+from ae.sessions import claude  # noqa: E402
 
 PORT = 8243  # not ae's own
 PATIENCE = 90  # seconds, to get to the state
@@ -242,7 +243,7 @@ class World:
                 ("say", "The choice belongs to the order, so I'll keep it there. The packing list and the email can then both read it."),
                 ("write", "src/shop/checkout.js", TICK),
                 *([("ask", COMMAND, "It wants to look at the tick box in a real browser before it hands over.")] if self.state == "asks" else []),
-                *([("no", "npm install --global playwright"), reads("npx playwright --version", "run", "Version 1.55.0")] if self.state == "refused" else []),
+                *([("no", 'for one in node_modules/*; do ls "$one" | grep playwright; done'), reads("npx playwright --version", "run", "Version 1.55.0")] if self.state == "refused" else []),
                 ("write", "src/packing/list.js", WORSE if self.fails else GOOD), ("write", "src/mail/order.js", MAILED),
                 ("write", "tests/plastic.test.js", "".join(f"test('no plastic {one}');\n" for one in range(1, 5))),
                 reads(ran, "run", "4 passed, 0 failed"), ("commit", "A tick box for no plastic"),
@@ -355,7 +356,7 @@ class World:
         elif kind == "no":
             session._doing(id, "run", given[0])
             self.pause(2000)
-            session._did(id, False, "You can't do that here, and nobody can allow it.")
+            session._did(id, False, claude._asked_first("Bash", "run", True, "A variable in this command can't be checked before it runs"))
         elif kind == "say":
             self._says(session, given[0], ends=False)
         elif kind == "write":
