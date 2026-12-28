@@ -87,6 +87,43 @@ def test_main_moves_when_it_is_not_checked_out(here, git, repo, commit):
     assert git("rev-parse", "HEAD", cwd=repo) == mine and not (repo / "gate.txt").exists()
 
 
+def test_main_that_moves_at_the_last_moment_loses_nothing_when_it_is_not_checked_out(here, git, repo, commit, programs):
+    here.approved()
+    git("switch", "-c", "mine", cwd=repo)
+    new, started = [], here.store.start
+
+    def start(*args):
+        def moves():
+            new.append(commit(repo, "new.txt"))
+            git("update-ref", "refs/heads/main", new[0], cwd=repo)
+
+        programs.before["fetch"] = moves
+        return started(*args)
+
+    here.store.start = start
+    assert here.merging.merge(here.task) is False
+    assert new and main_of(git, repo) == new[0]
+
+
+def test_nothing_is_merged_before_its_turn(here, git, repo):
+    here.go("start first review")
+    before = main_of(git, repo)
+    with pytest.raises(AeError, match="comes first"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before and not here.held
+
+
+def test_work_never_begins_on_what_someone_put_in_its_worktree(here, git, repo):
+    """Or that would be there before the work, where no reviewer looks for it."""
+    here.go("place None")
+    here.merging.place(here.task)
+    here.store._db.execute("UPDATE task SET base = NULL, worktree = NULL, branch = NULL")
+    here.commit(here.folder, "theirs.txt")
+    with pytest.raises(AeError, match="Someone has worked in"):
+        here.merging.place(here.task)
+    assert not here.work.task["base"]
+
+
 def test_another_commit_than_the_approved_one_is_asked_about_again(here, git, repo):
     here.approved()
     before = main_of(git, repo)
