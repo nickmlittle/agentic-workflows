@@ -761,7 +761,15 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
         detail = str(context.decision_reason or given.get("description") or given.get("prompt") or "")
     else:  # one of the owner's own add-ons, so all it's given
         detail = json.dumps(given, ensure_ascii=False, indent=2)
-    return Asks(id, PERMISSION, what, about, detail)
+    return Asks(id, PERMISSION, what, about, detail, where=_where(tool, given) if what == SEARCH else "")
+
+
+def _where(tool: str, given: Mapping[str, Any]) -> str:
+    """The folder that it searches. What it looks for with `Glob` can begin with one itself."""
+    pattern, path = str(given.get("pattern") or "") if tool == "Glob" else "", str(given.get("path") or "")
+    if re.match(r"[/~\\]|[A-Za-z]:", pattern):
+        return pattern
+    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern else path
 
 
 def _words(content: Any) -> str:

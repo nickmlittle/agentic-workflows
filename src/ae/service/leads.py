@@ -6,16 +6,19 @@ more that listens to its session.
 
 from __future__ import annotations
 
+import glob
+import os
 import threading
 import time
 import traceback
 from contextlib import ExitStack, suppress
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, lead
+from ae.rules import commands, decisions, lead, plainly
 from ae.service import Runner, making
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
@@ -359,7 +362,8 @@ class Lead:
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
-                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)), self._store.briefing(row["id"]) or self._briefing()]),
+                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
+                self._store.briefing(row["id"]) or self._briefing(), *_notes(project)]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
@@ -469,6 +473,8 @@ class Lead:
                 told["why"] = ""
         if isinstance(event, sessions.TurnEnded):
             told["cut"] = self._spoke or self._goes_on
+        if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
+            told["plainly"] = self._plainly(event)
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
             self._asks.add(event.id)
@@ -504,6 +510,23 @@ class Lead:
             return False
         made = self._store.decisions(self._project()["id"])
         return commands.stands(asks.text, decisions.standing_yeses(made))
+
+    def _plainly(self, asks: sessions.Asks) -> Row | None:
+        """What it wants to do, in ae's words, for the question. They're a help, so the question comes without them too."""
+        try:
+            project = self._project()
+            folder = str(self._folder(project))
+            places = Places((Path(folder), *self._may_read(project)))
+            if asks.what == sessions.RUN and (asks.usual or asks.where):  # neither is typed into a program that's running
+                return plainly.command(asks.text, asks.where or folder, places)
+            if asks.what == sessions.READ:
+                return plainly.reading(asks.text, folder, places)
+            if asks.what == sessions.SEARCH:
+                return plainly.searching(asks.text, asks.where, folder, places)
+        except Exception:  # such as a folder that has just gone
+            if not self._closing:
+                traceback.print_exc()
+        return None
 
     # Where it works.
 
@@ -543,6 +566,74 @@ class Lead:
                 options=[{"id": decisions.YES, "label": "Yes, I trust it"},
                          {"id": decisions.NO, "label": "No, don't start a lead here"}],
             )
+
+
+def _notes(project: Row) -> list[str]:
+    """The project's notes as they are now, for each time that a lead is opened. So it needn't look them up."""
+    if not project["settings"]:
+        return []
+    path = settings.project_notes_path(project["settings"])
+    try:
+        return [lead.notes(path.read_text(encoding="utf-8-sig", errors="replace"), str(path))]
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [lead.notes("", str(path), str(error))]
+
+
+class Places:
+    """Where what a command names really is, for `ae.rules.plainly`. It only looks at what's there, and opens nothing."""
+
+    MOST = 200  # of what `*` stands for
+
+    def __init__(self, ours: Sequence[Path]) -> None:
+        self._ours = [_real(str(one)) or one for one in ours]
+
+    def goes_to(self, at: str, word: str) -> str:
+        """By its name, as a shell does: from a link it goes back to where the link is."""
+        if _real(word, at) is None:
+            return ""
+        named = os.path.normpath(os.path.join(at, os.path.expanduser(word)))
+        return named if _is_folder(Path(named)) else ""
+
+    def outside(self, at: str, word: str) -> plainly.Found:
+        if not plainly.GLOB.search(word):
+            one = self._one(at, word)
+            return plainly.Found([one] if one else [])
+        first = self._one(at, plainly.before_globs(word))
+        folders, sure = [first] if first else [], False
+        with suppress(OSError, RuntimeError, ValueError):
+            if not word.startswith(("//", "\\\\")):
+                home, rest = (os.path.expanduser("~"), word[2:]) if word.startswith("~/") else (at, word)
+                there = list(islice(glob.iglob(os.path.join(glob.escape(home), rest)), self.MOST + 1))
+                sure = len(there) <= self.MOST
+                folders += filter(None, (self._one(at, one) for one in there[: self.MOST]))
+        return plainly.Found(list(dict.fromkeys(folders)), sure)
+
+    def _one(self, at: str, word: str) -> str:
+        path = _real(word, at)
+        if path is None:
+            return word
+        if any(path == one or one in path.parents for one in self._ours):
+            return ""
+        return str(path if _is_folder(path) else path.parent)
+
+
+def _real(word: str, at: str = "") -> Path | None:
+    """Wherever a link leads. None for what ae doesn't look for, such as another computer."""
+    if word.startswith(("//", "\\\\")):
+        return None
+    try:
+        return Path(at, Path(word).expanduser()).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def aliases(folder: Path, never: Sequence[str] = lead.NEVER) -> tuple[str, ...]:

@@ -17,7 +17,7 @@ from ae.service.desk import tickets_of
 from ae.service.known import in_terminal, with_folders
 from ae.service.leads import Leads
 from ae.service.store import Store
-from ae.settings import ProjectSettings, Settings, save_project, save_settings
+from ae.settings import ProjectSettings, Settings, project_notes_path, save_project, save_settings
 
 
 class Bench:
@@ -430,6 +430,64 @@ def test_a_plain_yes_covers_one_time(bench, asking):
     bench.answer(bench.question("permission"), ["yes"])
     bench.tool.last.asks("npm test")
     assert bench.question("permission")["question"] == "npm test"
+
+
+def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, shop):
+    bench.tool.answer = lambda session, text: session.asks(text, detail="Read a file")
+    private = shop.parent / "private"
+    private.mkdir()
+    (private / "costs.md").write_text("30", encoding="utf-8")
+    (shop / "link").symlink_to(private)
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, "cat link/costs.md")
+    bench.answer(bench.question("trust"), ["yes"])
+    one = bench.question("permission")
+    assert one["question"] == "cat link/costs.md" and one["about"]["detail"] == "Read a file"
+    assert one["about"]["plainly"] == {
+        "does": [[{"words": "Shows what's in"}, {"name": "link/costs.md"}]], "outside": [str(private.resolve())], "more": False, "looks": True}
+    assert "always" not in one["about"] and [option["id"] for option in one["options"]] == ["yes", "no"]  # as before
+
+    session = bench.tool.last
+    for what, given, where, outside in (
+        (sessions.READ, "../private/costs.md", "", [str(private.resolve())]), (sessions.READ, "till.py", "", []),
+        (sessions.SEARCH, "costs", str(private), [str(private.resolve())]), (sessions.SEARCH, "costs", "", []),
+        (sessions.RUN, "rm costs.md", str(private), []), (sessions.RUN, "cat ../shop/till.py", str(private), []),
+    ):
+        bench.answer(bench.question("permission"), ["yes"])
+        session.asks(given, what, where=where)
+        assert bench.question("permission")["about"]["plainly"]["outside"] == outside
+    assert len(session.answered) == 6  # each was asked about
+    bench.answer(bench.question("permission"), ["yes"])
+    session.asks("ls", note="This is typed into a program.", usual=False)  # which can take it for anything
+    typed = bench.question("permission")["about"]
+    assert "plainly" not in typed and typed["note"] == "This is typed into a program."
+
+
+def test_a_question_comes_also_if_ae_has_no_words_for_it(bench, asking, monkeypatch, capfd):
+    def fails(*given):
+        raise ValueError("Not this one")
+
+    monkeypatch.setattr(leads_file.plainly, "command", fails)
+    bench.say(asking, "ls ..")
+    one = bench.question("permission")
+    assert one["question"] == "ls .." and "plainly" not in one["about"]
+    assert "Not this one" in capfd.readouterr().err
+
+
+def test_a_lead_has_the_projects_notes_as_they_are_each_time_it_is_opened(bench, known):
+    chat, asked = known
+    notes = project_notes_path("shop")
+    notes.write_text("The till comes first.", encoding="utf-8")
+    bench.answer(asked, ["yes"])
+    bench.hears(chat, "Beans?")
+    assert "The till comes first." in bench.tool.last.start.instructions
+    notes.write_text("The door comes first.", encoding="utf-8")
+    bench.restart()
+    bench.say(chat, "And now?")
+    bench.hears(chat, "And now?")
+    assert bench.tool.last.resumed
+    told = bench.tool.last.start.instructions
+    assert "The door comes first." in told and "The till" not in told
 
 
 # What the lead asks and writes down

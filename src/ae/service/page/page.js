@@ -259,15 +259,16 @@ function drawAsk(it, p, its = {}) {
   if (it.decision.kind === 'switch') return switches.draw(it);
   const { decision } = it, { kind, about } = decision, head = rules.heading(decision, its.who), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : its.folder ?? p?.folder ?? '';
   if (!ui.shown.has(decision.id)) ui.shown.set(decision.id, Date.now());
-  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? 'It writes in' : 'It runs in'} ${folder}, as you.${its.offline && about.what !== 'edit' ? ' The network is off for this work.' : ''}` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : `It runs in ${folder || `the folder ae keeps for ${p.name}`}, as you. It can read and change files there.`;
-  const exact = kind === 'trust' ? folder : kind === 'permission' ? rules.inPlace(decision.question) : '';
+  const elsewhere = kind === 'permission' && about.what === 'run' && about.where;
+  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? `It writes in ${folder}` : elsewhere ? 'It runs there' : `It runs in ${folder}`}, as you.${its.offline && about.what !== 'edit' ? ' The network is off for this work.' : ''}` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : rules.sure({ ...about, where: elsewhere }, folder || `the folder ae keeps for ${p.name}`);
+  const exact = kind === 'trust' ? folder : kind === 'permission' ? (about.what === 'edit' ? rules.inPlace(decision.question) : decision.question) : '';
   const replaced = decision.replaces && kept.decisions.get(decision.replaces);
   const before = decision.replaces && h('p', { class: 'muted' }, replaced ? `Now it's: ${replaced.question} ${rules.answered(replaced)}. ` : 'This would change something you decided before. ', `Why change it: ${decision.replaces_why}`);
   if (decision.state === 'withdrawn') return marked('-', '', opens(it.id, `Not answered: ${exact || head}`, 'Show', h('div', { class: 'did' }, h('p', {}, head), h('p', { class: 'muted' }, decision.why))));
   if (decision.state === 'answered') {
     const no = decision.choices?.[0] === 'no';
     if (kind === 'trust' && no) return marked('-', '', h('div', { class: 'note' }, `You don't trust ${folder}, so there's no lead here. What you write is kept.`, p.trust === decision && button('Ask me again', again)));
-    const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', no: 'No' }[decision.choices[0]]}: ${rules.oneLine(exact)}` : `${head} ${rules.answered(decision)}`;
+    const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
     return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
   const writes = about.what === 'edit', line = (one) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, one.replace(/^[-+]/, '') || ' ');
@@ -277,7 +278,14 @@ function drawAsk(it, p, its = {}) {
   const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
     kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(turned(decision.id)), onclick: () => { ui.own[decision.id] = !turned(decision.id); changed(); document.querySelector(`[data-f="${askKey(decision.id)}words"]`)?.focus(); } }, h('span', {}, 'Something else')));
   const words = kind === 'question' && !decision.replaces && (turned(decision.id) || !decision.options.length) && ownWords(askKey(decision.id), 'Your answer', 'Answer', (text) => answer(decision, null, text), true);
-  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, about.detail), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
+  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
+}
+/** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */
+function drawPlainly({ what, plainly }) {
+  if (!plainly) return null;
+  const out = rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
+  return [plainly.does.length > 0 && h('div', { class: 'prose' }, h('ul', {}, plainly.does.map((line) => h('li', {}, h('span', {}, spaced(line.map((one) => one.words || code(one.name)))))))),
+    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after)];
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
 function tickBox(decision, id, ...words) {
