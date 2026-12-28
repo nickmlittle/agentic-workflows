@@ -758,7 +758,7 @@ def test_what_the_owner_reads_before_choosing_is_true_of_merging(new_repo, git):
 
     here.choose("Change what's below", "Merging", "Save").to("Yes, through")
 
-    assert "The lead merges small fixes without asking you." in here.text
+    assert "The lead merges small fixes without asking, and you approve the rest." in here.text
     assert "you still approve every merge" in here.to("No, keep").text
 
 
