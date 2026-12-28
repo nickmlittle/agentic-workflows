@@ -130,7 +130,7 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **Nothing is built in a project until you switch work on there**, each by itself. [Your first piece of work](first-work.md) goes through it from the start. The lead looks up how a fresh copy is got ready and checked, and asks you. Before your yes you see those commands, what the checks leave out, whether work leaves this laptop, what holds an agent, and who may still be open in a terminal. A yes that you write in the talk doesn't count, only the button does. "work: on" beside the project's name shows it again, and switches it off.
 
-**`ae` tries those commands once, before anyone builds.** It does so on your main branch, in a folder beside the project that goes away afterwards, and with the same sandbox as later. Until that has passed no work begins, unless you say to use them as they are. They're kept with the project, so no piece of work can bring others. To change them, ask the lead: you're asked again, and work that has begun keeps what you approved for it.
+**`ae` tries those commands once, before anyone builds.** It does so on your main branch, in a folder beside the project that goes away afterwards, and with the same sandbox as later. Until that has passed no new work begins, unless you say to use them as they are. They're kept with the project, so no piece of work can bring others. To change them, ask the lead: you're asked again, and work that has begun keeps what you approved for it.
 
 **What can't run there is written down with them,** such as tests in a real browser, which crash in the sandbox on a Mac. It stands under "Nobody checked" each time you're asked about a merge.
 

@@ -1546,3 +1546,36 @@ def test_what_was_merged_as_it_was_switched_off_is_said_to_be_merged(killed, the
     assert github.merges == 1
     there.go()
     assert there.work.task["state"] == "done" and github.merges == 1
+
+
+def test_what_is_switched_off_as_it_is_pushed_gets_no_pull_request(there, github, programs):
+    there.approved()
+    programs.before["push"] = lambda: switched_off(there)
+    with pytest.raises(checks.Stopped, match="switched off"):
+        there.merging.merge(there.task)
+    assert not github.pulls and not github.merges
+
+
+def test_what_is_switched_off_before_the_push_is_not_pushed(there, github, git, repo):
+    there.approved()
+    switched_off(there)
+    with pytest.raises(AeError, match="switched off"):
+        there.merging._land_on_github(there.work, repo, there.merging._base(there.work.task, repo), there.work.sha)
+    assert there.work.task["branch"] not in git("ls-remote", "origin", cwd=repo) and not github.pulls
+
+
+def test_once_work_stays_on_this_laptop_what_was_agreed_for_github_is_not_pushed(there, github, git, repo):
+    there.approved()
+    switched_off(there)
+    switched_on(there.store, there.work.task["conversation"], {**there.work.task["agreed"], "lands": "laptop"})
+    there.go()
+    assert not github.pulls and not github.merges
+    assert there.work.task["branch"] not in git("ls-remote", "origin", cwd=repo)
+    now = workflow.next_step(there.work)
+    assert now.do == workflow.OWNER and now.why == workflow.STAYS_BY_NOW
+
+
+def test_once_work_stays_on_this_laptop_nothing_for_github_begins_either(there):
+    there.store.answer(there.store.ask_about(there.task, "work")["id"], ["yes"])
+    switched_on(there.store, there.work.task["conversation"], {**there.work.task["agreed"], "lands": "laptop"})
+    assert workflow.why_not_place(there.work) == workflow.next_step(there.work).why == workflow.STAYS_BY_NOW

@@ -1,9 +1,11 @@
 """A project's checks are tried once, with real git, and nothing of the owner's is touched by it."""
 
 import os
+import shutil
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -41,6 +43,11 @@ def tries(desk, **about):
     desk.trials.begin(asked)
     desk.trials.join()
     return asked, desk.store.decision(asked)["outcome"]["try"]
+
+
+def left_by_a_kill(git, repo):
+    git("worktree", "add", "--detach", "--lock", "--reason", MARK, str(beside(repo)), cwd=repo)
+    return Path(git("rev-parse", "--absolute-git-dir", cwd=beside(repo)).strip())
 
 
 def beside(repo):
@@ -107,23 +114,39 @@ def test_a_worktree_of_the_owner_with_that_name_stays_too(desk, repo, git, ran):
 
 
 def test_one_that_ae_was_killed_in_is_cleared_away(desk, repo, git, ran):  # noqa: F811
-    git("worktree", "add", "--detach", str(beside(repo)), cwd=repo)
-    own = git("rev-parse", "--absolute-git-dir", cwd=beside(repo)).strip()
-    with open(os.path.join(own, MARK), "w") as mark:
-        mark.write("x")
+    left_by_a_kill(git, repo)
     (beside(repo) / "half.txt").write_text("x")
     _, how = tries(desk)
     assert how["state"] == "passed" and not beside(repo).exists()
+    assert "trying" not in git("worktree", "list", cwd=repo)
+
+
+@pytest.mark.parametrize("gone", [["HEAD"], ["HEAD", "commondir"], ["HEAD", "commondir", "gitdir"]])
+@pytest.mark.parametrize("folder", ["whole", "empty", "none"])
+def test_however_far_git_had_come_with_it(gone, folder, desk, repo, git, ran):  # noqa: F811
+    own = left_by_a_kill(git, repo)
+    for name in gone:
+        (own / name).unlink()
+    if folder != "whole":
+        shutil.rmtree(beside(repo))
+    if folder == "empty":
+        beside(repo).mkdir()
+    _, how = tries(desk)
+    assert how["state"] == "passed" and not beside(repo).exists() and not own.exists()
+
+
+def test_a_folder_that_the_owner_put_in_its_place_stays(desk, repo, git, ran):  # noqa: F811
+    left_by_a_kill(git, repo)
+    shutil.rmtree(beside(repo))
+    beside(repo).mkdir()
+    (beside(repo) / "mine.txt").write_text("the owner's")
+    assert tries(desk)[1]["state"] == "failed" and (beside(repo) / "mine.txt").exists()
 
 
 def test_what_a_killed_ae_left_goes_at_the_next_start_also_where_work_is_off(desk, repo, git, ran):  # noqa: F811
     other = repo.with_name("pond-trying-checks")
-    for place, mine in ((beside(repo), True), (other, False)):
-        git("worktree", "add", "--detach", str(place), cwd=repo)
-        if mine:
-            own = git("rev-parse", "--absolute-git-dir", cwd=place).strip()
-            with open(os.path.join(own, MARK), "w") as mark:
-                mark.write("x")
+    left_by_a_kill(git, repo)
+    git("worktree", "add", "--detach", "--lock", "--reason", "Mine", str(other), cwd=repo)
     again = Trials(desk.store, Merging(desk.store, lambda task: None), desk.over.append)
     again.join()
     assert not beside(repo).exists() and other.exists() and (repo / ".git").is_dir()
@@ -161,6 +184,23 @@ def test_switching_it_off_ends_a_try_and_it_leaves_no_answer(desk, repo, ran):  
     assert desk.store.decision(asked)["outcome"]["try"]["state"] == "going"
     with pytest.raises(AeError):
         desk.trials.again(asked)
+    # The same yes from a second tab, or one that arrives late.
+    ran.commands.clear()
+    desk.trials.begin(asked)
+    desk.trials.join()
+    assert not ran.commands and not beside(repo).exists()
+
+
+def test_checks_that_failed_are_not_tried_again_once_it_is_off(desk, ran):  # noqa: F811
+    ran.why = "It ended with 1."
+    asked, how = tries(desk)
+    assert how["state"] == "failed"
+    desk.store.switch_off(desk.store.project_of(desk.chat)["id"])
+    ran.commands.clear()
+    with pytest.raises(AeError, match="no checks there"):
+        desk.trials.again(asked)
+    desk.trials.join()
+    assert not ran.commands and desk.store.decision(asked)["outcome"]["try"]["state"] == "failed"
 
 
 def test_whoever_stops_one_does_not_wait_for_another_projects(desk, repo, home, ran):  # noqa: F811

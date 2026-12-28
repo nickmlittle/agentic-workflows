@@ -543,8 +543,9 @@ class Merging:
 
     def _must_be_on(self, task: str) -> None:
         """Right before what can't be taken back, as the owner can have switched work off since it began."""
-        if not self.store.work(task).switch:
-            raise checks.Stopped(workflow.OFF_HERE)
+        why = workflow.why_not_here(self.store.work(task))
+        if why:
+            raise checks.Stopped(why)
 
     def _hold(self, task: str, error: AeError) -> None:
         """So that it isn't tried over and over. The owner lets it go on."""
@@ -560,6 +561,7 @@ class Merging:
             _push(main, task, sha)
         pull = next((one for one in pulls if one["state"] == "OPEN"), None)
         if not pull:
+            self._must_be_on(task["id"])
             with timed(self.store, "pull request", task=task["id"]):
                 pull = self._open(repo, task, main)
         with timed(self.store, "github", task=task["id"]):

@@ -7,6 +7,8 @@ nothing. What came of it is kept with the owner's yes, and nothing is built befo
 
 from __future__ import annotations
 
+import os
+import shutil
 import threading
 import traceback
 from contextlib import suppress
@@ -18,14 +20,17 @@ from ae.errors import AeError
 from ae.rules import decisions
 from ae.service import checks, workers
 from ae.service.known import with_folders
-from ae.service.merging import Merging, _own, _read, _tip, why_not_passed
+from ae.service.merging import Merging, _read, _tip, why_not_passed
 from ae.service.store import Store
 from ae.service.times import timed
 from ae.worktrees import Worktree, _git, _without_hooks
 
 Row = dict[str, Any]
 
-MARK = "ae-trying"  # in the worktree's own git folder, so that nobody else's is ever removed
+# Why it's locked, as git keeps it. git writes that before anything else of the worktree, so also where ae
+# is killed half-way it shows whose it is, and nobody else's is ever removed.
+MARK = "ae is trying the checks here, and removes this afterwards"
+STOPS_WITHIN = 10  # seconds. A fetch can take longer, and once that's over nothing is run any more.
 KEPT = 4_000  # letters of what they said, from the end
 
 
@@ -69,7 +74,7 @@ class Trials:
         self.begin(decision)
 
     def stop(self, project: str) -> None:
-        """Nothing of it runs any more once this is done."""
+        """None of its commands runs any more once this is done."""
         for decision in list(self._going):
             if self.store.decision(decision)["project"] == project:
                 self._stop(decision)
@@ -93,19 +98,16 @@ class Trials:
             thread, stop = self._going.get(decision, (None, None))
         if thread and stop:
             stop.set()
-            thread.join()
+            thread.join(STOPS_WITHIN)
 
     def _clear_what_was_left(self) -> None:
         """By an ae that was killed in the middle of a try, also where nothing is tried any more."""
         with self._one, suppress(AeError, OSError):
             for project in with_folders(self.store.state()["projects"])[0]:
                 for one in project["folders"]:
-                    tree = _tree(Path(one["path"]))
-                    if one["repository"] and self._is_aes(tree):
-                        self._remove(tree)
-
-    def _is_aes(self, tree: Worktree) -> bool:
-        return tree.folder.exists() and worktrees._is_ours(tree) and bool(_read(_own(tree) / MARK))
+                    if one["repository"]:
+                        with suppress(AeError, OSError):
+                            self._clear(_tree(Path(one["path"])))
 
     def _counts(self, decision: str) -> bool:
         on = self.store.switched(self.store.decision(decision)["project"])
@@ -144,7 +146,8 @@ class Trials:
                 self._over(self.store.decision(decision))
 
     def _try(self, yes: Row, stop: threading.Event) -> Row:
-        if stop.is_set():
+        # Asked here, once `stop` knows of it: whoever switches it off does that first, and then stops what goes on.
+        if stop.is_set() or not self._counts(yes["id"]):
             raise checks.Stopped
         about = yes["about"]
         like = {"id": None, "conversation": yes["conversation"], "agreed": about}
@@ -152,6 +155,8 @@ class Trials:
         base = self._merging._base(like, main)
         sha = _tip(main, base.main_ref)
         seconds, said = 0.0, ""
+        if stop.is_set():
+            raise checks.Stopped
         tree = self._make(main, sha)
         try:
             for step, command, network in (("setup", about["setup"], True), ("checks", about["checks"], about["network"])):
@@ -175,22 +180,52 @@ class Trials:
     def _make(self, main: Path, sha: str) -> Worktree:
         """Beside the project, as the worktrees for real work are."""
         tree = _tree(main)
+        self._clear(tree)
         if tree.folder.exists():
-            if not self._is_aes(tree):
-                raise AeError(f"{tree.folder} is there already, and ae didn't make it.", "Move it away, and try again.")
-            self._remove(tree)
+            raise AeError(f"{tree.folder} is there already, and ae didn't make it.", "Move it away, and try again.")
         # Forced, as git may still know of one there whose folder is gone. Pruning would also forget the owner's own.
-        _git(main, *_without_hooks(main), "worktree", "add", "--force", "--quiet", "--detach", str(tree.folder), sha)
-        (_own(tree) / MARK).write_text("ae made this to try the project's checks once.\n", encoding="utf-8")
+        _git(main, *_without_hooks(main), "worktree", "add", "--force", "--quiet", "--detach", "--lock", "--reason", MARK,
+             str(tree.folder), sha)
         return tree
+
+    def _clear(self, tree: Worktree) -> None:
+        """What an ae that was killed left there, however far git had come with it."""
+        own = _left(tree)
+        if not own:
+            return
+        if tree.folder.exists():
+            worktrees._wait_until_unused(tree.folder)
+        with suppress(AeError, OSError):
+            self._remove(tree)
+        for half in (tree.folder, own):  # git doesn't remove what it hadn't finished
+            if half.exists():
+                shutil.rmtree(half)
 
     def _remove(self, tree: Worktree) -> None:
         worktrees._wait_until_unused(tree.folder)
-        worktrees._remove(tree, lambda line: None, "--force")
+        worktrees._remove(tree, lambda line: None, "--force", "--force")  # twice, as it's locked
 
 
 def _tree(main: Path) -> Worktree:
     return Worktree(main.name, "", main, main.with_name(f"{main.name}-trying-checks"))
+
+
+def _left(tree: Worktree) -> Path | None:
+    """What git keeps of the one that ae made there. None if there's none, or if someone else's folder is there now."""
+    found = worktrees._git_folders(tree.main)
+    for own in (found[1] / "worktrees").glob("*") if found else ():
+        at = _read(own / "gitdir").strip()  # empty if git hadn't come that far
+        if _read(own / "locked").strip() != MARK or at and not _same(own / at, tree.folder / ".git"):
+            continue
+        if not tree.folder.exists() or tree.folder.is_dir() and not any(tree.folder.iterdir()):
+            return own
+        says = _read(tree.folder / ".git").removeprefix("gitdir:").strip()
+        return own if says and _same(tree.folder / says, own) else None
+    return None
+
+
+def _same(one: Path, other: Path) -> bool:
+    return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
 
 
 def _failed(why: str) -> Row:

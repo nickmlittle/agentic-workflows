@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import { $, button, fresher, h, marked, opens, redraw, spin, ui } from './kit.js';
 import * as rules from './rules.js';
-import { fact, facts, sec, toolsThere } from './work.js';
+import { begunIn, fact, facts, sec, toolsThere } from './work.js';
 import { long } from './work-rules.js';
 
 let page; // what `page.js` gives
@@ -19,7 +19,7 @@ function look(project, again = false) {
   api.get('building', { project }).then((told) => { seen.set(project, told); page.changed(); }).catch(() => { if (!seen.get(project)) seen.delete(project); });
   return seen.get(project);
 }
-export const sigOf = (project) => [seen.get(project), toolsThere()];
+export const sigOf = (project) => [seen.get(project), toolsThere(), begunIn(project)];
 
 const names = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
 const command = (words, text) => h('div', {}, h('span', { class: 'muted' }, words), h('pre', { class: 'exact' }, text));
@@ -51,10 +51,10 @@ const tail = (said) => said.trim().split('\n').slice(-8).join('\n');
 /** How the try of the checks went, with what can be done about it. */
 function tried(yes, state) {
   const how = yes.outcome.try || {}, off = Boolean(ui.down);
-  if (state === 'going') return h('p', { class: 'prose' }, spin(), ` ae tries that once now${how.step === 'setup' ? ', and is getting a copy ready' : how.step === 'checks' ? ', and is running the checks' : ''}. Nothing is built before it's over.`);
+  if (state === 'going') return h('p', { class: 'prose' }, spin(), ` ae tries that once now${how.step === 'setup' ? ', and is getting a copy ready' : how.step === 'checks' ? ', and is running the checks' : ''}. Nothing new is begun before it's over.`);
   if (state === 'passed') return how.state && h('p', { class: 'muted' }, `ae tried that once, and it passed${how.seconds ? ` in ${long(how.seconds)}` : ''}.`);
   return [h('p', { class: 'prose' }, `ae tried that once, before anything was changed, and it didn't pass. ${how.why || ''}`), how.said?.trim() && h('pre', { class: 'exact' }, tail(how.said)),
-    state === 'anyway' ? h('p', { class: 'muted' }, 'You said to use it as it is. Work can fail on this too.') : h('p', { class: 'muted' }, 'Nothing is built until this is settled. The lead knows, and can find out why.'),
+    state === 'anyway' ? h('p', { class: 'muted' }, 'You said to use it as it is. Work can fail on this too.') : h('p', { class: 'muted' }, 'Nothing new is begun until this is settled. The lead knows, and can find out why.'),
     h('div', { class: 'do' }, button('Try it again', () => page.tell('retry', { decision: yes.id, part: 'try' }), 'solid', { disabled: off, 'data-f': `${yes.id}again` }), state === 'failed' && button('Use it as it is', () => page.tell('anyway', { decision: yes.id }), 'solid', { disabled: off, 'data-f': `${yes.id}anyway` }))];
 }
 
@@ -68,7 +68,7 @@ export function draw(it) {
     return h('div', { class: 'ask', role: 'group', 'aria-label': decision.question }, marked('●', 'you', h('h3', {}, decision.question), h('div', { class: 'body' },
       h('p', { class: 'prose' }, on ? 'It\'s for what\'s proposed from now on. Work that has begun keeps what you approved.' : 'Agents then build here what you approve, one piece at a time over all your projects. Nothing is merged without your yes to that exact commit.'),
       sec('How it\'s done here', how(about)), !on && holds(told), more.length > 0 && sec('In this project now', facts(more)),
-      h('p', { class: 'prose' }, about.setup || about.checks ? 'After a yes, ae tries this once in a folder of its own. Nothing is built before it has passed.' : 'There\'s nothing to try first.'),
+      h('p', { class: 'prose' }, about.setup || about.checks ? 'After a yes, ae tries this once in a folder of its own. Nothing new is begun before it has passed.' : 'There\'s nothing to try first.', !on && begunIn(decision.project) && ' Work that had begun here goes on at once, with the commands that you approved for it.'),
       h('div', { class: 'do' }, decision.options.map((one) => button(one.label, () => page.answer(decision, [one.id]), one.id === 'yes' ? 'solid yes' : 'solid', { disabled: off, 'data-f': `${decision.id}${one.id}` }))),
       h('p', { class: 'muted' }, on ? 'Or tell the lead what should be different.' : 'It\'s for this project only, and you can switch it off again at the top. Or tell the lead what should be different.'))));
   }
@@ -76,7 +76,7 @@ export function draw(it) {
   if (!yes) return marked('-', '', opens(it.id, `${decision.question} ${rules.answered(decision)}`, 'Show', h('div', { class: 'did' }, how(about))));
   if (!counts) return marked('-', '', opens(it.id, `You switched work on in ${about.repo}. That doesn't count any more`, 'Show', h('div', { class: 'did' }, how(about))));
   if (state === 'passed' || state === 'anyway') return marked(state === 'passed' && about.checks ? '✓' : '-', '', opens(it.id, `Work is on in ${about.repo}${state === 'anyway' ? ', with checks that didn\'t pass' : about.checks ? ', and its checks passed' : ', without checks'}`, 'Show', h('div', { class: 'did' }, how(about), tried(decision, state))));
-  return h('div', { class: 'ask' }, marked(state === 'going' ? spin() : '!', state === 'going' ? '' : 'bad', h('h3', {}, state === 'going' ? `Trying ${about.repo} once` : `Nothing can be built in ${about.repo} yet`), h('div', { class: 'body' }, tried(decision, state))));
+  return h('div', { class: 'ask' }, marked(state === 'going' ? spin() : '!', state === 'going' ? '' : 'bad', h('h3', {}, state === 'going' ? `Trying ${about.repo} once` : `Nothing new can begin in ${about.repo} yet`), h('div', { class: 'body' }, tried(decision, state))));
 }
 
 /* The panel. Its button is beside the project's name */

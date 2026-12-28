@@ -58,6 +58,8 @@ TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 
 LANDS = ("laptop", "github")
 OFF_HERE = "Work is switched off in this project."
+STAYS_BY_NOW = ("Work in this project stays on this laptop by now, and this was agreed for GitHub. "
+                "Have the lead propose it again.")
 BEING_TRIED = "The project's checks are being tried once, before anyone begins."
 TRIES = 3
 # Not every end counts as a try, such as a limit. But no stage begins more often than this without the owner.
@@ -644,8 +646,19 @@ def _why_not_now(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if why_not_here(work):
+        return why_not_here(work)
     if not work.task["base"]:
         return "It has no worktree yet."
+    return ""
+
+
+def why_not_here(work: Work) -> str:
+    """Why the project itself doesn't let it go on, also where it had begun already."""
+    if not work.switch:
+        return OFF_HERE
+    if work.switch["about"].get("lands") == "laptop" and work.task["agreed"].get("lands") == "github":
+        return STAYS_BY_NOW
     return ""
 
 
@@ -658,6 +671,8 @@ def why_not_place(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if why_not_here(work):
+        return why_not_here(work)
     if work.task["held"]:
         return work.task["held"]
     waits = why_not_yet(work.switch)
@@ -1066,6 +1081,8 @@ def next_step(work: Work) -> Step:
     if not task["base"]:
         if task["held"]:
             return Step(OWNER, None, task["held"])
+        if why_not_here(work):
+            return Step(OWNER, None, why_not_here(work))
         waits = why_not_yet(work.switch)
         return Step(TRYING, None, waits) if waits else Step(PLACE)
     unknown = _unknown(work)
@@ -1075,6 +1092,8 @@ def next_step(work: Work) -> Step:
         return Step(unknown, name)
     if last and not why_not_finish(work, name, work.sha):
         return Step(FINISH, name)
+    if why_not_here(work):
+        return Step(OWNER, name, why_not_here(work))
     if not why_not_skip(work, name):
         return Step(SKIP_IT, name, "" if _chose(work, SKIP) == YES else "Nothing had to be fixed.")
     if not why_not_round(work):

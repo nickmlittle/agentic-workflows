@@ -534,3 +534,44 @@ def test_the_owner_sees_who_may_be_open_in_a_terminal_and_never_what_is_in_a_sec
 
     monkeypatch.setattr(agents, "everyone", broken)
     assert office.team.building(office.store.project_of(chat)["id"])["terminal"] == []
+
+
+def test_off_is_off_also_when_the_owner_said_yes_more_than_once(office, chat, on, ran):  # noqa: F811
+    lead, project = office.lead(chat), office.store.project_of(chat)["id"]
+    switch_on(office, lead, checks="make other")
+    propose(lead)
+    office.answer(office.question("work"), ["yes"])
+    office.worker()
+    before = len(office.tools.opened)
+    office.team.switch_off(project)
+    time.sleep(0.5)
+    assert office.store.switched(project) == {} and len(office.tools.opened) == before
+    assert not office.store.tasks()[0]["state"] == "done" and not office.store.work(office.store.tasks()[0]["id"]).going
+
+
+def test_off_closes_an_open_question_about_it(office, chat, ran):  # noqa: F811
+    office.lead(chat).uses("offer_work", checks="make check", setup="", lands="laptop")
+    asked = office.question("switch")
+    office.team.switch_off(office.store.project_of(chat)["id"])
+    with pytest.raises(AeError):
+        office.answer(asked, ["yes"])
+    assert not ran.commands and not office.store.switched(office.store.project_of(chat)["id"])
+
+
+def test_off_stops_the_agent_at_once_and_the_try_too(office, chat, on, ran):  # noqa: F811
+    lead, begun, go = office.lead(chat), threading.Event(), threading.Event()
+    propose(lead)
+    office.answer(office.question("work"), ["yes"])
+    worker = office.worker()
+    ran.does = lambda folder: (begun.set(), go.wait(20))
+    lead.uses("offer_work", checks="make other")
+    office.answer(office.question("switch"), ["yes"])
+    assert begun.wait(20)
+    off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
+    off.start()
+    assert worker._over.wait(10) and off.is_alive()
+    (_, stop), = office.team.works.trials._going.values()
+    assert stop.wait(5)
+    go.set()
+    off.join(20)
+    assert not off.is_alive() and not office.team.works.trials._going

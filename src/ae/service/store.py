@@ -523,7 +523,10 @@ class Store:
                 now = _now()
                 self._add(
                     "decision", project=project, conversation=next(iter(on.values()))["conversation"], kind=decisions.SWITCH,
-                    question=switch.OFF_AGAIN, about={"ends": [one["id"] for one in on.values()]},
+                    question=switch.OFF_AGAIN, about={"ends": [
+                        # All of them. Without the last one, the one before it would count again.
+                        one["id"] for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'",
+                                                       project, decisions.SWITCH) if one["choices"] == [decisions.YES]]},
                     options=[{"id": decisions.OFF, "label": "Switch it off", "detail": ""}], many=False, pick=[],
                     pick_why="", state="answered", why="", choices=[decisions.OFF], words="", asked=now, answered=now,
                     told=now,

@@ -130,10 +130,10 @@ class Works:
         """Nothing of any work there goes on, and what goes on now is stopped. All that's there stays, and once
         it's on again it goes on from there."""
         self.store.switch_off(project)  # first, so that nothing begins meanwhile
-        self.trials.stop(project)
         with self._instead():
             for one in self.store.tasks(project):
                 self._stop_agent(one["id"], switch.OFF_AGAIN)
+        self.trials.stop(project)  # last, as that can take a moment
 
     def _have_been_tried(self, yes: Row) -> None:
         self.wake()
