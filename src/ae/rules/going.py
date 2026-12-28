@@ -1,12 +1,15 @@
-"""One piece of work as it goes on: whose turn it is, what each agent is asked, what comes of its
-report, and how it's going, in words.
+"""Pieces of work as they go on: whose turn it is, what each agent is asked, what comes of its report,
+and how it's going, in words.
 
 What comes next is in `workflow`, and what an agent may do in `worker`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+import re
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import worker, workflow
@@ -27,15 +30,120 @@ LONGEST_CHECKS = 8_000  # letters of what the checks said, from the end
 LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent gets it
 
 
-def turn(works: Iterable[Work]) -> Work | None:
-    """The one piece of work that goes on. What has begun comes first, and then what was approved first.
+# Who goes on. All the others wait, and say what for.
 
-    It keeps its turn while it waits for the owner.
+MOST = 3  # pieces of work at once, over all projects
+MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
+PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
+COUNTED = ("no", "one", "two", "three")
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Whether a piece of work may go on now, and if not what it waits for."""
+
+    goes: bool
+    what: str = ""
+    words: str = ""
+
+
+def turns(
+    works: Iterable[Work], in_a_project: int, busy: Collection[str] = (), holds: Collection[str] = (),
+    rests: Collection[str] = (), touches: Mapping[str, str] = MappingProxyType({}),
+) -> dict[str, Turn]:
+    """For each piece of work that wants to go on, by its id. One that only waits for the owner isn't there.
+
+    `busy` are those of which something is at work right now, so they have a place whatever else is
+    so. `holds` had one until now, and keep it for as long as they want to go on. `rests` are those that
+    can't go on by themselves, though the records don't say so, such as at a usage limit. `touches` is
+    what their tickets say that they change.
+
+    An approved merge comes first, then what has begun, and then what was approved first.
     """
-    works = [one for one in works if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
-    begun = [one for one in works if has_begun(one)]
-    ready = [one for one in works if workflow.approved(one)]
-    return min(begun or ready, key=approved_at, default=None)
+    works = sorted((one for one in works if one.task["state"] not in (workflow.DONE, workflow.DROPPED)), key=approved_at)
+    before = {one.task["id"]: works[:number] for number, one in enumerate(works)}
+    wants = [one for one in works if one.task["id"] in busy or (_needs_a_place(one) and one.task["id"] not in rests)]
+    wants.sort(key=lambda one: (
+        one.task["id"] not in busy, one.task["id"] not in holds, not _lands(one), not has_begun(one), approved_at(one)))
+    going: list[Work] = []
+    found = {}
+    for one in wants:
+        id = one.task["id"]
+        found[id] = Turn(True) if id in busy else _in_the_way(one, going, works, before[id], in_a_project, touches)
+        if found[id].goes:
+            going.append(one)
+    return found
+
+
+def _in_the_way(
+    work: Work, going: Sequence[Work], works: Sequence[Work], before: Sequence[Work], in_a_project: int,
+    touches: Mapping[str, str],
+) -> Turn:
+    beside = [one for one in going if one.task["project"] == work.task["project"]]
+    if _lands(work):
+        for one in beside:
+            if _lands(one):
+                return Turn(False, LANDING, f"It waits until {_called(one)} is merged.")
+    if not has_begun(work):
+        for one in works:
+            first = has_begun(one) or one in going or (one in before and workflow.approved(one))
+            if one is not work and first and _place_of(one) == _place_of(work):
+                part = both_touch(touches.get(one.task["id"], ""), touches.get(work.task["id"], ""))
+                if part:
+                    return Turn(False, TOUCHES, f"It waits until {_called(one)} is over, as both change {part}.")
+    if len(beside) >= in_a_project or len(going) >= MOST:
+        others, where = (beside, " in this project") if len(beside) >= in_a_project else (going, "")
+        if len(others) == 1:
+            return Turn(False, PLACE, f"It waits its turn, until {_called(others[0])} is over or waits for you.")
+        count = COUNTED[len(others)] if len(others) < len(COUNTED) else str(len(others))
+        return Turn(False, PLACE, f"It waits its turn. {count.capitalize()} others{where} are at it now.")
+    return Turn(True)
+
+
+def _needs_a_place(work: Work) -> bool:
+    """Not to wait for the owner, nor to ask them whether it may start."""
+    if not has_begun(work) and not workflow.approved(work):
+        return False
+    now = workflow.next_step(work).do
+    return now not in (workflow.OWNER, workflow.OVER) and (now != workflow.ASK or workflow.approved(work))
+
+
+def _lands(work: Work) -> bool:
+    """Whether it's being merged, or would be next. Also if nobody knows what came of that yet."""
+    stage = work.stage
+    return bool(stage) and stage["plan"]["role"] == workflow.AE and workflow.next_step(work).do in (
+        workflow.START, workflow.RUNNING, workflow.LOOK_AT_IT, workflow.FINISH)
+
+
+def _place_of(work: Work) -> tuple[str, str]:
+    return work.task["project"], work.task["agreed"]["repo"]
+
+
+def _called(work: Work) -> str:
+    return f'"{work.task["title"]}"'
+
+
+def both_touch(one: str, other: str) -> str:
+    """The first part that two tickets both say they change, or empty. A folder has all that's in it, and a
+    file can be named with or without where it is."""
+    for mine in _parts(one):
+        for theirs in _parts(other):
+            short, long = sorted((mine, theirs), key=len)
+            if short in (long[:len(short)], long[-len(short):]) and (len(short) == len(long) or len(short) == 1):
+                return "/".join(long)
+    return ""
+
+
+def _parts(touches: str) -> list[list[str]]:
+    """As people write them: "the refund screen, `page.js`; docs"."""
+    named = (re.sub(r"^(the|an?) ", "", one.strip(" .`'\"")) for one in re.split(r"[,;:\n]|\band\b", touches.lower()))
+    return [parts for parts in ([part for part in re.split(r"[/\\]", one) if part] for one in named) if parts]
+
+
+def tests_wait(others: Sequence[str]) -> dict[str, str]:
+    """For work whose checks wait until those of others are over, by their titles."""
+    names = " and ".join(f'"{one}"' for one in others)
+    return {"for": TESTS, "words": f"Its tests wait until those of {names} are over."}
 
 
 def has_begun(work: Work) -> bool:
@@ -325,12 +433,12 @@ NEXT = {
 }
 
 
-def in_a_line(work: Work, has_turn: bool = True) -> str:
+def in_a_line(work: Work) -> str:
     """One piece of work, as in a list."""
-    return f"- {_short(work.task['id'])} {work.task['title']} (ticket {work.task['ticket']}): {_now(work, has_turn)}"
+    return f"- {_short(work.task['id'])} {work.task['title']} (ticket {work.task['ticket']}): {_now(work)}"
 
 
-def _now(work: Work, has_turn: bool) -> str:
+def _now(work: Work) -> str:
     task = work.task
     if task["state"] == workflow.DONE:
         return "done and merged"
@@ -340,21 +448,21 @@ def _now(work: Work, has_turn: bool) -> str:
         asked = [one for one in work.decisions if one["kind"] == WORK]
         answer = answer_to(asked[-1]) if asked and asked[-1]["state"] == "answered" else ""
         return f"not approved. The owner said: {answer}" if answer else "waits for the owner's approval"
-    if not has_turn:
-        return "approved, and waits until the work before it is over"
-    now = workflow.next_step(work)
+    now, turn = workflow.next_step(work), task.get("turn") or {}
     stage = f"{now.stage}: " if now.stage else ""
+    if turn and turn["for"] != TESTS:
+        return f"{stage or 'approved. '}{turn['words']}"
     waits = workflow.why_it_waits(work)
     if waits or now.do == workflow.OWNER:
         return f"{stage}waits for the owner. {waits or now.why}"
-    return stage + NEXT[now.do]
+    return f"{stage}{NEXT[now.do]}{'. ' + turn['words'] if turn else ''}"
 
 
-def described(work: Work, has_turn: bool = True) -> str:
+def described(work: Work) -> str:
     """All of one, with what was found and checked."""
     task, agreed = work.task, work.task["agreed"]
     parts = [
-        in_a_line(work, has_turn),
+        in_a_line(work),
         f"What was agreed: {agreed['what']}",
         _listed("It's right when:", agreed["right"]),
         *([_listed("What isn't part of it:", agreed["not"])] if agreed.get("not") else []),

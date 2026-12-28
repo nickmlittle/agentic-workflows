@@ -210,7 +210,7 @@ class Desk:
     def _work(self, given: Given) -> str:
         if given.get("work"):
             work = self._store.work(self._its_work(given["work"]))
-            return going.described(work, _has_turn(self._store, work.task["id"]))[:LONGEST]
+            return going.described(work)[:LONGEST]
         return "\n".join(in_lines(self._store, self._project["id"]))[:LONGEST] or "There's no work yet."
 
     def _propose_work(self, given: Given) -> str:
@@ -344,13 +344,7 @@ class Desk:
 def in_lines(store: Store, project: str) -> list[str]:
     """How each piece of the project's work is doing."""
     rows = store.tasks(project)
-    return [going.in_a_line(store.work(one["id"]), _has_turn(store, one["id"])) for one in rows]
-
-
-def _has_turn(store: Store, task: str) -> bool:
-    over = (workflow.DONE, workflow.DROPPED)
-    now = going.turn(store.work(one["id"]) for one in store.tasks() if one["state"] not in over)
-    return now is None or now.task["id"] == task
+    return [going.in_a_line(store.work(one["id"])) for one in rows]
 
 
 def usual_choice(tool: str, role: str) -> settings.Choice:

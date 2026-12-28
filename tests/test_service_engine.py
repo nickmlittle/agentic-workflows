@@ -386,19 +386,6 @@ def test_a_change_of_what_was_agreed_shuts_the_network_again(approved):
 # One at a time
 
 
-def test_a_second_piece_of_work_waits_until_the_first_is_over(approved):
-    second = approved.propose("The pond")
-    approved.goes_on()
-    approved.answer("work", "yes")
-    approved.goes_on()
-    assert approved.store.work(second).task["base"] is None  # also while the first waits for the owner
-    assert approved.question("merge")["task"] == approved.task
-    approved.answer("merge", "yes")
-    approved.goes_on()
-    assert approved.work.task["state"] == "done"
-    assert approved.question("merge")["task"] == second
-
-
 def test_stopping_the_first_for_good_lets_the_second_begin(approved):
     second = approved.propose("The pond")
     approved.goes_on()
@@ -983,7 +970,7 @@ def test_carrying_on_does_not_stop_an_agent_that_had_just_begun(approved):
     pressed(approved, asked, "again")
     approved.works.go_on()
     assert approved.store.decision(asked["id"])["told"]
-    assert approved.work.going["id"] == going and approved.works._agent
+    assert approved.work.going["id"] == going and approved.agent
 
 
 def test_a_choice_for_one_stage_changes_nothing_once_it_is_done(approved):
@@ -991,7 +978,7 @@ def test_a_choice_for_one_stage_changes_nothing_once_it_is_done(approved):
     approved.commit(session.start.folder, "gate.txt", "shut\n")
     approved.tools.does = lambda session, text: approved.asked.append((session, text))
     approved.reports(session, BUILT)
-    approved.works._agent._worker.wait(10)
+    approved.agent._worker.wait(10)
     approved.works.go_on()
     assert approved.work.going["role"] == "reviewer"
     going, tools = approved.work.going["id"], [one["plan"]["tool"] for one in approved.work.stages]
@@ -1209,7 +1196,7 @@ def reviewing(bench, slow):
 
     bench.tools.does = does
     bench.works.go_on()
-    bench.until(lambda: not bench.works._agent)  # the builder
+    bench.until(lambda: not bench.agent)  # the builder
     reviewer = bench.begins()
     bench.until(lambda: slow.began.is_set() and bench.store.has_worked(bench.work.last["id"]))
     bench.tools.does = quick
@@ -1227,10 +1214,10 @@ def test_they_run_beside_the_reviewer_in_the_worktree_while_it_reads_in_a_copy(a
     assert git("rev-parse", "HEAD", cwd=copy) == approved.work.sha and git("status", "--porcelain", cwd=copy) == ""
     assert approved.works.does(approved.task) == "Running the checks: make check"
     slow.go.set()
-    approved.until(lambda: not approved.works._beside)
+    approved.until(lambda: not approved.beside)
     assert checks_of(approved) == [(approved.work.sha, True)] and approved.work.going  # kept before the review is over
     approved.works.go_on()
-    assert not approved.works._beside and len(ran.commands) == 1
+    assert not approved.beside and len(ran.commands) == 1
     approved.reviews(reviewer, "first review")
     approved.goes_on()
     assert not copy.exists() and approved.question("merge")
@@ -1241,7 +1228,7 @@ def test_they_run_beside_the_reviewer_in_the_worktree_while_it_reads_in_a_copy(a
 def test_a_review_that_is_over_first_waits_for_them_and_nothing_else_begins(approved, slow):
     reviewer = reviewing(approved, slow)
     approved.reviews(reviewer, "first review")
-    approved.until(lambda: not approved.works._agent)
+    approved.until(lambda: not approved.agent)
     approved.works.go_on()
     assert workflow.next_step(approved.work).do == "look" and not approved.open_questions()
     assert approved.works.does(approved.task) == "Running the checks: make check"
@@ -1255,12 +1242,12 @@ def test_whatever_ends_the_work_ends_both(approved, slow, how, review_is_over):
     reviewer = reviewing(approved, slow)
     if review_is_over:
         approved.reviews(reviewer, "first review")
-        approved.until(lambda: not approved.works._agent)
+        approved.until(lambda: not approved.agent)
     {"hold": lambda: approved.works.hold(approved.task), "close": approved.works.close, "killed": approved.killed,
      "drop": lambda: approved.works.drop(approved.task),
      "change": lambda: approved.works.change(approved.task, title="The green gate")}[how]()
     assert slow.ended == ["make check"] and reviewer._over.is_set()
-    assert not approved.works._agent and not approved.works._beside
+    assert not approved.agent and not approved.beside
     assert checks_of(approved) == [] and not approved.work.going
 
 
@@ -1270,7 +1257,7 @@ def test_after_a_stop_only_what_was_not_done_is_done_again(approved, slow, ran, 
     reviewer = reviewing(approved, slow)
     if review_is_over:
         approved.reviews(reviewer, "first review")
-        approved.until(lambda: not approved.works._agent)
+        approved.until(lambda: not approved.agent)
     else:
         slow.go.set()
         approved.until(lambda: checks_of(approved))
@@ -1307,7 +1294,7 @@ def test_what_checks_that_were_cut_off_left_goes_to_the_next_builder(approved, s
     (approved.folder / "half.txt").write_text("a test was writing this")
     if review_is_over:
         approved.reviews(reviewer, "first review")
-        approved.until(lambda: not approved.works._agent)
+        approved.until(lambda: not approved.agent)
     {"stopped": lambda: approved.works.hold(approved.task), "ae ends": approved.again, "ae is killed": approved.killed}[how]()
     slow.go.set()
     builds, approved.finds = approved.builds, [[], []]
@@ -1328,7 +1315,7 @@ def test_what_checks_that_were_cut_off_left_goes_to_the_next_builder(approved, s
 def test_letting_it_go_on_while_both_are_going_stops_neither(approved, slow):
     reviewer = reviewing(approved, slow)
     approved.works.carry_on(approved.task)
-    assert not slow.ended and approved.works._beside and not reviewer._over.is_set()
+    assert not slow.ended and approved.beside and not reviewer._over.is_set()
     slow.go.set()
     approved.reviews(reviewer, "first review")
     approved.goes_all_the_way()
@@ -1360,7 +1347,7 @@ def test_what_the_checks_leave_goes_to_the_next_builder_and_the_reviewer_never_s
     reviews, builds = approved.reviews, approved.builds
 
     def then(session, stage):
-        approved.until(lambda: not approved.works._beside and checks_of(approved) or stage != "first review")
+        approved.until(lambda: not approved.beside and checks_of(approved) or stage != "first review")
         seen.append(git("status", "--porcelain", cwd=session.start.folder))
         reviews(session, stage)
 
@@ -1430,7 +1417,7 @@ def test_a_worktree_that_is_gone_is_asked_about_and_not_tried_over_and_over(appr
     folder = session.start.folder
     folder.rename(folder.with_name("elsewhere"))
     session.crashes()
-    approved.until(lambda: not approved.works._agent)
+    approved.until(lambda: not approved.agent)
     approved.goes_on()
     asked = approved.question("held")
     assert str(folder) in asked["question"]

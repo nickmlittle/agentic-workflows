@@ -5,7 +5,11 @@ that moment leaves. That's before each save, each program, each start of an agen
 of what an agent does. What was changed just before is in it, so it's after each of those too.
 Then ae starts from each copy, and has to get to the same end.
 
-`AE_EVERY_MOMENT=1` tries all of them. Otherwise it's a part, which is another one each day.
+Once more with three pieces of work, two in one project. There an agent only does something while ae itself
+does nothing, so that a copy is never made halfway through what another one does.
+
+`AE_EVERY_MOMENT=1` tries all of them, and of three at once a good part. Otherwise it's a few, which are others
+each day.
 """
 
 import copy
@@ -17,7 +21,7 @@ import sqlite3
 import threading
 
 import pytest
-from simulated_work import BUILT, Bench
+from simulated_work import BUILT, FINE, Bench, Several
 from test_service_merging import commit, github, programs, ran  # noqa: F401
 
 from ae import process, sessions
@@ -28,6 +32,7 @@ pytestmark = pytest.mark.git
 
 EVERY = 1 if os.environ.get("AE_EVERY_MOMENT") else 40
 PARTS = 4 if EVERY == 1 else 2  # side by side
+EVERY_OF_THREE = 12 if EVERY == 1 else 240
 
 
 def _also_read_only(remove, path, _):
@@ -225,6 +230,115 @@ class Eventful(Killable):
         assert self.ticket.status == "done" and work.task["tidied"] == "yes" and not self.folder.exists()
 
 
+class Three(Several, Killable):
+    """Two in one project and one in another. The owner says yes to all that's asked, at once."""
+
+    def begin(self, lands, github):  # noqa: F811
+        super().begin(lands, github)
+        self.other = self.repo.with_name("pond")
+        shutil.copytree(self.repo, self.other)
+        if github:
+            self.git("remote", "remove", "origin", cwd=self.other)
+
+    def propose(self, lands):
+        self.wants("The gate", self.repo, "gate", lands=lands)
+        self.wants("The shed", self.repo, "shed", lands=lands)
+        self.wants("The pond", self.other, "gate")
+
+    def open(self):
+        super().open()
+        self.there, self.may = set(), set()  # agents that wait at the gate, and those that may go on
+        something = self.works._something
+
+        def one_at_a_time(lane):
+            more = something(lane)
+            for each in self.works._all_lanes():
+                beside, agent = each.beside, each.agent
+                if beside:
+                    beside.join()
+                if agent:
+                    self.until(lambda: each.agent is not agent or agent.attempt in self.there, within=30)
+            return more
+
+        self.works._something = one_at_a_time
+
+    def goes_on(self):
+        for _ in range(200):
+            self.works.go_on()
+            lane = next((one for one in self.works._all_lanes() if one.agent), None)
+            if lane:
+                self.may.add(lane.agent.attempt)
+                self.until(lambda: lane.agent is None, within=30)
+            else:
+                with self.works._new:
+                    if not self.works._woken:
+                        return
+                    self.works._woken.clear()
+        raise AssertionError("it never ends")
+
+    def does(self, session, text):
+        self.task = self.about(session)
+        attempt = self.work.going["id"]
+        self.there.add(attempt)
+        while attempt not in self.may:
+            if session._stopping:
+                return
+            threading.Event().wait(0.002)
+        super().does(session, text)
+
+    def reviews(self, session, stage):
+        self.moments("a reviewer begins")
+        self.reports(session, FINE)
+
+    def builds(self, session, stage, **report):
+        self.moments("an agent begins")
+        folder, name = session.start.folder, f"{self.work.task['ticket']}-{'-'.join(stage.split())}.txt"
+        if not self.git("log", "--format=%s", "main..HEAD", "--", name, cwd=folder):  # as an agent would see for itself
+            (folder / name).write_text("shut\n")
+            self.moments("an agent wrote a file")
+            self.commit(folder, name, "shut\n")
+            self.moments("an agent committed")
+        self.reports(session, BUILT)
+
+    def goes_all_the_way(self):
+        for _ in range(30):
+            self.goes_on()
+            asked = self.open_questions()
+            if not asked:
+                break
+            for one in asked:
+                assert one["kind"] in ("work", "merge"), one["question"]
+                if one["kind"] == "merge":
+                    self.main_moves_on()
+                self.moments("the owner answers")
+                self.works.answered(self.store.answer(one["id"], ["yes"]))
+        for task in self.each:
+            self.task = task
+            assert self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def is_right(self):
+        for task, repo in self.each.items():
+            self.task = task
+            work = self.work
+            at = self.github.folder if self.github and repo == self.repo else repo
+            # Once, and with two reviews by someone new.
+            name = f"{work.task['ticket']}-build.txt"
+            assert self.git("log", "--format=%s", "main", "--", name, cwd=at).count("\n") == 0
+            assert name in self.git("ls-tree", "--name-only", "main", cwd=at).split()
+            finished = [one for one in work.attempts if one["state"] == "finished" and one["role"] != "ae"]
+            assert [one["role"] for one in finished] == ["builder", "reviewer", "reviewer"]
+            first, second = [set(one["sessions"]) for one in finished[1:]]
+            built = {id for one in work.attempts if one["role"] == "builder" for id in one["sessions"]}
+            assert first and second and not first & second and not (first | second) & built
+            kinds = [one["kind"] for one in work.decisions if one["state"] == "answered"]
+            assert kinds[0] == "work" and set(kinds[1:]) == {"merge"} and len(kinds) <= 4, kinds
+            assert not work.going and not work.task["held"] and not work.task["turn"]
+            assert self.ticket.status == "done" and work.task["tidied"] == "yes" and not self.folder.exists()
+        assert not self.open_questions()
+        if self.github:
+            assert (len(self.github.pulls), self.github.merges) == (2, 2)
+
+
 @pytest.fixture
 def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, lands):  # noqa: F811
     moments = Moments(home, tmp_path / "kept", lambda number: False)
@@ -247,7 +361,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    kind = Eventful if lands == "eventful" else Killable
+    kind = Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
     bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
@@ -258,16 +372,13 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     bench.close()
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("part", range(PARTS))
-@pytest.mark.parametrize("lands", ["laptop", "github", "eventful"])
-def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
+def tried(killable, github, number_of, part, begins=lambda: None):  # noqa: F811
+    """From each of these moments it has to get to the same end."""
     today = datetime.date.today().toordinal()
     moments = killable.moments
-    moments.mine = lambda number: (number + today) % EVERY == 0 and number // EVERY % PARTS == part
-    killable.begin(lands, github if lands == "github" else None)
+    moments.mine = lambda number: (number + today) % number_of == 0 and number // number_of % PARTS == part
     moments.on = True
-    killable.propose(lands="github" if lands == "github" else "laptop")
+    begins()
     killable.goes_all_the_way()
     moments.on = False
     killable.is_right()
@@ -292,3 +403,21 @@ def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github,
                 raise AssertionError(f"killed before moment {number}, {what}") from error
             wrong.append(f"{number} {what}: {type(error).__name__} {error}"[:600])
     assert not wrong, f"{len(wrong)} of {len(moments.taken)}:\n" + "\n".join(wrong)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("lands", ["laptop", "github", "eventful"])
+def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
+    killable.begin(lands, github if lands == "github" else None)
+    tried(killable, github, EVERY, part,
+          lambda: killable.propose(lands="github" if lands == "github" else "laptop"))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("lands", ["three", "three on github"])
+def test_killed_at_any_moment_all_three_go_all_the_way(lands, part, killable, github):  # noqa: F811
+    killable.begin(lands, github if "github" in lands else None)
+    killable.propose("github" if "github" in lands else "laptop")
+    tried(killable, github, EVERY_OF_THREE, part)

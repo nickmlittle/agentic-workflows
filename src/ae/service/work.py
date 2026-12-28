@@ -1,8 +1,11 @@
-"""Keeps one piece of work moving, from the owner's yes to the merge, also while no page is open.
+"""Keeps pieces of work moving, from the owner's yes to the merge, also while no page is open.
 
 `ae.rules.workflow` says what comes next, from the records alone. This does it: it starts the agents
 with `workers`, and `merging` looks, checks and merges. Each thing is on record before it begins and
 once it's over. So if ae is killed, it goes on from the records, and looks at what's there first.
+
+A few go on at once. Each has a `Lane`: a thread, an agent and checks of its own, so that nothing done to one
+touches another. One place, `Works._decide`, says which of them may go on, by `ae.rules.going`.
 
 `Team` is what the service gets: the leads and this, each with their own conversations.
 """
@@ -13,6 +16,7 @@ import threading
 import time
 import traceback
 from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
@@ -34,10 +38,43 @@ OFFERED = False
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
 YOU_STOPPED_IT = "You stopped it."
+OPEN, ANSWERED = "open", "answered"
+ALL = ""  # instead of one piece of work
+
+
+class Lane:
+    """One piece of work as it goes on. What `Works` has of it that isn't on record."""
+
+    def __init__(self, task: str) -> None:
+        self.task = task
+        self.acting = threading.RLock()  # held for one step, or for one thing that the owner wants
+        self.halt = threading.Event()  # ends a step that takes long
+        self.wanted = 0  # things that the owner wants, and that come before the next step
+        self.thread: threading.Thread | None = None  # while it does what can be done
+        self.again = False  # something happened since that began
+        self.agent: Agent | None = None
+        self.beside: Beside | None = None  # the checks, while a reviewer reads
+        self.doing = ""  # what ae does itself, in words
+        self.ready_at = 0.0  # when a limit is over
+        self.ticket_at = 0.0  # when to try its ticket again
+        self.could_not = ""  # what it's held for, if ae itself couldn't go on
+        self.touches: str | None = None  # what its ticket says that it changes, once that was needed
+        # Only `Works._deciding` changes these.
+        self.in_step = False  # it's at a step that needs a place
+        self.has_place = False
+        self.turn: going.Turn | None = None
+        self.tests: Row | None = None  # whose checks its own wait for
+        self.limited = False
+        self.told: Row | None = None  # what's on record of why it waits
+        self.waits: tuple[str, str] | None = None  # what else than the owner it waits for, and that time's id
 
 
 class Works:
-    """All pieces of work. One of them goes on, in one thread, and the others wait."""
+    """All pieces of work. A few go on at once, each in its own lane, and the others wait.
+
+    Locks are taken in this order: a lane's `acting`, then those of `merging`, then `_deciding`, then `_new` or
+    an agent's `sending`, then the store's. Nobody ever has two lanes.
+    """
 
     def __init__(
         self,
@@ -48,30 +85,43 @@ class Works:
     ) -> None:
         """Without `runs`, it only goes on when `go_on` is called."""
         self.store, self.tool, self.clock = store, tool, clock
-        self._halt = threading.Event()
-        self.merging = Merging(store, self._tells, self._halt)
-        self._acting = threading.RLock()  # held for one step, or for one thing that the owner wants
-        self._new = threading.Condition()  # for all below
-        self._woken, self._closing, self._wanted = True, False, 0
-        self._agent: Agent | None = None
-        self._ready_at: dict[str, float] = {}  # work -> when a limit is over
-        self._could_not: dict[str, str] = {}  # work -> what it's held for, if ae itself couldn't go on
-        self._ticket_at: dict[str, float] = {}  # work -> when to try its ticket again
+        self.merging = Merging(store, lambda line: None)
+        self.merging.waits = self._waits_for_tests
+        self._new = threading.Condition()  # for the lanes there are, their agents, and what's next here
+        self._lanes: dict[str, Lane] = {}
+        self._woken, self._closing = {ALL}, False  # work that something happened to
+        self._deciding = threading.RLock()  # held while it's decided who goes on
         self._tidied: set[str] = set()  # tried since ae started
-        self._beside: Beside | None = None  # the checks, while a reviewer reads
-        self._swept = False
-        self.doing: dict[str, str] = {}  # work -> what ae does itself, in words
-        self._waits: dict[str, tuple[str, str]] = {}  # work -> what else than the owner it waits for, and since when
+        self._sweeping, self._swept = threading.Lock(), False
         self._looked = _now()  # at what waits
         self._thread = threading.Thread(target=self._work, daemon=True)
         if runs:
             self._thread.start()
 
+    def _lane(self, task: str) -> Lane:
+        with self._new:
+            if task not in self._lanes:
+                self._lanes[task] = Lane(task)
+                if self._closing:
+                    self._lanes[task].halt.set()
+            return self._lanes[task]
+
+    def _all_lanes(self) -> list[Lane]:
+        with self._new:
+            return list(self._lanes.values())
+
+    def _merging(self, lane: Lane) -> Merging:
+        """For this work only: it says there what it does, and is stopped with it."""
+        def tell(line: str) -> None:
+            lane.doing = line
+        return self.merging.for_one(tell, lane.halt)
+
     # What others ask of it.
 
-    def wake(self) -> None:
+    def wake(self, task: str = ALL) -> None:
+        """Something happened to this work, or maybe to any."""
         with self._new:
-            self._woken = True
+            self._woken.add(task)
             self._new.notify_all()
 
     def said(self, conversation: str) -> None:
@@ -79,13 +129,16 @@ class Works:
         agent = self._agent_in(conversation)
         if agent:
             agent.pass_on()
-        self.wake()
+        self.wake(agent.task if agent else ALL)
 
     def answered(self, decision: Row) -> None:
+        """Its agent has the answer at once, if there's a place for it to go on. Otherwise once there is."""
         agent = self._agent_in(decision["conversation"])
         if agent and decision["session"]:
-            agent.answer(decision)
-        self.wake()
+            turn, _ = self._decide(self._lane(agent.task))
+            if turn and turn.goes:
+                agent.hand_over()
+        self.wake(agent.task if agent else decision["task"] or ALL)
 
     def take_back(self, entry: str) -> Row:
         agent = self._agent_in(self.store.conversation_of(entry))
@@ -101,32 +154,31 @@ class Works:
     def hold(self, task: str, why: str = YOU_STOPPED_IT) -> None:
         """Stop what goes on in it, and begin nothing new until the owner says so. Its files stay."""
         self.store.hold(task, why)
-        with self._instead():
-            self._stop_agent(task, why)
+        with self._instead(task) as lane:
+            self._stop_agent(lane, why)
 
     def carry_on(self, task: str) -> None:
-        with self._instead():
-            self._carry_on(task)
+        with self._instead(task) as lane:
+            self._carry_on(lane)
 
     def drop(self, task: str, why: str = "") -> None:
         """It won't be done. Its worktree and its branch stay."""
         if self.store.work(task).going or self.store.work(task).task["base"]:
             self.hold(task)
-        with self._instead():
-            self._drop(task, why or "You stopped it.")
+        with self._instead(task) as lane:
+            self._drop(lane, why or "You stopped it.")
 
     def change(
         self, task: str, *, title: str | None = None, agreed: Row | None = None,
         agents: Mapping[str, Mapping[str, str]] | None = None,
     ) -> Row:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
-        with self._instead():
-            self._stop_agent(task, "What was approved changed.")
-            self._look_if_needed(task)
+        with self._instead(task) as lane:
+            self._stop_agent(lane, "What was approved changed.")
+            self._look_if_needed(lane)
             changed = self.store.change(task, title=title, agreed=agreed, agents=agents)
             self.merging.put_away(task)
-            self._could_not.pop(task, None)
-            self._ready_at.pop(task, None)
+            lane.could_not, lane.ready_at, lane.touches = "", 0, None
             self._ask_to_start(task)
             return changed
 
@@ -178,31 +230,38 @@ class Works:
         with self._new:
             self._closing = True
             self._new.notify_all()
-            beside = self._beside
-        self._halt.set()
-        if beside:
-            beside.stop()
+            lanes = list(self._lanes.values())
+            for lane in lanes:
+                lane.halt.set()
+        self.merging.stop.set()
+        for lane in lanes:
+            if lane.beside:
+                lane.beside.stop()
 
     def join(self) -> None:
         if self._thread.ident:
             self._thread.join()
-        with self._new:
-            agent, beside = self._agent, self._beside
-        if beside:
-            beside.stop()
-        if agent:
-            agent.stop(AE_STOPPED)
-        if beside:
-            beside.join()
-        for _, span in self._waits.values():
-            self.store.over(span, AE_STOPPED)
-        self._waits.clear()
+        for lane in self._all_lanes():
+            thread = lane.thread
+            if thread:
+                thread.join()
+        # All at once, as an agent can take a while to end.
+        ends = [threading.Thread(target=self._stop_agent, args=(lane, AE_STOPPED)) for lane in self._all_lanes()
+                if lane.agent or lane.beside]
+        for one in ends:
+            one.start()
+        for one in ends:
+            one.join()
+        for lane in self._all_lanes():
+            if lane.waits:
+                self.store.over(lane.waits[1], AE_STOPPED)
+                lane.waits = None
 
     def close(self) -> None:
         self.closing()
         self.join()
 
-    # Its own thread.
+    # Its own threads: one that sends out the lanes, and one of each lane that has something to do.
 
     def _work(self) -> None:
         while True:
@@ -210,104 +269,233 @@ class Works:
                 self._new.wait_for(lambda: self._woken or self._closing, self._patience())
                 if self._closing:
                     return
-                self._woken = False
+                woken, self._woken = self._woken | self._due(), set()
             try:
-                self.go_on()
+                tasks = self._to_see_to() if ALL in woken else woken
+            except Exception:  # such as a full disk. It tries again when something happens
+                traceback.print_exc()
+                continue
+            for task in tasks:
+                self._send(self._lane(task))
+
+    def _patience(self) -> float | None:
+        ends = [at for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at) if at]
+        return max(0.05, min(ends) - self.clock()) if ends else None
+
+    def _due(self) -> set[str]:
+        """Work that waited for a time which has come. That needs no other reminder."""
+        found = set()
+        for lane in self._all_lanes():
+            for kept in ("ready_at", "ticket_at"):
+                if 0 < getattr(lane, kept) <= self.clock():
+                    setattr(lane, kept, 0)
+                    found.add(lane.task)
+        return found
+
+    def _to_see_to(self) -> list[str]:
+        """All that isn't over, or has something left to do after that."""
+        return [one["id"] for one in self.store.tasks() if one["state"] != workflow.DROPPED and (
+            one["state"] != workflow.DONE or one["tidied"] not in workflow.TIDIED or one["ticket_is"] != going.DONE)]
+
+    def _send(self, lane: Lane) -> None:
+        with self._new:
+            lane.again = True
+            if lane.thread is None and not self._closing:
+                lane.thread = threading.Thread(target=self._go, args=(lane,), daemon=True)
+                lane.thread.start()
+
+    def _go(self, lane: Lane) -> None:
+        """Do all that can be done for it now."""
+        while True:
+            with self._new:
+                if not lane.again or self._closing:
+                    lane.thread = None
+                    return
+                lane.again = False
+            try:
+                while self._one_thing(lane):
+                    pass
             except Exception:  # such as a full disk. It tries again when something happens
                 if not self._closing:
                     traceback.print_exc()
 
-    def _patience(self) -> float | None:
-        ends = [*self._ready_at.values(), *self._ticket_at.values()]
-        return max(0.05, min(ends) - self.clock()) if ends else None
-
     def go_on(self) -> None:
-        """Do all that can be done now."""
-        while True:
-            with self._new:
-                self._new.wait_for(lambda: not self._wanted or self._closing)
-                if self._closing:
-                    return
-            with self._acting:
-                if not self._something():
-                    return
+        """Do all that can be done now, one thing of each at a time."""
+        self._due()
+        while any([self._one_thing(self._lane(task)) for task in self._to_see_to()]):
+            pass
+
+    def _one_thing(self, lane: Lane) -> bool:
+        """Whether there may be more."""
+        with self._new:
+            self._new.wait_for(lambda: not lane.wanted or self._closing)
+            if self._closing:
+                return False
+        with lane.acting:
+            return self._something(lane)
 
     @contextmanager
-    def _instead(self) -> Iterator[None]:
-        """What the owner wants comes first. A step that takes long is stopped for it, and done again."""
+    def _instead(self, task: str) -> Iterator[Lane]:
+        """What the owner wants comes first. A step of this work that takes long is stopped for it, and done again."""
+        lane = self._lane(task)
         with self._new:
-            self._wanted += 1
-        self._halt.set()
+            lane.wanted += 1
+            lane.halt.set()
         try:
-            with self._acting:
-                yield
+            with lane.acting:
+                yield lane
+                lane.doing = ""
         finally:
             with self._new:
-                self._wanted -= 1
-                if not self._wanted and not self._closing:
-                    self._halt.clear()
-            self.wake()
+                lane.wanted -= 1
+                if not lane.wanted and not self._closing:
+                    lane.halt.clear()
+                self._new.notify_all()
+            self.wake(task)
+
+    # Who goes on.
+
+    def _decide(self, lane: Lane, begins: bool = False) -> tuple[going.Turn | None, workflow.Work | None]:
+        """The only place that says so, for all of them at once. Gives what goes for this one, or None if it needs no
+        place, and its work as it was then. With `begins`, it's at a step from now on, if it may be."""
+        with self._deciding:
+            works = {one["id"]: self.store.work(one["id"]) for one in self.store.tasks()
+                     if one["state"] not in (workflow.DONE, workflow.DROPPED)}
+            lanes = {task: self._lane(task) for task in works}
+            for one in self._all_lanes():
+                one.limited = one.task in works and self._at_limit(one, works[one.task])
+            turns = going.turns(
+                works.values(), _most_in_a_project(),
+                busy={task for task, one in lanes.items() if self._is_busy(one)},
+                holds={task for task, one in lanes.items() if one.has_place},
+                rests={task for task, one in lanes.items() if self._rests(one, works[task])},
+                touches={task: one.touches or "" for task, one in lanes.items()},
+            )
+            for one in self._all_lanes():
+                had, one.turn = one.has_place, turns.get(one.task)
+                one.has_place = bool(one.turn and one.turn.goes)
+                if one.has_place and not had and one is not lane:
+                    self.wake(one.task)
+                self._say_why(one)
+            try:
+                self._keep_waits(works)
+                self._looked = _now()
+            except Exception as error:  # nothing here depends on it
+                self.store.cannot_time(error)
+            if begins:
+                lane.in_step = lane.has_place
+            return lane.turn, works.get(lane.task)
+
+    def _is_busy(self, lane: Lane) -> bool:
+        with self._new:
+            agent, beside = lane.agent, lane.beside
+        return lane.in_step or bool(beside) or bool(agent and not agent.asks())
+
+    def _rests(self, lane: Lane, work: workflow.Work) -> bool:
+        """It can't go on by itself, though the records don't say so."""
+        with self._new:
+            agent = lane.agent
+        if agent:
+            return agent.asks() == OPEN
+        could_not = work.task["held"] and work.task["held"] == lane.could_not and not work.going
+        return lane.limited or bool(could_not)
+
+    def _at_limit(self, lane: Lane, work: workflow.Work) -> bool:
+        return (workflow.next_step(work).do == workflow.START and workflow.at_limit(work)
+                and self.clock() < lane.ready_at)
+
+    def _waits_for_tests(self, task: str, others: Sequence[str]) -> None:
+        with self._deciding:
+            lane = self._lane(task)
+            lane.tests = going.tests_wait(others) if others else None
+            self._say_why(lane)
+            try:
+                self._keep_waits({task: self.store.work(task)})
+            except Exception as error:
+                self.store.cannot_time(error)
+
+    def _say_why(self, lane: Lane) -> None:
+        """On record, so that the page hears of it."""
+        turn = lane.turn
+        why = {"for": turn.what, "words": turn.words} if turn and not turn.goes else lane.tests
+        if why != lane.told:
+            self.store.wait(lane.task, why)
+            lane.told = why
+
+    def _keep_waits(self, works: Mapping[str, workflow.Work]) -> None:
+        """How long each waits for anything but the owner. For them, the questions say it."""
+        for lane in self._all_lanes():
+            if lane.task not in works and not lane.waits:
+                continue
+            its_turn = bool(lane.turn and not lane.turn.goes)
+            what = LIMIT if lane.limited else OTHER_WORK if its_turn or (lane.tests and not lane.agent) else ""
+            if lane.waits and lane.waits[0] != what:
+                self.store.over(lane.waits[1], FINISHED)
+                lane.waits = None
+            if what and not lane.waits:
+                # ae may have been busy when they said yes. It didn't wait yet when ae last looked.
+                yes = [one for one in works[lane.task].decisions if one["kind"] == decisions.WORK][-1]
+                began = max(self._looked, yes["answered"]) if its_turn else ""
+                lane.waits = what, self.store.begins("wait", what, task=lane.task, began=began)
+
+    def _know_touches(self, lane: Lane, work: workflow.Work) -> None:
+        """What the tickets say that's changed, of this work and of all in the same repo. Only before it begins.
+        Not where it's decided who goes on, as a ticket can take a while."""
+        if going.has_begun(work) or not workflow.approved(work):
+            return
+        for one in self.store.tasks():
+            other = self._lane(one["id"])
+            if one["project"] == work.task["project"] and one["state"] not in (workflow.DONE, workflow.DROPPED) and (
+                    other.touches is None):
+                try:
+                    project = self.store.project_of(one["conversation"])
+                    other.touches = tickets_of(project).show(one["ticket"]).touches
+                except Exception as error:  # then it's as if it named nothing
+                    if not isinstance(error, AeError):
+                        traceback.print_exc()
+                    other.touches = ""
 
     # One thing.
 
-    def _something(self) -> bool:
-        """Do one thing. Whether there may be more."""
-        for times in (self._ready_at, self._ticket_at):  # what's due needs no other reminder
-            for task in [task for task, at in times.items() if at <= self.clock()]:
-                times.pop(task)
-        rows = self.store.tasks()
-        self._sweep(rows)
-        works = [
-            self.store.work(one["id"]) for one in rows if one["state"] not in (workflow.DONE, workflow.DROPPED)
-        ]
-        for work in works:
-            if not going.has_begun(work) and self._proposed(work):
-                return True
-        now = going.turn(works)
-        self._forget_but(now.task["id"] if now else "")
-        try:
-            self._keep_waits(works, now)
-        except Exception as error:  # nothing here depends on it
-            self.store.cannot_time(error)
-        if now and (self._as_chosen(now) or self._step(now)):
+    def _something(self, lane: Lane) -> bool:
+        """Do one thing for this work. Whether there may be more."""
+        self._sweep()
+        work = self.store.work(lane.task)
+        if work.task["state"] in (workflow.DONE, workflow.DROPPED):
+            lane.ready_at, lane.doing = 0, ""
+            self._decide(lane)  # its place is free
+            return work.task["state"] == workflow.DONE and self._after(lane)
+        if not going.has_begun(work) and self._proposed(work):
             return True
-        return any([self._after(one["id"]) for one in rows if one["state"] == workflow.DONE and (
-            one["tidied"] not in workflow.TIDIED or one["ticket_is"] != going.DONE)])
+        if self._as_chosen(lane, work):
+            return True
+        self._know_touches(lane, work)
+        turn, work = self._decide(lane, begins=True)
+        if work is None:  # over since
+            return True
+        if turn and turn.goes:
+            try:
+                return self._step(lane, work)
+            finally:
+                with self._deciding:
+                    lane.in_step = False
+        self._ticket(lane, work)
+        if turn is None and (going.has_begun(work) or workflow.approved(work)):
+            now = workflow.next_step(work).do
+            if now == workflow.ASK and not workflow.approved(work):
+                self._ask_for_a_yes(work)
+                return True
+            if now != workflow.RUNNING:
+                self._ask_what_to_do(work)
+        return False
 
-    def _keep_waits(self, works: list[workflow.Work], turn: workflow.Work | None) -> None:
-        """How long each waits for anything but the owner. For them, the questions say it."""
-        waits = {}
-        for work in works:
-            task, step = work.task["id"], workflow.next_step(work).do
-            if work is turn:
-                if step == workflow.START and workflow.at_limit(work) and self.clock() < self._ready_at.get(task, 0):
-                    waits[task] = LIMIT
-            elif workflow.approved(work) and step not in (workflow.OWNER, workflow.OVER):
-                waits[task] = OTHER_WORK
-        for task, (what, span) in list(self._waits.items()):
-            if waits.get(task) != what:
-                self.store.over(span, FINISHED)
-                del self._waits[task]
-        for work in works:
-            task = work.task["id"]
-            if task in waits and task not in self._waits:
-                # ae may have been busy when they said yes. It didn't wait yet when ae last looked.
-                yes = [one for one in work.decisions if one["kind"] == decisions.WORK][-1]
-                began = max(self._looked, yes["answered"]) if waits[task] == OTHER_WORK else ""
-                self._waits[task] = waits[task], self.store.begins("wait", waits[task], task=task, began=began)
-        self._looked = _now()
-
-    def _forget_but(self, task: str) -> None:
-        for kept in (self._ready_at, self.doing):
-            for other in [one for one in kept if one != task]:
-                kept.pop(other)
-
-    def _sweep(self, rows: list[Row]) -> None:
+    def _sweep(self) -> None:
         """Copies that a reviewer read in, from before ae ended. Once, as none is in use then."""
-        if not self._swept:
-            self._swept = True
-            for one in rows:
-                self.merging.put_away(one["id"])
+        with self._sweeping:
+            if not self._swept:
+                self._swept = True
+                for one in self.store.tasks():
+                    self.merging.put_away(one["id"])
 
     def _proposed(self, work: workflow.Work) -> bool:
         """The owner is asked, also if ae was killed just before. After a no, it's over."""
@@ -321,28 +509,26 @@ class Works:
             return True
         return False
 
-    def _step(self, work: workflow.Work) -> bool:
-        task, now = work.task["id"], workflow.next_step(work)
-        self._ticket(work)
+    def _step(self, lane: Lane, work: workflow.Work) -> bool:
+        task, now, merging = lane.task, workflow.next_step(work), self._merging(lane)
+        self._ticket(lane, work)
         with self._new:
-            if self._beside and now.do != workflow.RUNNING:
+            if lane.beside and now.do != workflow.RUNNING:
                 return False  # the worktree is as it should be only once the checks are over. They wake this
-        if now.do != workflow.RUNNING and work.task["held"] and self._could_not.get(task) == work.task["held"]:
-            return self._ask_what_to_do(work)  # or it would try the same over and over
         does = {
-            workflow.ASK: self._ask, workflow.PLACE: lambda work: self.merging.place(task),
-            workflow.START: self._start, workflow.SKIP_IT: lambda work: self.store.skip(task, now.stage),
-            workflow.LOOK_AT_IT: lambda work: self.merging.look(task),
-            workflow.CHECK: lambda work: self.merging.check(task), workflow.READ: self._read,
+            workflow.ASK: lambda work: self._ask(lane, work), workflow.PLACE: lambda work: merging.place(task),
+            workflow.START: lambda work: self._start(lane, work), workflow.SKIP_IT: lambda work: self.store.skip(task, now.stage),
+            workflow.LOOK_AT_IT: lambda work: merging.look(task),
+            workflow.CHECK: lambda work: merging.check(task), workflow.READ: self._read,
             workflow.FINISH: self._finish, workflow.ADD_ROUND: lambda work: self.store.another_round(task),
-            workflow.RUNNING: self._running, workflow.OWNER: self._ask_what_to_do,
+            workflow.RUNNING: lambda work: self._running(lane, work),
         }[now.do]
         try:
             if does(work) is False:
                 return False
             if work.stage and work.stage["plan"]["role"] == workflow.REVIEWER and now.do in (workflow.FINISH, workflow.SKIP_IT):
                 self.merging.put_away(task)
-            if self.store.work(task) == work:
+            if _as_it_was(self.store.work(task), work):
                 raise AeError(f"ae doesn't get any further with this: {now.do} {now.stage or ''}.".replace(" .", "."))
         except checks.Stopped:
             return not self._closing
@@ -352,24 +538,21 @@ class Works:
             if not isinstance(error, AeError):
                 traceback.print_exc()
                 error = AeError(f"Something went wrong in ae: {error}")
-            self._cannot(task, f"{error} {error.next_step or ''}".strip())
+            self._cannot(lane, f"{error} {error.next_step or ''}".strip())
         finally:
-            self.doing.pop(task, None)
+            lane.doing = ""
         return True
 
-    def _cannot(self, task: str, why: str) -> None:
-        self.store.hold(task, why)
-        self._could_not[task] = why
+    def _cannot(self, lane: Lane, why: str) -> None:
+        self.store.hold(lane.task, why)
+        lane.could_not = why  # or it would try the same over and over
 
-    def _ask(self, work: workflow.Work) -> Any:
-        """For a yes to the work as it is now, or to merging it."""
-        task = work.task["id"]
-        if workflow.approved(work):
-            if self.merging.catch_up(task):
-                return True
-            # No agent comes after this by itself, such as when they skipped the one that they said it to.
-            return self.store.ask_about(task, decisions.MERGE, also=_unheard(self._not_heard(work)[0]))
-        return self._ask_for_a_yes(work)
+    def _ask(self, lane: Lane, work: workflow.Work) -> Any:
+        """For a yes to merging it. That it may start is asked without a place."""
+        if self._merging(lane).catch_up(lane.task):
+            return True
+        # No agent comes after this by itself, such as when they skipped the one that they said it to.
+        return self.store.ask_about(lane.task, decisions.MERGE, also=_unheard(self._not_heard(work)[0]))
 
     def _ask_what_to_do(self, work: workflow.Work) -> bool:
         if not workflow.why_not_ask(work, decisions.HELD):
@@ -406,12 +589,13 @@ class Works:
         merged = work.stage["plan"]["role"] == workflow.AE
         return self.store.finish(work.task["id"], work.stage["name"], work.last["sha"] if merged else work.sha)
 
-    def _running(self, work: workflow.Work) -> bool:
+    def _running(self, lane: Lane, work: workflow.Work) -> bool:
         with self._new:
-            ours = self._agent and self._agent.attempt == work.going["id"]
-            if ours and self._beside is None and not self._closing and self._agent.checks_too and workflow.checks_beside(work):
-                self._beside = Beside(self, self._agent)
-        if ours:
+            agent = lane.agent if lane.agent and lane.agent.attempt == work.going["id"] else None
+            if agent and lane.beside is None and not self._closing and agent.checks_too and workflow.checks_beside(work):
+                lane.beside = Beside(self, lane, agent)
+        if agent:
+            agent.hand_over()  # what they answered while others had its place
             return False
         # Something went wrong between saying so and doing it, or as it ended.
         self.store.ended(work.going["id"], workflow.FAILED, why="ae lost track of it.")
@@ -419,9 +603,8 @@ class Works:
 
     # What the owner chose for work that couldn't go on.
 
-    def _as_chosen(self, work: workflow.Work) -> bool:
+    def _as_chosen(self, lane: Lane, work: workflow.Work) -> bool:
         """Each answer is carried out once. If ae is killed in between it does so again, which changes nothing."""
-        task = work.task["id"]
         asked = [one for one in work.decisions if one["kind"] == decisions.HELD and one["state"] == "answered"]
         if not asked or asked[-1]["told"]:
             return False
@@ -429,38 +612,39 @@ class Works:
         # Stopping it counts whatever became of it. Anything else only for the stage that they were asked about.
         if one["choices"] == [workflow.DROP] or workflow.still_about(work, one):
             try:
-                self._do_as_chosen(work, one)
+                self._do_as_chosen(lane, work, one)
             except checks.Stopped:
                 return not self._closing
             except AeError as error:
-                self._cannot(task, f"{error} {error.next_step or ''}".strip())
+                self._cannot(lane, f"{error} {error.next_step or ''}".strip())
+            finally:
+                lane.doing = ""
         self.store.told(one["id"])
         return True
 
-    def _do_as_chosen(self, work: workflow.Work, asked: Row) -> None:
-        task, (chose,) = work.task["id"], asked["choices"]
-        if work.going or self._beside:  # it had just gone on by itself
+    def _do_as_chosen(self, lane: Lane, work: workflow.Work, asked: Row) -> None:
+        task, (chose,) = lane.task, asked["choices"]
+        if work.going or lane.beside:  # it had just gone on by itself
             if chose == workflow.AGAIN:
                 return
-            self._stop_agent(task, "You chose something else.")
-            self._look_if_needed(task)
+            self._stop_agent(lane, "You chose something else.")
+            self._look_if_needed(lane)
             work = self.store.work(task)
         if chose == workflow.DROP:
-            self._drop(task, "You stopped it.")
+            self._drop(lane, "You stopped it.")
         elif chose == decisions.SKIP:
             if not workflow.why_not_ask(work, decisions.SKIP):
                 self.store.ask_about(task, decisions.SKIP)
         elif chose.startswith(workflow.USE):
-            self._look_if_needed(task)
+            self._look_if_needed(lane)
             self.store.swap(task, asked["id"])
-            self._could_not.pop(task, None)
-            self._ready_at.pop(task, None)
+            lane.could_not, lane.ready_at = "", 0
         else:
-            self._carry_on(task)
+            self._carry_on(lane)
 
-    def _carry_on(self, task: str) -> None:
-        self._ready_at.pop(task, None)
-        self._could_not.pop(task, None)
+    def _carry_on(self, lane: Lane) -> None:
+        task, merging = lane.task, self._merging(lane)
+        lane.could_not, lane.ready_at, lane.touches = "", 0, None
         self.store.carry_on(task)
         work = self.store.work(task)
         if not work.task["base"]:
@@ -469,51 +653,49 @@ class Works:
             return
         kind = workflow.to_ask_again(work)
         if kind:
-            if kind != decisions.MERGE or not self.merging.catch_up(task):
+            if kind != decisions.MERGE or not merging.catch_up(task):
                 self.store.ask_about(task, kind)
             return
         # Whatever it was about, someone may have put it right since.
-        self._stop_agent(task, "")
-        self.merging.look(task)
+        self._stop_agent(lane, "")
+        merging.look(task)
         work = self.store.work(task)
         ran = work.seen(workflow.CHECKS, sha=work.sha)
         if ran and not ran["passed"] and work.look and work.look["passed"]:
-            self.merging.check(task)
+            merging.check(task)
 
-    def _look_if_needed(self, task: str) -> None:
-        work = self.store.work(task)
+    def _look_if_needed(self, lane: Lane) -> None:
+        work = self.store.work(lane.task)
         if work.last and not work.going and workflow.why_not_change(work):
-            self._stop_agent(task, "")
-            self.merging.look(task)
+            self._stop_agent(lane, "")
+            self._merging(lane).look(lane.task)
 
-    def _drop(self, task: str, why: str) -> None:
-        work = self.store.work(task)
+    def _drop(self, lane: Lane, why: str) -> None:
+        task, work = lane.task, self.store.work(lane.task)
         if work.last and work.last["role"] == workflow.AE and workflow.why_not_drop(work):
-            self.merging.look(task)  # it may be merged by now
+            self._merging(lane).look(task)  # it may be merged by now
         self.store.drop(task, why)
         self.merging.put_away(task)
 
     # Agents.
 
-    def _start(self, work: workflow.Work) -> Any:
-        task, stage = work.task["id"], work.stage
+    def _start(self, lane: Lane, work: workflow.Work) -> Any:
+        task, stage, merging = lane.task, work.stage, self._merging(lane)
         if stage["plan"]["role"] == workflow.AE:
-            return self.merging.merge(task) or True
-        if workflow.at_limit(work) and self.clock() < self._ready_at.get(task, 0):
-            return self._ask_what_to_do(work)  # it goes on by itself then, and the owner can choose not to wait
+            return merging.merge(task) or True
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
         known = self._told_before(work)
         more = [*([going.told_before(known)] if known else []), *more]
-        copy = self.merging.copy(task) if stage["plan"]["role"] == workflow.REVIEWER else None
+        copy = merging.copy(task) if stage["plan"]["role"] == workflow.REVIEWER else None
         if copy:
             more = [going.about_copy(copy.tests_run), *more]
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         attempt = self.store.start(task, work.sha, before)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
-            self._agent = agent
+            lane.agent = agent
         agent.begin(self._job(work, attempt, asked, copy))
         return True
 
@@ -569,12 +751,12 @@ class Works:
 
     def _agent_in(self, conversation: str) -> Agent | None:
         with self._new:
-            return self._agent if self._agent and self._agent.talk == conversation else None
+            return next((one.agent for one in self._lanes.values() if one.agent and one.agent.talk == conversation), None)
 
-    def _stop_agent(self, task: str, why: str) -> None:
+    def _stop_agent(self, lane: Lane, why: str) -> None:
         """And the checks beside it. Both are over once this is."""
         with self._new:
-            agent, beside = (one if one and one.task == task else None for one in (self._agent, self._beside))
+            agent, beside = lane.agent, lane.beside
         if beside:
             beside.stop()
         if agent:
@@ -584,43 +766,47 @@ class Works:
 
     def _over(self, agent: Agent) -> None:
         with self._new:
-            if self._agent is agent:
-                self._agent = None
-        self.wake()
+            lane = self._lane(agent.task)
+            if lane.agent is agent:
+                lane.agent = None
+        self.wake(agent.task)
 
     def _checked(self, beside: Beside) -> None:
         with self._new:
-            if self._beside is beside:
-                self._beside = None
-        self.wake()
+            lane = self._lane(beside.task)
+            if lane.beside is beside:
+                lane.beside = None
+        self.wake(beside.task)
 
     def does(self, task: str) -> str:
         """What ae itself does for it right now, in words."""
-        beside = self._beside
-        return self.doing.get(task, "") or (beside.line if beside and beside.task == task else "")
+        lane = self._lane(task)
+        beside = lane.beside
+        return lane.doing or (beside.line if beside else "")
 
     # Around the work.
 
-    def _ticket(self, work: workflow.Work) -> None:
+    def _ticket(self, lane: Lane, work: workflow.Work) -> None:
         """Its status, at the points that go with the work. If that fails the work goes on all the same."""
-        task, wanted = work.task["id"], going.ticket_status(work)
-        if wanted == work.task["ticket_is"] or not wanted or self.clock() < self._ticket_at.get(task, 0):
+        task, wanted = lane.task, going.ticket_status(work)
+        if wanted == work.task["ticket_is"] or not wanted or self.clock() < lane.ticket_at:
             return
-        self._ticket_at.pop(task, None)
+        lane.ticket_at = 0
         try:
             project = self.store.project_of(work.task["conversation"])
             tickets_of(project).set_status(work.task["ticket"], wanted)
         except Exception as error:
             if not isinstance(error, AeError):
                 traceback.print_exc()
-            self._ticket_at[task] = self.clock() + TICKET_AGAIN
+            lane.ticket_at = self.clock() + TICKET_AGAIN
             return
         self.store.after(task, ticket_is=wanted)
 
-    def _after(self, task: str) -> bool:
+    def _after(self, lane: Lane) -> bool:
         """What's left once it's merged. Nothing waits for it."""
+        task = lane.task
         with suppress(AeError):
-            self._ticket(self.store.work(task))
+            self._ticket(lane, self.store.work(task))
         work = self.store.work(task)
         chose = workflow.what_of_folder(work)
         once = [one["id"] for one in work.decisions if one["state"] == "answered"][-1]  # again after each answer
@@ -632,9 +818,9 @@ class Works:
                 how = "kept"
             elif chose != decisions.DELETE:
                 with timed(self.store, "tidy", task=task):
-                    self.merging.tidy(task)
+                    self._merging(lane).tidy(task)
                 how = "yes"
-            elif self._delete(task, workflow.about(work, decisions.FOLDER)["files"]):
+            elif self._delete(lane, workflow.about(work, decisions.FOLDER)["files"]):
                 how = "yes"
             else:
                 how = "There was something else in it than you were told, so nothing was deleted."
@@ -649,9 +835,9 @@ class Works:
             self._ask_about_folder(task)
         return False
 
-    def _delete(self, task: str, files: list[Row]) -> bool:
-        with timed(self.store, "tidy", task=task) as took:
-            gone = self.merging.delete(task, files)
+    def _delete(self, lane: Lane, files: list[Row]) -> bool:
+        with timed(self.store, "tidy", task=lane.task) as took:
+            gone = self._merging(lane).delete(lane.task, files)
             took.how = took.how if gone else FAILED
             return gone
 
@@ -669,14 +855,6 @@ class Works:
         if not workflow.why_not_ask(work, decisions.FOLDER):
             self.store.ask_about(task, decisions.FOLDER)
 
-    def _tells(self, line: str) -> None:
-        """What `merging` does right now. It's only for that moment, so it isn't kept."""
-        with suppress(AeError):
-            works = [self.store.work(one["id"]) for one in self.store.tasks() if one["state"] != workflow.DROPPED]
-            now = going.turn(works)
-            if now:
-                self.doing[now.task["id"]] = line
-
 
 class Agent:
     """One attempt at a stage by an agent, for as long as it goes on."""
@@ -690,6 +868,7 @@ class Agent:
         self.talk = self._store.talk_of(attempt["id"])["id"]
         self._row = self._store.begin_session(self.talk, attempt["tool"], asked)["id"]
         self._entries, self._answers = entries, answers  # what it was told, and may not have heard yet
+        self._handed: set[str] = set()  # answers, by what it asked
         self.sent: list[str] = []  # of what the owner said since it began
         self.sending = threading.Lock()
         self._there = threading.Event()  # its worker
@@ -731,11 +910,25 @@ class Agent:
                 self.sent.append(one["id"])
                 self._entries = [*self._entries, one["id"]]
 
-    def answer(self, decision: Row) -> None:
-        answers = self._store.answers(decision["session"], decision["ask"])
-        if decision["session"] == self._row and answers:
+    def asks(self) -> str:
+        """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on."""
+        states = {self._state(ask) for ask in self._asked()}
+        return ANSWERED if ANSWERED in states else OPEN if OPEN in states else ""
+
+    def _asked(self) -> set[str]:
+        return {one["ask"] for one in self._store.asked_by(self._row)} - self._handed
+
+    def _state(self, ask: str) -> str:
+        return ANSWERED if self._store.answers(self._row, ask) else OPEN
+
+    def hand_over(self) -> None:
+        """What the owner answered. Each once, whoever does it."""
+        with self.sending:
+            answered = [ask for ask in self._asked() if self._state(ask) == ANSWERED]
+            self._handed.update(answered)
+        for ask in answered:
             with suppress(AeError):  # it doesn't wait for it any more. It's told as news, if it goes on
-                self._worker.answer(decision["ask"], as_answer(answers))
+                self._worker.answer(ask, as_answer(self._store.answers(self._row, ask)))
 
     # In its worker's thread.
 
@@ -763,6 +956,8 @@ class Agent:
             now = self._store.attempt(self.attempt)
             if now["state"] != workflow.GOING:  # such as a reviewer that isn't new. This ends it
                 raise AeError(now["why"])
+        elif isinstance(event, sessions.Asks):
+            self._works.wake(self.task)  # another can go on until they answered
         elif isinstance(event, sessions.TurnBegan):
             self.pass_on()
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)) and (self._entries or self._answers):
@@ -779,7 +974,7 @@ class Agent:
         state, how, why = going.how_it_ended(outcome.how, outcome.why, self.role, outcome.report, self._stopped)
         if how == workflow.LIMIT:
             now = works.clock()
-            works._ready_at[self.task] = outcome.until if outcome.until > now else now + LIMIT_AGAIN
+            works._lane(self.task).ready_at = outcome.until if outcome.until > now else now + LIMIT_AGAIN
         now = self._store.ended(self.attempt, state, how, why, dict(outcome.report))
         if now["state"] != workflow.FAILED:
             return
@@ -799,7 +994,7 @@ class Beside:
     """The checks of the commit that a reviewer is reading, in a thread of their own. What they gave is
     on record at once. If they can't run now they do later, once the review is over."""
 
-    def __init__(self, works: Works, agent: Agent) -> None:
+    def __init__(self, works: Works, lane: Lane, agent: Agent) -> None:
         self._works, self._agent, self.task, self.line = works, agent, agent.task, ""
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -847,7 +1042,7 @@ class Team(Runner):
         if self._is_a_workers(decision["conversation"]):
             return self.works.answered(decision)
         if decision["kind"] in decisions.ABOUT_WORK:
-            self.works.wake()
+            self.works.wake(decision["task"] or ALL)
         if decision["kind"] not in decisions.AES_OWN:
             self.leads.answered(decision)
 
@@ -936,6 +1131,20 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
     usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER)
     return {**agents, **{one: {"tool": tool, "model": model or usual.model, "effort": effort or usual.effort}
                          for one in whose}}
+
+
+def _most_in_a_project() -> int:
+    """As the owner has it for developers, but never more than ae can do."""
+    try:
+        return min(going.MOST, settings.load_settings().agents_at_once)
+    except AeError:
+        return going.MOST
+
+
+def _as_it_was(now: workflow.Work, before: workflow.Work) -> bool:
+    """Whatever it waited for meanwhile."""
+    return replace(now, task={**now.task, "turn": None, "rev": 0}) == replace(
+        before, task={**before.task, "turn": None, "rev": 0})
 
 
 def _unheard(said: list[Row]) -> str:

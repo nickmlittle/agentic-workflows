@@ -1,0 +1,369 @@
+"""Several pieces of work at once: who goes on, what each waits for, and that nothing done to one touches another."""
+
+import re
+import shutil
+import threading
+from pathlib import Path
+
+import pytest
+from simulated_work import AGENTS, AGREED, BUILT, FINE, Bench
+from test_service_merging import commit, github, programs, ran  # noqa: F401
+
+from ae import settings, tickets
+from ae.errors import AeError
+from ae.service.desk import in_lines, tickets_of
+from ae.service.work import Works
+
+pytestmark = pytest.mark.git
+
+
+class Together(Bench):
+    """Two projects. An agent goes on until a test ends its turn, unless its work is in `quick`, or all is."""
+
+    quick, all_quick = (), False
+
+    def begin(self):
+        self.other = self.repo.with_name("pond")
+        shutil.copytree(self.repo, self.other)
+        self.chats = {}
+        for repo in (self.repo, self.other):
+            made = self.store.make_project(repo.name, [str(repo)])
+            self.chats[repo.name] = made["conversation"]["id"]
+        self.at = {}  # each that's at work now, by its work
+        self.tools.does = self.takes_its_time
+
+    def takes_its_time(self, session, text):
+        task = self.task_of(session)
+        if self.all_quick or task in self.quick:
+            return self.well(session, task)
+        self.at[task] = session
+
+    def task_of(self, session):
+        """By its folder. A reviewer is in a copy that's named after it."""
+        folder = session.start.folder.name.split("-review")[0]
+        return next(one["id"] for one in self.store.tasks() if one["worktree"] and Path(one["worktree"]).name == folder)
+
+    def well(self, session, task):
+        going = self.store.work(task).going
+        if going["role"] == "reviewer":
+            return self.reports(session, FINE)
+        title = self.store.work(task).task["title"]
+        name = f"{title}-{self.store.work(task).stage['name']}.txt".replace(" ", "-")
+        self.commit(session.start.folder, name, f"{len(self.tools.opened)}\n")
+        self.reports(session, BUILT)
+
+    def ends(self, task):
+        """Its agent does what it should."""
+        session = self.at.pop(task)
+        worker = self.works._lane(task).agent._worker
+        self.well(session, task)
+        assert worker.wait(10)
+
+    def wants(self, *titles, project=None, touches="", approved=True):
+        """Pieces of work that the owner said yes to, in that order."""
+        project = project or self.repo.name
+        row = next(one for one in self.store.state()["projects"] if one["name"] == project)
+        made = []
+        for title in titles:
+            ticket = tickets_of(row).new(tickets.Draft(title, touches=touches)).id
+            made.append(self.store.propose(
+                self.chats[project], ticket=ticket, title=title, agents=AGENTS,
+                agreed={**AGREED, "repo": project})["id"])
+        self.works.go_on()
+        if approved:
+            for task in made:
+                self.says_yes(task)
+            self.settles()
+        return made if len(made) > 1 else made[0]
+
+    def asks(self, task, kind=None):
+        found = [one for one in self.open_questions() if self.whose(one) == task and kind in (None, one["kind"])]
+        return found[0] if found else None
+
+    def whose(self, decision):
+        return decision["task"] or self.works.task_of(decision["conversation"])
+
+    def says_yes(self, task, kind="work"):
+        self.works.answered(self.store.answer(self.asks(task, kind)["id"], ["yes"]))
+
+    def settles(self):
+        """Until nothing more happens unless an agent does something."""
+        for _ in range(100):
+            self.works.go_on()
+            self.until(lambda: all(one.agent is None or one.task in self.at or one.agent._worker.outcome
+                                   for one in self.works._all_lanes()))
+            for one in self.works._all_lanes():
+                if one.beside:
+                    one.beside.join()
+            with self.works._new:
+                if not self.works._woken:
+                    return
+                self.works._woken.clear()
+        raise AssertionError("it never ends")
+
+    def to_the_merge(self, *tasks):
+        self.quick = tasks
+        for task in tasks:
+            if task in self.at:
+                self.ends(task)
+        self.settles()
+        assert all(self.asks(task, "merge") for task in tasks)
+
+    def goes(self):
+        """Those that have an agent."""
+        return {one.task for one in self.works._all_lanes() if one.agent}
+
+    def why(self, task):
+        return (self.store.work(task).task["turn"] or {}).get("words", "")
+
+    def state(self, task):
+        return self.store.work(task).task["state"]
+
+
+@pytest.fixture
+def bench(home, repo, commit, programs, ran):  # noqa: F811
+    bench = Together(home / "service" / "ae.db", repo, commit)
+    bench.begin()
+    yield bench
+    bench.close()
+
+
+# Who goes on
+
+
+def test_three_go_on_at_once_and_the_fourth_says_what_it_waits_for(bench):
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
+    four = bench.wants("Pond", project="pond")
+    assert bench.goes() == {one, two, three}
+    folders = {bench.store.work(task).task["worktree"] for task in (one, two, three)}
+    assert len(folders) == 3 and not bench.store.work(four).task["base"]
+    assert bench.why(four) == "It waits its turn. Three others are at it now."
+    assert bench.why(four) in in_lines(bench.store, bench.store.work(four).task["project"])[0]
+    bench.works.hold(two)
+    bench.settles()
+    assert bench.goes() == {one, three, four} and not bench.why(four)
+
+
+def test_the_owner_sets_how_many_in_one_project(bench):
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    one, two = bench.wants("Gate", "Shed")
+    three = bench.wants("Pond", project="pond")
+    assert bench.goes() == {one, three}
+    assert bench.why(two) == 'It waits its turn, until "Gate" is over or waits for you.'
+
+
+def test_one_that_waits_for_the_merge_gives_its_place_and_its_merge_comes_first(bench):
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
+    bench.to_the_merge(one)
+    assert bench.goes() == {two}
+    bench.says_yes(one, "merge")
+    bench.settles()
+    assert bench.goes() == {two} and "It waits its turn" in bench.why(one)
+    bench.works.hold(two)
+    bench.settles()
+    assert bench.state(one) == "done" and bench.goes() == {three}
+
+
+@pytest.mark.parametrize("room", [True, False])
+def test_an_agent_that_asks_gives_its_place_and_hears_the_answer_once_it_has_one_again(bench, room):
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
+    four = bench.wants("Pond", project="pond")
+    session = bench.at[one]
+    session.asks("make water")
+    bench.until(lambda: bench.asks(one))
+    bench.settles()
+    assert bench.goes() == {one, two, three, four}  # it's still there, but waits
+    if room:
+        bench.works.hold(two)
+        bench.settles()
+    bench.says_yes(one, None)
+    if not room:
+        bench.settles()
+        assert not session.answered and "Three others are at it now" in bench.why(one)
+        bench.works.hold(three)
+        bench.settles()
+    assert session.answered == [("make water", True, "")] and not bench.why(one)
+    bench.settles()
+    assert len(session.answered) == 1
+
+
+def test_a_limit_stops_only_the_one_that_reached_it_and_it_goes_on_once_there_is_a_place(bench):
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
+    four = bench.wants("Pond", project="pond")
+    bench.at.pop(one).ends("limit", "No more for now.", bench.now + 100)
+    bench.until(lambda: not bench.works._lane(one).agent)
+    bench.settles()
+    assert bench.goes() == {two, three, four} and bench.asks(one, "held")
+    bench.now += 200
+    bench.settles()
+    assert bench.goes() == {two, three, four} and "Three others" in bench.why(one)
+    bench.works.hold(four)
+    bench.settles()
+    assert bench.goes() == {one, two, three} and not bench.asks(one, "held")
+
+
+def test_new_work_waits_for_what_changes_the_same_part(bench):
+    one = bench.wants("Gate", touches="gate.py, docs")
+    two = bench.wants("Hinge", touches="the docs")
+    three = bench.wants("Pond", project="pond", touches="docs")
+    assert bench.goes() == {one, three} and bench.why(two) == 'It waits until "Gate" is over, as both change docs.'
+    bench.works.drop(one)
+    bench.settles()
+    assert bench.goes() == {two, three}
+
+
+def test_a_ticket_that_cannot_be_read_names_nothing(bench, monkeypatch):
+    monkeypatch.setattr("ae.service.work.tickets_of", lambda project: (_ for _ in ()).throw(AeError("No network")))
+    one, two = bench.wants("Gate", "Shed", touches="docs")
+    assert bench.goes() == {one, two}
+
+
+# What each needs for itself
+
+
+def test_two_in_one_project_are_merged_one_after_the_other(bench, git):
+    one, two = bench.wants("Gate", "Shed")
+    bench.to_the_merge(one, two)
+    order = []
+    merge = Works._merging
+
+    def watched(works, lane):
+        its = merge(works, lane)
+        really = its.merge
+        its.merge = lambda task: (order.append(task), really(task), order.append(task))[1]
+        return its
+
+    bench.works._merging = lambda lane: watched(bench.works, lane)
+    bench.says_yes(one, "merge")
+    bench.says_yes(two, "merge")
+    turn, _ = bench.works._decide(bench.works._lane(two))
+    assert not turn.goes and bench.why(two) == 'It waits until "Gate" is merged.'
+    bench.settles()
+    if bench.state(two) != "done":  # main moved on, so they're asked about what it's now
+        bench.says_yes(two, "merge")
+        bench.settles()
+    assert bench.state(one) == bench.state(two) == "done"
+    assert order[:2] == [one, one] and set(order[2:]) == {two}
+    names = git("ls-tree", "--name-only", "main", cwd=bench.repo).split()
+    assert {"Gate-build.txt", "Shed-build.txt"} <= set(names)
+
+
+def test_what_the_owner_does_to_one_touches_no_other(bench):
+    one, two, three = bench.wants("Gate", "Shed", "Wall")
+    others = {task: (bench.at[task], bench.store.work(task)) for task in (two, three)}
+    bench.works.hold(one)
+    bench.works.carry_on(one)
+    bench.works.change(one, title="A gate")
+    bench.settles()
+    bench.says_yes(one)
+    bench.settles()
+    talk = bench.store.talk_of(bench.store.work(one).going["id"])["id"]
+    bench.store.say(talk, "Paint it green.", "")
+    bench.works.said(talk)
+    bench.works.drop(one)
+    bench.settles()
+    for task, (session, work) in others.items():
+        assert bench.at[task] is session and len(session.got) == 1 and not session._stopping
+        assert bench.store.work(task) == work
+    assert bench.goes() == {two, three}
+
+
+def test_one_that_fails_holds_up_no_other(bench, monkeypatch):
+    really = bench.works.merging.place
+
+    def place(task):
+        if bench.store.work(task).task["title"] == "Gate":
+            raise AeError("There's no room for it.")
+        return really(task)
+
+    monkeypatch.setattr(bench.works.merging, "place", place)
+    one, two = bench.wants("Gate", "Shed")
+    assert bench.goes() == {two} and "no room" in bench.asks(one, "held")["question"]
+
+
+def test_ending_ae_ends_all_three_and_each_goes_on(bench):
+    tasks = bench.wants("Gate", "Shed", "Wall")
+    sessions = [bench.at[task] for task in tasks]
+    bench.at.clear()
+    bench.again()
+    assert all(one._stopping for one in sessions)
+    assert {bench.store.work(task).last["why"] for task in tasks} == {"ae stopped"}
+    bench.settles()
+    assert bench.goes() == set(tasks)
+    assert [len(bench.store.work(task).attempts) for task in tasks] == [2, 2, 2]
+
+
+# For real: each in a thread of its own
+
+
+class Overlaps:
+    """How many of each were ever going at once."""
+
+    def __init__(self):
+        self.now, self.most, self.lock = {}, {}, threading.Lock()
+
+    def during(self, what, does, most=1):
+        with self.lock:
+            self.now[what] = self.now.get(what, 0) + 1
+            self.most[what] = max(self.most.get(what, 0), self.now[what])
+        try:
+            threading.Event().wait(0.02)  # long enough for another to come in between
+            return does()
+        finally:
+            with self.lock:
+                self.now[what] -= 1
+
+
+@pytest.fixture
+def lively(bench, ran, monkeypatch):  # noqa: F811
+    """It goes on by itself, with six pieces of work in two projects, and the owner says yes to it all."""
+    bench.works.close()
+    bench.works = Works(bench.store, bench.tools, lambda: bench.now, runs=False)
+    bench.overlaps = Overlaps()
+    during = bench.overlaps.during
+    merging = bench.works.merging
+    merge = type(merging).merge
+    monkeypatch.setattr(type(merging), "merge", lambda self, task: during(
+        ("merge", self.store.work(task).task["project"]), lambda: merge(self, task)))
+    checked = ran.does
+
+    def does(folder):
+        project = re.match(r"shop|pond", folder.name) or re.search(r"shop|pond", str(folder))
+        during("tests", lambda: during(("tests", project and project[0]), lambda: checked(folder)))
+
+    ran.does = does
+    bench.all_quick = True
+
+    def agent(session, text):
+        during("agents", lambda: bench.takes_its_time(session, text))
+
+    bench.tools.does = agent
+    return bench
+
+
+@pytest.mark.slow
+def test_six_go_all_the_way_and_no_more_than_allowed_is_ever_at_once(lively, git):
+    for name, project in (("Gate", "shop"), ("Pond", "pond"), ("Shed", "shop"), ("Reed", "pond"), ("Wall", "shop"), ("Fish", "pond")):
+        row = next(one for one in lively.store.state()["projects"] if one["name"] == project)
+        made = tickets_of(row).new(tickets.Draft(name)).id
+        lively.store.propose(lively.chats[project], ticket=made, title=name, agents=AGENTS, agreed={**AGREED, "repo": project})
+    lively.works._thread.start()
+
+    def over():
+        for one in lively.open_questions():
+            assert one["kind"] in ("work", "merge"), one["question"]
+            try:
+                lively.works.answered(lively.store.answer(one["id"], ["yes"]))
+            except AeError:  # it was withdrawn just now
+                pass
+        return all(one["state"] == "done" and one["tidied"] for one in lively.store.tasks())
+
+    lively.until(over, within=60)
+    most = lively.overlaps.most
+    assert most["agents"] in (2, 3) and most["tests"] <= 2, most
+    assert all(count == 1 for what, count in most.items() if isinstance(what, tuple)), most
+    for repo, names in ((lively.repo, "Gate Shed Wall"), (lively.other, "Pond Reed Fish")):
+        there = git("ls-tree", "--name-only", "main", cwd=repo).split()
+        assert {f"{name}-build.txt" for name in names.split()} <= set(there)
+    assert not [one for one in lively.store.tasks() if one["turn"] or one["held"]]

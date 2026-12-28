@@ -53,8 +53,8 @@ class Office(Bench):
         stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
         asked = [one["kind"] for one in self.store.state()["decisions"] if one["task"] == task["id"]]
         return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
-                f"ae itself: {self.team.works.doing.get(task['id'])}. Held for: {task['held']}, "
-                f"{self.team.works._could_not.get(task['id'])}. Open questions: {asked}")
+                f"ae itself: {self.team.works.does(task['id'])}. Held for: {task['held']}, "
+                f"{self.team.works._lane(task['id']).could_not}. Open questions: {asked}")
 
     def close(self):
         self.team.close()

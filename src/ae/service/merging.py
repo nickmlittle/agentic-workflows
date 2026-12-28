@@ -4,6 +4,9 @@
 in the same go. After ae was killed it's asked again, so each first looks at how things are.
 
 An agent was in the worktree, and may have changed what git runs there. So ae runs no hooks in it.
+
+Several pieces of work go on at once, also in one repo. So whatever touches what they share, such as the
+repo's branches and its main checkout, has that repo's git to itself: see `sharing`.
 """
 
 from __future__ import annotations
@@ -16,8 +19,8 @@ import shutil
 import tempfile
 import threading
 import time
-from collections import defaultdict
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
+from copy import copy as the_same
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
@@ -27,6 +30,7 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import checks, copies, workers
 from ae.service.known import with_folders
+from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
 from ae.service.times import timed
 from ae.settings import data_dir, load_project
@@ -106,7 +110,29 @@ class Merging:
     ) -> None:
         self.store, self.tell, self.stop = store, tell, stop or threading.Event()
         self._clock = clock
-        self._locks: dict[str, threading.RLock] = defaultdict(threading.RLock)
+        # With `waits` set, it hears for whose checks a piece of work waits, by their titles, and of none once it doesn't.
+        self.waits: Callable[[str, Sequence[str]], None] = lambda task, others: None
+        self._locks, self._tests = Locks(), Tests()
+
+    def for_one(self, tell: Callable[[str], None], stop: threading.Event) -> Merging:
+        """The same one, for a piece of work that's told of and stopped by itself. They share all else."""
+        its = the_same(self)
+        its.tell, its.stop = tell, stop
+        return its
+
+    def _git_of(self, main: Path) -> AbstractContextManager[None]:
+        """Nobody else changes this repo's branches, worktrees or main checkout meanwhile. Not for long: never
+        while a project's own commands run."""
+        return self._locks.hold(("git", main.resolve()), self.stop)
+
+    def _landing_in(self, task: Row) -> AbstractContextManager[None]:
+        """Nothing else is merged there meanwhile. `Works` sees to that by itself. This is for what it can't know,
+        such as two projects with the same folder."""
+        try:
+            place = self._main(task).resolve()
+        except AeError:  # then nothing is merged there either
+            place = task["id"]
+        return self._locks.hold(("landing", place), self.stop)
 
     # What each step does.
 
@@ -126,7 +152,7 @@ class Merging:
             _git_can_merge(main)
             worktrees._must_know_who(main)
             base = self._base(work.task, main)
-            with timed(self.store, "worktree", task=task):
+            with self._git_of(main), timed(self.store, "worktree", task=task):
                 tree = self._made_for(task, main) or self._make(work.task, main, base)
             sha, _ = self._there(tree)
             if not _contains(main, base.main_ref, sha):
@@ -156,7 +182,7 @@ class Merging:
             if not work.task["agreed"]["checks"]:
                 return None
             tree = self._tree(work)
-            with timed(self.store, "copy", task=task):
+            with self._git_of(tree.main), timed(self.store, "copy", task=task):
                 return copies.make(tree.main, tree.folder, work.sha, task)
 
     def put_away(self, task: str) -> None:
@@ -171,50 +197,56 @@ class Merging:
         """Run the agreed checks, on the commit that's there and nothing else.
 
         It gives what was recorded: a look instead, if something else is there by now. `beside` is for
-        while a reviewer is at work: what's there is looked at once that's over.
+        while a reviewer is at work: what's there is looked at once that's over. It waits for its turn first.
         """
+        stop, tell = stop or self.stop, tell or self.tell
         with self._locks[task]:
-            work = self.store.work(task)
-            command = work.task["agreed"]["checks"]
-            if not command.strip():
+            its = self.store.work(task).task
+            if not its["agreed"]["checks"].strip():
                 raise AeError("This project has no command that checks it.")
-            tree, last = self._tree(work), _last(work)
-            sha, loose = self._there(tree)
-            if sha != work.sha or loose:
-                if beside:
-                    raise AeError("Something else is in the worktree by now, so the checks didn't run.")
-                return self._look(work)
-            told = {"command": command}
-            _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
-            (tell or self.tell)(f"Running the checks: {command}")
-            note = {"sha": sha, "command": command}
-            _note(task, note)  # so what's loose there can be told apart afterwards, also if ae is killed
-            try:
-                with timed(self.store, "checks", task=task) as took:
-                    ran = checks.run(
-                        command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
-                        stop=stop or self.stop,
-                    )
-                    took.how = "passed" if ran.passed else "failed"
-            except checks.Stopped:
-                with suppress(AeError, OSError):  # only this is theirs, and not what someone changes later
-                    _note(task, {**note, "left": self._there(tree)[1]})
-                raise
-            after, left = self._there(tree)
-            why = [ran.why]
-            if after != sha:
-                why.append("Something was committed while they ran, so nobody knows what they checked.")
-            elif left:
-                why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
-            why = " ".join(filter(None, why))
-            seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
-                **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
-                "held": not checks.not_held(), "left": left if after == sha else "",
-            }, last)
-            _begun(task).unlink(missing_ok=True)
-            if (after != sha or left) and not beside:
-                self._look(self.store.work(task))
-            return seen
+            with self._tests.turn(its["project"], its["title"], stop, lambda others: self.waits(task, others)):
+                return self._check(task, stop, tell, beside)
+
+    def _check(self, task: str, stop: threading.Event, tell: Callable[[str], None], beside: bool) -> Row:
+        work = self.store.work(task)
+        command = work.task["agreed"]["checks"]
+        tree, last = self._tree(work), _last(work)
+        sha, loose = self._there(tree)
+        if sha != work.sha or loose:
+            if beside:
+                raise AeError("Something else is in the worktree by now, so the checks didn't run.")
+            return self._look(work)
+        told = {"command": command}
+        _refuse(workflow.why_not_evidence(work, workflow.CHECKS, last, sha, told))
+        tell(f"Running the checks: {command}")
+        note = {"sha": sha, "command": command}
+        _note(task, note)  # so what's loose there can be told apart afterwards, also if ae is killed
+        try:
+            with timed(self.store, "checks", task=task) as took:
+                ran = checks.run(
+                    command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
+                    stop=stop,
+                )
+                took.how = "passed" if ran.passed else "failed"
+        except checks.Stopped:
+            with suppress(AeError, OSError):  # only this is theirs, and not what someone changes later
+                _note(task, {**note, "left": self._there(tree)[1]})
+            raise
+        after, left = self._there(tree)
+        why = [ran.why]
+        if after != sha:
+            why.append("Something was committed while they ran, so nobody knows what they checked.")
+        elif left:
+            why.append(f"The checks changed the project, or left files that git doesn't ignore. {left}")
+        why = " ".join(filter(None, why))
+        seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
+            **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
+            "held": not checks.not_held(), "left": left if after == sha else "",
+        }, last)
+        _begun(task).unlink(missing_ok=True)
+        if (after != sha or left) and not beside:
+            self._look(self.store.work(task))
+        return seen
 
     def catch_up(self, task: str) -> Row | None:
         """If main moved on, bring that in. For once the work is ready, so before the owner is asked.
@@ -233,7 +265,7 @@ class Merging:
         in the way, and then the work is held. It raises only if this can't be merged yet, or if ae
         was told to stop.
         """
-        with self._locks[task]:
+        with self._locks[task], self._landing_in(self.store.work(task).task):
             work = self.store.work(task)
             sha = work.sha or ""
             _refuse(workflow.why_not_start(work, sha))
@@ -274,12 +306,13 @@ class Merging:
                 raise AeError("That work isn't merged yet, so its worktree stays.")
             main, tree = self._main(work.task), self._tree(work, there=False)
             base = self._base(work.task, main)
-            if tree.folder.exists():
-                # First, as git looks into another repo in there by that one's own settings.
-                worktrees._nothing_git_overlooks(tree.folder)
-                worktrees.finish(tree, self.tell, _nobody_to_ask, lambda: None, base)
-                return
-            self._delete_what_is_left(work, tree, base)
+            with self._git_of(main):
+                if tree.folder.exists():
+                    # First, as git looks into another repo in there by that one's own settings.
+                    worktrees._nothing_git_overlooks(tree.folder)
+                    worktrees.finish(tree, self.tell, _nobody_to_ask, lambda: None, base)
+                    return
+                self._delete_what_is_left(work, tree, base)
 
     def _delete_what_is_left(self, work: workflow.Work, tree: Worktree, base: Base) -> None:
         """Its branch, if ae was stopped after the folder went."""
@@ -312,19 +345,24 @@ class Merging:
             if work.task["state"] != workflow.DONE:
                 raise AeError("That work isn't merged yet, so its worktree stays.")
             tree = self._tree(work, there=False)
-            base, tip = self._base(work.task, tree.main), work.stages[-1]["sha"]
-            if not tree.folder.exists():
-                self._delete_what_is_left(work, tree, base)
-                return True
-            if not files or self._leftover(work, tree) != files:
-                return False
-            worktrees._must_be_merged(tree, tree.name, tip, base, _nobody_to_ask)
-            worktrees._wait_until_unused(tree.folder)
-            if self._leftover(work, tree) != files:  # an agent can still write as it ends
-                return False
-            worktrees._remove(tree, self.tell, "--force")
-            worktrees._delete_branch(tree.main, tree.name, tip, base.branches.get(tree.name), self.tell)
+            base = self._base(work.task, tree.main)
+            with self._git_of(tree.main):
+                return self._delete(work, tree, base, files)
+
+    def _delete(self, work: workflow.Work, tree: Worktree, base: Base, files: list[Row]) -> bool:
+        tip = work.stages[-1]["sha"]
+        if not tree.folder.exists():
+            self._delete_what_is_left(work, tree, base)
             return True
+        if not files or self._leftover(work, tree) != files:
+            return False
+        worktrees._must_be_merged(tree, tree.name, tip, base, _nobody_to_ask)
+        worktrees._wait_until_unused(tree.folder)
+        if self._leftover(work, tree) != files:  # an agent can still write as it ends
+            return False
+        worktrees._remove(tree, self.tell, "--force")
+        worktrees._delete_branch(tree.main, tree.name, tip, base.branches.get(tree.name), self.tell)
+        return True
 
     # Where it is.
 
@@ -351,7 +389,7 @@ class Merging:
         if settings and settings.local_main:
             raise AeError(f"The settings of {main.name} say that its work stays on this laptop, so ae won't push it.",
                           "Change that in `ae setup`, or agree that this work stays here too.")
-        with timed(self.store, "fetch", task=task["id"]):
+        with self._git_of(main), timed(self.store, "fetch", task=task["id"]):
             base = worktrees._fetch(main)
         if into not in base.branches:
             raise AeError(f"origin has no branch called {into}.")
@@ -489,7 +527,8 @@ class Merging:
         place = Path(tempfile.mkdtemp(prefix="ae-main-"))
         try:
             copy = place / tree.main.name
-            _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
+            with self._git_of(tree.main):
+                _git(tree.main, "clone", "--quiet", "--shared", "--no-checkout", str(tree.main), str(copy))
             _git(copy, "checkout", "--quiet", "--detach", now)
             self._set_up(work.task["id"], setup, copy, place / "cache")
             cache = workers.cache_of(tree.folder)
@@ -512,7 +551,7 @@ class Merging:
         """What's in the way, if it's for the owner. How it ended is recorded."""
         try:
             if base.local:
-                with timed(self.store, "merge", task=work.task["id"]):
+                with self._git_of(main), timed(self.store, "merge", task=work.task["id"]):
                     _move_main(main, base.main, sha)
             else:
                 self._land_on_github(work, main, base, sha)
@@ -544,7 +583,7 @@ class Merging:
         pulls = _pulls(repo, task, main)
         if any(_is_it_merged(one, sha) for one in pulls):
             return
-        with timed(self.store, "push", task=task["id"]):
+        with self._git_of(main), timed(self.store, "push", task=task["id"]):
             _push(main, task, sha)
         pull = next((one for one in pulls if one["state"] == "OPEN"), None)
         if not pull:
