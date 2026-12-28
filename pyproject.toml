@@ -34,7 +34,7 @@ no-binary-package = ["claude-agent-sdk"]
 testpaths = ["tests/gate"]
 pythonpath = ["tests", "tests/gate"]
 # In parallel, but not on every core: several agents may be testing on one laptop.
-addopts = "-n auto --maxprocesses 8 --dist worksteal --strict-markers"
+addopts = "-n auto --maxprocesses 12 --dist worksteal --strict-markers"
 markers = [
   "old: only protects the terminal ae, which never ran on Linux",
   "git: real git throughout, which is slow on Windows",

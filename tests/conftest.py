@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -48,6 +49,16 @@ def pytest_ignore_collect(collection_path, config):
     """Without the terminal ae's tests, don't load them either: that takes seconds on GitHub."""
     if "not old" in config.getoption("markexpr") and collection_path.suffix == ".py":
         return bool(OLD.search(collection_path.read_text(encoding="utf-8"))) or None
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config):
+    """Only the run of every test takes as many at once as `--maxprocesses` lets it. Several agents may run the
+    set, or a few files, on one laptop at the same time."""
+    everything = Path(__file__).parent
+    if any((config.invocation_params.dir / arg).resolve() == everything for arg in config.args):
+        return None  # as many as there are processors
+    return min(8, os.cpu_count() or 1)
 
 
 @functools.lru_cache(maxsize=None)

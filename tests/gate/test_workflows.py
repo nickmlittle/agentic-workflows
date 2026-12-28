@@ -95,7 +95,7 @@ def test_what_fails_makes_its_job_fail():
     (check,) = [step for title, step in steps(CHECKS["checks"]) if title == "Nothing personal"]
     assert "||" not in check.partition("run:")[2] and "||" not in CHECKS["ready"].rpartition("run:")[2]
     (options,) = re.findall(r'^addopts = "(.*)"$', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)
-    assert options == "-n auto --maxprocesses 8 --dist worksteal --strict-markers"
+    assert options == "-n auto --maxprocesses 12 --dist worksteal --strict-markers"
 
 
 def test_the_privacy_check_is_in_front_of_every_merge():
