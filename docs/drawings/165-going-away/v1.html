@@ -1,0 +1,1956 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<!-- A prototype to click and type in: ticket 165, version 1. Everything in it is invented and no agent is behind it.
+     Its look is src/ae/service/page/look.css as it is on main, and what's new is under that. -->
+<title>ae</title>
+<style>
+/* The system's font for everything that's read, and a terminal's for code, commands and files.
+   Bright amber means "this needs you", and nothing else has it. How serious a finding is has a dark label with its word in
+   it: red, a dark amber, or grey. So the two ambers don't look alike, and nobody needs the colour to know either. */
+:root {
+  color-scheme: dark;
+  --page: #141412;
+  --raised: #1e1e1b;
+  --fill: #2b2b27;
+  --line: #3f3f39;
+  --edge: #88877b;
+  --quiet: #adab9d;
+  --ink: #eeece2;
+  --deep: #0d0d0b;
+  --needs-you: #ffb84d;
+  --on-needs-you: #2a1a00;
+  --bad: #ff9c8c;
+  --must: #ffc4b8;
+  --on-must: #5c1c12;
+  --must-edge: #8a4538;
+  --must-dim: #d29a8e;
+  --should: #ffd993;
+  --on-should: #4a3503;
+  --should-edge: #7a622b;
+  --should-dim: #c4a86c;
+  --mono: "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --term: 400 15px/24px var(--ui);
+  --prose: 400 16px/26px var(--ui);
+  --small: 400 14px/21px var(--ui);
+  --bright: #ffffff;
+  --gutter: 28px;
+  --row: 36px;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+  font-variant-ligatures: none !important;
+}
+
+/* a command is shown as it is, so "--" stays two dashes */
+html, body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--page);
+  color: var(--ink);
+  font: var(--term);
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+button, textarea, input, select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--ink);
+  color: var(--page);
+}
+p, h1, h2, h3, ol, ul, pre {
+  margin: 0;
+  padding: 0;
+}
+ol, ul {
+  list-style: none;
+}
+code, pre {
+  font-family: var(--mono);
+}
+
+/* The frame */
+#app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+#app:not([data-view="home"]) {
+  grid-template-columns: 276px minmax(0, 1fr);
+}
+#top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 50px;
+  padding: 0 var(--gutter);
+  background: var(--deep);
+  border-bottom: 1px solid var(--fill);
+}
+#top h1 {
+  font: 800 19px/24px var(--ui);
+}
+#top h1 button {
+  min-height: 40px;
+}
+#count {
+  color: var(--quiet);
+}
+#count b {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+
+/* The projects: the whole page at first, then a column beside the conversation */
+#places {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+}
+#places > div {
+  max-width: 916px;
+  padding: 34px var(--gutter);
+}
+.banner {
+  margin-bottom: 26px;
+  font: 14px/17px var(--mono);
+}
+#places h2 {
+  margin-bottom: 8px;
+  font: 700 16px/24px var(--ui);
+}
+.place {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  gap: 0 1ch;
+  width: calc(100% + 20px);
+  margin-inline: -10px;
+  padding: 11px 10px;
+  border-radius: 5px;
+}
+.place:hover {
+  background: var(--raised);
+}
+.place .n {
+  color: var(--quiet);
+}
+.place .name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.place .name small {
+  margin-inline-start: 1ch;
+  color: var(--quiet);
+  font: 400 14px/24px var(--ui);
+}
+.place .state {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.place .state.fresh {
+  color: var(--ink);
+  font-weight: 700;
+}
+.place .state.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+.place .last {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--quiet);
+  font: var(--small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.place .last.wants {
+  color: var(--ink);
+}
+#app:not([data-view="home"]) #places {
+  background: var(--deep);
+  border-inline-end: 1px solid var(--fill);
+}
+#app:not([data-view="home"]) #places > div {
+  padding: 14px 18px;
+}
+#app:not([data-view="home"]) :is(.banner, #places h2, .place .n, .place .last, #add, .place small) {
+  display: none;
+}
+#app:not([data-view="home"]) .place {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 7px 10px;
+}
+#app:not([data-view="home"]) .place[aria-current] {
+  background: var(--fill);
+}
+#add {
+  margin-top: 14px;
+}
+.plain {
+  min-height: 32px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+.plain:hover {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 2px;
+}
+#add .prose {
+  margin-bottom: 14px;
+  max-width: 62ch;
+}
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 6px 0 10px 3ch;
+}
+.field label {
+  flex: 1 1 260px;
+  color: var(--quiet);
+  font: var(--small);
+}
+.field input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--deep);
+  color: var(--ink);
+  font: var(--term);
+}
+.field p {
+  flex-basis: 100%;
+  color: var(--bad);
+  font: var(--small);
+}
+.solid {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.solid:hover {
+  border-color: var(--ink);
+  background: var(--raised);
+}
+.solid.yes {
+  border-color: var(--needs-you);
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+.solid.yes:hover {
+  background: #ffc870;
+}
+.solid:disabled {
+  border-color: var(--line);
+  background: none;
+  color: var(--quiet);
+  font-weight: 400;
+  cursor: default;
+}
+
+/* The conversation */
+#talk {
+  position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+#head {
+  display: flex;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 46px;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--fill);
+}
+#head h2:focus {
+  outline: none;
+}
+#head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: 700 16px/24px var(--ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#head .kind {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+#lead.bad {
+  color: var(--bad);
+}
+#back {
+  display: none;
+}
+#scroll {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 20px var(--gutter) 22px;
+  scrollbar-color: var(--line) transparent;
+  outline: none;
+  overflow-anchor: none;
+}
+#log {
+  width: 100%;
+  max-width: 860px;
+  margin-top: auto;
+}
+#log > li {
+  overflow-wrap: anywhere;
+}
+.said {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 4px 0;
+}
+.mark {
+  color: var(--quiet);
+}
+.mark.you {
+  color: var(--needs-you);
+}
+.mark.bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.day {
+  margin: 20px 0 6px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#log > .day:first-child {
+  margin-top: 0;
+}
+.new {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.new::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--edge);
+}
+.me {
+  margin-top: 16px;
+}
+.me .words {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: -1ch;
+  padding: 0 1ch;
+  background: var(--fill);
+  white-space: pre-wrap;
+}
+.prose {
+  max-width: 68ch;
+  font: var(--prose);
+}
+.prose > * + * {
+  margin-top: 10px;
+}
+.prose code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--raised);
+  font-size: 14px;
+}
+.prose ul > li, .prose ol > li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+.prose li + li {
+  margin-top: 5px;
+}
+.prose li::before {
+  content: "-";
+  color: var(--quiet);
+  font-family: var(--mono);
+}
+
+/* A text to use elsewhere. The button's place is there before the button is, so the text doesn't move */
+.block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  gap: 0 10px;
+  align-items: start;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+}
+.block pre {
+  min-height: 32px;
+  padding: 5px 0;
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.block .plain {
+  font: 14px/24px var(--ui);
+  text-align: end;
+}
+.block p {
+  grid-column: 1 / -1;
+  color: var(--bad);
+  font: var(--small);
+}
+.note {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+.note .plain {
+  margin-inline-start: 1ch;
+  font: 14px/24px var(--ui);
+}
+.spin {
+  display: inline-block;
+  width: 1ch;
+}
+.spin::before {
+  content: "|";
+  animation: spin .9s steps(1) infinite;
+}
+@keyframes spin {
+  0% {
+    content: "|";
+  }
+  25% {
+    content: "/";
+  }
+  50% {
+    content: "-";
+  }
+  75% {
+    content: "\\";
+  }
+}
+
+/* What it's doing: one line, that opens */
+details > summary {
+  min-height: 28px;
+  color: var(--quiet);
+  font: 14px/26px var(--ui);
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary .more {
+  margin-inline-start: 1.5ch;
+  white-space: nowrap;
+  font: 14px/24px var(--ui);
+  color: var(--quiet);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+summary:hover, summary:hover .more {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+details[open] > summary .shut, details:not([open]) > summary .open {
+  display: none;
+}
+.did {
+  margin: 2px 0 8px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: 14px/23px var(--ui);
+}
+.did > li {
+  display: grid;
+  grid-template-columns: 9ch minmax(0, 1fr);
+  gap: 0 1ch;
+}
+.did > li > span {
+  color: var(--quiet);
+}
+.did pre {
+  color: var(--quiet);
+  white-space: pre-wrap;
+}
+.brief {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+  max-width: 74ch;
+}
+.brief h3 {
+  font: 700 14px/22px var(--ui);
+}
+
+/* What needs you */
+.ask {
+  margin-top: 14px;
+}
+.ask h3 {
+  font: 700 16px/24px var(--ui);
+}
+.ask .body {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+.exact {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.exact .plus::before {
+  content: "+ ";
+  color: var(--quiet);
+}
+.exact .minus {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+.exact .minus::before {
+  content: "- ";
+}
+.exact span {
+  display: block;
+}
+.muted {
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices {
+  display: grid;
+  margin: 2px 0 0 -10px;
+}
+.choices button {
+  display: grid;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  width: 100%;
+  min-height: var(--row);
+  padding: 6px 10px;
+  border-radius: 4px;
+}
+.choices small {
+  display: block;
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices button::before {
+  content: "-";
+  color: var(--quiet);
+}
+.choices button:is(:hover, :focus-visible) {
+  background: var(--fill);
+  outline-offset: -2px;
+}
+.choices button:is(:hover, :focus-visible)::before {
+  content: ">";
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* A named set of ticket changes */
+.changes {
+  border-top: 1px solid var(--fill);
+}
+.changes > li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--fill);
+}
+.changes label {
+  display: contents;
+  cursor: pointer;
+}
+.changes input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.box {
+  font-weight: 700;
+  white-space: pre;
+}
+.changes label:hover .box, .changes label:hover .what {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.changes input:focus-visible + .box {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.changes .off .what {
+  color: var(--quiet);
+}
+.changes .what b {
+  font-weight: 700;
+}
+.changes .rest {
+  grid-column: 2;
+}
+.changes summary {
+  padding: 0;
+  color: var(--ink);
+  font: 400 15px/24px var(--ui);
+}
+.res {
+  color: var(--quiet);
+}
+.res.bad {
+  color: var(--bad);
+}
+.was {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr);
+  gap: 4px 1ch;
+  margin: 2px 0 6px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+}
+.was dt {
+  color: var(--quiet);
+  font: 14px/21px var(--ui);
+}
+.was dd {
+  margin: 0;
+}
+.do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* What's always at hand: what's wrong, what's waiting to go, and the box */
+#dock {
+  padding: 0 var(--gutter) 8px;
+}
+#dock > * {
+  max-width: 860px;
+}
+#latest {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  left: 50%;
+  z-index: 1;
+  min-height: 36px;
+  padding: 0 14px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#latest.you {
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+#dock {
+  position: relative;
+}
+.wrong {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+}
+.wrong h3 {
+  font: 700 15px/24px var(--ui);
+}
+.wrong p {
+  max-width: 68ch;
+  font: var(--small);
+}
+.wrong code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--deep);
+  font-size: 13px;
+}
+.wrong .solid {
+  min-height: 36px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+#places .wrong {
+  margin-bottom: 22px;
+}
+#app:not([data-view="home"]) #places .wrong {
+  display: none;
+}
+.waits {
+  display: flex;
+  align-items: baseline;
+  gap: 0 2ch;
+  margin-bottom: 6px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+.waits span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.waits span + span {
+  flex: none;
+  font: var(--small);
+}
+.waits .plain {
+  flex: none;
+  margin-inline-start: auto;
+}
+#line {
+  display: flex;
+  align-items: flex-end;
+  gap: 1ch;
+  padding: 11px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--deep);
+}
+/* What "/" opens. It lies over the conversation, so that nothing moves */
+#line {
+  position: relative;
+}
+#commands {
+  position: absolute;
+  inset-inline: -1px;
+  inset-block-end: calc(100% + 7px);
+  z-index: 2;
+  max-height: 50dvh;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised);
+}
+#commands li {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 7px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#commands li[aria-selected="true"] {
+  outline: 1px solid var(--edge); /* also where the system takes the colours off */
+  outline-offset: -1px;
+  background: var(--fill);
+}
+#commands b {
+  font-weight: 650;
+}
+#commands span, #commands p {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+#commands li[aria-selected="true"] span {
+  color: var(--ink);
+}
+#commands p {
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+}
+#line:focus-within {
+  border-color: var(--ink);
+}
+#line > span {
+  align-self: flex-start;
+}
+#say {
+  flex: 1;
+  min-width: 0;
+  max-height: 192px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  caret-color: var(--needs-you);
+  font: var(--term);
+}
+#say:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#say::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+#line button {
+  min-height: 36px;
+  margin-block: -6px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--quiet);
+}
+#line button:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+#line button:disabled {
+  cursor: default;
+  opacity: .7;
+}
+#stop {
+  color: var(--ink);
+}
+#keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 34px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#keys button {
+  min-height: 32px;
+  color: var(--ink);
+}
+#keys button span {
+  color: var(--quiet);
+  font: var(--small);
+}
+#keys button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#hint {
+  margin-inline-start: auto;
+  font: var(--small);
+}
+#hint.loud {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  color: var(--ink);
+}
+@media (max-width: 899px) {
+  #app:not([data-view="home"]) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+@media (max-width: 699px) {
+  :root {
+    --gutter: 14px;
+    --row: 44px;
+    --term: 400 14px/23px var(--ui);
+  }
+  /* One thing at a time: the projects, or a conversation */
+  #app:not([data-view="home"]) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  #app:not([data-view="home"]) :is(#top, #places) {
+    display: none;
+  }
+  #places > div {
+    padding-block: 18px;
+  }
+  .banner {
+    display: none;
+  }
+  .place {
+    padding-block: 13px;
+  }
+  .place .name small {
+    display: block;
+    margin: 0;
+  }
+  #head {
+    gap: 0 1.5ch;
+    min-height: 52px;
+  }
+  #head .kind {
+    display: none;
+  }
+  #back {
+    display: block;
+    flex: none;
+    min-height: 44px;
+    margin-inline-start: -6px;
+    padding: 0 6px;
+    color: var(--quiet);
+  }
+  #back.you {
+    color: var(--needs-you);
+    font-weight: 700;
+  }
+  #lead {
+    font-size: 13px;
+  }
+  .prose {
+    font-size: 16px;
+  }
+  .block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .block .plain {
+    justify-self: end;
+    min-width: 64px;
+  }
+  #scroll {
+    padding-block: 14px 18px;
+  }
+  .plain, details > summary, .choices button {
+    min-height: 44px;
+  }
+  details > summary {
+    padding-block: 9px;
+  }
+  .said:has(> div > details) > .mark {
+    line-height: 44px;
+  }
+  .note .plain {
+    min-height: 44px;
+  }
+  #say {
+    font-size: 16px;
+  }
+  #line button {
+    min-height: 44px;
+    margin-block: -10px;
+  }
+  #keys button {
+    min-height: 44px;
+  }
+  /* there's no room for what each does: the list says it. A screen reader still reads it here */
+  #keys button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  #commands li {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 44px;
+  }
+  #keys:not(:has(.loud)) #hint {
+    display: none;
+  }
+  .do .solid {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  .wrong .solid {
+    min-height: 44px;
+  }
+  .did > li {
+    grid-template-columns: 8ch minmax(0, 1fr);
+  }
+  .changes > li {
+    padding-block: 10px;
+  }
+  .changes summary {
+    padding-block: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin::before {
+    animation: none;
+    content: "-";
+  }
+}
+
+/* A question that takes words or several choices, and what was asked before it */
+.ask .field { margin: 0; }
+.ask .field + .choices, .choices + .field { margin-top: 0; }
+.choices .pick { color: var(--quiet); font: var(--small); }
+
+/* What has to line up, or is typed in a terminal */
+.mark, .spin, .box, .choices button::before { font-family: var(--mono); }
+.did > li > div { font: 13px/23px var(--mono); }
+.prose code { font-size: .88em; }
+.prose strong { color: var(--bright); font-weight: 650; }
+
+/* The name stays whole. A long folder gives way in its middle */
+#head h2 { flex: 0 0 auto; max-width: 70%; }
+#head .kind { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+#head .kind span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#head .kind span:last-child { flex: none; }
+@media (max-width: 699px) { #head .kind { display: none; } #head h2 { flex: 0 1 auto; } }
+
+/* ---- the inbox, the line above the conversation, the work and its worker ---- */
+#top p { white-space: nowrap; }
+#tray { min-height: 36px; margin-inline: -8px; padding: 0 8px; border-radius: 4px; color: var(--needs-you); font-weight: 700; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 4px; }
+#tray:hover, #tray[aria-current="page"] { text-decoration-color: currentColor; }
+.place .n.you { color: var(--needs-you); }
+#waiting { margin-bottom: 30px; }
+#app:not([data-view="home"]) #waiting { display: none; }
+
+#talk { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+#scroll { grid-row: 3; }
+#dock { grid-row: 4; }
+#strip { display: grid; grid-template-columns: 2ch auto minmax(0, 1fr) auto; gap: 0 1ch; align-items: baseline; min-height: 40px; padding: 8px var(--gutter); border-bottom: 1px solid var(--fill); background: var(--raised); font-size: 14px; }
+#strip:hover { background: var(--fill); }
+#strip:focus-visible { outline-offset: -2px; }
+#strip .words { overflow: hidden; color: var(--quiet); white-space: nowrap; text-overflow: ellipsis; }
+#strip.you .words { color: var(--needs-you); font-weight: 700; }
+#strip .more { color: var(--quiet); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+#strip:hover .more { color: var(--ink); }
+
+#desk { display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+#pair { grid-row: 4; }
+#deskhead { display: flex; align-items: center; gap: 0 2ch; min-height: 46px; padding: 0 var(--gutter); border-bottom: 1px solid var(--fill); }
+#deskback { flex: none; min-height: 40px; margin-inline-start: -8px; padding: 0 8px; border-radius: 4px; color: var(--quiet); }
+#deskback:hover { background: var(--fill); color: var(--ink); }
+#deskname { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 700 16px/24px var(--ui); white-space: nowrap; text-overflow: ellipsis; }
+#deskname:focus { outline: none; }
+#deskof { color: var(--quiet); font-size: 14px; white-space: nowrap; }
+#deskstate { margin-inline-start: auto; color: var(--quiet); font-size: 14px; white-space: nowrap; }
+#deskstate.you { color: var(--needs-you); font-weight: 700; }
+#deskstate.bad { color: var(--bad); }
+#pair { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); min-height: 0; }
+#list { overflow-y: auto; padding: 14px 10px 14px calc(var(--gutter) - 10px); border-inline-end: 1px solid var(--fill); scrollbar-color: var(--line) transparent; }
+.pickrow { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 1ch; width: 100%; padding: 8px 10px; border-radius: 5px; }
+.pickrow:hover { background: var(--raised); }
+.pickrow[aria-current="true"] { background: var(--fill); }
+.pickrow .name { font-weight: 700; overflow-wrap: anywhere; }
+.pickrow .under { grid-column: 2; color: var(--quiet); font: var(--small); }
+.pickrow .under.you { color: var(--needs-you); }
+.pickrow.later .name { font-weight: 400; }
+.pickrow.agreed { margin-top: 14px; }
+.pickrow.agreed .name { font-weight: 400; }
+#part { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+#view { overflow-y: auto; padding: 18px var(--gutter) 28px; outline: none; scrollbar-color: var(--line) transparent; overflow-wrap: anywhere; }
+#view > .part { max-width: 720px; }
+#view .stagehead h3 { font: 700 18px/26px var(--ui); }
+#view .stagehead .prose { margin-top: 8px; }
+#view .from { margin-bottom: -6px; }
+#view > .part > .ask { margin-top: 16px; }
+#view > .part > .wrong { margin: 16px 0 0; }
+.sec { margin-top: 20px; }
+.sec > h4, .doing { margin: 0 0 4px; font: 700 14px/22px var(--ui); }
+.doing { margin-top: 20px; }
+.ask .body > .sec, .ask .body > div > .sec:first-child { margin-top: 6px; }
+.sec .muted { margin-top: 2px; }
+.sec .prose + .muted { margin-top: 6px; }
+.bad { color: var(--bad); }
+.facts > li { display: grid; grid-template-columns: 2.4ch minmax(0, 1fr); padding: 2px 0; }
+.facts code { font-size: .92em; }
+.facts summary { padding: 0; color: var(--ink); font: var(--term); }
+.mark.unsure { color: var(--ink); font-weight: 700; }
+.files { margin: 2px 0 6px; padding: 4px 12px; border-radius: 5px; background: var(--raised); }
+.files .exact { margin: 2px 0 10px; font-size: 13px; }
+.files code, .finding code { font-size: 13px; }
+.sec > details > summary { color: var(--ink); font: var(--term); }
+.findings { border-top: 1px solid var(--fill); }
+.finding { border-bottom: 1px solid var(--fill); }
+.weight { color: var(--quiet); font-size: 14px; }
+.weight.must { color: var(--ink); font-weight: 700; }
+.came { max-width: 68ch; }
+.whole .files { padding: 0; }
+.whole { margin: 4px 0 8px; padding: 8px 14px; border-radius: 5px; background: var(--raised); }
+.whole .did, .whole .prose code { background: var(--page); }
+.net { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1ch; margin-top: 4px; border: 0; }
+.net .what b { font-weight: 400; }
+.net + .prose { margin-top: 6px; }
+.who { margin-top: 6px; border-top: 1px solid var(--fill); }
+.who > li { display: grid; grid-template-columns: 14ch minmax(0, 24ch) minmax(0, 1fr); gap: 2px 2ch; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--fill); }
+.who > li b { font-weight: 400; }
+select { min-height: 36px; width: 100%; padding: 0 10px; border: 1px solid var(--edge); border-radius: 5px; background: var(--deep); color: var(--ink); }
+select:hover { border-color: var(--ink); }
+.field textarea { display: block; width: 100%; min-height: 60px; margin-top: 4px; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 5px; background: var(--deep); color: var(--ink); font: var(--term); resize: vertical; }
+.ask .do + .choices { margin-top: -2px; }
+.leads { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 22px 0 0 calc(2ch + 8px); }
+.sure { color: var(--quiet); font: var(--small); }
+.sure .plain { margin-inline-end: 1.5ch; }
+
+/* The worker's box says whose it is, all the time. The lead's never does */
+#wdock { padding: 0 var(--gutter) 8px; border-top: 1px solid var(--fill); background: var(--raised); }
+#wline { display: flex; align-items: flex-end; gap: 1ch; max-width: 720px; margin-top: 12px; padding: 11px 14px; border: 1px dashed var(--edge); border-radius: 6px; background: var(--deep); }
+#wline:focus-within { border-color: var(--ink); }
+#wto { align-self: flex-start; color: var(--ink); font: 700 14px/24px var(--mono); white-space: nowrap; }
+#wsay { flex: 1; min-width: 0; max-height: 144px; padding: 0; border: 0; outline: 0; resize: none; background: none; caret-color: var(--ink); font: var(--term); }
+#wsay::placeholder { color: var(--quiet); opacity: 1; }
+#wline button { min-height: 36px; margin-block: -6px; padding: 0 8px; border-radius: 4px; color: var(--quiet); }
+#wline button:not(:disabled):hover { color: var(--ink); background: var(--fill); }
+#wline button:disabled { cursor: default; opacity: .7; }
+#wline #wstop { color: var(--ink); }
+#wkeys { display: flex; flex-wrap: wrap; gap: 0 2ch; max-width: 720px; min-height: 34px; align-items: center; padding-inline: 14px; color: var(--quiet); font: var(--small); }
+#view .agreed .prose, #log .agreed .prose { font: var(--term); }
+#refused { margin: 0; padding: 10px var(--gutter); border-top: 1px solid var(--fill); background: var(--raised); font: var(--small); color: var(--ink); overflow-wrap: anywhere; }
+#wkeys .loud { flex-basis: 100%; color: var(--ink); }
+#wkeys .end { margin-inline-start: auto; }
+#wkeys button { min-height: 32px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+
+/* The line of steps. What goes on at the same time stands in one frame */
+#flow { position: relative; min-width: 0; border-bottom: 1px solid var(--fill); background: var(--deep); }
+#flow ol { position: relative; display: flex; align-items: flex-start; min-height: 104px; padding: 8px calc(var(--gutter) - 10px); overflow-x: auto; scrollbar-width: none; }
+#flow ol::-webkit-scrollbar { display: none; }
+#flow li { display: flex; flex: 1 0 auto; align-items: flex-start; }
+#flow li:first-child { flex-grow: 0; }
+#flow li:not(:first-child)::before { content: ""; flex: 1 0 12px; height: 0; margin-top: 19px; border-top: 1px dashed var(--line); }
+#flow li.begun::before { border-top: 1px solid var(--edge); }
+#flow .both { padding: 0; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line); }
+#flow .both.now { box-shadow: inset 0 0 0 1px var(--edge); }
+.step { display: grid; grid-template-columns: 1.2ch auto; gap: 0 1ch; align-content: start; width: 100%; min-height: 44px; padding: 4px 10px 3px; border-radius: 6px; font: 14px/20px var(--ui); white-space: nowrap; }
+.step:hover { background: var(--raised); }
+.step[aria-current] { background: var(--fill); }
+.step:focus-visible { outline-offset: -2px; }
+.step b { font-weight: 700; }
+.step.later b { color: var(--quiet); font-weight: 400; }
+.step .mark { font-weight: 700; }
+.step .mark.ok { color: var(--ink); }
+.step.later .mark, .step.off .mark { color: var(--edge); font-weight: 400; }
+.step.off b { color: var(--quiet); font-weight: 400; }
+.step .under { grid-column: 2; min-height: 17px; color: var(--quiet); font: 13px/17px var(--ui); font-variant-numeric: tabular-nums; }
+.step .under.you { color: var(--needs-you); font-weight: 700; }
+.step .under.bad { color: var(--bad); }
+.step b small { margin-inline-start: .8ch; color: var(--quiet); font: 13px/18px var(--ui); }
+.ring { display: inline-block; width: 11px; height: 11px; margin: 0 -2px -1px -1px; border: 2px solid var(--ink); border-inline-end-color: transparent; border-radius: 50%; animation: ring 1.1s linear infinite; }
+@keyframes ring { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
+.bar { display: block; height: 3px; margin-top: 1px; overflow: hidden; border-radius: 2px; background: var(--line); }
+.bar i { display: block; height: 100%; background: var(--ink); }
+.step { position: relative; }
+.step .bar { position: absolute; inset: auto 10px 1px calc(2.2ch + 10px); margin: 0; }
+#flow.left ol { mask-image: linear-gradient(90deg, transparent, #000 36px); }
+#flow.right ol { mask-image: linear-gradient(270deg, transparent, #000 36px); }
+#flow.left.right ol { mask-image: linear-gradient(90deg, transparent, #000 36px calc(100% - 36px), transparent); }
+
+/* What goes on now, while another step is on screen */
+#meanwhile { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2ch; min-height: 40px; padding: 3px var(--gutter); border-bottom: 1px solid var(--fill); background: var(--raised); font-size: 14px; }
+#meanwhile .plain { min-height: 34px; }
+#meanwhile.you span { color: var(--needs-you); font-weight: 700; }
+#deskhead .plain { font-size: 14px; white-space: nowrap; }
+
+/* One pane for all of it */
+#view > .part, #wline, #wkeys { max-width: 860px; }
+#view .stagehead h3 { display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
+.beside { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; }
+.beside p + .far { margin-top: 2px; }
+.far .bar { max-width: 420px; height: 5px; margin: 7px 0 6px; border-radius: 3px; }
+.far { font-variant-numeric: tabular-nums; }
+.tail { min-height: 154px; }
+#view > .part > .muted, #view > .part > .far { margin-top: 12px; }
+
+/* How serious a finding is: always first, in a column of its own. The word is always there */
+.finding { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 0 14px; padding: 11px 0; }
+.finding > div { display: block; }
+.how { justify-self: start; align-self: start; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--fill); color: var(--ink); font: 600 13px/20px var(--ui); white-space: nowrap; }
+.how.must { border-color: var(--on-must); background: var(--on-must); color: var(--must); }
+.how.should { border-color: var(--on-should); background: var(--on-should); color: var(--should); }
+.how.over { border-color: var(--line); background: none; color: var(--quiet); font-weight: 400; }
+.how.over.must { border-color: var(--must-edge); color: var(--must-dim); }
+.how.over.should { border-color: var(--should-edge); color: var(--should-dim); }
+.finding .came { font: var(--term); }
+.finding summary { padding: 0; }
+.facts .words { margin: 2px 0 8px; padding: 8px 12px; border-radius: 5px; background: var(--raised); font: var(--small); }
+.facts .words li + li { margin-top: 6px; }
+.facts .words b { font-weight: 600; }
+.whole .finding:last-child, .whole .findings { border-color: transparent; }
+.finding.finding > details > summary { color: var(--ink); font: var(--term); }
+.todo .finding { padding: 6px 0; }
+.todo + .muted { margin-top: 6px; }
+.sec .facts + .prose { margin-top: 8px; }
+.stagehead + .muted .plain, .beside .plain { font: inherit; }
+#agreed[aria-current="true"] { color: var(--ink); font-weight: 700; }
+.refused.refused { grid-template-columns: 9ch minmax(0, 1fr); margin: 2px 0 8px; } .refused dt { color: var(--quiet); font: var(--small); } .refused dd { margin: 0 0 6px; } .refused pre { white-space: pre-wrap; }
+#pair[data-what="work"] { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 1099px) { #pair:not([data-what="work"]) { grid-template-columns: 230px minmax(0, 1fr); } #deskof { display: none; } .who > li { grid-template-columns: 14ch minmax(0, 1fr); } .who > li .muted { grid-column: 2; } }
+@media (max-width: 699px) {
+  #strip { grid-template-columns: 2ch minmax(0, 1fr) auto; min-height: 52px; }
+  #strip .words { grid-column: 2; grid-row: 2; } #strip .more { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+  #deskhead { gap: 0 1ch; min-height: 52px; } #deskback { min-height: 44px; } #deskname { font-size: 15px; } #deskstate { font-size: 13px; }
+  #pair { grid-template-columns: minmax(0, 1fr); } #pair[data-one="list"] #part, #pair[data-one="part"] #list { display: none; }
+  #list { padding: 10px 4px; border: 0; } .pickrow { padding-block: 11px; }
+  #view { padding-block: 14px 24px; }
+  .who > li { grid-template-columns: minmax(0, 1fr); padding-block: 10px; } .who > li .muted { grid-column: 1; }
+  select { min-height: 44px; font-size: 16px; } .field textarea { font-size: 16px; }
+  #wsay { font-size: 16px; } #wline button, #wkeys button { min-height: 44px; } #wline button { margin-block: -10px; } #wkeys .end { display: none; } #wkeys { padding-block: 5px; }
+  .leads { margin-inline-start: 0; } .leads .solid { flex: 1 1 100%; text-align: center; }
+  .beside .plain, p.muted > .plain { margin-block: -12px; }
+  .todo summary { min-height: 0; padding-block: 0 6px; }
+  #flow ol { padding-inline: 4px; scroll-padding-inline: 40px; }
+  #flow li:not(:first-child)::before { flex-basis: 14px; }
+  .step { padding-inline: 9px; }
+  #deskhead .plain { margin-inline-start: auto; }
+  #meanwhile { justify-content: space-between; min-height: 48px; }
+  #meanwhile .plain { min-height: 44px; }
+  .finding { grid-template-columns: minmax(0, 1fr); gap: 5px 0; }
+}
+@media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
+
+/* ---- new in this prototype. Everything above is look.css as it is on main ---- */
+body { grid-template-rows: auto auto minmax(0, 1fr); }
+#proto { grid-row: 1; } #away { grid-row: 2; } #app { grid-row: 3; }
+/* While it's on: across every page. Not amber, as it needs nothing */
+#away { display: flex; align-items: center; gap: 2px 2ch; min-height: 48px; padding: 5px var(--gutter); border-bottom: 1px solid var(--edge); background: var(--fill); }
+#away b { white-space: nowrap; }
+#away .far { flex: 1; min-width: 0; color: var(--ink); font: var(--small); text-align: start; }
+#away .far span { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+#away .far .you { color: var(--needs-you); font-weight: 700; }
+#away .solid { min-height: 36px; background: var(--page); }
+#go { margin-inline-start: auto; }
+#desk { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+#deskhead { grid-row: 1; } #flow { grid-row: 2; } #view { grid-row: 3; } #dockgo { grid-row: 4; }
+#view > .part { max-width: 760px; }
+#view h3.sech { margin: 30px 0 6px; font: 700 16px/24px var(--ui); }
+#view .part > h3.sech:first-child { margin-top: 0; }
+.sum + .prose { margin-top: 6px; }
+.sub .more, .rows .more, .body > details .more { margin-inline-start: 0; }
+.longer { margin-top: 14px; } .longer .row { margin-top: 8px; }
+#view h3.sech small { margin-inline-start: 1ch; color: var(--quiet); font: var(--small); }
+.big { font: 700 18px/26px var(--ui); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.row select, .row input { width: auto; min-width: 170px; min-height: 44px; }
+.row input { padding: 0 12px; border: 1px solid var(--edge); border-radius: 5px; background: var(--deep); color: var(--ink); font: var(--term); }
+.never { margin-top: 10px; }
+.changes.two > li .muted { grid-column: 2; }
+/* The tickets */
+.proj { margin-top: 22px; }
+.projhead { position: sticky; top: -18px; z-index: 1; display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; gap: 0 1.5ch; align-items: baseline; padding: 10px 0 8px; border-bottom: 1px solid var(--edge); background: var(--page); cursor: pointer; }
+.projhead input, .tick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.projhead input:focus-visible + .box, .tick input:focus-visible + .box { outline: 2px solid var(--ink); outline-offset: 3px; }
+.projhead b { font: 700 16px/24px var(--ui); }
+.projhead .n { color: var(--quiet); font: var(--small); font-variant-numeric: tabular-nums; }
+.enough { padding: 7px 0; border-bottom: 1px solid var(--fill); color: var(--quiet); font: var(--small); }
+.tickets > li { padding: 7px 0; border-bottom: 1px solid var(--fill); }
+.tick { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1.5ch; cursor: pointer; }
+.tick .what { font-weight: 700; } .tick small { margin-inline-start: 1ch; color: var(--quiet); font: var(--small); white-space: nowrap; }
+.tick:hover .box { text-decoration: underline; text-underline-offset: 4px; }
+.off > .tick .what { color: var(--quiet); font-weight: 400; }
+.sub { margin-inline-start: calc(4.5ch + 1px); }
+.sub > details > summary { padding: 0; min-height: 24px; font: var(--small); line-height: 24px; }
+.sub > details > summary .more { font: inherit; }
+.sub .brief { margin-top: 6px; }
+.sub .choices { margin-top: 4px; }
+.sub .choices button[aria-pressed="true"]::before { content: "✓"; color: var(--ink); }
+.sub .choices button[aria-pressed="true"] { font-weight: 700; }
+.timeup { display: flex; align-items: center; gap: 1.5ch; color: var(--ink); font: var(--small); }
+.timeup::after { content: ""; flex: 1; border-top: 1px dashed var(--edge); }
+/* The press, always at hand */
+#dockgo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 12px var(--gutter); border-top: 1px solid var(--line); background: var(--raised); }
+#dockgo p { font: var(--small); }
+#dockgo .plain { min-height: 24px; font: inherit; }
+/* What was done */
+.sum { font: 700 18px/28px var(--ui); }
+.call { padding: 14px 0; border-bottom: 1px solid var(--fill); }
+.calls { border-top: 1px solid var(--fill); }
+.call .said, .rows .said { padding: 0; }
+.call h4 { margin: 0; font: 700 15px/24px var(--ui); }
+.call .prose { margin-top: 2px; font: var(--term); }
+.call .muted { margin-top: 4px; }
+.call .do { margin-top: 10px; }
+.call .do .solid { min-height: 40px; }
+.call .choices { margin-top: 8px; }
+.rows > li { padding: 5px 0; border-bottom: 1px solid var(--fill); }
+.rows { border-top: 1px solid var(--fill); }
+.rows summary { padding: 0; color: var(--ink); font: var(--term); }
+.rows .muted { display: block; }
+.rows .brief { margin-top: 4px; }
+#view .ask { margin-top: 0; padding: 14px 0; border-bottom: 1px solid var(--fill); }
+#view .asks { border-top: 1px solid var(--fill); }
+.reason { padding: 8px 12px; border-radius: 5px; background: var(--raised); font: var(--small); }
+.pics { display: grid; grid-template-columns: repeat(2, minmax(0, 190px)); gap: 14px; margin: 10px 0 4px; }
+.pics figure { margin: 0; } .pics figcaption { margin-bottom: 4px; color: var(--quiet); font: var(--small); }
+.pic { height: 128px; padding: 11px; overflow: hidden; border-radius: 5px; background: #f4f1ea; color: #24313a; font: 12px/16px system-ui, sans-serif; }
+.pic b { display: block; } .pic i { display: block; height: 42px; margin-bottom: 7px; border-radius: 4px; background: #7ba0b4; }
+.pic i.dim { background: #c6cdd0; }
+.pic .btn { display: inline-block; margin-top: 4px; padding: 2px 9px; border-radius: 4px; background: #24313a; color: #fff; } .pic .tag { display: inline-block; margin-top: 4px; padding: 1px 8px; border: 1px solid #8a5a44; border-radius: 4px; color: #7a4630; }
+.pic .night { margin: -11px; padding: 11px; height: 128px; background: #10161c; color: #f3dfb8; } .pic .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; align-items: end; height: 66px; margin-top: 8px; } .pic .bars span { background: #5d8ca5; border-radius: 2px 2px 0 0; } .pic .bars + div { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-size: 10px; }
+/* Merging by itself, for one project */
+#auto { display: flex; align-items: center; gap: 0 1.5ch; width: 100%; min-height: 36px; padding: 4px var(--gutter); border-bottom: 1px solid var(--fill); font-size: 14px; }
+#auto span { flex: 1; } #auto.bad { color: var(--bad); }
+#auto .more { flex: none; color: var(--quiet); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+#talk { grid-template-rows: auto auto minmax(0, 1fr) auto; } #auto { grid-row: 2; }
+.place.back .name { font-weight: 700; }
+.step .mark { font-weight: 700; }
+/* The prototype's own bar. It isn't part of the design, so it doesn't look like it */
+#proto { display: flex; align-items: center; gap: 6px 14px; min-height: 40px; padding: 4px 14px; background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+#proto label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#proto select, #proto button { width: auto; min-height: 30px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #fff; color: #17222b; font: inherit; white-space: nowrap; }
+#proto button:disabled { opacity: .5; cursor: default; }
+#proto select { color-scheme: light; max-width: 330px; }
+#proto :focus-visible { outline-color: #17222b; }
+#try { flex: 1; min-width: 0; } #clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 1099px) { #try { display: none; } #proto label { margin-inline-end: auto; } }
+@media (max-width: 699px) {
+  #proto { padding-inline: 8px; gap: 6px; } #proto label { flex: 1; min-width: 0; } #proto label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #proto select { flex: 1; min-width: 0; width: 100%; } #proto select, #proto button { min-height: 36px; padding-inline: 7px; }
+  #away { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; } #away .far { grid-column: 1; min-height: 24px; } #away .solid { grid-column: 2; grid-row: 1 / 3; min-height: 44px; } #away .what { display: none; }
+  #top .plain { min-height: 44px; }
+  #dockgo { gap: 6px; padding-block: 9px 10px; } #dockgo .solid { width: 100%; text-align: center; }
+  .projhead { top: -14px; } .projhead, .tick { padding-block: 10px; } .tickets > li { padding: 0 0 6px; } .tick { padding-bottom: 0; }
+  .sub > details > summary { min-height: 30px; padding-block: 2px 4px; line-height: 21px; }
+  .call .do .solid { flex: 1 1 auto; min-height: 44px; } .rows summary { padding-block: 9px; }
+  .rows .said:has(> div > details) > .mark { line-height: 42px; }
+  .row select, .row input { flex: 1 1 150px; font-size: 16px; }
+  .pics { gap: 10px; }
+}
+/* The boxes that are only there for the keyboard stay with their line, or the whole page could be scrolled away */
+#view, .tick, #view .changes > li { position: relative; }
+@media (max-width: 699px) { #app[data-view="work"] #deskstate { display: none; } }
+</style>
+</head>
+<body>
+<div id="proto"><label><span>Prototype. Show</span><select id="scene"></select></label><p id="try"></p><span id="clock"></span><button type="button" id="ahead">Skip ahead</button><button type="button" id="again">Start again</button></div>
+<div id="away" role="region" aria-label="You're away" hidden></div>
+<div id="app" data-view="home">
+  <header id="top">
+    <h1><button type="button" id="home" aria-label="ae, every project">ae</button></h1>
+    <p id="count"></p>
+    <button type="button" id="tray" hidden></button>
+    <button type="button" id="go" class="plain">I'm going away</button>
+  </header>
+  <nav id="places" aria-label="Projects"><div></div></nav>
+  <main id="talk" hidden>
+    <header id="head">
+      <button type="button" id="back">&lt; Projects</button>
+      <h2 id="name" tabindex="-1"></h2>
+      <p id="lead"></p>
+    </header>
+    <button type="button" id="auto" hidden></button>
+    <div id="scroll" tabindex="-1"><ol id="log" aria-label="The conversation"></ol></div>
+    <div id="dock">
+      <form id="line">
+        <span aria-hidden="true">&gt;</span>
+        <label for="say" class="unseen">Say something to the lead</label>
+        <textarea id="say" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+        <button type="submit" id="send">Enter</button>
+      </form>
+      <div id="keys"></div>
+    </div>
+  </main>
+  <main id="desk" hidden>
+    <header id="deskhead">
+      <button type="button" id="deskback"></button>
+      <h2 id="deskname" tabindex="-1"></h2>
+      <span id="deskof"></span>
+      <p id="deskstate"></p>
+    </header>
+    <nav id="flow" aria-label="The steps" hidden><ol></ol></nav>
+    <div id="view" tabindex="-1"></div>
+    <div id="dockgo" hidden></div>
+  </main>
+</div>
+<p id="tell" class="unseen" aria-live="polite"></p>
+<script>
+'use strict';
+/* ---- what's in it. All invented ---- */
+const SHOP = 'harbor-shop', TIDE = 'tide-tables', RECIPE = 'recipe-box', HOUSE = 'house-move';
+const PROJECTS = [SHOP, TIDE, RECIPE, HOUSE], WITH = [SHOP, TIDE, RECIPE];
+const LEFT = 1350, HOUR = 60; // it's Tuesday, 22:30, in minutes since midnight
+/* Each ticket: number, name, what it changes for the owner, hours, and what's special about it */
+const T = {}, ORDER = { [SHOP]: [], [TIDE]: [], [RECIPE]: [] };
+const add = (p, list) => { for (const [id, n, name, change, h, more = {}] of list) { T[id] = { id, p, n, name, change, h, sha: ((n * 7919 + 4096) * 65537 % 0xfffffff).toString(16).padStart(7, '3').slice(0, 7), tests: { 'harbor-shop': 634, 'tide-tables': 299, 'recipe-box': 158 }[p], ...more }; ORDER[p].push(id); } };
+add(SHOP, [
+  ['day', 41, 'Let buyers pick a delivery day', 'The checkout asks which day an order should come.', .4, { under: 'second review', sha: '4e1c9a7', tests: 612, right: ['Someone can order for next Thursday, and Thursday\'s packing list has it', 'A day that has passed can\'t be chosen'] }],
+  ['sold', 43, 'Say when something is sold out', 'Buyers see it before they order, not after.', 2.3, { proto: true, looked: true, sha: 'b7d20f3', tests: 618, right: ['A sold-out mug can\'t be ordered', 'It can be again as soon as there\'s stock'] }],
+  ['shelf', 38, 'Print the packing list by shelf', 'You walk past each shelf once.', 2.6, { sha: '9c3e5d1', tests: 625, right: ['Two orders with the same mug give one line, with both orders on it'] }],
+  ['gift', 44, 'Let buyers add a note to a gift', 'The note is printed with the packing list.', 2.4, { sha: '71bd0c8', tests: 631 }],
+  ['pay', 47, 'Move to the payment firm\'s new address', 'Nothing you\'d see. The old one stops in March.', 1.2, { never: 'It changes the live shop\'s payments.' }],
+  ['again', 31, 'Order the same again', 'One press on an earlier order fills the basket.', 2.1, { proto: true }],
+  ['search', 29, 'Find a mug by its colour', 'The search knows colours, not only names.', 1.8],
+  ['photo', 35, 'Show photos faster on a phone', 'The first page opens in about half the time.', 1.5],
+  ['tax', 40, 'Show the tax on each receipt', 'The receipt has a line for it.', .9],
+  ['old', 22, 'Remove customers who left', 'Those with no order in five years are gone.', 1.1, { never: 'It deletes customers, and they can\'t be had back.' }],
+  ['mail', 46, 'Say when an order is on its way', 'Buyers get an email as you hand it over.', 2.2],
+  ['stock', 33, 'Tell me when a shelf is nearly empty', 'It\'s on the first page in the morning.', 1.6],
+  ['words', 48, 'Shorter words at the checkout', 'Four fields say what they want in one line.', .7],
+  ['count', 27, 'Count what sells best', 'A list for each month.', 1.9],
+]);
+add(TIDE, [
+  ['week', 12, 'Show the tide for the next 7 days', 'A page with a week, beside today\'s.', 2.4, { proto: true, access: 'It has to fetch the tides from the tide office\'s address, so its worker needs the network.', sha: 'd3f8912', tests: 288 }],
+  ['warn', 14, 'Warn when the tide is unusually high', 'You get an email the evening before.', 2.9, { money: true }],
+  ['last', 9, 'Remember the last harbour', 'It opens where you were.', 1.9, { sha: 'a60b7e4', tests: 294 }],
+  ['dark', 15, 'Easier to read at night', 'Dark colours after sunset.', 1.6, { proto: true, sha: '2f80c1d', tests: 297 }],
+  ['units', 8, 'Feet as well as metres', 'A setting, for each phone.', 1],
+  ['moon', 11, 'Show the moon', 'New and full moon stand beside the day.', 1.3],
+  ['near', 6, 'Start with the nearest harbour', 'It asks the phone where it is, once.', 1.7],
+  ['print', 13, 'A month on one page', 'To hang up in the boat.', 1.4],
+  ['tidy', 16, 'Take out the old map', 'Nobody sees it. The page gets lighter.', .6],
+]);
+add(RECIPE, [
+  ['scale', 21, 'Cook for more or fewer people', 'All amounts change with the number.', 2.2, { differs: 'You agreed on any number of people. It works for 1 to 12: above that, the times in the oven are wrong. So it\'s no longer what you agreed.', sha: '5f06ad2', tests: 143 }],
+  ['page', 19, 'Print a recipe on one page', 'No second page with two lines on it.', 2.4, { sha: 'c19e05b', tests: 147 }],
+  ['list', 23, 'A shopping list for the week', 'It adds up what several recipes need.', 2.6, { sha: '8842fae', tests: 155 }],
+  ['timer', 17, 'Start a timer from a step', 'Press "20 minutes" and it runs.', 1.4],
+  ['weigh', 20, 'Grams instead of cups', 'Both are shown.', 1.2],
+  ['share', 24, 'Send a recipe to someone', 'They get a page, without signing in.', 2],
+  ['tags', 18, 'Find what\'s quick', 'A list of all under 30 minutes.', 1.1],
+]);
+/* What a worker or a lead has to know on the way. `pick` is the lead's */
+const ASKS = {
+  sold: { from: .3, q: 'May people leave their address for when a mug is back?', opts: [['no', 'No, only say that it\'s sold out'], ['yes', 'Yes, and email them once'], ['date', 'No, but say when it\'s back']], pick: 'no', why: 'It\'s the smallest, and an address can be asked for later. The other way round, you\'d have addresses to look after.', cost: '2 hours' },
+  egg: { t: 'scale', from: .55, q: 'What should half an egg be?', opts: [['up', 'A whole egg, with a note'], ['half', '½ egg, as it comes out'], ['ml', 'An amount in millilitres']], pick: 'up', why: 'Nobody can buy half of one, and the note says what was rounded.', cost: '30 minutes' },
+  noshelf: { t: 'shelf', from: .5, q: 'Where do things without a shelf go on the list?', opts: [['end', 'At the end, under "No shelf"'], ['warn', 'Not on it, with a warning at the top'], ['ask', 'It asks you before it prints']], pick: 'end', why: 'That way nothing is missing from the list, and nothing stops you from printing.', cost: '40 minutes' },
+  kept: { t: 'last', from: .5, q: 'Is the last harbour kept on the phone, or with your account?', opts: [['phone', 'On the phone'], ['account', 'With your account']], pick: 'phone', why: 'It needs nothing new to be stored about you. Moving it to the account later is easy.', cost: '1 hour' },
+};
+for (const [id, one] of Object.entries(ASKS)) { one.id = id; one.t = one.t || id; T[one.t].ask = id; }
+/* Prototypes that the lead judged: before and after */
+const mug = (sold, after) => `<i class="${after ? 'dim' : ''}"></i><b>Blue mug</b>14.00<br>${after ? '<span class="tag">Sold out</span>' : '<span class="btn">Order</span>'}`;
+const PROTOS = {
+  sold: { name: 'How "sold out" looks', opts: [['tag', 'The words where the button was'], ['band', 'A band across the photo']], pick: 'tag', why: 'The eye goes to the button anyway, and the photo stays whole.', before: mug(true), after: mug(true, true), cost: '40 minutes' },
+  week: { name: 'The page with a week', opts: [['bars', 'Seven days side by side'], ['rows', 'A list, one day under another']], pick: 'bars', why: 'You see the highest day at once. The list needed scrolling on a phone.', before: '<b>Today</b><br>High 04:12, 5.1 m<br>Low 10:31, 0.9 m<br>High 16:40, 4.8 m', after: `<b>This week</b><div class="bars">${[52, 58, 66, 62, 55, 47, 40].map((h) => `<span style="height:${h}px"></span>`).join('')}</div><div>${[...'WTFSSMT'].map((d) => `<span>${d}</span>`).join('')}</div>`, cost: '1 hour' },
+};
+Object.assign(PROTOS, {
+  dark: { name: 'The page after sunset', opts: [['night', 'Dark, with the times in warm white'], ['red', 'Dark, with everything in red']], pick: 'night', why: 'Red keeps your eyes used to the dark, but the small times were hard to read.', before: '<b>Today</b><br>High 04:12, 5.1 m<br>Low 10:31, 0.9 m<br>High 16:40, 4.8 m', after: '<div class="night"><b>Today</b><br>High 04:12, 5.1 m<br>Low 10:31, 0.9 m<br>High 16:40, 4.8 m</div>', cost: '30 minutes' },
+  again: { name: 'Where "Order again" stands', opts: [['row', 'On each earlier order'], ['top', 'Once, above all of them']], pick: 'row', why: 'You see what you\'d get before you press.', before: '<b>12 March</b>Blue mug, 2 bowls<br><br><b>3 May</b>1 plate', after: '<b>12 March</b>Blue mug, 2 bowls<br><span class="btn">Order again</span><br><b>3 May</b>1 plate', cost: '30 minutes' },
+});
+/* The lead's own ideas, for when the tickets don't fill the time */
+const TALKS = {
+  [SHOP]: [['me', 'What\'s next once the delivery day is in?'], ['lead', 'Then "Say when something is sold out". It\'s worked out, and it\'s the one buyers write to you about.\n\nAfter that the packing list by shelf.']],
+  [TIDE]: [['lead', 'All nine tickets are worked out. The week comes first, as three others build on it.']],
+  [RECIPE]: [['me', 'Is there enough to do for a while?'], ['lead', 'Yes, seven tickets. "Cook for more or fewer people" is first.']],
+  [HOUSE]: [['lead', 'The three prices are side by side. The second one leaves out the piano.']],
+};
+
+/* ---- time ---- */
+const DAYS = ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday'];
+const two = (n) => String(n).padStart(2, '0'), clock = (m) => `${two(Math.floor(m / 60) % 24)}:${two(Math.round(m) % 60)}`;
+/** The time, with its day if that isn't today. */
+const when = (m, now = S.now) => { const d = Math.floor(m / 1440), gone = d - Math.floor(now / 1440); return clock(m) + (!gone ? '' : gone === 1 ? ' tomorrow' : gone === -1 ? (m >= 1080 ? ' last night' : ' yesterday') : ` on ${DAYS[d % 7]}`); };
+const long = (m) => { m = Math.round(m); const h = Math.floor(m / 60); return !h ? `${m} min` : m % 60 ? `${h} h ${m % 60} min` : `${h} h`; };
+const hours = (h) => { const n = Math.round(h * 2) / 2; return n < 1 ? 'half an hour' : n === 1 ? '1 hour' : `${Number.isInteger(n) ? n : `${Math.floor(n)}½`} hours`; };
+const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+const and = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/* ---- what's kept ---- */
+const KEEP = 'ae-165-going-away-v1', $ = (id) => document.getElementById(id), small = matchMedia('(max-width: 699px)');
+let S;
+const save = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* a private window: it forgets */ } };
+const blank = () => ({ scene: '', now: LEFT, page: 'home', who: '', work: '', step: '', from: '', opt: {}, set: { long: '8', at: '08:00', merge: true, calls: true, off: {}, stop: {}, allow: {}, extra: {} }, away: null, answers: {}, calls: {}, fixed: {}, autos: {}, trips: [], talk: {}, drafts: {}, own: {}, opened: {}, change: {} });
+
+/* ---- the plan: what gets done when, from what's ticked ---- */
+const setLong = (set, now = S.now) => { if (set.long === 'until8' || set.long === 'at') { const [h, m] = (set.long === 'at' ? set.at || '08:00' : '08:00').split(':').map(Number); let at = Math.floor(now / 1440) * 1440 + h * 60 + m; if (at <= now) at += 1440; return at - now; } return Number(set.long) * HOUR; };
+/* Where a trip begins: what an earlier one finished, what's left of what it began, and what still waits from it */
+const START = { done: {}, left: {}, past: {}, waits: [], calls: [], broken: false, before: '' };
+let B = START;
+const from_ = (base, make) => { const was = B; B = base; try { return make(); } finally { B = was; } };
+const isExtra = (id) => S.opt.few && ['shelf', 'gift', 'last', 'dark'].includes(id);
+const ticketsOf = (p) => (!ORDER[p] ? [] : !S.opt.few ? ORDER[p] : { [SHOP]: ['day', 'sold', 'pay', 'shelf', 'gift'], [TIDE]: ['week', 'last', 'dark'], [RECIPE]: [] }[p]).filter((id) => !B.done[id]);
+const hoursOf = (id) => B.left[id] ?? T[id].h, begun = (id) => Boolean(T[id].under) || B.left[id] != null;
+const cant = (t, set) => (t.never ? 'never' : t.access && !set.allow[t.id] ? 'access' : '');
+const ticked = (id, set) => !cant(T[id], set) && (isExtra(id) ? Boolean(set.extra[id]) : !set.off[id]);
+/* What stops everything, by the clock */
+const LIMIT = [LEFT + 275, LEFT + 330], SIGNED = LEFT + 160;
+const codexOut = (until) => !S.opt.done && !S.fixed.codex && until > SIGNED;
+/** An AI tool that was signed out while they were away: since when, and until when. */
+const out = () => (S.opt.quiet ? { at: LEFT + 11, tool: 'Claude Code', type: 'claude', back: S.fixed.claude } : !S.opt.done && !(S.fixed.codex <= SIGNED) ? { at: SIGNED, tool: 'Codex', type: 'codex login', back: S.fixed.codex } : null);
+const stops = () => (S.opt.slept ? [[LEFT + 190, LEFT + 460]] : !out() ? [LIMIT] : !out().back ? [[out().at, 1e9]] : [[out().at, out().back], LIMIT].filter(([x, y], i) => !i || x >= out().back));
+const pauses = () => stops().map(([x, y]) => [x - S.away.from, y - S.away.from]);
+/** `mins` of work after `c`, with what stops everything left out. */
+function after(c, mins, list = pauses()) { for (const [from, to] of list) { if (c >= from && c < to) c = to; if (c < from && c + mins > from) { mins -= from - c; c = to; } } return c + mins; }
+/** Whether finished work merged by itself in a project at that moment. What was before it was turned on stays as it was. */
+const autoAt = (p, m) => (S.autos[p] || []).some(([x, y]) => m >= x && (y == null || m < y));
+const isAuto = (p) => autoAt(p, S.now);
+const RED = 12; // minutes after the merge that breaks main
+/** What becomes of each ticket, in minutes since they left. */
+const plan = () => (S.away ? from_(S.away.base, () => WITH.flatMap(planOf)) : []);
+function planOf(p) {
+  const a = S.away, over = (a.ended ?? a.until) - a.from, all = []; let c = 0, red = B.broken && p === SHOP ? -Infinity : Infinity;
+  const isRed = (end) => end > red && !(S.answers.fix && at(end) >= S.answers.fix.at);
+  for (const id of ticketsOf(p)) {
+    const t = T[id], kept = !ticked(id, a.set), past = B.past[id] || {}, h_ = hoursOf(id);
+    if (kept && (!begun(id) || a.set.stop[id])) continue;
+    const start = c; if (start >= over) break;
+    const row = { id, p, t, start, kept }; all.push(row);
+    if (t.proto && !kept && !past.proto) { const seen = after(start, h_ * 60 * .25); if (a.set.calls && seen < over) row.proto = seen; else { row.end = seen; row.how = 'proto'; c = seen; continue; } }
+    const ask = ASKS[t.ask], told = ask && S.answers[ask.id];
+    if (t.money && !past.money) { row.end = after(start, h_ * 60 * .6); row.how = 'money'; c = row.end; continue; }
+    if (ask && !(told && told.before) && !past.ask) {
+      const when_ = after(start, h_ * 60 * ask.from);
+      if (a.set.calls && when_ < over) row.call = when_; else { row.end = when_; row.how = 'ask'; c = when_; continue; }
+    }
+    row.end = after(start, h_ * 60); c = row.end; row.auto = autoAt(p, at(row.end)); row.made = Boolean(row.call || row.proto || past.made);
+    row.how = isRed(row.end) ? 'red' : kept ? 'kept' : t.differs ? 'differs' : row.auto ? 'merged' : row.end > over ? 'late' : !a.set.merge ? 'off' : 'merged';
+    if (S.opt.red && id === 'sold' && row.how === 'merged' && !B.broken) red = row.end + RED;
+  }
+  return all;
+}
+const since = () => S.now - S.away.from;
+const at = (m) => S.away.from + m;
+const isOn = () => Boolean(S.away && S.away.ended == null);
+const CALLED = (key) => key.slice(key.indexOf('-') + 1);
+/** Whether main has that ticket's work now, also by a yes that they gave later. */
+const isIn = (row) => (row.done && row.how === 'merged' && !(row.id === 'sold' && S.answers.fix?.id === 'back')) || S.answers[`m-${row.id}`]?.id === 'yes';
+const isOutAgain = (row) => row.id === 'sold' && row.how === 'merged' && S.answers.fix?.id === 'back';
+/** All that happened by now. */
+function told() {
+  const a = S.away, t = since(), all = plan().map((row) => ({ ...row, done: row.end <= t })), gone = (a.ended ?? S.now) - a.from, { base } = a;
+  const calls = base.calls.map((c) => { const row = all.find((r) => r.id === c.row.id) || c.row; return { ...c, row, it: c.pics ? PROTOS[row.id] : ASKS[row.t.ask] }; });
+  for (const row of all) {
+    if (row.proto <= Math.min(t, gone)) calls.push({ key: `p-${row.id}`, at: row.proto, row, it: PROTOS[row.id], pics: true });
+    if (row.call <= t) calls.push({ key: `c-${row.t.ask}`, at: row.call, row, it: ASKS[row.t.ask] });
+  }
+  const merged = all.filter((r) => r.done && r.how === 'merged').sort((x, y) => x.end - y.end);
+  const waits = [...base.waits, ...all.filter((r) => r.done && r.how !== 'merged').map((r) => ({ key: `${r.how === 'ask' ? 'a' : r.how === 'proto' ? 'p' : r.how === 'money' ? 'money' : 'm'}-${r.id}`, row: r, at: r.end, how: r.how }))];
+  const red = S.opt.red && !base.broken && merged.find((r) => r.id === 'sold'), redAt = red ? red.end + RED : Infinity;
+  if (redAt + 46 <= t) waits.push({ key: 'fix', how: 'fix', at: redAt + 46, row: red });
+  if (out() && S.now >= out().at && (!out().back || S.answers.signin) && out().at < (a.ended ?? S.now)) waits.push({ key: 'signin', how: 'signin', at: out().at - a.from });
+  const first = (w) => ['fix', 'signin'].includes(w.how), paused = pauses().find(([from, to]) => t >= from && t < to);
+  const goesOn = waits.filter((w) => ['ask', 'proto', 'money'].includes(w.how) && S.answers[w.key] && S.answers[w.key].id !== 'drop' && !(w.how === 'money' && S.answers[w.key].id === 'yes')).map((w) => ({ ...w.row, told: true }));
+  return { all, calls: calls.sort((x, y) => x.at - y.at), merged, waits: waits.sort((x, y) => first(y) - first(x) || x.at - y.at), paused, going: [...all.filter((r) => !r.done && r.start <= t), ...goesOn], redAt: redAt <= t ? redAt : 0, gone, found: merged.some((r) => r.id === 'day') };
+}
+/** What waits, but asks nothing yet: main is broken, or the builder has it first because they changed a call in it. */
+const holds = (w) => (!w.key.startsWith('m-') || S.answers[w.key] ? '' : w.how === 'red' && !S.answers.fix ? 'It asks you once main is right again.' : S.calls[`p-${w.row.id}`]?.state === 'changed' || S.calls[`c-${w.row.t.ask}`]?.state === 'changed' ? 'You changed a call in it, so the builder has it first. It asks you after that.' : '');
+const openWaits = (all) => all.waits.filter((w) => !S.answers[w.key] && !holds(w));
+const mergedIn = (all) => all.merged.filter((r) => !isOutAgain(r)).length + all.waits.filter((w) => w.key.startsWith('m-') && S.answers[w.key]?.id === 'yes').length;
+const awayBase = () => S.away?.base || START;
+/** Where a new trip would begin, from how things are now. */
+function settle() {
+  if (!S.away) return START;
+  const all = told(), a = S.away, base = a.base, done = { ...base.done }, left = {}, past = { ...base.past }, t = since(), move = (row) => { const by = a.from - S.now, to = { ...row }; for (const k of ['start', 'end', 'call', 'proto']) if (to[k] != null) to[k] += by; return to; };
+  const note = (id, more) => { past[id] = { ...past[id], ...more }; };
+  for (const c of all.calls) note(c.row.id, { [c.pics ? 'proto' : 'ask']: true, made: true });
+  for (const r of all.merged) if (isOutAgain(r)) left[r.id] = .5; else done[r.id] = true;
+  for (const r of all.all) if (!r.done && r.start <= t) { let worked = t - r.start; for (const [x, y] of pauses()) worked -= Math.max(0, Math.min(y, t) - Math.max(x, r.start)); left[r.id] = Math.max(.1, (from_(base, () => hoursOf(r.id))) - worked / 60); }
+  for (const w of all.waits) if (!['fix', 'signin'].includes(w.how)) { const had = S.answers[w.key]; if (had && !w.key.startsWith('m-') && had.id !== 'drop') { left[w.row.id] = T[w.row.id].h / 2; delete done[w.row.id]; note(w.row.id, { ask: true, proto: w.how === 'proto' || past[w.row.id]?.proto, money: true }); if (w.how === 'proto') past[w.row.id].ask = false; } else done[w.row.id] = true; }
+  const span = `${clock(a.from)} to ${clock(a.ended ?? S.now)}`;
+  return { done, left, past, broken: all.waits.some((w) => w.how === 'fix') && !S.answers.fix,
+    waits: all.waits.filter((w) => w.how !== 'signin' && !S.answers[w.key]).map((w) => ({ ...w, row: move(w.row), at: w.at + a.from - S.now, why: aboutWait(w).why, text: aboutWait(w).text })),
+    calls: all.calls.filter((c) => !S.calls[c.key]).map((c) => ({ key: c.key, pics: c.pics, at: c.at + a.from - S.now, row: move(c.row) })), before: `Before that, from ${span}: ${mergedIn(all)} merged.` };
+}
+/** What needs the owner, also when they aren't away. */
+const needs = () => (S.away ? openWaits(told()) : S.opt.alwaysred && !S.answers.fix ? [{ key: 'fix', how: 'fix', at: 0, row: { id: 'sold', p: SHOP, t: T.sold } }] : !S.opt.done && !S.opt.few && !S.answers.sold && !S.opt.always ? [{ key: 'q-sold', how: 'q', row: { id: 'sold', p: SHOP, t: T.sold } }] : []);
+
+/* ---- drawing. `h`, `opens`, `prose` and the rest are kit.js as it is on main, shorter ---- */
+function h(tag, props = {}, ...inside) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) if (name.startsWith('on')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
+  el.append(...inside.flat(9).filter((one) => one || one === 0));
+  return el;
+}
+const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
+const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' }), ring = () => h('span', { class: 'ring', 'aria-hidden': 'true' });
+const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+const prose = (text) => h('div', { class: 'prose' }, text.split('\n\n').map((one) => h('p', {}, one)));
+const muted = (...words) => h('p', { class: 'muted' }, words);
+const sech = (words, more) => h('h3', { class: 'sech' }, words, more && h('small', {}, more));
+function opens(key, head, words, inside) {
+  const el = h('details', { open: Boolean(S.opened[key]) }, h('summary', { 'data-f': key, onclick: () => { if (el.open) delete S.opened[key]; else S.opened[key] = true; save(); } }, h('span', {}, head), ' ', h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside);
+  return el;
+}
+/** Draws again without losing where the keyboard is, or how far they had scrolled. */
+function redraw(box, ...inside) {
+  const was = box.contains(document.activeElement) && document.activeElement, f = was && was.dataset.f, top = box.scrollTop;
+  box.replaceChildren(...inside.flat(9).filter(Boolean)); box.scrollTop = top;
+  const el = f && box.querySelector(`[data-f="${CSS.escape(f)}"]`);
+  if (el) { el.focus({ preventScroll: true }); if (el.tagName === 'TEXTAREA') el.setSelectionRange(el.value.length, el.value.length); }
+}
+const say = (words) => { $('tell').textContent = words; };
+const tickBox = (on, flip, f, ...words) => { const box = h('input', { type: 'checkbox', checked: on === true, 'data-f': f, onchange: () => { flip(box.checked); changed(); } }); return [box, h('span', { class: 'box', 'aria-hidden': 'true' }, on === 'some' ? '[-]' : on ? '[x]' : '[ ]'), h('span', { class: 'what' }, words)]; };
+/** Choices, with one's own words at the end. `take` gets the choice and the words. */
+function choose(key, opts, take, { pick, own = 'Something else', skip } = {}) {
+  const on = S.own[key] ?? Boolean(S.drafts[key]), box = h('textarea', { rows: 2, 'data-f': `${key}words`, oninput: () => { S.drafts[key] = box.value; save(); } }), wrong = h('p', { role: 'alert' });
+  box.value = S.drafts[key] || '';
+  return [h('div', { class: 'choices' }, opts.filter(([id]) => id !== skip).map(([id, name, detail]) => h('button', { type: 'button', 'data-f': `${key}${id}`, onclick: () => take(id, '') }, h('span', {}, name, id === pick && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail && h('small', {}, detail)))),
+    own && h('button', { type: 'button', 'data-f': `${key}own`, 'aria-expanded': String(on), onclick: () => { S.own[key] = !on; changed(); document.querySelector(`[data-f="${key}words"]`)?.focus(); } }, h('span', {}, own))),
+  own && on && h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const words = box.value.trim(); if (!words) { wrong.textContent = 'There\'s nothing in it yet.'; return; } delete S.drafts[key]; delete S.own[key]; take('', words); } }, h('label', {}, 'In your own words', box), h('button', { type: 'submit', class: 'solid' }, 'Send it'), wrong)];
+}
+const nameOf = (it, id, words) => words || it.opts.find(([one]) => one === id)?.[1] || '';
+
+/* ---- questions: what waits for them ---- */
+const answer = (key, id, words = '') => { S.answers[key] = { id, words, at: S.now, before: key === 'sold' }; say('Noted.'); changed(); };
+/** Everything about one thing that waits: its words, its choices, and what comes of each. */
+/** A reason from an earlier trip stays as it was. */
+function aboutWait(w) { const it = aboutIt(w); return w.why == null ? it : { ...it, why: w.how === 'red' ? it.why : w.why, text: w.text ?? it.text }; }
+function aboutIt(w) {
+  const t = w.row?.t, sha = t?.sha, name = t?.name, E = S.away && at((S.away.ended ?? S.away.until) - S.away.from);
+  const merge = (why) => ({ head: `Merge "${name}"?`, exact: `${sha}  into  main`, why, checked: true, yes: `Merge ${sha}`, no: 'No, don\'t merge it', res: { yes: `Merged at ${clock(S.answers[w.key]?.at || S.now)}, with your yes.`, no: 'It isn\'t merged. Its branch is kept.' } });
+  switch (w.how) {
+    case 'q': return { head: ASKS.sold.q, opts: ASKS.sold.opts, pick: 'no', why: '', small: ASKS.sold.why, res: null };
+    case 'ask': { const one = ASKS[t.ask]; return { head: one.q, opts: one.opts, pick: one.pick, small: one.why, why: S.away.set.calls ? 'It came up after the time was up, so the lead didn\'t decide it.' : 'You left the calls to yourself. Only this ticket waits for it.', res: null }; }
+    case 'proto': { const one = PROTOS[t.id]; return { head: `Is this right? ${one.name}`, pics: one, opts: one.opts, pick: one.pick, small: one.why, why: S.away.set.calls ? 'It was ready after the time was up, so the lead didn\'t judge it.' : 'You left the calls to yourself, so its prototype waits for you. Only this ticket waits for it.', res: null }; }
+    case 'money': return { head: 'May the lead open an account with an email firm?', text: 'To warn you by email, "Warn when the tide is unusually high" needs one. It costs about 3 a month.', opts: [['yes', 'I\'ll open it, and give the lead the key', 'About 10 minutes of yours.'], ['page', 'No email: show the warning on the page', 'It costs nothing.'], ['drop', 'Leave this ticket for now']], pick: 'page', small: 'You look at the page before you go out anyway.', why: 'It costs money, so the lead couldn\'t make this call. Only this ticket waits for it.', res: { yes: 'It waits for the key.', page: 'It goes on with a warning on the page.', drop: 'It\'s left for now. What was built is kept.' } };
+    case 'fix': { const waiting = S.away && told().waits.some((one) => one.how === 'red'); return { head: 'Merge what mends main?', exact: 'e2a8f46  into  main', text: `Main broke ${S.away ? `at ${clock(at(told().redAt))}` : 'at 09:41'}, after "Say when something is sold out" was merged. By itself it passed. Together with a change from the same evening, an order with two sold-out mugs fails. The fix is two lines, a reviewer has read it, and all 619 tests pass.`, why: 'Once main is broken nothing merges by itself in that project, a fix neither.', opts: [['yes', 'Merge the fix, e2a8f46'], ['back', 'Take "Say when something is sold out" out again', 'Main is as it was before. The ticket is open again.']], pick: 'yes', small: 'It\'s small, and the rest of the ticket works.', own: false, res: { yes: `Merged, and main is right again.${waiting ? ' What waited for that asks you now.' : ''}`, back: `It's out again, and main is right again.${waiting ? ' What waited for that asks you now.' : ''}` } }; }
+    case 'signin': return { head: `${out().tool} is signed out`, text: ['Type ', h('code', {}, out().type), ' in a terminal on the laptop and sign in there. ae never sees your password.'], why: S.opt.quiet ? '' : `Since ${clock(out().at)}. It does the reviews, so nothing could be finished after that.`, fix: true, res: { yes: 'It\'s signed in again, and the work goes on.' } };
+    case 'red': return merge(S.answers.fix ? 'Main is right again. It\'s asked now, as main was broken when this was finished.' : 'Main was broken when it was finished, so it didn\'t merge.');
+    case 'kept': return merge('You kept this one for yourself. It went on up to here, and nobody merged it.');
+    case 'differs': return merge(t.differs);
+    case 'off': return merge('You left merging to yourself.');
+    default: return merge(`It was finished at ${clock(at(w.at))}, ${long(at(w.at) - E)} after ${S.away.how === 'you' ? 'you were back' : 'the time was up'}. So it asks you, as always.`);
+  }
+}
+function drawWait(w) {
+  const it = aboutWait(w), had = S.answers[w.key], p = w.row?.p, key = w.key;
+  if (had) return h('div', { class: 'ask' }, marked(had.id === 'no' ? '-' : '>', '', h('h3', {}, it.head), h('p', { class: 'prose' }, it.res?.[had.id] || (had.words ? `You wrote: "${had.words}" The lead goes on with that.` : `${nameOf({ opts: it.opts || [] }, had.id)}. It goes on with that.`))));
+  const held = holds(w);
+  if (held) return h('div', { class: 'ask' }, marked('-', '', h('h3', {}, `Not merged yet: ${w.row.t.name}`), muted(p, ` · finished at ${clock(at(w.at))}. ${held}`)));
+  return h('div', { class: 'ask', role: 'group', 'aria-label': it.head }, marked('●', 'you', h('h3', {}, it.head), h('div', { class: 'body' },
+    p && muted(p, w.how !== 'q' && S.away ? ` · since ${clock(at(w.at))}` : '', t_(w)),
+    it.why && h('p', { class: 'reason' }, it.why), it.text && h('p', { class: 'prose' }, it.text), it.pics && drawPics(it.pics), it.exact && h('pre', { class: 'exact' }, it.exact),
+    it.checked && opens(`${key}+`, `Both reviews are done, and ${w.row.t.tests} tests passed.`, 'Show', facts(w.row)),
+    it.fix ? h('div', { class: 'do' }, button('Check again', () => { S.fixed[S.opt.quiet ? 'claude' : 'codex'] = S.now; answer('signin', 'yes'); }, 'solid')) : it.opts ? [choose(key, it.opts, (id, words) => answer(w.how === 'q' ? 'sold' : key, id, words), { pick: it.pick, own: it.own ?? 'Something else' }), it.small && muted(`Why the lead would pick that: ${it.small}`)]
+        : [h('div', { class: 'do' }, button(it.yes, () => answer(key, 'yes'), 'solid yes', { 'data-f': `${key}yes` }), button(it.no, () => answer(key, 'no'), 'solid', { 'data-f': `${key}no` })), choose(key, [], (id, words) => answer(key, '', words), { own: 'I want something else first' })])));
+}
+const t_ = (w) => (w.row && w.how !== 'fix' ? [` · ticket ${w.row.t.n} `, w.key.startsWith('m-') && button('See the work', () => openWork(w.row.id), 'plain', { 'data-f': `see${w.key}` })] : '');
+const fact = (mark, cls, ...words) => h('li', {}, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+const facts = (row) => h('ul', { class: 'facts' }, fact('✓', '', `${row.t.differs ? 'N' : `It's what the ticket says${row.made ? ', with the calls that the lead made' : ''}, and n`}othing that has to be fixed is open`), fact('✓', '', row.t.looked ? 'The last changes were looked at once more, by themselves' : 'The last review was of this commit'), fact('✓', '', h('code', {}, 'npm test'), `: ${row.t.tests} passed, for ${row.t.sha}`), fact('?', 'unsure', h('b', {}, 'How it looks. '), row.made && row.t.proto ? 'Only the lead has seen it on a screen.' : 'Nobody has seen it on a screen.'));
+
+/* ---- getting ready ---- */
+const LONGS = [['2', '2 hours'], ['4', '4 hours'], ['8', '8 hours'], ['until8', 'until 08:00'], ['24', '24 hours'], ['48', '2 days'], ['at', 'until another time']];
+const NEVER = 'Never without you: letting an agent do or reach more, money or live systems, deleting what can\'t be had back, and making this longer.';
+function counts() {
+  const set = S.set, all = WITH.flatMap(ticketsOf).map((id) => T[id]), on = all.filter((t) => ticked(t.id, set));
+  return { all, on, ask: !S.answers.sold && !S.opt.done && !S.opt.few && !B.done.sold && !B.past.sold?.ask && ticked('sold', set) ? 1 : 0, sign: codexOut(S.now + setLong(set)) ? 1 : 0 };
+}
+/** How far the ticked tickets of a project go, in hours. Those under way that they keep count too. */
+const reach = (p) => ticketsOf(p).filter((id) => ticked(id, S.set) || (begun(id) && !S.set.stop[id])).reduce((sum, id) => sum + hoursOf(id), 0);
+function drawTicket(id, set) {
+  const t = T[id], no = cant(t, set), on = ticked(id, set), flip = (yes) => { if (isExtra(id)) set.extra[id] = yes; else if (yes) { delete set.off[id]; delete set.stop[id]; } else set.off[id] = true; };
+  const way = begun(id), more = [way && 'under way', t.proto && 'with a prototype'].filter(Boolean).join(', ');
+  const read = h('div', { class: 'brief' }, h('section', {}, h('h3', {}, 'It\'s right when'), h('ul', {}, (t.right || ['It works on a phone too', 'What was there before still works']).map((one) => h('li', {}, `- ${one}`)))), h('p', {}, `About ${hours(hoursOf(id))}${way ? ' more' : ''}. Two reviews and all the tests, as always.${t.proto ? ' The lead looks at the prototype, picks, and shows you when you\'re back.' : ''}`));
+  return h('li', { class: on ? '' : 'off' },
+    no ? h('div', { class: 'tick', style: 'cursor:default' }, h('span', { class: 'box', 'aria-hidden': 'true' }, ' - '), h('span', { class: 'what' }, t.name, h('small', {}, t.n))) : h('label', { class: 'tick' }, tickBox(on, flip, `t${id}`, t.name, h('small', {}, [t.n, more].filter(Boolean).join(' · ')))),
+    h('div', { class: 'sub' }, opens(`r${id}`, t.change, 'Read it', read),
+      no === 'never' && h('p', { class: 'muted' }, h('b', {}, 'Stays with you. '), t.never),
+      no === 'access' && h('p', { class: 'muted' }, h('b', {}, 'Not without your yes. '), t.access, ' ', button('Let it, for this ticket', () => { set.allow[id] = true; changed(); }, 'plain', { 'data-f': `allow${id}` })),
+      t.access && !no && h('p', { class: 'muted' }, 'It may use the network, for this ticket only. ', button('Take that back', () => { delete set.allow[id]; changed(); }, 'plain', { 'data-f': `allow${id}` })),
+      !on && !no && way && h('div', { class: 'choices', role: 'group', 'aria-label': 'It\'s under way' }, [[false, 'It goes on up to the merge, and waits there'], [true, 'It stops now. What\'s there is kept']].map(([stop, words]) => h('button', { type: 'button', 'data-f': `stop${id}${stop}`, 'aria-pressed': String(Boolean(set.stop[id]) === stop), onclick: () => { if (stop) set.stop[id] = true; else delete set.stop[id]; changed(); } }, h('span', {}, words))))));
+}
+function drawProject(p, set, len, stand) {
+  const ids = ticketsOf(p), can = ids.filter((id) => !cant(T[id], set)), on = can.filter((id) => ticked(id, set)), all = on.length === can.length ? true : on.length ? 'some' : false, goes = reach(p) * 60;
+  if (!ids.length) return h('section', { class: 'proj' }, h('div', { class: 'projhead', style: 'cursor:default' }, h('span', { class: 'box' }, ' - '), h('b', {}, p), h('span', { class: 'n' }, 'no tickets')), h('p', { class: 'enough' }, 'Nothing would happen here. ', button('Talk to its lead', () => go('talk', p), 'plain', { 'data-f': `talk${p}` })));
+  const flip = () => { const to = all !== true; for (const id of can) if (isExtra(id)) { if (!to) delete set.extra[id]; } else if (to) { delete set.off[id]; delete set.stop[id]; } else set.off[id] = true; };
+  let c = 0, up = false; const rows = [];
+  let extra = false;
+  for (const id of ids) {
+    if (!up && c >= len) { up = true; rows.push(h('li', { class: 'timeup' }, `About here it's ${when(S.now + setLong(set))}, and the time is up. These come next, if it goes faster`)); }
+    if (isExtra(id) && !extra) { extra = true; rows.push(h('li', { class: 'enough' }, h('b', {}, 'The lead\'s own ideas, to fill the time. '), 'They weren\'t on your list, so they\'re only done if you tick them.')); }
+    rows.push(drawTicket(id, set)); if (ticked(id, set) || (begun(id) && !set.stop[id])) c += hoursOf(id) * 60;
+  }
+  const on_ = ids.some((id) => !ticked(id, set) && begun(id) && !set.stop[id]);
+  const words = !on.length ? (on_ ? 'Nothing new is begun here. What\'s under way goes on up to its merge, unless you stop it below.' : 'Nothing here is touched.') : goes >= len ? `About ${hours(goes / 60)} of work, so it's enough.${isAuto(p) && !set.merge ? ' It merges by itself here anyway.' : ''}` : `About ${hours(goes / 60)} of work. It stands still from about ${when(stand(goes))}.`;
+  return h('section', { class: 'proj' }, h('label', { class: 'projhead' }, tickBox(all, flip, `p${p}`, h('b', {}, p)), h('span', { class: 'n' }, `${on.length} of ${ids.length}`)), h('p', { class: 'enough' }, words), h('ul', { class: 'tickets' }, rows));
+}
+function drawReady() {
+  const set = S.set, len = setLong(set), n = counts(), until = S.now + len, list = S.opt.done && S.opt.slept ? [] : [[LIMIT[0] - S.now, LIMIT[1] - S.now]], stand = (mins) => S.now + after(0, mins, list), work = len - Math.max(0, Math.min(len, list[0]?.[1] ?? 0) - Math.max(0, list[0]?.[0] ?? 0)), goOn = n.all.filter((t) => !ticked(t.id, set) && !cant(t, set) && begun(t.id) && !set.stop[t.id]).length, loose = n.ask + n.sign, bad = len < 15;
+  const time = h('input', { type: 'time', 'data-f': 'time', 'aria-label': 'Until when', onchange: () => { if (time.value) { set.at = time.value; changed(); } } }); time.value = set.at;
+  const pick = h('select', { 'data-f': 'long', 'aria-label': 'For how long', onchange: () => { set.long = pick.value; changed(); } }, LONGS.map(([id, name]) => h('option', { value: id, selected: id === set.long }, name)));
+  const q = S.answers.sold;
+  redraw($('view'), h('div', { class: 'part' },
+    sech('For how long'), h('div', { class: 'row' }, pick, set.long === 'at' && time, h('span', {}, `Until ${when(until)}`)),
+    sech('What goes on without you'), h('ul', { class: 'changes two' },
+      h('li', {}, h('label', {}, tickBox(set.merge, (on) => { set.merge = on; }, 'merge', h('b', {}, 'Finished work merges by itself'))), h('div', { class: 'muted' }, 'If it\'s what the ticket says, both reviews are done, and all tests pass on exactly that commit. If not, it waits for you.')),
+      h('li', {}, h('label', {}, tickBox(set.calls, (on) => { set.calls = on; }, 'calls', h('b', {}, 'The lead makes the call when one is needed'))), h('div', { class: 'muted' }, 'Prototypes too. It picks what\'s easiest to undo, and writes down why. You can change each one later.'))),
+    h('p', { class: 'muted never' }, NEVER),
+    h('div', { id: 'before', style: 'padding-top:30px' }, h('h3', { class: 'sech', style: 'margin-top:0' }, 'Before you go')),
+    n.ask > 0 && h('div', { class: 'asks' }, drawWait({ key: 'q-sold', how: 'q', row: { id: 'sold', p: SHOP, t: T.sold } }), h('p', { class: 'muted', style: 'margin:8px 0 12px' }, set.calls ? 'If you leave it, the lead makes this call.' : 'If you leave it, that ticket waits for you.')),
+    h('ul', { class: 'facts' },
+      n.sign > 0 ? fact('!', 'bad', h('b', {}, S.now < SIGNED ? 'Codex is signed in until 01:10 only. ' : 'Codex is signed out. '), S.now < SIGNED ? 'It does the reviews, so nothing would be finished after that. Type ' : 'It does the reviews, so nothing can be finished. Type ', h('code', {}, 'codex login'), ' in a terminal on the laptop. ', button('Check again', () => { S.fixed.codex = S.now; say('Codex is signed in.'); changed(); }, 'plain', { 'data-f': 'codex' })) : fact('✓', '', 'Claude Code and Codex are signed in for long enough'),
+      n.ask === 0 && fact('✓', '', q ? `You answered: ${ASKS.sold.q} ${nameOf(ASKS.sold, q.id, q.words)}` : 'No open question is in the way'),
+      fact('✓', '', 'Nothing waits for a press in a window'),
+      fact('-', '', until <= LIMIT[0] || S.now >= LIMIT[1] ? 'Claude\'s usage limit isn\'t reached in that time' : S.now >= LIMIT[0] ? 'Claude\'s usage limit is reached now. It goes on by itself at 04:00' : 'Claude\'s usage limit is reached at about 03:00, if it goes on like this week. It goes on by itself at 04:00'),
+      fact('?', 'unsure', h('b', {}, 'The laptop has to stay open and plugged in. '), 'ae can\'t check that')),
+    h('div', { id: 'tickets', style: 'padding-top:30px' }, h('h3', { class: 'sech', style: 'margin-top:0' }, 'What gets done', h('small', {}, `${n.on.length} of ${n.all.length} tickets are ticked`))), muted('Untick what you want to keep for yourself. Nobody begins it, changes it or merges it, and if it\'s under way you say how far it goes. How long each takes is a guess, from how long earlier ones took.'),
+    WITH.map((p) => drawProject(p, set, work, stand)), muted('house-move has no tickets that ae can work on.')));
+  const far = Math.max(...WITH.map((p) => reach(p) * 60));
+  const jump = (id) => () => { const v = $('view'); v.scrollTop += $(id).getBoundingClientRect().top - v.getBoundingClientRect().top; };
+  redraw($('dockgo'), h('p', {}, button(`${many(n.on.length, 'ticket')}`, jump('tickets'), 'plain', { 'data-f': 'jt' }), ` in ${many(WITH.filter((p) => ticketsOf(p).some((id) => ticked(id, set))).length, 'project')}${goOn ? `, and ${goOn} of yours ${goOn === 1 ? 'goes' : 'go'} on up to the merge` : ''}. `, loose ? ['Still open: ', button(and([n.ask && '1 question', n.sign && '1 sign-in'].filter(Boolean)), jump('before'), 'plain', { 'data-f': 'jb' }), '.'] : 'Nothing is in the way.', far < work && n.on.length > 0 && ` That's enough until about ${when(stand(far))}.`),
+    button(!n.on.length ? 'Nothing is ticked' : bad ? 'That\'s too short' : `Turn it on until ${when(until)}`, turnOn, 'solid yes', { disabled: !n.on.length || bad, 'data-f': 'turnon' }));
+}
+function turnOn() {
+  const base = settle(), until = S.now + setLong(S.set);
+  S.away = { from: S.now, until, ended: null, how: '', set: structuredClone(S.set), base }; S.trips.push([S.now, until]); S.opt.last = false;
+  say(`It's on until ${when(until)}.`); go('list');
+}
+/** Where it still merges by itself, whatever is said about being away. */
+const autos = () => WITH.filter(isAuto), but = () => (autos().length ? `, but finished work in ${and(autos())} still merges by itself` : '');
+
+/* ---- the list: while they're away, and when they're back ---- */
+const drawPics = (it) => h('div', { class: 'pics' }, [['Before', it.before], ['After', it.after]].map(([name, html]) => { const pic = h('div', { class: 'pic', role: 'img', 'aria-label': `${name}: ${name === 'After' ? nameOf(it, it.pick) : 'as it was'}` }); pic.innerHTML = html; return h('figure', {}, h('figcaption', {}, name), pic); }));
+function drawCall(c) {
+  const { it, row, key } = c, had = S.calls[key], merged = isIn(row), again_ = isOutAgain(row), waiting = row.done && !merged && !again_, mergedAt = S.answers[`m-${row.id}`]?.at ?? at(row.end), changing = S.change[key], pics = c.pics && drawPics(it);
+  const head = c.pics ? `Prototype: ${it.name}` : it.q, set = (state) => { S.calls[key] = state; delete S.change[key]; changed(); };
+  const cost = merged ? `It's merged. A change is new work, about ${it.cost} with its reviews, and asks you before it merges. Main stays as it is until then.` : waiting ? `It isn't merged yet, so the builder changes it first. About ${it.cost}.` : again_ ? `It's out of main again, so the builder changes it before it comes back. About ${it.cost}.` : `It isn't finished yet, so the builder hears it first. About ${it.cost}.`;
+  if (had) return h('li', { class: 'call' }, marked(had.state === 'kept' ? '✓' : '>', '', h('h4', {}, head), h('p', {}, had.state === 'kept' ? `You kept it: ${nameOf(it, it.pick)}.` : `You changed it: ${had.words ? `"${had.words}"` : nameOf(it, had.to)}. ${merged ? `It's new work and goes first, about ${it.cost}. You're asked before it merges.` : `The builder has it. About ${it.cost}.`}`, ' ', button('Take that back', () => { delete S.calls[key]; changed(); }, 'plain', { 'data-f': `${key}undo` }))));
+  return h('li', { class: 'call' }, marked('-', '', h('h4', {}, head), h('p', {}, 'The lead picked: ', h('b', {}, nameOf(it, it.pick)), '.'), pics, h('div', { class: 'prose' }, h('p', {}, it.why)),
+    !changing && muted(`It could also have been: ${it.opts.filter(([id]) => id !== it.pick).map(([, name]) => name.replace(/^[A-Z](?=[a-z ,])/, (x) => x.toLowerCase())).join('; ')}.`),
+    muted(`${row.p}, ${clock(at(c.at))} · ${merged ? `merged at ${clock(mergedAt)}` : again_ ? 'taken out of main again' : waiting ? 'finished, and not merged' : 'not finished yet'}`),
+    changing ? [h('p', { class: 'reason', style: 'margin-top:10px' }, cost), choose(key, it.opts, (id, words) => set({ state: 'changed', to: id, words }), { skip: it.pick }), h('div', { class: 'do' }, button('Never mind', () => { delete S.change[key]; changed(); }, 'plain', { 'data-f': `${key}never` }))]
+      : h('div', { class: 'do' }, button('Keep it', () => set({ state: 'kept' }), 'solid', { 'data-f': `${key}keep` }), button('Change it', () => { S.change[key] = true; changed(); }, 'solid', { 'data-f': `${key}change` }))));
+}
+function drawMerged(r, all) {
+  const broke = all.redAt && r.id === 'sold', now = broke && !S.answers.fix, gone = isOutAgain(r);
+  const head = h('span', {}, r.t.name, h('span', { class: 'muted' }, `${r.p}, ${clock(at(r.end))}${broke ? ` · main broke after it, at ${clock(at(all.redAt))}${now ? '' : gone ? `. You had it taken out again, so ticket ${r.t.n} is open` : ', and is right again'}` : ''}`));
+  return h('li', {}, marked(now ? '!' : gone ? '-' : '✓', now ? 'bad' : '', opens(`d${r.id}`, head, 'Show', h('div', { class: 'brief' }, h('p', {}, r.t.change), facts(r), h('p', {}, button('See the work', () => openWork(r.id), 'plain', { 'data-f': `see${r.id}` }))))));
+}
+/** Where the time went, in a line or two. */
+function timeWent(all) {
+  const a = S.away, gone = all.gone, lines = [], lost = pauses().map(([from, to]) => [Math.max(0, Math.min(from, gone)), Math.max(0, Math.min(to, gone))]).filter(([x, y]) => y > x)[0], off = lost ? lost[1] - lost[0] : 0;
+  if (S.opt.quiet) return ['All of it but the first 11 minutes went on Claude Code being signed out.'];
+  if (out() && off && lost[0] + a.from === out().at) return [`Work went on for ${long(gone - off)} of the ${long(gone)}. The rest went on Codex being signed out, from ${clock(out().at)}.`];
+  lines.push(!off ? `Work went on for all of the ${long(gone)}.` : S.opt.slept ? `Work went on for ${long(gone - off)} of the ${long(gone)}. The laptop was asleep from ${clock(at(lost[0]))} to ${clock(at(lost[1]))}, and ae can't work then.` : `Work went on for ${long(gone - off)} of the ${long(gone)}. The rest was Claude's usage limit, from ${clock(at(lost[0]))}.`);
+  for (const p of WITH) { const mine = all.all.filter((r) => r.p === p), end = Math.max(0, ...mine.map((r) => r.end)); if (mine.length && !(out() && !out().back) && end < gone - 20 && ticketsOf(p).some((id) => ticked(id, a.set))) lines.push(`${p} stood still from ${clock(at(end))}, as nothing more was ticked.`); }
+  return lines;
+}
+/** Only they can move the end, also later. */
+function drawLonger() {
+  const a = S.away, one = S.longer ||= { long: '4', at: '08:00' }, len = setLong(one), to = S.now + len;
+  const time = h('input', { type: 'time', 'data-f': 'ltime', 'aria-label': 'Until when', onchange: () => { if (time.value) { one.at = time.value; changed(); } } }); time.value = one.at;
+  const pick = h('select', { 'data-f': 'llong', 'aria-label': 'For how long from now', onchange: () => { one.long = pick.value; changed(); } }, LONGS.map(([id, name]) => h('option', { value: id, selected: id === one.long }, /^\d+$/.test(id) ? `${name} from now` : name)));
+  return h('div', { class: 'longer' }, opens('longer', `It ends by itself at ${when(a.until)}.`, 'Change', h('div', { class: 'row' }, pick, one.long === 'at' && time, codexOut(to) && S.now < SIGNED && h('p', { class: 'prose', style: 'flex-basis:100%' }, h('b', {}, 'Codex is signed in until 01:10 only. '), 'Nothing would be finished after that. ', button('Check again', () => { S.fixed.codex = S.now; changed(); }, 'plain', { 'data-f': 'lcodex' })), button(`Make it ${when(to)}`, () => { a.until = to; delete S.opened.longer; say(`It's on until ${when(to)}.`); changed(); }, 'solid', { 'data-f': 'lgo' }))));
+}
+function drawList() {
+  const a = S.away, all = told(), on = isOn(), open = openWaits(all), calls = all.calls, left = calls.filter((c) => !S.calls[c.key]), ids = WITH.flatMap(ticketsOf), kept = ids.filter((id) => a.set.off[id] && !cant(T[id], a.set) && !(begun(id) && !a.set.stop[id])), stay = ids.filter((id) => cant(T[id], a.set));
+  const nothing = !all.merged.length && !calls.length, sumUp = [mergedIn(all) && `${mergedIn(all)} merged`, calls.length && `${many(calls.length, 'call')} made for you`, open.length && `${open.length} ${open.length === 1 ? 'waits' : 'wait'} for you`].filter(Boolean);
+  const until = a.until - S.now, ended = a.ended != null;
+  const untouched = ended ? ids.filter((id) => ticked(id, a.set) && !all.all.some((r) => r.id === id)).length : 0;
+  const rows = (list) => h('ul', { class: 'rows' }, list);
+  redraw($('view'), h('div', { class: 'part' },
+    h('p', { class: 'sum' }, S.opt.quiet && since() >= 11 ? 'Nothing was finished' : sumUp.length ? `${sumUp.join(', ')}.` : 'Nothing is finished yet.'),
+    S.opt.quiet && since() >= 11 && h('div', { class: 'prose' }, h('p', {}, `Claude Code was signed out at ${clock(at(11))}, 11 minutes after you left. Only you can sign in, so all three projects stood still${ended ? '' : ' since then'}. What was under way is kept.`), h('p', {}, 'When you left it was signed in for 12 more days, so ae didn\'t see it coming.')),
+    ended && muted(a.how === 'you' ? [`You ended it at ${clock(a.ended)}. Everything asks you again${but()}. `, until > 0 && button(`Not back yet? Turn it on again until ${when(a.until)}`, () => { a.ended = null; a.how = ''; say('It\'s on again.'); changed(); }, 'plain', { 'data-f': 'onagain' })] : `The time was up at ${when(a.ended)}. Since then everything asks you again${but()}.`),
+    !ended && drawLonger(),
+    all.waits.length > 0 && [sech('Waits for you', !open.length && 'all answered'), h('div', { class: 'asks' }, all.waits.map(drawWait))],
+    calls.length > 0 && [sech('Calls the lead made', left.length ? `${left.length} to look at` : 'all looked at'), muted('What you don\'t change stays as the lead picked.'), h('ul', { class: 'calls', style: 'margin-top:8px' }, calls.map(drawCall)), left.length > 1 && h('div', { class: 'do', style: 'margin-top:12px' }, button(`Keep ${left.length === calls.length ? 'all' : 'the other'} ${left.length}`, () => { for (const c of left) S.calls[c.key] = { state: 'kept' }; changed(); }, 'solid', { 'data-f': 'keepall' }))],
+    all.merged.length > 0 && [sech('Merged by itself', all.merged.length), rows(all.merged.map((r) => drawMerged(r, all)))],
+    all.going.length > 0 && [sech(all.paused ? 'Under way' : ended ? 'Still going on' : 'Going on now'), all.paused && h('p', { class: 'prose', style: 'margin-bottom:8px' }, S.opt.slept ? 'The laptop is asleep.' : all.paused[1] > 1e8 ? `It stands still, as ${out().tool} is signed out. It goes on once you've signed in.` : `Claude's usage limit is reached. All of it goes on by itself at ${clock(at(all.paused[1]))}.`), rows(all.going.map((r) => h('li', {}, marked(all.paused ? '■' : spin(), '', r.t.name, h('span', { class: 'muted' }, r.p, r.told ? '. It goes on with your answer.' : ended ? (isAuto(r.p) ? '. It was in the middle when you came back. It merges by itself here anyway.' : `. It was in the middle when ${a.how === 'you' ? 'you ended it' : 'the time was up'}. ${all.paused ? 'Its' : 'It goes on, and its'} merge asks you.`) : r.kept ? '. You keep this one: it stops before the merge.' : '')))))],
+    all.found && [sech('Came up on the way'), rows([h('li', {}, marked('-', '', 'The basket loses its note if you go back', h('span', { class: 'muted' }, 'harbor-shop, now ticket 49. Written down, not begun.')))])],
+    (kept.length > 0 || untouched > 0 || stay.length > 0) && [sech('Not touched'), muted([kept.length && `You kept ${many(kept.length, 'ticket')} for yourself. Nobody touched ${kept.length === 1 ? 'it' : 'them'}.`, untouched && `${many(untouched, 'ticket')} weren't reached. They're as they were, and aren't begun without you.`, stay.length && `${stay.map((id) => `"${T[id].name}"`).join(', ').replace(/, ([^,]*)$/, ' and $1')} ${stay.length === 1 ? 'stays' : 'stay'} with you, as the list said.`].filter(Boolean).join(' '))],
+    since() > 10 && [sech('Where the time went'), timeWent(all).map((one) => h('p', { class: 'prose' }, one))],
+    a.base.before && muted(a.base.before),
+    !ended && nothing && !S.opt.quiet && muted('You can close this page. It\'s all here when you open it again.'),
+    !ended && h('div', { class: 'do', style: 'margin-top:26px' }, button('I\'m back', back, 'solid', { 'data-f': 'back2' }), muted(`A merge that has begun is finished. After that everything asks you again${but()}.`))));
+}
+function back() { S.away.ended = S.now; S.away.how = 'you'; say('It\'s off. Everything asks you again.'); go('list'); }
+
+/* ---- merging by itself, always, in one project ---- */
+function drawMerging() {
+  const p = S.who, on = isAuto(p), red = on && S.opt.alwaysred && p === SHOP && !S.answers.fix, had = S.opt.always && on ? [['Shorter words at the checkout', '09:14'], ['Find a mug by its colour', '16:52 yesterday']] : [];
+  const list = (all) => h('ul', { class: 'facts' }, all.map((one) => fact('-', '', one)));
+  redraw($('view'), h('div', { class: 'part' },
+    h('p', { class: 'sum' }, red ? 'It stopped by itself: main is broken' : on ? 'Finished work merges by itself here' : 'Now you\'re asked before each merge'),
+    red ? [h('p', { class: 'prose' }, 'Nothing merges by itself in harbor-shop until main is right again. Then it goes on.'), h('div', { class: 'asks', style: 'margin-top:14px' }, needs().map(drawWait))] : h('p', { class: 'prose' }, on ? 'Until you turn it off. It has no end. What waited for you before that still asks you.' : 'You can let finished work merge by itself, until you turn that off.'),
+    sech('It merges by itself if'), list(['it\'s what you agreed, and that hasn\'t changed', 'both reviews are done, and nothing that has to be fixed is open', 'a reviewer has seen the last changes. If not, just those are looked at once more', 'all the tests pass on exactly that commit', 'main isn\'t broken']),
+    sech('It still asks you'), list(['before anything new is built', 'whenever a choice is needed', 'for everything else that needs your yes now']),
+    h('div', { class: 'do', style: 'margin-top:22px' }, button(on ? 'Turn it off' : 'Turn it on', () => { const list_ = S.autos[p] ||= []; if (on) list_.at(-1)[1] = S.now; else list_.push([S.now, null]); say(on ? 'It\'s off.' : 'It\'s on.'); changed(); }, on ? 'solid' : 'solid yes', { 'data-f': 'always' })),
+    had.length > 0 && [sech('Merged by itself lately'), h('ul', { class: 'rows' }, had.map(([name, t]) => h('li', {}, marked('✓', '', name, h('span', { class: 'muted' }, t)))))]));
+}
+
+/* ---- one piece of work, with its steps ---- */
+const openWork = (id) => { S.work = id; S.step = ''; S.from = S.page; go('work'); };
+function stepsOf(row) {
+  const t = row.t, ok = ['✓', 'ok'], off = ['-', ''], w = S.answers[`m-${row.id}`], yes = w?.id === 'yes', last = isOutAgain(row) ? [off, 'taken out again'] : row.how === 'merged' ? [ok, `by itself, ${clock(at(row.end))}`] : yes ? [ok, clock(w.at)] : w ? [off, 'not merged'] : [['●', 'you'], 'Needs you', 'you'];
+  return [[['build', 'Build', ok, long(t.h * 60 * .4)]], [['r1', 'First review', ok, 'found 2'], ['t1', 'Tests', ok, `${t.tests - 4} passed`]], [['fix', 'Fix', ok, long(t.h * 60 * .12)]], [['r2', 'Second review', ok, t.looked ? 'found 1' : 'nothing to fix'], ['t2', 'Tests', ok, `${t.looked ? t.tests - 1 : t.tests} passed`]],
+    t.looked ? [['f2', 'Final fixes', ok, '4 min']] : [['f2', 'Final fixes', off, 'not needed']], t.looked ? [['more', 'One more look', ok, 'nothing to fix'], ['t3', 'Tests', ok, `${t.tests} passed`]] : [['t3', 'Tests', off, 'not needed']], [['merge', 'Merge', ...last]]];
+}
+function drawWork() {
+  const all = told(), row = all.all.find((r) => r.id === S.work) || all.waits.find((x) => x.row?.id === S.work)?.row, cols = stepsOf(row), on = S.step || 'merge', t = row.t, w = all.waits.find((one) => one.row?.id === row.id && one.key.startsWith('m-')), one = cols.flat().find(([id]) => id === on);
+  redraw($('flow').firstElementChild, cols.map((col) => h('li', { class: 'begun' }, h('div', { class: col.length > 1 ? 'both' : '' }, col.map(([id, name, [mark, cls], under, you]) => h('button', { type: 'button', class: `step ${mark === '-' ? 'off' : ''}`, 'data-f': `s${id}`, 'aria-current': id === on && 'step', onclick: () => { S.step = id; changed(); } }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('b', {}, name), h('span', { class: `under ${you || ''}` }, under)))))));
+  const range = `${when(S.away.from)} to ${when(S.away.ended ?? S.away.until)}`;
+  const text = { build: t.change, r1: 'It found 2 things that should be fixed. Both are, says the second review.', fix: 'Both are fixed.', r2: t.looked ? 'It found 1 small thing in 2b81e6c. The builder put it right after that, so no reviewer had seen those lines yet.' : 'It found nothing to fix.', f2: t.looked ? 'Two lines were changed.' : 'There was nothing to fix, so this step was skipped.', more: 'After the second review the builder changed two lines. So that it could merge without you, a reviewer read just those: there\'s nothing to fix.', t1: 'All passed.', t2: 'All passed.', t3: t.looked ? 'All passed, on the commit that was merged.' : 'Nothing was changed since the last ones, so they weren\'t run again.' };
+  redraw($('view'), h('div', { class: 'part' }, on !== 'merge' ? [h('p', { class: 'sum' }, `${one[1]}: ${one[3]}`), h('p', { class: 'prose' }, text[on])]
+    : w ? [h('div', { class: 'asks', style: 'border:0' }, drawWait(w))]
+      : [h('p', { class: 'sum' }, `Merged by itself at ${clock(at(row.end))}${isOutAgain(row) ? ', and taken out again' : ''}`), h('p', { class: 'prose' }, row.auto && !(S.away.set.merge && row.end <= (S.away.ended ?? S.away.until) - S.away.from) ? `You weren't asked. You let finished work in ${row.p} merge by itself.` : `You weren't asked. You had ticked it in the list that you turned on, from ${range}.`), sech(`ae checked, for ${t.sha}`), facts(row), all.calls.some((c) => c.row === row || c.row.id === row.id) && [sech('Calls the lead made in it'), h('ul', { class: 'calls' }, all.calls.filter((c) => c.row.id === row.id).map(drawCall))]]));
+}
+
+/* ---- the first page, the conversation and what's around them ---- */
+const standing = (p) => {
+  const mine = needs().filter((w) => (w.how === 'signin' ? WITH.includes(p) : w.row?.p === p)), row = S.away && told().going.find((r) => r.p === p);
+  if (mine.length) return ['● Needs you', 'you', aboutWait(mine[0]).head];
+  if (row && told().paused) return [told().paused[1] > 1e8 ? 'Stands still' : `Waits until ${clock(at(told().paused[1]))}`, '', row.t.name];
+  if (row) return [[spin(), ' Working'], '', `${row.t.name}: the builder is at work`];
+  if (!S.away && p === SHOP && !S.opt.always) return [[spin(), ' Reviewing'], '', `${T.day.name}: the second review`];
+  return ['21:48', '', TALKS[p].at(-1)[1].split('\n')[0]];
+};
+function drawPlaces() {
+  const all = S.away && told(), you = needs(), left = all ? all.calls.filter((c) => !S.calls[c.key]).length : 0, home = S.page === 'home';
+  document.title = you.length ? `ae (${you.length})` : 'ae';
+  $('count').textContent = '4 projects'; $('tray').hidden = !you.length; $('tray').textContent = `${you.length} need${you.length === 1 ? 's' : ''} you`; $('go').hidden = isOn();
+  const place = (name, about, state, press, cls = '', n = '', f = name) => h('li', {}, h('button', { type: 'button', class: `place ${cls}`, 'data-f': f, 'aria-current': !home && S.who === name && ['talk', 'merging'].includes(S.page) && 'page', onclick: press }, h('span', { class: `n ${n === '●' ? 'you' : ''}`, 'aria-hidden': 'true' }, n), h('span', { class: 'name' }, name, isAuto(name) && h('small', {}, 'merges by itself')), h('span', { class: `state ${state[1] || ''}` }, state[0]), h('span', { class: 'last' }, about)));
+  const ended = S.away && !isOn();
+  redraw($('places').firstElementChild, h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|'),
+    ended && (left > 0 || you.length > 0) && h('section', { id: 'waiting' }, h('h2', {}, 'While you were away'), h('ul', {}, place([all.merged.length && `${mergedIn(all)} merged`, all.calls.length && `${many(all.calls.length, 'call')} made for you`].filter(Boolean).join(', ') || 'Nothing was finished', left ? `${many(left, 'call')} to look at` : 'All calls are looked at', [`${clock(S.away.from)} to ${clock(S.away.ended)}`], () => go('list'), 'back', '-', 'wasaway'))),
+    you.length > 0 && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, you.map((w) => place(aboutWait(w).head, aboutWait(w).why || 'Choose one, or say it in your own words', [w.row?.p || 'every project'], () => go('inbox'), '', '●', `w${w.key}`)))),
+    h('h2', {}, 'Talk to a lead'), h('ul', {}, PROJECTS.map((p, i) => { const [state, cls, about] = standing(p); return place(p, about, [state, cls], () => go('talk', p), '', i + 1); })),
+    ended && !left && !you.length && h('div', { id: 'add' }, button('The last time you were away', () => go('list'))));
+}
+const COMMANDS = [['/where', 'where things stand'], ['/refine', 'go through the backlog'], ['/fresh', 'start a new lead'], ['/away', 'get ready to go away'], ['/merging', 'how work is merged']];
+function command(name) {
+  if (name === '/away') { go(isOn() ? 'list' : 'ready'); return true; } if (name === '/merging') { if (S.who === HOUSE) S.talk[S.who] = [...(S.talk[S.who] || []), ['lead', 'There\'s no repository here, so nothing is ever merged.']]; else go('merging', S.who); changed(); return true; }
+  if (COMMANDS.some(([one]) => one === name)) { S.talk[S.who] = [...(S.talk[S.who] || []), ['lead', 'That one does nothing in this prototype.']]; changed(); return true; }
+  return false;
+}
+/** What a lead says to something typed. It only knows two things. */
+function reply(words) {
+  const n = words.match(/(\d+)\s*(h|hour|day)/i), til = words.match(/(?:until|till)\s*(\d{1,2})(?::(\d\d))?/i);
+  if (/\b(away|going out|leaving|off to|bed|sleep)\b/i.test(words)) {
+    if (til) { S.set.long = 'at'; S.set.at = `${two(til[1] % 24)}:${til[2] || '00'}`; } else if (n) { const h_ = n[1] * (/^d/i.test(n[2]) ? 24 : 1); if (LONGS.some(([id]) => id === String(h_))) S.set.long = String(h_); else { S.set.long = 'at'; S.set.at = clock(S.now + (h_ % 24) * 60); } }
+    return ['card', 'away', S.trips.length];
+  }
+  if (/merg/i.test(words)) return ['card', 'merging'];
+  return ['lead', 'This prototype\'s lead only knows about going away and merging. Try "I\'m going away for 4 hours".'];
+}
+function drawCard(kind, last, trip = 0) {
+  if (kind === 'merging') return h('div', { class: 'ask' }, marked(last ? '●' : '-', last ? 'you' : '', h('h3', {}, isAuto(S.who) ? 'It merges by itself here already' : `Let finished work in ${S.who} merge by itself?`), h('div', { class: 'body' }, h('p', { class: 'prose' }, 'Saying it doesn\'t turn it on. That takes your press, on its own page.'), h('div', { class: 'do' }, button('Have a look', () => go('merging', S.who), 'solid yes', { 'data-f': 'cardmerge' })))));
+  if (S.trips.length > trip || isOn()) return marked('>', '', h('div', { class: 'note' }, `You turned it on at ${clock((S.trips[trip] || S.trips.at(-1))[0])}, until ${when((S.trips[trip] || S.trips.at(-1))[1])}.`, button(isOn() ? 'See what\'s going on' : 'See the list', () => go('list'))));
+  if (!last) return marked('-', '', h('div', { class: 'note' }, 'Nothing was turned on.'));
+  const n = from_(settle(), counts), until = when(S.now + setLong(S.set));
+  return h('div', { class: 'ask', role: 'group' }, marked('●', 'you', h('h3', {}, `Go on without you until ${until}?`), h('div', { class: 'body' }, h('p', { class: 'prose' }, `There are ${n.all.length} tickets to go on with, and ${n.all.length - n.on.length} of them ${n.all.length - n.on.length === 1 ? 'needs' : 'need'} you. ${n.ask + n.sign ? `${and([n.ask && '1 question', n.sign && '1 sign-in'].filter(Boolean))} should be put right before you go.` : ''} Nothing is on yet.`), h('div', { class: 'do' }, button('See the list and turn it on', () => go('ready'), 'solid yes', { 'data-f': 'card' }), button('Not now', () => { S.talk[S.who].push(['lead', 'All right. Nothing is on, and everything asks you as before.']); changed(); }, 'solid')))));
+}
+let logged = '';
+function drawTalk() {
+  const p = S.who, on = isAuto(p), red = on && S.opt.alwaysred && p === SHOP && !S.answers.fix, log = [...TALKS[p], ...(S.talk[p] || [])], all = S.away && told();
+  $('name').textContent = p; $('lead').textContent = small.matches ? 'ready' : 'lead: ready';
+  $('auto').hidden = !on; $('auto').className = red ? 'bad' : ''; $('auto').replaceChildren(h('span', {}, red ? 'Main is broken, so nothing merges by itself' : 'Finished work merges by itself here'), h('span', { class: 'more', style: 'flex:none' }, red ? 'Look' : 'Change'));
+  const notes = all ? [...all.calls.filter((c) => c.row.p === p).map((c) => [c.at, '-', `I made a call without you: ${c.pics ? c.it.name : c.it.q} ${nameOf(c.it, c.it.pick)}.`]), ...all.merged.filter((r) => r.p === p).map((r) => [r.end, '✓', `Merged by itself: ${r.t.name}.`]), ...all.waits.filter((w) => w.row?.p === p).map((w) => [w.at, '-', `${holds(w) ? 'Finished, and waits for main' : 'Waits for you'}: ${aboutWait(w).head}`])].sort((x, y) => x[0] - y[0]) : [];
+  redraw($('log'), log.map(([k, text, trip], i) => h('li', {}, k === 'card' ? drawCard(text, i === log.length - 1, trip) : k === 'me' ? h('div', { class: 'said me' }, h('span', { class: 'mark' }, '>'), h('div', { class: 'words' }, text)) : h('div', { class: 'said' }, h('span'), prose(text)))),
+    notes.length > 0 && [h('li', { class: 'day' }, isOn() ? 'While you\'re away' : 'While you were away'), notes.map(([m, mark, text]) => h('li', {}, marked(mark, '', h('div', { class: 'note' }, `${clock(at(m))}  ${text}`)))), h('li', {}, marked('', '', button('See the list', () => go('list'))))]);
+  const sig = `${p}${log.length}${notes.length}`; if (sig !== logged) { logged = sig; $('scroll').scrollTop = $('scroll').scrollHeight; }
+  if (document.activeElement !== $('say') || $('say').dataset.for !== p) $('say').value = S.drafts[`say${p}`] || ''; $('say').dataset.for = p;
+  $('say').placeholder = small.matches ? 'Say anything, or type /' : `Say anything to ${p}'s lead`;
+  redraw($('keys'), COMMANDS.map(([name, few]) => h('button', { type: 'button', 'data-f': name, onclick: () => command(name) }, name, ' ', h('span', {}, few))));
+}
+function drawAway() {
+  const on = isOn(); $('away').hidden = !on; if (!on) return;
+  const all = told(), open = openWaits(all).length, so = [mergedIn(all) && `${mergedIn(all)} merged`, all.calls.length && many(all.calls.length, 'call')].filter(Boolean).join(', '), { set } = S.away;
+  redraw($('away'), h('b', {}, `Away until ${when(S.away.until)}`),
+    h('button', { type: 'button', class: 'far', 'data-f': 'far', onclick: () => go('list') }, h('em', { class: 'what', style: 'font-style:normal' }, `${set.merge ? 'Finished work merges by itself' : autos().length ? `Merges wait for you, except in ${and(autos())}` : 'Merges wait for you'}, ${set.calls ? 'and the leads make the calls' : 'and so do the calls'}. `), h('span', {}, so || (open ? '' : 'Nothing finished yet')), so && open ? ', ' : '', open > 0 && h('span', { class: 'you' }, `${open} need${open === 1 ? 's' : ''} you`)),
+    button('I\'m back', back, 'solid', { 'data-f': 'imback' }));
+}
+const HEADS = { ready: () => ['Going away', 'Nothing is on yet'], list: () => [isOn() ? 'While you\'re away' : 'While you were away', isOn() ? `since ${clock(S.away.from)}` : `${clock(S.away.from)} to ${clock(S.away.ended)}`], inbox: () => ['Needs you', ''], merging: () => [`${S.who}: merging`, ''], work: () => [T[S.work].name, `${T[S.work].p}, ticket ${T[S.work].n}`] };
+function changed() {
+  const { page } = S, desk = !['home', 'talk'].includes(page);
+  $('app').dataset.view = page; $('talk').hidden = page !== 'talk'; $('desk').hidden = !desk; $('flow').hidden = page !== 'work'; $('dockgo').hidden = page !== 'ready';
+  drawAway(); drawPlaces();
+  if (page === 'talk') drawTalk();
+  if (desk) {
+    const [head, state] = HEADS[page](); $('deskname').textContent = head; $('deskstate').textContent = state; $('deskback').textContent = page === 'merging' ? '< The lead' : page === 'work' ? '< The list' : '< Projects';
+    if (page === 'inbox') { const all = S.away ? told().waits : needs().length ? needs() : [{ key: 'q-sold', how: 'q', row: { id: 'sold', p: SHOP, t: T.sold } }]; redraw($('view'), h('div', { class: 'part' }, !S.away && S.answers.sold && all[0].how === 'q' ? h('p', { class: 'prose' }, 'Nothing needs you.') : h('div', { class: 'asks' }, all.map(drawWait)))); } else from_(page === 'ready' ? settle() : awayBase(), { ready: drawReady, list: drawList, merging: drawMerging, work: drawWork }[page]);
+  }
+  $('clock').textContent = `It's ${clock(S.now)}`; $('ahead').disabled = !S.away || S.opt.last;
+  save();
+}
+function go(page, who = '') { if (page === 'work' && !S.from) S.from = 'list'; S.page = page; S.who = who || (page === 'talk' ? S.who : ''); changed(); $('view').scrollTop = 0; $('places').scrollTop = 0; const el = page === 'talk' ? $('name') : page === 'home' ? null : $('deskname'); el?.focus({ preventScroll: true }); if (page === 'work') { const box = $('flow').firstElementChild; box.scrollLeft = box.scrollWidth; } }
+
+/* ---- pressing ---- */
+$('home').onclick = () => go('home'); $('back').onclick = () => go('home'); $('go').onclick = () => go('ready'); $('tray').onclick = () => go('inbox'); $('auto').onclick = () => go('merging', S.who);
+$('deskback').onclick = () => (S.page === 'merging' ? go('talk', S.who) : S.page === 'work' ? go(S.from === 'inbox' ? 'inbox' : 'list') : go('home'));
+$('say').oninput = () => { S.drafts[`say${S.who}`] = $('say').value; save(); };
+$('say').onkeydown = (e) => { if (!e.isComposing && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } };
+$('line').onsubmit = (e) => { e.preventDefault(); const words = $('say').value.trim(); if (!words) return; $('say').value = ''; delete S.drafts[`say${S.who}`]; if (words.startsWith('/') && command(words.toLowerCase())) return; S.talk[S.who] = [...(S.talk[S.who] || []), ['me', words], reply(words)]; changed(); };
+document.addEventListener('keydown', (e) => { const box = document.activeElement.closest?.('.choices'), up = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (box && up) { const all = [...box.querySelectorAll('button')]; e.preventDefault(); all[all.indexOf(document.activeElement) + up]?.focus(); } });
+small.addEventListener('change', () => changed());
+
+/* ---- the states, and the prototype's own bar ---- */
+const leave = (more = {}) => { S.away = { from: LEFT, until: LEFT + 480, ended: null, how: '', set: structuredClone({ ...S.set, allow: { week: true }, ...more }), base: START }; S.trips = [[LEFT, LEFT + 480]]; };
+const ends = (now) => { S.now = now; if (now >= S.away.until) { S.away.ended = S.away.until; S.away.how = 'time'; } };
+const night = (now, more, opt = {}) => () => { S.opt = { done: true, ...opt }; S.answers = { sold: { id: 'no', words: '', before: true } }; leave(more); ends(now); S.page = 'list'; };
+const SCENES = [
+  ['start', 'Before: from the first page', 'Press "I\'m going away", top right. Turn it on, then use Skip ahead to let the night go by.', () => {}],
+  ['said', 'Before: said to a lead', 'Saying it turns nothing on. The card opens the list. You can type to the lead, too.', () => { S.page = 'talk'; S.who = SHOP; S.talk[SHOP] = [['me', 'I\'m going away for 8 hours. Go on without me'], ['card', 'away']]; }],
+  ['ready', 'Before: the list of tickets', 'Untick one, or a whole project. Untick the first: it\'s under way. Then turn it on.', () => { S.page = 'ready'; }],
+  ['few', 'Before: not enough to do', 'The tickets don\'t fill the time. Tick the lead\'s own ideas and watch the hours.', () => { S.opt = { few: true, done: true }; S.page = 'ready'; }],
+  ['just', 'Away: just left', 'The line across the top stays on every page. Skip ahead lets time go by.', night(LEFT + 6)],
+  ['mid', 'Away: looked at in the middle', 'On a phone, at 03:20. Press "I\'m back", or answer what waits and stay away.', night(LEFT + 290)],
+  ['back', 'Back: the whole night', 'What waits, the calls, what merged. Change "Where do things without a shelf go": it\'s merged already.', night(LEFT + 485, { off: { photo: true, count: true } })],
+  ['over', 'Back: the time was up in the middle', 'A ticket was finished a few minutes too late, so it asks you.', night(LEFT + 502)],
+  ['kept', 'Back: you kept one for yourself', 'The delivery day was under way. It went on up to the merge and waits there.', night(LEFT + 485, { off: { day: true } })],
+  ['red', 'Back: a merge broke main', 'Nothing else merged in harbor-shop. The others went on. Merge the fix and see what follows.', night(LEFT + 485, {}, { red: true })],
+  ['slept', 'Back: the laptop fell asleep', 'Half a night. See "Where the time went".', night(LEFT + 485, {}, { slept: true })],
+  ['quiet', 'Back: nothing happened', 'Claude Code was signed out right after you left.', night(LEFT + 485, {}, { quiet: true })],
+  ['own', 'Back: you left the calls to yourself', 'Merging was on, making calls wasn\'t. So the questions wait.', night(LEFT + 485, { calls: false })],
+  ['aoff', 'Always, for one project: turn it on', 'It\'s /merging under the box, or say it to the lead.', () => { S.opt = { always: true, done: true }; S.now = 1440 + 612; S.page = 'talk'; S.who = RECIPE; S.talk[RECIPE] = [['me', 'Just merge what\'s finished here from now on'], ['card', 'merging']]; }],
+  ['aon', 'Always: it\'s on', 'See it on the first page, and in the project.', () => { S.opt = { always: true, done: true }; S.now = 1440 + 612; S.autos = { [SHOP]: [[0, null]] }; S.page = 'home'; }],
+  ['ared', 'Always: main broke, so it stopped', 'Merge the fix, and it goes on by itself.', () => { S.opt = { always: true, alwaysred: true, done: true }; S.now = 1440 + 612; S.autos = { [SHOP]: [[0, null]] }; S.page = 'merging'; S.who = SHOP; }],
+];
+function show(name) { const scene = SCENES.find(([one]) => one === name) || SCENES[0]; S = blank(); S.scene = scene[0]; scene[3](); begin(); $('view').scrollTop = 0; }
+function begin() { const scene = SCENES.find(([one]) => one === S.scene); $('scene').value = S.scene; $('try').textContent = scene[2]; $('try').title = scene[2]; logged = ''; changed(); if (S.page === 'work') $('flow').firstElementChild.scrollLeft = 9999; }
+$('scene').append(...SCENES.map(([name, words]) => h('option', { value: name }, words))); $('scene').onchange = () => show($('scene').value);
+$('again').onclick = () => show(S.scene);
+/** To the next moment that's worth a look. */
+$('ahead').onclick = () => {
+  const a = S.away, end = a.until - a.from, t = since(), next = [30, 170, 290, 400].filter((m) => m < end - 20 && m > t)[0];
+  if (a.ended != null) { S.now += 22; S.opt.last = true; } else { S.now = next ? a.from + next : a.until + 5; if (!next) { a.ended = a.until; a.how = 'time'; } }
+  if (S.page === 'ready') S.page = 'list'; changed();
+};
+try { S = JSON.parse(localStorage.getItem(KEEP)); } catch { S = null; }
+if (S && SCENES.some(([one]) => one === S.scene)) begin(); else show('start');
+</script>
+</body>
+</html>
