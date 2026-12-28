@@ -47,7 +47,8 @@ def how_far(store, works, task):
     work, lane = store.work(task["id"]), works._lane(task["id"])
     stages = ", ".join(f"{one['name']}: {one['state']}" for one in work.stages)
     asked = [one["kind"] for one in store.state()["decisions"] if one["task"] == task["id"] and one["state"] == "open"]
-    agent = lane.agent and f"{lane.agent.role}, asks: {lane.agent.asks() or 'nothing'}, stopped: {lane.agent._stopped or 'no'}"
+    agent = lane.agent  # once, as it can be gone at the next look
+    agent = agent and f"{agent.role}, asks: {agent.asks() or 'nothing'}, stopped: {agent._stopped or 'no'}"
     return (f"{task['title']}, {task['state']}. {stages}. Next: {workflow.next_step(work)}. At work: {work.going}. "
             f"ae itself: {works.does(task['id'])}. Its agent: {agent}. Checks beside it: {bool(lane.beside)}. "
             f"Has a place: {lane.has_place}, at a step: {lane.in_step}. Waits for: {task['turn']}. "

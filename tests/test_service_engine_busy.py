@@ -130,7 +130,8 @@ def test_whatever_the_owner_does_meanwhile_each_gets_there_and_no_more_go_on_tha
                         and not is_over(agent)]
             since = (since or time.monotonic()) if len(busy) > most else None
             if since and time.monotonic() > since + 0.1:
-                wrong.append(f"{len(busy)} go on:\n{lively.stood()}")
+                wrong.append(f"{len(busy)} go on")
+                wrong.append(lively.stood())
 
     def answers():
         for one in lively.open_questions():
