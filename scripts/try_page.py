@@ -38,6 +38,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "src"), str(REPO / "tests")]
 
 from simulated_leads import Simulated, SimulatedSession  # noqa: E402
+from simulated_work import AGENTS  # noqa: E402
 
 from ae import sessions, settings, tickets  # noqa: E402
 from ae.errors import AeError  # noqa: E402
@@ -59,6 +60,7 @@ STATES = {
     "merged": "Merged and tidied up",
     "untidy": "Merged, but not all tidied up",
     "inbox": "Several things need you, in three projects",
+    "several": "Seven pieces of work: three go on, two wait for you and two for others",
     "fails": "The checks failed while the reviewer read, and the builder gets both",
     "fails3": "The checks failed three times",
     "serious": "The second review found something serious",
@@ -174,6 +176,12 @@ MORE = {  # shown once the engine keeps them
     "not": ["Remembering the choice for the next order.", "Counting how many people tick it."],
 }
 COMMAND = "npx playwright install chromium"
+# In `several`, besides the plastic one: the project, the title, what it changes, and whether its builder asks something.
+SEVERAL = [
+    ("tide-tables", "Favourites at the top", "", True), ("harbor-shop", "Faster checkout", "src/shop, docs", False),
+    ("recipe-box", "Round the grams", "", False), ("tide-tables", "Show the moon", "", False),
+    ("harbor-shop", "Shorter words at the checkout", "src/shop/checkout.js", False), ("harbor-shop", "Bigger pictures", "", False),
+]
 ALWAYS_OUT = {"unchecked": ["A real payment. The tests use a pretend one."]}
 # What each says that it didn't check, and how the last reviewer puts that together: by its number, in the order they said it.
 LEFT_OUT = {
@@ -226,6 +234,10 @@ class World:
 
     def steps(self, stage: str, how: dict, text: str) -> list[tuple]:
         """What an agent does at a stage. It begins there again if it was cut off."""
+        extra = next((one for one in SEVERAL if one[1] == how["work"].task["title"]), None)
+        if extra:  # it's at it for as long as you look
+            return [reads("README.md"), *([("ask", COMMAND, "It wants to look at the page in a real browser.")] if extra[3] else []),
+                    ("say", "I know enough to begin."), ("stay",)]
         ran = 'node --test tests/plastic.test.js'  # only what goes with it: ae runs all of them
         if stage == "build":
             return [
@@ -349,6 +361,10 @@ class World:
             session._did(id, False, claude._asked_first("Bash", "run", True, "A variable in this command can't be checked before it runs"))
         elif kind == "say":
             self._says(session, given[0], ends=False)
+        elif kind == "stay":
+            while not session.cut and not self.over.wait(0.1):
+                pass
+            return False
         elif kind == "write":
             name, text = given
             session._doing(id, "edit", name)
@@ -625,6 +641,17 @@ class Drives:
             self.question("held")
         elif state in ("merge", "inbox", "unread", "nochecks", "fine"):
             self.question("merge")
+        elif state == "several":
+            self.question("merge")
+            self.world.arrived()
+            for project, title, touches, _ in SEVERAL:
+                ticket = tickets.open_store(project, settings.ProjectSettings(local_main="main")).new(tickets.Draft(title, touches=touches)).id
+                self.store.propose(self.talk(project), ticket=ticket, title=title, agents=AGENTS, agreed={
+                    "what": f"- {title}, as it says on the ticket.", "right": ["Open it, and look."], "checks": WORK["checks"],
+                    "lands": "laptop", "repo": project, "into": "main"})
+                self.runner.works.wake()
+                self.answer("work", "yes")
+            self.until(lambda: len([one for one in self.tasks() if one["turn"]]) == 2 and self.open("permission"), "two that wait")
         elif state in ("moved", "clash"):
             first = self.question("merge")
             self.main_moves(state == "clash")

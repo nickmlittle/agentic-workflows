@@ -160,7 +160,9 @@ def test_what_has_begun_never_waits_for_another_part():
 
 @pytest.mark.parametrize("one, other, part", [
     ("refund screen", "The refund screen, emails", "refund screen"), ("page.js", "src/page/page.js", "src/page/page.js"),
-    ("src", "src/page/page.js", "src/page/page.js"), ("`docs`", "Docs.", "docs"), ("src\\a.py", "src/a.py", "src/a.py"),
+    ("src", "src/page/page.js", "src/page/page.js"), ("src/page", "src/page/page.js", "src/page/page.js"),
+    ("page/page.js", "src/page/page.js", "src/page/page.js"), ("src/pag", "src/page/page.js", ""),
+    ("`docs`", "Docs.", "docs"), ("src\\a.py", "src/a.py", "src/a.py"),
     ("a.py and b.py", "b.py", "b.py"), ("", "", ""), ("", "docs", ""), ("page", "page.js", ""), ("rage.js", "page.js", ""),
     ("page/page", "src/page/page.js", ""), ("refund screen", "refund emails", ""),
 ])

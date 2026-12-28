@@ -141,7 +141,7 @@ def both_touch(one: str, other: str) -> str:
     for mine in _parts(one):
         for theirs in _parts(other):
             short, long = sorted((mine, theirs), key=len)
-            if short in (long[:len(short)], long[-len(short):]) and (len(short) == len(long) or len(short) == 1):
+            if short in (long[:len(short)], long[-len(short):]):
                 return "/".join(long)
     return ""
 

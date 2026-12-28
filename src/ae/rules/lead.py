@@ -123,9 +123,9 @@ WORK = {
 **I've put the work in front of you.** Once you approve it, someone builds it and two others review it. \
 You're asked again before anything is merged.""",
     "can": """\
-Talk to you, answer your questions, approve ticket changes and approve work. Work goes one piece at a time: \
-build, first review, fix, second review, final fixes, and then the owner says whether it's merged. The questions \
-about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
+Talk to you, answer your questions, approve ticket changes and approve work. Each piece of work goes: \
+build, first review, fix, second review, final fixes, and then the owner says whether it's merged. A few go on at once, \
+over all projects. One that waits its turn says what for, and `work` tells you. The questions about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
     "tools": """
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
