@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import signal
-import threading
+import time
 import webbrowser
 from pathlib import Path
 from typing import Annotated, Optional
@@ -42,9 +42,10 @@ def run(port: int | None = None) -> None:
     from ae.sessions import program
 
     page = Path(service.__file__).with_name("page")
-    end = threading.Event()
-    # Not in the handler itself: it may have interrupted something that ending would wait for.
-    before = {one: signal.signal(one, lambda *_: end.set()) for one in _signals()}
+    asked: list[bool] = []
+    # The handler only notes it, and takes no lock, so no `Event` either: it may have interrupted this thread
+    # just as it had that lock, and would wait for it for ever.
+    before = {one: signal.signal(one, lambda *_: asked.append(True)) for one in _signals()}
     try:
         program.end_leftovers()
         with service.start(page, Team, port or service.PORT, webbrowser.open) as running:
@@ -52,8 +53,8 @@ def run(port: int | None = None) -> None:
                 print("ae is running. Your browser opens its page.")
                 print("Keep this window open, and press Ctrl-C here to stop. `ae app` opens the page again.")
                 webbrowser.open(running.one_time_url())
-                while not end.wait(0.5):  # on Windows, Ctrl-C isn't heard during a longer wait
-                    pass
+                while not asked:
+                    time.sleep(0.5)  # a signal doesn't cut it short, so this is how long stopping may wait
                 print("Stopping. What was said is saved.")
     finally:
         for one, handler in before.items():

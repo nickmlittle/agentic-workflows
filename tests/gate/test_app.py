@@ -12,6 +12,7 @@ import pytest
 from ae import service
 from ae.commands import app
 from ae.service.leads import Leads
+from patience import until
 
 
 @pytest.fixture
@@ -81,4 +82,41 @@ def test_it_stops_when_it_is_told_to(home, how):
     late.cancel()
     assert run.wait() == 0 and "ended" in said
     assert time.monotonic() - begun < 10
+    assert not app._address_file().exists()
+
+
+def test_it_stops_at_whatever_moment_it_is_told_to(home, tmp_path):
+    # Told at each line that the main thread comes to, from the open page on. So also at one where it has a lock,
+    # which it can't take again: a handler that needs the same lock never comes back. Until the handler is taken away.
+    code = """
+import signal, sys, webbrowser
+from ae.commands import app
+from ae.sessions import program
+
+def tell(frame, event, _):
+    if event == "line" and signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+        signal.raise_signal(signal.SIGINT)
+    return tell
+
+def opened(url):
+    waits = sys._getframe(1)
+    assert waits.f_code is app.run.__code__
+    waits.f_trace = tell
+    sys.settrace(tell)
+
+program.end_leftovers = lambda: None  # as above
+webbrowser.open = opened
+app.run(18138)
+sys.settrace(None)
+print("ended")
+"""
+    said = tmp_path / "said"
+    with said.open("w") as out:
+        run = subprocess.Popen([sys.executable, "-c", code], stdout=out, stderr=out, env={**os.environ})
+    try:
+        until(lambda: run.poll() is not None, stood=said.read_text, what="Its end")
+    finally:
+        run.kill()
+        run.wait()
+    assert run.returncode == 0 and "ended" in said.read_text(), said.read_text()
     assert not app._address_file().exists()
