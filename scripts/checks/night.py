@@ -9,7 +9,7 @@ to give. So a night that never came is as bad as one that failed, and one that o
 tried again. One in which a test failed isn't: that's for someone to look at.
 
 Macs are often missing. So a night that only missed those is fine, and it says what didn't run. It isn't
-once the same job had no Mac for three nights. A release always needs them.
+once the same job had no Mac for three nights, or if it failed when it last had one. A release always needs them.
 
 In the morning it also says if main itself is red, or the last release was, as nothing else shows that. And
 if the checks on main have become too slow, which has to end up as a ticket.
@@ -88,20 +88,25 @@ def evening_of(time):
 
 
 def without_a_mac(names, runs, jobs_of):
-    """Those of these jobs that had no Mac for so many nights that it can't go on. A night in which nothing
-    was due counts for neither side."""
-    left, nights = set(names), {name: set() for name in names}
+    """What's wrong with these jobs that had no Mac: that one failed when it last had one, or had none for too
+    many nights. A night in which nothing was due counts for neither."""
+    nights, failed = {name: set() for name in names}, {}
+    left = set(names)
     for run in runs:
         if not left:
             break
         jobs = {job["name"]: job for job in jobs_of(run)} if run["status"] == "completed" else {}
         for name in sorted(left & set(jobs)):
-            if jobs[name]["conclusion"] == "cancelled" and not jobs[name].get("steps"):
+            how = jobs[name]["conclusion"]
+            if how == "cancelled" and not jobs[name].get("steps"):
                 nights[name].add(evening_of(when(run)))
-            elif jobs[name]["conclusion"] != "skipped":
-                left.discard(name)  # it ran
-        left -= {name for name in left if len(nights[name]) >= NIGHTS}
-    return [name for name in names if len(nights[name]) >= NIGHTS]
+            elif how != "skipped":  # it ran
+                left.discard(name)
+                if how not in FINE:
+                    failed[name] = run
+    return [f"{name} FAILED when it last had a Mac, on {failed[name]['head_sha'][:7]}: {failed[name]['html_url']}"
+            for name in names if name in failed] + [
+            f"No Mac for {len(nights[name])} nights: {name}" for name in names if len(nights[name]) >= NIGHTS]
 
 
 def should_have_begun(now):
@@ -185,7 +190,8 @@ def too_slow(runs, jobs_of):
     """What to say if the checks on main take longer than they may."""
     took = []
     for run in runs:
-        if run["status"] == "completed" and run["conclusion"] == "success" and (one := how_long(run, jobs_of(run))):
+        # Also those that failed, if the tests passed: they may have, by taking far too long.
+        if run["status"] == "completed" and (one := how_long(run, jobs_of(run))):
             took.append(one)
         if len(took) == LATELY:
             break
@@ -232,12 +238,16 @@ def main(args):
         return 0 if well else 1
     nights, on_main = runs_of("nightly"), runs_of("checks", ON_MAIN + "&event=push")
     kind, names, run = last_night(nights, jobs_of, now)
-    red = also_red("Main", on_main) + also_red("The last release", runs_of("release", "")) + too_slow(on_main, jobs_of)
-    if kind == NO_MAC:
-        red += [f"No Mac for {NIGHTS} nights: {name}" for name in without_a_mac(names, nights, jobs_of)]
-    said = "\n".join([in_words(kind, names, run), *red])
-    print(said)
+    said = in_words(kind, names, run)
+    print(said, flush=True)  # first, as GitHub may not answer all of what follows
     tell("GITHUB_STEP_SUMMARY", f"### Last night\n\n{said}")
+    red = also_red("Main", on_main) + also_red("The last release", runs_of("release", ""))
+    if kind == NO_MAC:
+        red += without_a_mac(names, nights, jobs_of)
+    red += too_slow(on_main, jobs_of)
+    if red:
+        print("\n".join(red))
+        tell("GITHUB_STEP_SUMMARY", "\n" + "\n".join(red))
     return 0 if kind in (WELL, NO_MAC) and not red else 1
 
 

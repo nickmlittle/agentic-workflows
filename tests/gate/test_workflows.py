@@ -86,6 +86,9 @@ def test_what_fails_makes_its_job_fail():
     for name in ready["ALWAYS"]:
         (tests,) = [step for title, step in steps(CHECKS[name]) if title == "Tests"]
         assert tests.count("|| result=$?") == 1 and tests.rstrip().endswith("\n          exit $result")
+        assert '\n          echo "took=$SECONDS" >> "$GITHUB_OUTPUT"\n' in tests and "\n        id: tests\n" in tests
+        (long,) = [step for title, step in steps(CHECKS[name]) if title == "How long it took"]
+        assert "TESTS: ${{ steps.tests.outputs.took }}" in long  # or they'd count as 0 seconds
     for file in FOLDER.glob("*.yml"):
         text = file.read_text(encoding="utf-8")
         assert "continue-on-error" not in text and not re.search(r"\|\|\s*(true|:|exit 0)\b", text), file.name

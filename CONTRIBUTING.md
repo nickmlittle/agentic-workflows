@@ -59,7 +59,7 @@ GitHub starts a night when it has time. That can be hours late, so there are thr
 python3 scripts/checks/night.py
 ```
 
-It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. GitHub often has no Mac to give. If only Macs were missing, the night counts as well, and it says what didn't run. Once the same job had none for three nights, that's red. If another machine was missing, or no night came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
+It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. GitHub often has no Mac to give. If only Macs were missing, the night counts as well, and it says what didn't run. Once the same job had none for three nights, or if it failed when it last had one, that's red. If another machine was missing, or no night came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
 
 ### A release
 

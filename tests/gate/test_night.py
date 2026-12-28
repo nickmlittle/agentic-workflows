@@ -26,6 +26,7 @@ PASSED = [job("Is it due?"), job(), job("Everything / Mac")]
 A_TEST_FAILED = [job("Is it due?"), job(), job("Everything / Mac", "failure")]
 OUT_OF_TIME = [job("Is it due?"), job(), job("Everything / Mac", "cancelled")]
 NO_MAC = [job("Is it due?"), job(), job(MAC, "cancelled", ran=False), job(TIMING)]
+MAC_RAN, MAC_FAILED = ([*NO_MAC[:2], job(MAC, how)] for how in ("success", "failure"))
 NO_WINDOWS = [job("Is it due?"), job("Everything / Tests (Windows)", "cancelled", ran=False), job(MAC, "cancelled", ran=False)]
 NO_MAC_AND_FAILED = [job("Is it due?"), job(conclusion="failure"), job(MAC, "cancelled", ran=False)]
 NOT_DUE = [job("Is it due?"), job("Everything", "skipped")]
@@ -169,7 +170,7 @@ SLOW = (181,)
     ([()] * 3 + [SLOW] * 9, ""),  # it's mended
     ([(140, 61)] * 5, "61 of 60 seconds in Checks"), ([(140, 45, 121)] * 5, "121 of 120 seconds in Windows"),
     ([(400, 0, 0)] * 4 + [()] * 3, ""),  # documents, where no test ran
-    ([(400, 45, 95, "failure")] * 4 + [()] * 3, "")])
+    ([(400, 45, 200, "failure")] * 3 + [()] * 2, "400")])  # far over, which failed them
 def test_checks_that_have_become_too_slow_end_up_as_a_ticket(github, capsys, took, says):
     github((9, "a", PASSED), took=took)
     assert night["main"]([]) == (1 if says else 0)
@@ -182,12 +183,31 @@ def test_checks_that_have_become_too_slow_end_up_as_a_ticket(github, capsys, too
     ([(9, "a", NO_MAC), (10, "a", NO_MAC), (33, "b", NO_MAC)], False),  # twice in one night
     ([(9, "a", NO_MAC), (33, "b", NO_MAC), (57, "c", NO_MAC)], True),
     ([(9, "a", NO_MAC), (33, "b", NOT_DUE), (57, "c", NO_MAC), (81, "d", NO_MAC)], True),
-    ([(9, "a", NO_MAC), (33, "b", [job("Is it due?"), job(), job(MAC, "failure")]), (57, "c", NO_MAC), (81, "d", NO_MAC)], False)])
+    ([(9, "a", NO_MAC), (33, "b", MAC_RAN), (57, "c", NO_MAC), (81, "d", NO_MAC)], False)])
 def test_what_had_no_mac_is_said_and_is_red_after_three_nights(github, capsys, given, red):
     github(*given)
     assert night["main"]([]) == (1 if red else 0)
     said = capsys.readouterr().out
     assert f"didn't run:\n- {MAC}" in said and TIMING not in said and ("No Mac for 3 nights" in said) == red
+
+
+@pytest.mark.parametrize("since", [
+    [(9, "b", NO_MAC)], [(7, "a", NO_MAC)], [(5, "a", NOT_DUE), (9, "a", NO_MAC)], [(9, "c", NO_MAC), (33, "b", NO_MAC)],
+    [(9 + 24 * n, "b", NO_MAC) for n in range(4)]])
+def test_what_failed_on_a_mac_stays_red_until_it_passes_on_one(github, capsys, since):
+    for how in (MAC_FAILED, [*NO_MAC[:2], job(MAC, "cancelled")]):  # the last ran out of time
+        github(*since, (120, "a", how))
+        assert night["main"]([]) == 1 and f"{MAC} FAILED when it last had a Mac, on a: there" in capsys.readouterr().out
+    github((9, "c", NO_MAC), (33, "b", MAC_RAN), (57, "a", MAC_FAILED))
+    assert night["main"]([]) == 0
+
+
+def test_how_the_night_went_is_said_also_if_github_does_not_answer_the_rest(github, capsys, monkeypatch):
+    github((9, "a", PASSED), took=[()] * 5)
+    monkeypatch.setitem(night["main"].__globals__, "too_slow", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        night["main"]([])
+    assert "went well" in capsys.readouterr().out
 
 
 def test_what_runs_on_a_mac_is_known_by_its_name():
