@@ -194,6 +194,13 @@ class TestClaude(SessionContract):
         assert (held(tool_name, given) == "") == may
         assert held(tool_name, given) is not None
 
+    @pytest.mark.parametrize("name, given, where", [
+        ("Grep", {"pattern": "/api/x", "path": "../keys"}, "../keys"), ("Grep", {"pattern": "/api/x"}, ""),
+        ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),
+        ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Bash", {"command": "ls /etc"}, "")])
+    def test_a_question_says_where_a_search_looks(self, name, given, where):
+        assert claude._question("q", name, given, SimpleNamespace(decision_reason="")).where == where
+
     LOOP = {"command": "for one in *; do ls $one; done"}
 
     def test_a_command_it_asked_about_is_refused_with_its_reason_and_what_works_instead(self, held):

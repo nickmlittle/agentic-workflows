@@ -253,6 +253,7 @@ class Asks(Event):
     # For a choice: {"question", "options": [{"label", "detail"}], "many"}. Own words will do too.
     questions: tuple[Mapping[str, Any], ...] = ()
     usual: bool = True  # for a command: it begins by itself, in the session's own folder
+    where: str = ""  # the folder that a search looks in, or a command runs in, if it's not the session's own
 
 
 @dataclass(frozen=True)

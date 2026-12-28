@@ -1337,6 +1337,8 @@ class Store:
         about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
         if event.get("about") == "permission":
             options = YES_OR_NO
+            if event.get("plainly"):  # what ae says of it itself: see `ae.rules.plainly`
+                about["plainly"] = event["plainly"]
             always = commands.may_stand(text) if about["what"] == "run" and event.get("usual", True) else ""
             if always:
                 about["always"] = always

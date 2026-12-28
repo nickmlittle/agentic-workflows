@@ -8,7 +8,8 @@ tickets aren't read or changed, and the ae that's installed stays as it is.
 
 Each start begins anew, in the state you name: `--list` tells which there are. From there on the
 work goes on by itself, at about the pace you can read. Write to the lead: "build the plastic one",
-"leave out the email", "how is it going?".
+"leave out the email", "how is it going?". To have the lead ask about a command: "look in my papers",
+"read every paper".
 
 Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delete.
 
@@ -450,6 +451,13 @@ class World:
         id = f"{session.id}-{session.number}"
         if "check every harbour" in said:
             return self._does_and_says(session, ("ask", "python -m tides.check --harbour all", "To see whether all have their times."), "They all do.")
+        if "my papers" in said:
+            papers = session.start.folder.parent / "papers"
+            (papers / "letters").mkdir(parents=True, exist_ok=True)
+            looks = "ls -R ../papers; cat ../papers/*.md ../papers/letters/harbour.md; git log --oneline -5"
+            return self._does_and_says(session, ("ask", looks, "Read the costs and the letter"), "They want it by June.")
+        if "every paper" in said:
+            return self._does_and_says(session, ("ask", 'for one in ../papers/*; do cat "$one"; done', "Read them all"), "They want it by June.")
         if "side by side" in said:
             return self._does_and_says(session, ("ask", "python compare.py prices.csv", "To put the three prices in one table."), "It's in the notes.")
         if "switch it on" in said or "have work built" in said:

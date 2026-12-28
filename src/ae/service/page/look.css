@@ -1042,6 +1042,9 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .mark, .spin, .box, .choices button::before { font-family: var(--mono); }
 .did > li > div { font: 13px/23px var(--mono); }
 .prose code { font-size: .88em; }
+/* What's from a command stays apart from ae's own words, whatever letters are in it */
+.ask code, .ask q { overflow-wrap: anywhere; unicode-bidi: isolate; }
+.ask q { font-style: italic; }
 .prose strong { color: var(--bright); font-weight: 650; }
 
 /* The name stays whole. A long folder gives way in its middle */

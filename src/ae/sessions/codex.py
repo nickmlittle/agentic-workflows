@@ -556,7 +556,8 @@ def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) 
         if given.get("cwd") and not _same(given["cwd"], folder):
             notes.append(f"In another folder: {given['cwd']}")
         text = command or "Something that Codex doesn't name"
-        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))), usual=not notes)
+        return Asks(new_id(), PERMISSION, RUN, text, "\n".join(filter(None, (*notes, why))), usual=not notes,
+                    where="" if not given.get("cwd") or _same(given["cwd"], folder) else str(given["cwd"]))
     if method == "item/fileChange/requestApproval":
         files, _, detail = change.partition("\n")
         if given.get("grantRoot"):

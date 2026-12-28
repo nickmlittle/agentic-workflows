@@ -194,9 +194,17 @@ export const isNews = (one) => one.by !== 'owner' && ((one.kind === 'message' &&
 /** A question's own words. A permission says who wants it. */
 export function heading(decision, who = 'the lead') {
   if (decision.kind !== 'permission') return decision.question;
-  const what = { run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this' }[decision.about.what] || 'do this';
+  const what = { run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this', search: 'look for this' }[decision.about.what] || 'do this';
   return `May ${who} ${what}?`;
 }
+
+/** What stands under a permission question, in ae's own words: how much of it ae is sure of. `plainly` is from `ae.rules.plainly`. */
+export function sure({ what, plainly }, folder) {
+  if (what === 'read' || what === 'search') return 'It only looks, and changes nothing.';
+  return `It runs in ${folder}, as you. ${plainly?.looks ? 'As it\'s written, it only looks and changes nothing.' : 'It can read and change files there.'}`;
+}
+/** The same about the folders outside the project that it names. */
+export const outside = ({ what, plainly }) => (!plainly?.outside.length ? null : { folders: plainly.outside, after: `${plainly.looks || what !== 'run' ? '' : 'There may be more that ae can\'t see. '}What it reads there goes to the company of its AI tool.` });
 
 /** A file in the folder that ae keeps for a project, without where that is. */
 export const inPlace = (path) => path.replace(/^.*[\\/]service[\\/]places[\\/][^\\/]+[\\/]/, '');

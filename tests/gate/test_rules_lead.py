@@ -82,6 +82,25 @@ def test_a_lead_is_told_when_to_use_a_block(builds):
     assert "Never bring it up or tell them to run it." in told  # a block to copy doesn't change that
 
 
+def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
+    told = lead.role("Garden", True)
+    assert "use your own tools for that" in told and "one plain command: `git log --oneline -20`" in told
+    assert "no `cd` before it, nothing joined to it with `;`, `&&` or `|`" in told
+    assert "say which folder you need and what for, and end your turn" in told
+    # Outside, each look is a question. So there it's one line, and one that ae has plain words for.
+    line = "ls -R ../papers; cat ../papers/*.md; git -C ../shop-beds status; git -C ../shop-beds diff"
+    assert f"`{line}`" in told
+
+
+def test_the_notes_are_whole_unless_they_are_very_long():
+    told = lead.notes("Beans first.", "/ae/garden.md")
+    assert "<notes>\nBeans first.\n</notes>" in told and "/ae/garden.md" in told and "The rest" not in told
+    long = lead.notes("bean " * 9000, "/ae/garden.md")
+    assert len(long) < lead.LONGEST_NOTES + 700 and long.endswith("The rest is in /ae/garden.md.")
+    assert "are empty" in lead.notes(" \n", "/ae/garden.md")
+    assert "couldn't read them: No permission" in lead.notes("", "/ae/garden.md", "No permission")
+
+
 def test_a_contradiction_is_shown_and_not_settled():
     told = lead.briefing("Garden", [row("a1", "What first?"), row("b2", "What first?", ["2"])], [], [])
     against = part(told, "These contradict")
