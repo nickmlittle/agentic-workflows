@@ -201,10 +201,11 @@ export function heading(decision, who = 'the lead') {
 /** What stands under a permission question, in ae's own words: how much of it ae is sure of. `plainly` is from `ae.rules.plainly`. */
 export function sure({ what, plainly }, folder) {
   if (what === 'read' || what === 'search') return 'It only looks, and changes nothing.';
-  return `It runs in ${folder}, as you. ${plainly?.looks ? 'As it\'s written, it only looks and changes nothing.' : 'It can read and change files there.'}`;
+  if (plainly?.looks) return `It runs in ${folder}, as you. As it's written, it only looks and changes nothing.`;
+  return `It runs in ${folder}, as you. It can read and change files there${plainly && !plainly.outside.length ? ', and ae can\'t tell whether it goes anywhere else' : ''}.`;
 }
 /** The same about the folders outside the project that it names. */
-export const outside = ({ what, plainly }) => (!plainly?.outside.length ? null : { folders: plainly.outside, after: `${plainly.looks || what !== 'run' ? '' : 'There may be more that ae can\'t see. '}What it reads there goes to the company of its AI tool.` });
+export const outside = ({ what, plainly }) => (!plainly?.outside.length ? null : { folders: plainly.outside, after: `${plainly.more ? 'And more folders. ' : ''}${plainly.looks || what !== 'run' ? '' : 'There may be more that ae can\'t see. '}What it reads there goes to the company of its AI tool.` });
 
 /** A file in the folder that ae keeps for a project, without where that is. */
 export const inPlace = (path) => path.replace(/^.*[\\/]service[\\/]places[\\/][^\\/]+[\\/]/, '');

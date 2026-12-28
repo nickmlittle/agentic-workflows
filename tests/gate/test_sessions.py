@@ -197,6 +197,8 @@ class TestClaude(SessionContract):
     @pytest.mark.parametrize("name, given, where", [
         ("Grep", {"pattern": "/api/x", "path": "../keys"}, "../keys"), ("Grep", {"pattern": "/api/x"}, ""),
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),
+        ("Glob", {"pattern": "../keys/*", "path": "src/a"}, "src/a/../keys/*"), ("Glob", {"pattern": "a/../../keys/*"}, "a/../../keys/*"),
+        ("Glob", {"pattern": "{../keys,a}/*"}, "{../keys,a}/*"),
         ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Bash", {"command": "ls /etc"}, "")])
     def test_a_question_says_where_a_search_looks(self, name, given, where):
         assert claude._question("q", name, given, SimpleNamespace(decision_reason="")).where == where
@@ -705,7 +707,8 @@ COMMAND = "item/commandExecution/requestApproval"
 ])
 def test_codex_shows_what_would_run_and_where(tmp_path, given, text, detail):
     asks = codex._question(COMMAND, given, tmp_path, "")
-    assert (asks.text, asks.detail) == (text, detail)
+    assert (asks.text, "\n".join(filter(None, (asks.note, asks.detail)))) == (text, detail)
+    assert ("In another" in asks.note or "typed" in asks.note) == (not asks.usual)  # those are ae's words, and not the agent's
 
 
 def test_codex_does_not_name_the_folder_it_is_in(tmp_path):

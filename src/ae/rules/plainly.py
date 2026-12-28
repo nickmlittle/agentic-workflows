@@ -16,7 +16,9 @@ Row = dict[str, Any]
 Line = list[dict[str, str]]  # `{"words": ...}` is ae's, and `{"name": ...}` is from the command
 
 LONGEST = 100  # letters of one name
-MOST_NAMES, MOST_LINES = 4, 12
+MOST_NAMES, MOST_LINES, MOST_FOLDERS = 4, 12, 8
+MOST_GLOBS = 10  # words with `*` or `?` in one line, as ae looks for what each stands for
+LONGEST_LINE = 4_000  # letters. A longer one isn't taken apart, as that takes time and nobody would read it
 
 SHOWS, PART, COUNTS, LISTS, FINDS = (
     "Shows what's in", "Shows part of", "Counts what's in", "Lists what's in", "Looks for files in")
@@ -25,6 +27,8 @@ SAYS, WHERE = "Writes some words on the screen", "Shows which folder it's in"
 UNKNOWN = "Runs something that ae doesn't know:"
 UNCLEAR = "ae can't take this line apart, so go by the command itself"
 CUT = "And more, which isn't shown here"
+GIT_ELSEWHERE = "git can also run what the settings in that other folder name"
+SOMEWHERE = "ae can't tell where that is"
 GIT = {
     "status": "Shows what isn't committed", "log": "Lists commits", "shortlog": "Counts commits",
     "show": "Shows as git has it:", "diff": "Shows what changed", "blame": "Shows who wrote each line of",
@@ -34,7 +38,7 @@ GIT = {
 BY = {"log": "Lists commits, by", "diff": "Shows what changed, by", "rev-list": "Lists commits, by",
       "status": "Shows what isn't committed, by", "ls-files": "Lists the files that git has, by"}
 WORDS = frozenset((SHOWS, PART, COUNTS, LISTS, FINDS, GOES, HERE, SEARCHES, FOR, IN, MORE, SAYS, WHERE, UNKNOWN, UNCLEAR,
-                   CUT, *GIT.values(), *BY.values()))
+                   CUT, GIT_ELSEWHERE, SOMEWHERE, *GIT.values(), *BY.values()))
 
 # One piece of a command, as in `worker.PIECE`: only what bash and PowerShell read the same way. Here a word can
 # also have `*` or `?` in it, and end in something quoted if it's an option, such as --format='%h %s'.
@@ -55,13 +59,17 @@ PAGES = ("head", "tail")
 PLAIN = {"cat": SHOWS, "ls": LISTS, "wc": COUNTS}
 SEARCHERS = ("grep", "egrep", "fgrep", "rg")
 SHORT = re.compile(r"-[A-Za-z]+\d*|-\d+")
+NUMBER = re.compile(r"[+-]?\d+[A-Za-z]?")
+FOLLOWS = {"ls": "L", "rg": "L", "grep": "RS", "egrep": "RS", "fgrep": "RS"}  # these go wherever a link in a folder leads
+DRIVE = re.compile(r"\w{2,}:")  # what PowerShell has besides folders, such as `env:`
 GREP_VALUED = {"rg": "ABCmefgtTdEjMr"}
 GREP_LONG = frozenset(
     "--color --context --after-context --before-context --max-count --include --exclude --exclude-dir --glob --iglob --type "
     "--hidden --files --files-with-matches --count --ignore-case --line-number --recursive --no-heading --word-regexp "
     "--fixed-strings --extended-regexp --no-ignore --no-messages".split())
-GREP_LONG_VALUED = frozenset(
-    "--context --after-context --before-context --max-count --include --exclude --exclude-dir --glob --iglob --type".split())
+# With `=`, or some take the next word for it and others don't.
+GREP_LONG_VALUED = frozenset("--color --context --after-context --before-context --max-count --include --exclude --exclude-dir".split())
+RG_VALUED = frozenset("--glob --iglob --type".split())
 FIND_OPTIONS = frozenset(
     "-name -iname -path -ipath -not -type -maxdepth -mindepth -mtime -mmin -newer -size -o -a -prune -print -empty".split())
 FIND_ALONE = frozenset("-not -o -a -prune -print -empty".split())
@@ -71,14 +79,19 @@ BRANCH_OPTIONS = frozenset("-a -v -vv -r -av -avv --all --list --show-current --
 SOME_LINES = re.compile(r"\d+(?:,\d+)?p")
 
 
+class Found(NamedTuple):
+    folders: Sequence[str] = ()
+    sure: bool = True  # that these are all
+
+
 class Places(Protocol):
     """Where things really are, wherever a link leads. `at` is the folder that a command is in."""
 
     def goes_to(self, at: str, word: str) -> str:
-        """That folder, or nothing if there's none."""
+        """Where `cd` goes from there. Nothing if there's no such folder, or if a link makes that doubtful."""
 
-    def outside(self, at: str, word: str) -> str:
-        """The folder that this is in, if that's outside the project. Nothing if it's the project's."""
+    def outside(self, at: str, word: str) -> Found:
+        """The folders outside the project that this is in, with whatever `*` and `?` stand for in it."""
 
 
 class Word(NamedTuple):
@@ -94,41 +107,44 @@ def command(text: str, folder: str, places: Places) -> Row:
     """`looks` is whether it surely only looks, as it's written. `outside` are the folders that it names."""
     outside: list[str] = []
 
-    def names(at: str, *words: str) -> None:
+    def names(at: str, *words: str) -> bool:
+        """Notes what's outside of these. Whether that's surely all."""
+        sure = True
         for word in words:
-            found = places.outside(at, _before_globs(word))
-            if found and found not in outside:
-                outside.append(found)
+            found = places.outside(at, word)
+            outside.extend(one for one in found.folders if one not in outside)
+            sure = sure and found.sure
+        return sure
 
-    parts = _parts(text)
-    if parts is None:
-        names(folder, *_look_like_places(text))
+    parts = _parts(text) if len(text) <= LONGEST_LINE and len([one for one in text.split() if GLOB.search(one)]) <= MOST_GLOBS else None
+    if parts is None or not _surely_goes([(joined, words[0].text) for joined, words in parts]):
+        names(folder, *map(before_globs, _look_like_places(text[:LONGEST_LINE])))
         return _told([[_ae(UNCLEAR)]], outside, False)
     lines: list[Line] = []
     at, looks, said = folder, bool(parts), False
-    for number, (joined, words) in enumerate(parts):
-        piped = joined == "|"
+    for joined, words in parts:
+        more: Line = []
         try:
-            if any(_climbs_after_glob(word) for word in words):
-                raise Unclear
             if words[0].text == "cd":
-                after = parts[number + 1][0] if number + 1 < len(parts) else ""
-                there = places.goes_to(at, words[1].text) if len(words) == 2 and words[1].text[0] != "-" else ""
-                if not there or piped or after in ("|", "||") or joined == "||" or GLOB.search(words[1].text):
-                    raise Unclear
-                names(at, words[1].text)
+                there = places.goes_to(at, words[1].text) if len(words) == 2 and words[1].text[:1] not in ("-", "") else ""
+                if not there or GLOB.search(words[1].text) or not names(at, *_texts(words[1:])):
+                    # Whatever comes after it is somewhere that ae doesn't know.
+                    names(folder, *map(before_globs, _look_like_places(text)))
+                    return _told([[_ae(UNCLEAR)]], outside, False)
                 at, line = there, [_ae(GOES), _its(words[1])]
             else:
-                line, read = _look(words, piped)
+                line, read = _look(words, joined == "|")
                 said = said or not line
-                names(at, *read)
+                if not names(at, *read):
+                    raise Unclear
+                if words[0].text == "git" and any(places.outside(at, one).folders for one in (".", *_git_folders(words))):
+                    looks, more = False, [_ae(GIT_ELSEWHERE)]
         except Unclear:
             whole = " ".join(word.text for word in words)
-            names(at, *_look_like_places(whole))
+            names(at, *map(before_globs, _look_like_places(whole)))
             shown = whole if whole in text else words[0].text
             looks, line = False, [_ae(UNKNOWN), _its(Word(shown))]
-        if line and line not in lines:
-            lines.append(line)
+        lines += [one for one in (line, more) if one and one not in lines]
     if said and not lines:
         lines.append([_ae(SAYS)])
     return _told(lines, outside, looks)
@@ -136,23 +152,40 @@ def command(text: str, folder: str, places: Places) -> Row:
 
 def reading(path: str, folder: str, places: Places) -> Row:
     """With the agent's own tool for that."""
-    found = places.outside(folder, path)
-    return _told([], [found] if found else [], True)
+    return _told([], places.outside(folder, path).folders, True)
 
 
 def searching(pattern: str, where: str, folder: str, places: Places) -> Row:
-    found = places.outside(folder, _before_globs(where)) if where else ""
-    line = [_ae(SEARCHES), _its(Word(where)) if where else _ae(HERE), _ae(FOR), _its(Word(pattern))]
-    return _told([line] if (where + pattern).isprintable() else [], [found] if found else [], True)
+    lines: list[Line] = []
+    if (where + pattern).isprintable():
+        lines.append([_ae(SEARCHES), _its(Word(where)) if where else _ae(HERE), _ae(FOR), _its(Word(pattern))])
+    if "{" in where or "[" in where or _climbs_after_glob(Word(where)):
+        return _told([*lines, [_ae(SOMEWHERE)]], [], True)
+    return _told(lines, places.outside(folder, before_globs(where)).folders if where else [], True)
 
 
-def _told(lines: list[Line], outside: list[str], looks: bool) -> Row:
+def _surely_goes(parts: Sequence[tuple[str, str]]) -> bool:
+    """Whether each `cd` in it surely was done before what comes after it runs. `parts` has what joins each, and its program.
+
+    After a `;` the rest also runs if the `cd` failed or was skipped, and then it's somewhere else.
+    """
+    first = next((at for at, (_, program) in enumerate(parts) if program == "cd"), None)
+    if first is None:
+        return True
+    if any(joined not in ("&&", "|") for joined, _ in parts[first + 1:]) or any(joined == "||" for joined, _ in parts):
+        return False
+    return not any(  # in a pipe it's only for itself
+        program == "cd" and "|" in (joined, parts[at + 1][0] if at + 1 < len(parts) else "")
+        for at, (joined, program) in enumerate(parts))
+
+
+def _told(lines: list[Line], outside: Sequence[str], looks: bool) -> Row:
     if len(lines) > MOST_LINES:
         lines = [*lines[:MOST_LINES], [_ae(CUT)]]
     # One that's inside another here needs no name of its own.
     outside = [one for one in outside if not any(
         one != other and one.startswith((f"{other.rstrip('/')}/", f"{other}\\")) for other in outside)]
-    return {"does": lines, "outside": outside, "looks": looks}
+    return {"does": lines, "outside": outside[:MOST_FOLDERS], "more": len(outside) > MOST_FOLDERS, "looks": looks}
 
 
 def _ae(words: str) -> dict[str, str]:
@@ -198,11 +231,13 @@ def _look(words: list[Word], piped: bool) -> tuple[Line, list[str]]:
     """What it does and the places it names. Raises `Unclear` if it doesn't surely only look."""
     program, rest = words[0].text, words[1:]
     if program == "echo":
+        if any(not word.quoted and (GLOB.search(word.text) or word.text.startswith("~")) for word in rest):
+            raise Unclear  # it lists what's there
         return [], []
     if program == "pwd" and not rest:
         return [_ae(WHERE)], []
     if program in PLAIN or program in PAGES:
-        others, _ = _options(rest, "nc" if program in PAGES else "")
+        others, _ = _options(program, rest, "nc" if program in PAGES else "")
         if others:
             return [_ae(PLAIN.get(program, PART)), *_them(others)], _texts(others)
         return ([_ae(LISTS), _ae(HERE)], ["."]) if program == "ls" else ([], [])
@@ -223,7 +258,7 @@ def _look(words: list[Word], piped: bool) -> tuple[Line, list[str]]:
     raise Unclear
 
 
-def _options(words: Sequence[Word], valued: str, long: frozenset[str] = frozenset(), long_valued: frozenset[str] = frozenset()
+def _options(program: str, words: Sequence[Word], valued: str, long: frozenset[str] = frozenset()
              ) -> tuple[list[Word], dict[str, list[Word]]]:
     """What isn't an option, and what those that take something were given."""
     others: list[Word] = []
@@ -239,17 +274,26 @@ def _options(words: Sequence[Word], valued: str, long: frozenset[str] = frozense
             name, has, value = text.partition("=")
             if name not in long:
                 raise Unclear
-            if name in long_valued and not has and left:
+            if name in GREP_LONG_VALUED and not has:
+                raise Unclear
+            if name in RG_VALUED and not has and left:
+                if program != "rg":
+                    raise Unclear
                 left.pop(0)
         elif text.startswith("-") and len(text) > 1:
             if not SHORT.fullmatch(text):
                 raise Unclear
             takes = next((at for at, letter in enumerate(text) if letter in valued and at), 0)
-            if takes and takes + 1 == len(text):
-                given.setdefault(text[takes], []).extend(left[:1])
-                del left[:1]
-            elif takes:
-                given.setdefault(text[takes], []).append(Word(text[takes + 1:]))
+            if set(text[: takes or len(text)]) & set(FOLLOWS.get(program, "")):
+                raise Unclear
+            if takes:
+                value = left[:1] if takes + 1 == len(text) else [Word(text[takes + 1:])]
+                if takes + 1 == len(text):
+                    del left[:1]
+                # Some don't take an option for one once a file was named, and then this is a file.
+                if text[takes] not in "ef" and not all(NUMBER.fullmatch(one.text) or program == "rg" or one.text.isalpha() for one in value):
+                    raise Unclear
+                given.setdefault(text[takes], []).extend(value)
         else:
             others.append(word)
     return others, given
@@ -257,7 +301,7 @@ def _options(words: Sequence[Word], valued: str, long: frozenset[str] = frozense
 
 def _search(program: str, rest: Sequence[Word], piped: bool) -> tuple[Line, list[str]]:
     valued = GREP_VALUED.get(program, "ABCmefdD")
-    others, given = _options(rest, valued, GREP_LONG, GREP_LONG_VALUED)
+    others, given = _options(program, rest, valued, GREP_LONG)
     lists = program == "rg" and any(word.text == "--files" for word in rest)
     patterns = [*given.get("e", ())]
     if not patterns and not given.get("f") and not lists:
@@ -323,7 +367,18 @@ def _git(rest: Sequence[Word]) -> tuple[Line, list[str]]:
     return [_ae(BY.get(does, GIT[does]) if others else GIT[does]), *_them(others), *after], [*_texts(elsewhere), *read]
 
 
+def _git_folders(words: Sequence[Word]) -> list[str]:
+    return [after.text for word, after in zip(words, words[1:]) if word.text == "-C"]
+
+
 def _texts(words: Sequence[Word]) -> list[str]:
+    """Places, as a shell takes them. Raises `Unclear` if shells differ on one."""
+    for word in words:
+        globs = GLOB.findall(word.text)
+        if word.quoted and (globs or word.text[:1] == "~") or "**" in word.text or DRIVE.match(word.text) or _climbs_after_glob(word):
+            raise Unclear
+        if sum(bool(GLOB.search(part)) for part in word.text.split("/")) > 2:
+            raise Unclear  # it takes too long to look for all of those
     return [word.text for word in words]
 
 
@@ -332,8 +387,8 @@ def _climbs_after_glob(word: Word) -> bool:
     return bool(found and not word.quoted and ".." in word.text[found.start():].split("/"))
 
 
-def _before_globs(word: str) -> str:
-    """The folder in which `*` and `?` begin, or all of it."""
+def before_globs(word: str) -> str:
+    """For what isn't a shell's: the folder in which `*` and `?` begin, or all of it."""
     found = GLOB.search(word)
     if not found:
         return word or "."
@@ -342,4 +397,8 @@ def _before_globs(word: str) -> str:
 
 
 def _look_like_places(text: str) -> Iterator[str]:
-    return (one for one in PLACE.findall(text) if not one.startswith("/dev/null"))
+    """After a `cd`, nobody knows from where a `..` goes."""
+    known = re.search(r"\bcd\s+\S*|$", text).end()
+    for found in PLACE.finditer(text):
+        if not found[0].startswith("/dev/null") and (found.start() < known or not found[0].startswith("..")):
+            yield found[0]

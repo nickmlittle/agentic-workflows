@@ -444,7 +444,7 @@ def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, s
     one = bench.question("permission")
     assert one["question"] == "cat link/costs.md" and one["about"]["detail"] == "Read a file"
     assert one["about"]["plainly"] == {
-        "does": [[{"words": "Shows what's in"}, {"name": "link/costs.md"}]], "outside": [str(private.resolve())], "looks": True}
+        "does": [[{"words": "Shows what's in"}, {"name": "link/costs.md"}]], "outside": [str(private.resolve())], "more": False, "looks": True}
     assert "always" not in one["about"] and [option["id"] for option in one["options"]] == ["yes", "no"]  # as before
 
     session = bench.tool.last
@@ -457,6 +457,10 @@ def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, s
         session.asks(given, what, where=where)
         assert bench.question("permission")["about"]["plainly"]["outside"] == outside
     assert len(session.answered) == 6  # each was asked about
+    bench.answer(bench.question("permission"), ["yes"])
+    session.asks("ls", note="This is typed into a program.", usual=False)  # which can take it for anything
+    typed = bench.question("permission")["about"]
+    assert "plainly" not in typed and typed["note"] == "This is typed into a program."
 
 
 def test_a_question_comes_also_if_ae_has_no_words_for_it(bench, asking, monkeypatch, capfd):

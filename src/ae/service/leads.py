@@ -6,10 +6,13 @@ more that listens to its session.
 
 from __future__ import annotations
 
+import glob
+import os
 import threading
 import time
 import traceback
 from contextlib import ExitStack, suppress
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -514,7 +517,7 @@ class Lead:
             project = self._project()
             folder = str(self._folder(project))
             places = Places((Path(folder), *self._may_read(project)))
-            if asks.what == sessions.RUN:
+            if asks.what == sessions.RUN and (asks.usual or asks.where):  # or it's typed into a program that's running
                 return plainly.command(asks.text, asks.where or folder, places)
             if asks.what == sessions.READ:
                 return plainly.reading(asks.text, folder, places)
@@ -579,16 +582,35 @@ def _notes(project: Row) -> list[str]:
 
 
 class Places:
-    """Where what a command names really is, for `ae.rules.plainly`. It only looks at what kind of thing is there."""
+    """Where what a command names really is, for `ae.rules.plainly`. It only looks at what's there, and opens nothing."""
+
+    MOST = 200  # of what `*` stands for
 
     def __init__(self, ours: Sequence[Path]) -> None:
         self._ours = [_real(str(one)) or one for one in ours]
 
     def goes_to(self, at: str, word: str) -> str:
+        """A shell goes back from a link by its name, and a program by where it leads. So those have to be the same."""
         path = _real(word, at)
-        return str(path) if path and _is_folder(path) else ""
+        if path is None or not _is_folder(path):
+            return ""
+        named = os.path.normpath(os.path.join(at, os.path.expanduser(word)))
+        return named if _real(named) == path else ""
 
-    def outside(self, at: str, word: str) -> str:
+    def outside(self, at: str, word: str) -> plainly.Found:
+        if not plainly.GLOB.search(word):
+            one = self._one(at, word)
+            return plainly.Found([one] if one else [])
+        first = self._one(at, plainly.before_globs(word))
+        folders, sure = [first] if first else [], False
+        with suppress(OSError, RuntimeError, ValueError):
+            if not word.startswith(("//", "\\\\")):
+                there = list(islice(glob.iglob(os.path.join(at, os.path.expanduser(word))), self.MOST + 1))
+                sure = len(there) <= self.MOST
+                folders += filter(None, (self._one(at, one) for one in there[: self.MOST]))
+        return plainly.Found(list(dict.fromkeys(folders)), sure)
+
+    def _one(self, at: str, word: str) -> str:
         path = _real(word, at)
         if path is None:
             return word

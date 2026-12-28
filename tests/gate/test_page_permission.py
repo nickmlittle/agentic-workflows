@@ -1,10 +1,9 @@
 """How the page asks whether the lead may do something. The real page runs in Node, as in `test_page_copy.py`."""
 
-import json
-
 import pytest
-from test_page_copy import page
 from test_page_rules import NODE, entry
+
+from test_page_copy import page
 
 from ae.rules import plainly
 
@@ -30,7 +29,7 @@ class Places:
         return ""
 
     def outside(self, at, word):
-        return "/ours/private" if word.startswith("..") else ""
+        return plainly.Found(["/ours/private"] if word.startswith("..") else [])
 
 
 def about(command):
@@ -62,6 +61,28 @@ def test_nothing_an_agent_wrote_stands_among_the_words_of_ae(command, more):
     for one in [exact, *code, *filter(None, [own])]:
         text = text.replace(one, "")
     assert "ae has checked" not in text
+
+
+def test_a_command_is_shown_in_full_whatever_is_in_it():
+    """Only a file that it would write is named without the folder that ae keeps it in."""
+    command = "rm -rf beans; ls /a/service/places/b/notes.md"
+    assert asked(command, about(command))[2] == command
+    assert asked("/a/service/places/b/notes.md", {"what": "edit", "detail": "+x"})[2].startswith("notes.md")
+
+
+def test_what_ae_says_about_it_is_not_taken_for_the_agents_words():
+    text, _, _, own = asked("ls", {"note": "This is typed into a program that's already running.", "detail": "To look"})
+    assert "already running" in text and own == "To look" and "only looks" not in text
+
+
+def test_more_folders_than_it_shows_and_a_command_that_runs_elsewhere():
+    line = "cat " + " ".join(f"../f{number}" for number in range(3))
+    text = asked(line, {"where": "/ours/shop/till", "plainly": {**about(line)["plainly"], "more": True}})[0]
+    assert "And more folders." in text and "It runs in /ours/shop/till, as you." in text
+
+
+def test_what_it_cannot_tell_about_other_folders_it_says():
+    assert "ae can't tell whether it goes anywhere else" in asked("python x.py", about("python x.py"))[0]
 
 
 def test_without_words_from_ae_it_is_as_before():

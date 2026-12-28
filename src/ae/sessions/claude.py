@@ -766,8 +766,10 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
 
 def _where(tool: str, given: Mapping[str, Any]) -> str:
     """The folder that it searches. What it looks for with `Glob` can begin with one itself."""
-    pattern = str(given.get("pattern") or "") if tool == "Glob" else ""
-    return pattern if re.match(r"[/~\\]|[A-Za-z]:|\.\.", pattern) else str(given.get("path") or "")
+    pattern, path = str(given.get("pattern") or "") if tool == "Glob" else "", str(given.get("path") or "")
+    if re.match(r"[/~\\]|[A-Za-z]:", pattern):
+        return pattern
+    return "/".join(filter(None, (path, pattern))) if ".." in pattern or "{" in pattern else path
 
 
 def _words(content: Any) -> str:
