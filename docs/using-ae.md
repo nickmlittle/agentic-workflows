@@ -295,11 +295,11 @@ On a Mac, the sandboxes also hold these, for a builder and a reviewer:
 
 Some files with such a name stay open, as a project can't be built without them:
 
-- **What's committed, with exactly that content,** such as a `.npmrc` or a made-up key for tests. An agent can read that in git anyway. Once the file differs from what's committed, it's shut. An `.env` file with a usual name is always shut.
-- **Examples and source code,** such as `.env.example` and `secrets.py`, unless git ignores them.
-- **Installed packages,** in `node_modules` and `site-packages`.
+- **What's in the last commit, with exactly that content,** such as a `.npmrc` or a made-up key for tests, also under another name. An agent can read that in git anyway. Once the file has something else in it, it's shut from the next start on. An `.env` file with a usual name is always shut.
+- **Examples and source code,** such as `.env.example` and `secrets.py`, unless git ignores them. Code in a folder for builds, such as `dist` or `target`, is open also then. Code of such a name in a submodule is shut.
+- **Installed packages,** in `node_modules` and `site-packages`, and a Python environment, also one called `.env`.
 
-So if a test needs a file that's shut and holds no secret, commit it. `ae` goes by names: a secret in a file called `notes.txt` can be read. It looks at what's there when an agent or the checks begin. A file that you add to the project after that is only shut by name if it's an `.env` file. And if an agent is stopped before it commits a made-up key that it wrote itself, that's shut for the next one: delete it, or commit it.
+So if a test needs a file that's shut and holds no secret, commit it. `ae` goes by names: a secret in a file called `notes.txt` can be read. It looks at what's there when an agent or the checks begin. So don't put a secret in the project while one is at work: in a new file it's only shut by name if that's an `.env` file, and in one that's committed, such as `.npmrc`, it isn't shut at all until the next start. In a folder outside the project that a link leads to, `ae` looks at the first 20,000 files. And if an agent is stopped before it commits a made-up key that it wrote itself, that's shut for the next one: delete it, or commit it.
 
 With Claude Code this was tried with a real agent. With Codex it was tried with Codex's own command for its sandbox, `codex sandbox`, and variables that the test set itself. So it wasn't tried what a real Codex agent's own commands can do.
 

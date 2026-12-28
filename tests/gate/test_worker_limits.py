@@ -161,6 +161,14 @@ def test_neither_reads_a_file_that_usually_holds_secrets(start, role, tree):
     assert files[str(place)] == "deny"
 
 
+def test_codex_does_not_take_a_folder_with_brackets_for_a_pattern(start, tree):
+    """Next.js has such folders. By `app/[id]` as it is, Codex shuts `app/i` and `app/d`: tried with the real one."""
+    (tree / "app/[id]").mkdir(parents=True)
+    (tree / "app/[id]/server.pem").write_text("made-up", encoding="utf-8")
+    files = codex._profile(start(), "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert [one for one in files if "app" in one and one.endswith("server.pem") and "[[]id]" in one and files[one] == "deny"]
+
+
 def test_a_reviewer_in_a_copy_reads_none_in_the_worktree_either(start, tree, tmp_path):
     (tree / "server.pem").write_text("made-up", encoding="utf-8")
     copy = tmp_path / "shop-1-review"

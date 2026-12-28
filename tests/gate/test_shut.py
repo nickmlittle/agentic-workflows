@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from ae.errors import AeError
 from ae.service import shut
 
 WINDOWS = sys.platform == "win32"
@@ -92,7 +93,7 @@ def test_what_is_installed_is_open(put, tree):
 
 @pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
 def test_a_link_is_shut_where_it_leads(put, add, tree, tmp_path):
-    outside, plain = put("vault.txt", at=tmp_path), put("data/one.txt")
+    outside, plain = put("vault.txt", "another", at=tmp_path), put("data/one.txt")
     (tree / "server.pem").symlink_to(outside)
     add("server.pem")  # git has only where it leads
     (tree / "secrets").symlink_to(tree / "data")
@@ -103,6 +104,66 @@ def test_a_link_is_shut_where_it_leads(put, add, tree, tmp_path):
     (tree / "all.pem").symlink_to(tree)
     (tree / "ca.pem").symlink_to(put(".venv/lib/site-packages/certifi/cacert.pem"))
     assert around(tree) == {outside}
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
+def test_a_link_with_another_name_opens_nothing_either(put, tree, tmp_path):
+    key, other = put("vault/certs/server.pem", at=tmp_path), put("vault/till.pem", at=tmp_path)
+    put("vault/certs/readme.txt", at=tmp_path)
+    (tree / "config").symlink_to(tmp_path / "vault/certs")
+    (tree / "cert").symlink_to(other)
+    (tree / "up").symlink_to(tmp_path)  # it holds the worktree itself, and is no part of the project
+    assert around(tree) == {key, other}
+
+
+def test_a_mark_of_another_repo_does_not_open_code_that_the_main_folder_ignores(put, tree):
+    """An agent can make that file."""
+    code = put("conf/secrets.py")
+    put(".gitignore", "secrets.py\n", at=tree.parent / "shop")
+    put("conf/.git", "")
+    assert around(tree) == {code}
+
+
+def test_a_build_and_its_second_run_are_left_alone(put, add, tree):
+    put(".gitignore", "dist/\n__pycache__/\ntarget/\n")
+    put("src/credentials.js", "exports.a = 1"), put("src/secrets.yaml", "shape: 1"), put("src/credentials.py")
+    add(".")
+    for name in ("dist/credentials.js", "dist/credentials.js.map", "target/classes/Credentials.class",
+                 "src/__pycache__/credentials.cpython-312.pyc"):
+        put(name, "made of it")
+    put("target/classes/secrets.yaml", "shape: 1")  # a copy of what git has
+    assert not around(tree)
+    assert put("dist/server.pem", "not in git") in around(tree)
+
+
+def test_what_python_keeps_of_a_shut_file_is_shut_too(put, tree):
+    put(".gitignore", "__pycache__/\nsecrets.py\n")
+    there = {put("conf/secrets.py"), put("conf/__pycache__/secrets.cpython-312.pyc", "made of it")}
+    assert around(tree) == there
+
+
+def test_a_python_environment_is_open_whatever_it_is_called(put, tree):
+    put(".gitignore", ".env/\nconda/\n")
+    for name in (".env/bin/activate", ".env/lib/python3.12/site.py", ".env/pyvenv.cfg", "conda/lib/python3.12/secrets.py"):
+        put(name)
+    assert not around(tree)
+    assert around(tree) == set() and {put(".env/live"), put(".env/lib/server.pem")} == around(tree)
+
+
+def test_very_many_in_one_folder_are_shut_as_that_folder(put, add, tree, monkeypatch):
+    monkeypatch.setattr(shut, "MANY", 3)
+    for number in range(4):
+        put(f"in/secrets/{number}/db", f"{number}")
+    assert around(tree) == {tree.resolve() / "in/secrets"}
+    add("in/secrets/2/db")
+    assert len(around(tree)) == 3 and tree.resolve() / "in/secrets/2/db" not in around(tree)
+
+
+def test_more_than_a_sandbox_takes_is_said(put, tree, monkeypatch):
+    monkeypatch.setattr(shut, "MOST", 1)
+    put("a.pem"), put("b.pem")
+    with pytest.raises(AeError, match="2 files in .* may hold a secret"):
+        around(tree)
 
 
 def test_looks_into_another_repo_in_there_and_runs_nothing_of_it(put, tree):

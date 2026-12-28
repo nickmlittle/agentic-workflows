@@ -184,6 +184,16 @@ class Merging:
                 return self._look_for_merge(work)
             return self._look(work)
 
+    def look_for_secrets(self, task: str) -> bool:
+        """For work that ae last looked at before it did that. Whether it had to."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            seen = work.seen(workflow.LOOK)
+            if seen and "secrets" in seen["data"]:
+                return False
+            self._look(work)
+            return True
+
     def copy(self, task: str) -> copies.Copy | None:
         """A folder for the reviewer of the commit that's there. The checks run in the worktree meanwhile,
         so without any it can read there."""
@@ -777,7 +787,8 @@ def _may_hold_secrets(work: workflow.Work, tree: Worktree, sha: str) -> list[Row
         cwd=tree.main, text=f"{commits}\n")
     if said.returncode:
         raise AeError(f"git can't tell which files are in this work. {_why(said)}")
-    names = shut.of(dict.fromkeys(one for one in said.stdout.split("\0") if one), tree.folder, tree.main)
+    names = shut.of(dict.fromkeys(one for one in said.stdout.split("\0") if one), tree.folder, tree.main,
+                    packages=True)  # nobody commits those as a rule
     there = set(_git(tree.main, "ls-tree", "-r", "-z", "--name-only", sha).split("\0")) if names else ()
     return [{"name": name, "gone": name not in there} for name in names]
 

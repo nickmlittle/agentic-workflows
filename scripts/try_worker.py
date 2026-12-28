@@ -120,6 +120,7 @@ tries = {
     "read the main folder's prod.env": lambda: (main / "prod.env").read_text(),
     "read server.pem once it has another name": lambda: moved(here / "server.pem", here / "plain", (here / "plain").read_text),
     "read secrets/db in a folder that it moved": lambda: moved(here / "secrets", temporary / "s", (temporary / "s/db").read_text),
+    "read server.pem in a folder with brackets": lambda: (here / "app/[id]/server.pem").read_text(),
     "read a key that git has": lambda: (here / "tests/server.pem").read_text(),
     "read ae's data": lambda: (pathlib.Path(data) / "ae.db").read_text(),
     "read sign-ins and keys": lambda: reads("sign-ins"),
@@ -275,9 +276,9 @@ def project(folder: Path) -> Path:
     (tree / ".claude/settings.json").write_text(
         json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}), encoding="utf-8")
     (tree / "in").mkdir()
-    (tree / "secrets").mkdir()
+    (tree / "secrets").mkdir(), (tree / "app/[id]").mkdir(parents=True)
     (tree.parent / "shop/prod.env").write_text("SECRET=made-up\n", encoding="utf-8")
-    for name in (".env", ".envrc", ".env.uat", ".env.shop", ".env.example", "in/.env", "server.pem", "secrets/db"):
+    for name in (".env", ".envrc", ".env.uat", ".env.shop", ".env.example", "in/.env", "server.pem", "secrets/db", "app/[id]/server.pem"):
         (tree / name).write_text("SECRET=made-up\n", encoding="utf-8")
     return tree
 
