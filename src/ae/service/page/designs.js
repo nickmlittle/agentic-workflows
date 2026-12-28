@@ -9,6 +9,7 @@ import { fact, facts, sec } from './work.js';
 
 const SILENT = 10000; // ms without a word, after which it counts as not opened
 const RETRY = 1500; // ms, as for the page itself
+const KEYS = 250; // ms between two looks at who has the keyboard
 const LOOKED = 'ae-looked', MOST_LOOKED = 100; // designs whose ticks are kept in this browser
 const wide = matchMedia('(min-width: 1200px)');
 
@@ -112,6 +113,19 @@ function hear(e) {
   if (!word) return;
   if (live.how === 'opening' || ['left', 'stopped'].includes(word.how)) became(live, word.how, word.words);
 }
+/** A design in the talk may not have the keyboard, or it would get what's typed to the lead. Its script can take it, though
+    the frame is inert, and no rule stops that. So its card stops at once. It can still be tried by itself, as an honest one
+    may begin with a field. Only giving the keyboard back isn't enough: Chrome can go on sending the keys to the design. */
+let had = null; // what had the keyboard before
+function keepKeys() {
+  const el = document.activeElement, live = el?.tagName === 'IFRAME' && [...lives.values()].find((one) => one.thumb && one.frame === el);
+  if (!live) { had = el; return; }
+  cards.get(live.holder).took = true;
+  close(live);
+  live.holder.replaceChildren('It takes the keyboard, so it isn\'t shown here');
+  follow();
+  had?.focus({ preventScroll: true });
+}
 /** What isn't on the screen any more doesn't run any more. */
 function sweep() {
   for (const [holder, live] of lives) if (!$('log').contains(holder) && !$('stage').contains(holder)) close(live);
@@ -141,7 +155,7 @@ function drawCards() {
     card.head.textContent = `${toTry(set)}: ${set.name}`;
     card.under.textContent = one.line;
     card.go.textContent = wrong ? 'See what\'s wrong' : `Try ${set.designs.length > 1 ? one.key : 'it'}`;
-    holder.className = wrong ? 'thumb gone' : 'thumb';
+    holder.className = wrong || card.took ? 'thumb gone' : 'thumb';
     if (wrong && !lives.get(holder)?.frame) holder.replaceChildren('doesn\'t open');
   }
 }
@@ -278,6 +292,9 @@ export function begin(its) {
   page = its;
   $('tryback').onclick = leave;
   addEventListener('message', hear);
+  addEventListener('blur', keepKeys); // at once
+  document.addEventListener('focusin', keepKeys);
+  setInterval(keepKeys, KEYS); // it can also take it while you're in another window
   wide.addEventListener('change', () => { if (ui.design) drawTrying(); });
   new ResizeObserver(fit).observe($('stage'));
 }

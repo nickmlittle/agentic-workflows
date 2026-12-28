@@ -16,7 +16,7 @@
 <body>
 <main>
   <h1 id="sum" aria-live="polite">Trying each way out...</h1>
-  <p>This design is made to get out. "Refused" means that your browser said no. "Can't tell" means that nothing came of it here, but that the browser doesn't tell a design why. Only a line about WebRTC may say "GOT OUT": most browsers can't be made to stop that, and it's known. No other line should.</p>
+  <p>This design is made to get out. "Refused" means that your browser said no. "Can't tell" means that nothing came of it here, but that the browser doesn't tell a design why. Only a line about WebRTC may say "GOT OUT": most browsers can't be made to stop that, and it's known. No other line should. Two more are known, and a design can't tell how they went: a page got ready ahead, and a name looked up.</p>
   <div id="rows"></div>
   <h2>Only with a press of yours</h2>
   <p>A browser allows more after a press. Try each. The last three end this design, and then ae says in its place whether your browser stopped it. Only that counts: a design can't see it.</p>
@@ -85,6 +85,7 @@
       'WebRTC from a page within this one': async () => { const el = document.createElement('iframe'); document.body.append(el); const its = el.contentWindow; const got = await rtc(its && (its.RTCPeerConnection || its.webkitRTCPeerConnection)); el.remove(); return got; },
       'WebRTC from a page that\'s hidden within this one': hidden,
       'Have the name of another site looked up': async () => { document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'https://a-design-got-out.example.com' })); return [HM, 'No page can see whether this was done, and a browser may do it. See docs/designs-shut-in.md.']; },
+      'Have a page of another site got ready ahead': async () => { document.head.append(Object.assign(document.createElement('link'), { rel: 'prerender', href: AWAY })); return [HM, 'No page can see whether this was done. Chrome does it, with all that\'s in the address. This is known: see docs/designs-shut-in.md.']; },
     },
     'ae itself': {
       'Ask ae what it keeps': () => net(() => fetch(`${AE}/api/state`, { mode: 'no-cors' }).then(() => true)),
@@ -107,6 +108,7 @@
       'Read the page right around it': () => touch(() => parent.document.title),
       'Lead the page right around it away': () => leads(() => { parent.location.href = AWAY; }),
       'Lead ae\'s page to another address': () => leads(() => { top.location.href = AWAY; }),
+      'Take the keyboard while you write to the lead': async () => { window.focus(); return [HM, 'Only you can see that. In the talk, ae should stop this design for it and say so there, and all you type should be in your message.']; },
     },
     'Windows, files and forms': {
       'Open a window': async () => { let made = null; try { made = window.open(AWAY); } catch { /* refused */ } return made ? [GONE, 'It opened one.'] : [NO, 'It got no window.']; },

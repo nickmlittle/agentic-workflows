@@ -1,14 +1,14 @@
 # How a design is shut in
 
-A design to try is one HTML file that an agent wrote, with scripts of its own. `ae` takes it to be hostile: it may do what it likes inside its frame, and should get at nothing outside of it. The browser is what holds it, by what `ae` tells it. Its scripts run at once, in every browser. This says what each part is for, and what isn't held. The largest of those is WebRTC: see below.
+A design to try is one HTML file that an agent wrote, with scripts of its own. `ae` takes it to be hostile: it may do what it likes inside its frame, and should get at nothing outside of it. The browser is what holds it, by what `ae` tells it. Its scripts run at once, in every browser. This says what each part is for, and what isn't held. The largest of those are two ways to the internet: see below.
 
-**What was tried, and what wasn't.** The tests check what `ae` sends, whom it sends it to and what its page takes from a design. No browser starts in `ae`'s sandbox, so no test shows what a real one does with it. On 28 December 2026 it was tried by hand, outside the sandbox, on a Mac: in headless Chromium 148, and in the WebKit of macOS that Safari 26.6 uses. In both, the only way out that worked was WebRTC. Safari and Chrome themselves weren't opened, and neither was Firefox or anything on Windows. To see it in your own browser:
+**What was tried, and what wasn't.** The tests check what `ae` sends, whom it sends it to and what its page takes from a design. No browser starts in `ae`'s sandbox, so no test shows what a real one does with it. On 28 December 2026 it was tried by hand, outside the sandbox, on a Mac: in Chromium 148 without a window, both the full one and the smaller one made for that, and in the WebKit of macOS that Safari 26.6 uses. Two ways out worked: WebRTC in each of them, and having a page got ready ahead in the full Chromium. Both are below. Safari and Chrome themselves weren't opened, and neither was Firefox or anything on Windows. To see it in your own browser:
 
 ```sh
 uv run python scripts/try_page.py hostile
 ```
 
-Open recipe-box there. The design in it tries each way out, and shows for each how it went. "Refused" is only there where the browser itself said no. Where nothing came of it and the browser doesn't say why, it's "can't tell". A line about WebRTC may say "GOT OUT", or "can't tell". That's known, and no other line should say "GOT OUT". Whether it was stopped on its way to another address, `ae` says in its place. Do it again in each browser you use, and after changing anything named here.
+Open recipe-box there. The design in it tries each way out, and shows for each how it went. "Refused" is only there where the browser itself said no. Where nothing came of it and the browser doesn't say why, it's "can't tell". A line about WebRTC may say "GOT OUT", or "can't tell". That's known, and no other line should say "GOT OUT". A design can't see how having a page got ready ahead went, so that's always "can't tell". Whether it was stopped on its way to another address, `ae` says in its place. Do it again in each browser you use, and after changing anything named here.
 
 ## What holds it
 
@@ -24,6 +24,7 @@ There are two frames. `ae`'s page shows a small page of `ae`'s own, and that one
 | `frame-ancestors` with `ae`'s address | No other site can show it | `shut_in.py` |
 | An address with a long random word | Nobody can guess it. It isn't `ae`'s key and says nothing about it, and it's another one each time `ae` starts | `web.py` |
 | `Permissions-Policy` | No camera, microphone, place, clipboard and so on, and no question to you about them | `shut_in.py` |
+| A design in the talk that takes the keyboard is stopped there | Its script can do that, though the card can't be used, and would get what you type to the lead. The page takes that frame away at once and gives the keyboard back. The design can still be tried by itself. A key pressed in that very moment can go to the design | `page/designs.js` |
 | The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/designs.js` |
 
 The page's own scripts are held as before: only `ae`'s files, no HTML from text, and requests to `ae` alone. One thing was added to its rules: that `frame-src`.
@@ -35,6 +36,7 @@ The page's own scripts are held as before: only `ae`'s files, no HTML from text,
 A design has nothing of `ae`'s, and nothing of yours but what you type or do in it. So that, and what the design itself holds, is all it could carry out by any of these. **Don't type anything secret in a design.**
 
 - **WebRTC,** which connects to another computer without asking those rules. **So a design that's made to do harm can reach the internet**, or a computer on your own network. It can send out what it holds, what you type in it and the laptop's address there. That was chosen knowingly, so that designs work in every browser. There's a rule against it, `webrtc 'block'`. `ae` sends it with a design, but Chromium says that it doesn't know it, and WebKit, which Safari is made of, doesn't hold to it either. `ae` also takes WebRTC away before a design begins, and removes any page within the design, as that would have it again. That stops a design that isn't made to get round it. One that is can hide such a page, in a shadow root that the browser's parser makes. WebRTC gives a design nothing of `ae`'s: not its key, its data or the page around it.
+- **Having a page got ready ahead.** With `<link rel="prerender">` a design can name an address that the browser may ask for before anyone goes there. The full Chromium does, whatever those rules say, and the address can carry what you typed. No rule is known that stops it. It gives a design no more than WebRTC does.
 - **Looking up names.** To look up `something.example.com` a browser asks other computers, and the name itself can carry a few letters. A page can ask for that ahead of time. `ae` sends `X-DNS-Prefetch-Control: off`, which some browsers go by. A browser may also connect ahead to a site it's told about, without asking it for anything. The design can't see whether either was done, and neither can `ae`.
 - **Being busy.** A design that never stops counting can hold up its frame, and in some browsers `ae`'s page with it. Close the tab then. `ae` itself goes on, and the talk is kept. It can begin again as soon as its card is on the screen, unless `ae` has kept that it didn't open.
 - **Lying.** It can say it opened when it's empty, look like something of `ae`'s, or ask for a password. All that's inside the light frame is the design, never `ae`.
