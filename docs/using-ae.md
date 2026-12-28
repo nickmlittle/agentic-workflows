@@ -293,7 +293,7 @@ With Claude Code this was tried with a real agent. With Codex it was tried with 
 What a sandbox leaves open:
 
 - **What `ae` or you run later.** A builder writes the project's code and tests. Whoever runs those outside the sandbox runs what it wrote.
-- **What's new in the project's git folder, in Claude Code.** `ae` has to shut each thing there by name. A builder can't change a branch or worktree that's there when it starts, but it can make a branch, or change one made after that.
+- **What's new in the project's git folder, in Claude Code.** `ae` has to shut each thing there by name. A builder can't change a branch or worktree that's there when it starts, but it can make a branch, or change one made after that. So with several pieces of work in one project, it can move the branch of one that began later. Whatever is on a branch, only the commit you approved is merged. It can't change what git keeps for the other's worktree: that was tried with a real agent, on a Mac.
 - **git's store of files,** which all worktrees of a project share. A commit has to write in it.
 - **On Windows, what isn't there yet.** Codex's sandbox can only shut a file that exists, so a builder could add a new `.codex` or `.mcp.json`, or a branch next to its own. Look for those in what it changed.
 - **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
