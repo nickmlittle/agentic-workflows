@@ -1,9 +1,11 @@
 """What the workflows on GitHub have to keep to, for `Ready to merge` to be right."""
 
 import ast
+import json
 import re
 import runpy
 from pathlib import Path
+from types import SimpleNamespace
 
 import conftest
 import pytest
@@ -44,7 +46,7 @@ def test_ready_to_merge_waits_for_every_job_and_always_runs():
 
 def test_the_jobs_are_called_what_ready_to_merge_looks_for():
     for name, called in ready["NAMES"].items():
-        assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] == called
+        assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] in (called, f"{called} / ${{{{ matrix.part }}}}")
 
 
 def test_linux_and_windows_always_run_and_installing_when_the_sorting_says_so():
@@ -99,6 +101,21 @@ def test_every_job_has_a_limit_and_names_its_steps(job):
     if "\n    uses: " not in job:
         assert "\n    timeout-minutes: " in job
         assert all(name for name, _ in steps(job))
+
+
+def test_the_machines_that_share_the_set_on_windows_leave_none_of_it_out(monkeypatch, request):
+    parts = json.loads(re.search(r"^        part: (.+)$", CHECKS["windows"], re.M)[1])
+    assert parts == [f"{number}/{len(parts)}" for number in range(1, len(parts) + 1)]
+    assert dict(steps(CHECKS["windows"]))["Tests"].count("\n          AE_PART: ${{ matrix.part }}\n") == 1
+    assert "AE_PART" not in CHECKS["checks"]
+    shares, ran = request.config.pluginmanager.getplugin(str(Path(__file__).with_name("conftest.py"))), []
+    config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
+    for part in parts:
+        monkeypatch.setenv("AE_PART", part)
+        items = list(range(100))
+        shares.pytest_collection_modifyitems(config, items)
+        ran += items
+    assert sorted(ran) == list(range(100))
 
 
 @pytest.mark.parametrize("name, system", [("checks", "linux"), ("windows", "windows")])

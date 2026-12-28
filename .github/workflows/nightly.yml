@@ -12,8 +12,6 @@ on:
     - cron: "43 0 * * *"
     - cron: "17 3 * * *"
   workflow_dispatch:
-  push: # TEMPORARY, to see one whole night from this branch
-    branches: [176-gate]
 
 permissions:
   contents: read
