@@ -118,6 +118,8 @@ After changing how a piece of work goes on, also run `AE_EVERY_MOMENT=1 uv run p
 
 After changing how the page shows a piece of work, run `uv run python scripts/try_page.py` and look at it. Its projects and agents are made up, so it takes nothing of your allowance and needs no network, but the service, git and the merge are real. `--list` tells which states it can begin in, and `--still` keeps it there. Look at each in a wide window and at the size of a phone.
 
+To see whether a project's tests can run in Docker, also those in a browser, run `python3 scripts/try_docker.py` with Docker running. It sends a made-up project into a container that's shut, tries to get out from inside, and kills runs halfway to see what stays behind. It removes what it adds to Docker, and nothing else. With `--of` and `--checks` it runs another project's last commit. ae itself doesn't use Docker.
+
 To have ae do real work on itself, run `uv run python scripts/try_real.py` in a terminal of your own, on a Mac. It opens a second ae with one project, where you switch work on as anywhere else: a fresh copy of this repo from GitHub. **A yes to a merge there merges into the real main,** and its agents use your allowance. Its settings, data, tickets and projects are all in `ae-real` in your home folder, and it says how to throw that away. The first time, it runs the full tests in the sandbox, as ae will for each piece of work. Commits there have the name and no-reply address of the copy you start it from.
 
 To see the page with a real lead, run `uv run --no-project python scripts/try_lead.py`. It has made-up projects, and data of its own.
