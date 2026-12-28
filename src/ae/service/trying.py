@@ -73,6 +73,14 @@ class Trials:
         self.store.outcome(decision, "try", {"state": decisions.TRYING})
         self.begin(decision)
 
+    def tell_to_stop(self, project: str) -> None:
+        """It comes back at once. None of its commands begins after this."""
+        with self._lock:
+            going = list(self._going.items())
+        for decision, (_, stop) in going:
+            if self.store.decision(decision)["project"] == project:
+                stop.set()
+
     def stop(self, project: str) -> None:
         """None of its commands runs any more once this is done."""
         for decision in list(self._going):
@@ -162,6 +170,8 @@ class Trials:
             for step, command, network in (("setup", about["setup"], True), ("checks", about["checks"], about["network"])):
                 if not command:
                     continue
+                if stop.is_set():
+                    raise checks.Stopped
                 self.store.outcome(yes["id"], "try", {"state": decisions.TRYING, "step": step})
                 with timed(self.store, step, "tried", project=yes["project"]) as took:
                     ran = checks.run(command, tree.folder, workers.cache_of(tree.folder), network=network, stop=stop)

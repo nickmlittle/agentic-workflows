@@ -349,6 +349,8 @@ class Desk:
             raise AeError(workflow.OFF_HERE, "Offer to switch it on with `offer_work` first.")
         about = yes["about"]
         usual = {name: about[name] for name in ("into", "lands", "network")}
+        if about["lands"] == "laptop" and before.get("lands") == "github":  # the owner has changed that since
+            before = {name: value for name, value in before.items() if name not in ("into", "lands")}
         agreed = {**usual, **before, **{name: given[name] for name in takes if name in given}}
         if type(agreed["network"]) is not bool:
             raise AeError("Say whether the agents need the network with true or false.")

@@ -575,3 +575,35 @@ def test_off_stops_the_agent_at_once_and_the_try_too(office, chat, on, ran):  # 
     go.set()
     off.join(20)
     assert not off.is_alive() and not office.team.works.trials._going
+
+
+def test_a_try_begins_nothing_more_after_off_also_while_ae_is_busy_elsewhere(office, chat, ran):  # noqa: F811
+    begun, go = threading.Event(), threading.Event()
+    ran.does = lambda folder: (begun.set(), go.wait(20))
+    office.lead(chat).uses("offer_work", checks="make check", setup="make ready", lands="laptop")
+    office.answer(office.question("switch"), ["yes"])
+    assert begun.wait(20)
+    (_, stop), = office.team.works.trials._going.values()
+    off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
+    with office.team.works._instead():  # such as a fetch in another project
+        off.start()
+        assert stop.wait(5)
+        go.set()
+        time.sleep(0.5)
+        assert [one for one, _ in ran.commands] == ["make ready"]
+    off.join(20)
+    assert not off.is_alive()
+
+
+def test_work_for_github_can_be_proposed_again_once_the_project_stays_on_this_laptop(office, chat, origin, ran):  # noqa: F811
+    lead = office.lead(chat)
+    switch_on(office, lead, lands="github")
+    propose(lead)
+    office.answer(office.question("work"), ["yes"])
+    office.worker()
+    switch_on(office, lead, lands="laptop")
+    task = office.store.tasks()[0]
+    worked, told = lead.uses("propose_work", work=task["id"][:8], changed="It stays on this laptop.")
+    assert worked, told
+    now = office.store.tasks()[0]["agreed"]
+    assert now["lands"] == "laptop" and now["into"] == "main"

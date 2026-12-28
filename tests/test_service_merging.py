@@ -1579,3 +1579,18 @@ def test_once_work_stays_on_this_laptop_nothing_for_github_begins_either(there):
     there.store.answer(there.store.ask_about(there.task, "work")["id"], ["yes"])
     switched_on(there.store, there.work.task["conversation"], {**there.work.task["agreed"], "lands": "laptop"})
     assert workflow.why_not_place(there.work) == workflow.next_step(there.work).why == workflow.STAYS_BY_NOW
+
+
+def test_what_is_switched_off_right_before_a_merge_on_this_laptop_is_not_merged(here, git, repo, monkeypatch):
+    here.approved()
+    before, really = main_of(git, repo), here.store.start
+
+    def starts(*given, **more):
+        attempt = really(*given, **more)
+        switched_off(here)
+        return attempt
+
+    monkeypatch.setattr(here.store, "start", starts)
+    with pytest.raises(checks.Stopped, match="switched off"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before and not here.work.going

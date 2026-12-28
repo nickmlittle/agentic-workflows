@@ -85,8 +85,8 @@ export function standing(conversation) {
   if (line.how === 'going') return { work: work.nowDoing(one, line.stage), about: `${one.task.title}: ${role ? `the ${role} is at work` : work.saidYes(one) ? 'it\'s being merged' : 'ae is at work'}` };
   return { still: line.how === 'limit' ? (it.more.until ? `Waits until ${it.more.until}` : 'Waits') : line.how === 'turn' ? 'Waits its turn' : line.how === 'refused' ? 'Waits' : 'Work stopped', about: one.task.title };
 }
-/** What has begun there and isn't over. */
-export const begunIn = (project) => [...works.values()].some((one) => one.task.project === project && one.task.base && !work.over(one));
+/** Where what has begun there and isn't over is to land. */
+export const begunIn = (project) => [...works.values()].filter((one) => one.task.project === project && one.task.base && !work.over(one)).map((one) => one.task.agreed.lands);
 export const goingOn = () => [...works.values()].some((one) => one.task.base && !work.over(one));
 
 /* ---- what waits for the owner, across projects. What's answered keeps its place until they leave ---- */

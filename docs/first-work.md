@@ -29,6 +29,6 @@ From `ae app` to something merged. [Using ae](using-ae.md) has the details.
 
 ## Switching it off, and going back to the terminal
 
-**Press "work: on" and then "Switch it off".** Whoever is at work there is stopped, and nothing more is built or merged in that project. Folders, branches and what was agreed stay. If something was already on its way into main at that moment, it can still arrive, and the page says so if it did. Once it's on again, work that had begun goes on at once, with the commands you approved for it. If you now have work stay on this laptop, what was agreed for GitHub waits until the lead proposes it anew.
+**Press "work: on" and then "Switch it off".** Whoever is at work there is stopped, and nothing more is built or merged in that project. Folders, branches and what was agreed stay. If something was already on its way into main at that moment, it can still arrive, and the page says so if it did. Once it's on again, work that had begun goes on at once, as you approved it, and a merge you had said yes to happens too. If you now have work stay on this laptop, what was agreed for GitHub waits until the lead proposes it anew.
 
 **To work from the terminal again,** end `ae app` with Ctrl-C and use `ae` as before. Your tickets are the same ones. What an agent built on the page is an ordinary branch in an ordinary worktree beside your project, and "Tidy up" lists it. Whatever you had from the terminal is as you left it: `ae app` takes another name if one is taken.

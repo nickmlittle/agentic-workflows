@@ -49,7 +49,7 @@ def why_not_proposed(on: Mapping[str, Row], repo: str) -> str:
     yes = on.get(repo)
     if not yes:
         return f"{workflow.OFF_HERE} Offer to switch it on with `offer_work` first."
-    return "" if decisions.tried(yes) != decisions.FAILED else f"{_how_it_went(yes)} Nothing is built here until that's settled."
+    return "" if decisions.tried(yes) != decisions.FAILED else f"{_how_it_went(yes)} Nothing new begins here until that's settled."
 
 
 def told(one: Row) -> str:
@@ -77,7 +77,7 @@ def _commands(about: Row) -> str:
 def _how_it_went(yes: Row) -> str:
     how, state = yes["outcome"].get("try") or {}, decisions.tried(yes)
     if state == decisions.TRYING:
-        return "ae is trying that once now, and nothing is built before it's over."
+        return "ae is trying that once now, and nothing new begins before it's over."
     if state == decisions.PASSED:
         return "ae tried that once, and it passed." if how else ""
     said = f"\nThe end of what it said:\n{how['said'][-LONGEST:]}\n" if how.get("said") else ""
