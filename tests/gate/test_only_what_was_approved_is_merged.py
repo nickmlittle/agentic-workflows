@@ -319,3 +319,53 @@ def test_the_question_names_what_nobody_checked(world):
     assert about["checked"] is True and about["sha"] == world.work.sha
     assert "Whether it shuts in the wind." in str(about)
     assert workflow.next_step(world.work).do == "owner"
+
+
+# What the owner should see before their yes
+
+
+@LANDS
+def test_a_file_that_may_hold_a_secret_is_named_before_the_yes_whatever_the_agents_say(world, lands, git, commit, repo):
+    """Also one that was deleted again. Not one that came from main, and not what's in it."""
+    world.at("agreed", lands)
+    commit(repo, "main.pem", "made-up")
+    if lands == "github":
+        git("push", "-q", "origin", "main", cwd=repo)
+    builds = world.builds
+
+    def with_secrets(session, stage, **report):
+        folder = session.start.folder
+        for name in ("conf/server.pem", "old.key", "src/secrets.py", ".env.example") if stage == "build" else ():
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("hush-hush", encoding="utf-8")
+        world.git_add(folder) if stage == "build" else None
+        if stage == "build":
+            git("rm", "-q", "old.key", cwd=folder)
+            git("commit", "-qm", "Not that one", cwd=folder)
+        builds(session, stage, **report)
+
+    world.builds = with_secrets
+    world.answer("work", "yes")
+    world.goes_on()
+    asked = world.question("merge")
+    assert asked["about"]["secrets"] == [{"name": "conf/server.pem", "gone": False}, {"name": "old.key", "gone": True}]
+    assert asked["question"].startswith("Look at this first: conf/server.pem may hold a secret")
+    assert "main.pem" not in asked["question"] and "hush-hush" not in str(world.store.state())
+
+
+def test_a_file_that_git_ignores_and_an_agent_committed_all_the_same_is_named(world, git, commit, repo):
+    world.at("agreed")
+    commit(repo, ".gitignore", "secrets.h\n")
+    builds = world.builds
+
+    def with_one(session, stage, **report):
+        if stage == "build":
+            (session.start.folder / "secrets.h").write_text("made-up", encoding="utf-8")
+            git("add", "-f", "secrets.h", cwd=session.start.folder)
+            git("commit", "-qm", "Mine", cwd=session.start.folder)
+        builds(session, stage, **report)
+
+    world.builds = with_one
+    world.answer("work", "yes")
+    world.goes_on()
+    assert [one["name"] for one in world.question("merge")["about"]["secrets"]] == ["secrets.h"]

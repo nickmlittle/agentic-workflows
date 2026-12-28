@@ -225,7 +225,8 @@ function drawMerge(decision, one) {
   const what = work.firstLines(agreed.what), found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
   const came = [count(fixed) && `${count(fixed)} fixed`, count(left) && `${count(left)} left as ${count(left) === 1 ? 'it is' : 'they are'}: ${left.map((f) => work.halves(f.text)[0].replace(/\.$/, '').replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase())).join(', ')}`, count(notes) && `${count(notes)} too small to have fixed`].filter(Boolean).join(', ');
   const reviews = one.stages.filter((stage) => stage.plan.shows.includes('review') && stage.state === 'done').length;
-  return [h('pre', { class: 'exact' }, `${asks.sha}  into  ${agreed.into}`), asks.unheard && asks.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
+  return [asks.secret.length > 0 && facts(asks.secret.map((it) => fact('!', 'bad', h('b', {}, `${it.names.slice(0, 20).join(', ')}${it.names.length > 20 ? ` and ${it.names.length - 20} more` : ''}. `), it.text))),
+    h('pre', { class: 'exact' }, `${asks.sha}  into  ${agreed.into}`), asks.unheard && asks.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
     asks.since && h('section', { class: 'sec' }, h('h4', {}, asks.head), h('p', { class: 'prose' }, asks.since), asks.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(asks.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, 'As you approved it.'),

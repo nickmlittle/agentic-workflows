@@ -15,7 +15,7 @@ This is the first part: **VS Code, tidy up's lead dev, and workers in terminals*
 ## In short
 
 - Nothing marked `old` in these files has to last as it is. But some rules that the new ae keeps were tested nowhere else. Those have new tests, in bold below. The one about hooks in git's settings is in the set.
-- Three rules aren't kept by the new ae at all, or only in part. They're under "Not kept by the new ae".
+- One rule isn't kept by the new ae. It's under "Not kept by the new ae".
 - `test_briefing` has no mark `old`, though all of it is about what's typed to an agent in a terminal.
 
 ## VS Code
@@ -68,7 +68,7 @@ Goes with workers in terminals: `test_lead_dev`, and the tests of it in `test_ti
 ae's fixes for a worktree (`worktrees.put_right` and what it uses) have no other user than the lead dev, so they go too. Two tests in the set call them directly, in `gate/test_nothing_is_lost`:
 
 - `an_env_file_is_kept_in_the_main_folder_only_where_there_is_none_and_git_ignores_it` goes with them. The new ae never copies an `.env` file.
-- `what_may_hold_secrets_is_never_committed_with_the_rest` has a lasting rule that the new ae doesn't keep. **It stays, with `worktrees.holds_secrets`, until that's decided:** see below.
+- `what_may_hold_secrets_is_never_committed_with_the_rest` has a lasting rule. The new ae keeps it in its own way: an agent may commit such a file, and the question about the merge names it. The list is in `rules/secrets.py`, which stays.
 
 ### Mixed
 
@@ -79,8 +79,8 @@ ae's fixes for a worktree (`worktrees.put_right` and what it uses) have no other
 | An agent's answer is only text and one of a few known things. What ae can't read counts for nothing | `its_answer_is_only_text_and_one_of_the_known_fixes`, `an_answer_may_have_brackets_in_its_text` | `gate/test_rules_worker`: `one_that_cannot_be_read_says_what_is_wrong`, `a_whole_report_is_read`. `gate/test_service_web`: `what_an_agent_wrote_is_never_a_page` |
 | An answer only counts for the question it was given to | `an_answer_to_another_question_does_not_count` | `gate/test_service_store`: `an_answer_is_only_for_the_decision_it_names`. `test_service_workers`: `a_report_from_before_a_message_does_not_count` |
 | One that only reads can't change anything, and a tool that can't hold it to that isn't started | `it_is_opened_to_read_only_and_not_as_one_of_the_developers`, `a_tool_that_cannot_be_held_to_that_is_not_opened`. `test_claude`: `one_that_only_reads_has_nothing_to_change_or_run_anything_with`, `nothing_else_it_is_started_with_gives_it_more` | `gate/test_worker_limits`: `a_reviewer_changes_nothing`, `without_a_sandbox_a_reviewer_only_looks_and_never_asks`. `gate/test_sessions`: `one_that_only_reads_has_no_tool_for_files_in_a_sandbox_either`, `one_that_cannot_be_held_to_its_limits_is_not_started` |
-| No agent gets a secret to read | `no_value_from_an_env_file_reaches_it_or_the_screen_or_any_file_of_ae`, `a_file_in_a_folder_for_secrets_is_one_too`, `other_usual_names_of_secret_files_are_known`, `more_usual_names_of_secret_files_are_known`, `ordinary_files_are_not_taken_for_secrets`. `test_claude`: `it_may_open_the_projects_but_no_file_that_holds_secrets` | Sign-ins and `.env` files: `gate/test_worker_limits`: `neither_reads_sign_ins_keys_or_what_ae_keeps`, `reads_no_env_file_by_any_of_its_usual_names`. `gate/test_service_copies`: `what_git_ignores_is_there_but_no_secret_and_git_overlooks_it`. **The rest isn't kept: see below** |
-| A file that may hold secrets doesn't get into a commit unnoticed | `ae_does_not_suggest_a_commit_that_it_should_not_make`, `a_change_in_an_env_file_that_git_follows_is_not_committed` | **Not kept: see below** |
+| No agent gets a secret to read | `no_value_from_an_env_file_reaches_it_or_the_screen_or_any_file_of_ae`, `a_file_in_a_folder_for_secrets_is_one_too`, `other_usual_names_of_secret_files_are_known`, `more_usual_names_of_secret_files_are_known`, `ordinary_files_are_not_taken_for_secrets`. `test_claude`: `it_may_open_the_projects_but_no_file_that_holds_secrets` | Sign-ins and `.env` files: `gate/test_worker_limits`: `neither_reads_sign_ins_keys_or_what_ae_keeps`, `reads_no_env_file_by_any_of_its_usual_names`. `gate/test_service_copies`: `what_git_ignores_is_there_but_no_secret_and_git_overlooks_it`. The rest: `gate/test_rules_secrets`, `gate/test_shut`. `gate/test_worker_limits`: `neither_reads_a_file_that_usually_holds_secrets`. `gate/test_service_checks`: `cannot_read_a_file_that_usually_holds_secrets` |
+| A file that may hold secrets doesn't get into a commit unnoticed | `ae_does_not_suggest_a_commit_that_it_should_not_make`, `a_change_in_an_env_file_that_git_follows_is_not_committed` | `gate/test_only_what_was_approved_is_merged`: `a_file_that_may_hold_a_secret_is_named_before_the_yes_whatever_the_agents_say` |
 | Nothing is deleted that changed since the owner looked, or was written in the last moment | `a_file_saved_during_a_fix_is_never_deleted_unasked`, `files_let_go_stay_until_the_folder_goes_and_only_those`, `what_it_said_no_longer_counts_once_the_worktree_has_changed`, `asked_again_it_looks_again_first`, `one_let_go_stays_if_the_main_folders_own_changes_before_it_is_deleted` | `gate/test_nothing_is_lost`: `files_left_after_the_merge_go_only_if_the_owner_says_so_and_only_those_they_saw`. `test_service_engine`: `what_is_written_there_in_the_last_moment_is_kept`, `deleting_takes_exactly_the_files_that_were_named` |
 | Work isn't called merged when ae can't tell | `without_github_it_does_not_say_that_one_can_go`, `one_that_ae_cannot_tell_is_merged_is_never_ticked`, `without_github_a_fix_does_not_make_it_can_go`, `without_github_one_that_is_fixed_by_itself_says_so_too` | `gate/test_nothing_is_lost`: `work_that_is_not_merged_or_that_nobody_can_say_it_of_stays`. `gate/test_merging_guards`: `a_worktree_stays_until_its_work_is_merged` |
 | Nothing is done under the hands of an agent that's at work | `one_with_an_agent_at_work_can_only_wait`, `an_agent_that_began_meanwhile_stops_the_fix` | `gate/test_rules_workflow`: `it_is_not_changed_or_dropped_under_an_agents_hands_or_a_merge`. `gate/test_service_work`: `work_is_not_dropped_while_an_agent_is_at_it` |
@@ -193,10 +193,8 @@ These begin with `ae open` or `ae task`, but they're about `ae finish`, `ae focu
 
 ## Not kept by the new ae
 
-Each needs a decision before the old test goes.
+It needs a decision before the old test goes.
 
-1. **Files with secrets other than `.env`.** The lead dev could open none of the usual ones, by a long list of names (`worktrees.SECRETS`). The new ae shuts sign-ins in the home folder, and `.env` files by name. In a project's folder an agent, and the checks, can read `server.pem`, `service_account.json`, `prod.env`, and what's in `.envs/` or `secrets/`. Tried on a Mac with made-up files, with the checks: each was read, and `.env` wasn't. Agents get the same list of names.
-2. **The project's notes.** In the terminal every developer and reviewer was told where they are. On the new ae only the lead is. A builder and a reviewer aren't told, and couldn't open them, as ae's settings folder is shut to them. A rule in the notes only reaches them if the lead puts it in what's agreed.
-3. **Files with secrets in a commit.** ae never committed one for the owner. On the new ae the agents commit by themselves, and ae doesn't look at what's in it. Tried with made-up files: a builder committed `server.pem` and `prod.env`, the question about the merge didn't mention them, and after the yes both were on main. The only place to see them is the list of changed files.
+1. **The project's notes.** In the terminal every developer and reviewer was told where they are. On the new ae only the lead is. A builder and a reviewer aren't told, and couldn't open them, as ae's settings folder is shut to them. A rule in the notes only reaches them if the lead puts it in what's agreed.
 
 Three things the terminal ae can do have no place in the new one. They aren't rules, but they go with workers in terminals: a **quick task** without a ticket or a review, **`ae review`** for someone else's pull request, and the setting that lets **a lead merge small fixes** by itself. On the new ae the owner approves every merge.

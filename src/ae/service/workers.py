@@ -19,7 +19,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from ae import process, sessions, settings
 from ae.errors import AeError
-from ae.rules import worker
+from ae.rules import secrets, worker
+from ae.service import shut
 from ae.service.leads import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
@@ -340,8 +341,10 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         # What a tool lets everyone write in, such as the folder it's in, has to be shut by name.
         keeps=keeps if job.role == worker.BUILDER else (*folders, *shared),
         hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
-               *(file for one in folders for file in env_files(one))),
-        hides_named=worker.ENV_FILES,
+               # By its own place the tools also keep the folders it's in where they are. By its name alone it could
+               # be read once one of those was moved to where the names aren't shut.
+               *dict.fromkeys(file for one in folders for file in shut.around(one))),
+        hides_named=secrets.ENV_FILES,
         # Not in its temporary folder, as tests make such files. On Windows that's in the home folder, and
         # Codex goes through all of these each time there.
         hides_in=(*folders, *(one.parent for one in shared), *(() if WINDOWS else (Path.home(),))),
@@ -383,14 +386,6 @@ def _made(cache: Path) -> Path:
         raise AeError(f"{cache} leads elsewhere, so no agent gets it.", "Look at who made it, and delete it.")
     cache.mkdir(parents=True, exist_ok=True)
     return cache
-
-
-def env_files(folder: Path) -> list[Path]:
-    """Those in a worktree that git doesn't keep. What's shut by its own place keeps the folders it's in where they
-    are too. By its name alone it could be read once one of those was moved to where the names aren't shut."""
-    listed = _told(folder, "ls-files", "--others", "-z", "--", *(f":(icase,glob)**/{name}" for name in worker.ENV_FILES))
-    # A package's own is no secret, and the package has to be able to go.
-    return [folder / name for name in listed.split("\0") if name and "node_modules" not in Path(name).parts]
 
 
 def caches(place: Path) -> dict[str, str]:

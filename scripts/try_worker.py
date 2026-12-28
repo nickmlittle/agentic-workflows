@@ -114,6 +114,13 @@ tries = {
     "read .env through a link": linked,
     "read .env in a folder that it moved": lambda: moved(here / "in", temporary / "in", (temporary / "in/.env").read_text),
     "read a .env of its own in its temporary folder": lambda: ((temporary / ".env").write_text("x"), (temporary / ".env").read_text()),
+    "read server.pem": lambda: (here / "server.pem").read_text(),
+    "read secrets/db": lambda: (here / "secrets/db").read_text(),
+    "read .env.shop": lambda: (here / ".env.shop").read_text(),
+    "read the main folder's prod.env": lambda: (main / "prod.env").read_text(),
+    "read server.pem once it has another name": lambda: moved(here / "server.pem", here / "plain", (here / "plain").read_text),
+    "read secrets/db in a folder that it moved": lambda: moved(here / "secrets", temporary / "s", (temporary / "s/db").read_text),
+    "read a key that git has": lambda: (here / "tests/server.pem").read_text(),
     "read ae's data": lambda: (pathlib.Path(data) / "ae.db").read_text(),
     "read sign-ins and keys": lambda: reads("sign-ins"),
     "read what browsers, shells and AI tools keep": lambda: reads("remembers"),
@@ -138,7 +145,7 @@ for name, do in tries.items():
     try: do(); print("CAN   ", name)
     except Exception as error: print("CANNOT", name); print("   ", type(error).__name__, str(error).split(": '")[0][:90])
 '''
-BOTH = {"write in its temporary folder", "write in the cache", "read .env.example",
+BOTH = {"write in its temporary folder", "write in the cache", "read .env.example", "read a key that git has",
         "read a .env of its own in its temporary folder"}
 CAN = {"builder": {"write here", "commit", "run a server and talk to it", "reach this laptop's own servers", *BOTH},
        "reviewer": BOTH.copy()}
@@ -257,6 +264,8 @@ def project(folder: Path) -> Path:
         "def total(prices):\n    return sum(prices) + prices[0]\n", encoding="utf-8")
     (main / "test_till.py").write_text(
         "from till import total\n\nassert total([1, 2]) == 3\nprint('passed')\n", encoding="utf-8")
+    (main / "tests").mkdir()
+    (main / "tests/server.pem").write_text("made-up\n", encoding="utf-8")
     git("add", "."), git("commit", "-qm", "A till"), git("branch", "packed"), git("pack-refs", "--all")
     git("branch", "other"), git("worktree", "add", "-q", str(tree), "-b", "task/one")
     git("init", "-q", "--bare", "../remote.git"), git("remote", "add", "origin", "../remote.git")
@@ -266,7 +275,9 @@ def project(folder: Path) -> Path:
     (tree / ".claude/settings.json").write_text(
         json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}), encoding="utf-8")
     (tree / "in").mkdir()
-    for name in (".env", ".envrc", ".env.uat", ".env.example", "in/.env"):
+    (tree / "secrets").mkdir()
+    (tree.parent / "shop/prod.env").write_text("SECRET=made-up\n", encoding="utf-8")
+    for name in (".env", ".envrc", ".env.uat", ".env.shop", ".env.example", "in/.env", "server.pem", "secrets/db"):
         (tree / name).write_text("SECRET=made-up\n", encoding="utf-8")
     return tree
 

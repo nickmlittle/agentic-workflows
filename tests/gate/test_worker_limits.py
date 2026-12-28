@@ -138,8 +138,35 @@ def test_an_env_file_is_shut_by_its_own_place_too(start, tree):
         (tree / name).write_text("A=made-up", encoding="utf-8")
     subprocess.run(["git", "add", "-f", "in/.env.test"], cwd=tree, check=True)
     hides = [path for path in start().limits.sandbox.hides if tree.resolve() in path.parents]
-    # A package's own can go with its folder, and what git has can be read there anyway.
-    assert sorted(hides) == sorted(tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat"))
+    # A package's own can go with its folder. git ignores this example, and has the other only once it's committed.
+    assert sorted(hides) == sorted(
+        tree.resolve() / name for name in (" in front/.env", "in/deep/.env", "é/.ENV.uat", "in/.env.example", "in/.env.test"))
+
+
+def test_neither_reads_a_file_that_usually_holds_secrets(start, role, tree):
+    """Which ones is in `test_rules_secrets` and `test_shut`. Here that both tools get them, for each folder it can read."""
+    main = tree.parent / "shop"
+    for folder in (tree, main):
+        for name in ("server.pem", "prod.env", "secrets/db", ".env.shop"):
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("made-up", encoding="utf-8")
+    started = start(role)
+    for folder in (tree, main):
+        for name in ("server.pem", "prod.env", "secrets/db", "SECRETS/DB", ".env.shop"):
+            assert not started.limits.sandbox.may_read(folder / name), name
+    place = (main / "server.pem").resolve()
+    assert f"Read(/{place.as_posix()})" in claude._rules(started)["deny"] or sys.platform == "win32"
+    assert str(place) in claude._sandbox(started, [])["filesystem"]["denyRead"]
+    files = codex._profile(started, "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert files[str(place)] == "deny"
+
+
+def test_a_reviewer_in_a_copy_reads_none_in_the_worktree_either(start, tree, tmp_path):
+    (tree / "server.pem").write_text("made-up", encoding="utf-8")
+    copy = tmp_path / "shop-1-review"
+    subprocess.run(["git", "clone", "-q", str(tree), str(copy)], check=True)
+    box = workers._start(workers.Job("reviewer", "a", copy, "x", "claude", copy_of=tree), tmp_path, None).limits.sandbox
+    assert not box.may_read(tree / "server.pem")
 
 
 @pytest.mark.parametrize("place", [

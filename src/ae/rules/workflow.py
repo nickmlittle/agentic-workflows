@@ -364,7 +364,29 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         "seen": seen_on_screen(work),
         # What an agent put right by itself since the last review, as main had moved on.
         "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
+        # Files that may hold a secret, by their names.
+        **({"secrets": secret} if (secret := _secrets(work)) else {}),
     }
+
+
+def _secrets(work: Work) -> list[Row]:
+    """As ae saw them when it last looked. What came in from main since is no part of the work."""
+    look = work.seen(LOOK)
+    return list(look["data"].get("secrets") or ()) if look else []
+
+
+def _told_of_secrets(files: Sequence[Row]) -> list[str]:
+    said = []
+    for gone in (False, True):
+        names = [" ".join(one["name"].split()) for one in files if one["gone"] == gone]
+        if not names:
+            continue
+        one = len(names) == 1
+        listed = ", ".join(names[:NAMED]) + (f" and {len(names) - NAMED} more" if len(names) > NAMED else "")
+        said.append(f"Look at this first: {listed} may hold {'a secret' if one else 'secrets'}, by {'its name' if one else 'their names'}, and " + (
+            f"{'was' if one else 'were'} deleted again, but {'is' if one else 'are'} still in this work's earlier commits."
+            if gone else f"{'is' if one else 'are'} part of this work."))
+    return said
 
 
 def _firsts(work: Work) -> list[Row]:
@@ -456,6 +478,7 @@ def question(work: Work, kind: str) -> str:
     for one in now["repaired"] if now["fits"] else ():
         clashed = f"{', '.join(one['files'])} clashed with it" if one["files"] else "the checks failed with it"
         said.append(f"Main had moved on, and {clashed}. An agent repaired that.")
+    said = [*_told_of_secrets(now.get("secrets", ())), *said]
     if not now["checked"]:
         said.append("The project has no checks, so ae checked nothing.")
     if not _reviewed(work)[1]:

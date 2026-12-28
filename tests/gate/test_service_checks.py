@@ -307,6 +307,48 @@ def test_cannot_read_an_env_file_by_another_name(refused, tree):
 
 @only_on_a_mac
 @pytest.mark.unheld
+def test_cannot_read_a_file_that_usually_holds_secrets(refused, run, tree, home):
+    (tree / "in/secrets").mkdir(parents=True)
+    for name in ("server.pem", "service_account.json", "prod.env", ".env.shop", "in/secrets/db", "in/Till.KEY"):
+        (tree / name).write_text("KEY=secret", encoding="utf-8")
+        refused(f"cat {name}")
+        refused(f"mv {name} plain && cat plain")
+        refused(f"ln {name} plain && cat plain")
+        refused(f"ln -s {name} plain; cat plain")
+    refused('mv in "$TMPDIR/in" && cat "$TMPDIR/in/secrets/db"')
+    # An `.env` file by its name too, so also in another project.
+    (home / "pond").mkdir()
+    (home / "pond/.ENV.fish").write_text("KEY=secret", encoding="utf-8")
+    refused(f'cat "{home}/pond/.ENV.fish"')
+    # What the checks make themselves is theirs.
+    assert run('echo a > new.pem && cat new.pem && echo b > "$TMPDIR/new.key" && cat "$TMPDIR/new.key"').said == "a\nb"
+    (tree / ".env.example").write_text("KEY=\n", encoding="utf-8")
+    assert run("cat .env.example").passed
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_says_which_file_was_shut_if_that_can_be_why_they_fail(run, tree):
+    (tree / "server.pem").write_text("secret", encoding="utf-8")
+    for command in ("cat server.pem", "cat *.pem 2>/dev/null || echo PermissionError; exit 1"):
+        why = run(command).why
+        assert "server.pem" in why and "commit" in why and "secret:" not in why, why
+    assert "server.pem" not in run("echo 1 failed; exit 1").why
+    assert run("cat server.pem; true").passed
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_what_git_has_is_there_for_the_checks(run, tree):
+    (tree / "tests").mkdir()
+    (tree / "tests/server.pem").write_text("made-up", encoding="utf-8")
+    for words in (["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "Tests"]):
+        subprocess.run(["git", *words], cwd=tree, check=True)
+    assert run("cat tests/server.pem").said == "made-up"
+
+
+@only_on_a_mac
+@pytest.mark.unheld
 def test_cannot_read_what_browsers_and_shells_remember(refused, home):
     """A browser keeps the key of ae's page, and where the owner is signed in."""
     for name in ("Library/Application Support/Google/Chrome/Default/History", "Library/Safari/History.db",
