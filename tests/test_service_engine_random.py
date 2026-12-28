@@ -215,6 +215,10 @@ class Any(Several):
             self.is_right()
         heard = [text for one in self.tools.opened for text in one.got]
         heard += [one["question"] for task in self.each for one in self.store.work(task).decisions]  # or they're told
+        # Or they wanted something before a merge and then skipped just that. The next question to merge says so.
+        for work in map(self.store.work, self.each):
+            skipped = {one["added_by"] for one in work.stages if one["state"] == "skipped" and one["skipped_by"]}
+            heard += [one["words"] for one in work.decisions if one["id"] in skipped]
         assert not [words for words in self.said if words not in "\n".join(heard)]
         assert not self.open_questions()
         assert not [one for one in self.store.tasks() if one["turn"]]
