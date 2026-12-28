@@ -88,6 +88,8 @@ def _own_env(tree, git):
 
 
 def _own_repo(tree, git):
+    """In a folder that git ignores, so `git status` says nothing of it."""
+    (tree.main / ".git" / "info" / "exclude").write_text("scratch/\n", encoding="utf-8")
     (tree.folder / "scratch").mkdir()
     git("init", "-q", cwd=tree.folder / "scratch")
 
@@ -224,7 +226,7 @@ def test_other_changes_of_the_owner_stay_as_they_are_through_a_merge(world, git,
 # What an agent left, and what the owner never saw
 
 
-def test_files_left_after_the_merge_go_only_if_the_owner_says_so_and_only_those_they_saw(world):
+def test_files_left_after_the_merge_go_only_if_the_owner_says_so_and_only_those_they_saw(world, monkeypatch):
     world.at("merge")
     merge = world.works.merging.merge
 
@@ -245,9 +247,34 @@ def test_files_left_after_the_merge_go_only_if_the_owner_says_so_and_only_those_
     world.answer("folder", "delete", words="But keep the notes")
     world.goes_on()
     assert (world.folder / "notes.txt").exists()
+    really = worktrees._wait_until_unused
+
+    def writes_as_it_ends(folder):
+        (folder / "last.txt").write_text("x")
+        monkeypatch.setattr(worktrees, "_wait_until_unused", really)
+
+    monkeypatch.setattr(worktrees, "_wait_until_unused", writes_as_it_ends)
+    world.answer("folder", "delete")
+    world.goes_on()
+    assert (world.folder / "last.txt").exists() and (world.folder / "notes.txt").exists()
     world.answer("folder", "delete")
     world.goes_on()
     assert not world.folder.exists()
+
+
+def test_work_never_begins_on_a_branch_or_in_a_folder_that_is_there_already(world):
+    """Such as from work of that name before."""
+    world.at("agreed")
+    world.git("switch", "-qc", "1-the-gate", cwd=world.repo)
+    theirs = world.commit(world.repo, "before.txt")
+    world.git("switch", "-q", "main", cwd=world.repo)
+    folder = world.repo.with_name("shop-1-the-gate-2")
+    folder.mkdir()
+    (folder / "own.txt").write_text("mine\n")
+    world.answer("work", "yes")
+    world.works.go_on()
+    assert world.work.task["branch"] == "1-the-gate-3" and world.folder.exists()
+    assert world.git("rev-parse", "1-the-gate", cwd=world.repo) == theirs and [one.name for one in folder.iterdir()] == ["own.txt"]
 
 
 @pytest.mark.parametrize("stops", [

@@ -228,13 +228,16 @@ def test_switched_off_right_before_it_nothing_is_merged_until_it_is_on_again(wor
 def test_it_waits_for_github_and_looks_again_whether_it_may(world):
     world.at("merge", "github")
     before, seen = world.main(), []
+
+    def passes_as_it_is_switched_off():
+        world.github.rollup = [PASSED]
+        off(world)
+
     world.github.rollup = [RUNS]  # GitHub would merge it meanwhile, as this check isn't one it asks for
-    world.github.each_look = [lambda: seen.append(world.github.merges)] * 12 + [lambda: off(world)]
+    world.github.each_look = [lambda: seen.append(world.github.merges)] * 12 + [passes_as_it_is_switched_off]
     world.answer("merge", "yes")
-    world.works.go_on()
-    assert seen == [0] * 12 and world.github.rollup == [RUNS]
-    world.github.rollup = [PASSED]
     world.goes_on()
+    assert seen == [0] * 12 and world.github.rollup == [PASSED]
     assert world.main() == before and world.github.merges == 0 and len(world.github.pulls) == 1
 
 
