@@ -94,7 +94,7 @@ def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
 def test_a_lead_is_told_which_folders_are_open_to_it():
     assert lead.opened([]) == []
     (told,) = lead.opened(["/ours/papers", "/ours/letters"])
-    assert "- /ours/papers\n- /ours/letters\n" in told and "for reading only" in told and "git included" in told
+    assert "- /ours/papers\n- /ours/letters\n" in told and "for reading only" in told and "is still a question: git, and every command in a worktree" in told
 
 
 def test_the_notes_are_whole_unless_they_are_very_long():

@@ -39,8 +39,12 @@ def may_open(folder: str, ours: Iterable[Path]) -> bool:
         return False
 
 
-def may_read(asks: sessions.Asks, folders: Sequence[str]) -> Answer:
-    """Whether all that it asks to read is in one of these."""
+def may_read(asks: sessions.Asks, folders: Sequence[str], built_in: Sequence[str] = ()) -> Answer:
+    """Whether all that it asks to read is in one of these. `built_in` are the worktrees that ae gave to builders.
+
+    A builder could change a link there between this look and the reading. So what's in a worktree is only read by a
+    tool that takes the real place from here, and never by a command, which looks for it by name once more.
+    """
     if not folders or asks.about != sessions.PERMISSION or not asks.usual:
         return Answer(reading.ASK)
     if asks.what == sessions.READ:
@@ -61,7 +65,15 @@ def may_read(asks: sessions.Asks, folders: Sequence[str]) -> Answer:
     if not found or any(one.how != reading.YES for one in found):
         return Answer(reading.ASK)
     alone = asks.what == sessions.READ or asks.what == sessions.SEARCH and named[0] == asks.where
+    if not alone and any(_is_built_in(Path(path), built_in) for one in zip(named, found) for path in (one[0], one[1].place)):
+        return Answer(reading.ASK)
     return Answer(reading.YES, found[0].place if alone else "")
+
+
+def _is_built_in(path: Path, worktrees: Sequence[str]) -> bool:
+    """Whether it's in a worktree, by ae's own records or by what git leaves there: a file, and not a folder."""
+    known = {Path(one) for one in worktrees if one} | {Path(one).resolve() for one in worktrees if one}
+    return any(one in known or (one / ".git").is_file() for one in (path, *path.parents))
 
 
 def _look(named: str, folders: Sequence[str], lists: bool) -> Answer:

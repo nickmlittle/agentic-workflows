@@ -548,7 +548,7 @@ class Lead:
         folders = self._opened(self._project())
         if asks.what == sessions.SEARCH:  # or it would find what's in secret files too
             folders = [one for one in folders if one in self._open_for or not opened.has_secrets(one)]
-        may = opened.may_read(asks, folders)
+        may = opened.may_read(asks, folders, [one["worktree"] for one in self._store.tasks()] if folders else ())
         if may.how == reading.SHUT:
             return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {may.name}")
         return sessions.Answer(yes=True, place=may.place) if may.how == reading.YES else None

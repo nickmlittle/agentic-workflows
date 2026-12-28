@@ -118,6 +118,49 @@ def test_a_search(ours):
         assert how(ours, SEARCH, "3", "OURS/papers/a*").how == reading.ASK
 
 
+@POSIX
+@pytest.mark.parametrize("known", [True, False])
+def test_in_a_worktree_only_what_gets_the_real_place_goes_through(ours, known):
+    """A builder can write there, and swap a link after ae looked. A command would then follow it."""
+    built = ours / "shop-beds"
+    (built / "src").mkdir(parents=True)
+    (built / "src/till.py").write_text("30", encoding="utf-8")
+    (built / "to-papers").symlink_to("../papers")
+    if not known:
+        (built / ".git").write_text("gitdir: ../shop/.git/worktrees/shop-beds", encoding="utf-8")
+    worktrees = [str(built)] if known else []
+
+    def may(what, text, where="", folder=built):
+        return opened.may_read(Asks("1", PERMISSION, what, text, where=where), [str(folder)], worktrees)
+
+    assert may(READ, f"{built}/src/till.py") == (reading.YES, f"{built}/src/till.py", "")
+    assert may(SEARCH, "30", f"{built}/src") == (reading.YES, f"{built}/src", "")
+    for command in (f"cat {built}/src/till.py", f"ls {built}", f"ls {built}/src"):
+        assert may(RUN, command).how == reading.ASK, command
+    assert may(SEARCH, "*.py", f"{built}/src/*.py").how == reading.ASK  # there it only gets the pattern
+    # Through a link in a worktree to a folder that's open, and to one that holds the worktree.
+    assert may(RUN, f"cat {built}/to-papers/costs.md", folder=ours / "papers").how == reading.ASK
+    assert may(READ, f"{built}/to-papers/costs.md", folder=ours / "papers").place == f"{ours}/papers/costs.md"
+    assert may(RUN, f"cat {built}/src/till.py", folder=ours).how == reading.ASK
+    assert may(RUN, f"cat {ours}/papers/costs.md", folder=ours / "papers").how == reading.YES
+
+
+def test_a_repository_that_is_no_worktree_is_like_any_other_folder(ours):
+    """Such as private papers kept in git. No builder writes there."""
+    assert (ours / "papers/.git").is_dir()
+    if sys.platform != "win32":
+        assert how(ours, RUN, "cat OURS/papers/costs.md").how == reading.YES
+
+
+def test_a_lead_asks_about_a_command_in_a_worktree_that_ae_gave_out(bench, lead, ours, monkeypatch):
+    opens(bench)
+    command = f"cat {ours}/papers/costs.md"
+    if sys.platform != "win32":
+        assert goes_through(bench, command)
+    monkeypatch.setattr(bench.store, "tasks", lambda project=None: [{"worktree": str(ours / "papers")}, {"worktree": ""}])
+    assert not goes_through(bench, command) and goes_through(bench, str(ours / "papers/costs.md"), READ)
+
+
 def test_nothing_else_an_agent_can_ask_goes_through(ours):
     for what in (sessions.EDIT, sessions.WEB, sessions.HELPER, sessions.OTHER):
         assert how(ours, what, "OURS/papers/costs.md", "OURS/papers").how == reading.ASK

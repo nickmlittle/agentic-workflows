@@ -170,7 +170,7 @@ def opened(folders: Sequence[str]) -> list[str]:
         + "\n".join(f"- {folder}" for folder in folders)
         + "\nThere, use your own tools for reading and searching, with whole paths, and nobody is asked. Don't join commands for it. If you only "
         "have commands, run one at a time: `cat`, `head`, `tail`, `wc` or `ls`, with whole paths and no `*`. All else there "
-        "is still a question, git included. Files with sign-ins and keys stay shut. Don't look for a way around that."]
+        "is still a question: git, and every command in a worktree. Files with sign-ins and keys stay shut. Don't look for a way around that."]
 
 
 NONE_OPEN = "No folder outside the project is open to you any more. Each look outside is a question to the owner again."
