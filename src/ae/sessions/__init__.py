@@ -129,6 +129,11 @@ class Limits:
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
     writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time
     sandbox: Sandbox | None = None  # then this says where it writes, and it gets none of the owner's add-ons
+    # What stays shut in some folders besides its own, also after a yes: the names of files, and of folders. Only for
+    # a tool that takes such rules, and it goes by them from its start on.
+    shut_in: Sequence[Path] = ()
+    shut_files: Sequence[str] = ()
+    shut_folders: Sequence[str] = ()
     # For a tool without one on this system: the commands that need no question.
     unasked: Callable[[str], bool] = lambda command: False
 
@@ -178,6 +183,7 @@ class Answer:
 
     yes: bool | None = None
     note: str = ""  # with a no: why, or what to do instead
+    place: str = ""  # with a yes to reading or searching: where that really is, so that no link is followed
     # Question -> the labels chosen, or the owner's own words.
     choices: Mapping[str, Sequence[str]] = field(default_factory=dict)
 

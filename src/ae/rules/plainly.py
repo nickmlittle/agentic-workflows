@@ -58,6 +58,7 @@ PLACE = re.compile(r"(?<![\w.~/\\-])(?:~|\.\.(?![\w.])|/(?=[\w.*])|[A-Za-z]:[\\/
 PAGES = ("head", "tail")
 PLAIN = {"cat": SHOWS, "ls": LISTS, "wc": COUNTS}
 SEARCHERS = ("grep", "egrep", "fgrep", "rg")
+NAMES_ONLY = ("ls", "find")  # these show what files are called, and nothing of what's in them
 SHORT = re.compile(r"-[A-Za-z]+\d*|-\d+")
 NUMBER = re.compile(r"[+-]?\d+[A-Za-z]?")
 ODD_WORD = re.compile(r"=|(?:.*/)?\.{1,2}[*?]")  # to zsh it's a program's own file, and to bash the folder above too
@@ -100,13 +101,25 @@ class Word(NamedTuple):
     quoted: bool = False
 
 
+class Read(NamedTuple):
+    """One place that a command, or an agent's own tool, looks in."""
+
+    program: str
+    at: str  # the folder it's in by then
+    word: str
+
+
 class Unclear(Exception):
     """It isn't surely one that only looks."""
 
 
-def command(text: str, folder: str, places: Places) -> Row:
-    """`looks` is whether it surely only looks, as it's written. `outside` are the folders that it names."""
+def command(text: str, folder: str, places: Places, reads: list[Read] | None = None) -> Row:
+    """`looks` is whether it surely only looks, as it's written. `outside` are the folders that it names.
+
+    `reads` gets each place that it looks in. Only if `looks`, that's surely all of them.
+    """
     outside: list[str] = []
+    reads = [] if reads is None else reads
 
     def names(at: str, *words: str) -> bool:
         """Notes what's outside of these. Whether that's surely all."""
@@ -120,6 +133,7 @@ def command(text: str, folder: str, places: Places) -> Row:
     parts = _parts(text) if len(text) <= LONGEST_LINE and len([one for one in text.split() if GLOB.search(one)]) <= MOST_GLOBS else None
     if parts is None or not _surely_goes([(joined, words[0].text) for joined, words in parts]):
         names(folder, *map(before_globs, _look_like_places(text[:LONGEST_LINE])))
+        reads += [Read("", folder, one) for one in _look_like_places(text[:LONGEST_LINE])]
         return _told([[_ae(UNCLEAR)]], outside, False)
     lines: list[Line] = []
     at, looks, said = folder, bool(parts), False
@@ -138,6 +152,7 @@ def command(text: str, folder: str, places: Places) -> Row:
                     raise Unclear
                 line, read = _look(words, joined == "|")
                 said = said or not line
+                reads += [Read(words[0].text, at, one) for one in read]
                 if not names(at, *read):
                     raise Unclear
                 if words[0].text == "git" and any(places.outside(at, one).folders for one in (".", *_git_folders(words))):
@@ -145,6 +160,7 @@ def command(text: str, folder: str, places: Places) -> Row:
         except Unclear:
             whole = " ".join(word.text for word in words)
             names(at, *map(before_globs, _look_like_places(whole)))
+            reads += [Read("", at, one) for one in _look_like_places(whole)]
             shown = whole if whole in text else words[0].text
             looks, line = False, [_ae(UNKNOWN), _its(Word(shown))]
         lines += [one for one in (line, more) if one and one not in lines]
@@ -316,6 +332,7 @@ def _search(program: str, rest: Sequence[Word], piped: bool) -> tuple[Line, list
     read = _texts([*others, *given.get("f", ())])
     if piped and not others:
         return [], read
+    read += [] if others else ["."]
     where = _them(others) if others else [_ae(HERE)]
     if lists:
         return [_ae(LISTS), *where], read
@@ -336,7 +353,7 @@ def _find(rest: Sequence[Word]) -> tuple[Line, list[str]]:
                 raise Unclear
             value = left.pop(0)
             read += [value.text] if option == "-newer" else []
-    return [_ae(FINDS), *(_them(folders) or [_ae(HERE)])], [*_texts(folders), *read]
+    return [_ae(FINDS), *(_them(folders) or [_ae(HERE)])], [*(_texts(folders) or ["."]), *read]
 
 
 def _git(rest: Sequence[Word]) -> tuple[Line, list[str]]:

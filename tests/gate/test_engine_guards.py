@@ -156,6 +156,35 @@ def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
     assert approved.open_questions() and len(session.answered) == 1
 
 
+@pytest.fixture
+def papers(approved, tmp_path):
+    """A folder outside the project that the owner opened for its lead."""
+    folder = tmp_path.resolve() / "papers"
+    folder.mkdir()
+    (folder / "costs.md").write_text("30", encoding="utf-8")
+    asks = sessions.Asks("q", sessions.PERMISSION, sessions.READ, str(folder / "costs.md")).as_data()
+    row = approved.store.begin_session(approved.work.task["conversation"], "claude")["id"]
+    approved.store.record(row, {**asks, "opens": str(folder)})
+    approved.answer("permission", "opens")
+    assert len(approved.store.state()["opened"]) == 1
+    return folder
+
+
+def test_a_folder_that_the_lead_may_read_in_is_not_open_to_a_worker(approved, papers):
+    session = works_on(approved)
+    session.asks(str(papers / "costs.md"), sessions.READ)
+    approved.until(lambda: approved.open_questions() or session.answered)
+    (one,) = approved.open_questions()
+    assert not session.answered and "opens" not in one["about"] and "opens" not in [option["id"] for option in one["options"]]
+
+
+def test_neither_a_builder_nor_a_reviewer_starts_with_it(approved, papers):
+    approved.goes_on()
+    assert {one.start.limits.edits for one in approved.tools.opened} == {True, False}
+    for one in approved.tools.opened:
+        assert one.start.limits.shut_in == one.start.limits.may_read == () and str(papers) not in one.start.instructions
+
+
 def test_a_yes_for_good_in_another_project_does_not_count_here(approved, home):
     store = approved.store
     other = store.make_project("Pond", [str(home)])["conversation"]["id"]

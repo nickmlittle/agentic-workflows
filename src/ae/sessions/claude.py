@@ -258,7 +258,7 @@ class ClaudeSession(Session):
             chosen = {question: ", ".join(words) for question, words in answer.choices.items()}
             result = PermissionResultAllow(updated_input={**given, "answers": chosen})
         else:
-            result = PermissionResultAllow(updated_input=dict(given))
+            result = PermissionResultAllow(updated_input={**given, **_at(asked, given, answer.place)})
         waiting = self._waiting.pop(asked.id)
 
         def settle() -> None:
@@ -616,6 +616,9 @@ def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
         return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
         deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
+    for folder in map(_place, map(_real, start.limits.shut_in)):
+        deny += [f"Read({folder}/**/{_any_case(name)})" for name in start.limits.shut_files]
+        deny += [f"Read({folder}/**/{_any_case(name)}/**)" for name in start.limits.shut_folders]
     # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
     ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
     ask += [] if start.limits.edits else HELPERS  # for `_may_it`
@@ -764,12 +767,24 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
     return Asks(id, PERMISSION, what, about, detail, where=_where(tool, given) if what == SEARCH else "")
 
 
+def _at(asked: Asks, given: Mapping[str, Any], place: str) -> dict[str, str]:
+    """What it asked for, by the place where that really is."""
+    if not place or asked.what not in (READ, SEARCH):
+        return {}
+    if asked.what == READ:
+        return {"file_path": place}
+    if asked.where == str(given.get("path") or ""):
+        return {"path": place}
+    folder, name = os.path.split(place)  # `Glob` had it in what it looks for, and `path` has to be a folder
+    return {"path": folder, "pattern": name}
+
+
 def _where(tool: str, given: Mapping[str, Any]) -> str:
     """The folder that it searches. What it looks for with `Glob` can begin with one itself."""
     pattern, path = str(given.get("pattern") or "") if tool == "Glob" else "", str(given.get("path") or "")
     if re.match(r"[/~\\]|[A-Za-z]:", pattern):
         return pattern
-    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern else path
+    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern or ".." in pattern else path
 
 
 def _words(content: Any) -> str:

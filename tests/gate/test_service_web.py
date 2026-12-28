@@ -188,6 +188,7 @@ EVERY_REQUEST = [
     ("GET", "building?project={project}", None),
     ("POST", "anyway", {"decision": "{decision}"}),
     ("POST", "switch_off", {"project": "{project}"}),
+    ("POST", "close_folder", {"project": "{project}", "folder": "/ours/papers"}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
     ("POST", "drop", {"task": "{task}"}),

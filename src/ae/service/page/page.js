@@ -6,6 +6,7 @@ import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
 import * as switches from './switch.js';
+import * as folders from './folders.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -46,7 +47,7 @@ const keep = (name, one) => { const had = kept[name].get(one.id); if (!had || !(
 function merge(changes) {
   rev = changes.rev;
   for (const name of Object.keys(kept)) for (const one of changes[name] || []) keep(name, one);
-  for (const one of changes.switches || []) keep('decisions', one);
+  for (const one of [...changes.switches || [], ...changes.opened || []]) keep('decisions', one);
   for (const one of changes.entries || []) {
     if (!talks.has(one.conversation)) talks.set(one.conversation, { entries: new Map(), earlier: 0, more: false });
     talks.get(one.conversation).entries.set(one.id, one);
@@ -237,10 +238,10 @@ const DRAW = {
   me: (it) => h('div', { class: 'said me', title: clock(it.at) }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text)),
   lead: (it, p, its) => h('div', { class: 'said', title: clock(it.at) }, h('span'), its?.worker ? prose(it.text, { live: it.live }) : fromLead(it)),
   act(it, p, its) {
-    const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : '✓'); // ✓ at a piece of work is for what ae checked
+    const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : it.steps.length && it.steps.every(rules.keptShut) ? '-' : '✓'); // ✓ at a piece of work is for what ae checked
     if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
     const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
-    return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out))))))));
+    return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out)))))), it.steps.map(rules.keptShut).filter((name, i, all) => name && all.indexOf(name) === i).map((name) => h('div', { class: 'note' }, 'ae kept ', h('code', {}, name), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.'))));
   },
   note(it, p) {
     const [mark, usual] = NOTES[it.how] || NOTES.failed, words = p.session?.tool === 'codex' ? usual.replace('Claude Code', 'Codex') : usual;
@@ -268,11 +269,11 @@ function drawAsk(it, p, its = {}) {
   if (decision.state === 'answered') {
     const no = decision.choices?.[0] === 'no';
     if (kind === 'trust' && no) return marked('-', '', h('div', { class: 'note' }, `You don't trust ${folder}, so there's no lead here. What you write is kept.`, p.trust === decision && button('Ask me again', again)));
-    const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
-    return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
+    const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
+    return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, about.opens && decision.choices?.[0] === 'opens' && h('p', { class: 'muted' }, 'The folder: ', h('code', {}, homeless(about.opens))), decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
   const writes = about.what === 'edit', line = (one) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, one.replace(/^[-+]/, '') || ' ');
-  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, no: kind === 'permission' && (about.what === 'edit' && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
+  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, opens: about.opens && ['For good: all that\'s in ', h('code', {}, homeless(about.opens)), ', also what\'s added later. Only this project\'s lead, and only reading. What it reads goes to the company of its AI tool. Files that usually hold sign-ins and keys, by their names, stay shut. You can take it back at the top of this page.'], no: kind === 'permission' && (about.what === 'edit' && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
   const detail = (one) => (decision.kind === 'question' ? one.detail : small_[one.id]);
   const label = (one) => (kind === 'permission' ? { yes: about.what === 'edit' ? 'Yes, write it' : 'Yes, this once' }[one.id] || one.label : one.label);
   const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
@@ -281,11 +282,12 @@ function drawAsk(it, p, its = {}) {
   return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
 }
 /** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */
-function drawPlainly({ what, plainly }) {
+function drawPlainly({ what, plainly, may_show: shows }) {
   if (!plainly) return null;
   const out = rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
   return [plainly.does.length > 0 && h('div', { class: 'prose' }, h('ul', {}, plainly.does.map((line) => h('li', {}, h('span', {}, spaced(line.map((one) => one.words || code(one.name)))))))),
-    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after)];
+    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after),
+    shows && h('p', { class: 'prose' }, h('b', {}, 'A yes could show it sign-ins and keys. '), 'In ', code(homeless(shows)), ' there may be files that usually hold them. ae keeps those shut when the lead reads there by itself, but can\'t for this.')];
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
 function tickBox(decision, id, ...words) {
@@ -477,7 +479,7 @@ function changed(all) {
   $('talk').hidden = !current; $('desk').hidden = !ui.desk;
   drawPlaces(every);
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); drawLog(current, all); noteSeen(); }
 }
 
 /* ---- the box and the keys ---- */
@@ -565,6 +567,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chan
 new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scroll);
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
+folders.begin({ kept, tell, changed, homeless, say });
 switches.begin({ kept, tell, answer, send, changed });
 work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();

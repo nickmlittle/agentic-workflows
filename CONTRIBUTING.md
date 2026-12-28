@@ -33,7 +33,7 @@ Only what must never go wrong, one file for each:
 | --- | --- |
 | `test_only_what_was_approved_is_merged.py`, `test_merging_guards.py`, `test_rules_*.py` | Main gets something that the owner didn't say yes to or that wasn't checked, or gets it twice. Or something goes to another place than origin |
 | `test_nothing_is_lost.py`, `test_finish_loses_nothing.py`, `test_tidying_loses_nothing.py`, `test_trying_guards.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py` | Work, files, words or records are gone |
-| `test_worker_limits.py`, `test_engine_guards.py`, `test_page_to_agents.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py`, `test_rules_plainly.py`, `test_plainly_and_a_real_shell.py`, `test_page_permission.py` | An agent does, reads or sends what it may not, or goes on after the owner stopped it. Or the owner is asked about it in words that aren't so |
+| `test_worker_limits.py`, `test_engine_guards.py`, `test_page_to_agents.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py`, `test_rules_plainly.py`, `test_plainly_and_a_real_shell.py`, `test_page_permission.py`, `test_rules_reading.py`, `test_reading_in_an_opened_folder.py` | An agent does, reads or sends what it may not, or goes on after the owner stopped it. Or the owner is asked about it in words that aren't so |
 | `test_not_in_each_others_way.py`, `test_service_sharing.py` | Two agents, or two programs, change the same thing |
 | `test_it_comes_back.py`, `test_leftovers.py` | After `ae` was ended, something is lost, done twice or doesn't go on |
 | `test_privacy_check.py` | Something personal gets into this repo |
@@ -82,7 +82,7 @@ The marks:
 | Mark | For |
 | --- | --- |
 | `timing` | What depends on how fast things go. At night it runs five times over |
-| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git a lot and what it checks is the same on every system |
+| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git or Node a lot and what it checks is the same on every system |
 | `old` | What only protects the terminal ae. Never on Linux, where that never ran. Not for new tests |
 | `unheld` | What a Mac's sandbox refuses: looking at other programs with `ps`, or having a sandbox of its own. It's skipped in there, which is where `ae` runs the checks of a change to itself, and runs everywhere else |
 
