@@ -11,7 +11,7 @@ uv run --isolated --python 3.10 pytest
 python3 scripts/privacy_check.py origin/main..HEAD
 ```
 
-`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about 45 seconds on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
+`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about 45 seconds on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. That takes just under three minutes on a Mac, with 12 at a time instead of 8. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
 
 | When | What runs |
 | --- | --- |
@@ -50,6 +50,8 @@ From a push to `Ready to merge`, and from a merge to `Main is fine`, may take th
 
 - **In the pull request:** tests that take one and a half times their budget fail their job, and nothing merges. Run it once more. If it's the same again, make them quicker.
 - **On main:** `night.py` takes the last five runs in which tests ran. If the middle one is over, it says so and ends with 1, so `Last night` is red too. Whoever sees that makes a ticket of it, with the command it gives, unless there is one.
+
+A small change gets one review, of about five minutes, on what could now go wrong without anyone noticing. Mend what it finds that matters, and don't have that reviewed again. Making a test nicer after that waits for another time, unless it hides a real fault: each new push means another round of checks.
 
 ### The night
 
