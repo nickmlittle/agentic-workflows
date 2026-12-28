@@ -4,6 +4,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -159,8 +160,9 @@ def test_very_many_in_one_folder_are_shut_as_that_folder(put, add, tree, monkeyp
     assert len(around(tree)) == 3 and tree.resolve() / "in/secrets/2/db" not in around(tree)
 
 
-def test_more_than_a_sandbox_takes_is_said(put, tree, monkeypatch):
-    monkeypatch.setattr(shut, "MOST", 1)
+@pytest.mark.parametrize("most", ["MOST", "LETTERS"])
+def test_more_than_a_sandbox_takes_is_said(put, tree, monkeypatch, most):
+    monkeypatch.setattr(shut, most, 1)
     put("a.pem"), put("b.pem")
     with pytest.raises(AeError, match="2 files in .* may hold a secret"):
         around(tree)
@@ -181,9 +183,97 @@ def test_without_git_all_of_them_are_shut(tmp_path):
     assert shut.inside(tmp_path) == [(tmp_path / "secrets.py").resolve()]
 
 
-def test_goes_by_the_ids_that_git_gives():
-    assert shut._id(b"hello\n", "a" * 40) == "ce013625030ba8dba906f756967f9e9ca394464a"
-    assert len(shut._id(b"", "a" * 64)) == hashlib.sha256().digest_size * 2
+def test_goes_by_the_ids_that_git_gives(tmp_path):
+    (tmp_path / "one").write_bytes(b"hello\n")
+    newer = hashlib.sha256(b"blob 6\0hello\n").hexdigest()
+    for ids in ({"ce013625030ba8dba906f756967f9e9ca394464a"}, {newer}):
+        assert shut._is_committed(tmp_path / "one", ids)
+    assert not shut._is_committed(tmp_path / "one", {"a" * 40}) and not shut._is_committed(tmp_path / "one", set())
+
+
+def test_a_large_file_that_git_has_is_open_too(put, add, tree, monkeypatch):
+    monkeypatch.setattr(shut, "LARGE", 5)
+    key = put("server.pem", "longer than that")
+    assert around(tree) == {key}
+    add("server.pem")
+    assert not around(tree)
+
+
+@pytest.mark.skipif(WINDOWS, reason="it has no such files")
+def test_never_waits_for_a_pipe(put, add, tree):
+    """Reading one waits until someone writes to it. A test can leave one behind, and git doesn't list it."""
+    put("till.pem")
+    add("till.pem")
+    for at in (tree, tree.parent / "shop"):
+        os.mkfifo(at / "live.key")
+    found = []
+    looks = threading.Thread(target=lambda: found.extend(around(tree)), daemon=True)
+    looks.start()
+    looks.join(20)
+    assert set(found) == {(tree / "live.key").resolve(), (tree.parent / "shop/live.key").resolve()}
+
+
+def test_what_other_tools_install_is_open_if_git_ignores_that_folder(put, tree):
+    names = ("vendor/aws/src/Credentials/credentials.json", "vendor/composer/ca-bundle/res/cacert.pem", "deps/castore/priv/cacerts.pem",
+             "ios/Pods/a/secrets.py")
+    there = {put(name) for name in names} - {(tree / names[-1]).resolve()}  # that's code
+    assert around(tree) == there
+    put(".gitignore", "/vendor/\ndeps\nPods/\n")
+    assert not around(tree)
+    assert {put("vendor/a/.env.live"), put("vendor/a/.env")} == around(tree)
+
+
+def test_ruby_installs_in_a_folder_beside_what_the_project_has(put, tree):
+    put(".gitignore", "vendor/bundle/\n")
+    put("vendor/bundle/ruby/3.4.0/gems/aws/cacert.pem")
+    key = put("vendor/server.pem")
+    assert around(tree) == {key}
+
+
+def test_a_folder_of_the_projects_own_with_such_a_name_opens_nothing(put, tree):
+    """That git ignores the one file, or the folder that it's in there, says nothing about `vendor`."""
+    put(".gitignore", "credentials.json\nkeys/\nsecrets.py\n")
+    there = {put(name) for name in ("app/vendor/credentials.json", "app/vendor/keys/live.pem", "build/credentials.json", "build/secrets.py")}
+    assert around(tree) == there
+    put("app/vendor/.git", "")  # nor that git can't tell
+    assert around(tree) == there
+
+
+def test_a_build_of_a_page_about_secrets_can_be_cleared(put, tree):
+    put(".gitignore", ".next/\n")
+    for name in ("app/secrets/page.js.nft.json", "app/credentials.rsc", "pages/secrets.json", "app/credentials/a.meta"):
+        put(f".next/server/{name}")
+    assert not around(tree)
+    assert {put(".next/standalone/.env.production"), put(".next/server.pem"), put(".next/service_account.json"),
+            put(".next/secrets/.aws/config")} == around(tree)
+
+
+def test_what_a_build_copied_of_a_shut_file_is_shut_too(put, tree):
+    """The owner's own build can read it, and `dist` in the main folder then has the real one."""
+    main = tree.parent / "shop"
+    put(".gitignore", "dist/\ncredentials.json\nsecrets.py\n", at=main)
+    names = ("conf/credentials.json", "dist/credentials.json", "conf/secrets.py", "dist/lib/secrets.py")
+    there = {put(name, at=main) for name in names}
+    assert around(tree) == there
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link needs more rights there")
+def test_what_is_installed_is_open_through_a_link_too(put, tree, tmp_path):
+    """As in a reviewer's copy, where `vendor` leads to the worktree's."""
+    put(".gitignore", "vendor/\n", at=tree.parent / "shop")
+    put("vendor/a/cacert.pem", at=tree.parent / "shop")
+    (tree / "vendor").symlink_to(tree.parent / "shop/vendor")
+    assert not around(tree)
+    (tree / "deps").symlink_to(tmp_path / "deps")
+    assert around(tree) == set() and {put("deps/cacert.pem", at=tmp_path)} == around(tree)  # no git there that says so
+
+
+def test_an_env_file_in_a_language_is_shut_until_git_has_it(put, add, tree):
+    there = {put(".env.php"), put(".env.local.php"), put(".env.js")}
+    put("config/prod.env.js")  # that's Vue's, and code
+    assert around(tree) == there
+    add(".")
+    assert not around(tree)
 
 
 @pytest.mark.skipif(WINDOWS or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="nothing is shut to it")

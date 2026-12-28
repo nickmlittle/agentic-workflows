@@ -35,8 +35,15 @@ CODE = frozenset(
     "py pyi js mjs cjs jsx ts mts cts tsx vue svelte java kt kts scala groovy go rs rb php c h cc cpp hpp cs fs vb "
     "swift m mm dart ex exs erl hs clj lua pl r jl tf graphql proto css scss html md mdx rst "
     "class o obj pyc pyo map".split())
-# Where a build puts code that it made of the project's own. git usually ignores all of it.
-BUILT = ("dist", "build", "out", "target", "obj", "coverage", ".next", ".nuxt", ".output", ".svelte-kit", ".turbo", ".tox", ".nox")
+# Where a build puts what it made of the project, and where other tools install packages. They only count as that if git
+# ignores the whole folder, as they can also be the project's own.
+BUILT = ("dist", "build", "_build", "out", "target", "obj", "coverage", ".next", ".nuxt", ".output", ".svelte-kit", ".turbo",
+         ".tox", ".nox")
+VENDORED = ("vendor", "deps", "pods", "carthage", "bower_components")
+# In what was built, these can come from a page called `/secrets`. A build has to be able to clear them.
+WORDS = ("credentials", "credentials.*", "*credential*.json", "*credentials*.y*ml", "secret.*", "secrets.*", "*.secret",
+         "*.secrets", "*secrets*.json", "*secrets*.y*ml")
+CLEAR = re.compile("|".join(translate(one) for one in NAMES if one not in WORDS))
 
 # By these names a sandbox shuts them also where ae doesn't look at each file, such as in another project, and if one is
 # added later. An AI tool's own can't take "every `.env.*` but the examples", so for those it's the usual ends.
@@ -59,9 +66,10 @@ def _is_named(folder: str) -> bool:
     return bool(ANY.match(folder))
 
 
-def may_hold(name: str, ignored: bool = False, packages: bool = False) -> bool:
+def may_hold(name: str, ignored: bool = False, packages: bool = False, made: str = "") -> bool:
     """Whether this file of a project may hold one. `ignored` is whether git ignores it there, or for what Python
-    keeps of a file whether it ignores that one: see `source_of`. `packages` is for installed ones to count too."""
+    keeps of a file whether it ignores that one: see `source_of`. `packages` is for installed ones to count too.
+    `made` is the one of `made_in` that git ignores, if any."""
     *folders, last = _parts(name)
     if not packages and is_installed(folders):
         return False
@@ -71,10 +79,28 @@ def may_hold(name: str, ignored: bool = False, packages: bool = False) -> bool:
             return may_hold("/".join(after), ignored, packages)
     if not usual(name):
         return False
+    code = last.rpartition(".")[2] in CODE and not last.startswith(".env.")  # some frameworks keep them in `.env.php`
+    if made and not usual(f"{made}/"):
+        if last.endswith(EXAMPLES):
+            return False
+        within = _parts(name)[len(_parts(made)):]
+        if _parts(made)[-1] not in BUILT:
+            return any(part.startswith(".env") for part in within)
+        return not code and any(CLEAR.match(part) or part in FOLDERS and part != "secrets" for part in within)
     if last.endswith(EXAMPLES):
         return ignored
-    code = last.rpartition(".")[2] in CODE
-    return not code or ignored and not any(folder in BUILT for folder in folders)
+    return not code or ignored
+
+
+def made_in(name: str) -> list[str]:
+    """The folders above it that can be for what was built or installed, as far as their names say."""
+    parts, found = name.split("/"), []
+    for at, part in enumerate(parts[:-1], 1):
+        if part.lower() in (*BUILT, *VENDORED):
+            found.append("/".join(parts[:at]))
+            if part.lower() == "vendor" and parts[at].lower() == "bundle" and at < len(parts) - 1:
+                found.append("/".join(parts[:at + 1]))  # of Ruby, beside what the project has in `vendor` itself
+    return found
 
 
 def is_installed(folders: Sequence[str]) -> bool:

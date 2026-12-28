@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
+from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -21,20 +23,24 @@ from ae.rules import secrets
 from ae.worktrees import _ask, _git_folders
 
 OWN = ".git"
+ANYTHING = "ae-asks-about-this"  # no file: whether git would ignore any in that folder
 MANY = 100  # in one folder for secrets. Then the folder is shut, and not each file
-MOST = 2_000  # places. A sandbox takes only so much
+# As tried with Codex 0.180.0 on a Mac, which takes the least: over 650 places with short names, and 400 with long ones.
+MOST = 500  # places
+LETTERS = 150_000  # of all places together
+LARGE = 10_000_000  # bytes. Of a larger file ae only looks for exactly the same content
 BEHIND_A_LINK = 20_000  # files that ae looks at in a folder outside, as a link can lead to a whole disk
 
 
 def around(folder: Path) -> list[Path]:
     """In this worktree, and in the project's main folder, which an agent and the checks can read too."""
     folder = folder.resolve()
-    main = _main_of(folder)
+    main = main_of(folder)
     found = list(dict.fromkeys([*inside(folder, main), *(inside(main) if main and main != folder else ())]))
-    if len(found) > MOST:
+    if len(found) > MOST or sum(len(str(one)) for one in found) > LETTERS:
         raise AeError(f"{len(found):,} files in {folder} and its main folder may hold a secret, by their names. That's more "
                       "than a sandbox can shut, so nothing runs there.",
-                      "Commit those that hold none, or put them together in a folder called `secrets`.")
+                      "Commit those that hold none, or keep the others outside of the project.")
     return found
 
 
@@ -55,6 +61,13 @@ def inside(folder: Path, main: Path | None = None) -> list[Path]:
     return list(shut)
 
 
+def by_name(folder: Path) -> list[Path]:
+    """The `.env` files in there that are shut by their names alone, also if git has them."""
+    folder = folder.resolve()
+    return [folder / inside / name for inside, name, _ in _walk(folder)
+            if any(fnmatchcase(name.lower(), one) for one in secrets.ENV_FILES)]
+
+
 def of(names: Iterable[str], folder: Path, main: Path | None = None, packages: bool = False) -> list[str]:
     """Those of these files in this folder that may hold a secret, by their names. What git can't tell of, such as code
     in a submodule, counts as ignored: a `.git` that an agent put there would look the same."""
@@ -63,10 +76,30 @@ def of(names: Iterable[str], folder: Path, main: Path | None = None, packages: b
               and secrets.may_hold(name, True, packages)}
     asked = list(dict.fromkeys(unsure.values()))
     ignored = _ignored(folder, asked) | (_ignored(main, asked) if main and main != folder else set())
-    return [name for name in names if secrets.may_hold(name, unsure.get(name) in ignored, packages)]
+    made = {} if packages else _made(names, folder, main)
+    found = {name for name in names if secrets.may_hold(name, unsure.get(name) in ignored, packages, made.get(name, ""))}
+    # A build of the owner's own can have put a copy of a shut file there, with the real thing in it.
+    shut = {_last(name) for name in found if name not in made}
+    return [name for name in names if name in found or name in made and _last(name) in shut
+            and _last(made[name]) in secrets.BUILT]
 
 
-def _main_of(folder: Path) -> Path | None:
+def _made(names: Iterable[str], folder: Path, main: Path | None) -> dict[str, str]:
+    """Those in a folder for what was built or installed that git ignores as a whole, with that folder. That one file in
+    it is ignored says nothing, and here what git can't tell of doesn't count."""
+    can = {name: found for name in names if (found := secrets.made_in(name))}
+    asked = list(dict.fromkeys(f"{one}/{ANYTHING}" for found in can.values() for one in found))
+    ignored = _ignored(folder, asked, unsure=False)
+    ignored |= _ignored(main, asked, unsure=False) if main and main != folder else set()
+    first = {name: next((one for one in found if f"{one}/{ANYTHING}" in ignored), "") for name, found in can.items()}
+    return {name: one for name, one in first.items() if one}
+
+
+def _last(name: str) -> str:
+    return name.rpartition("/")[2].lower()
+
+
+def main_of(folder: Path) -> Path | None:
     _, shared = _git_folders(folder) or (None, None)
     return shared.parent.resolve() if shared and shared.name == OWN else None
 
@@ -87,8 +120,10 @@ def _named(folder: Path) -> tuple[list[str], list[Path]]:
         if not is_folder:
             outside += [real] * secrets.may_hold(f"{real.parent.name}/{real.name}")
         else:
+            # Such as `vendor` in a reviewer's copy, which is a link to the worktree's.
+            made = real.name if _made([f"{real.name}/x"], real.parent, None) else ""
             there = (f"{at}{each}" for at, each, _ in islice(_walk(real), BEHIND_A_LINK))
-            outside += [(real / one).resolve() for one in there if secrets.may_hold(f"{real.name}/{one}")]
+            outside += [(real / one).resolve() for one in there if secrets.may_hold(f"{real.name}/{one}", made=made)]
     return named, [one for one in outside if one != folder and one not in folder.parents and folder not in one.parents]
 
 
@@ -139,26 +174,34 @@ def _is_committed(path: Path, committed: set[str]) -> bool:
     """Also in a file of another name, as a build copies some."""
     if not committed:
         return False
+    kind = hashlib.sha256 if len(next(iter(committed))) == 64 else hashlib.sha1
     try:
-        there = path.read_bytes()
+        # A pipe would have ae wait for whoever writes to it, which may be nobody. So it's never waited for, nor read.
+        with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as file:
+            there = os.fstat(file.fileno())
+            if not stat.S_ISREG(there.st_mode):
+                return False
+            if there.st_size > LARGE:
+                same = kind(b"blob %d\0" % there.st_size)
+                while some := file.read(1_000_000):
+                    same.update(some)
+                return same.hexdigest() in committed
+            content = file.read(LARGE + 1)
     except OSError:
         return False
-    like = next(iter(committed))
     # git may write other ends of lines than it keeps.
-    return bool({_id(there, like), _id(there.replace(b"\r\n", b"\n"), like)} & committed)
+    return any(kind(b"blob %d\0" % len(one) + one).hexdigest() in committed
+               for one in (content, content.replace(b"\r\n", b"\n")))
 
 
-def _id(content: bytes, like: str) -> str:
-    kind = hashlib.sha256 if len(like) == 64 else hashlib.sha1
-    return kind(b"blob %d\0" % len(content) + content).hexdigest()
-
-
-def _ignored(folder: Path, names: list[str]) -> set[str]:
-    """Which of these git ignores there, also if it follows them. One that it can't tell of counts as ignored."""
+def _ignored(folder: Path, names: list[str], unsure: bool = True) -> set[str]:
+    """Which of these git ignores there, also if it follows them. `unsure` is for one that it can't tell of."""
     if not names:
         return set()
     said = process.run(["git", "-c", "core.fsmonitor=false", "check-ignore", "--no-index", "-z", "--stdin"], cwd=folder,
                        text="".join(f"{name}\0" for name in names))
     if said.returncode in (0, 1):
         return {name for name in said.stdout.split("\0") if name}
-    return {names[0]} if len(names) == 1 else {one for name in names for one in _ignored(folder, [name])}
+    if len(names) == 1:
+        return set(names) if unsure else set()
+    return {one for name in names for one in _ignored(folder, [name], unsure)}

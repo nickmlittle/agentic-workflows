@@ -183,8 +183,10 @@ def _run(
 def _why_shut(said: str, folder: Path, closed: Sequence[Path]) -> str:
     """Which of the files that ae shut can be why it failed: those it names, or else those in there if it was refused
     something."""
+    refused = REFUSED.search(said)
+    closed = dict.fromkeys([*closed, *(shut.by_name(folder) if refused else ())])
     names = [one.name for one in closed if re.search(rf"(?<![\w.-]){re.escape(one.name)}(?![\w-])", said)]
-    if not names and REFUSED.search(said):
+    if not names and refused:
         names = [one.relative_to(folder).as_posix() for one in closed if folder in one.parents]
     names = list(dict.fromkeys(names))
     if not names:
@@ -262,10 +264,11 @@ def _profile(folder: Path, cache: Path, temporary: Path, network: bool, closed: 
         f"(deny file-write* {_in(folder / '.git')})",
         f"(deny file-write-unlink {' '.join(f'(literal {_quoted(one)})' for one in (folder, cache, *stays))})",
         f"(deny file-read* file-write* {_in(*hides, *(path.resolve() for path in hides))})",
-        # Nor by another name. One rule each, as it can't read a very long one.
-        *(f"(deny file-read* file-write-unlink {_named(name)})" for name in (".env", ".envrc")),
+        # Nor by another name. One rule each, as it can't read a very long one. In the project `closed` has the others,
+        # without what git has.
+        *(f"(deny file-read* file-write-unlink {_named(name)})" for name in secrets.ENV_FILES),
         "(deny file-read* file-write-unlink (require-all "
-        f"{_named('.env.*')} {' '.join(f'(require-not {_named(one)})' for one in (f'.env*{end}' for end in secrets.EXAMPLES))}))",
+        f"{' '.join(f'(require-not {_in(one)})' for one in (folder, shut.main_of(folder)) if one)} {_named('.env.*')} {' '.join(f'(require-not {_named(one)})' for one in (f'.env*{end}' for end in secrets.EXAMPLES))}))",
         *(f"(deny file-read* file-write-unlink {_in(file)})" for file in closed),
         # Tests make such files, and talk to their own programs through one.
         f"(allow file-read* file-write-unlink {_in(temporary)})",

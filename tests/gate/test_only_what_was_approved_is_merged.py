@@ -426,6 +426,30 @@ def test_work_from_before_ae_looked_for_them_is_looked_at_again_before_it_is_mer
     assert world.main() != main
 
 
+def test_work_from_before_ae_looked_for_them_is_looked_at_again_before_the_question(world, monkeypatch):
+    builds, again = world.builds, []
+
+    def with_one(session, stage, **report):
+        (session.start.folder / "server.pem").write_text("made-up", encoding="utf-8")
+        world.git_add(session.start.folder) if stage == "build" else None
+        builds(session, stage, **report)
+
+    kind = world.store.__class__
+    saw, look, older = kind.saw, merging.Merging.look_for_secrets, _without_the_names(kind.saw)
+
+    def looks(self, task):
+        again.append(task)
+        return look(self, task)
+
+    monkeypatch.setattr(kind, "saw", lambda *given: (saw if again else older)(*given))
+    monkeypatch.setattr(merging.Merging, "look_for_secrets", looks)
+    world.builds = with_one
+    world.at("agreed")
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.question("merge")["about"]["secrets"] == [{"name": "server.pem", "gone": False}]
+
+
 def _without_the_names(saw):
     def older(store, task, kind, sha, passed, data, *more):
         return saw(store, task, kind, sha, passed, {name: value for name, value in data.items() if name != "secrets"}, *more)

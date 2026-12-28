@@ -328,6 +328,35 @@ def test_cannot_read_a_file_that_usually_holds_secrets(refused, run, tree, home)
 
 @only_on_a_mac
 @pytest.mark.unheld
+def test_cannot_read_those_of_the_main_folder_either(tmp_path, refused, run, tree):
+    main, there = tmp_path / "pond", tree
+    subprocess.run(["git", "init", "-q", main], check=True)
+    for words in (["config", "user.name", "a"], ["config", "user.email", "a@b"], ["commit", "-q", "--allow-empty", "-m", "One"],
+                  ["worktree", "add", "-q", there / "in"]):
+        subprocess.run(["git", *words], cwd=main, check=True, capture_output=True)
+    (main / "prod.env").write_text("KEY=secret", encoding="utf-8")
+    (main / "plain.txt").write_text("a", encoding="utf-8")
+    assert checks.run(f'cat "{main}/plain.txt"', there / "in", tmp_path / "cache").passed
+    ran = checks.run(f'cat "{main}/prod.env"', there / "in", tmp_path / "cache")
+    assert ran.code and "not permitted" in ran.said and "KEY" not in ran.said and "prod.env" in ran.why
+
+
+@only_on_a_mac
+@pytest.mark.unheld
+def test_an_env_file_that_git_has_is_open_unless_its_name_is_a_usual_one(run, tree):
+    """The checks go by the same rule as an agent. If a usual one is why they fail, that's said too."""
+    for name in (".env.defaults", ".env.js", ".env.schema", ".env.test"):
+        (tree / name).write_text("KEY=made-up", encoding="utf-8")
+    for words in (["add", "-f", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "Tests"]):
+        subprocess.run(["git", *words], cwd=tree, check=True)
+    assert run("cat .env.defaults .env.js .env.schema").passed
+    for command in ("cat .env.test", "cat .env.t* 2>/dev/null || echo PermissionError; exit 1"):
+        ran = run(command)
+        assert not ran.passed and ".env.test" in ran.why and ".env.js" not in ran.why, ran
+
+
+@only_on_a_mac
+@pytest.mark.unheld
 def test_says_which_file_was_shut_if_that_can_be_why_they_fail(run, tree):
     (tree / "server.pem").write_text("secret", encoding="utf-8")
     for command in ("cat server.pem", "cat *.pem 2>/dev/null || echo PermissionError; exit 1"):

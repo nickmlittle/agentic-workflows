@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -167,6 +168,14 @@ def test_codex_does_not_take_a_folder_with_brackets_for_a_pattern(start, tree):
     (tree / "app/[id]/server.pem").write_text("made-up", encoding="utf-8")
     files = codex._profile(start(), "x", Path("codex"))["permissions"]["x"]["filesystem"]
     assert [one for one in files if "app" in one and one.endswith("server.pem") and "[[]id]" in one and files[one] == "deny"]
+
+
+def test_codex_does_not_take_a_projects_own_folder_for_a_pattern_either(start, monkeypatch, tmp_path):
+    began = start()
+    box = replace(began.limits.sandbox, hides_in=(tmp_path / "shop [2]",))
+    began = replace(began, limits=replace(began.limits, sandbox=box))
+    files = codex._profile(began, "x", Path("codex"))["permissions"]["x"]["filesystem"]
+    assert [one for one in files if one.endswith("/shop [[]2]/**/.env")] and not [one for one in files if "/shop [2]/**" in one]
 
 
 def test_a_reviewer_in_a_copy_reads_none_in_the_worktree_either(start, tree, tmp_path):
