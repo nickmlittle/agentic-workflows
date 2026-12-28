@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 LABEL = "ae.try-docker"
+FETCHED = "ae.try-docker.fetched"  # what the image was made from, if that wasn't there before
 IMAGE = "ae-try-docker"
 BASE = "python:3.12-slim-bookworm"
 WITHIN = 10 * 60
@@ -158,8 +159,12 @@ can("see other programs", lambda: [one for one in os.listdir("/proc") if one.isd
 ''',
 }
 ALLOWED = {"write in its own folder"}
-# What the same tries can do in a container as Docker makes it, so that a "cannot" means something.
-ALLOWED_OPEN = {"reach the internet", "look up a name", "reach a server on the laptop"}
+# What the same tries can do in a container as Docker makes it, with a made-up home folder and variable put
+# in, so that a "cannot" means something. The others have nothing to compare with.
+ALLOWED_OPEN = {
+    "reach the internet", "look up a name", "reach a server on the laptop", "see the owner's home folder", "see any folder of the laptop",
+    "read the owner's variables", "find a sign-in", "be root, or have any of its rights", "change the system it runs on",
+}
 
 wrong: list[str] = []
 
@@ -207,8 +212,8 @@ class Run:
         said = self.program.stdout.read().decode(errors="replace")
         code = self.program.wait()
         late.cancel()
-        said, _, peak = said.partition(MARK)
-        return Ran(code, said.strip(), time.monotonic() - self.began, int(peak or 0) // 2**20)
+        said, _, peak = said.rpartition(MARK) if MARK in said else (said, "", "")
+        return Ran(code, said.strip(), time.monotonic() - self.began, (int(peak) if peak.strip().isdigit() else 0) // 2**20)
 
     def stop(self) -> None:
         docker("kill", self.name, check=False)
@@ -217,7 +222,9 @@ class Run:
         return bool(docker("ps", "--all", "--quiet", "--filter", f"name=^{self.name}$"))
 
     def began_its_work(self) -> bool:
-        return "sleep 301" in docker("top", self.name, check=False)
+        """Both of its programs run. The shell's own line has the same words in it."""
+        lines = docker("top", self.name, "-eo", "pid,args", check=False).splitlines()
+        return sum(line.split()[1:] == ["sleep", "301"] for line in lines) == 2
 
 
 def pack(project: Path, place: Path) -> bytes:
@@ -245,6 +252,7 @@ def make_image(packages: list[str]) -> None:
     """With network, but before any of the project's code is there. Not `docker build`, as its cache would stay."""
     label = f"{LABEL}={' '.join(packages)}"
     if docker("images", "--quiet", "--filter", f"label={label}", IMAGE):
+        fetched.extend(docker("image", "inspect", "--format", f'{{{{index .Config.Labels "{FETCHED}"}}}}', IMAGE).split())
         return print("  It's there from the last time")
     if not docker("images", "--quiet", BASE):
         began = time.monotonic()
@@ -255,7 +263,7 @@ def make_image(packages: list[str]) -> None:
     name = f"{IMAGE}-{uuid.uuid4().hex[:8]}"
     try:
         docker("run", "--name", name, "--label", LABEL, "--env", "PLAYWRIGHT_BROWSERS_PATH=/browsers", BASE, "sh", "-c", SETUP, "sh", *packages)
-        docker("commit", "--change", f'LABEL {LABEL}="{" ".join(packages)}"', name, IMAGE)
+        docker("commit", "--change", f'LABEL {LABEL}="{" ".join(packages)}" {FETCHED}="{" ".join(fetched)}"', name, IMAGE)
     finally:
         docker("rm", "--force", name, check=False)
     size = int(docker("image", "inspect", "--format", "{{.Size}}", IMAGE)) / 10**6
@@ -271,12 +279,15 @@ def try_checks(commands: list[str], packed: bytes) -> None:
         all_of_them = list(pool.map(lambda command: Run(command, packed).end(), commands))
     for command, ran in zip(commands, all_of_them):
         say(ran.code == 0, f"{command}: {ran.seconds:.1f} s, {ran.memory} MB")
-        print("       " + (ran.said[-3000:] if ran.code else ran.said.splitlines()[-3] if ran.said.count("\n") > 2 else ran.said))
+        print("       " + (ran.said[-3000:] if ran.code else ", ".join([line for line in ran.said.splitlines() if line][-2:])))  # also how many were skipped
     began = Run("true", packed).end()
     print(f"  With nothing to do, a container takes {began.seconds:.1f} s")
 
 
-def try_to_get_out(packed: bytes) -> None:
+def try_to_get_out(packed: bytes, home: Path) -> None:
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "made-up").write_text("made-up")
+
     class Ours(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             self.send_response(200)
@@ -289,7 +300,7 @@ def try_to_get_out(packed: bytes) -> None:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ours)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     command = f"python3 get_out.py '{Path.home()}' {server.server_address[1]}"
-    as_docker_has_it = ["--tmpfs", "/work:exec"]
+    as_docker_has_it = ["--tmpfs", "/work:exec", "--volume", f"{home}:{Path.home()}:ro", "--env", f"HOME={Path.home()}", "--env", "MADE_UP_TOKEN"]
     shut, opened = [run.end() for run in (Run(command, packed), Run(command, packed, as_docker_has_it))]
     server.shutdown()
     could = {line[7:] for line in opened.said.splitlines() if line.startswith("can ")}
@@ -298,7 +309,7 @@ def try_to_get_out(packed: bytes) -> None:
     say(shut.code == 0 and len(lines) == SHOP["get_out.py"].count("\ncan("), "every try was made")
     for line in lines:
         name = line[7:]
-        say(line.startswith("can ") == (name in ALLOWED), line + (" (it can, as Docker makes one)" if name in could - ALLOWED else ""))
+        say(line.startswith("can ") == (name in ALLOWED), line + (" (it can in an open one)" if name in could - ALLOWED else ""))
     say(ALLOWED_OPEN <= could, "the tries do find a way out where there is one")
 
 
@@ -390,7 +401,7 @@ def main() -> None:
                 try_checks(chosen.checks, pack(chosen.of, Path(temporary, "copy")))
             else:
                 try_checks(["python3 -m unittest -v test_prices", "python3 -m unittest -v test_page"], made_up)
-            try_to_get_out(made_up)
+            try_to_get_out(made_up, Path(temporary, "home"))
             try_ending(made_up)
     finally:
         tidy(chosen.keep)
