@@ -30,9 +30,10 @@
       <button type="button" id="latest" hidden></button>
       <div id="above"></div>
       <form id="line">
+        <div id="commands" hidden></div>
         <span aria-hidden="true">&gt;</span>
         <label for="say" class="unseen">Say something to the lead</label>
-        <textarea id="say" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+        <textarea id="say" rows="1" autocomplete="off" aria-autocomplete="list" enterkeyhint="send"></textarea>
         <button type="button" id="stop" hidden>Stop</button>
         <button type="submit" id="send">Enter</button>
       </form>

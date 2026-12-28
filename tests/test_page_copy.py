@@ -122,6 +122,7 @@ const passes = async (ms) => {
 class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.attrs = {}; this.childNodes = []; this.parent = null; this.style = {}; this.own = ''; this.value = ''; this.scrollHeight = this.scrollTop = this.clientHeight = this.offsetTop = this.offsetHeight = 0; }
   setAttribute(name, value) { this.attrs[name] = String(value); }
+  removeAttribute(name) { delete this.attrs[name]; }
   get className() { return this.attrs.class || ''; } set className(value) { this.attrs.class = value; }
   get id() { return this.attrs.id; }
   get hidden() { return 'hidden' in this.attrs; } set hidden(on) { if (on) this.attrs.hidden = ''; else delete this.attrs.hidden; }
