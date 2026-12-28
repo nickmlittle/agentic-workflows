@@ -222,7 +222,12 @@ class TestClaude(SessionContract):
         said = held("Bash", self.CHAINED)
         assert said.startswith("You can't do that here, and nobody can allow it. The command wasn't run.")
         assert "how it's written" in said and '`; echo "exit=$?"`' in said and "run that by itself, once" in said
-        assert "If that's refused too, it's meant to be." in said
+
+    def test_one_that_was_plain_already_is_meant_to_be_refused(self, held):
+        """The owner's own settings can say to ask first. Claude Code gives no reason for that either."""
+        said = held("Bash", {"command": "python3 ship.py"})
+        assert "Most likely" not in said and "It can be only about how it's written" in said
+        assert "If yours was plain already, or that's refused too, it's meant to be: don't write it another way." in said
 
     def test_only_one_that_can_commit_hears_about_a_commit(self, held):
         assert "commit" in held("Bash", self.CHAINED) and "commit" not in held("Bash", self.CHAINED, edits=False)
@@ -230,7 +235,7 @@ class TestClaude(SessionContract):
 
     def test_it_never_says_to_leave_out_a_variable_as_that_can_change_what_a_command_does(self, held):
         said = held("Bash", {"command": "DRY_RUN=1 python3 clean.py"}, "This command requires approval")
-        assert "variable" not in said and "If a plain command does the same, run that by itself, once" in said
+        assert "variable" not in said and "the plain command does the same, run that by itself, once" in said
 
     @pytest.mark.parametrize("why, as_written", [
         ("", True), ("This command requires approval", True), ("A variable in this command can't be checked before it runs", True),
