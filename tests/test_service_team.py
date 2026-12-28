@@ -4,13 +4,14 @@ import os
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from simulated_work import AGENTS, AGREED, Tools, switched_on, works_as_asked
 from test_service_leads import Bench
 from test_service_merging import check, commit, github, programs, ran  # noqa: F401
 
-from ae import sessions, tickets
+from ae import agents, sessions, tickets
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import merging
@@ -484,3 +485,52 @@ def test_each_kind_of_project_from_the_switch_to_the_merge(kind, office, chat, r
     else:
         assert (repo / "gate.txt").exists()
     assert (repo / ".env").read_text() == "KEY=made-up"
+
+
+def test_what_was_there_before_the_update_begins_off_and_its_talk_is_as_it_was(office, chat, on):
+    """Work that an ae without the switch had going. Nothing in its database says that the owner switched it on."""
+    lead = office.lead(chat)
+    propose(lead)
+    lead.says("It's yours to approve.")
+    office.answer(office.question("work"), ["yes"])
+    office.worker()
+    office.until(lambda: all(one["state"] == "done" for one in office.store.conversation(chat)["entries"]), "quiet")
+    task, said = office.store.tasks()[0], office.store.conversation(chat)
+    office.team.close()
+    office.store._db.execute("PRAGMA foreign_keys = OFF")  # what the lead was told of it stays
+    with office.store._db:
+        office.store._db.execute(
+            "DELETE FROM entry WHERE decision IN (SELECT id FROM decision WHERE kind = 'switch')")
+        office.store._db.execute("DELETE FROM decision WHERE kind = 'switch'")
+    office.store.close()
+    before = len(office.tools.opened)
+    office.open()
+    time.sleep(0.5)
+    new = [one.start.instructions for one in office.tools.opened[before:]]
+    assert all("You are the lead" in each for each in new), new
+    now = office.store.work(task["id"])
+    assert now.switch is None and workflow.next_step(now).why == workflow.OFF_HERE and os.path.isdir(task["worktree"])
+    kept = {one["id"] for one in said["entries"] if one["kind"] != "question"}
+    assert kept and kept <= {one["id"] for one in office.store.conversation(chat)["entries"]}
+    office.say(chat, "Hello again")
+    office.until(lambda: any("Hello again" in str(one.got) for one in office.tools.opened[before:]), "the lead")
+
+
+def test_the_owner_sees_who_may_be_open_in_a_terminal_and_never_what_is_in_a_secret(office, chat, repo, monkeypatch):
+    (repo / ".env").write_text("KEY=made-up")
+
+    def one(name, project, doing):
+        return SimpleNamespace(name=name, role="", ticket="", project=str(project), doing=doing)
+
+    monkeypatch.setattr(agents, "everyone", lambda: [
+        one("shop-1-gate", repo, agents.WORKING), one("shop-2-done", repo, agents.STOPPED),
+        one("pond-3-fish", repo.parent / "pond", agents.WORKING)])
+    seen = office.team.building(office.store.project_of(chat)["id"])
+    assert [each["name"] for each in seen["terminal"]] == ["shop-1-gate"]
+    assert seen["secrets"] == [".env"] and "made-up" not in str(seen)
+
+    def broken():
+        raise AeError("It can't be read.")
+
+    monkeypatch.setattr(agents, "everyone", broken)
+    assert office.team.building(office.store.project_of(chat)["id"])["terminal"] == []
