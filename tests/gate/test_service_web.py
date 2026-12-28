@@ -194,6 +194,8 @@ EVERY_REQUEST = [
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "network", {"task": "{task}", "on": True}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
+    ("GET", "design?set={set}&key=A", None),
+    ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
 ]
 
 
@@ -203,6 +205,8 @@ def request_of(request, served, chat):
     decision, entry = served.store.ask(chat, "Beans?")["id"], served.store.say(chat, "Hm", "0")["id"]
     project = served.store.project_of(chat)["id"]
     given = {"{project}": project, "{chat}": chat, "{decision}": decision, "{entry}": entry, "{task}": propose(served, chat)}
+    given["{set}"] = served.store.keep_designs(
+        chat, "Beds", 1, repo="/gone", sha="0" * 40, designs=[{"key": "A", "file": "a.html"}], pick="", says="")["id"]
     text = json.dumps(request.param)
     for name, id in given.items():
         text = text.replace(name, id)
@@ -519,6 +523,7 @@ def test_a_page_may_run_only_its_own_files_and_reach_only_ae(served):
     assert rules.pop("img-src") == "'self' data:"
     assert {rules.pop(f"{one}-src") for one in ("script", "style", "font", "connect")} == {"'self'"}
     assert rules.pop("require-trusted-types-for") == "'script'"  # text can't be made HTML by mistake
+    assert rules.pop("frame-src") == f"{here(served)}/design/"  # a design to try, and nothing else of ae's
     assert set(rules) == {"base-uri", "form-action", "frame-ancestors"}
     assert set(rules.values()) == {"'none'"}
     assert answer.getheader("Cache-Control") == "no-store"

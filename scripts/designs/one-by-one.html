@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One thing at a time</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #20312f; color: #f3f1e7; font: 18px/1.5 system-ui, sans-serif; text-align: center; }
+  main { padding: 24px; } p { margin: 0 0 8px; color: #b9c9c4; } h1 { margin: 0 0 26px; font-size: 40px; line-height: 1.15; }
+  button { min-height: 56px; margin: 4px; padding: 0 26px; border: 1px solid #b9c9c4; border-radius: 28px; background: none; color: inherit; font: inherit; }
+  #got { background: #f3f1e7; color: #20312f; } button:focus-visible { outline: 3px solid #ffcf6b; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main><p id="at"></p><h1 id="thing" aria-live="polite"></h1><button id="got">Got it</button><button id="later">Later</button></main>
+<script>
+  const all = ['Carrots, 500 g', 'Leeks, 3', 'Lemons, 2', 'Rye loaf', 'Butter, 250 g', 'Yoghurt, 500 g'];
+  let left = [...all];
+  const show = () => { document.getElementById('at').textContent = left.length ? `${left.length} to go` : 'All of it is in'; document.getElementById('thing').textContent = left[0] || 'Off to the till'; };
+  document.getElementById('got').onclick = () => { left.shift(); show(); };
+  document.getElementById('later').onclick = () => { left.push(left.shift()); left = left.filter(Boolean); show(); };
+  show();
+</script>
+</body>
+</html>

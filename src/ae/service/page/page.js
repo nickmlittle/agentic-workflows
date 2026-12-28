@@ -7,6 +7,7 @@ import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
+import * as designs from './designs.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -14,7 +15,7 @@ const JUST_SHOWN = 400; // ms, in which a click was meant for what was there bef
 const JUST_GONE = 600; // the same after the list of commands went, as long as a double press can take
 
 /* What ae told us, by id */
-const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map(), tasks: new Map(), attempts: new Map(), worker_conversations: new Map() };
+const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map(), design_sets: new Map(), tasks: new Map(), attempts: new Map(), worker_conversations: new Map() };
 const talks = new Map(); // conversation -> { entries: Map, earlier, more }
 let rev = 0, problem = '';
 
@@ -59,7 +60,7 @@ function merge(changes) {
 async function load() {
   const state = await api.get('state');
   for (const all of Object.values(kept)) all.clear();
-  talks.clear(); work.clear(); switches.clear();
+  talks.clear(); work.clear(); switches.clear(); designs.clear();
   merge(state);
   problem = state.problem;
   await Promise.all([...chats().map((one) => fetchPart(one.id)), work.load()]);
@@ -80,7 +81,7 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!ui.view && !ui.desk) toAddress(); else if (ui.desk && !work.fits(ui.desk)) go('', true); else changed(true); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
@@ -96,6 +97,7 @@ async function listen() {
 const announced = new Set();
 function announce(changes) {
   for (const one of changes.decisions) if (one.state === 'open' && !announced.has(one.id)) { announced.add(one.id); const it = work.waiting().find((each) => each.decision.id === one.id); if (one.conversation === ui.view && !ABOUT_WORK.includes(one.kind)) say(`The lead asks: ${rules.heading(one)}`); else if (it) say(`Needs you: ${work.headOf(it)}`); }
+  for (const one of changes.design_sets || []) if (one.conversation === ui.view && !kept.design_sets.has(one.id)) say(`There's something to try: ${one.name}`);
   for (const one of changes.sessions) if (one.conversation === ui.view && one.state === 'ready' && kept.sessions.get(one.id)?.state === 'working') say('The lead has answered.');
 }
 
@@ -174,7 +176,7 @@ async function findFolders() { try { ui.folders = (await api.get('folders')).fol
 
 /* ---- going to a project, to its work or to what waits ---- */
 const parts = () => location.hash.slice(1).split('/').map((one) => { try { return decodeURIComponent(one); } catch { return ''; } });
-const addressOf = () => (ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
+const addressOf = () => (ui.design ? ['designs', ui.design.set, ui.design.key] : ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
 async function toAddress() {
   const [what, one, stage] = parts();
   if (what === 'inbox') return goDesk({ what, item: one || '' }, true);
@@ -183,6 +185,7 @@ async function toAddress() {
     if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
     if (work.fits(desk)) return goDesk(desk, true);
   }
+  if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
   return go(kept.conversations.has(what) ? what : '', true);
 }
 const noteAddress = (stay) => { if (location.hash.slice(1) !== addressOf()) history[stay ? 'replaceState' : 'pushState'](null, '', addressOf() ? `#${addressOf()}` : location.pathname); };
@@ -191,7 +194,7 @@ function goDesk(desk, stay) {
   shut(); menu.left = false;
   const same = ui.desk?.what === desk.what && ui.desk.task === desk.task;
   if (!same || desk.what !== 'inbox') ui.visit.clear();
-  ui.view = ''; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
+  ui.view = ''; ui.design = null; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
   work.settle(ui.desk);
   if (!same) ui.opened = new Set();
   changed(true);
@@ -200,9 +203,18 @@ function goDesk(desk, stay) {
   else if (small.matches) $('view').focus({ preventScroll: true });
   else $(desk.what === 'inbox' ? 'list' : 'steps').querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
 }
+/** Opens a design to try. From one to another the address only changes, so that "back" leads to the talk. */
+function goDesign(design) {
+  const was = ui.design;
+  shut(); menu.left = false; ui.visit.clear();
+  ui.view = ''; ui.desk = null; ui.design = { ...design }; ui.hint = ''; ui.ending = false;
+  changed();
+  noteAddress(Boolean(was));
+  if (!was) $('tryname').focus({ preventScroll: true });
+}
 function go(id, stay) {
   shut(); menu.left = false;
-  ui.desk = null; ui.visit.clear();
+  ui.desk = null; ui.design = null; ui.visit.clear();
   ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = '';
   if (id) {
     const { seen } = kept.conversations.get(id), entries = entriesOf(id);
@@ -251,7 +263,8 @@ const DRAW = {
   kept: ({ id, decision }) => marked('✓', '', opens(id, `Written down: ${decision.question}`, 'Show', h('div', { class: 'did' }, h('p', {}, 'You said, without being asked:'), h('pre', {}, decision.words)))),
   ask: drawAsk,
   set: drawSet,
-  work: (it) => work.drawProposed(it),
+  designs: (it) => designs.draw(it),
+  work:(it) => work.drawProposed(it),
 };
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
 
@@ -387,7 +400,8 @@ function drawLog(p, all) {
   let grew = all, before = null;
   for (const [key, one] of drawn) if (!keep.has(key)) { one.el.remove(); drawn.delete(key); grew = true; }
   for (const it of list) {
-    const ask = it.decision?.state === 'open', sig = JSON.stringify([it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
+    // Designs are only drawn again for another version: each time opens them again
+    const ask = it.decision?.state === 'open', sig = JSON.stringify(it.k === 'designs' ? designs.sigOf(it.set) : [it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
     if (ask && !ui.shown.has(it.decision.id)) ui.shown.set(it.decision.id, Date.now());
     if (!had) {
       const el = h('li', { class: it.k === 'day' ? 'day' : null }, it.k === 'day' ? it.text : DRAW[it.k](it, p));
@@ -475,11 +489,13 @@ function hint(words) { ui.hint = words; }
 function changed(all) {
   const every = chats().map((one) => look(one.id));
   current = every.find((p) => p.id === ui.view) || null;
-  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : 'home';
-  $('talk').hidden = !current; $('desk').hidden = !ui.desk;
+  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : ui.design ? 'trying' : 'home';
+  $('talk').hidden = !current; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design;
+  if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
   drawPlaces(every);
   if (ui.desk) work.drawDesk(all);
   if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); drawLog(current, all); noteSeen(); }
+  designs.follow(all);
 }
 
 /* ---- the box and the keys ---- */
@@ -547,6 +563,7 @@ box.onkeydown = (e) => {
 };
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (ui.design) { designs.key(e); return; }
   if (ui.desk) { work.deskKey(e); return; }
   const el = document.activeElement, inBox = /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!current) {
@@ -568,6 +585,7 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
+designs.begin({ kept, go, goDesign });
 switches.begin({ kept, tell, answer, send, changed });
 work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();

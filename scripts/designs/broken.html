@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>By shop</title>
+</head>
+<body>
+<main id="shops"></main>
+<script>
+  // It's meant to go wrong: the list of shops was never made.
+  document.getElementById('shops').textContent = shops.map((one) => one.name).join(', ');
+</script>
+</body>
+</html>
