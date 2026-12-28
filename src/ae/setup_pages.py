@@ -518,7 +518,7 @@ def about_found(now: Answers) -> str:
 
 
 def _who_merges(lead_may: bool) -> str:
-    return "the lead may merge small fixes" if lead_may else "you approve every merge"
+    return "the lead merges small fixes without asking" if lead_may else "you approve every merge"
 
 
 def open_answers(panel: Panel, name: str) -> None:

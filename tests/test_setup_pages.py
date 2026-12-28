@@ -511,7 +511,7 @@ def test_a_projects_answers_are_shown_and_saved(on_github, of_shop):
         "Its tickets               files on this laptop",
         "Command that checks it    make",
         "New worktrees get         .env files",
-        "Merging                   the lead may merge small fixes",
+        "Merging                   the lead merges small fixes without asking",
         "Save", "Leave without saving",
     ]
 
@@ -758,7 +758,7 @@ def test_what_the_owner_reads_before_choosing_is_true_of_merging(new_repo, git):
 
     here.choose("Change what's below", "Merging", "Save").to("Yes, through")
 
-    assert "The lead may merge small fixes, and you approve the rest." in here.text
+    assert "The lead merges small fixes without asking you." in here.text
     assert "you still approve every merge" in here.to("No, keep").text
 
 

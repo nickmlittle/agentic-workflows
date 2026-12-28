@@ -91,7 +91,7 @@ class ToolContract(ModuleContract):
         if not module.can(tools.LIMITS):
             assert not module.keeps_limits(tmp_path)
             pytest.skip(f"{module.label} says it can't {tools.LIMITS}")
-        kinds = (None, tools.Limits(lead=True), tools.Limits("main"), tools.Limits("main", stays=True))
+        kinds = (None, tools.Limits(lead=True), tools.Limits(lead=True, merges=True), tools.Limits("main"), tools.Limits("main", stays=True))
         begun = [begin(self.start(tmp_path, limits=limits)) for limits in kinds]
 
         assert all(begun.count(one) == 1 for one in begun)
