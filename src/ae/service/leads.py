@@ -57,10 +57,12 @@ class Leads(Runner):
         tool: Callable[[str], sessions.SessionTool] = sessions.get,
         clock: Callable[[], float] = time.time,
         works: Any = None,
+        runs: bool = True,
     ) -> None:
-        """With `works`, a lead can propose a piece of work and say how it's going."""
+        """With `works`, a lead can propose a piece of work and say how it's going. Without `runs`, none does
+        anything."""
         super().__init__(store)
-        self.tool, self.clock, self.works = tool, clock, works
+        self.tool, self.clock, self.works, self.runs = tool, clock, works, runs
         self._leads: dict[str, Lead] = {}
         self._lock = threading.Lock()
         self._closed = False
@@ -238,6 +240,9 @@ class Lead:
     # Its own thread.
 
     def _run(self, what: Callable[..., None], *given: Any) -> None:
+        if not self._leads.runs:
+            return
+
         def run() -> None:
             try:
                 what(*given)

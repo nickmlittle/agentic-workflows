@@ -81,9 +81,10 @@ class Works:
         clock: Callable[[], float] = time.time,
         runs: bool = True,
         tried: Callable[[Row], None] = lambda yes: None,
+        tries: bool = True,
     ) -> None:
         """Without `runs`, it only goes on when `go_on` is called. `tried` hears what came of a project's
-        checks, once they were tried."""
+        checks, once they were tried. Without `tries` they aren't."""
         self.store, self.tool, self.clock = store, tool, clock
         self.merging = Merging(store, lambda line: None)
         self.merging.waits = self._waits_for_tests
@@ -97,7 +98,7 @@ class Works:
         self._most = 0  # how many places there were then
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._tried = tried
-        self.trials = Trials(store, self.merging, self._have_been_tried)
+        self.trials = Trials(store, self.merging, self._have_been_tried, tries)
         if runs:
             self._thread.start()
 
@@ -1101,10 +1102,13 @@ class Team(Runner):
         store: Store,
         tool: Callable[[str], sessions.SessionTool] = sessions.get,
         clock: Callable[[], float] = time.time,
+        runs: bool = True,
     ) -> None:
+        """Without `runs`, everyone is there and nobody does anything: no agent begins, and nothing in a project's
+        folder is touched. That's to see whether it all can be made."""
         super().__init__(store)
-        self.works = Works(store, tool, clock, tried=self._tried)
-        self.leads = Leads(store, tool, clock, self.works)
+        self.works = Works(store, tool, clock, runs, tried=self._tried, tries=runs)
+        self.leads = Leads(store, tool, clock, self.works, runs)
 
     def said(self, conversation: str) -> None:
         (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)

@@ -143,6 +143,13 @@ else
   export UV_TOOL_BIN_DIR="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}"
   uv_folder="$HOME/.local/bin"
 fi
+# update.sh installs the new one in a folder of its own, and only puts it in use once it's sure that it
+# starts. So this changes nothing outside that folder then, and the app stays closed by update.sh itself.
+updating=${AE_UPDATING:-}
+if [ -n "$updating" ]; then
+  export UV_TOOL_DIR="$updating/tools"
+  export UV_TOOL_BIN_DIR="$updating/bin"
+fi
 bin=$UV_TOOL_BIN_DIR
 
 # uv: the one asked for, or one that's already here.
@@ -175,16 +182,51 @@ fi
 
 # Another ae that a terminal would run instead of this one.
 other=$(type -P ae || true)
-if [ -n "$other" ] && [ "$other" -ef "$bin/ae" ]; then other=""; fi
+if [ -n "$updating" ] || [ "$other" -ef "$bin/ae" ]; then other=""; fi
 if [ -n "$other" ]; then
   say "Another ae comes first on the PATH: $other"
   ask "Install this one and put it first? The other stays where it is." ||
     stop "Nothing was changed."
 fi
 
+# The running app holds a lock on this file. So does this script once it has it, and all that it starts,
+# so the app can't be opened meanwhile. The file itself stays behind, so it says nothing.
+data="${AE_DATA_DIR:-$HOME/.local/share/ae}"
+# As Python reads it for ae itself: ~ and ~/x are in your own home folder, ~someone in theirs.
+case "$data" in "~"* | ./*)
+  data=$(AE_DATA="$data" perl -e '
+    $_ = $ENV{AE_DATA};
+    s{^(?:\./+)+(?=~)}{};
+    if (s{^~([^/]*)}{}) {
+      my $home = $1 eq "" ? $ENV{HOME} : (getpwnam $1)[7];
+      defined $home or exit 1;
+      $home =~ s{/+$}{};
+      $_ = "$home$_" || "/";
+    }
+    print') || stop "AE_DATA_DIR is $AE_DATA_DIR, and nobody here has that name. Nothing was changed." ;;
+esac
+holds=""
+hold_app() {
+  exec 9>>"$data/service/lock"
+  local result=0
+  perl -e 'use Errno; open(F, ">>&=9") && flock(F, 6) and exit 0; exit($!{EWOULDBLOCK} ? 2 : 3)' || result=$?
+  case $result in
+    0) ;;
+    2) stop "ae is running. Nothing was changed." \
+      "Press Ctrl-C in the window where \`ae app\` runs, and run this again." ;;
+    *) stop "Couldn't tell whether ae is running. Nothing was changed." ;;
+  esac
+  holds=1
+}
+if [ -n "$updating" ]; then
+  holds=1 # update.sh does
+elif [ -d "$data/service" ]; then
+  hold_app
+fi
+
 # An open panel would go on with parts of the old ae and parts of the new one. It leaves a note
 # with its process number. A note older than the process is from a panel that's gone.
-for note in "${AE_DATA_DIR:-$HOME/.local/share/ae}/panels"/*.txt; do
+for note in "$data/panels"/*.txt; do
   number=$(basename "$note" .txt)
   case "$number" in *[!0-9]*) continue ;; esac
   began=$(LC_ALL=C ps -o lstart= -p "$number" 2>/dev/null) || continue
@@ -228,6 +270,12 @@ else
   python=3.13
 fi
 
+# Without that folder the app was never opened, but it could be now.
+if [ -z "$holds" ]; then
+  { mkdir -p "$data" && mkdir -p -m 700 "$data/service"; } || stop "Can't make $data/service. ae wasn't installed."
+  hold_app
+fi
+
 say "Installing ae with $uv"
 # The version number doesn't change with every commit, so always install it again. Ready-made, the
 # part for Claude Code brings a Claude Code of its own, of 150 MB. ae uses the one you have.
@@ -237,10 +285,14 @@ say "Installing ae with $uv"
 "$bin/ae" --help >/dev/null ||
   stop "ae was installed, but this laptop wouldn't run $bin/ae."
 
+if [ -n "$updating" ]; then exit 0; fi # update.sh does the rest, and what's remembered stays as it is
+
+# Beside it first, so there's never half a file.
 {
   mkdir -p "$(dirname "$memory")" &&
     printf '%s\n' "# What install.sh was told. Delete this file to start afresh." \
-      "folder=$folder" "uv=$chosen_uv" "python=$chosen_python" >"$memory"
+      "folder=$folder" "uv=$chosen_uv" "python=$chosen_python" >"$memory.new" &&
+    mv -f "$memory.new" "$memory"
 } || stop "ae was installed, but $memory couldn't be saved, so next time won't remember it."
 
 say "Installed $bin/ae"
@@ -249,6 +301,7 @@ if [ ! "$(type -P ae || true)" -ef "$bin/ae" ]; then
   say "Open a new terminal, then type ae."
 fi
 
+exec 9>&- # setup can stay open for long
 if [ -t 0 ] && [ "$yes" = 0 ]; then
   "$bin/ae" setup || true
 else

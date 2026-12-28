@@ -27,7 +27,41 @@ powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
 
 Then open a new terminal and type `ae`.
 
-**To upgrade**, run `git pull`, then the same install command again.
+### Update
+
+Close the app first: press Ctrl-C in the window where `ae app` runs. Then, in the folder with `ae`'s code, on a Mac:
+
+```sh
+./update.sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\update.ps1
+```
+
+It backs up the app's data, gets what's on GitHub's main, installs that beside the `ae` you have, and checks that it starts with a copy of your data. Only then does it switch to the new one. After that, open the app again with `ae app`. It uses the folder, `uv` and Python that the installer remembers.
+
+If your folder doesn't have `update.sh` yet, run `git pull` once to get it, and don't install by hand: going back then works from the first update on.
+
+- **If something fails, or you press Ctrl-C,** you still have the `ae` from before, and it says what went wrong. Your data isn't touched by an update. The code in the folder may be newer already, which is no problem: `ae` doesn't run from there.
+- **If it was cut off,** such as by a power cut, `ae` still opens. The next time you update or go back, it first puts right what was left.
+- **If the code has changes of its own, or isn't on main,** it says so and stops. It never throws anything away.
+
+### Go back
+
+To have the `ae` from before the last update again, close the app and run `./update.sh --back`, or on Windows:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\update.ps1 -Back
+```
+
+The app's data goes back too, as an older `ae` can't open what a newer one saved. So what was said and done in the app since the update isn't in there. It says so, and asks first. Merges, tickets and settings stay as they are. You can go back one update, not two, and not once you've run the installer yourself after that update.
+
+If going back was cut off, `ae` may open with the older data already. Run the same command again: nothing is lost, and it says where the newer data is or puts it back.
+
+The newer data is kept, and it says where: a folder with a date in `~/.local/share/ae/updates`. `ae` doesn't add it to the old data. The data from before each update stays in there as well. It's never removed by itself, so delete the oldest folders if they take too much room. Leave the newest two, as going back may need them.
 
 ### If programs may only run from one folder
 
@@ -52,6 +86,7 @@ The folder, `uv` and Python you give are remembered in `~/.config/ae/install.txt
 
 ### If something goes wrong
 
+- **"ae is running."** or **"ae is open in another window."** Close the app or the panel, then run it again. Installing, updating and going back all wait for that.
 - **"Another ae comes first on the PATH."** Your terminal would run a different `ae`. Say yes to put this one first. The other isn't removed.
 - **"This laptop wouldn't run…"** Something blocked that program. The installer stops there. Use a folder your laptop allows, or ask whoever manages it.
 

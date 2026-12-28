@@ -77,6 +77,17 @@ jobs:
           (Get-Command ae).Path
           ae --help
           exit $LASTEXITCODE
+      # In a home of its own, with a newer ae made up from this one.
+      - name: Update and go back
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            export PATH="$PATH:/d/allowed tools/ae/uv:$(cygpath "$USERPROFILE")/.local/bin"
+            python scripts/checks/update_for_real.py
+          else
+            export PATH="$PATH:/private/tmp/allowed tools/ae/uv:$HOME/.local/bin"
+            python3 scripts/checks/update_for_real.py
+          fi
       # Without -Yes it ends in the setup screen, which needs a real console.
       - name: Save from the setup screen on Windows
         if: runner.os == 'Windows'

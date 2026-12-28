@@ -40,7 +40,7 @@ def lock(path: Path, patience: float) -> Iterator[bool]:
     The system lets go of a lock when its holder ends, however it ends.
     """
     with path.open("ab") as file:
-        held = _wait_for(file, patience)
+        held = take(file, patience)
         try:
             yield held
         finally:
@@ -48,7 +48,8 @@ def lock(path: Path, patience: float) -> Iterator[bool]:
                 _let_go(file)
 
 
-def _wait_for(file: BinaryIO, patience: float) -> bool:
+def take(file: BinaryIO, patience: float) -> bool:
+    """`lock`, for a file that's open already. It's let go of once that's closed, also in every program it was given to."""
     end = time.monotonic() + patience
     while True:
         try:
@@ -61,7 +62,7 @@ def _wait_for(file: BinaryIO, patience: float) -> bool:
 
 
 def read(path: Path) -> str:
-    return _insist(lambda: path.read_text(encoding="utf-8"))
+    return insist(lambda: path.read_text(encoding="utf-8"))
 
 
 def write(path: Path, text: str) -> None:
@@ -70,7 +71,7 @@ def write(path: Path, text: str) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as file:
             file.write(text)
-        _insist(lambda: os.replace(temporary, path))
+        insist(lambda: os.replace(temporary, path))
     except OSError:
         Path(temporary).unlink()
         raise
@@ -94,10 +95,10 @@ def noted(path: Path, text: str) -> Iterator[None]:
 
 def remove(path: Path) -> None:
     if path.exists():
-        _insist(path.unlink)
+        insist(path.unlink)
 
 
-def _insist(action: Callable[[], T]) -> T:
+def insist(action: Callable[[], T]) -> T:
     """Windows refuses while another program has the file open, which is never for long."""
     for _ in range(50):
         try:
