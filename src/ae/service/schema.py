@@ -296,6 +296,20 @@ STEPS: tuple[tuple[str, ...], ...] = (
         # Where it is in the talk: a note with nothing in it but this.
         """ALTER TABLE entry ADD COLUMN design_set TEXT REFERENCES design_set (id)""",
     ),
+    (
+        # What a lead hears of the work without asking: that it's merged, or what the owner is asked about it.
+        """CREATE TABLE news (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            task TEXT NOT NULL REFERENCES task (id),
+            what TEXT NOT NULL,
+            decision TEXT REFERENCES decision (id),
+            made TEXT NOT NULL,
+            told TEXT,
+            rev INTEGER NOT NULL
+        )""",
+        """CREATE INDEX news_untold ON news (conversation) WHERE told IS NULL""",
+    ),
 )
 
 

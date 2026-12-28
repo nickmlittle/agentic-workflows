@@ -218,6 +218,14 @@ class TurnBegan(Event):
 
 
 @dataclass(frozen=True)
+class Heard(Event):
+    """It has what was sent with this id. One that came while it was at work can wait for its next step until then."""
+
+    kind = "heard"
+    id: str
+
+
+@dataclass(frozen=True)
 class Saying(Event):
     """Some more words of a message. `Said` has all of them."""
 
@@ -331,15 +339,16 @@ class Session(ABC):
                 return
             yield event
 
-    def send(self, text: str) -> None:
-        """It may be at work. Then it takes this in when it can, in this turn or in one after it."""
+    def send(self, text: str, id: str = "") -> None:
+        """It may be at work. Then it takes this in when it can, in this turn or in one after it that begins by
+        itself. With an `id`, one that wasn't sent before, `Heard` says when it has."""
         if not text.strip():
             raise AeError("There's nothing to send.")
         self._still_there()
         began = self._turn_begins()
         try:
             with self._over_if_not_taken():
-                self._send(text)
+                self._send(text, id)
         except Exception as error:
             if began:
                 self._turn_ends(FAILED, str(error))
@@ -375,7 +384,7 @@ class Session(ABC):
     # For each tool
 
     @abstractmethod
-    def _send(self, text: str) -> None: ...
+    def _send(self, text: str, id: str) -> None: ...
 
     @abstractmethod
     def _answer(self, asked: Asks, answer: Answer) -> None:

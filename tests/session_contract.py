@@ -193,6 +193,17 @@ class SessionContract(Opens):
 
     # Talking
 
+    def test_says_when_it_has_a_message_also_one_that_came_while_it_was_at_work(self, open):
+        agent = open()
+        agent.session.send("run exit 0", "first")
+        assert agent.until("heard").id == "first"
+        asks = agent.until("asks")
+        agent.session.send("and the gate?", "second")
+        agent.session.answer(asks.id, sessions.Answer(yes=True))
+        assert agent.until("heard").id == "second"
+        assert agent.until("said").text and agent.until("turn_ended").how == "finished"
+        assert not [one for one in agent.turn("say hello") if one.kind == "heard"]  # nobody wants to know
+
     def test_says_what_it_says_in_parts_and_then_whole(self, open):
         agent = open()
         agent.turn("say hello — “there” 你好")

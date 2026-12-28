@@ -44,7 +44,7 @@ class SimulatedSession(sessions.Session):
     def __init__(self, tool, start, id, resumed):
         super().__init__()
         self.tool, self.start, self.resumed = tool, start, resumed
-        self.got, self.answered, self.places, self.number = [], [], [], 0
+        self.got, self.answered, self.places, self.number, self.ids = [], [], [], 0, []
         self._begins(id)
 
     # What a test has it do
@@ -54,6 +54,11 @@ class SimulatedSession(sessions.Session):
         self._saying(f"{self.id}-m{self.number}", text)
         self._said(f"{self.id}-m{self.number}", text)
         self.ends()
+
+    def hears(self):
+        """It takes in what came while it was at work, as the real one does at its next step."""
+        while self.ids:
+            self._tell(sessions.Heard(self.ids.pop(0)))
 
     def ends(self, how=sessions.FINISHED, why="", until=0):
         self._turn_ends(how, why, until)
@@ -76,8 +81,9 @@ class SimulatedSession(sessions.Session):
 
     # What ae does with it
 
-    def _send(self, text):
+    def _send(self, text, id):
         self.got.append(text)
+        self.ids += [id] if id else []
         self.tool.answer(self, text)
 
     def _answer(self, asked, answer):

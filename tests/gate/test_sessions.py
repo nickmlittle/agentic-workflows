@@ -484,7 +484,7 @@ class TestClaude(SessionContract):
         agent.session.stop()
         patience.ends(agent.session._thread)
         with pytest.raises(program.NotTaken):
-            agent.session._send("say lost")
+            agent.session._send("say lost", "")
 
     @pytest.mark.parametrize("closed", [False, True])
     def test_an_answer_that_nobody_passes_on_any_more_did_not_go_in(self, open, monkeypatch, closed):

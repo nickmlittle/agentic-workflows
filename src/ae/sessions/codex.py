@@ -23,7 +23,7 @@ from typing import Any, Mapping
 from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN,
-    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Used,
+    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, Heard, NoSuchSession, Session, SessionTool, Start, Used,
     _real, named, new_id, reason, use,
 )
 from ae.rules import commands
@@ -268,7 +268,12 @@ class CodexSession(Session):
             raise
         return answer
 
-    def _send(self, text: str) -> None:
+    def _send(self, text: str, id: str) -> None:
+        self._takes(text)
+        if id:  # it has one at once, also while a command runs, and keeps it if it's stopped
+            self._tell(Heard(id))
+
+    def _takes(self, text: str) -> None:
         given = self._message(text)
         with self._sending:
             if self._turn:

@@ -474,10 +474,11 @@ function drawDock(p) {
     $('lead').replaceChildren(...[(p.working && !asks) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
     $('lead').className = how && !limit ? 'bad' : asks && !how ? 'you' : '';
   }
-  const goes = limit ? (until(how) ? `goes at ${until(how)}` : 'goes when that\'s over') : how ? 'goes once that\'s put right' : p.trust?.state === 'open' || p.refused ? 'waits for a yes to the folder' : p.starting || !p.working ? 'goes when it\'s ready' : asks ? 'goes after your answer' : 'goes when it\'s finished';
+  const goes = limit ? (until(how) ? `goes at ${until(how)}` : 'goes when that\'s over') : how ? 'goes once that\'s put right' : p.trust?.state === 'open' || p.refused ? 'waits for a yes to the folder' : p.starting || !p.working ? 'goes when it\'s ready' : asks ? 'the lead reads it after your answer' : 'the lead reads it at its next step';
+  const passed = p.working && !how; // ae gives it to the lead at once then, so there's nothing to take back
   const freshens = p.starting && p.list.at(-1)?.k === 'fresh';
-  if (fresher('above', [p.id, how, ui.trying, p.queue.map((one) => one.id), goes, p.starting, freshens])) redraw($('above'), how && wrong(how), p.starting && !p.queue.length && h('div', { class: 'waits' }, h('span', {}, freshens ? 'A fresh lead is reading what\'s on record. You can go on writing.' : 'The lead is getting ready. You can already write.')),
-    p.queue.map((one) => h('div', { class: 'waits' }, h('span', {}, `> ${one.text}`), h('span', {}, goes), button('Take it back', () => takeBack(one), 'plain', { 'data-f': one.id }))));
+  if (fresher('above', [p.id, how, ui.trying, p.queue.map((one) => one.id), goes, passed, p.starting, freshens])) redraw($('above'), how && wrong(how), p.starting && !p.queue.length && h('div', { class: 'waits' }, h('span', {}, freshens ? 'A fresh lead is reading what\'s on record. You can go on writing.' : 'The lead is getting ready. You can already write.')),
+    p.queue.map((one) => h('div', { class: 'waits' }, h('span', {}, `> ${one.text}`), h('span', {}, goes), !passed && button('Take it back', () => takeBack(one), 'plain', { 'data-f': one.id }))));
   const can = canSend(p);
   $('stop').hidden = !p.working || Boolean(ui.down);
   $('send').disabled = !can;

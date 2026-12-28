@@ -475,6 +475,10 @@ class World:
             return
         session._said(id, text)
         if ends and any(one.name == "report" for one in session.start.tools) is False:
+            session.hears()
+            if session.heard:  # what you wrote meanwhile
+                session.heard.clear()
+                return self._says(session, "**And what you just wrote:** all right, I'll keep that in mind.")
             session.ends()
         elif ends and text and session.reported:
             session.ends()
@@ -482,6 +486,12 @@ class World:
     # The lead
 
     def _leads(self, session: SimulatedSession, text: str) -> None:
+        if "This just happened with the work:" in text:  # and after it, what you wrote
+            merged = "done and merged" in text
+            text = text.partition("comes next.")[2].strip()
+            if not text:
+                return self._says(session, "**That's merged.** You can go on with what's next." if merged else
+                                  "**One piece of work needs you.** The line at the top says what for.")
         said, project = text.lower(), session.start.folder.name
         if self.state == "limit" and project == "harbor-shop" and "limit" in self.once and "ready" not in said:
             return session.ends(sessions.LIMIT, "The usage limit is reached.", int(time.time()) // 3600 * 3600 + 2 * 3600)

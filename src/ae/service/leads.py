@@ -15,11 +15,11 @@ import traceback
 from contextlib import ExitStack, suppress
 from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, NamedTuple, Sequence
 
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, lead, plainly, reading, secrets
+from ae.rules import commands, decisions, going, lead, plainly, reading, secrets
 from ae.service import Runner, making, opened, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
@@ -32,6 +32,8 @@ USUAL = "claude"  # when the owner has chosen no AI tool yet
 IDLE = 15 * 60  # seconds, before a lead that does nothing is ended. The next message resumes it
 UNUSED = 2 * 60  # the same for one that was only got ready
 UNTIL_ASKED = float("inf")
+TOGETHER = 5  # seconds. What happens with the work within these is told as one message, as each costs a turn
+NOT_HEARD = 10  # seconds after a turn, before something passed on in it is given up on and sent again
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
 # How a tool says that its rules refused something.
@@ -42,6 +44,14 @@ AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae w
 MISSING, SIGNED_OUT, NO_FOLDER, ELSEWHERE, CANT_START = (
     "missing", sessions.SIGNED_OUT, "no folder", "elsewhere", "can't start"
 )
+
+
+class Told(NamedTuple):
+    """What the lead is given at once, by their ids."""
+
+    words: list[str]  # of the owner
+    answers: list[str]
+    news: list[str]  # of the work
 
 
 class Trouble(AeError):
@@ -74,6 +84,7 @@ class Leads(Runner):
             ]
             if (
                 unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"])
+                or store.news(conversation["id"])
                 or store.cut_off_until(conversation["id"]) is not None
             ):
                 one = self._of(conversation["id"])
@@ -86,6 +97,10 @@ class Leads(Runner):
 
     def answered(self, decision: Row) -> None:
         self._of(decision["conversation"]).answered(decision)
+
+    def happened(self, conversation: str) -> None:
+        """There's news of its work: see `store.news`."""
+        self._of(conversation).wake()
 
     def stop(self, conversation: str) -> None:
         self._of(conversation).interrupt()
@@ -144,8 +159,9 @@ class Lead:
         self._asks: set[str] = set()  # the questions that it still waits for itself
         self._busy = False
         self._since = leads.clock()  # it's idle
-        self._given: list[str] = []  # messages, in this turn
-        self._told: list[str] = []  # and answers
+        self._told = Told([], [], [])  # in this turn
+        self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
+        self._tell_at = 0.0  # when to tell it of the work, as more may happen until then
         self._spoke = self._used = self._goes_on = False
         self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
@@ -195,6 +211,8 @@ class Lead:
 
     def take_back(self, entry: str) -> Row:
         with self._lock:  # not while it's being sent
+            if any(entry in one.words for one in self._passed.values()):
+                raise AeError("The lead has that message already.")
             return self._store.take_back(entry)
 
     def answered(self, one: Row) -> None:
@@ -278,7 +296,9 @@ class Lead:
         if self._held_until not in (0, UNTIL_ASKED):
             ends.append(self._held_until)
         if self._session and not self._busy:
-            ends.append(self._since + self._idle_for())
+            ends.append(self._since + (NOT_HEARD if self._passed else self._idle_for()))
+        if self._tell_at > now:  # once it's past, whatever keeps it from being told has its own end
+            ends.append(self._tell_at)
         return max(0.05, min(ends) - now) if ends else None
 
     def _idle_for(self) -> float:
@@ -307,19 +327,24 @@ class Lead:
             self._ask_anew = False
             if self._trust(folder, project) is False:
                 self._ask_trust(folder)
-        words, news = self._store.waiting(self._conversation), self._news()
+        with self._lock:
+            if self._passed and not self._busy and self._leads.clock() - self._since >= NOT_HEARD:
+                self._passed.clear()
+        words, news, work = self._words(), self._news(), self._of_the_work()
         row = self._store.last_session(self._conversation)
         with self._lock:
             if self._held_until <= self._leads.clock():
                 self._held_until = 0
             now = lead.Now(
-                has_words=bool(words or news or self._cut_off), wanted=self._wanted, running=self._session is not None,
+                has_words=bool(words or news or work or self._cut_off), wanted=self._wanted, running=self._session is not None,
                 busy=self._busy, known=bool(row and row["tool_id"]), trust=self._trust(folder, project),
                 asked_trust=self._trust_is_asked(), held_until=self._held_until, time=self._leads.clock(),
             )
         step = lead.next_step(now)
         if step == lead.SEND:
             self._send(news)
+        elif step == lead.PASS_ON:
+            self._pass_on(news)
         elif step == lead.ASK_TRUST:
             self._ask_trust(folder)
         elif step in (lead.START, lead.RESUME):
@@ -331,8 +356,8 @@ class Lead:
     def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
         with self._lock:
-            words = self._store.waiting(self._conversation)  # as it is now: one may have been taken back
-            if self._session is None or not (words or news or self._cut_off):
+            words, work = self._words(), self._of_the_work(True)  # as it is now: one may have been taken back
+            if self._session is None or not (words or news or work or self._cut_off):
                 return
             folders = self._opened(self._project())
             if self._open_for != frozenset(folders):  # the owner opened or closed one just now, before these words
@@ -340,9 +365,9 @@ class Lead:
                 return
             if self._tell_open:  # its instructions say so too, but what it did before weighs more
                 told += lead.opened(folders) or [lead.NONE_OPEN]
-            text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
-            self._given, self._spoke, self._busy = [one["id"] for one in words], False, True
-            self._told, self._goes_on = [one["id"] for one in news], self._cut_off
+            text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told + self._in_words(work))
+            self._told, self._spoke, self._busy = _ids(words, news, work), False, True
+            self._goes_on = self._cut_off
             self._cut_off, self._used, self._tell_open = False, True, False
             try:
                 self._session.send(text)
@@ -354,17 +379,68 @@ class Lead:
                 self._missed = None  # not one after another, or it would never stop
                 raise
             self._missed = None
-            for one in words:
-                self._store.given(one["id"], self._row)
-            for one in news:
-                self._store.told(one["id"])
+            self._has(self._told)
+
+    def _pass_on(self, news: list[Row]) -> None:
+        """It's at work, and takes this in at its next step. Until it says so all of it still waits, on record too. So
+        if it's over before that, the next one gets it."""
+        with self._lock:
+            words, work = self._words(), self._of_the_work(True)
+            if not self._busy or self._session is None:
+                return self.wake()  # it was over just now
+            if not (words or news or work):
+                return
+            told = [*(lead.answer_told(one) for one in news), *self._in_words(work)]
+            id = sessions.new_id()
+            self._passed[id] = _ids(words, news, work)
+            try:
+                self._session.send(lead.together([one["text"] for one in words], told), id)
+            except sessions.Over:
+                del self._passed[id]  # `Ended` comes next
+            except AeError:
+                pass  # it may have it all the same. If it never says so, it's sent again after this turn
+
+    def _has(self, told: Told) -> None:
+        for one in told.words:
+            self._store.given(one, self._row)
+        for one in told.answers:
+            self._store.told(one)
+        for one in told.news:
+            self._store.heard_news(one)
+
+    def _words(self) -> list[Row]:
+        """What the owner said that it wasn't given yet."""
+        with self._lock:
+            passed = {id for one in self._passed.values() for id in one.words}
+            return [one for one in self._store.waiting(self._conversation) if one["id"] not in passed]
+
+    def _of_the_work(self, now: bool = False) -> list[Row]:
+        """What happened with the work that it wasn't told yet. A little later, so that what happens together is one
+        message. With `now` it goes with something else."""
+        with self._lock:
+            passed = {id for one in self._passed.values() for id in one.news}
+            found = [one for one in self._store.news(self._conversation) if one["id"] not in passed]
+            if not found or now:
+                self._tell_at = 0
+                return found
+            self._tell_at = self._tell_at or self._leads.clock() + TOGETHER
+            return found if self._leads.clock() >= self._tell_at else []
+
+    def _in_words(self, news: list[Row]) -> list[str]:
+        if not news:
+            return []
+        happened = {one["task"]: one["what"] for one in news}  # the last of each, as that's how it is now
+        works = {one["id"]: self._store.work(one["id"]) for one in self._store.tasks(self._project()["id"])}
+        return [going.news([(works[task], what) for task, what in happened.items()],
+                           [one for task, one in works.items() if task not in happened])]
 
     def _news(self) -> list[Row]:
         """The answers it doesn't have yet. Not those that its session still waits for itself."""
         with self._lock:  # or it could get one after this has seen that it doesn't have it
+            passed = {id for one in self._passed.values() for id in one.answers}
             return [
                 one for one in self._store.untold(self._conversation)
-                if (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+                if one["id"] not in passed and (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
                 and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
                          and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
             ]
@@ -482,6 +558,7 @@ class Lead:
         session.stop()
         with self._lock:
             self._session, self._row, self._busy, self._asks = None, "", False, set()
+            self._passed.clear()
             self._has_place.close()
             self._new.notify_all()
         try:
@@ -525,7 +602,13 @@ class Lead:
         elif isinstance(event, sessions.Settled):
             self._asks.discard(event.id)
         elif isinstance(event, sessions.TurnBegan):
-            self._busy = True
+            if not self._busy:  # by itself, such as when something it left running is over
+                self._busy, self._spoke = True, False
+        elif isinstance(event, sessions.Heard):
+            told = self._passed.pop(event.id, None)
+            if told:
+                self._has(told)
+                self._told = Told(*(had + more for had, more in zip(self._told, told)))
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
             self._spoke = True
         elif isinstance(event, sessions.TurnEnded):
@@ -534,17 +617,18 @@ class Lead:
                 if self._spoke:
                     self._cut_off = event.how == sessions.LIMIT
                 else:
-                    self._store.give_back(self._given, self._told)
-                    self._cut_off = self._goes_on
+                    self._store.give_back(*self._told)
+                    self._cut_off = self._cut_off or self._goes_on
                 self._held_until = UNTIL_ASKED
                 if event.how == sessions.LIMIT:
                     self._held_until = event.until or self._leads.clock() + LIMIT_AGAIN
             elif event.how == sessions.FINISHED:
                 self._store.trouble_over(self._conversation)
-            self._given, self._told = [], []
+            self._told, self._goes_on = Told([], [], []), False
             self.wake()
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy = None, "", False
+            self._passed.clear()  # all of it still waits
             self._has_place.close()
             self.wake()
 
@@ -686,6 +770,10 @@ class Lead:
                 options=[{"id": decisions.YES, "label": "Yes, I trust it"},
                          {"id": decisions.NO, "label": "No, don't start a lead here"}],
             )
+
+
+def _ids(*rows: Sequence[Row]) -> Told:
+    return Told(*([one["id"] for one in some] for some in rows))
 
 
 def _notes(project: Row) -> list[str]:

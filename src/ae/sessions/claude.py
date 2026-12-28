@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator, Mapping, Sequence
 from ae.errors import AeError
 from ae.sessions import (
     CHOICE, EDIT, FAILED, FINISHED, HELPER, INTERRUPTED, LIMIT, OTHER, PERMISSION, READ, RUN, SEARCH,
-    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, NoSuchSession, Session, SessionTool, Start, Tool,
+    SIGNED_OUT, STARTS_WITHIN, WEB, Answer, Asks, Heard, NoSuchSession, Session, SessionTool, Start, Tool,
     Used, _is_in, _real, named, new_id, reason, use,
 )
 from ae.rules import commands, secrets
@@ -121,6 +121,7 @@ class ClaudeSession(Session):
         # A turn begins with `send`, and Claude Code says so a moment later. Before that it
         # would take an interrupt as one for nothing, and go on to do what was sent.
         self._at_work = self._interrupted = self._interrupt_next = False
+        self._sent: dict[str, str] = {}  # what it doesn't have yet: Claude Code's id for it -> ae's
         self._unanswered = False  # something was sent, and no turn has ended since that was about it
         self._talks = True  # the SDK, with Claude Code
 
@@ -235,18 +236,24 @@ class ClaudeSession(Session):
 
     # What we say
 
-    def _send(self, text: str) -> None:
+    def _send(self, text: str, id: str) -> None:
         before, self._unanswered = self._unanswered, True
+        its = str(uuid.uuid4())  # it would pass over one that it has had
+        self._sent[its] = id
         try:
-            self._in_loop(self._query(text))
+            self._in_loop(self._query(text, its))
         except AeError:
             self._unanswered = before  # or a turn would be kept open for it
             raise
 
-    async def _query(self, text: str) -> None:
+    async def _query(self, text: str, id: str) -> None:
         if not self._talks:  # it can still have been handed to the loop, which only tidies up now
             raise NotTaken("Claude Code isn't running any more.")
-        await self._client.query(text)
+
+        async def one() -> AsyncIterator[dict[str, Any]]:
+            yield {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": id}
+
+        await self._client.query(one())
 
     def _interrupt(self) -> None:
         with self._lock:
@@ -410,6 +417,9 @@ class ClaudeSession(Session):
                         else _action(block.name, block.input)
                     )
                     self._doing(block.id, what, about)
+        elif isinstance(message, sdk.UserMessage) and message.uuid in self._sent:  # it says back what it takes in
+            if id := self._sent.pop(message.uuid):
+                self._tell(Heard(id))
         elif isinstance(message, sdk.UserMessage):
             for block in message.content if isinstance(message.content, list) else []:
                 if isinstance(block, sdk.ToolResultBlock):
@@ -515,7 +525,7 @@ def _command(
     """
     mode = {"ask": "default", "auto": "auto"}[start.permissions]
     command = [str(path), "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]
-    command += ["--include-partial-messages", "--permission-prompt-tool", "stdio"]
+    command += ["--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]
     command += ["--permission-mode", mode, "--resume" if session else "--session-id", wanted]
     if start.model != AUTO:
         command += ["--model", start.model]
