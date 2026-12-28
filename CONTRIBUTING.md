@@ -21,7 +21,7 @@ python3 scripts/privacy_check.py origin/main..HEAD
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
 | By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
 
-Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning. A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
+Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning, but tests that take far over their budget are a no: see "Staying quick". A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
 
 **No merge waits for a Mac,** as GitHub's can take long to come. What only a Mac can show is in the set too, such as what its sandbox holds, so run the set on one before asking for a merge.
 
@@ -40,9 +40,16 @@ Only what must never go wrong, one file for each:
 | `test_app.py`, `test_sessions.py`, `test_service_leads.py`, `test_service_work.py`, `test_service_copies.py`, `test_page_rules.py`, `test_page_work.py`, `test_plain.py`, `test_ticket_commands.py` | It doesn't work at all |
 | `test_needs.py`, `test_ready.py`, `test_workflows.py`, `test_parts.py`, `test_night.py` | The checks themselves let something through |
 
-A new test goes in `tests`, unless without it one of these could happen and nothing in the set would notice. To see that it does notice, break the code in that place and look. The set has a budget, in `scripts/checks/times.py`: if a new test takes it over, make another one quicker, or take one out that no longer finds anything the others don't.
+A new test goes in `tests`, unless without it one of these could happen and nothing in the set would notice. To see that it does notice, break the code in that place and look. If a new test takes the set over its budget, make another one quicker, or take one out that no longer finds anything the others don't.
 
 Tests of a whole piece of work begin from a state that's made once and then copied, as one from start to end starts git about two hundred times: `world.at("merge")` is just before the owner's yes to the merge. See `tests/gate/conftest.py`.
+
+### Staying quick
+
+From a push to `Ready to merge`, and from a merge to `Main is fine`, may take three minutes. The set may take 60 seconds on Linux, which is about what it takes on a Mac, and 120 for each of the parts on Windows. Both are in `scripts/checks`, in `night.py` and `times.py`. GitHub's machines aren't all as quick, so one slow run says little. This is how going over is noticed:
+
+- **In the pull request:** tests that take one and a half times their budget fail their job, and nothing merges. Run it once more. If it's the same again, make them quicker.
+- **On main:** `night.py` takes the last five runs in which tests ran. If the middle one is over, it says so and ends with 1, so `Last night` is red too. Whoever sees that makes a ticket of it, with the command it gives, unless there is one.
 
 ### The night
 
@@ -52,11 +59,11 @@ GitHub starts a night when it has time. That can be hours late, so there are thr
 python3 scripts/checks/night.py
 ```
 
-It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. If only a machine was missing, or none came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
+It says how the last night went and which jobs failed, or that it never came or isn't over. It also says if main itself is red, as two changes that are each fine can break it together, or if the last release is. `Last night` says the same on main after each merge. GitHub often has no Mac to give. If only Macs were missing, the night counts as well, and it says what didn't run. Once the same job had none for three nights, that's red. If another machine was missing, or no night came, start one: `gh workflow run nightly.yml`. If a test failed, that's a bug to mend first, in ae or in the test: that commit gets no other night by itself.
 
 ### A release
 
-Only a commit that passed every test, on every system, gets a tag. Ask first, and if it hasn't, start a night and wait for it:
+Only a commit that passed every test, on every system, Macs too, gets a tag. Ask first, and if it hasn't, start a night and wait for it:
 
 ```sh
 python3 scripts/checks/night.py of origin/main

@@ -230,6 +230,18 @@ def test_what_counts_as_over_budget(system):
     assert f"{name} took {job + 1}" in times["over"](system, 1, job + 1)
 
 
+@pytest.mark.parametrize("system", times["BUDGETS"])
+def test_tests_that_take_far_too_long_fail_their_job_and_a_slow_machine_does_not(system, tmp_path):
+    name, budget, _ = times["BUDGETS"][system]
+    for took, code in ((0, 0), (budget * 1.5, 0), (budget * 1.5 + 1, 1)):
+        env = {**os.environ, "TESTS": str(took), "BEGAN": "0", "GITHUB_OUTPUT": str(tmp_path / "told"), "GITHUB_STEP_SUMMARY": ""}
+        done = subprocess.run([sys.executable, str(SCRIPTS / "times.py"), system, "none.xml"], env=env, capture_output=True, encoding="utf-8")
+        assert done.returncode == code and ("::error::" in done.stdout) == bool(code)
+    slow = job(name, Tests="success", How_long_it_took="failure")
+    ((kind, _, what),) = add_up(results(**{system.replace("linux", "checks"): "failure"}), slow)[0]
+    assert kind == REGRESSION and "far too long. Run it once more" in what
+
+
 def test_the_slowest_tests_are_named(tmp_path):
     cases = "".join(f'<testcase classname="tests.test_a" name="test_{n}" time="{n}"/>' for n in range(15))
     report = tmp_path / "report.xml"
