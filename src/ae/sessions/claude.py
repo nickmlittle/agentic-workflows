@@ -309,7 +309,7 @@ class ClaudeSession(Session):
             return await asyncio.to_thread(shown.command, about, at, folders, tool == "PowerShell")
         if what == READ:
             return await asyncio.to_thread(shown.reading, about, at, folders)
-        known = () if _only_a_companys(self._start.folder, "allowManagedPermissionRulesOnly") else self._shut
+        known = None if _only_a_companys(self._start.folder, "allowManagedPermissionRulesOnly") else self._shut
         return await asyncio.to_thread(shown.searching, about, str(given.get("path") or ""), at, folders, known)
 
     async def _may_it(self, tool: str, given: dict[str, Any], context: Any) -> Any:

@@ -49,7 +49,7 @@ def refusal(told: Any, never: Sequence[str], add_ons: bool = True, secrets_in: S
     if not secrets_in or not command:
         return ""
     at = str(given.get("workdir") or told.get("cwd") or secrets_in[0])
-    held = shown.command(command, os.path.join(str(told.get("cwd") or secrets_in[0]), at), [Path(one) for one in secrets_in])
+    held = shown.command(command, os.path.join(str(told.get("cwd") or secrets_in[0]), at), [Path(one) for one in secrets_in], os.name == "nt")
     return _no(held.no) if held.no else ""
 
 

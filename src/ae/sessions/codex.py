@@ -478,7 +478,7 @@ class CodexSession(Session):
         if not folders or not command or method != "item/commandExecution/requestApproval":
             return shown.NOTHING
         typed = given.get("kind") == "writeStdin"
-        return shown.command(command if typed else _plain(command), str(given.get("cwd") or self._folder), folders)
+        return shown.command(command if typed else _plain(command), str(given.get("cwd") or self._folder), folders, WINDOWS)
 
     def _refuses(self, id: Any, why: str) -> None:
         if self._turn:  # as in `_answer`

@@ -50,7 +50,12 @@ def look(shop, command, at="", **more):
     "rg total src", "grep -rn total src docs --include=*.py", "cat till.py | grep total | head -5", "cat till.py | rg total", "ls | wc -l",
     "find . -name '*.pem'", "find . -type f | head -5", "du -sh .", "stat till.py", "file till.py", "diff till.py src/a.py",
     "cd src && cat a.py", "cd src && git log --oneline", "echo .env", "git log -- .env", "git log -S.env", "gh pr list", "gh pr view 3 --json title",
-    "ls 2>/dev/null; git status", "date", "which python3",
+    "ls 2>/dev/null; git status", "date", "which python3", "rg --files", "rg --files src", "stat .env", "du -sh *", "file *", "wc -l *",
+    "git log --pretty=format:'%h %s' -3", "grep -n '\"total\"' till.py", "git log --oneline | sed 's/a/b/'", "git log | sed -E 's/a+/b/g' | sort | uniq -c",
+    "cat till.py | jq .name", "cat till.py | jq -r '.a[\"b\"] | $x'", "find . -name '*.py' | xargs wc -l", "find . -print0 | xargs -0 ls -la",
+    "test -f till.py && echo yes", "git config --get user.name", "# what's changed?\ngit status", "git show stash@{0}", "git diff HEAD@{1} -- src",
+    "git show HEAD~1", "sed 's/a/b/' till.py", "sed -n '2,$p' till.py", "jq .env till.py", "rg --hidden --files", "grep -n \"total\\b\" till.py", "grep -rn \"a\\|b\" src", "sed -n '1,2p;5,7p' till.py", "rg --sort path a src",
+    "grep -rn --include '*.py' total src", "git blame -L 1,1 till.py", "git diff HEAD~2 HEAD^", "grep '^total$' till.py", "git show 0123abcd", "git cat-file -p HEAD",
 ])
 def test_what_shows_none_goes_on_as_before(shop, command):
     assert look(shop, command) == ("", set())
@@ -61,7 +66,8 @@ def test_what_shows_none_goes_on_as_before(shop, command):
     "sed -n 1p .env", "sort .env", "strings .env", "diff till.py .env", "cat till.py; cat .env", "cat till.py | sort - .env", "cat '.env'",
     "cd src && cat ../.env", "cd src; cat .env", "grep -f .env till.py", "grep -f.env till.py", "grep -nf.env till.py", "wc --files0-from=.env",
     "rg --file=.env total", "grep -e KEY .env", "git diff --no-index /dev/null .env", "date -f .env", "sort --files0-from=.env", "nl .env", "base64 -i .env",
-    "grep --regexp=KEY .env", "git -C src diff --no-index a.py ../.env", "gh pr diff --body-file=.env",
+    "git blame --contents .env till.py", "git blame --ignore-revs-file .env till.py", "git blame -S .env till.py", "git config -f .env -l",
+    "cat till.py | jq --rawfile x .env .", "sed 's/a/b/' .env", "grep --regexp=KEY .env", "git -C src diff --no-index a.py ../.env", "gh pr diff --body-file=.env",
 ])
 def test_one_that_names_a_shut_file_is_refused_and_says_which(shop, command):
     assert look(shop, command) == ("no", {".env"})
@@ -76,7 +82,16 @@ def test_one_that_names_a_shut_file_is_refused_and_says_which(shop, command):
     ("git grep --untracked KEY", ALL), ("git grep --untr KEY", ALL), ("git diff --no-index src secrets", {"secrets/db.txt"}),
     ("cat .env*", {".env"}), ("cat .e*", {".env"}), ("cat *", {"server.pem"}), ("cat *.pem", {"server.pem"}), ("cat */db.txt", {"secrets/db.txt"}),
     ("tail -n1 secrets/*", {"secrets/db.txt"}), ("head -5 se????/*", set()), ("cat s*/*", {"secrets/db.txt"}), ("rg KEY s*", {"secrets/db.txt", "server.pem"}),
-    ("grep KEY *", {"server.pem"}), ("grep -R KEY src", ALL), ("rg -L KEY src", ALL),
+    ("grep KEY *", {"server.pem", "secrets/db.txt"}), ("grep -R KEY src", ALL), ("rg -L KEY src", ALL),
+    # Only `rg` lists files so, and not after `--` or as what comes with another option.
+    ("rg KEY -- . --files", ALL), ("rg -e KEY -e --files", ALL), ("grep -r -e KEY -e --files .", ALL), ("grep -h KEY -r . -- --files", ALL),
+    ("rg --type --files KEY", ALL),
+    # What comes with an option isn't where it looks, and the first of the others neither.
+    ("grep -r --exclude-dir src KEY", ALL), ("grep -r --exclude-dir node_modules src", ALL), ("rg --sort path -e KEY secrets src", {"secrets/db.txt"}),
+    ("grep -r KEY src --some secrets", {"secrets/db.txt"}), ("rg --sort path --follow KEY src", ALL),
+    # Claude Code can have a `grep` of its own that goes through a folder without being told to.
+    ("grep KEY .", ALL), ("grep KEY secrets", {"secrets/db.txt"}), ("grep KEY", ALL),
+    ("git grep --un KEY", ALL), ("git grep --recurse-submodules KEY", ALL), ("git diff --submodule=diff", ALL),
 ])
 def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it(shop, command, names):
     how, found = look(shop, command)
@@ -87,9 +102,12 @@ def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it
 
 @pytest.mark.parametrize("command", [
     "npm test", "python3 build.py", "find . -type f | xargs cat", "find . -exec cat {} +", "cat $(ls -a)", "for f in *; do cat $f; done", "awk 1 till.py",
-    "sed 's/a/b/' till.py", "bash -c 'cat till.py'", "X=1 cat till.py", "cat till.py > out", "cat < till.py", "git -c core.pager=cat log", "tar c .",
-    "git archive HEAD", "cat **/*", "cat .*", "cd - && cat till.py", "cat ~other/x", "./cat till.py", "git apply x", "cat {a,b}", "xargs cat",
-    "grep -r KEY $PWD", "gh api user", "cat [a-z]*", "x" * 5000,
+    "bash -c 'cat till.py'", "X=1 cat till.py", "cat till.py > out", "cat < till.py", "git -c core.pager=cat log", "tar c .",
+    "git archive HEAD", "file -m src/.. till.py", "cat \"\\$HOME\"", "cat \"a\\\"", "git stash -u", "git config user.name x", "echo .env | xargs wc", "xargs -0", "wc --files0-from=till.py", "cat s'e'*",
+    "cat ~'/x'", "sed -n 1p till.py -f x", "cat **/*", "cat .*", "cd - && cat till.py", "cat ~other/x", "./cat till.py", "git apply x", "cat {a,b}", "xargs cat",
+    "git diff --no-index /dev/null **/.env", "git diff --no-index /dev/null ~+/.env", "find . -print0 | sort --files0-from=-", "sed 's/a/b/e' till.py",
+    "sed 's/a/b/w x' till.py", "sed -i 's/a/b/' till.py", "jq -n 'import \"secrets\" as $x; $x'", "find . | xargs cat", "find . | xargs -I x cat x",
+    "echo 'a' 'b\"' $(cat till.py)", "grep -r KEY $PWD", "gh api user", "cat [a-z]*", "x" * 5000,
 ])
 def test_what_it_cannot_tell_is_asked_about_with_all_of_them(shop, command):
     assert look(shop, command) == ("asks", ALL)
@@ -137,10 +155,56 @@ def test_goes_by_where_the_agents_shell_is(shop):
 
 def test_a_change_that_git_follows_shows_in_a_diff_of_it(shop):
     subprocess.run(["git", "add", "server.pem"], cwd=shop, check=True)
-    for command in ("git diff", "git diff --cached", "git grep made", "git blame till.py", "git show :server.pem", "git status -v", "cd src && git diff"):
+    for command in ("git diff", "git diff --cached", "git grep made", "git show :server.pem", "git status -v", "cd src && git diff"):
         assert look(shop, command) == ("asks", {"server.pem"}), command
-    for command in ("git status", "git log -p", "git show HEAD", "git show HEAD:till.py"):
+    for command in ("git status", "git log -p", "git show HEAD", "git show HEAD:till.py", "git blame till.py"):
         assert look(shop, command) == ("", set()), command
+
+
+def test_a_change_shows_also_if_the_whole_folder_is_shut(shop):
+    """With very many files in a folder for secrets, that folder is shut in place of each file."""
+    for number in range(120):
+        (shop / f"secrets/{number}").write_text(f"made-up {number}", encoding="utf-8")
+    subprocess.run(["git", "add", "secrets"], cwd=shop, check=True)
+    for command in ("git grep made", "git show :secrets/7", "git diff --cached", "git status -v"):
+        assert "secrets" in shown.command(command, str(shop), [shop]).asks, command
+    assert "secrets" in shown.command("git blame secrets/7", str(shop), [shop]).no
+
+
+def test_what_is_added_and_not_committed_can_be_read_by_its_id(shop):
+    subprocess.run(["git", "add", "server.pem"], cwd=shop, check=True)
+    id = subprocess.run(["git", "rev-parse", ":server.pem"], cwd=shop, check=True, capture_output=True, text=True).stdout.strip()
+    for command in (f"git show {id}", f"git cat-file -p {id[:7]}", f"git cat-file blob {id.upper()}", "echo :server.pem | git cat-file --batch"):
+        assert look(shop, command) == ("asks", {"server.pem"}), command
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=shop, check=True, capture_output=True, text=True).stdout.strip()
+    assert look(shop, f"git show {commit}") == look(shop, "git show HEAD") == ("", set())
+
+
+def test_if_git_does_not_say_what_it_follows_all_count(shop, monkeypatch):
+    real = shown._ask
+    monkeypatch.setattr(shown, "_ask", lambda at, *words: subprocess.CompletedProcess([], 1, "", "") if words[0] == "ls-files" else real(at, *words))
+    assert look(shop, "git diff") == ("asks", ALL)
+
+
+def test_where_there_is_no_git_it_compares_any_two_files(shop):
+    assert look(shop, "cd .. && git diff shop/till.py shop/.env") == ("no", {".env"})
+    assert look(shop, "git -C .. diff shop/src shop/secrets") == ("asks", {"secrets/db.txt"})
+    assert look(shop, "git -C .. grep KEY")[0] == "asks"
+
+
+@pytest.mark.skipif(WINDOWS, reason="links need more rights there")
+def test_back_from_a_link_is_not_sure(shop):
+    (shop / "docs/deep").mkdir()
+    (shop / "src/link").symlink_to(shop / "docs/deep")
+    assert look(shop, "cd src/link/.. && cat a.py") == ("asks", ALL)
+    assert look(shop, "cd src/link && cat x") == ("", set())
+
+
+def test_an_odd_name_in_quotes_is_still_that_file(shop):
+    if WINDOWS:
+        pytest.skip("no such names there")
+    (shop / 'a"$b.pem').write_text("made-up", encoding="utf-8")
+    assert shown.command("cat 'a\"$b.pem'", str(shop), [shop]).no
 
 
 def test_what_git_has_with_that_content_is_open(shop):
@@ -168,6 +232,8 @@ def test_another_name_for_a_shut_file_is_that_file(shop):
     assert look(shop, "cat hard")[0] == "no"
     assert look(shop, "cat all/db.txt")[0] == "no"
     assert look(shop, "cat a*/*")[0] == "asks"
+    (shop / "src/up").symlink_to(shop)
+    assert look(shop, "diff -rN docs src") == ("asks", ALL)
     assert shown.reading(str(shop / "plain"), str(shop), [shop]).no
 
 
@@ -205,6 +271,13 @@ def test_a_new_one_counts_at_once(shop):
 
 def test_a_search_is_only_asked_about_for_what_the_tools_own_rules_do_not_know(shop):
     known = shown.places([shop])
+    assert shown.searching("KEY", "", str(shop), [shop], known) == shown.NOTHING
+    assert ".env" in shown.searching("KEY", "", str(shop), [shop]).asks  # where its rules don't count
+    # Its rules have the usual `.env` names wherever they come, also one that git has.
+    (shop / ".env.development").write_text("KEY=made-up-too", encoding="utf-8")
+    assert shown.searching("KEY", "", str(shop), [shop], known) == shown.NOTHING
+    for words in (["add", ".env.development"], ["commit", "-qm", "Made up"]):
+        subprocess.run(["git", *words], cwd=shop, check=True, capture_output=True)
     assert shown.searching("KEY", "", str(shop), [shop], known) == shown.NOTHING
     (shop / "src/new.pem").write_text("made-up", encoding="utf-8")
     assert "src/new.pem" in shown.searching("KEY", "", str(shop), [shop], known).asks

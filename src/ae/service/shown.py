@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Iterable, NamedTuple, Sequence
 
 from ae.errors import AeError
-from ae.rules import shows
+from ae.rules import secrets, shows
 from ae.rules.plainly import GLOB, before_globs
 from ae.service import shut
 from ae.worktrees import _ask
@@ -70,8 +70,9 @@ def reading(path: str, at: str, folders: Sequence[Path]) -> Held:
     return Held(no=_no(found)) if found else NOTHING
 
 
-def searching(pattern: str, where: str, at: str, folders: Sequence[Path], known: Iterable[Path] = ()) -> Held:
-    """With its own tool for that. That leaves out what's `known` to its rules, which it was given when it began."""
+def searching(pattern: str, where: str, at: str, folders: Sequence[Path], known: Iterable[Path] | None = None) -> Held:
+    """With its own tool for that. That leaves out what its rules have: what's `known`, which it was given when it began,
+    and the usual `.env` files wherever they come. With None its rules don't count."""
     try:
         files = _Files(folders, known)
         found = [*files.named(at, where or ".", plain=True), *files.below(at, where or ".")]
@@ -118,13 +119,14 @@ Id = tuple[int, int]  # of a file, whatever it's called there: by a link, in oth
 class _Files:
     """As `shows.Files`. It opens none of them."""
 
-    def __init__(self, folders: Sequence[Path], known: Iterable[Path] = ()) -> None:
-        known = set(known)
+    def __init__(self, folders: Sequence[Path], known: Iterable[Path] | None = None) -> None:
+        has = set(known or ())
         self._folders = folders
-        self._shut = [one for one in places(folders) if one not in known]
+        self._shut = [one for one in places(folders) if one not in has and (known is None or not _is_env(one.name))]
         # One that's shut by its name alone, as git has it with that content.
-        self._by_name = [one for folder in folders if folder.is_dir() for one in shut.by_name(folder)
-                         if one not in known and one not in self._shut]
+        self._by_name = [] if known is not None else [
+            one for folder in folders if folder.is_dir() for one in shut.by_name(folder) if one not in self._shut]
+        self._tops: dict[str, str] = {}
 
     @cached_property
     def _ids(self) -> dict[Id, str]:
@@ -165,19 +167,34 @@ class _Files:
     def is_there(self, at: str, word: str) -> bool:
         return _id(_at(at, word)) is not None
 
+    def is_folder(self, at: str, word: str) -> bool:
+        return _at(at, word).is_dir()
+
     def followed(self, at: str) -> list[str]:
         """Not those whose content was committed, as git shows nothing else of them."""
-        if not self._shut:
+        if not self._shut or not self.has_git(at):
             return []
-        top = _ask(Path(at), "rev-parse", "--show-toplevel")
-        if top.returncode:
-            return []
-        folder = Path(top.stdout.rstrip("\r\n"))
+        folder = Path(self._tops[at])
         said = _ask(folder, "ls-files", "-z")
         if said.returncode:
             return self.every()
-        ids = {id for one in said.stdout.split("\0") if one and (id := self._maybe(folder / one))}
-        return [self._ids[id] for id in ids if id in self._changed]
+        found = []
+        for one in said.stdout.split("\0"):
+            # Only for one with such a name, as a project can have very many files.
+            if one and not self._last_names.isdisjoint(_plain(one).split("/")):
+                path = folder / one
+                # It may be in a folder that's shut as a whole.
+                found += [self._ids[id] for place in (path, *path.parents) if (id := _id(place)) in self._changed][:1]
+        return list(dict.fromkeys(found))
+
+    def has_git(self, at: str) -> bool:
+        if at not in self._tops:
+            top = _ask(Path(at), "rev-parse", "--show-toplevel")
+            self._tops[at] = "" if top.returncode else top.stdout.rstrip("\r\n")
+        return bool(self._tops[at])
+
+    def is_commit(self, at: str, id: str) -> bool:
+        return _ask(Path(at), "cat-file", "-t", id).stdout.strip() in ("commit", "tag", "tree")
 
     def goes_to(self, at: str, word: str) -> str:
         if word.startswith("-") or not word:
@@ -193,10 +210,6 @@ class _Files:
     @cached_property
     def _last_names(self) -> set[str]:
         return {_plain(one.name) for one in self._shut}
-
-    def _maybe(self, path: Path) -> Id | None:
-        """Only for one with such a name, as a project can have very many files."""
-        return _id(path) if _plain(path.name) in self._last_names else None
 
     def _is(self, path: Path) -> list[str]:
         id = _id(path)
@@ -235,6 +248,10 @@ def _id(path: Path) -> Id | None:
     except (OSError, ValueError):
         return None
     return found.st_dev, found.st_ino
+
+
+def _is_env(name: str) -> bool:
+    return any(fnmatchcase(name.lower(), one) for one in secrets.ENV_FILES)
 
 
 def _plain(name: str) -> str:
