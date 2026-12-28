@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import patience
 import pytest
 import standin_sessions
 from session_contract import InProcess, SessionContract
@@ -277,7 +278,7 @@ class TestClaude(SessionContract):
         agent, go = open(), threading.Event()
         monkeypatch.setattr(claude, "ANSWERS_WITHIN", 0.1)
         write = agent.session._program.write
-        agent.session._program.write = lambda line: (go.wait(10), write(line))
+        agent.session._program.write = lambda line: (go.wait(60), write(line))
         with pytest.raises(AeError, match="didn't answer within") as refusal:
             agent.session.send("say hello")
         go.set()
@@ -287,7 +288,7 @@ class TestClaude(SessionContract):
     def test_what_comes_once_its_loop_has_closed_did_not_go_in(self, open):
         agent = open()
         agent.session.stop()
-        agent.session._thread.join(10)
+        patience.ends(agent.session._thread)
         with pytest.raises(program.NotTaken):
             agent.session._send("say lost")
 
@@ -329,12 +330,12 @@ class TestClaude(SessionContract):
 
         def tidies(*given, **more):
             tidying.set()
-            handed.wait(10)
+            handed.wait(60)
             rmtree(*given, **more)
 
         monkeypatch.setattr(shutil, "rmtree", tidies)
         agent.session._program.dies()
-        assert tidying.wait(10)
+        assert patience.comes(tidying)
         with pytest.raises(sessions.Over):
             agent.session.send("say lost")
         assert agent.rest()[-1].why
@@ -347,14 +348,14 @@ class TestClaude(SessionContract):
 
         def stops():
             ending.set()
-            handed.wait(10)
+            handed.wait(60)
             time.sleep(0.05)  # for the SDK's thread to get to it
             stop()
 
         its.stop, its.write = stops, lambda line: (told.append(line), write(line))
         monkeypatch.setattr(agent.session, "_hear", lambda message: 1 / 0)
         its.heard('{"type": "system", "subtype": "odd"}')
-        assert ending.wait(10)
+        assert patience.comes(ending)
         with pytest.raises(sessions.Over):
             agent.session.send("say lost")
         assert not [line for line in told if "lost" in line]

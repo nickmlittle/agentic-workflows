@@ -116,7 +116,8 @@ class Agent:
 
     def do_long(self, _):
         self.says("one two three", whole=False)
-        self.stopped.wait(20)
+        if not self.stopped.wait(20):
+            raise KeyError("nobody stopped it")  # or a stop button that does nothing would seem to work
         raise Stopped
 
     def do_deaf(self, _):

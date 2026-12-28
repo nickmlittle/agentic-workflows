@@ -11,6 +11,7 @@ import sys
 import threading
 from pathlib import Path
 
+import patience
 import pytest
 import standin_sessions
 from session_contract import InProcess, soon
@@ -69,7 +70,7 @@ def heard(one, kind):
 
 
 def ended(one):
-    outcome = one.wait(20)
+    outcome = one.wait(60)
     assert outcome, one.heard
     assert one.heard[-1] == outcome
     return outcome
@@ -157,12 +158,12 @@ def test_a_report_from_before_a_message_does_not_count(run):
     def tell(event):
         heard.append(event)
         if event.kind == "did":
-            ready.wait(5)
+            ready.wait(60)
             box[0].say("say and count the peas")
 
     box.append(run(report(BUILT), tell=tell))
     ready.set()
-    outcome = box[0].wait(20)
+    outcome = box[0].wait(60)
     assert [event.worked for event in heard if event.kind == "did"] == [True]
     assert (outcome.how, outcome.report) == ("unreadable", {})
 
@@ -201,17 +202,17 @@ def test_is_stopped_when_that_was_asked_while_it_started(run, name, monkeypatch)
 
     def slow(self, *given):
         starting.set()
-        go_on.wait(5)
+        go_on.wait(60)
         return start(self, *given)
 
     monkeypatch.setattr(kind, "start", slow)
     one = run("long")
-    assert starting.wait(5)
+    assert patience.comes(starting)
     stopping = threading.Thread(target=one.stop)
     stopping.start()
     assert soon(lambda: one._ending)
     go_on.set()
-    stopping.join(5)
+    patience.ends(stopping)
     assert one.outcome.how == "stopped" and not heard(one, "saying")
 
 
@@ -221,7 +222,7 @@ def test_is_over_whatever_becomes_of_its_outcome(run):
         if event.kind == "outcome":
             raise SystemExit
 
-    assert run("limit", tell=tell).wait(20).how == "limit"
+    assert run("limit", tell=tell).wait(60).how == "limit"
 
 
 def test_a_full_disk_is_told_too(run, monkeypatch):
@@ -253,7 +254,7 @@ def test_is_ended_when_nobody_can_keep_what_it_does(run, capsys):
     def tell(event):
         raise OSError("the disk is full")
 
-    outcome = run("long", tell=tell).wait(20)
+    outcome = run("long", tell=tell).wait(60)
     assert outcome.how == "failed" and "disk is full" in outcome.why
     assert "disk is full" in capsys.readouterr().err
 

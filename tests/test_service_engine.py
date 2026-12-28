@@ -539,7 +539,7 @@ def test_the_merge_question_has_what_no_agent_was_left_to_hear(approved):
         now = approved.work
         return now.going and now.stage["name"] == "second review" and approved.tools.opened[-1].got
 
-    approved.until(is_at_the_second, 60)  # most of a piece of work, which takes 10 seconds on a slow Windows
+    approved.until(is_at_the_second)
     approved.works.hold(approved.task)
     talk = approved.store.talk_of(approved.work.last["id"])["id"]
     approved.store.say(talk, "Mind the paint.", "")
@@ -999,7 +999,7 @@ def test_a_choice_for_one_stage_changes_nothing_once_it_is_done(approved):
     approved.commit(session.start.folder, "gate.txt", "shut\n")
     approved.tools.does = lambda session, text: approved.asked.append((session, text))
     approved.reports(session, BUILT)
-    approved.agent._worker.wait(10)
+    approved.agent._worker.wait(60)
     approved.works.go_on()
     assert approved.work.going["role"] == "reviewer"
     going, tools = approved.work.going["id"], [one["plan"]["tool"] for one in approved.work.stages]

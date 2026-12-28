@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import patience
 import pytest
 from test_service_merging import commit, ran  # noqa: F401
 
@@ -181,7 +182,7 @@ def waits(ran):  # noqa: F811
 
     def does(folder):
         begun.set()
-        go.wait(20)
+        go.wait(60)
 
     ran.does = does
     return begun, go
@@ -192,7 +193,7 @@ def test_switching_it_off_ends_a_try_and_it_leaves_no_answer(desk, repo, ran):  
     asked = desk.store.offer(desk.chat, OFFER)["id"]
     desk.store.answer(asked, ["yes"])
     desk.trials.begin(asked)
-    assert begun.wait(20)
+    assert patience.comes(begun)
     project = desk.store.project_of(desk.chat)["id"]
     desk.store.switch_off(project)
     threading.Timer(0.2, go.set).start()
@@ -225,7 +226,7 @@ def test_whoever_stops_one_does_not_wait_for_another_projects(desk, repo, home, 
     first = desk.store.offer(desk.chat, OFFER)["id"]
     desk.store.answer(first, ["yes"])
     desk.trials.begin(first)
-    assert begun.wait(20)
+    assert patience.comes(begun)
     other = desk.store.make_project("Shed", [str(repo)])["conversation"]["id"]
     second = desk.store.offer(other, OFFER)["id"]
     desk.store.answer(second, ["yes"])

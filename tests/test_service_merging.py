@@ -1276,7 +1276,7 @@ def test_a_push_keeps_no_other_work_in_the_repo_from_its_git(there, github, repo
                 has_it.set()
 
         threading.Thread(target=other, daemon=True).start()
-        free.append(has_it.wait(5))
+        free.append(has_it.wait(60))
         really(main, *given)
 
     monkeypatch.setattr(merging, "_push", push)

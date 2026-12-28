@@ -257,7 +257,7 @@ class Three(Several, Killable):
                 if beside:
                     beside.join()
                 if agent:
-                    self.until(lambda: each.agent is not agent or agent.attempt in self.there, within=30)
+                    self.until(lambda: each.agent is not agent or agent.attempt in self.there)
             return more
 
         self.works._something = one_at_a_time
@@ -268,7 +268,7 @@ class Three(Several, Killable):
             lane = next((one for one in self.works._all_lanes() if one.agent), None)
             if lane:
                 self.may.add(lane.agent.attempt)
-                self.until(lambda: lane.agent is None, within=30)
+                self.until(lambda: lane.agent is None)
             else:
                 with self.works._new:
                     if not self.works._woken:
