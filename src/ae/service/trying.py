@@ -193,13 +193,18 @@ class Trials:
         own = _left(tree)
         if not own:
             return
-        if tree.folder.exists():
+        filled = tree.folder.exists() and any(tree.folder.iterdir())
+        if filled:
             worktrees._wait_until_unused(tree.folder)
         with suppress(AeError, OSError):
             self._remove(tree)
-        for half in (tree.folder, own):  # git doesn't remove what it hadn't finished
-            if half.exists():
-                shutil.rmtree(half)
+        # git doesn't remove what it hadn't finished.
+        if own.exists():
+            shutil.rmtree(own)
+        if filled and tree.folder.exists():
+            shutil.rmtree(tree.folder)
+        elif tree.folder.exists():
+            tree.folder.rmdir()  # so if someone has put something in it since, it stays
 
     def _remove(self, tree: Worktree) -> None:
         worktrees._wait_until_unused(tree.folder)

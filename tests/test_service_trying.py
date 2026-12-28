@@ -12,6 +12,7 @@ import pytest
 from test_service_merging import commit, ran  # noqa: F401
 
 from ae.errors import AeError
+from ae.service import trying
 from ae.service.merging import Merging
 from ae.service.store import Store
 from ae.service.trying import MARK, Trials
@@ -31,6 +32,7 @@ def desk(home, repo):
     chat = store.make_project("Shop", [str(repo)])["conversation"]["id"]
     over = []
     now = SimpleNamespace(store=store, chat=chat, over=over, trials=Trials(store, Merging(store, lambda task: None), over.append))
+    now.trials._left.join()  # so that it's over before a test puts something there
     yield now
     now.trials.closing()
     now.trials.join()
@@ -150,6 +152,21 @@ def test_what_a_killed_ae_left_goes_at_the_next_start_also_where_work_is_off(des
     again = Trials(desk.store, Merging(desk.store, lambda task: None), desk.over.append)
     again.join()
     assert not beside(repo).exists() and other.exists() and (repo / ".git").is_dir()
+
+
+def test_what_the_owner_puts_there_as_it_is_cleared_stays(desk, repo, git, monkeypatch):
+    left_by_a_kill(git, repo)
+    shutil.rmtree(beside(repo))
+    beside(repo).mkdir()
+
+    def meanwhile(tree):
+        (beside(repo) / "mine.txt").write_text("the owner's")
+        raise AeError("git can't remove it.")
+
+    monkeypatch.setattr(desk.trials, "_remove", meanwhile)
+    with pytest.raises(OSError):
+        desk.trials._clear(trying._tree(repo))
+    assert (beside(repo) / "mine.txt").exists()
 
 
 def test_a_worktree_that_the_owner_moved_is_still_known_to_git(desk, repo, home, git, ran):  # noqa: F811
