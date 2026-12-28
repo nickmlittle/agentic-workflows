@@ -105,6 +105,44 @@ class TestClaude(SessionContract):
         did = agent.only("did", events := agent.turn("look cat .env"))
         assert not did.worked and "“.env”" in did.output and not [event for event in events if event.kind == "asks"]
 
+    def test_goes_by_where_its_shell_is_then_and_by_which_shell_it_is(self, open, folder):
+        (folder / "in").mkdir()
+        (folder / "in/server.pem").write_text("made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert not [event for event in agent.turn("look cat server.pem") if event.kind == "asks"]
+        agent.turn("go in")
+        did = agent.only("did", agent.turn("look cat server.pem"))
+        assert not did.worked and "“in/server.pem”" in did.output
+        # Only PowerShell opens the files whose names come through a pipe.
+        assert "“in/server.pem”" in agent.one("power ls | cat", "asks").note
+        assert not [event for event in agent.turn("look ls | cat") if event.kind == "asks"]
+
+    def test_its_rules_name_each_shut_file_as_it_is_and_what_is_in_a_shut_folder(self, open, folder):
+        there = folder / "a [b] c"
+        (there / "secrets").mkdir(parents=True)
+        for name in ("server.pem", *(f"secrets/{number}" for number in range(120))):  # so many that the folder itself is shut
+            (there / name).write_text(f"made-up {name}", encoding="utf-8")
+        args = json.loads(open(limits=sessions.Limits(edits=False, secrets_in=(there,))).hears("args"))
+        deny = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["permissions"]["deny"]
+        for place in ("server.pem", "secrets", "secrets/**", "**/.[eE][nN][vV]"):
+            assert any(rule.endswith(f"/a \\[b\\] c/{place})") for rule in deny), place
+
+    def test_a_folder_that_cannot_be_read_does_not_keep_it_from_starting(self, open, folder, tmp_path, monkeypatch):
+        other, real = tmp_path / "other", claude.shown.shut.every
+        other.mkdir()
+        (folder / "server.pem").write_text("made-up", encoding="utf-8")
+
+        def every(one):
+            if one == other:
+                raise PermissionError("no")
+            return real(one)
+
+        monkeypatch.setattr(claude.shown.shut, "every", every)
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(other, folder)))
+        args = json.loads(agent.hears("args"))
+        assert "/server.pem)" in Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8")
+        assert "couldn't look" in agent.one("look ls", "asks").note
+
     def test_one_without_shut_folders_has_no_such_hook(self, open, folder):
         (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
         assert not [event for event in open(limits=sessions.Limits(edits=False)).turn("look cat .env") if event.kind == "asks"]
@@ -572,7 +610,17 @@ class TestCodex(SessionContract):
         agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
         given = {"kind": "writeStdin", "command": "grep -r KEY .", "cwd": str(folder)}
         assert "“.env”" in agent.session._could_show("item/commandExecution/requestApproval", given).asks
-        assert agent.session._could_show("item/commandExecution/requestApproval", {**given, "command": "cat .env\n"}).no
+        # What names one isn't asked about. It's told why.
+        sent, asked, steered = [], [], []
+        session = SimpleNamespace(
+            _start=agent.session._start, _folder=folder, _turn="t", _changes={}, _never=lambda *_: False, _write=sent.append, _ask=asked.append,
+            _message=lambda text: {"input": text}, _post=lambda method, given: steered.append((method, given)))
+        for name in ("_could_show", "_refuses"):
+            setattr(session, name, getattr(codex.CodexSession, name).__get__(session))
+        codex.CodexSession._is_asked(session, 7, "item/commandExecution/requestApproval", {**given, "command": "cat .env\n"})
+        assert (sent, asked) == ([{"id": 7, "result": {"decision": "decline"}}], [])
+        (method, told), = steered
+        assert method == "turn/steer" and "“.env”" in told["input"] and "Tell the owner" in told["input"]
 
     def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home, folder):
         (home / "no-hooks").touch()

@@ -10,6 +10,7 @@ from __future__ import annotations
 import glob
 import os
 import unicodedata
+from contextlib import suppress
 from fnmatch import fnmatchcase
 from functools import cached_property
 from itertools import islice
@@ -38,6 +39,15 @@ CANT_LOOK = Held(asks="ae couldn't look whether this shows a file that may hold 
 def places(folders: Sequence[Path]) -> list[Path]:
     """Every shut file in these, by its own place."""
     return list(dict.fromkeys(one for folder in folders if folder.is_dir() for one in shut.every(folder)))
+
+
+def at_start(folders: Sequence[Path]) -> list[Path]:
+    """For a tool's own rules. If ae can't look into one of the folders, `command` and the others say so later."""
+    found = []
+    for folder in folders:
+        with suppress(AeError, OSError, RuntimeError, ValueError):
+            found += places([folder])
+    return list(dict.fromkeys(found))
 
 
 def every(folders: Sequence[Path]) -> list[str]:
@@ -193,8 +203,8 @@ class _Files:
             self._tops[at] = "" if top.returncode else top.stdout.rstrip("\r\n")
         return bool(self._tops[at])
 
-    def is_commit(self, at: str, id: str) -> bool:
-        return _ask(Path(at), "cat-file", "-t", id).stdout.strip() in ("commit", "tag", "tree")
+    def is_content(self, at: str, word: str) -> bool:
+        return _ask(Path(at), "cat-file", "-t", word).stdout.strip() == "blob"
 
     def goes_to(self, at: str, word: str) -> str:
         if word.startswith("-") or not word:

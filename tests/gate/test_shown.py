@@ -54,7 +54,8 @@ def look(shop, command, at="", **more):
     "git log --pretty=format:'%h %s' -3", "grep -n '\"total\"' till.py", "git log --oneline | sed 's/a/b/'", "git log | sed -E 's/a+/b/g' | sort | uniq -c",
     "cat till.py | jq .name", "cat till.py | jq -r '.a[\"b\"] | $x'", "find . -name '*.py' | xargs wc -l", "find . -print0 | xargs -0 ls -la",
     "test -f till.py && echo yes", "git config --get user.name", "# what's changed?\ngit status", "git show stash@{0}", "git diff HEAD@{1} -- src",
-    "git show HEAD~1", "sed 's/a/b/' till.py", "sed -n '2,$p' till.py", "jq .env till.py", "rg --hidden --files", "grep -n \"total\\b\" till.py", "grep -rn \"a\\|b\" src", "sed -n '1,2p;5,7p' till.py", "rg --sort path a src",
+    "git show HEAD~1", "git show main", "git show 'HEAD^{}'", "git fetch origin", "git tag -l", "git stash show -p", "ls; echo exit=$?",
+    "git show --stat HEAD", "sed 's/a/b/' till.py", "sed -n '2,$p' till.py", "jq .env till.py", "rg --hidden --files", "grep -n \"total\\b\" till.py", "grep -rn \"a\\|b\" src", "sed -n '1,2p;5,7p' till.py", "rg --sort path a src",
     "grep -rn --include '*.py' total src", "git blame -L 1,1 till.py", "git diff HEAD~2 HEAD^", "grep '^total$' till.py", "git show 0123abcd", "git cat-file -p HEAD",
 ])
 def test_what_shows_none_goes_on_as_before(shop, command):
@@ -67,6 +68,7 @@ def test_what_shows_none_goes_on_as_before(shop, command):
     "cd src && cat ../.env", "cd src; cat .env", "grep -f .env till.py", "grep -f.env till.py", "grep -nf.env till.py", "wc --files0-from=.env",
     "rg --file=.env total", "grep -e KEY .env", "git diff --no-index /dev/null .env", "date -f .env", "sort --files0-from=.env", "nl .env", "base64 -i .env",
     "git blame --contents .env till.py", "git blame --ignore-revs-file .env till.py", "git blame -S .env till.py", "git config -f .env -l",
+    "git tag -F .env v1", "git tag -aF.env v1", "git tag -a --file=.env v1; git tag -n9",
     "cat till.py | jq --rawfile x .env .", "sed 's/a/b/' .env", "grep --regexp=KEY .env", "git -C src diff --no-index a.py ../.env", "gh pr diff --body-file=.env",
 ])
 def test_one_that_names_a_shut_file_is_refused_and_says_which(shop, command):
@@ -103,7 +105,9 @@ def test_one_that_goes_over_a_shut_file_is_asked_about_and_the_question_names_it
 @pytest.mark.parametrize("command", [
     "npm test", "python3 build.py", "find . -type f | xargs cat", "find . -exec cat {} +", "cat $(ls -a)", "for f in *; do cat $f; done", "awk 1 till.py",
     "bash -c 'cat till.py'", "X=1 cat till.py", "cat till.py > out", "cat < till.py", "git -c core.pager=cat log", "tar c .",
-    "git archive HEAD", "file -m src/.. till.py", "cat \"\\$HOME\"", "cat \"a\\\"", "git stash -u", "git config user.name x", "echo .env | xargs wc", "xargs -0", "wc --files0-from=till.py", "cat s'e'*",
+    "git archive HEAD", "git fetch --upload-pack='cat .env >&2;' .", "git fetch --upl x .", "cat *~till.py", "cat *.pem~a*", "grep KEY *~till.py",
+    "git tag -F *~till.py v1", "cat $?.pem", "cat $?", "git stash show -p -u", "git stash show --include-untracked", "git show stash^3", "git show stash@{1}^3:.env",
+    "file -m src/.. till.py", "cat \"\\$HOME\"", "cat \"a\\\"", "git stash -u", "git config user.name x", "echo .env | xargs wc", "xargs -0", "wc --files0-from=till.py", "cat s'e'*",
     "cat ~'/x'", "sed -n 1p till.py -f x", "cat **/*", "cat .*", "cd - && cat till.py", "cat ~other/x", "./cat till.py", "git apply x", "cat {a,b}", "xargs cat",
     "git diff --no-index /dev/null **/.env", "git diff --no-index /dev/null ~+/.env", "find . -print0 | sort --files0-from=-", "sed 's/a/b/e' till.py",
     "sed 's/a/b/w x' till.py", "sed -i 's/a/b/' till.py", "jq -n 'import \"secrets\" as $x; $x'", "find . | xargs cat", "find . | xargs -I x cat x",
@@ -174,7 +178,8 @@ def test_a_change_shows_also_if_the_whole_folder_is_shut(shop):
 def test_what_is_added_and_not_committed_can_be_read_by_its_id(shop):
     subprocess.run(["git", "add", "server.pem"], cwd=shop, check=True)
     id = subprocess.run(["git", "rev-parse", ":server.pem"], cwd=shop, check=True, capture_output=True, text=True).stdout.strip()
-    for command in (f"git show {id}", f"git cat-file -p {id[:7]}", f"git cat-file blob {id.upper()}", "echo :server.pem | git cat-file --batch"):
+    for command in (f"git show {id}", f"git cat-file -p {id[:7]}", f"git cat-file blob {id.upper()}", f"git show v1-0-g{id}",
+                    f"git show '{id}^{{}}'", f"git show '{id}^{{blob}}'", f"git cat-file blob '{id}^{{}}'", "echo :server.pem | git show --stdin", "echo :server.pem | git cat-file --batch"):
         assert look(shop, command) == ("asks", {"server.pem"}), command
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=shop, check=True, capture_output=True, text=True).stdout.strip()
     assert look(shop, f"git show {commit}") == look(shop, "git show HEAD") == ("", set())

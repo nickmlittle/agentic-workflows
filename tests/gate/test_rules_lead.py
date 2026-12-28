@@ -96,7 +96,7 @@ def test_is_told_which_files_are_shut_and_not_all_of_very_many():
     assert lead.shut([]) == []
     told, = lead.shut([f"{number}.pem" for number in range(50)])
     assert "- 0.pem\n" in told and "- 19.pem\n- and 30 more" in told and "20.pem" not in told
-    assert "a yes from them doesn't open one" in told
+    assert "a yes from them doesn't open one that was refused" in told
 
 
 def test_the_notes_are_whole_unless_they_are_very_long():

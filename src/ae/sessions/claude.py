@@ -129,7 +129,7 @@ class ClaudeSession(Session):
         self._ready: Future[None] = Future()
         self._files = Path(tempfile.mkdtemp(prefix="ae-session-"))  # for as long as it runs
         try:
-            self._shut = shown.places(start.limits.secrets_in)
+            self._shut = shown.at_start(start.limits.secrets_in)
             command = _command(path, start, session, wanted, self._files, bool(tool.no_sandbox()), self._shut)
             self._transport = _transport(command, start, self._loop, self)
         except BaseException:

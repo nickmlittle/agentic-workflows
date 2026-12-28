@@ -32,8 +32,8 @@ class Files(Protocol):
     def has_git(self, at: str) -> bool:
         """Whether it's in a project of git. Outside of one, git compares and searches any files."""
 
-    def is_commit(self, at: str, id: str) -> bool:
-        """And not a file's content, which can be there without a commit."""
+    def is_content(self, at: str, word: str) -> bool:
+        """Whether git takes this for a file's content, by its id. That can be there without a commit."""
 
     def followed(self, at: str) -> Sequence[str]:
         """Those that git follows there, so that it shows what changed in them."""
@@ -71,7 +71,7 @@ COMMITTED = frozenset(
     "for-each-ref reflog show-ref name-rev count-objects stash whatchanged cherry fetch".split())
 # With these, `git grep` and `git diff` also go through other files. git takes the beginning of an option for all of it.
 NOT_ONLY_FOLLOWED = {"grep": re.compile(r"--no-i|--u|--no-e|--op|-O|--recurse-"), "diff": re.compile(r"--sub")}
-AN_ID = re.compile(r"[0-9a-fA-F]{4,64}")
+PUT_ASIDE = re.compile(r"stash.*\^3")  # files that git didn't have
 LOOKS_UP = frozenset("--get --get-all --get-regexp -l --list get list".split())  # of `git config`
 SED_LINES = re.compile(r"(?:(?:\d+|\$)(?:,(?:\d+|\$))?[pdq](?:;(?!$)|$))+")
 SED_PUTS = re.compile(r"s([/|,#])(?:(?!\1)[^\\\n]|\\[^\n])*\1(?:(?!\1)[^\\\n]|\\[^\n])*\1[gpiI\d]*")  # `e` runs it, and `w` writes
@@ -83,7 +83,8 @@ RG_ALONE = frozenset("--hidden --no-ignore -u -uu -uuu -l -.".split())
 RG_FOLLOWS = re.compile(r"-[A-Za-z]*[RSL]|--fo|--der|--di")
 SEPARATORS = re.compile(r"[=@:,]")
 PIECES = re.compile(r"[\s;|&<>()'\"`=@:,$]+")
-ODD = re.compile(r"^[~](?!/|$)|~\d")  # another's home, or a short name on Windows, such as SECRET~1
+# Another's home, a short name on Windows such as SECRET~1, all but some files in zsh, or what the last command left.
+ODD = re.compile(r"^[~](?!/|$)|~\d|[*?].*~|\$\?")
 # One piece of a line for bash and zsh. `plainly.PIECE` is only what PowerShell reads the same way too.
 PIECE = re.compile(r"""
     (?P<space>[ \t]+)
@@ -158,7 +159,7 @@ def _through(parts: Sequence[tuple[str, list[Word]]], at: str, files: Files, pow
         program, rest = words[0].text, words[1:]
         if powershell or program.lower() in ("get-content", "select-string", "get-childitem"):
             program = program.lower()
-        if program != "git" and any(not word.quoted and _is_odd(word.text) for word in rest):
+        if program not in ("git", "echo") and any(not word.quoted and _is_odd(word.text) for word in rest):
             raise _Unsure
         if program == "cd":
             there = [files.goes_to(one, rest[0].text) for one in ats] if len(rest) == 1 and not GLOB.search(rest[0].text) else []
@@ -326,16 +327,22 @@ def _git(rest: Sequence[Word], at: str, files: Files) -> tuple[Sequence[str], bo
             if not at:
                 raise _Unsure
     does, options = (left.pop(0).text if left else ""), [word.text for word in left if word.text.startswith("-")]
-    if does == "stash" and left and left[0].text not in ("list", "show"):
-        raise _Unsure  # it can put any file in git
+    if does == "stash" and (left and left[0].text not in ("list", "show") or any(re.match(r"-[a-z]*u|--in|--on", one) for one in options)):
+        raise _Unsure  # it can put any file in git, and show it from there
+    if does == "fetch" and any(one.startswith("--upl") for one in options) or any(PUT_ASIDE.search(word.text) for word in left):
+        raise _Unsure  # the first runs any program
+    if does == "tag":  # its words can come from a file
+        if any(not word.quoted and _is_odd(word.text) for word in left):
+            raise _Unsure
+        return _named(left, at, files)
     if does in COMMITTED:
         shows_more = does == "status" and any(re.fullmatch(r"-[a-z]*v[a-z]*|--v.*", one) for one in options)
         # `:server.pem` is what's been added and not committed yet, and it has an id by then.
         shows_more = shows_more or does in ("show", "cat-file") and any(word.text.startswith(":") for word in left)
-        shows_more = shows_more or does == "cat-file" and any(one.startswith("--b") for one in options)
+        shows_more = shows_more or does in ("show", "cat-file") and any(one.startswith(("--b", "--stdi")) for one in options)
         followed = files.followed(at) if shows_more or does in ("show", "cat-file") else ()
         shows_more = shows_more or bool(followed) and any(
-            AN_ID.fullmatch(word.text) and not files.is_commit(at, word.text) for word in left)
+            not word.text.startswith("-") and ":" not in word.text and files.is_content(at, word.text) for word in left)
         return (followed if shows_more else ()), False
     apart = does in ("grep", "diff") and not files.has_git(at) or does == "diff" and (
         any(one.startswith("--no-i") for one in options) or any(_leads_out(word.text) for word in left))

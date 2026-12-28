@@ -387,13 +387,23 @@ class Claude(Agent):
     def settings(self):
         return json.loads(self.file("--settings")) if "--settings" in self.args else {}
 
+    at = "."  # where its shell is
+
+    def do_go(self, folder):
+        self.at = folder
+
+    def do_power(self, command):
+        id, given = self.new("action"), {"command": command, "description": "Try it"}
+        self.uses(id, "PowerShell", given)
+        self.steps(id, "PowerShell", given)
+
     def hooked(self, tool, given, action):
         """What ae's own hook says before a step: `allow` stands for nothing."""
         for one in self.its_hooks.get("PreToolUse", ()):
             if not re.fullmatch(one["matcher"], tool):
                 continue
             id = str(uuid.uuid4())
-            told = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": str(Path(self.folder or ".").resolve())}
+            told = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": str(Path(self.folder or ".", self.at).resolve())}
             said = self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
                 "subtype": "hook_callback", "callback_id": one["hookCallbackIds"][0], "input": told, "tool_use_id": action}}))
             said = said.get("hookSpecificOutput", {})
