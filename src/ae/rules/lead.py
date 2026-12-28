@@ -119,8 +119,8 @@ decision it would replace, and why.
 - `write_down`: keep something the owner agreed to in the conversation, with their exact words.
 - `propose_tickets`: changes to the tickets.{tools}
 
-Messages that begin with [from ae] come from the program: answers and what was made. All others are \
-the owner's.\
+Messages that begin with [from ae] come from the program: answers, what was made and how work goes. If the owner \
+wrote something too, it comes last, after a line with only [from the owner]. All other messages are the owner's.\
 """
 
 FILES = "You can't change files."
@@ -168,7 +168,7 @@ the project's notes, its instructions, its settings for CI and its files. If the
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. To change work that was proposed or is going, give its id.
 - `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
-you talk. Say apart what ae checked itself, what an agent only says, and what nobody checked.""",
+you talk. Only what ae told you just now needs no look. Say apart what ae checked itself, what an agent only says, and what nobody checked.""",
 }
 
 
@@ -273,9 +273,14 @@ def next_step(now: Now) -> str:
     return RESUME if now.known else START
 
 
+OWNERS = "[from the owner]"
+
+
 def together(waiting: Iterable[str], news: Iterable[str]) -> str:
-    """One message for the lead: what ae has to tell first, then what the owner wrote."""
-    return "\n\n".join([*(f"[from ae] {one}" for one in news), *waiting])
+    """One message for the lead: what ae has to tell first, then what the owner wrote. With both, it says where the
+    owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it."""
+    told, words = [f"[from ae] {one.replace(OWNERS, '(from the owner)')}" for one in news], list(waiting)
+    return "\n\n".join([*told, *([OWNERS] if told and words else []), *words])
 
 
 def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:

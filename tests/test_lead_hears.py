@@ -5,7 +5,7 @@ from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import works_as_asked
 from team_tools import chat, office, on, propose  # noqa: F401
 
-from ae import tickets
+from ae import sessions, tickets
 from ae.rules import going
 from ae.service import leads as leads_file
 from ae.service.desk import tickets_of
@@ -56,6 +56,54 @@ def test_it_hears_that_work_waits_for_the_owner_and_that_it_is_merged(office, ch
     assert len(second) == 1 and "done and merged" in second[0] and not office.store.news(chat)
 
 
+def test_nobody_has_to_wake_it_for_that(office, chat, lead, monkeypatch):
+    monkeypatch.setattr(leads_file, "TOGETHER", 0.5)
+    start(office, lead)
+    office.until(lambda: office.team.leads._of(chat)._tell_at, "the lead having seen that there's news")
+    office.now += 0.5
+    office.until(lambda: news(office, lead), "it being told")
+
+
+def test_it_looks_again_also_if_the_time_came_just_after_it_looked(office, chat, lead):
+    its = office.team.leads._of(chat)
+    its._looked, its._tell_at = office.now - 1, office.now - 0.5
+    assert its._patience() == 0.05
+    its._looked = office.now  # it saw that it's time, and something else keeps it
+    assert its._patience() > 60
+
+
+def test_what_happens_while_ae_starts_is_not_missed(office, chat, lead, monkeypatch):
+    """The work goes on before there are leads to tell."""
+    start(office, lead)
+    office.question("merge")
+    office.close()
+    seen, really = [], leads_file.Store.news
+
+    def not_yet(store, conversation):
+        seen.append(conversation)
+        return really(store, conversation) if len(seen) > 1 else []
+
+    monkeypatch.setattr(leads_file.Store, "news", not_yet)
+    monkeypatch.setattr(type(office.team.works), "_tell_the_lead", lambda works, task: None)
+    office.open()
+    a_little_later(office, chat)
+    office.until(lambda: not really(office.store, chat), "it being told")
+
+
+def test_a_builder_that_asks_several_things_waits_for_all(office, chat, lead):
+    office.tools.does = lambda session, text: None
+    start(office, lead)
+    worker = office.worker()
+    worker._ask(sessions.Asks("q", sessions.CHOICE, "", "", questions=[
+        {"question": "Red?", "options": []}, {"question": "Big?", "options": []}]))
+    office.until(lambda: office.store.news(chat), "the question")
+    first, last = [one for one in office.store.state()["decisions"] if one["ask"] == "q"]
+    office.answer(last, None, "Yes")
+    assert office.store.news(chat)
+    office.answer(first, None, "Yes")
+    assert not office.store.news(chat)
+
+
 def test_what_is_answered_by_then_is_not_told(office, chat, lead):
     start(office, lead)
     office.answer(office.question("merge"), ["yes"])
@@ -86,7 +134,7 @@ def test_it_goes_along_with_what_the_owner_says(office, chat, lead):
     office.until(lambda: office.store.news(chat), "the news")
     office.say(chat, "How is it?")
     (told,) = office.until(lambda: news(office, lead), "it being told")
-    assert told.endswith("\n\nHow is it?")
+    assert told.endswith("\n\n[from the owner]\n\nHow is it?")
 
 
 def test_it_reaches_a_lead_that_is_at_work(office, chat, lead, commit):  # noqa: F811

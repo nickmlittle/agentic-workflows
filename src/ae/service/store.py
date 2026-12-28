@@ -1056,11 +1056,12 @@ class Store:
 
     def news(self, conversation: str) -> list[Row]:
         """What happened with the work that its lead doesn't know yet, in order. Only what's still so: a question
-        that's closed or answered by now is none any more."""
+        that's closed or answered by now is none any more. An agent can ask several at once, and waits for all."""
         with self._reading():
             return self._all(
                 "news", "told IS NULL AND conversation = ? AND (decision IS NULL OR decision IN "
-                "(SELECT id FROM decision WHERE state = 'open'))", conversation)
+                "(SELECT one.id FROM decision one JOIN decision still ON still.id = one.id "
+                "OR (still.session = one.session AND still.ask = one.ask) WHERE still.state = 'open'))", conversation)
 
     def heard_news(self, id: str) -> None:
         with self._change():

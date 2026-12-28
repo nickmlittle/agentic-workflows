@@ -201,7 +201,9 @@ class SessionContract(Opens):
         agent.session.send("and the gate?", "second")
         agent.session.answer(asks.id, sessions.Answer(yes=True))
         assert agent.until("heard").id == "second"
-        assert agent.until("said").text and agent.until("turn_ended").how == "finished"
+        while (event := agent.next()).kind != "said":
+            assert event.kind != "turn_ended"  # it's the same turn
+        assert agent.until("turn_ended").how == "finished"
         assert not [one for one in agent.turn("say hello") if one.kind == "heard"]  # nobody wants to know
 
     def test_says_what_it_says_in_parts_and_then_whole(self, open):

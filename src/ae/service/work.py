@@ -1122,6 +1122,7 @@ class Team(Runner):
         super().__init__(store)
         self.works = Works(store, tool, clock, runs, tried=self._tried, tries=runs, happened=self._happened)
         self.leads = Leads(store, tool, clock, self.works, runs)
+        self.leads.look_again()
 
     def said(self, conversation: str) -> None:
         (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)

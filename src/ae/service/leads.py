@@ -33,7 +33,7 @@ IDLE = 15 * 60  # seconds, before a lead that does nothing is ended. The next me
 UNUSED = 2 * 60  # the same for one that was only got ready
 UNTIL_ASKED = float("inf")
 TOGETHER = 5  # seconds. What happens with the work within these is told as one message, as each costs a turn
-NOT_HEARD = 10  # seconds after a turn, before something passed on in it is given up on and sent again
+NOT_HEARD = 30  # seconds after a turn, before a lead that never took in what was passed on in it is started again
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
 # How a tool says that its rules refused something.
@@ -97,6 +97,12 @@ class Leads(Runner):
 
     def answered(self, decision: Row) -> None:
         self._of(decision["conversation"]).answered(decision)
+
+    def look_again(self) -> None:
+        """For what happened while this was being made, when nobody could tell it yet."""
+        for conversation in self.store.state()["conversations"]:
+            if self.store.news(conversation["id"]):
+                self.happened(conversation["id"])
 
     def happened(self, conversation: str) -> None:
         """There's news of its work: see `store.news`."""
@@ -162,6 +168,7 @@ class Lead:
         self._told = Told([], [], [])  # in this turn
         self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
         self._tell_at = 0.0  # when to tell it of the work, as more may happen until then
+        self._looked = 0.0  # when it last looked whether that's now
         self._spoke = self._used = self._goes_on = False
         self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
@@ -297,7 +304,7 @@ class Lead:
             ends.append(self._held_until)
         if self._session and not self._busy:
             ends.append(self._since + (NOT_HEARD if self._passed else self._idle_for()))
-        if self._tell_at > now:  # once it's past, whatever keeps it from being told has its own end
+        if self._tell_at > self._looked:  # if it was past by then, whatever kept it from being told has its own end
             ends.append(self._tell_at)
         return max(0.05, min(ends) - now) if ends else None
 
@@ -317,6 +324,8 @@ class Lead:
             self._tell_open = False
             with self._lock:
                 self._start_over, self._wanted = False, True
+        if self._passed and not self._busy and self._leads.clock() - self._since >= NOT_HEARD:
+            self._end_session()  # and what it may still have in line goes with it, so the next one gets it once
         project = self._project()
         folder = self._folder(project)
         if self._session and not self._busy and self._open_for != frozenset(self._opened(project)):
@@ -327,9 +336,6 @@ class Lead:
             self._ask_anew = False
             if self._trust(folder, project) is False:
                 self._ask_trust(folder)
-        with self._lock:
-            if self._passed and not self._busy and self._leads.clock() - self._since >= NOT_HEARD:
-                self._passed.clear()
         words, news, work = self._words(), self._news(), self._of_the_work()
         row = self._store.last_session(self._conversation)
         with self._lock:
@@ -356,6 +362,8 @@ class Lead:
     def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
         with self._lock:
+            if self._busy:  # it began a turn by itself just now
+                return self.wake()
             words, work = self._words(), self._of_the_work(True)  # as it is now: one may have been taken back
             if self._session is None or not (words or news or work or self._cut_off):
                 return
@@ -398,7 +406,7 @@ class Lead:
             except sessions.Over:
                 del self._passed[id]  # `Ended` comes next
             except AeError:
-                pass  # it may have it all the same. If it never says so, it's sent again after this turn
+                pass  # it may have it all the same. If it never says so, the next one gets it: see `NOT_HEARD`
 
     def _has(self, told: Told) -> None:
         for one in told.words:
@@ -419,12 +427,13 @@ class Lead:
         message. With `now` it goes with something else."""
         with self._lock:
             passed = {id for one in self._passed.values() for id in one.news}
+            self._looked = self._leads.clock()
             found = [one for one in self._store.news(self._conversation) if one["id"] not in passed]
             if not found or now:
                 self._tell_at = 0
                 return found
             self._tell_at = self._tell_at or self._leads.clock() + TOGETHER
-            return found if self._leads.clock() >= self._tell_at else []
+            return found if self._looked >= self._tell_at else []
 
     def _in_words(self, news: list[Row]) -> list[str]:
         if not news:
