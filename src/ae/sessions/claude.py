@@ -33,6 +33,8 @@ from ae.settings import AUTO
 from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
 
 ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
+# Its reasons to ask that are about how a command is written. Any other can be about what it does.
+AS_WRITTEN = re.compile(r"(This command requires approval|.*can't be checked before it runs)\.?|", re.DOTALL)
 LONGEST_REASON = 300  # letters. The page takes something much longer for output, and not for a refusal
 
 # Its tools: what each does, and what it's given that says so.
@@ -690,20 +692,21 @@ def _asked_first(tool: str, what: str, edits: bool, why: str, as_written: bool =
 
     There it asks about a command if it can't tell beforehand which files that touches, such as in a loop or
     with `> $TMPDIR/x <<EOF`. It also does with `; echo "exit=$?"` after a plain `git merge`, and gives no reason,
-    so a builder took it that it may not merge. `as_written` is whether it can be about that. Then this says to run
-    the plain command, which is held to the same as any other. An agent isn't to look for a way around a no, so it
-    names no other way to write one. The page finds the refusal by its first words, up to 1,000 letters in all, and
-    the reason by the words before it.
+    so a builder took it that it may not merge. If it can only be about that, and not about a place or about leaving
+    the sandbox (`as_written`), this says to run the plain command, which is held to the same as any other. An agent
+    isn't to look for a way around a no, so it names no other way to write one, and nothing to leave out that could
+    change what it does. The page finds the refusal by its first words, up to 1,000 letters in all, and the reason
+    by the words before it.
     """
     said = ["You can't do that here, and nobody can allow it."]
     if what == RUN:
         said.append("The command wasn't run.")
-        if as_written:
-            message = ", or code in a commit's message" if edits else ""
+        if as_written and AS_WRITTEN.fullmatch(why.strip()):
+            message = " or code in a commit's message" if edits else ""
             said.append(
-                "Most likely what's in the way is how it's written, not what it does: something added to a plain command, "
-                f"such as `; echo \"exit=$?\"` after it or a variable set before it{message}. If a plain command does what "
-                "you need, run that by itself, once: you're told if it fails. If that's refused too, it's meant to be.")
+                "Most likely what's in the way is how it's written, not what it does, "
+                f"such as `; echo \"exit=$?\"` after a plain command{message}. If a plain command does the same, "
+                "run that by itself, once: you're told if it fails. If that's refused too, it's meant to be.")
         said += ["To change a file, use your edit tool."] if edits else []
         said.append("To read or search files, use your tools for that.")
     else:

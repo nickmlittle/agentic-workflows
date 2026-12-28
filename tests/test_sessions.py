@@ -228,6 +228,28 @@ class TestClaude(SessionContract):
         assert "commit" in held("Bash", self.CHAINED) and "commit" not in held("Bash", self.CHAINED, edits=False)
         assert "run that by itself, once" in held("Bash", self.CHAINED, edits=False)
 
+    def test_it_never_says_to_leave_out_a_variable_as_that_can_change_what_a_command_does(self, held):
+        said = held("Bash", {"command": "DRY_RUN=1 python3 clean.py"}, "This command requires approval")
+        assert "variable" not in said and "If a plain command does the same, run that by itself, once" in said
+
+    @pytest.mark.parametrize("why, as_written", [
+        ("", True), ("This command requires approval", True), ("A variable in this command can't be checked before it runs", True),
+        ("A file named by a variable or nested command can't be checked before it runs.", True),
+        ("Dangerous rm operation detected: '/x'", False), ("Output redirection to '/x' was blocked. It may write elsewhere.", False),
+        ("This command sets a variable that can make git run a program", False), ("Something new", False),
+        ("This command requires approval: it deletes files", False)])
+    def test_only_a_reason_known_to_be_about_the_writing_has_the_plain_command(self, held, why, as_written):
+        said = held("Bash", self.CHAINED, why)
+        assert ("how it's written" in said) == ("by itself" in said) == as_written
+
+    @pytest.mark.parametrize("place", [None, "/elsewhere/a.py"])
+    def test_the_place_that_claude_code_asks_about_counts(self, held, tool, box, place):
+        session = object.__new__(claude.ClaudeSession)
+        session._tool, session._start = tool, sessions.Start("a", box.writes[0], limits=sessions.Limits(sandbox=box))
+        asked = SimpleNamespace(decision_reason=None, blocked_path=place)
+        answer = asyncio.run(session._may_it("Bash", dict(self.CHAINED), asked))
+        assert answer.behavior == "deny" and ("by itself" in answer.message) == (place is None)
+
     @pytest.mark.parametrize("name, given, blocked", [
         ("Bash", {**CHAINED, "dangerouslyDisableSandbox": True}, ""), ("Bash", CHAINED, "/elsewhere/a.py"),
         ("CronCreate", {}, ""), ("WebFetch", {"url": "https://example.com"}, "")])
@@ -246,7 +268,7 @@ class TestClaude(SessionContract):
         events = agent.turn("unsure for one in *; do ls $one; done")
         assert not [event for event in events if event.kind == "asks"]
         did = agent.only("did", events)
-        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked")
+        assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked before it runs")
 
     def test_a_merge_with_something_chained_to_it_is_still_not_run(self, open, box):
         agent = open(limits=sessions.Limits(sandbox=box))

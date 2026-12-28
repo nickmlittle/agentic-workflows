@@ -129,8 +129,8 @@ judge, as nobody else knows.
 - `.env` files, sign-ins and keys are shut for you, and so are the owner's add-ons. Do without.
 - If a command says a lot, keep only what you need of it, such as with `tail`, or send it to a file in your \
 temporary folder. What your tool puts aside for you, you can't read.
-- If something is refused, it's meant to be. Don't look for a way around it, but if it says to run a plain \
-command by itself, do that, once. If you can't do the work without it, say so in your report.\
+- If something is refused, it's meant to be. Don't look for a way around it, but if ae's answer says to run a \
+plain command by itself, do that, once. If you can't do the work without it, say so in your report.\
 """
 OFFLINE = (
     "There's no network. What the project needs is there already: run its tests as they are, and "

@@ -73,7 +73,7 @@ def test_only_a_builder_that_is_told_to_merges_and_only_into_its_own_branch():
 @pytest.mark.parametrize("role", worker.ROLES)
 def test_a_no_stands_but_for_the_plain_command_that_it_names(role):
     told = worker.told(role, False)
-    assert "Don't look for a way around it, but if it says to run a plain command by itself, do that, once." in told
+    assert "Don't look for a way around it, but if ae's answer says to run a plain command by itself, do that, once." in told
 
 
 def test_a_builder_that_merges_is_told_to_run_that_by_itself():
