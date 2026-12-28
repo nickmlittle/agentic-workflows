@@ -62,12 +62,13 @@ def _named(folder: Path) -> tuple[list[str], set[str]]:
     named, nested, others = [], set(), []
     for at, folders, files in os.walk(folder):
         here = Path(at)
+        inside = "" if here == folder else f"{here.relative_to(folder).as_posix()}/"
         if here != folder and (OWN in folders or OWN in files):
             others.append(here)
-        links = [f"{one}/" for one in folders if (here / one).is_symlink()]  # as a folder, by its name
+        links = [f"{one}/" for one in folders if os.path.islink(os.path.join(at, one))]  # as a folder, by its name
         folders[:] = [one for one in folders if one != OWN and one.lower() not in secrets.PACKAGES]
         for one in (*files, *links):
-            name = (here.relative_to(folder) / one).as_posix() + "/" * one.endswith("/")
+            name = f"{inside}{one}"
             if secrets.may_hold(name, ignored=True):
                 named.append(name)
                 if any(other in (here, *here.parents) for other in others):

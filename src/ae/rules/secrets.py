@@ -4,7 +4,9 @@ checks run, what a reviewer's copy leaves out, and what the owner is told before
 
 from __future__ import annotations
 
-from fnmatch import fnmatchcase
+import re
+from fnmatch import translate
+from functools import lru_cache
 
 # Files, and folders of such a name with all that's in them, whatever the capitals.
 NAMES = (
@@ -18,6 +20,8 @@ NAMES = (
     "*.tfvars.json", "*.tfstate*", "*.ovpn", ".vault*", ".my.cnf", ".s3cfg",
 )
 FOLDERS = (".aws", ".ssh", ".gnupg", ".kube", ".docker", ".azure", "secrets", ".secrets")
+
+ANY = re.compile("|".join(map(translate, NAMES)))  # at once, as a project can have very many files
 
 # What's installed in here is no secret, and needed: certifi has a `cacert.pem`, and botocore a `credentials.py`.
 PACKAGES = ("node_modules", "site-packages", "dist-packages")
@@ -40,7 +44,12 @@ def usual(name: str) -> bool:
     parts = _parts(name)
     if any(folder in FOLDERS for folder in parts[:-1]):
         return True
-    return any(fnmatchcase(part, one) for part in parts for one in NAMES)
+    return bool(ANY.match(parts[-1])) or any(map(_is_named, parts[:-1]))
+
+
+@lru_cache(maxsize=10_000)  # a folder is asked about for each file in it
+def _is_named(folder: str) -> bool:
+    return bool(ANY.match(folder))
 
 
 def may_hold(name: str, ignored: bool = False) -> bool:
