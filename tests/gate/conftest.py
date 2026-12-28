@@ -55,7 +55,10 @@ def _moved(folder, was, now):
                                         f'WHERE typeof("{column}") = \'text\' AND instr("{column}", ?)', (was, now, was))
                 records.commit()
         elif was.encode() in (there := file.read_bytes()):
-            file.write_bytes(there.replace(was.encode(), now.encode()))
+            # Not made anew: git hides some of its files on Windows, which refuses that.
+            with file.open("r+b") as same:
+                same.write(there.replace(was.encode(), now.encode()))
+                same.truncate()
 
 
 @pytest.fixture(scope="session")

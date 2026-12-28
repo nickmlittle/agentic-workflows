@@ -144,6 +144,18 @@ def test_a_command_that_the_owner_said_yes_to_for_good_is_not_asked_again(approv
     assert session.answered[1][:2] == ("make test", True) and not approved.open_questions()
 
 
+@pytest.mark.parametrize("more", [{"usual": False}, {"what": sessions.OTHER}], ids=["in another way", "something else"])
+def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
+    """Such as in another folder, or outside of what holds the agent."""
+    session = works_on(approved)
+    session.asks("make test")
+    approved.until(lambda: approved.open_questions())
+    approved.answer("permission", "always")
+    session.asks("make test", **more)
+    approved.until(lambda: approved.open_questions() or len(session.answered) == 2)
+    assert approved.open_questions() and len(session.answered) == 1
+
+
 def test_the_network_can_be_set_until_it_begins(bench):
     bench.propose()
     bench.goes_on()
