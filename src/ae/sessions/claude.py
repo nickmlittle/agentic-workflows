@@ -278,7 +278,7 @@ class ClaudeSession(Session):
             return PermissionResultDeny(message="You can't do that yourself.")
         what, about = _action(tool, given)
         if self._start.limits.sandbox:
-            settled = self._held(tool, what, about, given, str(context.decision_reason or ""))
+            settled = self._held(tool, what, about, given, str(context.decision_reason or ""), str(context.blocked_path or ""))
             if settled is not None:
                 if settled:
                     return PermissionResultDeny(message=settled)
@@ -301,10 +301,12 @@ class ClaudeSession(Session):
             self._given.pop(id, None)
             self._drop(id)
 
-    def _held(self, tool: str, what: str, about: str, given: Mapping[str, Any], why: str = "") -> str | None:
+    def _held(
+        self, tool: str, what: str, about: str, given: Mapping[str, Any], why: str = "", blocked: str = ""
+    ) -> str | None:
         """For one with a sandbox: why it can't do this, empty if it can, and None if that's for the owner.
 
-        `why` is Claude Code's own reason to ask.
+        `why` is Claude Code's own reason to ask, and `blocked` the place that it asks about, if it's about one.
         """
         limits, folder = self._start.limits, self._start.folder
         if tool == ASKS:
@@ -322,7 +324,7 @@ class ClaudeSession(Session):
             if limits.unasked(about):
                 return ""
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
-        return _asked_first(tool, what, limits.edits, why)
+        return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))
 
     def _hear(self, message: Any) -> None:
         import claude_agent_sdk as sdk
@@ -683,16 +685,25 @@ def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop
     return Lines()
 
 
-def _asked_first(tool: str, what: str, edits: bool, why: str) -> str:
+def _asked_first(tool: str, what: str, edits: bool, why: str, as_written: bool = True) -> str:
     """The no to what Claude Code asks about in its sandbox, which is also all that's kept of it.
 
     There it asks about a command if it can't tell beforehand which files that touches, such as in a loop or
-    with `> $TMPDIR/x <<EOF`. An agent isn't to look for a way around a no, so this only names its usual tools,
-    never another way to write the command. The page finds the reason by the words before it.
+    with `> $TMPDIR/x <<EOF`. It also does with `; echo "exit=$?"` after a plain `git merge`, and gives no reason,
+    so a builder took it that it may not merge. `as_written` is whether it can be about that. Then this says to run
+    the plain command, which is held to the same as any other. An agent isn't to look for a way around a no, so it
+    names no other way to write one. The page finds the refusal by its first words, up to 1,000 letters in all, and
+    the reason by the words before it.
     """
     said = ["You can't do that here, and nobody can allow it."]
     if what == RUN:
         said.append("The command wasn't run.")
+        if as_written:
+            message = ", or code in a commit's message" if edits else ""
+            said.append(
+                "Most likely what's in the way is how it's written, not what it does: something added to a plain command, "
+                f"such as `; echo \"exit=$?\"` after it or a variable set before it{message}. If a plain command does what "
+                "you need, run that by itself, once: you're told if it fails. If that's refused too, it's meant to be.")
         said += ["To change a file, use your edit tool."] if edits else []
         said.append("To read or search files, use your tools for that.")
     else:

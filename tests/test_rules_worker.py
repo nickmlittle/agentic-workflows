@@ -70,6 +70,16 @@ def test_only_a_builder_that_is_told_to_merges_and_only_into_its_own_branch():
     assert not worker.needs_no_yes("builder", "git merge main")  # without a sandbox it's asked about
 
 
+@pytest.mark.parametrize("role", worker.ROLES)
+def test_a_no_stands_but_for_the_plain_command_that_it_names(role):
+    told = worker.told(role, False)
+    assert "Don't look for a way around it, but if it says to run a plain command by itself, do that, once." in told
+
+
+def test_a_builder_that_merges_is_told_to_run_that_by_itself():
+    assert "Run it by itself, with nothing before or after it" in worker.told("builder", False, True)
+
+
 # Without a sandbox
 
 @pytest.mark.parametrize("command", [

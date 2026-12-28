@@ -172,12 +172,12 @@ class TestClaude(SessionContract):
     @pytest.fixture
     def held(self, tool, box):
         """What it answers when Claude Code asks whether it may use a tool."""
-        def held(name, given, why="", **limits):
+        def held(name, given, why="", blocked="", **limits):
             session = object.__new__(claude.ClaudeSession)
             session._start = sessions.Start("a", box.writes[0], (box.writes[0],), limits=sessions.Limits(
                 **{"sandbox": box, **limits}))
             session._tool = tool
-            return session._held(name, *claude._action(name, given), given, why)
+            return session._held(name, *claude._action(name, given), given, why, blocked)
 
         return held
 
@@ -213,7 +213,27 @@ class TestClaude(SessionContract):
     def test_the_reason_has_nothing_of_the_command_and_no_advice_on_writing_it_differently(self, held, why, kept):
         said = held("Bash", self.LOOP, why)
         assert said.endswith(f"Claude Code asked because: {kept}")
-        assert "loop" not in said and "plain command" not in said
+        assert "loop" not in said
+
+    CHAINED = {"command": 'git merge 1a2b3c 2>&1; echo "exit=$?"'}
+
+    def test_a_merge_with_something_chained_to_it_is_refused_and_says_to_run_the_plain_command(self, held):
+        """Claude Code asks about this one and gives no reason, so a builder took it that it may not merge."""
+        said = held("Bash", self.CHAINED)
+        assert said.startswith("You can't do that here, and nobody can allow it. The command wasn't run.")
+        assert "how it's written" in said and '`; echo "exit=$?"`' in said and "run that by itself, once" in said
+        assert "If that's refused too, it's meant to be." in said
+
+    def test_only_one_that_can_commit_hears_about_a_commit(self, held):
+        assert "commit" in held("Bash", self.CHAINED) and "commit" not in held("Bash", self.CHAINED, edits=False)
+        assert "run that by itself, once" in held("Bash", self.CHAINED, edits=False)
+
+    @pytest.mark.parametrize("name, given, blocked", [
+        ("Bash", {**CHAINED, "dangerouslyDisableSandbox": True}, ""), ("Bash", CHAINED, "/elsewhere/a.py"),
+        ("CronCreate", {}, ""), ("WebFetch", {"url": "https://example.com"}, "")])
+    def test_what_is_not_about_how_it_is_written_has_no_other_way(self, held, name, given, blocked):
+        said = held(name, given, blocked=blocked)
+        assert said.startswith("You can't do that here") and "written" not in said and "by itself" not in said
 
     def test_a_reason_with_a_very_long_word_takes_no_time(self, held):
         """Claude Code waits for the answer, and so does all else in ae meanwhile."""
@@ -227,6 +247,11 @@ class TestClaude(SessionContract):
         assert not [event for event in events if event.kind == "asks"]
         did = agent.only("did", events)
         assert not did.worked and did.output.endswith("Claude Code asked because: It can't be checked")
+
+    def test_a_merge_with_something_chained_to_it_is_still_not_run(self, open, box):
+        agent = open(limits=sessions.Limits(sandbox=box))
+        did = agent.only("did", agent.turn(f"unsure {self.CHAINED['command']}"))
+        assert not did.worked and "run that by itself, once" in did.output
 
     def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
         monkeypatch.setattr(claude, "WINDOWS", True)
