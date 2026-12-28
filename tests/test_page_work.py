@@ -521,3 +521,17 @@ def test_the_same_words_from_two_are_shown_once_with_both():
     points = merging(None, ("build", "A real payment."), ("fix", "A real payment."), ("first review", "A real payment."))
     assert [(one["text"], one["by"]) for one in points][0] == ("A real payment.", "the builder and the first reviewer")
     assert len(points) == 2
+
+
+def test_what_the_checks_leave_out_is_something_that_nobody_checked():
+    asks = the_merge(merge(leaves_out="The tests in a browser."))
+    assert {"head": "What the checks leave out.", "text": "The tests in a browser."} in asks["nobody"]
+    assert not [one for one in the_merge(merge())["nobody"] if one["head"] == "What the checks leave out."]
+
+
+def test_work_that_is_off_or_waits_for_the_checks_says_so_and_never_that_it_goes_on():
+    off = {**work("build", [attempt("build", state="stopped")]), "switch": None}
+    assert stands(off, "build") == ("off", "Stands still, as work is off in this project")
+    waits = work("build", do="trying", base=None)
+    assert stands(waits, "build") == ("turn", "Waits until the project's checks have passed once")
+    assert r("w.line(one)", one=waits)["words"] == "Waits until the project's checks have passed once"

@@ -1492,3 +1492,57 @@ def test_the_ways_to_make_and_finish_for_the_terminal_are_as_they_were(repo, git
     git("merge", "--ff-only", "by-hand", cwd=repo)
     worktrees.finish(tree, lambda line: None, lambda question, answer: pytest.fail(question), lambda: None)
     assert not tree.folder.exists()
+
+
+# Work can be switched off at any moment.
+
+
+def switched_off(engine):
+    engine.store.switch_off(engine.store.project_of(engine.work.task["conversation"])["id"])
+
+
+def test_what_was_switched_off_before_the_merge_is_not_merged(here, git, repo):
+    before = main_of(git, repo)
+    here.approved()
+    switched_off(here)
+    with pytest.raises(AeError, match="switched off"):
+        here.merging.merge(here.task)
+    assert main_of(git, repo) == before and here.folder.exists()
+
+
+def test_switching_it_off_while_github_checks_merges_nothing_and_it_can_go_on_later(there, github):
+    there.approved()
+    github.rollup = [check()]
+    github.each_look = [lambda: None, lambda: switched_off(there)]
+    with pytest.raises(checks.Stopped, match="switched off"):
+        there.merging.merge(there.task)
+    assert not github.merges and not there.work.going
+    there.go()
+    assert not github.merges and there.work.task["state"] == "going"
+    switched_on(there.store, there.work.task["conversation"], there.work.task["agreed"])
+    there.go()
+    assert github.merges == 1 and there.work.task["state"] == "done"
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_what_was_merged_as_it_was_switched_off_is_said_to_be_merged(killed, there, github, monkeypatch):
+    there.approved()
+    really = github._pr_merge
+
+    def merges(*given):
+        done = really(*given)
+        switched_off(there)
+        if killed:
+            raise Killed
+        return done
+
+    monkeypatch.setattr(github, "_pr_merge", merges)
+    if killed:
+        with pytest.raises(Killed):
+            there.merging.merge(there.task)
+        there.again()
+    else:
+        there.merging.merge(there.task)
+    assert github.merges == 1
+    there.go()
+    assert there.work.task["state"] == "done" and github.merges == 1

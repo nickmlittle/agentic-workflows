@@ -174,3 +174,17 @@ def test_a_lead_that_asks_for_other_commands_has_to_know_what_is_on():
 
 def test_only_a_plain_choice_switches_it_on():
     assert decisions.needs_choice(yes(state="open", choices=()))
+
+
+def test_what_was_on_its_way_into_main_as_it_was_switched_off_is_looked_at():
+    made = Made()
+    made.builds("a" * 40)
+    made.switch = None
+    assert not workflow.may_go_on(made.work)
+    made.task["state"] = workflow.GOING
+    for stage in made.stages[:-1]:
+        stage.update(state=workflow.DONE, sha="a" * 40)
+    made.began(sha="a" * 40)
+    assert workflow.may_go_on(made.work)
+    made.ended()
+    assert workflow.next_step(made.work).do == workflow.LOOK_AT_IT and workflow.may_go_on(made.work)

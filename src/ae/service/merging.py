@@ -517,6 +517,7 @@ class Merging:
         """What's in the way, if it's for the owner. How it ended is recorded."""
         try:
             if base.local:
+                self._must_be_on(work.task["id"])
                 with timed(self.store, "merge", task=work.task["id"]):
                     _move_main(main, base.main, sha)
             else:
@@ -540,6 +541,11 @@ class Merging:
             self.store.ended(attempt, workflow.FINISHED)
         return None
 
+    def _must_be_on(self, task: str) -> None:
+        """Right before what can't be taken back, as the owner can have switched work off since it began."""
+        if not self.store.work(task).switch:
+            raise checks.Stopped(workflow.OFF_HERE)
+
     def _hold(self, task: str, error: AeError) -> None:
         """So that it isn't tried over and over. The owner lets it go on."""
         self.store.hold(task, f"{error} {error.next_step or ''}".strip())
@@ -549,6 +555,7 @@ class Merging:
         pulls = _pulls(repo, task, main)
         if any(_is_it_merged(one, sha) for one in pulls):
             return
+        self._must_be_on(task["id"])
         with timed(self.store, "push", task=task["id"]):
             _push(main, task, sha)
         pull = next((one for one in pulls if one["state"] == "OPEN"), None)
@@ -561,6 +568,7 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
+        self._must_be_on(task["id"])
         self.tell(f"Merging pull request {pull['number']}.")
         with timed(self.store, "merge", task=task["id"]):
             done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,

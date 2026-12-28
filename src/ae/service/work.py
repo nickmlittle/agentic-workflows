@@ -287,7 +287,7 @@ class Works:
         works = [
             self.store.work(one["id"]) for one in rows if one["state"] not in (workflow.DONE, workflow.DROPPED)
         ]
-        works = [one for one in works if one.switch]  # in any other project the owner doesn't want anything to go on
+        works = [one for one in works if workflow.may_go_on(one)]
         for work in works:
             if not going.has_begun(work) and self._proposed(work):
                 return True

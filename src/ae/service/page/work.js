@@ -190,7 +190,7 @@ const whatWas = ({ agreed }) => [agreed.changed && h('p', { class: 'prose' }, h(
 const theRest = (key, { agreed }, branch) => opens(`${key}rest`, agreed.not?.length ? 'What\'s left out, and where it goes' : 'Where it goes, and what ae checks', 'Show', h('div', { class: 'brief' }, agreed.not?.length > 0 && h('section', {}, h('h3', {}, 'Not in it'), bullets(agreed.not)),
   h('section', {}, h('h3', {}, 'Where it goes'), h('p', {}, 'Built on a branch of its own', branch && [', ', h('code', {}, branch)], `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`)),
   agreed.setup && h('section', {}, h('h3', {}, 'What gets a fresh copy ready'), h('p', {}, h('code', {}, agreed.setup))),
-  agreed.checks && h('section', {}, h('h3', {}, 'What ae checks itself'), h('p', {}, h('code', {}, agreed.checks), ', after everything that\'s built or fixed.'))));
+  agreed.checks && h('section', {}, h('h3', {}, 'What ae checks itself'), h('p', {}, h('code', {}, agreed.checks), ', after everything that\'s built or fixed.'), agreed.leaves_out && h('p', {}, `They leave something out: ${agreed.leaves_out}`))));
 function whoFolded(decision, missing) {
   const key = `${decision.task}who`;
   if (missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); }
@@ -254,7 +254,7 @@ export function drawAskW(asked) {
 export function drawProposed(it) {
   const { decision } = it, one = works.get(decision.task), its = decision.state === 'answered' && decision.choices[0] === 'yes', { title } = decision.about;
   if (decision.state === 'open') return drawAskW(decision);
-  const line = decision.state === 'withdrawn' ? `${title}: the lead changed it, see below` : its ? `You approved: ${title}` : decision.choices[0] === 'change' ? `${title}: you wanted something changed first` : `${title}: not now. Nothing was started`;
+  const line = decision.state === 'withdrawn' ? `${title}: ${/switched off/.test(decision.why) ? 'not asked any more, as you switched work off' : 'the lead changed it, see below'}` : its ? `You approved: ${title}` : decision.choices[0] === 'change' ? `${title}: you wanted something changed first` : `${title}: not now. Nothing was started`;
   const how = !one ? '' : one.task.state === 'done' ? `Merged at ${when(Date.parse(one.task.ended))}.` : one.task.state === 'dropped' ? 'You ended the work. Nothing was merged.' : 'It has a line of its own at the top.';
   return marked(its ? '>' : '-', '', opens(it.id, line, 'Show', h('div', { class: 'brief' }, whatWas(decision.about), decision.words && h('p', {}, `You added: "${decision.words}"`), sec('Who does it', whoDoes(decision)))), its && h('div', { class: 'note' }, how, button('See the work', () => seeWork(decision.task), 'plain', { 'data-f': `${it.id}see` })));
 }

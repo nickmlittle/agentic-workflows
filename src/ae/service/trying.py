@@ -17,6 +17,7 @@ from ae import worktrees
 from ae.errors import AeError
 from ae.rules import decisions
 from ae.service import checks, workers
+from ae.service.known import with_folders
 from ae.service.merging import Merging, _own, _read, _tip, why_not_passed
 from ae.service.store import Store
 from ae.service.times import timed
@@ -36,6 +37,8 @@ class Trials:
         self._one, self._lock = threading.Lock(), threading.Lock()
         self._going: dict[str, tuple[threading.Thread, threading.Event]] = {}  # by the yes
         self._closed = False
+        self._left = threading.Thread(target=self._clear_what_was_left, daemon=True)
+        self._left.start()
         for project in store.state()["projects"]:  # those that ae was ended in, or before
             for yes in store.switched(project["id"]).values():
                 self.begin(yes["id"])
@@ -79,6 +82,7 @@ class Trials:
             stop.set()
 
     def join(self) -> None:
+        self._left.join()
         with self._lock:
             going = list(self._going.values())
         for thread, _ in going:
@@ -90,6 +94,18 @@ class Trials:
         if thread and stop:
             stop.set()
             thread.join()
+
+    def _clear_what_was_left(self) -> None:
+        """By an ae that was killed in the middle of a try, also where nothing is tried any more."""
+        with self._one, suppress(AeError, OSError):
+            for project in with_folders(self.store.state()["projects"])[0]:
+                for one in project["folders"]:
+                    tree = _tree(Path(one["path"]))
+                    if one["repository"] and self._is_aes(tree):
+                        self._remove(tree)
+
+    def _is_aes(self, tree: Worktree) -> bool:
+        return tree.folder.exists() and worktrees._is_ours(tree) and bool(_read(_own(tree) / MARK))
 
     def _counts(self, decision: str) -> bool:
         on = self.store.switched(self.store.decision(decision)["project"])
@@ -158,9 +174,9 @@ class Trials:
 
     def _make(self, main: Path, sha: str) -> Worktree:
         """Beside the project, as the worktrees for real work are."""
-        tree = Worktree(main.name, "", main, main.with_name(f"{main.name}-trying-checks"))
-        if tree.folder.exists():  # ae was killed in the middle of it
-            if not worktrees._is_ours(tree) or not _read(_own(tree) / MARK):
+        tree = _tree(main)
+        if tree.folder.exists():
+            if not self._is_aes(tree):
                 raise AeError(f"{tree.folder} is there already, and ae didn't make it.", "Move it away, and try again.")
             self._remove(tree)
         # Forced, as git may still know of one there whose folder is gone. Pruning would also forget the owner's own.
@@ -171,6 +187,10 @@ class Trials:
     def _remove(self, tree: Worktree) -> None:
         worktrees._wait_until_unused(tree.folder)
         worktrees._remove(tree, lambda line: None, "--force")
+
+
+def _tree(main: Path) -> Worktree:
+    return Worktree(main.name, "", main, main.with_name(f"{main.name}-trying-checks"))
 
 
 def _failed(why: str) -> Row:

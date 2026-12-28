@@ -1243,8 +1243,8 @@ class Store:
             if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK and (
                 workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
             ):
-                self._put("decision", one["id"], state="withdrawn", why="The work changed after this was asked.",
-                          withdrawn=_now())
+                why = "The work changed after this was asked." if work.switch else workflow.OFF_HERE
+                self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=_now())
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
         work = self._work(task)

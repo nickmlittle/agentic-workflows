@@ -1,7 +1,7 @@
 """A project's checks are tried once, with real git, and nothing of the owner's is touched by it."""
 
 import os
-import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -116,6 +116,19 @@ def test_one_that_ae_was_killed_in_is_cleared_away(desk, repo, git, ran):  # noq
     assert how["state"] == "passed" and not beside(repo).exists()
 
 
+def test_what_a_killed_ae_left_goes_at_the_next_start_also_where_work_is_off(desk, repo, git, ran):  # noqa: F811
+    other = repo.with_name("pond-trying-checks")
+    for place, mine in ((beside(repo), True), (other, False)):
+        git("worktree", "add", "--detach", str(place), cwd=repo)
+        if mine:
+            own = git("rev-parse", "--absolute-git-dir", cwd=place).strip()
+            with open(os.path.join(own, MARK), "w") as mark:
+                mark.write("x")
+    again = Trials(desk.store, Merging(desk.store, lambda task: None), desk.over.append)
+    again.join()
+    assert not beside(repo).exists() and other.exists() and (repo / ".git").is_dir()
+
+
 def test_a_worktree_that_the_owner_moved_is_still_known_to_git(desk, repo, home, git, ran):  # noqa: F811
     git("worktree", "add", "-b", "moved", str(home / "there"), cwd=repo)
     os.rename(home / "there", home / "elsewhere")
@@ -166,9 +179,9 @@ def test_whoever_stops_one_does_not_wait_for_another_projects(desk, repo, home, 
     go.set()
 
 
-def test_real_commands_are_held_as_for_real_work(desk, repo, git):
-    if subprocess.run(["which", "sandbox-exec"], capture_output=True).returncode:
-        pytest.skip("Only macOS has what holds them.")
+@pytest.mark.unheld
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has what holds them")
+def test_real_commands_are_held_as_for_real_work(desk, repo):
     _, how = tries(desk, checks=f"echo mine > {repo}/taken.txt")
     assert how["state"] == "failed" and not (repo / "taken.txt").exists()
     _, how = tries(desk, checks="test -f README.md || test -d .git || test -f .git")

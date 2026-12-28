@@ -1058,7 +1058,9 @@ def next_step(work: Work) -> Step:
     if last and last["role"] == AE and not why_not_finish(work, name, last["sha"]):
         return Step(FINISH, name)  # it's merged, whatever was changed since
     if not work.switch:
-        return Step(OWNER, name if task["base"] else None, OFF_HERE)
+        # It can have been on its way into main as they switched it off. Then they have to know whether it's there.
+        landing = last and last["role"] == AE and _unknown(work) == LOOK_AT_IT
+        return Step(LOOK_AT_IT, name) if landing else Step(OWNER, name if task["base"] else None, OFF_HERE)
     if not approved(work):
         return _ask(work, WORK, None)
     if not task["base"]:
@@ -1087,6 +1089,11 @@ def next_step(work: Work) -> Step:
     if stage["plan"]["role"] == AE and not _loose(work) and (_why_not_fit(work) or why == _why_not_merge(work)):
         return _ask(work, MERGE, name)
     return Step(OWNER, name, why)
+
+
+def may_go_on(work: Work) -> bool:
+    """Whether ae does anything for it by itself. Where work is off, it only sees what became of what had begun."""
+    return bool(work.switch) or next_step(work).do in (RUNNING, LOOK_AT_IT, FINISH)
 
 
 def why_it_waits(work: Work) -> str:

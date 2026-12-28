@@ -1,13 +1,14 @@
 """The lead proposing work and telling how it goes, and everyone who works for the owner together."""
 
 import os
+import sys
 import threading
 import time
 
 import pytest
 from simulated_work import AGENTS, AGREED, Tools, switched_on, works_as_asked
 from test_service_leads import Bench
-from test_service_merging import commit, ran  # noqa: F401
+from test_service_merging import check, commit, github, programs, ran  # noqa: F401
 
 from ae import sessions, tickets
 from ae.errors import AeError
@@ -418,3 +419,66 @@ def test_without_checks_there_is_nothing_that_they_leave_out_or_need(office, cha
     assert lead.uses("offer_work", checks=" ", setup="", network=True, leaves_out="Those in a browser.", lands="laptop")[0]
     about = office.question("switch")["about"]
     assert (about["checks"], about["leaves_out"], about["network"]) == ("", "", False)
+
+
+def test_what_the_terminal_ae_left_is_not_in_the_way(office, chat, on, repo, git, commit):  # noqa: F811
+    """Worktrees and branches with commits of their own, also with the very name that new work would get."""
+    old = repo.with_name("shop-1-the-gate-squeaks")
+    git("worktree", "add", "-b", "1-the-gate-squeaks", str(old), cwd=repo)
+    commit(old, "mine.txt", "half done\n")
+    (old / "loose.txt").write_text("the owner's")
+    tip = git("rev-parse", "1-the-gate-squeaks", cwd=repo)
+    propose(office.lead(chat))
+    office.answer(office.question("work"), ["yes"])
+    office.worker()
+    folder = office.store.tasks()[0]["worktree"]
+    assert folder and folder != str(old) and os.path.isdir(folder)
+    assert git("rev-parse", "1-the-gate-squeaks", cwd=repo) == tip and (old / "loose.txt").read_text() == "the owner's"
+
+
+SETUP = f"{sys.executable} -c \"open('made.txt', 'w').write('x')\""
+LOOKS = f"{sys.executable} -c \"assert open('readme.txt').read()\""
+KINDS = {
+    "goes to GitHub": {"checks": LOOKS, "setup": "", "lands": "github"},
+    "stays here": {"checks": LOOKS, "setup": "", "lands": "laptop"},
+    "no checks": {"checks": "", "setup": "", "lands": "laptop"},
+    "needs a setup": {"checks": f"{sys.executable} -c \"assert open('made.txt').read()\"", "setup": SETUP, "lands": "laptop"},
+    "leaves something out": {"checks": LOOKS, "setup": "", "leaves_out": "The tests in a browser.", "lands": "laptop"},
+}
+
+
+@pytest.mark.unheld
+@pytest.mark.skipif(sys.platform == "win32", reason="its shell takes these commands another way")
+@pytest.mark.parametrize("kind", KINDS)
+def test_each_kind_of_project_from_the_switch_to_the_merge(kind, office, chat, repo, git, commit, request):
+    """With real git, and checks that really run, held where that's possible."""
+    if kind == "goes to GitHub":
+        pulls = request.getfixturevalue("github")
+        pulls.rollup = [check()]
+        save_project("shop", ProjectSettings())
+    commit(repo, ".gitignore", "made.txt\n.env\n")
+    if kind == "goes to GitHub":
+        git("push", "origin", "main", cwd=repo)
+    (repo / ".env").write_text("KEY=made-up")
+    lead = office.lead(chat)
+    if KINDS[kind]["checks"]:
+        assert switch_on(office, lead, **KINDS[kind])["state"] == "passed"
+    else:  # there's nothing to try
+        lead.uses("offer_work", **KINDS[kind])
+        office.answer(office.question("switch"), ["yes"])
+    office.tools.does = works_as_asked(commit)
+    propose(lead)
+    office.answer(office.question("work"), ["yes"])
+    asked = office.until(lambda: [one for one in office.store.state()["decisions"] if one["kind"] == "merge"], "it")[0]
+    assert asked["about"].get("leaves_out", "") == KINDS[kind].get("leaves_out", "")
+    assert asked["about"]["checked"] is bool(KINDS[kind]["checks"])
+    folder = office.store.tasks()[0]["worktree"]
+    assert not os.path.exists(os.path.join(folder, ".env"))
+    office.answer(asked, ["yes"])
+    office.until(lambda: office.store.tasks()[0]["tidied"], "the end")
+    assert office.store.tasks()[0]["state"] == "done" and not os.path.exists(folder)
+    if kind == "goes to GitHub":
+        assert pulls.merges == 1
+    else:
+        assert (repo / "gate.txt").exists()
+    assert (repo / ".env").read_text() == "KEY=made-up"

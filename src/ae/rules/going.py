@@ -33,9 +33,9 @@ def turn(works: Iterable[Work]) -> Work | None:
     It keeps its turn while it waits for the owner. Where work is switched off none has one, and where the
     project's checks haven't passed yet nothing new gets one.
     """
-    works = [one for one in works if one.switch and one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
+    works = [one for one in works if workflow.may_go_on(one) and one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     begun = [one for one in works if has_begun(one)]
-    ready = [one for one in works if workflow.approved(one) and not workflow.why_not_yet(one.switch)]
+    ready = [one for one in works if one.switch and workflow.approved(one) and not workflow.why_not_yet(one.switch)]
     return min(begun or ready, key=approved_at, default=None)
 
 
