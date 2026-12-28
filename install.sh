@@ -182,9 +182,25 @@ if [ -n "$other" ]; then
     stop "Nothing was changed."
 fi
 
+# The running app holds a lock on this file. So does this script from here on, and all that it starts,
+# so the app can't be opened meanwhile. Two is held, and update.sh holds it already. The file itself
+# stays behind, so it says nothing.
+data="${AE_DATA_DIR:-$HOME/.local/share/ae}"
+if [ -z "${AE_UPDATING:-}" ] && [ -d "$data/service" ]; then
+  exec 9>>"$data/service/lock"
+  result=0
+  perl -e 'use Errno; open(F, ">>&=9") && flock(F, 6) and exit 0; exit($!{EWOULDBLOCK} ? 2 : 3)' || result=$?
+  case $result in
+    0) ;;
+    2) stop "ae is running. Nothing was changed." \
+      "Press Ctrl-C in the window where \`ae app\` runs, and run this again." ;;
+    *) stop "Couldn't tell whether ae is running. Nothing was changed." ;;
+  esac
+fi
+
 # An open panel would go on with parts of the old ae and parts of the new one. It leaves a note
 # with its process number. A note older than the process is from a panel that's gone.
-for note in "${AE_DATA_DIR:-$HOME/.local/share/ae}/panels"/*.txt; do
+for note in "$data/panels"/*.txt; do
   number=$(basename "$note" .txt)
   case "$number" in *[!0-9]*) continue ;; esac
   began=$(LC_ALL=C ps -o lstart= -p "$number" 2>/dev/null) || continue
@@ -249,6 +265,8 @@ if [ ! "$(type -P ae || true)" -ef "$bin/ae" ]; then
   say "Open a new terminal, then type ae."
 fi
 
+if [ -n "${AE_UPDATING:-}" ]; then exit 0; fi # update.sh isn't done yet
+exec 9>&- # setup can stay open for long
 if [ -t 0 ] && [ "$yes" = 0 ]; then
   "$bin/ae" setup || true
 else

@@ -22,7 +22,8 @@ JOBS = ("checks", "windows", INSTALL)  # as in checks.yml. The first two always 
 
 # `*` also matches folders inside folders. What agents read in src/ae/skill isn't one: tests go by it.
 DOCUMENTS = ("docs/*", "README.md", "CONTRIBUTING.md", "PRODUCT.md")
-INSTALLING = ("install.sh", "install.ps1", "bin/ae", "pyproject.toml", ".gitignore",
+INSTALLING = ("install.sh", "install.ps1", "update.sh", "update.ps1", "scripts/update.py", "scripts/starts.py",
+              "scripts/checks/update_for_real.py", "bin/ae", "pyproject.toml", ".gitignore",
               ".github/workflows/install.yml", "scripts/try_sessions.py", "scripts/try_lead.py")
 GETS_READY = (".github/*", "pyproject.toml")
 

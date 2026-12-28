@@ -94,6 +94,17 @@ function Get-NewPath {
     }
 }
 
+# The running app keeps its lock open, and then Windows doesn't remove it. One that can be removed was
+# left behind, and the app makes it again. update.ps1 holds it already.
+function Stop-IfRunning {
+    $lock = Join-Path $data 'service\lock'
+    if ($env:AE_UPDATING -or -not (Test-Path -LiteralPath $lock)) { return }
+    try { Remove-Item -LiteralPath $lock -Force } catch {
+        Stop-Install 'ae is running. Nothing was changed.',
+            'Press Ctrl-C in the window where `ae app` runs, and run this again.'
+    }
+}
+
 function Install-Ae {
     $terminal = $true
     try { $terminal = -not [Console]::IsInputRedirected } catch { $terminal = $true }
@@ -164,10 +175,12 @@ function Install-Ae {
         }
     }
 
-    # Windows can't replace the files of an open panel, nor remove the note that it keeps open.
-    # One that can be removed is from a panel that's gone.
     $data = $env:AE_DATA_DIR
     if (-not $data) { $data = Join-Path $userFolder '.local\share\ae' }
+    Stop-IfRunning
+
+    # Windows can't replace the files of an open panel, nor remove the note that it keeps open.
+    # One that can be removed is from a panel that's gone.
     foreach ($note in Get-ChildItem -Path (Join-Path $data 'panels') -Filter '*.txt' -ErrorAction SilentlyContinue) {
         try { Remove-Item -LiteralPath $note.FullName } catch {
             Stop-Install 'ae is open in another window. Nothing was changed.',
@@ -228,6 +241,7 @@ function Install-Ae {
         }
     }
 
+    Stop-IfRunning # once more, as a question or a download may have taken long
     Write-Host "Installing ae with $Uv"
     # The version number doesn't change with every commit, so always install it again. Ready-made, the
     # part for Claude Code brings a Claude Code of its own, of 150 MB. ae uses the one you have.
@@ -271,6 +285,7 @@ function Install-Ae {
         }
     }
 
+    if ($env:AE_UPDATING) { exit 0 } # update.ps1 isn't done yet
     if ($terminal -and -not $Yes) {
         # Not through Test-Run: setup draws a screen, so it needs the terminal itself.
         $ErrorActionPreference = 'Continue'

@@ -34,6 +34,14 @@ if args[:2] == ["tool", "list"] and installed.exists():
     print("agentic-workflows v0.1.0")
 if args[:2] == ["tool", "install"]:
     installed.touch()
+    if (here / "app-lock.txt").exists():
+        import fcntl
+        with open((here / "app-lock.txt").read_text(), "ab") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                (here / "app-lock.txt").write_text("free")
+            except OSError:
+                (here / "app-lock.txt").write_text("held")
     folder = Path(os.environ["UV_TOOL_BIN_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
@@ -364,3 +372,56 @@ def test_looks_where_ae_was_told_to_keep_its_data(laptop, open_panel):
     laptop.env["AE_DATA_DIR"] = str(laptop.root / "my data")
 
     assert laptop.install("--yes", "--uv", str(laptop.uv)).returncode == 1
+
+
+# While the app runs. It holds its lock, as `Service` does.
+
+
+@pytest.fixture
+def running_app():
+    """A program that holds the app's lock, and can be killed."""
+    running = []
+
+    def run(data):
+        (data / "service").mkdir(parents=True)
+        (data / "service" / "address").write_text("127.0.0.1:8137")
+        holds = ("import sys; from pathlib import Path; from ae import files\n"
+                 "with files.lock(Path(sys.argv[1]), 0) as held: print(held, flush=True); sys.stdin.read()")
+        app = subprocess.Popen([sys.executable, "-c", holds, str(data / "service" / "lock")],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        running.append(app)
+        assert app.stdout.readline().strip() == "True"
+        return app
+
+    yield run
+    for app in running:
+        app.kill()
+        app.communicate()
+
+
+@pytest.mark.parametrize("where", ["usual", "chosen"])
+def test_says_to_stop_a_running_app_and_works_once_it_was_killed(laptop, running_app, data, where):
+    if where == "chosen":
+        data = laptop.root / "my data"
+        laptop.env["AE_DATA_DIR"] = str(data)
+    app = running_app(data)
+
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+
+    assert done.returncode == 1
+    assert "ae is running. Nothing was changed." in done.said and "Ctrl-C" in done.said
+    assert laptop.calls("tool", "install") == [] and laptop.memory is None and app.poll() is None
+    app.kill()
+    app.wait()
+    assert (data / "service" / "address").exists()
+    done = laptop.install("--yes", "--uv", str(laptop.uv))
+    assert done.returncode == 0, done.said
+
+
+@pytest.mark.skipif(WINDOWS, reason="PowerShell's commands can't hold a lock. There it looks twice")
+def test_the_app_cannot_be_opened_while_it_installs(laptop, data):
+    (data / "service").mkdir(parents=True)
+    note = laptop.parts / "app-lock.txt"
+    note.write_text(str(data / "service" / "lock"))
+    assert laptop.install("--yes", "--uv", str(laptop.uv)).returncode == 0
+    assert note.read_text() == "held"

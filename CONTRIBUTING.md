@@ -16,7 +16,7 @@ python3 scripts/privacy_check.py origin/main..HEAD
 | When | What runs |
 | --- | --- |
 | Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Four machines share it on Windows, where the files marked `night_on_windows` wait for the night. For documents only, just the privacy check |
-| It touches installing | The real installer on Windows too |
+| It touches installing | The real installer on Windows too, and an update and going back with it |
 | Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
 | By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
@@ -32,7 +32,7 @@ Only what must never go wrong, one file for each:
 | In `tests/gate` | What must never happen |
 | --- | --- |
 | `test_only_what_was_approved_is_merged.py`, `test_merging_guards.py`, `test_rules_*.py` | Main gets something that the owner didn't say yes to or that wasn't checked, or gets it twice. Or something goes to another place than origin |
-| `test_nothing_is_lost.py`, `test_finish_loses_nothing.py`, `test_tidying_loses_nothing.py`, `test_trying_guards.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py` | Work, files, words or records are gone |
+| `test_nothing_is_lost.py`, `test_finish_loses_nothing.py`, `test_tidying_loses_nothing.py`, `test_trying_guards.py`, `test_service_store.py`, `test_ticket_files.py`, `test_settings.py`, `test_update_loses_nothing.py` | Work, files, words or records are gone |
 | `test_worker_limits.py`, `test_engine_guards.py`, `test_page_to_agents.py`, `test_safeguards.py`, `test_service_checks.py`, `test_nothing_planted_runs.py`, `test_service_web.py`, `test_owner.py`, `test_local_only.py`, `test_rules_plainly.py`, `test_plainly_and_a_real_shell.py`, `test_page_permission.py`, `test_rules_reading.py`, `test_reading_in_an_opened_folder.py` | An agent does, reads or sends what it may not, or goes on after the owner stopped it. Or the owner is asked about it in words that aren't so |
 | `test_not_in_each_others_way.py`, `test_service_sharing.py` | Two agents, or two programs, change the same thing |
 | `test_it_comes_back.py`, `test_leftovers.py` | After `ae` was ended, something is lost, done twice or doesn't go on |
@@ -124,6 +124,7 @@ This repo is public. Use invented examples, and commit with a GitHub no-reply ad
 | `skill/` | The `ae-lead` skill, and copying it to an AI tool's folder. It may only name `ae` commands that exist, and no AI tool or terminal. |
 | `briefing.py` | The first message for each role: what the skill can't know, such as the ticket and the owner's settings. |
 | `files.py` | Files that several programs change at once. |
+| `scripts/update.py`, not in `src/ae` | What `update.sh` and `update.ps1` run. It has to work on any Python and while `ae` is replaced, so it uses only what comes with Python, and `files.py`, `settings.py`, `owner.py` and `errors.py`: keep those that way. `scripts/starts.py` is how it tries the new `ae`, on a copy of the data. An older `update.py` runs the newer one of that, with only `AE_DATA_DIR` set. |
 | `worktrees.py` | Making a task's worktree, and removing it only when nothing would be lost (`finish`). Also `look_everywhere`, `delete` and `put_right`, for the owner in the panel, with looser rules: never use those for an agent. A `Base` is what work starts from and is merged into: `origin`, or this laptop when the work stays here. |
 | `owner.py` | Questions only the owner can answer. |
 | `sessions/` | AI tools run by ae itself, without a terminal: `claude.py` through Anthropic's Agent SDK, `codex.py` through `codex app-server`. `__init__.py` is the interface and its events. `program.py` runs the tool with an environment of its own, and ends everything it started. A start with a `Sandbox` is held to it by the tool itself. If a tool has none on some system it says so in `no_sandbox`, and ae asks about its commands instead. `Over` from `send` says that the message didn't go in for sure, so it can go to the next session. After any other error it may have arrived, so never send it again by itself. |
