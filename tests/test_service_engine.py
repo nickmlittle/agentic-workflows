@@ -1084,6 +1084,27 @@ def test_a_stage_that_fails_three_times_waits_for_the_owner(approved):
     approved.goes_all_the_way()
 
 
+def test_carrying_on_after_checks_that_failed_runs_them_again_and_the_page_waits_for_none_of_it(approved, ran, monkeypatch):  # noqa: F811
+    """Someone may have put it right since, such as what was missing on the laptop."""
+    quick, stops = checks.run, []
+
+    def run(*args, stop=None, **more):
+        stops.append(stop.is_set())
+        if stop.is_set():
+            raise checks.Stopped
+        return quick(*args, stop=stop, **more)
+
+    monkeypatch.setattr(checks, "run", run)
+    ran.why = "2 failed"
+    approved.goes_on()
+    assert "failed" in approved.question("held")["question"]
+    ran.why, before = "", len(stops)
+    approved.works.carry_on(approved.task)
+    assert len(stops) == before
+    approved.goes_on()
+    assert not any(stops) and len(stops) == before + 1 and approved.question("merge")
+
+
 def test_a_builder_that_says_it_is_not_finished_goes_to_the_owner(approved):
     approved.tools.does = lambda session, text: approved.builds(
         session, "build", finished=False, left=["The hinge is missing."])
