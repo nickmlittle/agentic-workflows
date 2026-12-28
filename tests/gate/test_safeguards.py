@@ -10,6 +10,7 @@ import os
 import plistlib
 import re
 import sys
+from dataclasses import replace
 from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
@@ -89,6 +90,7 @@ def _matches(pattern, command):
 
 
 LEAD = Limits(lead=True)
+MERGES = Limits(lead=True, merges=True)  # where the owner chose that it may
 WORKER = Limits(main="trunk")
 STAYS = Limits(main="main", stays=True)
 
@@ -150,6 +152,47 @@ def test_the_owner_is_asked_before_a_lead_merges_or_pushes_but_not_before_it_ope
     passed = rules(module.start(Start("shop-lead", tmp_path, limits=LEAD)))
 
     assert decide(passed, command, shell) == outcome
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(
+    ("command", "outcome"),
+    [
+        *((command, NOTHING) for command in MERGING),
+        ("gh pr -R o/r merge 31", NOTHING),
+        ("git pull --ff-only origin main", NOTHING),
+        ("git -C /work/shop pull --ff-only origin main", NOTHING),
+        ("git merge --ff-only 3f2a9c1", NOTHING),
+        ("git push", ASK),
+        ("git push origin 14-refund:main", ASK),
+        ("git -C /work/shop push", ASK),
+        ("git -C /work/shop push upstream 14-refund:main", ASK),
+        ("gh pr merge 31 --squash && git push origin main", ASK),
+    ],
+)
+def test_a_lead_that_may_merge_is_not_asked_about_it_but_still_about_pushing(
+    module, tmp_path, shell, command, outcome
+):
+    passed = rules(module.start(Start("shop-lead", tmp_path, limits=MERGES)))
+
+    assert decide(passed, command, shell) == outcome
+
+
+def test_what_a_lead_that_may_merge_cannot_do_and_may_do_is_as_for_any_other(module, tmp_path):
+    usual, merges = (
+        rules(module.start(Start("shop-lead", tmp_path, limits=limits))) for limits in (LEAD, MERGES)
+    )
+
+    assert (merges["deny"], merges["allow"]) == (usual["deny"], usual["allow"])
+
+
+@pytest.mark.parametrize("limits", [WORKER, STAYS])
+def test_only_a_lead_can_be_let_merge(module, tmp_path, limits):
+    start = Start("shop-14-refund", tmp_path, limits=limits)
+
+    let = module.start(replace(start, limits=replace(limits, merges=True)))
+
+    assert rules(let) == rules(module.start(start))
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -254,6 +297,7 @@ AGREED = [
         (WORKER, []),
         (STAYS, []),
         (LEAD, ["ae open *", "ae review *", "ae task *"]),
+        (MERGES, ["ae open *", "ae review *", "ae task *"]),
     ],
 )
 def test_no_other_command_is_approved(module, tmp_path, limits, more):
@@ -419,7 +463,7 @@ def test_without_limits_an_agent_works_as_before(module, tmp_path):
 
 def test_opening_one_agent_never_changes_the_rules_of_another(module, tmp_path):
     """Claude Code reads the file again when it changes, in the middle of an agent's work."""
-    starts = [Start("a", tmp_path, limits=limits) for limits in (None, LEAD, WORKER, STAYS)]
+    starts = [Start("a", tmp_path, limits=limits) for limits in (None, LEAD, MERGES, WORKER, STAYS)]
     starts.append(Start("b", tmp_path / "other", limits=LEAD))
     launches = [module.start(start) for start in starts]
     before = [rules(launch) for launch in launches]
@@ -500,6 +544,36 @@ def test_a_lead_has_a_leads_limits(ae, held_to, monkeypatch):
     assert ae("start").exit_code == 0
 
     assert held_to == {"shop-lead": Limits(lead=True)}
+
+
+@pytest.mark.parametrize(
+    ("chosen", "merges"),
+    [
+        (ProjectSettings(lead_may_merge_small_fixes=True), True),
+        (ProjectSettings(lead_may_merge_small_fixes=False), False),
+        # There the owner approves every merge, whatever the file says.
+        (ProjectSettings(lead_may_merge_small_fixes=True, local_main="main"), False),
+    ],
+)
+def test_a_lead_may_merge_only_where_the_owner_chose_it(ae, held_to, monkeypatch, chosen, merges):
+    """As the project's settings are when it's opened, and no other project's."""
+    monkeypatch.setattr("ae.owner.must_be_here", lambda *said: None)
+    save_project("till", ProjectSettings(lead_may_merge_small_fixes=not merges))
+    save_project("shop", chosen)
+
+    assert ae("start").exit_code == 0
+
+    assert held_to == {"shop-lead": Limits(lead=True, merges=merges)}
+
+
+@pytest.mark.parametrize("opened", [("open", "14-refund"), ("open", "14-look", "--role", "reviewer"), ("task", "tidy")])
+def test_who_works_for_a_lead_that_may_merge_still_cannot(ae, held_to, someone, opened):
+    save_project("shop", ProjectSettings(lead_may_merge_small_fixes=True))
+    someone(terminal=False, agent="shop-lead")
+
+    assert ae(*opened).exit_code == 0
+
+    assert held_to == {f"shop-{opened[1]}": Limits(main="main")}
 
 
 @pytest.fixture

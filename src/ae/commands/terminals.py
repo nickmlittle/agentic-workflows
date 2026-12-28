@@ -206,7 +206,7 @@ def _open_lead(
         lost = f" It hasn't been told what you wrote: {about}" if about else ""
         return f"{lead.name} is already open.{lost}"
     terminal.get_ready()
-    projects.settings_for(project)
+    its = projects.settings_for(project)
     folder = worktrees.main_checkout(project)
     kept = chosen.for_tool(tool.name)
     begin = tools.Start(
@@ -217,7 +217,8 @@ def _open_lead(
         model=kept.everyday.model,
         effort=kept.everyday.effort,
         permissions=kept.permissions,
-        limits=tools.Limits(lead=True),
+        # Where its work stays on this laptop, the owner approves every merge.
+        limits=tools.Limits(lead=True, merges=its.lead_may_merge_small_fixes and not its.local_main),
         may_write=settings.handover_path(project),
     )
     handover = handover_of(project, lead)

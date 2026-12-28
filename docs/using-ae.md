@@ -290,7 +290,7 @@ It's kept up to date with `ae`. If you edit your copy, `ae` leaves it alone from
 
 With Claude Code, `ae` adds a few rules for the agents it opens. They hold in automatic mode too:
 
-- **A lead** has to ask you before it merges or pushes. The question shows the whole command, such as `gh pr merge 31 --squash`. It asks before small fixes too, even if you've let the lead merge those itself. It can't change files in the project's main folder with its editing tools. It may write its handover without asking you, and no other file.
+- **A lead** has to ask you before it merges or pushes. The question shows the whole command, such as `gh pr merge 31 --squash`. If you chose in Setup that the lead may merge small fixes, `ae` has it merge without asking you, and only pushing still asks. `ae` can't tell a small fix from a large one: the lead is told to ask you about the rest, but nothing holds it to that. `ae` only leaves out its own question. With Permissions on "ask me", Claude Code may still ask, as it does for any command, and in automatic mode its own check may still refuse a merge. A lead can't change files in the project's main folder with its editing tools. It may write its handover without asking you, and no other file.
 - **Developers, designers and reviewers**, and quick tasks that an agent opened, can't merge a pull request or push to the main branch. If the project's work stays on this laptop, they can't push at all. The same goes for one you opened with `ae review`: if you want that pull request merged, do it yourself or ask the lead.
 - **Quick tasks you open yourself**, in the panel or with `ae task` in a terminal, have no such rules, as you work with those agents yourself. That goes for one an agent opened too, once you open it again.
 
@@ -298,7 +298,7 @@ With Claude Code, `ae` adds a few rules for the agents it opens. They hold in au
 
 **These catch slips. They aren't a sandbox.** They go by how a command is written, so an agent could still get past them, such as from inside a script. If the work stays on this laptop, nothing stops a developer from merging in the project's main folder. Your own Claude Code settings stay as they are.
 
-An agent gets its rules when it's opened. After an upgrade, or after changing whether a project's work stays on this laptop, close the ones that are open and open them again.
+An agent gets its rules when it's opened. After an upgrade, or after changing whether a project's work stays on this laptop or whether its lead may merge, close the ones that are open and open them again.
 
 A company policy can make Claude Code ignore these rules. `ae doctor` says so if it finds one.
 

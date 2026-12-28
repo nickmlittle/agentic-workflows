@@ -320,7 +320,7 @@ def ask(project: str) -> ProjectSettings:
     copy = confirm("Copy .env files into each new worktree?", default=now.copy_env_files)
     install = confirm("Install dependencies in each new worktree?", default=now.install_dependencies)
     merge = confirm(
-        "May the lead merge small fixes without asking you?",
+        "May the lead merge small fixes? It then merges without asking you:",
         default=now.lead_may_merge_small_fixes,
     )
     answers = replace(
