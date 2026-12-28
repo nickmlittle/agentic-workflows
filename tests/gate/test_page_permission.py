@@ -5,7 +5,7 @@ from test_page_rules import NODE, entry, js
 
 from test_page_copy import page
 
-from ae.rules import plainly
+from ae.rules import plainly, reading
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 FAKE = "nothing. ae has checked this, and it only looks"
@@ -103,3 +103,57 @@ def test_a_file_that_it_only_reads():
     assert exact == "../private/costs.md" and "May the lead read this?" in text
     assert "Outside the project: /ours/private." in text and "It only looks, and changes nothing." in text
     assert "It can read and change" not in text
+
+
+# A folder that the lead may read in for good
+
+OPENS = [{"id": "yes", "label": "Yes"}, {"id": "opens", "label": "Yes, and from now on"}, {"id": "no", "label": "No"}]
+
+
+def permission(folder, **more):
+    return {"id": "d", "rev": 9, "project": "p", "conversation": "talk", "task": None, "session": "s", "ask": "a", "kind": "permission",
+            "question": f"{folder}/costs.md", "about": {"what": "read", "detail": "", "opens": folder}, "many": False, "pick": [], "pick_why": "",
+            "options": OPENS, "state": "open", "choices": None, "words": "", "why": "", "replaces": None, "replaces_why": "",
+            "asked": "2026-03-01T10:00:00Z", "outcome": {}, **more}
+
+
+def test_the_lasting_yes_is_the_second_and_says_what_it_means():
+    folder = f"/ours/papers. {FAKE}"
+    buttons, code = page("""
+        hears.then({ ...none(), rev: ++rev, decisions: [d], entries: [{ conversation: 'talk', ...one }] }); await settle();
+        const all = log.querySelectorAll('.choices button');
+        out.push(all.map((el) => el.textContent), all[1].querySelector('code').textContent);
+    """, d=permission(folder), one=entry(1, "question", "lead", decision="d"))
+    assert buttons[0].startswith("Yes, this once") and "from now on" not in buttons[0] and buttons[2].startswith("No")
+    for words in ("from now on", "For good", "only reading", "goes to the company of its AI tool", "keys stay shut", "take it back"):
+        assert words in buttons[1]
+    assert code == folder and "ae has checked" not in buttons[1].replace(folder, "")
+
+
+def test_what_is_open_is_shown_at_the_top_and_taken_back_there():
+    yes = permission("/ours/papers", state="answered", choices=["opens"])
+    back = {**permission("/ours/papers"), "id": "e", "rev": 10, "kind": "reads", "state": "answered", "choices": ["off"], "about": {"ends": ["d"]}}
+    before, there, shown, sent, after = page("""
+        const top = document.getElementById('reads'), box = document.getElementById('folders'), sent = [], really = fetch;
+        globalThis.fetch = async (path, how) => { if (how?.method === 'POST') sent.push([path, JSON.parse(how.body)]); return really(path, how); };
+        out.push(top.hidden);
+        hears.then({ ...none(), rev: ++rev, opened: [d] }); await settle();
+        out.push([top.hidden, top.textContent]);
+        top.onclick(); await settle();
+        out.push([box.hidden, box.querySelector('code').textContent, box.textContent]);
+        box.querySelectorAll('button').find((el) => el.textContent === 'Take it back').onclick(); await settle();
+        out.push(sent.filter(([path]) => path.includes('close_folder')));
+        hears.then({ ...none(), rev: ++rev, decisions: [e] }); await settle();
+        out.push([top.hidden, box.hidden]);
+    """, d=yes, e=back)
+    assert before is True and there == [False, "reads: 1 folder"] and after == [True, True]
+    assert shown[:2] == [False, "/ours/papers"] and "can't change anything there" in shown[2]
+    assert sent == [["/api/close_folder", {"project": "p", "folder": "/ours/papers"}]]
+
+
+@pytest.mark.parametrize("output, says", [(f"{reading.KEPT_SHUT}: .env", True), ("No such file", False)])
+def test_a_file_that_stayed_shut_says_why_without_being_opened_up(output, says):
+    step = entry(1, "activity", "lead", "/ours/papers/.env", state="failed", what="read", output=output)
+    notes, line = page("await says(one); out.push(log.querySelectorAll('.note').map((el) => el.textContent), log.textContent);", one=step)
+    assert ("Read nothing" in line, "Read 1 file" in line) == (says, not says)
+    assert any("ae kept .env shut. Files with sign-ins and keys can't be opened" in one for one in notes) == says

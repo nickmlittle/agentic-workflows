@@ -533,6 +533,34 @@ class Store:
                 )
             self._look_at_questions(project)
 
+    # The folders outside a project that its lead may read in. A yes to one is an answer to a permission.
+
+    def opened(self, project: str) -> dict[str, Row]:
+        """Folder -> the owner's yes that counts now."""
+        with self._reading():
+            return self._opened(project)
+
+    def close_folder(self, project: str, folder: str) -> None:
+        """The owner's own button. From the next question on, their lead asks about it again."""
+        with self._change():
+            self._one("project", project)
+            on = self._opened(project).get(folder)
+            if not on:
+                return  # sent again
+            now = _now()
+            self._add(
+                "decision", project=project, conversation=on["conversation"], kind=decisions.READS,
+                question="You closed a folder that the lead could read in.", about={"folder": folder, "ends": [
+                    one["id"] for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'",
+                                                   project, decisions.PERMISSION) if one["about"].get("opens") == folder]},
+                options=[{"id": decisions.OFF, "label": "Take it back", "detail": ""}], many=False, pick=[], pick_why="",
+                state="answered", why="", choices=[decisions.OFF], words="", asked=now, answered=now, told=now,
+            )
+
+    def _opened(self, project: str) -> dict[str, Row]:
+        return decisions.opened(self._all(
+            "decision", "project = ? AND kind IN (?, ?)", project, decisions.PERMISSION, decisions.READS))
+
     def anyway(self, decision: str) -> Row:
         """The owner takes a project's checks as they are, though they didn't pass when they were tried."""
         with self._change():
@@ -1081,6 +1109,7 @@ class Store:
                 "decisions": self._all("decision", "state = 'open'"),
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
+                "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
                 "tasks": self._all("task"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
@@ -1344,6 +1373,10 @@ class Store:
             if always:
                 about["always"] = always
                 more = {"id": decisions.ALWAYS, "label": f"Yes, and stop asking about {always} here"}
+                options = (options[0], more, options[1])
+            elif event.get("opens"):  # a folder, from `ae.service.leads` and never from the agent
+                about["opens"] = event["opens"]
+                more = {"id": decisions.OPENS, "label": "Yes, and from now on it may read in this folder without asking"}
                 options = (options[0], more, options[1])
             self.ask(conversation, text, kind="permission", about=about, options=options,
                      session=session, ask=id)

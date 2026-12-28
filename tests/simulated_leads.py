@@ -44,7 +44,7 @@ class SimulatedSession(sessions.Session):
     def __init__(self, tool, start, id, resumed):
         super().__init__()
         self.tool, self.start, self.resumed = tool, start, resumed
-        self.got, self.answered, self.number = [], [], 0
+        self.got, self.answered, self.places, self.number = [], [], [], 0
         self._begins(id)
 
     # What a test has it do
@@ -62,6 +62,11 @@ class SimulatedSession(sessions.Session):
         self.number += 1
         self._ask(sessions.Asks(f"{self.id}-q{self.number}", sessions.PERMISSION, what, command, **more))
 
+    def does(self, about, output, what=sessions.RUN, worked=False):
+        self.number += 1
+        self._doing(f"{self.id}-d{self.number}", what, about)
+        self._did(f"{self.id}-d{self.number}", worked, output)
+
     def uses(self, tool, /, **given):
         """One of ae's own tools, as the agent would. Gives whether it worked, and what it's told."""
         return sessions.use(self.start.tools, tool, given)
@@ -76,6 +81,7 @@ class SimulatedSession(sessions.Session):
         self.tool.answer(self, text)
 
     def _answer(self, asked, answer):
+        self.places.append(answer.place)
         self.answered.append((asked.text, answer.yes, answer.note))
 
     def _interrupt(self):

@@ -258,7 +258,8 @@ class ClaudeSession(Session):
             chosen = {question: ", ".join(words) for question, words in answer.choices.items()}
             result = PermissionResultAllow(updated_input={**given, "answers": chosen})
         else:
-            result = PermissionResultAllow(updated_input=dict(given))
+            name = {READ: "file_path", SEARCH: "path"}.get(asked.what) if answer.place else None
+            result = PermissionResultAllow(updated_input={**given, **({name: answer.place} if name else {})})
         waiting = self._waiting.pop(asked.id)
 
         def settle() -> None:
@@ -616,6 +617,9 @@ def _rules(start: Start, no_sandbox: bool = False) -> dict[str, list[str]]:
         return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
         deny += ["NotebookEdit"] if start.limits.writes_in else [*WRITES, "NotebookEdit"]
+    for folder in map(_place, map(_real, start.limits.shut_in)):
+        deny += [f"Read({folder}/**/{_any_case(name)})" for name in start.limits.shut_files]
+        deny += [f"Read({folder}/**/{_any_case(name)}/**)" for name in start.limits.shut_folders]
     # Also if the owner's own rules allow it anywhere: only then is ae asked where it is.
     ask = list(WRITES) if start.limits.writes_in and not start.limits.edits else []
     ask += [] if start.limits.edits else HELPERS  # for `_may_it`
@@ -769,7 +773,7 @@ def _where(tool: str, given: Mapping[str, Any]) -> str:
     pattern, path = str(given.get("pattern") or "") if tool == "Glob" else "", str(given.get("path") or "")
     if re.match(r"[/~\\]|[A-Za-z]:", pattern):
         return pattern
-    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern else path
+    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern or ".." in pattern else path
 
 
 def _words(content: Any) -> str:

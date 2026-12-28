@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import threading
 import time
 import traceback
@@ -18,8 +19,8 @@ from typing import Any, Callable, Sequence
 
 from ae import agents, files, process, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, lead, plainly
-from ae.service import Runner, making
+from ae.rules import commands, decisions, lead, plainly, reading
+from ae.service import Runner, making, opened
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -33,6 +34,8 @@ UNUSED = 2 * 60  # the same for one that was only got ready
 UNTIL_ASKED = float("inf")
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
+# How a tool says that its rules refused something.
+REFUSED = re.compile(r"denied by your permission settings|Permission to use .* has been denied", re.DOTALL)
 AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae was killed
 
 # Why there's no lead, as the page knows them. A limit and signed out come from `ae.sessions` too.
@@ -142,6 +145,9 @@ class Lead:
         self._given: list[str] = []  # messages, in this turn
         self._told: list[str] = []  # and answers
         self._spoke = self._used = self._goes_on = False
+        self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
+        self._tell_open = False  # it hasn't been told yet which folders are open to it now
+        self._doing: dict[str, str] = {}  # what it reads or runs now
         until = self._store.cut_off_until(conversation)
         self._cut_off = until is not None  # by a limit, and it goes on by itself
         self._held_until = until or 0.0
@@ -197,11 +203,12 @@ class Lead:
                 self._wanted = True
         elif one["session"]:
             answers = self._store.answers(one["session"], one["ask"])
+            opens = one["choices"] == [decisions.OPENS]
             with self._lock:
                 session = self._session if self._row == one["session"] else None
             if session and answers:
                 try:
-                    session.answer(one["ask"], as_answer(answers))
+                    session.answer(one["ask"], self._opening(one) if opens else as_answer(answers))
                 except (sessions.Closed, sessions.Over):
                     pass  # it's told as news, if it still matters
         self.wake(again=True)
@@ -281,10 +288,15 @@ class Lead:
         if self._start_over:
             self._end_session()
             self._begin_row()
+            self._tell_open = False
             with self._lock:
                 self._start_over, self._wanted = False, True
         project = self._project()
         folder = self._folder(project)
+        if self._session and not self._busy and self._open_for != frozenset(self._opened(project)):
+            self._end_session()  # it takes what's shut in them only when it's started
+            with self._lock:
+                self._wanted = self._tell_open = True
         if self._ask_anew:
             self._ask_anew = False
             if self._trust(folder, project) is False:
@@ -312,6 +324,8 @@ class Lead:
 
     def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
+        if self._tell_open:  # its instructions say so too, but what it did before weighs more
+            told += lead.opened(self._opened(self._project())) or [lead.NONE_OPEN]
         with self._lock:
             words = self._store.waiting(self._conversation)  # as it is now: one may have been taken back
             if self._session is None or not (words or news or self._cut_off):
@@ -319,7 +333,7 @@ class Lead:
             text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
             self._given, self._spoke, self._busy = [one["id"] for one in words], False, True
             self._told, self._goes_on = [one["id"] for one in news], self._cut_off
-            self._cut_off, self._used = False, True
+            self._cut_off, self._used, self._tell_open = False, True, False
             try:
                 self._session.send(text)
             except BaseException as error:
@@ -356,18 +370,19 @@ class Lead:
         tool = self._leads.tool(name)
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
-        kept = chosen.for_tool(name)
+        kept, may_read = chosen.for_tool(name), self._opened(project)
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
-                self._store.briefing(row["id"]) or self._briefing(), *_notes(project)]),
+                self._store.briefing(row["id"]) or self._briefing(), *_notes(project), *lead.opened(may_read)]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
-                writes_in=None if with_folders([project])[0][0]["folders"] else folder),
+                writes_in=None if with_folders([project])[0][0]["folders"] else folder,
+                shut_in=tuple(map(Path, may_read)), shut_files=reading.SECRETS, shut_folders=reading.SECRET_FOLDERS),
         )
         if row["state"] != "starting":
             self._store.resume_session(row["id"])
@@ -388,6 +403,7 @@ class Lead:
             raise
         with self._lock:
             self._session, self._row, self._busy = session, row["id"], False
+            self._open_for, self._doing = frozenset(may_read), {}
             self._since, self._wanted, self._used = self._leads.clock(), False, False
         self._store.trouble_over(self._conversation)
         self._run(self._listen, session, row["id"])
@@ -465,7 +481,17 @@ class Lead:
             with suppress(sessions.Closed, sessions.Over):  # it was stopped just now
                 session.answer(event.id, sessions.Answer(yes=True))
             return
+        if isinstance(event, sessions.Asks) and (answer := self._reads(event)):
+            with suppress(sessions.Closed, sessions.Over):
+                session.answer(event.id, answer)
+            return
         told = event.as_data()
+        if isinstance(event, sessions.Doing) and event.what in (sessions.READ, sessions.RUN):
+            self._doing[event.id] = event.about
+        elif isinstance(event, sessions.Did):
+            about = self._doing.pop(event.id, "")
+            if self._open_for and not event.worked and REFUSED.search(event.output) and (name := opened.shut_name(about)):
+                told["output"] = f"{reading.KEPT_SHUT}: {name}"  # and not only that it failed
         if self._closing:  # so it's ae that stopped it, and nobody else
             if isinstance(event, sessions.TurnEnded) and event.how in (sessions.INTERRUPTED, sessions.FAILED):
                 told.update(how=AE_STOPPED, why="")
@@ -475,6 +501,7 @@ class Lead:
             told["cut"] = self._spoke or self._goes_on
         if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
             told["plainly"] = self._plainly(event)
+            told["opens"] = self._can_open(event, told["plainly"])
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
             self._asks.add(event.id)
@@ -510,6 +537,40 @@ class Lead:
             return False
         made = self._store.decisions(self._project()["id"])
         return commands.stands(asks.text, decisions.standing_yeses(made))
+
+    def _opened(self, project: Row) -> list[str]:
+        """The folders outside the project that the owner opened for it, and that are still what they were."""
+        ours = [Path(one["path"]) for one in with_folders([project])[0][0]["folders"]]
+        return [folder for folder in self._store.opened(project["id"]) if opened.may_open(folder, ours)]
+
+    def _reads(self, asks: sessions.Asks) -> sessions.Answer | None:
+        """ae's own answer to what it wants to read in a folder that the owner opened. None if that's for the owner."""
+        folders = self._opened(self._project())
+        if asks.what == sessions.SEARCH:  # or it would find what's in secret files too
+            folders = [one for one in folders if one in self._open_for or not opened.has_secrets(one)]
+        may = opened.may_read(asks, folders)
+        if may.how == reading.SHUT:
+            return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {may.name}")
+        return sessions.Answer(yes=True, place=may.place) if may.how == reading.YES else None
+
+    def _opening(self, one: Row) -> sessions.Answer:
+        """What it's told with the yes that opens a folder. What it asked for may go through all that's in there. So
+        if something is to stay shut, it has to read there in another way."""
+        about, folder = one["about"], one["about"]["opens"]
+        asked = sessions.Asks(one["ask"], sessions.PERMISSION, about["what"], one["question"], where=about.get("where", ""))
+        may = opened.may_read(asked, [folder])
+        if about["what"] != sessions.SEARCH and may.how == reading.YES or not opened.has_secrets(folder):
+            return sessions.Answer(yes=True, place=may.place)
+        return sessions.Answer(yes=False, note=lead.not_like_this(folder))
+
+    def _can_open(self, asks: sessions.Asks, told: Row | None) -> str:
+        """The one folder that this only looks in, for the owner to open for good. Empty if it isn't one of those."""
+        if not told or not told["looks"] or len(told["outside"]) != 1 or told["more"] or not asks.usual or asks.where and asks.what == sessions.RUN:
+            return ""
+        project, folder = self._project(), told["outside"][0]
+        ours = [Path(one["path"]) for one in with_folders([project])[0][0]["folders"]]
+        is_open = any(Path(one) in (Path(folder), *Path(folder).parents) for one in self._opened(project))
+        return folder if not is_open and not opened.shut_name(asks.text) and opened.may_open(folder, ours) else ""
 
     def _plainly(self, asks: sessions.Asks) -> Row | None:
         """What it wants to do, in ae's words, for the question. They're a help, so the question comes without them too."""
