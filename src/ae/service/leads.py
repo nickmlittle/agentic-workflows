@@ -517,7 +517,7 @@ class Lead:
             project = self._project()
             folder = str(self._folder(project))
             places = Places((Path(folder), *self._may_read(project)))
-            if asks.what == sessions.RUN and (asks.usual or asks.where):  # or it's typed into a program that's running
+            if asks.what == sessions.RUN and (asks.usual or asks.where):  # neither is typed into a program that's running
                 return plainly.command(asks.text, asks.where or folder, places)
             if asks.what == sessions.READ:
                 return plainly.reading(asks.text, folder, places)
@@ -590,12 +590,11 @@ class Places:
         self._ours = [_real(str(one)) or one for one in ours]
 
     def goes_to(self, at: str, word: str) -> str:
-        """A shell goes back from a link by its name, and a program by where it leads. So those have to be the same."""
-        path = _real(word, at)
-        if path is None or not _is_folder(path):
+        """By its name, as a shell does: from a link it goes back to where the link is."""
+        if _real(word, at) is None:
             return ""
         named = os.path.normpath(os.path.join(at, os.path.expanduser(word)))
-        return named if _real(named) == path else ""
+        return named if _is_folder(Path(named)) else ""
 
     def outside(self, at: str, word: str) -> plainly.Found:
         if not plainly.GLOB.search(word):
@@ -605,7 +604,8 @@ class Places:
         folders, sure = [first] if first else [], False
         with suppress(OSError, RuntimeError, ValueError):
             if not word.startswith(("//", "\\\\")):
-                there = list(islice(glob.iglob(os.path.join(at, os.path.expanduser(word))), self.MOST + 1))
+                home, rest = (os.path.expanduser("~"), word[2:]) if word.startswith("~/") else (at, word)
+                there = list(islice(glob.iglob(os.path.join(glob.escape(home), rest)), self.MOST + 1))
                 sure = len(there) <= self.MOST
                 folders += filter(None, (self._one(at, one) for one in there[: self.MOST]))
         return plainly.Found(list(dict.fromkeys(folders)), sure)

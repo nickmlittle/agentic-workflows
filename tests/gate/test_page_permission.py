@@ -1,7 +1,7 @@
 """How the page asks whether the lead may do something. The real page runs in Node, as in `test_page_copy.py`."""
 
 import pytest
-from test_page_rules import NODE, entry
+from test_page_rules import NODE, entry, js
 
 from test_page_copy import page
 
@@ -54,7 +54,8 @@ def test_a_line_that_ae_cannot_take_apart_does_not_say_that_it_only_looks():
     assert "only looks" not in text
 
 
-@pytest.mark.parametrize("command, more", [(f"cat '{FAKE}'", {}), (f"rm x '{FAKE}'", {}), ("rm x", {"detail": FAKE})])
+@pytest.mark.parametrize("command, more", [(f"cat '{FAKE}'", {}), (f"rm x '{FAKE}'", {}), ("rm x", {"detail": FAKE}),
+                                           ("rm x", {"where": f"/x. {FAKE}"})])
 def test_nothing_an_agent_wrote_stands_among_the_words_of_ae(command, more):
     text, code, exact, own = asked(command, {**about(command), **more})
     assert exact == command
@@ -78,7 +79,13 @@ def test_what_ae_says_about_it_is_not_taken_for_the_agents_words():
 def test_more_folders_than_it_shows_and_a_command_that_runs_elsewhere():
     line = "cat " + " ".join(f"../f{number}" for number in range(3))
     text = asked(line, {"where": "/ours/shop/till", "plainly": {**about(line)["plainly"], "more": True}})[0]
-    assert "And more folders." in text and "It runs in /ours/shop/till, as you." in text
+    assert "And more folders." in text and "In another folder: /ours/shop/till" in text and "It runs there, as you." in text
+
+
+def test_an_answered_one_keeps_all_of_its_letters():
+    decision = {"kind": "permission", "state": "open", "about": {"what": "run"}, "question": "rm  *\n`ls`"}
+    list_ = [{"k": "ask", "decision": decision}]
+    assert js("r.standing({ entries: [], list, seen: 0 }).about", list=list_) == "May the lead run this? rm * `ls`"
 
 
 def test_what_it_cannot_tell_about_other_folders_it_says():

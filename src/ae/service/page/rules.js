@@ -173,12 +173,14 @@ function inline(text) {
   });
 }
 
+/** A command in one line, with all of its letters. */
+export const inOneLine = (text) => text.replace(/\s+/g, ' ').trim();
 export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Where one project stands, in a few words: what needs the owner first. */
 export function standing({ entries, list, session, seen, here, folder, work }) {
   const ask = open(list);
-  const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${oneLine(ask.decision.question)}` : ''));
+  const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${inOneLine(ask.decision.question)}` : ''));
   const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.k === 'lead' ? said.text.replace(/^\s*(`{3,}|~{3,})[^`\n]*$/gm, '') : said.text) : '';
   if (ask || work?.you) return { you: true, about: about || asks || folder || '' };
   if (session?.state === 'working') return { work: 'Working', about };
@@ -199,10 +201,11 @@ export function heading(decision, who = 'the lead') {
 }
 
 /** What stands under a permission question, in ae's own words: how much of it ae is sure of. `plainly` is from `ae.rules.plainly`. */
-export function sure({ what, plainly }, folder) {
+export function sure({ what, plainly, where }, folder) {
   if (what === 'read' || what === 'search') return 'It only looks, and changes nothing.';
-  if (plainly?.looks) return `It runs in ${folder}, as you. As it's written, it only looks and changes nothing.`;
-  return `It runs in ${folder}, as you. It can read and change files there${plainly && !plainly.outside.length ? ', and ae can\'t tell whether it goes anywhere else' : ''}.`;
+  const runs = `It runs ${where ? 'there' : `in ${folder}`}, as you.`;
+  if (plainly?.looks) return `${runs} As it's written, it only looks and changes nothing.`;
+  return `${runs} It can read and change files there${plainly && !plainly.outside.length ? ', and ae can\'t tell whether it goes anywhere else' : ''}.`;
 }
 /** The same about the folders outside the project that it names. */
 export const outside = ({ what, plainly }) => (!plainly?.outside.length ? null : { folders: plainly.outside, after: `${plainly.more ? 'And more folders. ' : ''}${plainly.looks || what !== 'run' ? '' : 'There may be more that ae can\'t see. '}What it reads there goes to the company of its AI tool.` });

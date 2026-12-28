@@ -769,7 +769,7 @@ def _where(tool: str, given: Mapping[str, Any]) -> str:
     pattern, path = str(given.get("pattern") or "") if tool == "Glob" else "", str(given.get("path") or "")
     if re.match(r"[/~\\]|[A-Za-z]:", pattern):
         return pattern
-    return "/".join(filter(None, (path, pattern))) if ".." in pattern or "{" in pattern else path
+    return "/".join(filter(None, (path, pattern))) if "/" in pattern or "{" in pattern else path
 
 
 def _words(content: Any) -> str:

@@ -198,7 +198,7 @@ class TestClaude(SessionContract):
         ("Grep", {"pattern": "/api/x", "path": "../keys"}, "../keys"), ("Grep", {"pattern": "/api/x"}, ""),
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),
         ("Glob", {"pattern": "../keys/*", "path": "src/a"}, "src/a/../keys/*"), ("Glob", {"pattern": "a/../../keys/*"}, "a/../../keys/*"),
-        ("Glob", {"pattern": "{../keys,a}/*"}, "{../keys,a}/*"),
+        ("Glob", {"pattern": "docs/papers/*"}, "docs/papers/*"), ("Glob", {"pattern": "{../keys,a}/*"}, "{../keys,a}/*"),
         ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Bash", {"command": "ls /etc"}, "")])
     def test_a_question_says_where_a_search_looks(self, name, given, where):
         assert claude._question("q", name, given, SimpleNamespace(decision_reason="")).where == where
@@ -697,18 +697,21 @@ COMMAND = "item/commandExecution/requestApproval"
     ({"command": "./tools/bash -lc 'git status'"}, "./tools/bash -lc 'git status'", ""),
     ({"command": "bash -lc 'git status'"}, "bash -lc 'git status'", ""),
     ({"command": "/bin/bash -lc 'git status' x"}, "/bin/bash -lc 'git status' x", ""),
-    ({"command": "rm -rf build", "cwd": "/another/shop", "reason": "Old"},
-     "rm -rf build", "In another folder: /another/shop\nOld"),
-    ({"command": "/bin/sh -c yes", "kind": "writeStdin"},
-     "/bin/sh -c yes", "This is typed into a program that's already running."),
+    ({"command": "rm -rf build", "cwd": "/another/shop", "reason": "Old"}, "rm -rf build", "Old"),
+    ({"command": "/bin/sh -c yes", "kind": "writeStdin"}, "/bin/sh -c yes", ""),
+    ({"command": "ls", "kind": "writeStdin", "cwd": "/another/shop"}, "ls", ""),
     ({}, "Something that Codex doesn't name", ""),
     ({"command": "curl shop.example", "networkApprovalContext": {"host": "shop.example", "protocol": "https"}},
      "shop.example", ""),
 ])
 def test_codex_shows_what_would_run_and_where(tmp_path, given, text, detail):
     asks = codex._question(COMMAND, given, tmp_path, "")
-    assert (asks.text, "\n".join(filter(None, (asks.note, asks.detail)))) == (text, detail)
-    assert ("In another" in asks.note or "typed" in asks.note) == (not asks.usual)  # those are ae's words, and not the agent's
+    assert (asks.text, asks.detail) == (text, detail)
+    # What ae says itself has nothing of what Codex sent, and a folder isn't told of what's typed into a program.
+    typed = given.get("kind") == "writeStdin"
+    assert asks.note == ("This is typed into a program that's already running." if typed else "")
+    assert asks.where == ("/another/shop" if "cwd" in given and not typed else "")
+    assert asks.usual == (not typed and not asks.where)
 
 
 def test_codex_does_not_name_the_folder_it_is_in(tmp_path):

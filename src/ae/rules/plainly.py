@@ -60,6 +60,7 @@ PLAIN = {"cat": SHOWS, "ls": LISTS, "wc": COUNTS}
 SEARCHERS = ("grep", "egrep", "fgrep", "rg")
 SHORT = re.compile(r"-[A-Za-z]+\d*|-\d+")
 NUMBER = re.compile(r"[+-]?\d+[A-Za-z]?")
+ODD_WORD = re.compile(r"=|(?:.*/)?\.{1,2}[*?]")  # to zsh it's a program's own file, and to bash the folder above too
 FOLLOWS = {"ls": "L", "rg": "L", "grep": "RS", "egrep": "RS", "fgrep": "RS"}  # these go wherever a link in a folder leads
 DRIVE = re.compile(r"\w{2,}:")  # what PowerShell has besides folders, such as `env:`
 GREP_VALUED = {"rg": "ABCmefgtTdEjMr"}
@@ -127,12 +128,14 @@ def command(text: str, folder: str, places: Places) -> Row:
         try:
             if words[0].text == "cd":
                 there = places.goes_to(at, words[1].text) if len(words) == 2 and words[1].text[:1] not in ("-", "") else ""
-                if not there or GLOB.search(words[1].text) or not names(at, *_texts(words[1:])):
+                if not there or GLOB.search(words[1].text) or not names(there, "."):
                     # Whatever comes after it is somewhere that ae doesn't know.
                     names(folder, *map(before_globs, _look_like_places(text)))
                     return _told([[_ae(UNCLEAR)]], outside, False)
                 at, line = there, [_ae(GOES), _its(words[1])]
             else:
+                if any(ODD_WORD.match(word.text) and not word.quoted for word in words):
+                    raise Unclear
                 line, read = _look(words, joined == "|")
                 said = said or not line
                 if not names(at, *read):
@@ -291,7 +294,9 @@ def _options(program: str, words: Sequence[Word], valued: str, long: frozenset[s
                 if takes + 1 == len(text):
                     del left[:1]
                 # Some don't take an option for one once a file was named, and then this is a file.
-                if text[takes] not in "ef" and not all(NUMBER.fullmatch(one.text) or program == "rg" or one.text.isalpha() for one in value):
+                counts = text[takes] in "ncmABC"
+                if text[takes] not in "ef" and program != "rg" and not all(
+                        NUMBER.fullmatch(one.text) if counts else one.text.isalpha() for one in value):
                     raise Unclear
                 given.setdefault(text[takes], []).extend(value)
         else:
@@ -306,6 +311,8 @@ def _search(program: str, rest: Sequence[Word], piped: bool) -> tuple[Line, list
     patterns = [*given.get("e", ())]
     if not patterns and not given.get("f") and not lists:
         patterns, others = others[:1], others[1:]
+    if any(GLOB.search(word.text) and not word.quoted for word in patterns):
+        raise Unclear  # it becomes the names of files, and only the first is what's looked for
     read = _texts([*others, *given.get("f", ())])
     if piped and not others:
         return [], read

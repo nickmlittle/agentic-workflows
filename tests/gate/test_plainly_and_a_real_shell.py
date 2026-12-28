@@ -70,10 +70,28 @@ def is_true(command, disk):
     # Options that some take differently
     "grep -r --context SECRET ../private", "grep -r --after-context SECRET ../private 2>&1", "tail README.md -n ../costs.md",
     "head README.md -n ../costs.md", "grep -A ../costs.md SECRET ../costs.md", "tail -n ../costs.md README.md",
+    # In bash these stand for the folder above too, and in zsh `=ls` for a program's own file
+    "ls -la .*", "grep -r SECRET .*", "cat .*/costs.md", "cat .?/costs.md", "cat ..*/costs.md", "sed -n 1p .?/costs.md", "head docs/.?/.?/costs.md",
+    "cat .?/*.md", "head README.md -n docs/plan.md", "head docs/notes.md -n notes", "grep docs/* README.md", "grep -e docs/* README.md",
     "cat 'docs/plan.md'", "cat docs/papers/costs.md", "ls docs/papers/", "find docs/papers/ -name '*.md'", "grep -r SECRET docs/papers/",
 ])
 def test_these_are_told_as_they_are(disk, command):
     assert is_true(command, disk) == ""
+
+
+def test_a_letter_that_means_something_in_the_projects_own_name(tmp_path):
+    ours = tmp_path / "tides[1]"
+    (ours / "docs").mkdir(parents=True)
+    (tmp_path / "costs.md").write_text(SECRET, encoding="utf-8")
+    (ours / "docs/plan.md").symlink_to("../../costs.md")
+    assert is_true("cat docs/*.md", ours) == is_true("cat docs/plan.md", ours) == ""
+
+
+def test_more_than_it_looks_through_is_not_said_to_be_all(disk, monkeypatch):
+    places = Places((disk,))
+    assert plainly.command("cat src/* docs/n*", str(disk), places)["looks"]
+    monkeypatch.setattr(places, "MOST", 1)
+    assert not plainly.command("ls docs/*", str(disk), places)["looks"]
 
 
 def test_nothing_that_it_calls_looking_changes_anything_or_goes_outside_unnamed(disk):

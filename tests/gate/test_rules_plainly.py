@@ -79,7 +79,7 @@ def test_says_what_each_part_does_and_which_folders_outside_it_names(command, do
     # What goes wherever a link leads, what could be more than ae looks for, and what isn't a file at all
     "ls -L docs", "ls -RL docs", "rg -L x docs", "rg --files -L docs", "grep -rS x docs", "grep -R x docs", "cat docs/many*", "cat **/a",
     "cat */*/*/a", "cat '~/a'", "cat 'a*'", "echo ~", "echo ../private/*", "ls env:", "cat env:PATH", "cat HKLM:/x",
-    "grep -r --context x ../private", "grep --include x y z", "grep --glob x y", "tail a -n ../b", "head -c ../b a", "cat " + "a" * 5000, "cat " + "/*/* " * 500,
+    "grep -r --context x ../private", "grep --include x y z", "grep --glob x y", "tail a -n ../b", "tail a -n b", "ls -a .*", "cat =ls", "cat ..*/a", "head -c ../b a", "cat " + "a" * 5000, "cat " + "/*/* " * 500,
 ])
 def test_never_says_that_it_only_looks_when_it_cannot_tell(command):
     assert told(command)["looks"] is False

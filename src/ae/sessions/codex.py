@@ -548,16 +548,11 @@ def _question(method: str, given: Mapping[str, Any], folder: Path, change: str) 
         network = given.get("networkApprovalContext") or {}
         if network.get("host"):
             return Asks(new_id(), PERMISSION, WEB, str(network["host"]), why)
-        command, notes = str(given.get("command") or ""), []  # these are ae's words
-        if given.get("kind") == "writeStdin":
-            notes.append("This is typed into a program that's already running.")
-        else:
-            command = _plain(command)
-        if given.get("cwd") and not _same(given["cwd"], folder):
-            notes.append(f"In another folder: {given['cwd']}")
-        text = command or "Something that Codex doesn't name"
-        return Asks(new_id(), PERMISSION, RUN, text, why, usual=not notes, note="\n".join(notes),
-                    where="" if not given.get("cwd") or _same(given["cwd"], folder) else str(given["cwd"]))
+        command, typed = str(given.get("command") or ""), given.get("kind") == "writeStdin"
+        elsewhere = str(given["cwd"]) if given.get("cwd") and not _same(given["cwd"], folder) else ""
+        return Asks(new_id(), PERMISSION, RUN, (command if typed else _plain(command)) or "Something that Codex doesn't name", why,
+                    usual=not typed and not elsewhere, where="" if typed else elsewhere,
+                    note="This is typed into a program that's already running." if typed else "")
     if method == "item/fileChange/requestApproval":
         files, _, detail = change.partition("\n")
         if given.get("grantRoot"):
