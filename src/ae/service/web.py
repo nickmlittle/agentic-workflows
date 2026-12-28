@@ -54,9 +54,7 @@ POLICY = (
     # So that a slip in the page can't make HTML of what an agent wrote.
     "frame-ancestors 'none'; require-trusted-types-for 'script'; "
     # Only ae's own page around a design. What that one lets a design do is in `ae.service.shut_in`.
-    "frame-src {address}{place}; "
-    # The page has no use for it, and so sees whether this browser holds to it: see `page/designs.js`.
-    "webrtc 'block'"
+    "frame-src {address}{place}"
 )
 HEADERS = {
     "Cache-Control": "no-store",
