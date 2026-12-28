@@ -1,0 +1,1832 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<title>ae</title>
+<!-- A drawing for ticket 175, all invented. The product's own page is in src/ae/service/page. -->
+<style>
+/* The system's font for everything that's read, and a terminal's for code, commands and files.
+   Bright amber means "this needs you", and nothing else has it. How serious a finding is has a dark label with its word in
+   it: red, a dark amber, or grey. So the two ambers don't look alike, and nobody needs the colour to know either. */
+:root {
+  color-scheme: dark;
+  --page: #141412;
+  --raised: #1e1e1b;
+  --fill: #2b2b27;
+  --line: #3f3f39;
+  --edge: #88877b;
+  --quiet: #adab9d;
+  --ink: #eeece2;
+  --deep: #0d0d0b;
+  --needs-you: #ffb84d;
+  --on-needs-you: #2a1a00;
+  --bad: #ff9c8c;
+  --must: #ffc4b8;
+  --on-must: #5c1c12;
+  --must-edge: #8a4538;
+  --must-dim: #d29a8e;
+  --should: #ffd993;
+  --on-should: #4a3503;
+  --should-edge: #7a622b;
+  --should-dim: #c4a86c;
+  --mono: "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --term: 400 15px/24px var(--ui);
+  --prose: 400 16px/26px var(--ui);
+  --small: 400 14px/21px var(--ui);
+  --bright: #ffffff;
+  --gutter: 28px;
+  --row: 36px;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+  font-variant-ligatures: none !important;
+}
+
+/* a command is shown as it is, so "--" stays two dashes */
+html, body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--page);
+  color: var(--ink);
+  font: var(--term);
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+button, textarea, input, select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--ink);
+  color: var(--page);
+}
+p, h1, h2, h3, ol, ul, pre {
+  margin: 0;
+  padding: 0;
+}
+ol, ul {
+  list-style: none;
+}
+code, pre {
+  font-family: var(--mono);
+}
+
+/* The frame */
+#app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+#app:not([data-view="home"]) {
+  grid-template-columns: 276px minmax(0, 1fr);
+}
+#top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 50px;
+  padding: 0 var(--gutter);
+  background: var(--deep);
+  border-bottom: 1px solid var(--fill);
+}
+#top h1 {
+  font: 800 19px/24px var(--ui);
+}
+#top h1 button {
+  min-height: 40px;
+}
+#count {
+  color: var(--quiet);
+}
+#count b {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+
+/* The projects: the whole page at first, then a column beside the conversation */
+#places {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+}
+#places > div {
+  max-width: 916px;
+  padding: 34px var(--gutter);
+}
+.banner {
+  margin-bottom: 26px;
+  font: 14px/17px var(--mono);
+}
+#places h2 {
+  margin-bottom: 8px;
+  font: 700 16px/24px var(--ui);
+}
+.place {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  gap: 0 1ch;
+  width: calc(100% + 20px);
+  margin-inline: -10px;
+  padding: 11px 10px;
+  border-radius: 5px;
+}
+.place:hover {
+  background: var(--raised);
+}
+.place .n {
+  color: var(--quiet);
+}
+.place .name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.place .name small {
+  margin-inline-start: 1ch;
+  color: var(--quiet);
+  font: 400 14px/24px var(--ui);
+}
+.place .state {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.place .state.fresh {
+  color: var(--ink);
+  font-weight: 700;
+}
+.place .state.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+.place .last {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--quiet);
+  font: var(--small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.place .last.wants {
+  color: var(--ink);
+}
+#app:not([data-view="home"]) #places {
+  background: var(--deep);
+  border-inline-end: 1px solid var(--fill);
+}
+#app:not([data-view="home"]) #places > div {
+  padding: 14px 18px;
+}
+#app:not([data-view="home"]) :is(.banner, #places h2, .place .n, .place .last, #add, .place small) {
+  display: none;
+}
+#app:not([data-view="home"]) .place {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 7px 10px;
+}
+#app:not([data-view="home"]) .place[aria-current] {
+  background: var(--fill);
+}
+#add {
+  margin-top: 14px;
+}
+.plain {
+  min-height: 32px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+.plain:hover {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 2px;
+}
+#add .prose {
+  margin-bottom: 14px;
+  max-width: 62ch;
+}
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 6px 0 10px 3ch;
+}
+.field label {
+  flex: 1 1 260px;
+  color: var(--quiet);
+  font: var(--small);
+}
+.field input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--deep);
+  color: var(--ink);
+  font: var(--term);
+}
+.field p {
+  flex-basis: 100%;
+  color: var(--bad);
+  font: var(--small);
+}
+.solid {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.solid:hover {
+  border-color: var(--ink);
+  background: var(--raised);
+}
+.solid.yes {
+  border-color: var(--needs-you);
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+.solid.yes:hover {
+  background: #ffc870;
+}
+.solid:disabled {
+  border-color: var(--line);
+  background: none;
+  color: var(--quiet);
+  font-weight: 400;
+  cursor: default;
+}
+
+/* The conversation */
+#talk {
+  position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+#head {
+  display: flex;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 46px;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--fill);
+}
+#head h2:focus {
+  outline: none;
+}
+#head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: 700 16px/24px var(--ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#head .kind {
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#lead.you {
+  color: var(--needs-you);
+  font-weight: 700;
+}
+#lead.bad {
+  color: var(--bad);
+}
+#back {
+  display: none;
+}
+#scroll {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 20px var(--gutter) 22px;
+  scrollbar-color: var(--line) transparent;
+  outline: none;
+  overflow-anchor: none;
+}
+#log {
+  width: 100%;
+  max-width: 860px;
+  margin-top: auto;
+}
+#log > li {
+  overflow-wrap: anywhere;
+}
+.said {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 4px 0;
+}
+.mark {
+  color: var(--quiet);
+}
+.mark.you {
+  color: var(--needs-you);
+}
+.mark.bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.day {
+  margin: 20px 0 6px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#log > .day:first-child {
+  margin-top: 0;
+}
+.new {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.new::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--edge);
+}
+.me {
+  margin-top: 16px;
+}
+.me .words {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: -1ch;
+  padding: 0 1ch;
+  background: var(--fill);
+  white-space: pre-wrap;
+}
+.prose {
+  max-width: 68ch;
+  font: var(--prose);
+}
+.prose > * + * {
+  margin-top: 10px;
+}
+.prose code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--raised);
+  font-size: 14px;
+}
+.prose ul > li, .prose ol > li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+.prose li + li {
+  margin-top: 5px;
+}
+.prose li::before {
+  content: "-";
+  color: var(--quiet);
+  font-family: var(--mono);
+}
+
+/* A text to use elsewhere. The button's place is there before the button is, so the text doesn't move */
+.block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  gap: 0 10px;
+  align-items: start;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+}
+.block pre {
+  min-height: 32px;
+  padding: 5px 0;
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.block .plain {
+  font: 14px/24px var(--ui);
+  text-align: end;
+}
+.block p {
+  grid-column: 1 / -1;
+  color: var(--bad);
+  font: var(--small);
+}
+.note {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+.note .plain {
+  margin-inline-start: 1ch;
+  font: 14px/24px var(--ui);
+}
+.spin {
+  display: inline-block;
+  width: 1ch;
+}
+.spin::before {
+  content: "|";
+  animation: spin .9s steps(1) infinite;
+}
+@keyframes spin {
+  0% {
+    content: "|";
+  }
+  25% {
+    content: "/";
+  }
+  50% {
+    content: "-";
+  }
+  75% {
+    content: "\\";
+  }
+}
+
+/* What it's doing: one line, that opens */
+details > summary {
+  min-height: 28px;
+  color: var(--quiet);
+  font: 14px/26px var(--ui);
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary .more {
+  margin-inline-start: 1.5ch;
+  white-space: nowrap;
+  font: 14px/24px var(--ui);
+  color: var(--quiet);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 4px;
+}
+summary:hover, summary:hover .more {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+}
+details[open] > summary .shut, details:not([open]) > summary .open {
+  display: none;
+}
+.did {
+  margin: 2px 0 8px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: 14px/23px var(--ui);
+}
+.did > li {
+  display: grid;
+  grid-template-columns: 9ch minmax(0, 1fr);
+  gap: 0 1ch;
+}
+.did > li > span {
+  color: var(--quiet);
+}
+.did pre {
+  color: var(--quiet);
+  white-space: pre-wrap;
+}
+.brief {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+  max-width: 74ch;
+}
+.brief h3 {
+  font: 700 14px/22px var(--ui);
+}
+
+/* What needs you */
+.ask {
+  margin-top: 14px;
+}
+.ask h3 {
+  font: 700 16px/24px var(--ui);
+}
+.ask .body {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+.exact {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deep);
+  font: 14px/22px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.exact .plus::before {
+  content: "+ ";
+  color: var(--quiet);
+}
+.exact .minus {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+.exact .minus::before {
+  content: "- ";
+}
+.exact span {
+  display: block;
+}
+.muted {
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices {
+  display: grid;
+  margin: 2px 0 0 -10px;
+}
+.choices button {
+  display: grid;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  width: 100%;
+  min-height: var(--row);
+  padding: 6px 10px;
+  border-radius: 4px;
+}
+.choices small {
+  display: block;
+  color: var(--quiet);
+  font: var(--small);
+}
+.choices button::before {
+  content: "-";
+  color: var(--quiet);
+}
+.choices button:is(:hover, :focus-visible) {
+  background: var(--fill);
+  outline-offset: -2px;
+}
+.choices button:is(:hover, :focus-visible)::before {
+  content: ">";
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* A named set of ticket changes */
+.changes {
+  border-top: 1px solid var(--fill);
+}
+.changes > li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: 0 1.5ch;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--fill);
+}
+.changes label {
+  display: contents;
+  cursor: pointer;
+}
+.changes input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.box {
+  font-weight: 700;
+  white-space: pre;
+}
+.changes label:hover .box, .changes label:hover .what {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.changes input:focus-visible + .box {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.changes .off .what {
+  color: var(--quiet);
+}
+.changes .what b {
+  font-weight: 700;
+}
+.changes .rest {
+  grid-column: 2;
+}
+.changes summary {
+  padding: 0;
+  color: var(--ink);
+  font: 400 15px/24px var(--ui);
+}
+.res {
+  color: var(--quiet);
+}
+.res.bad {
+  color: var(--bad);
+}
+.was {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr);
+  gap: 4px 1ch;
+  margin: 2px 0 6px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--raised);
+  font: var(--small);
+}
+.was dt {
+  color: var(--quiet);
+  font: 14px/21px var(--ui);
+}
+.was dd {
+  margin: 0;
+}
+.do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* What's always at hand: what's wrong, what's waiting to go, and the box */
+#dock {
+  padding: 0 var(--gutter) 8px;
+}
+#dock > * {
+  max-width: 860px;
+}
+#latest {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  left: 50%;
+  z-index: 1;
+  min-height: 36px;
+  padding: 0 14px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#latest.you {
+  background: var(--needs-you);
+  color: var(--on-needs-you);
+  font-weight: 700;
+}
+#dock {
+  position: relative;
+}
+.wrong {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 0 1ch;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+}
+.wrong h3 {
+  font: 700 15px/24px var(--ui);
+}
+.wrong p {
+  max-width: 68ch;
+  font: var(--small);
+}
+.wrong code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--deep);
+  font-size: 13px;
+}
+.wrong .solid {
+  min-height: 36px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+#places .wrong {
+  margin-bottom: 22px;
+}
+#app:not([data-view="home"]) #places .wrong {
+  display: none;
+}
+.waits {
+  display: flex;
+  align-items: baseline;
+  gap: 0 2ch;
+  margin-bottom: 6px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+.waits span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.waits span + span {
+  flex: none;
+  font: var(--small);
+}
+.waits .plain {
+  flex: none;
+  margin-inline-start: auto;
+}
+#line {
+  display: flex;
+  align-items: flex-end;
+  gap: 1ch;
+  padding: 11px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--deep);
+}
+/* What "/" opens. It lies over the conversation, so that nothing moves */
+#line {
+  position: relative;
+}
+#commands {
+  position: absolute;
+  inset-inline: -1px;
+  inset-block-end: calc(100% + 7px);
+  z-index: 2;
+  max-height: 50dvh;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised);
+}
+#commands li {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  gap: 0 1ch;
+  padding: 7px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#commands li[aria-selected="true"] {
+  outline: 1px solid var(--edge); /* also where the system takes the colours off */
+  outline-offset: -1px;
+  background: var(--fill);
+}
+#commands b {
+  font-weight: 650;
+}
+#commands span, #commands p {
+  color: var(--quiet);
+  font: var(--small);
+  line-height: 24px;
+}
+#commands li[aria-selected="true"] span {
+  color: var(--ink);
+}
+#commands p {
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+}
+#line:focus-within {
+  border-color: var(--ink);
+}
+#line > span {
+  align-self: flex-start;
+}
+#say {
+  flex: 1;
+  min-width: 0;
+  max-height: 192px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  caret-color: var(--needs-you);
+  font: var(--term);
+}
+#say:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#say::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+#line button {
+  min-height: 36px;
+  margin-block: -6px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--quiet);
+}
+#line button:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+#line button:disabled {
+  cursor: default;
+  opacity: .7;
+}
+#stop {
+  color: var(--ink);
+}
+#keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2ch;
+  min-height: 34px;
+  padding-inline: 14px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+#keys button {
+  min-height: 32px;
+  color: var(--ink);
+}
+#keys button span {
+  color: var(--quiet);
+  font: var(--small);
+}
+#keys button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#hint {
+  margin-inline-start: auto;
+  font: var(--small);
+}
+#hint.loud {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  color: var(--ink);
+}
+@media (max-width: 899px) {
+  #app:not([data-view="home"]) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+@media (max-width: 699px) {
+  :root {
+    --gutter: 14px;
+    --row: 44px;
+    --term: 400 14px/23px var(--ui);
+  }
+  /* One thing at a time: the projects, or a conversation */
+  #app:not([data-view="home"]) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  #app:not([data-view="home"]) :is(#top, #places) {
+    display: none;
+  }
+  #places > div {
+    padding-block: 18px;
+  }
+  .banner {
+    display: none;
+  }
+  .place {
+    padding-block: 13px;
+  }
+  .place .name small {
+    display: block;
+    margin: 0;
+  }
+  #head {
+    gap: 0 1.5ch;
+    min-height: 52px;
+  }
+  #head .kind {
+    display: none;
+  }
+  #back {
+    display: block;
+    flex: none;
+    min-height: 44px;
+    margin-inline-start: -6px;
+    padding: 0 6px;
+    color: var(--quiet);
+  }
+  #back.you {
+    color: var(--needs-you);
+    font-weight: 700;
+  }
+  #lead {
+    font-size: 13px;
+  }
+  .prose {
+    font-size: 16px;
+  }
+  .block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .block .plain {
+    justify-self: end;
+    min-width: 64px;
+  }
+  #scroll {
+    padding-block: 14px 18px;
+  }
+  .plain, details > summary, .choices button {
+    min-height: 44px;
+  }
+  details > summary {
+    padding-block: 9px;
+  }
+  .said:has(> div > details) > .mark {
+    line-height: 44px;
+  }
+  .note .plain {
+    min-height: 44px;
+  }
+  #say {
+    font-size: 16px;
+  }
+  #line button {
+    min-height: 44px;
+    margin-block: -10px;
+  }
+  #keys button {
+    min-height: 44px;
+  }
+  /* there's no room for what each does: the list says it. A screen reader still reads it here */
+  #keys button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  #commands li {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 44px;
+  }
+  #keys:not(:has(.loud)) #hint {
+    display: none;
+  }
+  .do .solid {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  .wrong .solid {
+    min-height: 44px;
+  }
+  .did > li {
+    grid-template-columns: 8ch minmax(0, 1fr);
+  }
+  .changes > li {
+    padding-block: 10px;
+  }
+  .changes summary {
+    padding-block: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin::before {
+    animation: none;
+    content: "-";
+  }
+}
+
+/* A question that takes words or several choices, and what was asked before it */
+.ask .field { margin: 0; }
+.ask .field + .choices, .choices + .field { margin-top: 0; }
+.choices .pick { color: var(--quiet); font: var(--small); }
+
+/* What has to line up, or is typed in a terminal */
+.mark, .spin, .box, .choices button::before { font-family: var(--mono); }
+.did > li > div { font: 13px/23px var(--mono); }
+.prose code { font-size: .88em; }
+.prose strong { color: var(--bright); font-weight: 650; }
+
+/* The name stays whole. A long folder gives way in its middle */
+#head h2 { flex: 0 0 auto; max-width: 70%; }
+#head .kind { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+#head .kind span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#head .kind span:last-child { flex: none; }
+@media (max-width: 699px) { #head .kind { display: none; } #head h2 { flex: 0 1 auto; } }
+
+/* ---- the inbox, the line above the conversation, the work and its worker ---- */
+#top p { white-space: nowrap; }
+#tray { min-height: 36px; margin-inline: -8px; padding: 0 8px; border-radius: 4px; color: var(--needs-you); font-weight: 700; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 4px; }
+#tray:hover, #tray[aria-current="page"] { text-decoration-color: currentColor; }
+.place .n.you { color: var(--needs-you); }
+#waiting .state { max-width: 36ch; white-space: normal; text-align: end; }
+#waiting { margin-bottom: 30px; }
+#app:not([data-view="home"]) #waiting { display: none; }
+
+#talk { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+#scroll { grid-row: 3; }
+#dock { grid-row: 4; }
+#strip { overflow: auto; max-height: 246px; }
+.strip { display: grid; width: 100%; grid-template-columns: 2ch auto minmax(0, 1fr) auto; gap: 0 1ch; align-items: baseline; min-height: 40px; padding: 8px var(--gutter); border-bottom: 1px solid var(--fill); background: var(--raised); font-size: 14px; }
+.strip:hover { background: var(--fill); }
+.strip:focus-visible { outline-offset: -2px; }
+.strip .words { overflow: hidden; color: var(--quiet); white-space: nowrap; text-overflow: ellipsis; }
+.strip.you .words { color: var(--needs-you); font-weight: 700; }
+.strip .more { color: var(--quiet); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.strip:hover .more { color: var(--ink); }
+
+#desk { display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+#pair { grid-row: 4; }
+#deskhead { display: flex; align-items: center; gap: 0 2ch; min-height: 46px; padding: 0 var(--gutter); border-bottom: 1px solid var(--fill); }
+#deskback { flex: none; min-height: 40px; margin-inline-start: -8px; padding: 0 8px; border-radius: 4px; color: var(--quiet); }
+#deskback:hover { background: var(--fill); color: var(--ink); }
+#deskname { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 700 16px/24px var(--ui); white-space: nowrap; text-overflow: ellipsis; }
+#deskname:focus { outline: none; }
+#deskof { color: var(--quiet); font-size: 14px; white-space: nowrap; }
+#deskstate { margin-inline-start: auto; color: var(--quiet); font-size: 14px; white-space: nowrap; }
+#deskstate.you { color: var(--needs-you); font-weight: 700; }
+#deskstate.bad { color: var(--bad); }
+#pair { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); min-height: 0; }
+#list { overflow-y: auto; padding: 14px 10px 14px calc(var(--gutter) - 10px); border-inline-end: 1px solid var(--fill); scrollbar-color: var(--line) transparent; }
+.pickrow { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 1ch; width: 100%; padding: 8px 10px; border-radius: 5px; }
+.pickrow:hover { background: var(--raised); }
+.pickrow[aria-current="true"] { background: var(--fill); }
+.pickrow .name { font-weight: 700; overflow-wrap: anywhere; }
+.pickrow .under { grid-column: 2; color: var(--quiet); font: var(--small); }
+.pickrow .under.you { color: var(--needs-you); }
+.pickrow.later .name { font-weight: 400; }
+.pickrow.agreed { margin-top: 14px; }
+.pickrow.agreed .name { font-weight: 400; }
+#part { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+#view { overflow-y: auto; padding: 18px var(--gutter) 28px; outline: none; scrollbar-color: var(--line) transparent; overflow-wrap: anywhere; }
+#view > .part { max-width: 720px; }
+#view .stagehead h3 { font: 700 18px/26px var(--ui); }
+#view .stagehead .prose { margin-top: 8px; }
+#view .from { margin-bottom: -6px; }
+#view > .part > .ask { margin-top: 16px; }
+#view > .part > .wrong { margin: 16px 0 0; }
+.sec { margin-top: 20px; }
+.sec > h4, .doing { margin: 0 0 4px; font: 700 14px/22px var(--ui); }
+.doing { margin-top: 20px; }
+.ask .body > .sec, .ask .body > div > .sec:first-child { margin-top: 6px; }
+.sec .muted { margin-top: 2px; }
+.sec .prose + .muted { margin-top: 6px; }
+.bad { color: var(--bad); }
+.facts > li { display: grid; grid-template-columns: 2.4ch minmax(0, 1fr); padding: 2px 0; }
+.facts code { font-size: .92em; }
+.facts summary { padding: 0; color: var(--ink); font: var(--term); }
+.mark.unsure { color: var(--ink); font-weight: 700; }
+.files { margin: 2px 0 6px; padding: 4px 12px; border-radius: 5px; background: var(--raised); }
+.files .exact { margin: 2px 0 10px; font-size: 13px; }
+.files code, .finding code { font-size: 13px; }
+.sec > details > summary { color: var(--ink); font: var(--term); }
+.findings { border-top: 1px solid var(--fill); }
+.finding { border-bottom: 1px solid var(--fill); }
+.weight { color: var(--quiet); font-size: 14px; }
+.weight.must { color: var(--ink); font-weight: 700; }
+.came { max-width: 68ch; }
+.whole .files { padding: 0; }
+.whole { margin: 4px 0 8px; padding: 8px 14px; border-radius: 5px; background: var(--raised); }
+.whole .did, .whole .prose code { background: var(--page); }
+.net { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1ch; margin-top: 4px; border: 0; }
+.net .what b { font-weight: 400; }
+.net + .prose { margin-top: 6px; }
+.who { margin-top: 6px; border-top: 1px solid var(--fill); }
+.who > li { display: grid; grid-template-columns: 14ch minmax(0, 24ch) minmax(0, 1fr); gap: 2px 2ch; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--fill); }
+.who > li b { font-weight: 400; }
+select { min-height: 36px; width: 100%; padding: 0 10px; border: 1px solid var(--edge); border-radius: 5px; background: var(--deep); color: var(--ink); }
+select:hover { border-color: var(--ink); }
+.field textarea { display: block; width: 100%; min-height: 60px; margin-top: 4px; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 5px; background: var(--deep); color: var(--ink); font: var(--term); resize: vertical; }
+.ask .do + .choices { margin-top: -2px; }
+.leads { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 22px 0 0 calc(2ch + 8px); }
+.sure { color: var(--quiet); font: var(--small); }
+.sure .plain { margin-inline-end: 1.5ch; }
+
+/* The worker's box says whose it is, all the time. The lead's never does */
+#wdock { padding: 0 var(--gutter) 8px; border-top: 1px solid var(--fill); background: var(--raised); }
+#wline { display: flex; align-items: flex-end; gap: 1ch; max-width: 720px; margin-top: 12px; padding: 11px 14px; border: 1px dashed var(--edge); border-radius: 6px; background: var(--deep); }
+#wline:focus-within { border-color: var(--ink); }
+#wto { align-self: flex-start; color: var(--ink); font: 700 14px/24px var(--mono); white-space: nowrap; }
+#wsay { flex: 1; min-width: 0; max-height: 144px; padding: 0; border: 0; outline: 0; resize: none; background: none; caret-color: var(--ink); font: var(--term); }
+#wsay::placeholder { color: var(--quiet); opacity: 1; }
+#wline button { min-height: 36px; margin-block: -6px; padding: 0 8px; border-radius: 4px; color: var(--quiet); }
+#wline button:not(:disabled):hover { color: var(--ink); background: var(--fill); }
+#wline button:disabled { cursor: default; opacity: .7; }
+#wline #wstop { color: var(--ink); }
+#wkeys { display: flex; flex-wrap: wrap; gap: 0 2ch; max-width: 720px; min-height: 34px; align-items: center; padding-inline: 14px; color: var(--quiet); font: var(--small); }
+#view .agreed .prose, #log .agreed .prose { font: var(--term); }
+#refused { margin: 0; padding: 10px var(--gutter); border-top: 1px solid var(--fill); background: var(--raised); font: var(--small); color: var(--ink); overflow-wrap: anywhere; }
+#wkeys .loud { flex-basis: 100%; color: var(--ink); }
+#wkeys .end { margin-inline-start: auto; }
+#wkeys button { min-height: 32px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+
+/* The line of steps. What goes on at the same time stands in one frame */
+#flow { position: relative; min-width: 0; border-bottom: 1px solid var(--fill); background: var(--deep); }
+#flow ol { position: relative; display: flex; align-items: flex-start; min-height: 104px; padding: 8px calc(var(--gutter) - 10px); overflow-x: auto; scrollbar-width: none; }
+#flow ol::-webkit-scrollbar { display: none; }
+#flow li { display: flex; flex: 1 0 auto; align-items: flex-start; }
+#flow li:first-child { flex-grow: 0; }
+#flow li:not(:first-child)::before { content: ""; flex: 1 0 12px; height: 0; margin-top: 19px; border-top: 1px dashed var(--line); }
+#flow li.begun::before { border-top: 1px solid var(--edge); }
+#flow .both { padding: 0; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line); }
+#flow .both.now { box-shadow: inset 0 0 0 1px var(--edge); }
+.step { display: grid; grid-template-columns: 1.2ch auto; gap: 0 1ch; align-content: start; width: 100%; min-height: 44px; padding: 4px 10px 3px; border-radius: 6px; font: 14px/20px var(--ui); white-space: nowrap; }
+.step:hover { background: var(--raised); }
+.step[aria-current] { background: var(--fill); }
+.step:focus-visible { outline-offset: -2px; }
+.step b { font-weight: 700; }
+.step.later b { color: var(--quiet); font-weight: 400; }
+.step .mark { font-weight: 700; }
+.step .mark.ok { color: var(--ink); }
+.step.later .mark, .step.off .mark { color: var(--edge); font-weight: 400; }
+.step.off b { color: var(--quiet); font-weight: 400; }
+.step .under { grid-column: 2; min-height: 17px; color: var(--quiet); font: 13px/17px var(--ui); font-variant-numeric: tabular-nums; }
+.step .under.you { color: var(--needs-you); font-weight: 700; }
+.step .under.bad { color: var(--bad); }
+.step b small { margin-inline-start: .8ch; color: var(--quiet); font: 13px/18px var(--ui); }
+.ring { display: inline-block; width: 11px; height: 11px; margin: 0 -2px -1px -1px; border: 2px solid var(--ink); border-inline-end-color: transparent; border-radius: 50%; animation: ring 1.1s linear infinite; }
+@keyframes ring { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
+.bar { display: block; height: 3px; margin-top: 1px; overflow: hidden; border-radius: 2px; background: var(--line); }
+.bar i { display: block; height: 100%; background: var(--ink); }
+.step { position: relative; }
+.step .bar { position: absolute; inset: auto 10px 1px calc(2.2ch + 10px); margin: 0; }
+#flow.left ol { mask-image: linear-gradient(90deg, transparent, #000 36px); }
+#flow.right ol { mask-image: linear-gradient(270deg, transparent, #000 36px); }
+#flow.left.right ol { mask-image: linear-gradient(90deg, transparent, #000 36px calc(100% - 36px), transparent); }
+
+/* What goes on now, while another step is on screen */
+#meanwhile { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2ch; min-height: 40px; padding: 3px var(--gutter); border-bottom: 1px solid var(--fill); background: var(--raised); font-size: 14px; }
+#meanwhile .plain { min-height: 34px; }
+#meanwhile.you span { color: var(--needs-you); font-weight: 700; }
+#deskhead .plain { font-size: 14px; white-space: nowrap; }
+
+/* One pane for all of it */
+#view > .part, #wline, #wkeys { max-width: 860px; }
+#view .stagehead h3 { display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
+.beside { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; }
+.beside p + .far { margin-top: 2px; }
+.far .bar { max-width: 420px; height: 5px; margin: 7px 0 6px; border-radius: 3px; }
+.far { font-variant-numeric: tabular-nums; }
+.tail { min-height: 154px; }
+#view > .part > .muted, #view > .part > .far { margin-top: 12px; }
+
+/* How serious a finding is: always first, in a column of its own. The word is always there */
+.finding { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 0 14px; padding: 11px 0; }
+.finding > div { display: block; }
+.how { justify-self: start; align-self: start; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--fill); color: var(--ink); font: 600 13px/20px var(--ui); white-space: nowrap; }
+.how.must { border-color: var(--on-must); background: var(--on-must); color: var(--must); }
+.how.should { border-color: var(--on-should); background: var(--on-should); color: var(--should); }
+.how.over { border-color: var(--line); background: none; color: var(--quiet); font-weight: 400; }
+.how.over.must { border-color: var(--must-edge); color: var(--must-dim); }
+.how.over.should { border-color: var(--should-edge); color: var(--should-dim); }
+.finding .came { font: var(--term); }
+.finding summary { padding: 0; }
+.facts .words { margin: 2px 0 8px; padding: 8px 12px; border-radius: 5px; background: var(--raised); font: var(--small); }
+.facts .words li + li { margin-top: 6px; }
+.facts .words b { font-weight: 600; }
+.whole .finding:last-child, .whole .findings { border-color: transparent; }
+.finding.finding > details > summary { color: var(--ink); font: var(--term); }
+.todo .finding { padding: 6px 0; }
+.todo + .muted { margin-top: 6px; }
+.sec .facts + .prose { margin-top: 8px; }
+.stagehead + .muted .plain, .beside .plain { font: inherit; }
+#agreed[aria-current="true"] { color: var(--ink); font-weight: 700; }
+.refused.refused { grid-template-columns: 9ch minmax(0, 1fr); margin: 2px 0 8px; } .refused dt { color: var(--quiet); font: var(--small); } .refused dd { margin: 0 0 6px; } .refused pre { white-space: pre-wrap; }
+#pair[data-what="work"] { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 1099px) { #pair:not([data-what="work"]) { grid-template-columns: 230px minmax(0, 1fr); } #deskof { display: none; } .who > li { grid-template-columns: 14ch minmax(0, 1fr); } .who > li .muted { grid-column: 2; } }
+@media (max-width: 699px) {
+  #waiting .state { max-width: 20ch; }
+  #strip { max-height: 159px; }
+  .strip { grid-template-columns: 2ch minmax(0, 1fr) auto; min-height: 52px; }
+  .strip .words { grid-column: 2; grid-row: 2; } .strip .more { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+  #deskhead { gap: 0 1ch; min-height: 52px; } #deskback { min-height: 44px; } #deskname { font-size: 15px; } #deskstate { font-size: 13px; }
+  #pair:not([data-what="work"]) { grid-template-columns: minmax(0, 1fr); } #pair[data-one="list"] #part, #pair[data-one="part"] #list { display: none; }
+  #list { padding: 10px 4px; border: 0; } .pickrow { padding-block: 11px; }
+  #view { padding-block: 14px 24px; }
+  .who > li { grid-template-columns: minmax(0, 1fr); padding-block: 10px; } .who > li .muted { grid-column: 1; }
+  select { min-height: 44px; font-size: 16px; } .field textarea { font-size: 16px; }
+  #wsay { font-size: 16px; } #wline button, #wkeys button { min-height: 44px; } #wline button { margin-block: -10px; } #wkeys .end { display: none; } #wkeys { padding-block: 5px; }
+  .leads { margin-inline-start: 0; } .leads .solid { flex: 1 1 100%; text-align: center; }
+  .beside .plain, p.muted > .plain { margin-block: -12px; }
+  .todo summary { min-height: 0; padding-block: 0 6px; }
+  #flow ol { padding-inline: 4px; scroll-padding-inline: 40px; }
+  #flow li:not(:first-child)::before { flex-basis: 14px; }
+  .step { padding-inline: 9px; }
+  #deskhead .plain { margin-inline-start: auto; }
+  #meanwhile { justify-content: space-between; min-height: 48px; }
+  #meanwhile .plain { min-height: 44px; }
+  .finding { grid-template-columns: minmax(0, 1fr); gap: 5px 0; }
+}
+@media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
+
+/* Whether work can be built in a project: its button beside the name, and the panel above the box */
+#switch { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#switch:hover { color: var(--ink); }
+#switch.bad { color: var(--bad); }
+#building { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
+#building .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#building .stagehead h3 { font: 700 16px/24px var(--ui); }
+#building .sec { margin-top: 14px; }
+#building .do { margin-top: 14px; }
+@media (max-width: 699px) { #switch { min-height: 44px; font-size: 13px; } }
+/* ---- new in this prototype. Everything above is look.css as it is on main ---- */
+body { grid-template-rows: auto minmax(0, 1fr); }
+/* Always there, and never amber: it needs nothing */
+#ideas { margin-inline-start: auto; color: var(--quiet); font-size: 14px; white-space: nowrap; }
+#ideas:hover, #ideas[aria-current="page"] { color: var(--ink); }
+#later { margin-top: 30px; }
+#app:not([data-view="home"]) #later { display: none; }
+#later .name { font-weight: 400; }
+#list h3 { margin: 18px 10px 4px; color: var(--quiet); font: 400 14px/22px var(--ui); }
+#list > :first-child { margin-top: 0; }
+#list .by { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--fill); }
+.pickrow.pickrow:not(.first) .name { font-weight: 400; }
+#part { grid-template-rows: minmax(0, 1fr) auto; }
+#view { position: relative; }
+#view h3.head { margin-top: 4px; font: 700 18px/26px var(--ui); }
+#view h3.head + .prose, #view .prose + .prose { margin-top: 8px; }
+#view .prose + .both_ { margin-top: 12px; }
+#view h4 { margin: 24px 0 4px; font: 700 15px/24px var(--ui); }
+#view h4 + .prose { margin-top: 0; }
+#view .prose + .muted, #view .figs + .muted { margin-top: 8px; }
+/* What it lets agents do comes before anything else */
+.more_ { margin: 0 0 18px; padding: 12px 16px 14px; border: 1px solid var(--edge); border-radius: 6px; background: var(--raised); }
+.more_ h3 { font: 700 16px/24px var(--ui); }
+.more_ p + p { margin-top: 6px; }
+.stand { margin: 0 0 18px; padding: 11px 16px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
+.stand:focus { outline: none; }
+.stand b { font-weight: 700; }
+.stand .plain { margin-inline-end: 2ch; font-size: 14px; }
+.stand .field { margin: 6px 0 0; }
+/* Numbers from the records */
+.figs { width: 100%; max-width: 620px; margin-top: 12px; border-collapse: collapse; font: var(--term); font-variant-numeric: tabular-nums; }
+.figs :is(td, th) { padding: 6px 0; border-bottom: 1px solid var(--fill); text-align: start; vertical-align: baseline; font-weight: 400; }
+.figs tr > :not(:first-child) { padding-inline-start: 18px; text-align: end; white-space: nowrap; }
+.figs thead th { color: var(--quiet); font: var(--small); }
+.figs td:last-child { font-weight: 700; }
+.figs.one tr > :last-child { width: 9ch; }
+.figs .was_ { color: var(--quiet); }
+/* Before and after */
+.both_ { display: grid; grid-template-columns: repeat(2, minmax(0, 390px)); gap: 14px 22px; margin-top: 8px; }
+.both_ figure { min-width: 0; margin: 0; }
+.both_ figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 1ch; min-height: 28px; font: 700 15px/24px var(--ui); }
+.both_ figcaption .plain { min-height: 24px; font: 400 14px/24px var(--ui); }
+.glass { width: 100%; overflow: hidden; border: 1px solid var(--edge); border-radius: 9px; background: var(--page); }
+.glass > div { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: 390px; height: 600px; }
+.gtop { display: flex; align-items: center; gap: 1.5ch; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--fill); color: var(--quiet); font-size: 14px; }
+.gtop b { color: var(--ink); font-size: 16px; }
+.gin { position: relative; min-height: 0; padding: 14px 14px 18px; overflow-y: auto; scrollbar-color: var(--edge) transparent; }
+.gin .exact { font-size: 14px; }
+.gin .choices button { min-height: 44px; scroll-margin-block: 20px; }
+.gin .ask { margin-top: 6px; }
+.gin .ask .body { gap: 8px; }
+.gin .sec { margin-top: 14px; }
+.gin .ask .body > .sec { margin-top: 8px; }
+#view .gin h4 { margin: 0 0 2px; font: 700 14px/22px var(--ui); }
+.gin .facts > li { font: 400 14px/22px var(--ui); }
+.gbar { padding: 9px 14px 12px; border-top: 1px solid var(--line); background: var(--raised); }
+.gbar p { margin-bottom: 7px; font: var(--small); }
+.gbar .do { margin: 0; flex-wrap: nowrap; }
+.gbar .solid { min-height: 44px; padding: 0 12px; white-space: nowrap; }
+.glass:not(.merge) > div { height: 470px; }
+.jump { display: none; } figcaption .plain + .plain { margin-inline-start: 2ch; }
+.both_ figure { scroll-margin-top: 6px; }
+.count_ { min-height: 21px; margin-bottom: 7px; color: var(--ink); font: var(--small); }
+/* The answer, always in sight */
+#answer { padding: 11px var(--gutter) 13px; border-top: 1px solid var(--line); background: var(--raised); }
+#answer > * { max-width: 860px; }
+#answer p { font: var(--small); }
+#answer .do { margin-top: 9px; }
+#answer .solid { min-height: 40px; }
+.solid.main { border-color: var(--ink); background: var(--ink); color: var(--page); font-weight: 700; }
+.solid.main:hover { background: var(--bright); }
+#answer .field { margin: 8px 0 0; }
+#answer .field textarea { min-height: 52px; }
+/* What the prototype can't do. It looks like the prototype's bar, as it isn't part of the design */
+.pnote { margin: 0 0 16px; padding: 8px 12px; border-radius: 5px; background: #cfd9e2; color: #17222b; font: 13px/19px system-ui, sans-serif; }
+/* A project's times */
+.pickp { display: flex; align-items: center; gap: 1.5ch; margin-bottom: 18px; color: var(--quiet); font-size: 14px; }
+.pickp select { width: auto; min-width: 190px; }
+.runs { position: relative; max-width: 620px; margin-top: 14px; }
+.plot { position: relative; }
+.runs ol { display: flex; align-items: flex-end; gap: 2px; height: 132px; border-bottom: 1px solid var(--edge); }
+.runs li { flex: 1; display: flex; align-items: flex-end; height: 100%; }
+.runs li button { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 100%; border-radius: 3px; }
+.runs li i { display: block; width: 100%; max-width: 22px; border-radius: 3px 3px 0 0; background: var(--edge); }
+.runs li.now i { background: var(--ink); }
+.runs li button:is(:hover, :focus-visible) { background: var(--raised); }
+.usual { position: absolute; inset-inline: 0; z-index: 1; border-top: 1px dashed var(--quiet); pointer-events: none; }
+.ends { display: flex; justify-content: space-between; gap: 2ch; margin-top: 5px; color: var(--quiet); font: var(--small); }
+.tip { min-height: 21px; margin-top: 4px; color: var(--ink); font: var(--small); font-variant-numeric: tabular-nums; }
+.goes { max-width: 620px; margin-top: 8px; }
+.goes > li { padding: 7px 0; }
+.goes .top { display: flex; justify-content: space-between; gap: 2ch; font-variant-numeric: tabular-nums; }
+.goes .top b { font-weight: 400; } .goes .top span { color: var(--quiet); white-space: nowrap; } .goes .top strong { color: var(--ink); }
+.goes i { display: block; height: 8px; margin-top: 5px; border-radius: 0 3px 3px 0; background: var(--ink); }
+.goes i.was_ { height: 4px; margin-top: 2px; background: var(--edge); }
+.sets { margin-top: 10px; border-top: 1px solid var(--fill); }
+.sets > li { padding: 10px 0; border-bottom: 1px solid var(--fill); }
+.sets label { position: relative; display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1.5ch; cursor: pointer; }
+.sets input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.sets input:focus-visible + .box { outline: 2px solid var(--ink); outline-offset: 3px; }
+.sets label:hover .box { text-decoration: underline; text-underline-offset: 4px; }
+.sets small { display: block; color: var(--quiet); font: var(--small); }
+.never_ > li { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 1ch; padding: 3px 0; max-width: 68ch; }
+/* The prototype's own bar. It isn't part of the design, so it doesn't look like it */
+#proto { display: flex; align-items: center; gap: 6px 14px; min-height: 40px; padding: 4px 14px; background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+#proto label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#proto select, #proto button { width: auto; min-height: 30px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #fff; color: #17222b; font: inherit; white-space: nowrap; }
+#proto button:disabled { opacity: .5; cursor: default; }
+#proto select { color-scheme: light; max-width: 330px; }
+#proto :focus-visible { outline-color: #17222b; }
+#try { flex: 1; min-width: 0; } #clock { white-space: nowrap; }
+@media (max-width: 1099px) { #try { display: none; } #proto label { margin-inline-end: auto; } }
+@media (max-width: 899px) { .both_ { grid-template-columns: minmax(0, 390px); gap: 20px; } }
+@media (max-width: 699px) {
+  #proto { padding-inline: 8px; gap: 6px; } #proto label { flex: 1; min-width: 0; } #proto label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #proto select { flex: 1; min-width: 0; width: 100%; } #proto select, #proto button { min-height: 36px; padding-inline: 7px; } #clock { display: none; }
+  #top { gap: 14px; } #ideas { min-height: 44px; }
+  #answer { padding-block: 9px 10px; } #answer .do { gap: 8px; } #answer .solid { min-height: 44px; padding-inline: 10px; }
+  .both_ figcaption .plain { min-height: 44px; margin-block: -10px; } .jump { display: inline-block; }
+  .figs tr > :not(:first-child) { padding-inline-start: 12px; } .figs :is(td, th) { font-size: 14px; }
+  .pickp select { flex: 1; } .runs ol { height: 110px; }
+  #view .stand .plain { min-height: 44px; }
+}
+</style>
+</head>
+<body>
+<div id="proto"><label><span>Prototype. Show</span><select id="scene"></select></label><p id="try"></p><span id="clock"></span><button type="button" id="ahead">Skip ahead</button><button type="button" id="again">Start again</button></div>
+<div id="app" data-view="home">
+  <header id="top">
+    <h1><button type="button" id="home" aria-label="ae, every project">ae</button></h1>
+    <p id="count">5 projects</p>
+    <button type="button" id="tray" hidden></button>
+    <button type="button" id="ideas" class="plain"></button>
+  </header>
+  <nav id="places" aria-label="Projects"><div></div></nav>
+  <main id="talk" hidden>
+    <header id="head">
+      <button type="button" id="back">&lt; Projects</button>
+      <h2 id="name" tabindex="-1"></h2>
+      <p id="lead">lead: ready</p>
+    </header>
+    <div id="scroll" tabindex="-1"><ol id="log" aria-label="The conversation"></ol></div>
+    <div id="dock">
+      <form id="line">
+        <span aria-hidden="true">&gt;</span>
+        <label for="say" class="unseen">Say something to the lead</label>
+        <textarea id="say" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+        <button type="submit" id="send">Enter</button>
+      </form>
+      <div id="keys"></div>
+    </div>
+  </main>
+  <main id="desk" hidden>
+    <header id="deskhead">
+      <button type="button" id="deskback"></button>
+      <h2 id="deskname" tabindex="-1"></h2>
+      <p id="deskstate"></p>
+    </header>
+    <div id="pair">
+      <nav id="list" aria-label="Suggestions"></nav>
+      <div id="part">
+        <div id="view" tabindex="-1"></div>
+        <div id="answer" hidden></div>
+      </div>
+    </div>
+  </main>
+</div>
+<p id="tell" class="unseen" aria-live="polite"></p>
+<script>
+'use strict';
+/* ---- what's in it. All invented ---- */
+const SHOP = 'harbor-shop', TIDE = 'tide-tables', RECIPE = 'recipe-box', HOUSE = 'house-move', BIRDS = 'bird-walks', AE = 'ae';
+const PROJECTS = [SHOP, TIDE, RECIPE, HOUSE, BIRDS];
+const IN_AE = 'A yes makes a ticket in ae\'s own project, and it gets built. You still approve the merge.';
+const inProject = (p) => `A yes makes a ticket in ${p}, and it gets built. You still approve the merge.`;
+/** Each suggestion. `nums` are from the records, `rows` the same ones before and since. */
+const IDEAS = {
+  ask: {
+    of: AE, name: 'Ask once about commands that only look', last: '23 of last week\'s 34 questions were about those',
+    from: 'From 21 to 27 December, in all your projects',
+    was: ['Last week you were asked 34 times whether something may run. 23 of those commands only looked something up, and you said yes to all 23. Each one stopped the work, and among so many the one that matters is easy to wave through.'],
+    nums: [['Questions whether something may run', '34'], ['Of those, commands that only look', '23'], ['Of those, that you said no to', '0'], ['Work stood still for those 23', '1 h 52 min']],
+    how: 'The question says when a command only looks. And it has one more choice: yes to all of that kind, in this project. Agents can do more only once you press that, for one project at a time. You take it back beside the project\'s name, where work is switched on and off.',
+    yes: 'Yes, build it', starts: IN_AE, frames: true,
+    v2: 'The wide yes now ends with the piece of work, and the next one asks you again.',
+    soon: 'You were asked 5 questions in 3 days. ae compares once there\'s a whole week.', result: 'You were asked much less, and the one that you said no to was still asked.',
+    rows: [['Questions whether something may run', '34', '13'], ['Of those, commands that only look', '23', '2'], ['Questions that you said no to', '1', '1'], ['Work stood still for commands that only look', '1 h 52 min', '9 min']], spans: ['Week before', 'Week since'],
+  },
+  merge: {
+    of: AE, name: 'Keep the merge question in sight on a phone', last: 'Its yes was out of sight all 9 times',
+    from: 'From 14 to 27 December, in all your projects',
+    was: ['On a phone, the merge question is longer than the screen, and its yes is more than half a screen further down. You left it without an answer 5 times out of 9. Finished work waited until you were at the laptop.'],
+    nums: [['Merge questions that you opened on a phone', '9'], ['Of those, with the yes in sight', '0'], ['Left without an answer', '5'], ['From opening it to your answer, usually', '2 min 10 s'], ['The same on the laptop', '40 s']],
+    how: 'The choices stay at the bottom of the screen. What nobody checked, and what was left unfixed, stay open above them. What passed takes one line, and opens.',
+    yes: 'Yes, build it', starts: IN_AE, frames: true,
+    v2: 'The line above the choices now says how many things nobody checked.',
+    soon: 'You merged twice on a phone since. That\'s too few to be sure. ae compares after 5, or on 25 January with what there is.', result: 'You answer nearly as fast as on the laptop now.',
+    rows: [['Left without an answer', '5 of 9', '1 of 7'], ['From opening it to your answer, usually', '2 min 10 s', '50 s']], spans: ['Before', 'Since'],
+  },
+  tests: {
+    of: RECIPE, tests: true, name: 'The tests take 3 min 10 s, up from 1 min 50 s', then: 'The tests took 3 min 10 s, now 1 min 58 s', last: 'Two new ones take most of that',
+    from: 'The last 5 runs, and the 15 before them',
+    was: ['All of the last five runs were slower. Two tests take 1 min 15 s of the 1 min 20 s that came on top. Both came in on 21 December, with "Print the cookbook".'],
+    nums: [['Every page of the cookbook, printed', '44 s'], ['A year of meals, written to disk', '31 s'], ['The other 246 together', '1 min 55 s']], numsHead: 'Where the time goes',
+    how: 'A ticket to make those two faster, and to test the same things as now.',
+    yes: 'Yes, make the ticket', starts: inProject(RECIPE),
+    v2: 'The ticket now says to look at every test that takes over 10 seconds.',
+    soon: 'It ran twice since, in 1 min 59 s and 1 min 58 s. ae compares after 5 runs.', result: 'It saved about 29 minutes in 24 runs. Nothing is tested less.',
+    rows: [['One run, usually', '3 min 10 s', '1 min 58 s'], ['24 runs together', '1 h 16 min', '47 min'], ['Tests in it', '248', '248']], spans: ['Before', 'Since'],
+  },
+  why: {
+    of: TIDE, tests: true, name: 'The tests take 2 min 45 s, up from 1 min 20 s', then: 'The tests took 2 min 45 s, now 1 min 15 s', last: 'ae can\'t tell why',
+    from: 'The last 5 runs, and the 15 before them',
+    was: ['All of the last five runs were slower, and the records don\'t show why.'],
+    nums: [['Tests in it', '412, as before'], ['A few slow ones', 'no, all are slower'], ['Other runs at the same time', 'in 1 of the 5'], ['The same tests run again and again', 'no']], numsHead: 'What ae looked at',
+    how: 'A ticket to find out why, and to mend it if that\'s small. If it isn\'t, the lead tells you what it would take.',
+    yes: 'Yes, make the ticket', starts: inProject(TIDE),
+    v2: 'The ticket now only finds out why. Mending it would be another one.',
+    soon: 'It ran twice since, in 1 min 17 s and 1 min 15 s. ae compares after 5 runs.', result: 'Every test read the whole year\'s tides again. Now they\'re read once. It saved about 27 minutes in 18 runs.',
+    rows: [['One run, usually', '2 min 45 s', '1 min 15 s'], ['18 runs together', '49 min 30 s', '22 min 30 s'], ['Tests in it', '412', '412']], spans: ['Before', 'Since'],
+  },
+  fetch: {
+    of: AE, name: 'Let builders download what a project already lists', last: 'This would let agents do more', from: 'From 14 to 27 December, in all your projects',
+    more: ['A builder could download packages from the internet without asking you. Today each download asks. What\'s downloaded runs on your laptop, as you.', 'Only packages that are on the project\'s own list, at the version that\'s written there. Everything else still asks.'],
+    may: ['They download packages from the internet without asking you, and what\'s downloaded runs on your laptop, as you. Only what\'s on the project\'s own list, at the version that\'s written there. Everything else still asks.'],
+    was: ['Builders asked you for these downloads 8 times, and you said yes each time. The work stood still until then, twice for a whole evening.'],
+    nums: [['Questions about a download', '8'], ['Already on the project\'s list', '8'], ['That you said no to', '0'], ['Work stood still for them', '6 h 20 min']],
+    how: 'A builder downloads what\'s on the list, and its work says so. You can take it back on this page, and that counts at once.',
+    yes: 'Yes, let builders do this', starts: IN_AE, now: true, frames: true,
+    v2: 'It\'s now for one project only: harbor-shop.',
+    soon: 'Builders downloaded 3 packages since, all from a project\'s list. ae compares after a whole week.', result: 'You weren\'t asked for these any more. What wasn\'t on a list still asked you.',
+    rows: [['Questions about a download on the list', '8', '0'], ['Questions about any other download', '0', '2'], ['Downloaded without asking', '0', '11'], ['Work stood still for them', '6 h 20 min', '0 min']], spans: ['Before', 'Since'],
+  },
+  three: {
+    of: AE, name: 'Hold questions back until there are three', last: 'A new version, after what you said', from: 'From 21 to 27 December, in all your projects',
+    was: ['Holding questions back interrupted you less, but the work stood still for much longer.'], how: 'Questions about the same piece of work come together, and none waits longer than 10 minutes.', nums: [['Times you were interrupted', '8'], ['Work stood still for an answer', '5 h 25 min'], ['Pieces of work finished', '6']],
+    yes: 'Yes, build it', starts: IN_AE, v2: 'No question waits longer than 10 minutes now.', soon: 'You were interrupted 4 times in 3 days. ae compares once there\'s a whole week.', result: 'You were interrupted less, but the work stood still for much longer. ae thought that most questions could wait. They couldn\'t.',
+    rows: [['Times you were interrupted', '21', '8'], ['Work stood still for an answer', '1 h 10 min', '5 h 25 min'], ['Pieces of work finished', '9', '6']], spans: ['Week before', 'Last week'], said: 'You said yes on 7 December, and it\'s in since 14 December',
+  },
+  busy: { of: AE, name: 'Put the busiest project first', was: ['The project with the most going on would come first in the list, and the others below it.'], reason: 'I find them by their place in the list.', said: 'You said no on 14 December' },
+};
+/* Tests, for each project: seconds of each run, the oldest first. `split` is minutes of a piece of work: the last one, and usually */
+const T = {
+  [SHOP]: { runs: [63, 66, 64, 62, 65, 64, 67, 63, 64, 66, 62, 65, 64, 63, 66, 64, 171, 63, 65, 64], note: 'One slow run on 22 December. ae says nothing about a single one.', split: [[52, 50], [7, 6], [14, 16]], waits: 'For you 9 min, for the usage limit 5 min.', n: 131 },
+  [TIDE]: { runs: [81, 79, 80, 82, 80, 78, 80, 81, 79, 80, 83, 80, 79, 81, 80, 163, 168, 165, 161, 170], split: [[29, 31], [14, 8], [18, 17]], waits: 'For you 11 min, for other work 7 min.', n: 412, idea: 'why' },
+  [RECIPE]: { runs: [108, 112, 109, 111, 107, 113, 110, 110, 109, 114, 111, 108, 112, 110, 111, 188, 192, 187, 195, 190], split: [[41, 44], [16, 11], [16, 15]], waits: 'For you 9 min, for the usage limit 4 min, for other work 3 min.', n: 248, idea: 'tests' },
+  [HOUSE]: { none: true },
+  [BIRDS]: { runs: [22, 24, 21, 23], few: true, n: 37 },
+};
+/* Once it was made faster: the runs since, and a piece of work since then and before */
+const SINCE = {
+  tests: { runs: [119, 118, 117, 118, 120, 118, 116, 118, 119, 117, 118, 118, 121, 118, 117, 118, 119, 118, 116, 118, 118, 119, 117, 118], pieces: 4, split: [[42, 41], [12, 16], [15, 16]], waits: 'For you 9 min, for the usage limit 3 min, for other work 3 min.' },
+  why: { runs: [77, 75, 74, 76, 75, 75, 73, 75, 76, 75, 74, 75, 77, 75, 75, 74, 76, 75], pieces: 3, split: [[30, 29], [8, 14], [17, 18]], waits: 'For you 11 min, for other work 6 min.' },
+};
+const TALKS = {
+  [SHOP]: [['me', 'What do people ask for most?'], ['lead', 'Less plastic. Eleven asked by email this month. It\'s being built now.']],
+  [TIDE]: [['me', 'Where do things stand?'], ['lead', 'The week view is merged. The dark one is next, and it\'s small.']],
+  [RECIPE]: [['me', 'Did the cookbook print right?'], ['lead', 'Yes, all 96 pages. "Cook for more or fewer people" is next.']],
+  [HOUSE]: [['me', 'Which mover do we take?'], ['lead', 'The three prices are side by side. The second one leaves out the piano.']],
+  [BIRDS]: [['me', 'A map of walks where you can see birds'], ['lead', 'Four pieces of work are merged. People can add a walk now.']],
+};
+
+/* ---- time ---- */
+const two = (n) => String(n).padStart(2, '0');
+const dateAt = (d) => new Date(2026, 11, 28 + d);
+const day = (d, week = false) => dateAt(d).toLocaleDateString('en-GB', { ...(week && { weekday: 'long' }), day: 'numeric', month: 'long' }).replace(',', '');
+/** It looks each Monday. */
+const nextLook = () => day(7 * (Math.floor(S.day / 7) + 1));
+const took = (s) => { const m = Math.floor(s / 60), r = Math.round(s % 60); return !m ? `${r} s` : r ? `${m} min ${r} s` : `${m} min`; };
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+
+/* ---- what's kept ---- */
+const KEEP = 'ae-175-better-v1', $ = (id) => document.getElementById(id), small = matchMedia('(max-width: 699px)');
+let S;
+const save = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* a private window: it forgets */ } };
+const blank = () => ({ scene: '', day: 0, page: 'home', who: '', sel: '', at: {}, week: '', set: { ideas: true, tests: true }, seen: {}, tries: {}, drafts: {}, own: {}, opened: {}, talk: {}, answered: false, needs: true });
+
+/* ---- drawing. `h`, `opens`, `prose` and the rest are kit.js as it is on main, shorter ---- */
+function h(tag, props = {}, ...inside) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) if (name.startsWith('on')) el[name] = value; else if (value === true) el.setAttribute(name, ''); else if (value !== false && value != null) el.setAttribute(name, value);
+  el.append(...inside.flat(9).filter((one) => one || one === 0));
+  return el;
+}
+const button = (name, press, cls = 'plain', more = {}) => h('button', { type: 'button', class: cls, 'data-f': name, onclick: press, ...more }, name);
+const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
+const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+const prose = (...parts) => parts.map((one) => h('p', { class: 'prose' }, one));
+const muted = (...words) => h('p', { class: 'muted' }, words);
+const opens = (key, head, words, inside) => { const el = h('details', { open: Boolean(S.opened[key]) }, h('summary', { 'data-f': key, onclick: () => { if (el.open) delete S.opened[key]; else S.opened[key] = true; save(); } }, h('span', {}, head), ' ', h('span', { class: 'more' }, h('span', { class: 'shut' }, words), h('span', { class: 'open' }, 'Close'))), inside); return el; };
+/** Draws again without losing where the keyboard is, or how far they had scrolled, also in the small screens. */
+function redraw(box, ...inside) {
+  const was = box.contains(document.activeElement) && document.activeElement, f = was && was.dataset.f, g = was && was.closest('[data-g]')?.dataset.g, top = box.scrollTop, tops = [...box.querySelectorAll('[data-s]')].map((el) => [el.dataset.s, el.scrollTop]);
+  box.replaceChildren(...inside.flat(9).filter(Boolean)); fit(box); box.scrollTop = top;
+  for (const [key, y] of tops) { const el = box.querySelector(`[data-s="${key}"]`); if (el) el.scrollTop = y; }
+  if (!was) return;
+  const el = f && box.querySelector(`[data-f="${CSS.escape(f)}"]`), to = el || (g && box.querySelector(`[data-g="${g}"] :is(.choices button, .gbar button, .gin)`)) || box.querySelector('.stand') || (box.tabIndex > -2 && $('view'));
+  if (to) { if (to.tabIndex < 0) to.tabIndex = -1; to.focus({ preventScroll: true }); if (to.tagName === 'BUTTON' && to.matches(':focus-visible')) to.scrollIntoView({ block: 'nearest' }); }
+  if (el?.tagName === 'TEXTAREA') el.setSelectionRange(el.value.length, el.value.length);
+}
+const say = (words) => { $('tell').textContent = words; };
+/** The small screens are as wide as a phone, and drawn smaller where there's less room. */
+function fit(box = document) { for (const el of box.querySelectorAll('.glass')) { const w = el.clientWidth; if (w) el.firstElementChild.style.zoom = Math.min(1, w / 390); } }
+addEventListener('resize', () => fit());
+
+/* ---- where each suggestion stands ----
+   open -> words -> open (a new version) -> yes -> built -> soon -> helped, or no. worse -> undoing -> undone, or kept */
+const stand = (id) => S.at[id]?.st, ideas = () => Object.keys(IDEAS).filter(stand);
+const toLook = (id) => ['open', 'worse'].includes(stand(id)) || (stand(id) === 'helped' && !S.seen[id]);
+const put = (id, st, more = {}) => { S.at[id] = { ...S.at[id], ...(st === 'soon' && { since: S.day - 3 }), ...more, st, on: S.day }; };
+const STAND = { open: '', words: 'A new version is being drawn', yes: 'You said yes', built: 'Being built', soon: 'Too soon to say', helped: 'It helped', worse: 'It didn\'t help', undoing: 'Being put back', undone: 'Put back', kept: 'Kept, though it didn\'t help', no: 'You said no' };
+const nameOf = (id) => (stand(id) === 'helped' && IDEAS[id].then) || IDEAS[id].name;
+const whose = (id) => (IDEAS[id].of === AE ? 'about ae' : IDEAS[id].of);
+const lastOf = (id) => (stand(id) === 'open' ? (S.at[id].v ? 'A new version, after what you said' : IDEAS[id].last) : stand(id) === 'helped' ? 'It helped' : STAND[stand(id)]);
+/** What comes next, when time goes by. The second try at what didn't help stays open here. */
+const NEXT = { words: ['open', 1], yes: ['built', 1], built: ['soon', 5], soon: ['helped', 10], undoing: ['undone', 2] }, nextOf = (id) => (id === 'three' && stand(id) === 'soon' ? null : NEXT[stand(id)]);
+
+function answer(id, st, more) { put(id, st, more); delete S.own[id]; if (st !== 'words') delete S.drafts[id]; say('Noted.'); changed(); $('view').scrollTop = 0; $('view').querySelector('.stand')?.focus({ preventScroll: true }); }
+/** Words of their own, kept until they're sent. */
+function ownWords(key, label, name, take, away) {
+  const wrong = h('p', { role: 'alert' }), box = h('textarea', { rows: 2, 'data-f': `${key}words`, oninput: () => { S.drafts[key] = box.value; wrong.textContent = ''; save(); } });
+  box.value = S.drafts[key] || '';
+  return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const words = box.value.trim(); if (!words) { wrong.textContent = 'There\'s nothing in it yet.'; return; } delete S.drafts[key]; take(words); } }, h('label', {}, label, box), h('button', { type: 'submit', class: 'solid', 'data-f': `${key}send` }, name), away && button('Never mind', away, 'solid'), wrong);
+}
+const typeIn = (key) => document.querySelector(`[data-f="${key}words"]`)?.focus();
+
+/* ---- the small screens, before and after. Both work ---- */
+const LOOKS = [['git log --oneline -20', 'To see when the list last changed.'], ['ls src/pages', 'To find the page with the list.'], ['cat src/pages/list.js', 'To read how it puts them in order.'], ['git show 41c07be --stat', 'To see what came in with that change.'], ['cat package.json', 'To see how it\'s started.']];
+const tryOf = (key) => S.tries[key] || {};
+const press = (key, more) => () => { S.tries[key] = { ...tryOf(key), ...more }; changed(); };
+const choices = (key, list) => h('div', { class: 'choices' }, list.map(([id, name, detail, more]) => h('button', { type: 'button', 'data-f': `${key}${id}`, onclick: press(key, more) }, h('span', {}, name, detail && h('small', {}, detail)))));
+const me = (words) => h('div', { class: 'said me' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, words)), lead = (words) => h('div', { class: 'said' }, h('span'), h('div', {}, prose(words)));
+const note = (mark, ...words) => marked(mark, '', h('div', { class: 'note' }, words));
+const asks = (head, ...body) => h('div', { class: 'ask' }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, body)));
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+const SMALL = {
+  ask(key, after) {
+    const t = tryOf(key), n = t.n || 0, all = t.all, done = all || n >= LOOKS.length, [cmd, why] = LOOKS[Math.min(n, 4)], no = t.no || [];
+    const was = LOOKS.slice(0, n).map(([one], i) => note(no.includes(i) ? '-' : '✓', `${no.includes(i) ? 'No' : 'Yes'}: ${one}`));
+    return { top: SHOP, name: 'lead', body: [me('Why is the packing list in another order now?'), was, all && note('✓', 'Yes, and everything that only looks here'), all && note('✓', `Looked at ${5 - n} things`),
+      done ? [lead('It goes by the name since March. Before that it went by the shelf. Shall I put that back?')] : asks('May the lead run this?', h('pre', { class: 'exact' }, cmd), h('p', { class: 'prose' }, why), after && muted('It only looks. It changes nothing, and stays in this project\'s folder.'),
+        choices(key, [['yes', 'Yes, this once', '', { n: n + 1 }], after ? ['all', S.at.ask?.v ? 'Yes, and everything that only looks, for this work' : 'Yes, and everything that only looks here', S.at.ask?.v ? 'The next piece of work asks you again.' : 'Reading files and history, in this project only. You can take it back.', { all: true }] : null, ['no', 'No', 'It carries on without.', { n: n + 1, no: [...no, n] }]].filter(Boolean)))],
+      line: done ? `You were asked ${times(all ? n + 1 : 5)}.` : `Question ${n + 1}${after ? '' : ' of 5'}. ${after ? 'Try the second choice.' : 'Say yes and see how it goes on.'}` };
+  },
+  merge(key, after) {
+    const t = tryOf(key), sec = (head, ...inside) => h('div', { class: 'sec' }, h('h4', {}, head), inside), fact = (mark, ...words) => h('li', {}, h('span', { class: 'mark', 'aria-hidden': 'true' }, mark), h('div', {}, words)), list = (all) => h('ul', { class: 'facts' }, all);
+    const quiet = [['How it looks.', 'Nobody has seen it on a screen.'], ['What the checks leave out.', 'The tests in a browser.'], ['On a real phone.', 'It was only tried in a narrow window.'], ['Safari and Firefox.', 'Only Chrome was used.'], ['A real payment.', 'The tests use a pretend one.'], ['Orders from more than two years ago.', 'There were none to try.']];
+    const passed = list([fact('✓', '218 tests passed'), fact('✓', 'It goes into main without conflicts'), fact('✓', 'The last review was of this commit')]), found = h('p', { class: 'muted' }, '1 fixed, 1 left as it is: the tick is lost if the payment fails, 1 too small to have fixed.');
+    const changes = sec('What changes', list([fact('-', 'A tick box at the checkout, "No plastic, please". It\'s off at first.'), fact('-', 'The packing list says ', h('strong', {}, 'NO PLASTIC'), ' at the top.'), fact('-', 'The order email repeats it.')])), nobody = sec('Nobody checked', list(quiet.map(([a, b]) => fact('?', h('strong', {}, a), ` ${b}`))));
+    const top = 'Needs you', name = '', line = after ? 'The choices stay in sight. Scroll and see.' : 'The yes is further down. Scroll to find it.';
+    if (t.did) return { top, name, body: [note({ yes: '✓', no: '-', else: '-' }[t.did], { yes: 'Merged. "No plastic, please" is in main.', no: 'Not merged. It waits, and nothing is thrown away.', else: 'Not merged. Tell the lead what you want first.' }[t.did])], line: 'That was the answer.' };
+    const q = (...inside) => h('div', {}, muted('harbor-shop · asked by ae at 09:02'), asks('Merge "No plastic, please"?', h('pre', { class: 'exact' }, '26c2c78  into  main'), inside));
+    const more = [['no', 'No, don\'t merge it', '', { did: 'no' }], ['else', 'I want something else first', 'Then it isn\'t merged. You\'re asked again afterwards.', { did: 'else' }]];
+    if (!after) return { top, name, line, body: [q(changes, nobody, sec('ae checked, for 26c2c78', passed), sec('The 2 reviews found 3 things', found), choices(key, [['yes', 'Merge 26c2c78', '', { did: 'yes' }], ...more]), muted('A yes is for 26c2c78 only. If it changes, you\'re asked again.'))] };
+    return { top, name, line, body: [q(changes, nobody, sec('Left as it is', list(fact('!', 'The tick is lost if the payment fails. A reviewer found it.'))), h('div', { class: 'sec' }, opens(`${key}passed`, 'ae checked it: 3 of 3 passed', 'Show', passed), opens(`${key}found`, 'The reviews found 2 more things', 'Show', h('p', { class: 'muted' }, '1 is fixed, and 1 was too small to have fixed.'))))],
+      bar: [h('p', {}, S.at.merge?.v && [h('b', {}, '6 things'), ' nobody checked, ', h('b', {}, '1'), ' left as it is. '], 'A yes is for 26c2c78 only.'), h('div', { class: 'do' }, button('Merge 26c2c78', press(key, { did: 'yes' }), 'solid yes', { 'data-f': `${key}yes` }), button('No', press(key, { did: 'no' }), 'solid', { 'data-f': `${key}no` }), button('Something first', press(key, { did: 'else' }), 'solid', { 'data-f': `${key}else` }))] };
+  },
+  fetch(key, after) {
+    const t = tryOf(key), top = 'No plastic, please', name = '';
+    const go = [note('·', 'Read 6 files'), note('·', 'Changed the checkout and its test')];
+    if (after) return { top, name, body: [go, marked('·', '', opens(`${key}got`, 'Downloaded 3 packages from the project\'s list', 'Show', h('ul', { class: 'did' }, ['playwright 1.60.0', 'pixelmatch 7.1.0', 'pngjs 7.0.0'].map((one) => h('li', { style: 'display:block' }, one))))), note('·', 'Looked at the tick box in a browser'), !t.other ? h('div', {}, button('What if it isn\'t on the list?', press(key, { other: true }), 'plain', { 'data-f': `${key}other` })) : t.did ? note(t.did === 'yes' ? '✓' : '-', `${t.did === 'yes' ? 'Yes' : 'No'}: npm install left-pad`) : asks('May the builder run this?', h('pre', { class: 'exact' }, 'npm install left-pad'), h('p', { class: 'prose' }, 'It wants to line up the numbers on the packing list.'), muted('It isn\'t on the project\'s list, so ae asks you.'), choices(key, [['yes', 'Yes, this once', '', { did: 'yes' }], ['no', 'No', 'It carries on without.', { did: 'no' }]]))], line: t.other ? 'Anything else still asks you.' : 'You weren\'t asked. It says what it downloaded.' };
+    return { top, name, body: [go, t.did ? [note(t.did === 'yes' ? '✓' : '-', `${t.did === 'yes' ? 'Yes' : 'No'}: npm ci`), note('·', t.did === 'yes' ? 'Looked at the tick box in a browser' : 'Went on without looking at it in a browser')] : asks('May the builder run this?', h('pre', { class: 'exact' }, 'npm ci'), h('p', { class: 'prose' }, 'It wants to look at the tick box in a real browser before it hands over.'), muted('It downloads 3 packages. All 3 are on the project\'s list.'), choices(key, [['yes', 'Yes, this once', '', { did: 'yes' }], ['no', 'No', 'It carries on without.', { did: 'no' }]]))], line: t.did ? 'You were asked once, and the work waited for you.' : 'It stands still until you answer.' };
+  },
+};
+function drawFrames(id) {
+  return [h('div', { class: 'both_' }, ['Before', 'After'].map((side) => {
+    const key = `${id}${side}`, it = SMALL[id](key, side === 'After');
+    return h('figure', { 'data-g': key }, h('figcaption', {}, side, h('span', {}, button(side === 'Before' ? 'See After' : 'See Before', () => { const to = $('view').querySelector(`[data-g="${id}${side === 'Before' ? 'After' : 'Before'}"]`); to.scrollIntoView({ block: 'start' }); to.querySelector('.gin').focus({ preventScroll: true }); }, 'plain jump', { 'data-f': `${key}jump` }), S.tries[key] && button('Start it again', () => { delete S.tries[key]; changed(); }, 'plain', { 'data-f': `${key}again` }))), h('p', { class: 'count_' }, it.line),
+      h('div', { class: `glass ${id}`, role: 'group', 'aria-label': `${side}, a small screen to try` }, h('div', {}, h('div', { class: 'gtop' }, '<', h('b', {}, it.top), it.name), h('div', { class: 'gin', 'data-s': key, tabindex: '0' }, it.body), it.bar ? h('div', { class: 'gbar' }, it.bar) : h('div'))));
+  })), muted('Both are ae\'s own screens, drawn again with made-up projects. Press things in them: nothing really happens. No picture of your page was taken.')];
+}
+
+/* ---- one suggestion ---- */
+const figs = (rows, spans) => h('table', { class: `figs ${spans ? '' : 'one'}` }, spans && h('thead', {}, h('tr', {}, h('th', {}, h('span', { class: 'unseen' }, 'What')), spans.map((one) => h('th', { scope: 'col' }, one)))), h('tbody', {}, rows.map(([name, ...all]) => h('tr', {}, h('th', { scope: 'row' }, name), all.map((one, i) => h('td', { class: spans && !i ? 'was_' : '' }, one))))));
+/** Whatever let agents do more stops at once. The rest is a change to ae, so it's work. */
+const back = (id) => (IDEAS[id].now ? button('Take it back now', () => answer(id, 'undone'), 'plain', { 'data-f': 'putback' }) : button('Put it back as it was', () => answer(id, 'undoing', { from: stand(id) }), 'plain', { 'data-f': 'putback' }));
+/** Where it stands, once it isn't waiting for an answer any more. */
+function drawStand(id) {
+  const it = IDEAS[id], a = S.at[id], on = day(a.on), box = (head, ...rest) => h('div', { class: 'stand', tabindex: '-1' }, h('p', {}, h('b', {}, head)), rest), place = it.of === AE ? 'ae\'s own project' : it.of, takeBack = button('Take it back', () => { put(id, 'open'); changed(); }, 'plain', { 'data-f': 'takeback' });
+  if (a.st === 'words') return box('A new version is being drawn', prose(`You said: "${a.words}"`), muted('Nothing is built. It\'s here once it\'s ready.'), takeBack);
+  if (a.st === 'yes') return box(`You said yes on ${on}`, prose(`The ticket is in ${place}. Nothing has begun yet.`), takeBack);
+  if (a.st === 'built') return box('It\'s being built', prose(`It goes on in ${place}, and asks you there before it's merged.`));
+  if (a.st === 'soon') return box(`It's in since ${day(a.since)}. Too soon to say if it helped`, prose(it.soon), !it.more && back(id));
+  if (a.st === 'undoing') return box('It\'s being put back', prose(`There's a ticket for it in ${place}. It asks you before it's merged.`), a.from && button('No, leave it in', () => { put(id, a.from); changed(); }, 'plain', { 'data-f': 'leave' }));
+  if (a.st === 'undone') return box(it.now ? `Taken back on ${on}` : `It's as it was before, since ${on}`, prose(`${it.now ? 'Every download asks you again. ' : ''}ae won't suggest this again.`));
+  if (a.st === 'kept') return box('You kept it, though it didn\'t help', back(id));
+  if (a.st !== 'no') return null;
+  const reason = a.why ?? it.reason;
+  return box(it.said || `You said no on ${on}`, prose(it.tests ? 'ae goes by the new time from now on. It only says something if they get slower again.' : 'It won\'t come back.'), reason && muted(`Your reason: "${reason}"`),
+    S.own[`no${id}`] ? ownWords(`no${id}`, 'Why not? It helps ae to choose better.', 'Keep it', (words) => { put(id, 'no', { why: words }); delete S.own[`no${id}`]; changed(); }, () => { delete S.own[`no${id}`]; changed(); }) : [!reason && button('Say why', () => { S.own[`no${id}`] = true; changed(); typeIn(`no${id}`); }), it.nums && button('I changed my mind', () => { put(id, 'open'); changed(); }, 'plain', { 'data-f': 'mind' })]);
+}
+/** What it lets agents do comes first: before a yes, and for as long as it's in. */
+function drawMore(id) {
+  const it = IDEAS[id], st = stand(id); if (!it.more) return null;
+  if (['soon', 'helped'].includes(st)) return h('section', { class: 'more_' }, h('h3', {}, 'Builders can do this now'), prose(...it.may), muted(back(id)));
+  return ['open', 'words', 'yes', 'built'].includes(st) && h('section', { class: 'more_' }, h('h3', {}, 'This would let agents do more'), prose(...it.more));
+}
+function drawIdea(id) {
+  const it = IDEAS[id], a = S.at[id], over = ['helped', 'worse'].includes(a.st), what = it.said && it.rows && !a.v ? [prose(it.result), figs(it.rows, it.spans)] : [
+    it.was && prose(...it.was), it.frames && drawFrames(id), it.how && !it.tests && [h('h4', {}, 'What would be different'), prose(it.how)], it.nums && [h('h4', {}, it.numsHead || 'The numbers'), figs(it.nums), muted(it.from, '.')],
+    it.tests && [h('p', { class: 'muted' }, button(`See the times of ${it.of}`, () => go('times', it.of), 'plain', { 'data-f': 'seetimes' })), h('h4', {}, 'What ae would do'), prose(it.how)]];
+  if (over) return [drawMore(id), h('p', { class: 'muted from' }, `${whose(id)} · ${it.said?.replace('You', 'you') || `in since ${day(a.since)}`}`), h('h3', { class: 'head' }, nameOf(id)), h('h4', {}, a.st === 'helped' ? 'It helped' : 'It didn\'t help'), prose(it.result), figs(it.rows, it.spans),
+    a.st === 'helped' && [!it.more && muted(back(id)), it.nums && h('div', { class: 'sec wide' }, opens(`${id}was`, 'What it was about', 'Show', what))]];
+  return [drawMore(id), drawStand(id),
+    a.v && a.st === 'open' && [h('p', { class: 'pnote' }, 'Prototype: it can\'t draw what you wrote. This is an example of a new version instead.'), h('div', { class: 'stand' }, h('p', {}, h('b', {}, 'Version 2')), prose(`You said: "${a.words}"`, it.v2))],
+    h('p', { class: 'muted from' }, whose(id)), h('h3', { class: 'head' }, it.tests ? `${it.of}: ${it.name[0].toLowerCase()}${it.name.slice(1)}` : it.name), what];
+}
+/** What a yes starts, and the choices. They stay in sight. */
+function drawAnswer(id) {
+  const it = IDEAS[id], st = stand(id), worse = st === 'worse';
+  if (st !== 'open' && !worse) return null;
+  if (S.own[id] ?? Boolean(S.drafts[id])) return ownWords(id, worse ? 'What should be done instead?' : 'What should be different?', 'Send it', (words) => answer(id, 'words', { words, v: 1 }), () => { S.own[id] = false; delete S.drafts[id]; changed(); });
+  const change = button(worse ? 'Something else' : 'Change it', () => { S.own[id] = true; changed(); typeIn(id); }, 'solid', { 'data-f': 'change' });
+  if (worse) return [h('p', {}, 'ae would put it back as it was. That makes a ticket in ae\'s own project, and asks you before it\'s merged.'), h('div', { class: 'do' }, button('Put it back', () => answer(id, 'undoing', { from: 'worse' }), 'solid main'), button('Keep it', () => answer(id, 'kept'), 'solid'), change)];
+  return [h('p', {}, it.starts), h('div', { class: 'do' }, button(it.yes, () => answer(id, 'yes'), 'solid main', { 'data-f': 'yes' }), button(it.no || 'No', () => answer(id, 'no'), 'solid', { 'data-f': 'no' }), change)];
+}
+
+/* ---- nothing this week, and what it goes by ---- */
+const drawNone = () => (S.week === 'failed' ? [h('h3', { class: 'head' }, 'ae couldn\'t look this week'), prose(`Claude Code was signed out this morning. Nothing is lost: what ae noted is still here, and it looks again by itself on ${nextLook()}.`), h('p', { class: 'prose' }, 'To have it look now, type ', h('code', {}, 'claude'), ' in a terminal and sign in there. Then press this.'), h('div', { class: 'do', style: 'margin-top:14px' }, button('Look now', () => { S.week = 'none'; say('Done. Nothing worth suggesting.'); changed(); }, 'solid'))]
+  : !S.set.ideas ? [h('h3', { class: 'head' }, 'Suggestions are off'), prose('ae notes nothing for them, and suggests nothing.'), muted(button('What ae goes by', () => go('ideas', '', 'by')))]
+    : S.week === 'none' ? [h('h3', { class: 'head' }, 'Nothing worth suggesting this week'), prose('ae looked at 26 questions, 11 pieces of work and 9 merges, from 21 to 27 December. Nothing got in your way often enough to change something for it.'), h('h4', {}, 'Too early to say'), prose('Three times you opened work that was finished, and closed it right away. That may be a habit, or something that\'s hard to find. ae needs at least 10 of those to be sure.'), figs([['Times it happened', '3'], ['Needed to be sure', '10']]), muted(`It looks again on ${nextLook()}.`)]
+      : [h('h3', { class: 'head' }, 'Nothing waits for you here'), prose(`ae looks again on ${nextLook()}.`)]);
+const tick = (key, name, detail) => { const box = h('input', { type: 'checkbox', checked: S.set[key], 'data-f': `set${key}`, onchange: () => { S.set[key] = box.checked; say(box.checked ? 'On.' : 'Off.'); changed(); } }); return h('li', {}, h('label', {}, box, h('span', { class: 'box', 'aria-hidden': 'true' }, S.set[key] ? '[x]' : '[ ]'), h('span', {}, name, h('small', {}, detail)))); };
+const dashes = (list) => h('ul', { class: 'never_' }, list.map((one) => h('li', {}, h('span', { class: 'mark', 'aria-hidden': 'true' }, '-'), one)));
+const drawBy = () => [h('h3', { class: 'head' }, 'What ae goes by'), prose('ae keeps count of what gets in your way, and suggests a better design when something stands out. That\'s about once a week, one to three at a time.'),
+  h('ul', { class: 'sets' }, tick('ideas', 'Suggest changes to ae', 'Once a week an agent reads the counts. That uses a little of your allowance.'), tick('tests', 'Say so when a project\'s tests get slower', 'ae counts that by itself. No agent reads it, and it costs nothing.')), (!S.set.ideas || !S.set.tests) && muted(`${!S.set.ideas && !S.set.tests ? 'Both are off. ae notes nothing about what you do on its screens, and suggests nothing new.' : !S.set.ideas ? 'ae notes nothing about what you do on its screens any more, and suggests no changes to itself. It still says when tests get slower.' : 'ae says nothing about slower tests any more. Their times are still kept, for /times. It still suggests changes to itself.'} What waits here already stays until you answer it.`),
+  h('h4', {}, 'What it notes'), dashes(['Which of ae\'s screens you were on, and how big the window was.', 'What happened there: the kind, when, how long, and how often. Of a command only its kind, such as one that only looks.', 'How long work, tests and waiting took. For tests that got slower also their names, and the ticket they came in with. No agent gets those.']),
+  h('h4', {}, 'What it never does'), dashes(['Take a picture of your page. Before and after are drawn with made-up projects.', 'Give an agent words, titles, names, commands or amounts for this.', 'Change anything without your yes.', 'Suggest again what you turned down. Slow tests come up again only if they get slower still.', 'Let agents do more, unless that\'s the first thing it tells you.']),
+  h('h4', {}, 'Who sees it'), prose('An agent gets the counts and times, and so does the company of its AI tool. The notes themselves stay on this laptop, and ae deletes them after 3 months.')];
+
+/* ---- a project's times ---- */
+const IDEA_OF = (p) => (T[p].idea && stand(T[p].idea) ? T[p].idea : null);
+function drawTimes() {
+  const p = S.who, t = T[p], id = IDEA_OF(p), st = id && stand(id), pick = h('select', { 'data-f': 'pick', 'aria-label': 'Project', onchange: () => { go('times', pick.value); $('view').querySelector('[data-f="pick"]').focus(); } }, PROJECTS.map((one) => h('option', { value: one, selected: one === p }, one)));
+  const top = h('div', { class: 'pickp' }, 'Project', pick);
+  if (t.none) return [top, h('h3', { class: 'head' }, 'There are no times here'), prose('This project has no code, so nothing is built or tested.')];
+  const done = st === 'helped' && SINCE[id], since = done ? done.runs.length : st === 'soon' ? 2 : 0, split = done?.split || t.split, runs = [...t.runs, ...(since ? SINCE[id].runs.slice(0, since) : [])].slice(since > 5 ? -40 : -20), now = middle(runs.slice(-5)), before = since ? middle(t.runs.slice(-5)) : t.few ? 0 : middle(t.runs.slice(0, 15)), most = Math.max(...runs), slower = now > before * 1.5 && !t.few, first = runs.length - (since || 5);
+  const about = (s, i) => `Run ${i + 1} of ${runs.length}: ${took(s)}`, tip = h('p', { class: 'tip', 'aria-hidden': 'true' }), rest = t.few ? '' : since ? 'The brighter ones are since the change. The line is what it was before.' : 'The brighter ones are the last 5. The line is what it was before.'; tip.textContent = rest;
+  const bars = h('div', { class: 'runs' }, h('div', { class: 'plot' }, before > 0 && h('div', { class: 'usual', style: `bottom:${(before / most) * 100}%` }), h('ol', { 'aria-label': 'The last runs, the oldest first' }, runs.map((s, i) => { const on = () => { tip.textContent = about(s, i); }, off = () => { tip.textContent = rest; }; return h('li', { class: i >= first && !t.few ? 'now' : '' }, h('button', { type: 'button', 'aria-label': about(s, i), onmouseenter: on, onfocus: on, onclick: on, onmouseleave: off, onblur: off }, h('i', { style: `height:${(s / most) * 100}%` }))); }))), h('div', { class: 'ends' }, h('span', {}, t.few ? 'The first' : `${runs.length} runs ago`), h('span', {}, 'The last')), tip);
+  const parts = split && [['Writing and thinking', ...split[0]], ['Tests', ...split[1]], ['Waiting', ...split[2]]], widest = parts && Math.max(...parts.flatMap(([, a, b]) => [a, b]));
+  return [top, h('h3', { class: 'head' }, since === 2 ? 'The tests: too soon to say' : `The tests usually take ${took(now)}`), prose(t.few ? 'They ran 4 times so far. ae compares once there are 10, so it doesn\'t say yet whether they get slower.' : since === 2 ? IDEAS[id].soon : since ? `That's ${took(before - now)} less than before the change.` : slower ? `That's up from ${took(before)}, in all of the last 5 runs.` : `That's as long as before. ${t.note || ''}`), bars,
+    id && ['open', 'yes', 'built'].includes(st) && h('p', { class: 'muted' }, st === 'open' ? 'ae has a suggestion for this. ' : 'You said yes to doing something about it. ', button('See it', () => go('ideas', '', id))),
+    h('div', { class: 'sec' }, opens(`list${p}`, `All ${runs.length} runs`, 'As a list', h('ol', { class: 'did' }, runs.map((s, i) => h('li', {}, h('span', {}, `Run ${i + 1}`), h('div', {}, took(s))))))),
+    parts ? [h('h4', {}, 'Where the time goes, for one piece of work'), !since && parts[1][1] + parts[2][1] > parts[0][1] && prose('In the last one, tests and waiting took longer than writing.'), h('ul', { class: 'goes' }, parts.map(([name, a, b]) => h('li', {}, h('div', { class: 'top' }, h('b', {}, name), h('span', {}, h('strong', {}, `${a} min`), done ? `, before ${b} min` : `, usually ${b} min`)), h('i', { style: `width:${(a / widest) * 100}%` }), h('i', { class: 'was_', style: `width:${(b / widest) * 100}%` })))), muted(`Waiting: ${(done?.waits || t.waits).replace('For', 'for')} ${done ? `That's usual for the ${done.pieces} pieces of work since, next to the last one before.` : 'That\'s the last piece of work, next to the 10 before it.'}`)] : [h('h4', {}, 'Where the time goes, for one piece of work'), prose('Two pieces of work are finished so far. That\'s too few to say.')],
+    h('h4', {}, 'When ae says something'), prose(S.set.tests ? 'When the tests take half as long again in 5 runs, or when tests and waiting take longer than writing in 3 pieces of work in a row. Once each time, with the suggestions. One slow run says nothing.' : 'It doesn\'t: you turned that off. The times are still kept.')];
+}
+
+/* ---- the first page, the conversation and what's around them ---- */
+const NEED = 'Merge "No plastic, please"?';
+function drawPlaces() {
+  const home = S.page === 'home', wait = ideas().filter(toLook), need = S.needs && !S.answered;
+  document.title = need ? 'ae (1)' : 'ae';
+  $('tray').hidden = !need; $('tray').textContent = '1 needs you'; $('ideas').textContent = wait.length ? `Suggestions (${wait.length})` : 'Suggestions'; $('ideas').setAttribute('aria-current', S.page === 'ideas' ? 'page' : 'false');
+  const place = (f, name, about, state, go_, { cls = '', n = '', here } = {}) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': f, 'aria-current': here && 'page', onclick: go_ }, h('span', { class: `n ${n === '●' ? 'you' : ''}`, 'aria-hidden': 'true' }, n), h('span', { class: 'name' }, name), h('span', { class: `state ${cls}` }, state), h('span', { class: 'last' }, about)));
+  redraw($('places').firstElementChild, h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|'),
+    need && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, place('need', NEED, 'Everything passed. 6 things weren\'t checked', SHOP, () => go('inbox'), { n: '●' }))),
+    h('h2', {}, 'Talk to a lead'), h('ul', {}, PROJECTS.map((p, i) => place(p, p, p === SHOP && need ? NEED : TALKS[p].at(-1)[1], p === SHOP && need ? '● Needs you' : p === TIDE ? [spin(), ' Building'] : ['08:41', '', 'Yesterday', '24 December', '23 December'][i], () => go('talk', p), { n: i + 1, cls: p === SHOP && need ? 'you' : '', here: !home && ['talk', 'times'].includes(S.page) && S.who === p }))),
+    wait.length > 0 && h('section', { id: 'later' }, h('h2', {}, 'Suggestions'), h('ul', {}, wait.map((id) => place(`i${id}`, nameOf(id), lastOf(id), whose(id), () => go('ideas', '', id), { n: '-' })))));
+}
+const GROUPS = [['To look at', ['open', 'worse', 'fresh']], ['Under way', ['words', 'yes', 'built', 'soon', 'undoing']], ['Earlier', ['helped', 'kept', 'undone', 'no']]];
+const groupOf = (id) => (stand(id) === 'helped' && S.fresh === id ? 'fresh' : stand(id));
+function drawList() {
+  const row = (id, name, under, first) => h('button', { type: 'button', class: `pickrow ${first ? 'first' : ''}`, 'data-f': `r${id}`, 'aria-current': String(S.sel === id), onclick: () => go('ideas', '', id) }, h('span', { class: 'mark', 'aria-hidden': 'true' }, { helped: '✓', no: '-', worse: '!' }[stand(id)] || ''), h('span', { class: 'name' }, name), under && h('span', { class: 'under' }, under));
+  const groups = GROUPS.map(([head, list]) => [head, ideas().filter((id) => list.includes(groupOf(id)))]).filter(([, list]) => list.length), quiet = !groups.some(([head]) => head === 'To look at');
+  redraw($('list'), quiet && row('none', !S.set.ideas ? 'Suggestions are off' : S.week === 'failed' ? 'ae couldn\'t look this week' : S.week === 'none' ? 'Nothing this week' : 'Nothing to look at', S.set.ideas ? `It looks again on ${nextLook()}` : '', true), groups.map(([head, list]) => [h('h3', {}, head), list.map((id) => row(id, nameOf(id), `${whose(id)} · ${lastOf(id)}`, head === 'To look at'))]), h('div', { class: 'by' }, row('by', 'What ae goes by', 'What it notes, what it never does, and off'), h('button', { type: 'button', class: 'pickrow', 'data-f': 'rtimes', onclick: () => go('times', RECIPE) }, h('span'), h('span', { class: 'name' }, 'How long tests take'), h('span', { class: 'under' }, 'For each project'))));
+}
+const COMMANDS = [['/where', 'where things stand'], ['/refine', 'go through the backlog'], ['/fresh', 'start a new lead'], ['/times', 'how long things take']];
+const reply = (words) => { S.talk[S.who] = [...(S.talk[S.who] || []), ...words]; };
+function command(name) { if (name === '/times') go('times', S.who); else { reply([['lead', COMMANDS.some(([one]) => one === name) ? 'That one does nothing in this prototype.' : `There's no ${name}. There's ${COMMANDS.map(([one]) => one).join(', ')}.`]]); changed(); } }
+let logged = '';
+function drawTalk() {
+  const p = S.who, log = [...TALKS[p], ...(S.talk[p] || [])]; $('name').textContent = p;
+  redraw($('log'), log.map(([k, words]) => h('li', {}, k === 'me' ? me(words) : lead(words))));
+  const sig = p + log.length; if (sig !== logged) { logged = sig; $('scroll').scrollTop = $('scroll').scrollHeight; }
+  if (document.activeElement !== $('say') || $('say').dataset.for !== p) $('say').value = S.drafts[`say${p}`] || ''; $('say').dataset.for = p;
+  $('say').placeholder = small.matches ? 'Say anything, or type /' : `Say anything to ${p}'s lead`;
+  redraw($('keys'), COMMANDS.map(([name, few]) => h('button', { type: 'button', 'data-f': name, onclick: () => command(name) }, name, ' ', h('span', {}, few))));
+}
+const drawInbox = () => (S.answered || !S.needs ? prose('Nothing needs you.') : [muted('harbor-shop · asked by ae at 09:02'), asks(NEED, h('p', { class: 'prose' }, 'This page is as it is on main, and only stands here for what needs you.'), h('div', { class: 'choices' }, [['yes', 'Merge 26c2c78'], ['no', 'No, don\'t merge it']].map(([id, name]) => h('button', { type: 'button', 'data-f': id, onclick: () => { S.answered = true; say('Noted.'); changed(); } }, h('span', {}, name)))))]);
+const HEADS = { ideas: 'Suggestions', times: 'Times', inbox: 'Needs you' };
+function changed() {
+  const { page } = S, desk = page in HEADS, list = page === 'ideas';
+  if (list && !S.sel && !small.matches) { S.sel = ideas().find(toLook) || 'none'; noteSeen(); }
+  if (list && S.sel === 'none' && ideas().some((id) => ['To look at'].includes(GROUPS.find(([, all]) => all.includes(groupOf(id)))[0]))) S.sel = small.matches ? '' : ideas().find(toLook) || S.sel;
+  $('app').dataset.view = page; $('talk').hidden = page !== 'talk'; $('desk').hidden = !desk;
+  drawPlaces();
+  if (page === 'talk') drawTalk();
+  if (desk) {
+    $('deskname').textContent = page === 'times' ? `${S.who}: times` : HEADS[page]; $('deskstate').textContent = ''; $('deskback').textContent = page === 'times' ? (!S.from ? '< The lead' : IDEAS[S.from] ? '< The suggestion' : '< Suggestions') : list && small.matches && S.sel ? '< All' : '< Projects';
+    $('list').hidden = !list; $('pair').dataset.what = list ? 'ideas' : 'work'; $('pair').dataset.one = list && !S.sel ? 'list' : 'part';
+    if (list) drawList();
+    const id = list && IDEAS[S.sel] ? S.sel : '', dock = id && drawAnswer(id);
+    $('answer').hidden = !dock; redraw($('answer'), dock || []);
+    redraw($('view'), h('div', { class: 'part' }, page === 'times' ? drawTimes() : page === 'inbox' ? drawInbox() : id ? drawIdea(id) : S.sel === 'by' ? drawBy() : S.sel ? drawNone() : null));
+  }
+  $('clock').textContent = day(S.day, true); $('ahead').disabled = !ideas().some(nextOf);
+  save();
+}
+/** How something turned out counts as looked at once it's open. It keeps its place in the list until they go on. */
+function noteSeen() { const id = S.sel; if (stand(id) === 'helped' && !S.seen[id]) { S.seen[id] = true; S.fresh = id; } else if (S.fresh !== id) S.fresh = ''; }
+function go(page, who = '', sel = '') {
+  S.from = page === 'times' ? (S.page === 'ideas' ? S.sel || 'list' : S.page === 'times' ? S.from : '') : ''; S.page = page; S.who = who; if (page === 'ideas') { S.sel = sel; noteSeen(); }
+  changed(); $('view').scrollTop = 0; $('places').scrollTop = 0; for (const el of document.querySelectorAll('.gin')) el.scrollTop = 0;
+  (page === 'talk' ? $('name') : page === 'home' ? null : small.matches || page !== 'ideas' ? $('deskname') : $('list').querySelector('[aria-current="true"]'))?.focus({ preventScroll: true });
+}
+
+/* ---- pressing ---- */
+$('home').onclick = () => go('home'); $('back').onclick = () => go('home'); $('tray').onclick = () => go('inbox'); $('ideas').onclick = () => go('ideas');
+$('deskback').onclick = () => (S.page === 'times' ? (S.from ? go('ideas', '', S.from === 'list' ? '' : S.from) : go('talk', S.who)) : S.page === 'ideas' && small.matches && S.sel ? go('ideas') : go('home'));
+$('say').oninput = () => { S.drafts[`say${S.who}`] = $('say').value; save(); };
+$('say').onkeydown = (e) => { if (!e.isComposing && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } };
+$('line').onsubmit = (e) => { e.preventDefault(); const words = $('say').value.trim(); if (!words) return; $('say').value = ''; delete S.drafts[`say${S.who}`]; if (words.startsWith('/')) { command(words.toLowerCase()); return; } reply([['me', words], ['lead', 'This prototype\'s lead can\'t talk. Try /times.']]); changed(); };
+document.addEventListener('keydown', (e) => { const box = document.activeElement.closest?.('.choices, .runs ol'), up = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (box && up) { const all = [...box.querySelectorAll('button')]; e.preventDefault(); all[all.indexOf(document.activeElement) + up]?.focus(); } });
+small.addEventListener('change', () => changed());
+
+/* ---- the states, and the prototype's own bar ---- */
+const OLD = { three: { st: 'undone', on: -7 }, busy: { st: 'no', on: -14 } };
+const with_ = (at, more = {}) => () => { Object.assign(S, { needs: false }, more); S.at = { ...Object.fromEntries(Object.entries(at).map(([id, st]) => [id, typeof st === 'string' ? { st, on: 0 } : st])), ...(at.three ? { busy: OLD.busy } : at.busy ? { three: OLD.three } : OLD) }; };
+const on = (sel, at, more = {}) => with_(at, { page: 'ideas', sel, ...more });
+const SCENES = [
+  ['start', 'They wait: the first page', 'Two suggestions wait below your projects. One merge needs you, and that comes first.', with_({ ask: 'open', merge: 'open' }, { needs: true })],
+  ['ask', 'Workflow: too many questions', 'Say yes in Before until it\'s done. Then do the same in After. Then answer, and skip ahead.', on('ask', { ask: 'open', merge: 'open' })],
+  ['merge', 'Design: the yes was out of sight', 'Find the yes in Before, then in After. Try it on your phone, too.', on('merge', { ask: 'open', merge: 'open' })],
+  ['tests', 'Tests got slower, and why', 'Open "See the times of recipe-box". Say yes, then skip ahead three times.', on('tests', { tests: 'open', merge: 'open' })],
+  ['why', 'Tests got slower, nobody knows why', 'It says what it looked at. The one thing to do is to find out.', on('why', { why: 'open' })],
+  ['fetch', 'One that lets agents do more', 'It says so before anything else, and in the list.', on('fetch', { fetch: 'open', merge: 'yes' })],
+  ['new', 'A new version, after what you said', 'Or write your own under "Change it", and skip ahead.', on('merge', { merge: { st: 'open', on: 0, v: 1, words: 'Fine, but don\'t let me forget what nobody checked' } })],
+  ['built', 'You said yes: it\'s being built', 'Skip ahead to see what becomes of it.', on('ask', { ask: 'built', merge: 'open' })],
+  ['soon', 'It\'s in: too few numbers to be sure', 'It says when it will know. Skip ahead to that day.', on('merge', { merge: { st: 'soon', on: 8, since: 5 } }, { day: 8 })],
+  ['helped', 'It helped', 'The same numbers, before and since.', on('ask', { ask: { st: 'helped', on: 14, since: 1 }, merge: { st: 'soon', on: 10, since: 7 } }, { day: 14, fresh: 'ask', seen: { ask: true } })],
+  ['saved', 'Tests: what it saved', 'See recipe-box\'s times for the runs since.', on('tests', { tests: { st: 'helped', on: 14, since: 1 } }, { day: 14, fresh: 'tests', seen: { tests: true } })],
+  ['worse', 'It didn\'t help', 'ae\'s pick is to put it back.', on('three', { three: 'worse' })],
+  ['none', 'Nothing worth suggesting this week', 'What it looked at, and one thing that\'s too early to say.', on('none', {}, { week: 'none' })],
+  ['failed', 'It couldn\'t look this week', 'Press "Look now".', on('none', {}, { week: 'failed' })],
+  ['no', 'One that you turned down', 'It has your reason. Under a no of your own there\'s "Say why".', on('busy', { busy: OLD.busy, merge: 'open' })],
+  ['times', 'A project\'s times', 'It\'s /times under the box. Choose another project: one is new, one has no code.', () => { with_({ tests: 'open', why: 'open' })(); S.page = 'talk'; S.who = RECIPE; }],
+  ['by', 'What ae goes by, and off', 'Turn one off, then look at the first page.', on('by', { merge: 'open' })],
+];
+function show(name) { const scene = SCENES.find(([one]) => one === name) || SCENES[0]; S = blank(); S.scene = scene[0]; scene[3](); begin(); $('view').scrollTop = 0; for (const el of document.querySelectorAll('.gin')) el.scrollTop = 0; }
+function begin() { const scene = SCENES.find(([one]) => one === S.scene); $('scene').value = S.scene; $('try').textContent = scene[2]; $('try').title = scene[2]; logged = ''; changed(); }
+$('scene').append(...SCENES.map(([name, words]) => h('option', { value: name }, words))); $('scene').onchange = () => show($('scene').value);
+$('again').onclick = () => show(S.scene);
+/** To the next moment that something changes. Only what's next moves on. */
+$('ahead').onclick = () => {
+  const going = ideas().filter(nextOf).map((id) => [id, S.at[id].on + nextOf(id)[1]]); if (!going.length) return;
+  S.day = Math.max(S.day, Math.min(...going.map(([, d]) => d)));
+  for (const [id, d] of going) if (d <= S.day) put(id, nextOf(id)[0]);
+  noteSeen(); changed(); $('view').scrollTop = 0;
+};
+try { S = JSON.parse(localStorage.getItem(KEEP)); } catch { S = null; }
+if (S && SCENES.some(([one]) => one === S.scene)) begin(); else show('start');
+</script>
+</body>
+</html>
