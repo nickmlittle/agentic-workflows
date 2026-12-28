@@ -10,6 +10,7 @@ from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question,
 
 from ae import sessions
 from ae.service import work as engine
+from ae.sessions import claude
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -302,6 +303,14 @@ def test_a_command_that_was_refused_is_a_quiet_line_of_its_own_with_what_came_in
     assert (no["k"], no["about"], no["on"], no["lost"]) == ("no", "npm i -g <x>", True, 60)
     assert no["instead"] == {"what": "run", "about": "npx x"} and no["why"]
     assert len({first["id"], no["id"], after["id"]}) == 3
+
+
+@pytest.mark.parametrize("why, told", [("It can't be checked", True), ("a long one " * 500, True), ("", False)])
+def test_what_was_refused_says_what_the_ai_tool_gave_as_its_reason(why, told):
+    out = claude._asked_first("Bash", "run", True, why)
+    (no,) = [one for one in acts(("run", "for one in *; do ls $one; done", out, "failed")) if one["k"] == "no"]
+    assert "ae never says yes" in no["why"]
+    assert ("It said: “" + why[:9] in no["why"]) == told and ("It said" in no["why"]) == told
 
 
 def test_what_was_refused_last_does_not_say_that_it_went_on():

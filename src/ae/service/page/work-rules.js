@@ -183,8 +183,12 @@ export const REFUSED = {
   'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',
   'The owner\'s add-ons aren\'t for you.': 'Your add-ons aren\'t for whoever works on this.',
 };
-/** Why ae refused a step, or nothing if it didn't. */
-export const refusal = (step) => (step.state === 'failed' && step.out.length < 1000 && Object.entries(REFUSED).find(([words]) => step.out.includes(words))?.[1]) || '';
+/** Why ae refused a step, with the AI tool's own reason if that's there, or nothing if it didn't. */
+export function refusal(step) {
+  const why = step.state === 'failed' && step.out.length < 1000 && Object.entries(REFUSED).find(([words]) => step.out.includes(words))?.[1];
+  const its = why && /Claude Code asked because: (.+)/.exec(step.out)?.[1];
+  return its ? `${why} It said: “${its}”.` : why || '';
+}
 /** Takes what was refused out of a line of actions. Nothing is wrong and nobody has to do anything about it, so it gets a
  *  quiet line of its own, with what the agent did instead. */
 function withoutRefused(it, i, list) {
