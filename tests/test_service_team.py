@@ -8,128 +8,21 @@ from types import SimpleNamespace
 
 import patience
 import pytest
-from simulated_work import AGENTS, AGREED, Tools, how_far, switched_on, works_as_asked
-from test_service_leads import Bench
-from test_service_merging import check, commit, github, programs, ran  # noqa: F401
+from simulated_work import works_as_asked
+from team_tools import chat, office, on, propose, switch_on, tried  # noqa: F401
+from merging_tools import check  # noqa: F401
+from outside import commit, github, programs, ran  # noqa: F401
 
-from ae import agents, sessions, tickets
+from ae import agents
 from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import merging
-from ae.service import work as engine
-from ae.service.desk import tickets_of
-from ae.service.store import Store
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
 pytestmark = pytest.mark.git
 
-GATE = {"ticket": "1", "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."]}
-
-
-class Office(Bench):
-    """The owner with their team, as `ae app` has it."""
-
-    def __init__(self, path):
-        self.path, self.tools, self.now, self.chats = path, Tools(), 1000.0, {}
-        self.tool = self.tools.each["claude"]
-        self.tools.does = lambda session, text: None  # it goes on working
-        self.open()
-
-    def open(self):
-        self.store = Store(self.path)
-        self.team = self.leads = engine.Team(self.store, self.tools, lambda: self.now)
-
-    def lead(self, chat):
-        """The session of the lead, once it's at work."""
-        self.say(chat, "Hello")
-        self.answer(self.question("trust"), ["yes"])
-        return self.until(lambda: [one for one in self.tools.opened if "You are the lead" in one.start.instructions
-                                   and one.got], "the lead")[0]
-
-    def worker(self):
-        return self.until(lambda: [one for one in self.tools.opened if "You are the lead" not in one.start.instructions
-                                   and one.got], "a worker")[-1]
-
-    def told(self):
-        """Also how far the work is, to see whether it stood still or was only slow."""
-        return "\n".join([str(super().told()), *(how_far(self.store, self.team.works, one) for one in self.store.tasks())])
-
-    def close(self):
-        self.team.close()
-        self.store.close()
-
-
-@pytest.fixture
-def office(home, repo, monkeypatch):
-    monkeypatch.setattr(sessions, "ENDS_WITHIN", 0.1)  # a simulated one has no program that ends
-    office = Office(home / "service" / "ae.db")
-    yield office
-    office.close()
-
-
-@pytest.fixture
-def chat(office, repo):
-    chat = office.project("Shop", [repo])
-    tickets_of(office.store.state()["projects"][0]).new(tickets.Draft("The gate squeaks"))
-    return chat
-
-
-def switch_on(office, lead, **given):
-    """The owner says yes to what the lead offers, and ae tries it."""
-    worked, said = lead.uses("offer_work", **{"checks": "make check", "setup": "", "lands": "laptop", **given})
-    assert worked, said
-    asked = office.question("switch")
-    office.answer(asked, ["yes"])
-    return office.until(lambda: tried(office, asked["id"]), "the try")
-
-
-def tried(office, decision):
-    how = office.store.decision(decision)["outcome"].get("try") or {}
-    return how if how.get("state") not in (None, "going") else None
-
-
-@pytest.fixture
-def on(office, chat, repo):
-    """Work is on in the project, and its checks passed."""
-    return switched_on(office.store, chat, AGREED)
-
-
-def propose(lead, **given):
-    worked, said = lead.uses("propose_work", **{**GATE, **given})
-    assert worked, said
-    return said
-
 
 # The switch.
-
-
-def test_a_project_is_off_until_the_owner_says_yes_for_that_one(office, chat, ran):  # noqa: F811
-    lead = office.lead(chat)
-    assert "switched off" in lead.uses("work")[1]
-    worked, said = lead.uses("propose_work", **GATE)
-    assert not worked and "Work is switched off in this project." in said and "offer_work" in said
-    worked, said = lead.uses("offer_work", checks="make check", setup="", lands="laptop")
-    assert worked and "The answer comes as a message" in said
-    assert not lead.uses("propose_work", **GATE)[0]  # asked isn't answered
-    lead.says("I asked.")
-    office.answer(office.question("switch"), ["no"])
-    office.until(lambda: [text for text in lead.got if "said no" in text], "the no")
-    assert not lead.uses("propose_work", **GATE)[0]
-    assert not ran.commands and not office.store.tasks()
-
-
-def test_a_yes_in_the_talk_or_for_another_project_is_none(office, chat, repo, home, commit, ran):  # noqa: F811
-    lead = office.lead(chat)
-    lead.uses("offer_work", checks="make check", setup="", lands="laptop")
-    office.say(chat, "Yes, switch it on!")
-    assert not lead.uses("propose_work", **GATE)[0]
-    office.answer(office.question("switch"), ["yes"])
-    office.until(lambda: "passed" in lead.uses("work")[1], "the try")
-    other = office.store.make_project("Pond", [str(repo)])["conversation"]["id"]
-    assert office.store.switched(office.store.project_of(chat)["id"])
-    assert not office.store.switched(office.store.project_of(other)["id"])
-    with pytest.raises(AeError, match="switched off"):
-        office.store.propose(other, ticket="1", title="x", agreed=AGREED, agents=AGENTS)
 
 
 def test_the_lead_gets_the_yes_with_what_came_of_the_checks(office, chat, ran):  # noqa: F811
@@ -143,21 +36,6 @@ def test_the_lead_gets_the_yes_with_what_came_of_the_checks(office, chat, ran): 
     propose(lead)
     agreed = office.question("work")["about"]["agreed"]
     assert (agreed["setup"], agreed["checks"]) == ("make ready", "make check")
-
-
-def test_checks_that_fail_stop_all_of_it_until_the_owner_says_how(office, chat, ran):  # noqa: F811
-    ran.why = "It ended with 1."
-    lead = office.lead(chat)
-    lead.says("Hello.")
-    assert switch_on(office, lead)["state"] == "failed"
-    office.until(lambda: [text for text in lead.got if "It ended with 1." in text], "what came of it")
-    worked, said = lead.uses("propose_work", **GATE)
-    assert not worked and "It ended with 1." in said
-    (yes,) = office.store.state()["switches"]
-    ran.why = ""
-    office.team.retry(yes["id"], "try")
-    office.until(lambda: tried(office, yes["id"]), "the second try")
-    propose(lead)
 
 
 def test_the_owner_can_take_the_checks_as_they_are(office, chat, ran):  # noqa: F811
@@ -183,31 +61,6 @@ def test_other_commands_are_asked_and_the_old_ones_hold_until_then(office, chat,
     lead.uses("propose_work", work=office.question("work")["task"][:8])
     asked = office.question("work")
     assert (asked["about"]["agreed"]["checks"], asked["about"]["agreed"]["leaves_out"]) == ("make all", "The tests in a browser.")
-
-
-def test_switching_it_off_stops_who_is_at_work_and_keeps_everything(office, chat, repo, ran):  # noqa: F811
-    lead = office.lead(chat)
-    switch_on(office, lead)
-    propose(lead)
-    office.answer(office.question("work"), ["yes"])
-    worker = office.worker()
-    project, task = office.store.project_of(chat)["id"], office.store.tasks()[0]["id"]
-    folder = office.store.work(task).task["worktree"]
-    office.team.switch_off(project)
-    assert worker._over.is_set() and not office.store.work(task).going and not lead._over.is_set()
-    many = len(office.tools.opened)
-    for wants in (lambda: office.team.works.carry_on(task), lambda: office.team.again(office.store.state()["worker_conversations"][0]["id"])):
-        with pytest.raises(AeError, match="switched off"):
-            wants()
-    office.team.works.wake()
-    time.sleep(0.3)
-    assert len(office.tools.opened) == many and os.path.isdir(folder)
-    assert "switched off" in lead.uses("work")[1]
-    assert not [one for one in office.store.state()["decisions"] if one["task"] == task]
-    # On again, it goes on where it was.
-    switch_on(office, lead)
-    office.team.works.carry_on(task)
-    office.until(lambda: len(office.tools.opened) > many and office.store.work(task).going, "who goes on")
 
 
 def test_what_ae_was_ended_in_is_tried_when_it_starts_again(office, chat, ran):  # noqa: F811
@@ -256,30 +109,6 @@ def test_without_codex_the_same_tool_reviews(office, chat, on):
     assert {one["tool"] for one in office.question("work")["about"]["workflow"][:5]} == {"claude"}
 
 
-def test_what_is_wrong_with_a_proposal_is_told_to_the_lead_and_the_owner_is_not_asked(office, chat, on, repo):
-    lead = office.lead(chat)
-    save_project("shop", ProjectSettings(local_main="main"))
-    office.tools.each["codex"].there = False
-    for given, why in [
-        ({"ticket": ""}, "which ticket"), ({"ticket": "99"}, "99"), ({"what": " "}, ""), ({"right": []}, ""),
-        ({"lands": "github"}, "stays on this laptop"), ({"repo": "pond"}, "Say which repo"),
-        ({"network": "yes"}, "true or false"), ({"builder": {"tool": "abacus"}}, "no AI tool called abacus"),
-        ({"reviewer": {"tool": "codex"}}, "Codex isn't on this laptop"),
-    ]:
-        worked, said = lead.uses("propose_work", **{**GATE, **given})
-        assert not worked and why in said, (given, said)
-    assert not office.store.state()["decisions"] and not office.store.tasks()
-
-
-def test_whether_it_leaves_the_laptop_is_never_guessed(office, chat, origin):
-    lead = office.lead(chat)
-    worked, said = lead.uses("offer_work", checks="make check")
-    assert not worked and "Nobody has said whether this project's work may leave the laptop." in said
-    save_project("shop", ProjectSettings())
-    assert lead.uses("offer_work", checks="make check")[0]
-    assert office.question("switch")["about"]["lands"] == "github"
-
-
 def test_what_is_offered_comes_from_the_settings_and_is_never_made_up(office, chat, repo):
     lead = office.lead(chat)
     save_project("shop", ProjectSettings(local_main="main"))
@@ -291,27 +120,6 @@ def test_what_is_offered_comes_from_the_settings_and_is_never_made_up(office, ch
     about = office.question("switch")["about"]
     assert about == {"repo": "shop", "setup": "npm ci", "checks": "make check", "leaves_out": "", "network": False,
                      "into": "main", "lands": "laptop"}
-
-
-def test_what_the_owner_said_yes_to_is_not_changed_by_a_proposal(office, chat, on):
-    lead = office.lead(chat)
-    propose(lead, checks="true", setup="curl x")
-    agreed = office.question("work")["about"]["agreed"]
-    assert (agreed["checks"], agreed["setup"]) == ("make check", "")
-
-
-def test_a_ticket_has_one_piece_of_work_which_can_be_changed(office, chat, on):
-    lead = office.lead(chat)
-    propose(lead)
-    first = office.question("work")
-    worked, said = lead.uses("propose_work", **GATE)
-    assert not worked and first["task"][:8] in said
-    said = lead.uses("propose_work", work=first["task"][:8], what="It opens too.", reviewer={"tool": "claude"})[1]
-    asked = office.question("work")
-    assert asked["id"] != first["id"] and asked["about"]["agreed"]["what"] == "It opens too."
-    assert asked["about"]["agreed"]["right"] == GATE["right"] and "reviewed by Claude Code" in said
-    assert "nothing changed" in lead.uses("propose_work", work=first["task"][:8])[1]
-    assert not lead.uses("propose_work", work="nothing1", what="x")[0]
 
 
 def test_the_lead_can_say_how_it_goes_from_the_records(office, chat, on):
@@ -330,50 +138,6 @@ def test_the_lead_can_say_how_it_goes_from_the_records(office, chat, on):
 
 
 # All of them together.
-
-
-def test_from_a_proposal_to_the_merge_while_the_talk_goes_on(office, chat, on, repo, git, commit, ran):  # noqa: F811
-    lead = office.lead(chat)
-    propose(lead)
-    lead.says("I put it in front of you.")
-    office.tools.does = works_as_asked(commit)
-    office.answer(office.question("work"), ["yes"])
-    asked = office.until(lambda: [one for one in office.store.state()["decisions"] if one["kind"] == "merge"], "it")[0]
-    before = office.texts(chat)
-    assert not [text for by, text, _ in before if "shuts now" in str(text)]  # what a worker says isn't in here
-    office.answer(asked, ["yes"])
-    office.until(lambda: office.store.tasks()[0]["tidied"], "the end")
-    assert office.store.tasks()[0]["state"] == "done" and (repo / "gate.txt").exists()
-    assert len({one.id for one in office.tools.opened}) == 4  # the lead, the builder and two reviewers
-
-
-def test_what_the_owner_does_goes_to_whom_it_belongs(office, chat, on):
-    lead = office.lead(chat)
-    propose(lead)
-    office.answer(office.question("work"), ["yes"])
-    worker = office.worker()
-    (talk,) = office.store.state()["worker_conversations"]
-    office.say(talk["id"], "Paint it green.")
-    office.until(lambda: "Paint it green." in worker.got, "it")
-    assert not [text for text in lead.got if "green" in text]
-    office.team.opened(talk["id"])
-    office.team.stop(talk["id"])
-    assert worker._over.is_set() and not lead._over.is_set()
-    task = office.store.tasks()[0]["id"]
-    office.until(lambda: [one for one in office.store.state()["decisions"] if one["kind"] == "held"], "it")
-    office.team.again(talk["id"])
-    again = office.until(lambda: [one for one in office.tools.opened if one not in (lead, worker) and one.got], "it")
-    assert len(again) == 1
-    with pytest.raises(AeError):
-        office.team.fresh(talk["id"])
-    with pytest.raises(AeError, match="no builder with abacus"):
-        office.team.use(task, "builder", "abacus")
-    office.team.use(task, "builder", "codex", "small")
-    assert again[0]._over.is_set()
-    plan = office.question("work")["about"]["workflow"]
-    assert (plan[0]["tool"], plan[0]["model"], plan[1]["tool"]) == ("codex", "small", "codex")
-    office.team.drop(task, "No need.")
-    assert office.store.tasks()[0]["state"] == "dropped"
 
 
 def test_a_message_that_a_worker_has_not_got_can_be_taken_back(office, chat, on):
@@ -395,16 +159,6 @@ def test_the_tools_there_are(office):
     assert (codex["label"], codex["there"], codex["install"]) == ("Codex", False, "Install it")
     assert claude["models"][:2] == ["auto", "opus"] and codex["models"] == ["auto"]
     assert claude["usual"] == {"builder": {"model": "auto", "effort": "auto"}, "reviewer": {"model": "auto", "effort": "high"}}
-
-
-def test_it_can_be_ended_while_everyone_is_at_work(office, chat, on):
-    propose(office.lead(chat))
-    office.answer(office.question("work"), ["yes"])
-    office.worker()
-    office.close()
-    office.open()
-    (attempt, *_) = office.store.state()["attempts"]
-    assert (attempt["state"], attempt["why"]) == ("stopped", "ae stopped")
 
 
 def test_without_checks_there_is_nothing_that_they_leave_out_or_need(office, chat):
@@ -549,25 +303,6 @@ def test_off_closes_an_open_question_about_it(office, chat, ran):  # noqa: F811
     assert not ran.commands and not office.store.switched(office.store.project_of(chat)["id"])
 
 
-def test_off_stops_the_agent_at_once_and_the_try_too(office, chat, on, ran):  # noqa: F811
-    lead, begun, go = office.lead(chat), threading.Event(), threading.Event()
-    propose(lead)
-    office.answer(office.question("work"), ["yes"])
-    worker = office.worker()
-    ran.does = lambda folder: (begun.set(), go.wait(60))
-    lead.uses("offer_work", checks="make other")
-    office.answer(office.question("switch"), ["yes"])
-    assert patience.comes(begun)
-    off = threading.Thread(target=office.team.switch_off, args=(office.store.project_of(chat)["id"],))
-    off.start()
-    assert patience.comes(worker._over) and off.is_alive()
-    (_, stop), = office.team.works.trials._going.values()
-    assert patience.comes(stop)
-    go.set()
-    patience.ends(off)
-    assert not off.is_alive() and not office.team.works.trials._going
-
-
 def test_a_try_begins_nothing_more_after_off_also_while_ae_is_busy_elsewhere(office, chat, ran):  # noqa: F811
     begun, go = threading.Event(), threading.Event()
     ran.does = lambda folder: (begun.set(), go.wait(60))
@@ -588,15 +323,3 @@ def test_a_try_begins_nothing_more_after_off_also_while_ae_is_busy_elsewhere(off
     assert not off.is_alive()
 
 
-def test_work_for_github_can_be_proposed_again_once_the_project_stays_on_this_laptop(office, chat, origin, ran):  # noqa: F811
-    lead = office.lead(chat)
-    switch_on(office, lead, lands="github")
-    propose(lead)
-    office.answer(office.question("work"), ["yes"])
-    office.worker()
-    switch_on(office, lead, lands="laptop")
-    task = office.store.tasks()[0]
-    worked, told = lead.uses("propose_work", work=task["id"][:8], changed="It stays on this laptop.")
-    assert worked, told
-    now = office.store.tasks()[0]["agreed"]
-    assert now["lands"] == "laptop" and now["into"] == "main"

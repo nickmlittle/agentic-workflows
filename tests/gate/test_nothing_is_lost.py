@@ -222,6 +222,35 @@ def test_other_changes_of_the_owner_stay_as_they_are_through_a_merge(world, git,
     assert (repo / "readme.txt").read_text() == (repo / "notes.txt").read_text() == "mine\n"
 
 
+# What ae puts right before a worktree goes
+
+
+def test_an_env_file_is_kept_in_the_main_folder_only_where_there_is_none_and_git_ignores_it(merged):
+    tree, _ = merged
+    (tree.folder / ".env").write_text("KEY=another\n", encoding="utf-8")
+    with pytest.raises(AeError, match="has a file called"):
+        worktrees._keep_env_file(tree, ".env", ".env")
+    assert (tree.main / ".env").read_text(encoding="utf-8") == "KEY=made-up\n"
+    with pytest.raises(AeError, match="doesn't ignore"):
+        worktrees._keep_env_file(tree, ".env", "env.txt")
+    assert not (tree.main / "env.txt").exists()
+    worktrees._keep_env_file(tree, ".env", ".env.from-login")
+    assert (tree.main / ".env.from-login").read_text(encoding="utf-8") == "KEY=another\n"
+
+
+def test_what_may_hold_secrets_is_never_committed_with_the_rest(merged, git):
+    tree, _ = merged
+    (tree.folder / "notes.txt").write_text("x", encoding="utf-8")
+    looked = []
+    worktrees.look_everywhere(lambda news: looked.append(news.found))
+    found = next(one for one in looked if one and one.tree.folder == tree.folder)
+    (tree.folder / "server.pem").write_text("made up", encoding="utf-8")  # since it looked
+    tip = git("rev-parse", "HEAD", cwd=tree.folder)
+    with pytest.raises(AeError, match="secrets"):
+        worktrees._commit_all(found)
+    assert git("rev-parse", "HEAD", cwd=tree.folder) == tip and not git("diff", "--cached", "--name-only", cwd=tree.folder)
+
+
 # What an agent left, and what the owner never saw
 
 

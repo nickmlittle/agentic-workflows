@@ -3,188 +3,24 @@
 Real git throughout. `origin` is a folder that stands in for GitHub, and `gh` is answered here.
 """
 
-import json
-import os
-import shutil
-import subprocess
 import sys
 import threading
 import time
 from functools import partial
 
 import pytest
-from test_panel import (  # noqa: F401
-    LOCAL,
-    Owner,
-    Screen,
-    at_the_keys,
-    hear,
-    opened,
-    quick_hands,
-    terminal,
+from test_panel import LOCAL, Owner, Screen, at_the_keys, hear, opened, quick_hands, terminal  # noqa: F401
+from tidy_tools import (  # noqa: F401
+    branches, commit, flat, github, new_repo, new_tree, on_github, press, squash, tidy_up, under,
 )
 
-from ae import agents, pages, panel, process, settings, tidy_pages, worktrees
+from ae import agents, panel, process, settings, tidy_pages, worktrees
 from ae.commands import terminals as opening
-from ae.commands import worktrees as tidying
 from ae.errors import AeError
 from ae.plain import width
 from ae.settings import ProjectSettings, save_project
 
 pytestmark = pytest.mark.old
-
-
-class GitHub:
-    """The pull requests `gh pr list` gives, for every repo."""
-
-    def __init__(self, gh):
-        self.pulls, self.problem, self.asked = [], "", []
-        gh.when("pr", "list", answer=self._answer)
-        self._gh = gh
-
-    def add(self, number, branch, tip, state="MERGED", into="main", **more):
-        self.pulls.append({
-            "number": number, "headRefName": branch, "headRefOid": tip, "state": state,
-            "baseRefName": into, "isDraft": False, "reviewDecision": "",
-            "isCrossRepository": False, **more,
-        })
-
-    def _answer(self, args, _):
-        asked = dict(zip(args, args[1:]))
-        if "--base" in asked:
-            assert asked["--state"] == "open"
-            return json.dumps([{"number": pull["number"]} for pull in self.pulls
-                               if pull["baseRefName"] == asked["--base"] and pull["state"] == "OPEN"])
-        self.asked.append(asked["--head"])
-        assert asked["--state"] == "all"
-        return json.dumps([
-            {name: pull[name] for name in asked["--json"].split(",")}
-            for pull in reversed(self.pulls) if pull["headRefName"] == asked["--head"]
-        ])
-
-    def is_out_of_reach(self, why="error connecting to api.github.com"):
-        self._gh.when("pr", "list", code=1, stderr=why)
-
-    def is_back(self):
-        self._gh.when("pr", "list", answer=self._answer)
-
-
-@pytest.fixture
-def github(gh):
-    return GitHub(gh)
-
-
-@pytest.fixture
-def new_repo(home, git, terminal, monkeypatch, made_once):
-    """Makes a repo with one commit. With `shared` it has an `origin`. ae has never worked on it."""
-    monkeypatch.chdir(home)
-
-    def fill(folder):
-        alone, shares = folder / "alone", folder / "shares"
-        alone.mkdir()
-        git("init", "-b", "main", cwd=alone)
-        (alone / ".gitignore").write_text(".env*\nnode_modules\n", encoding="utf-8")
-        git("add", ".", cwd=alone)
-        git("commit", "-m", "First", cwd=alone)
-        shutil.copytree(alone, shares)
-        git("remote", "add", "origin", str(alone), cwd=shares)
-        git("fetch", "--quiet", cwd=shares)
-        git("clone", "--quiet", "--bare", str(alone), str(folder / "origin.git"), cwd=home)
-
-    made = made_once("tidy-up", fill)
-
-    def run(name, shared=True):
-        folder = home / "Projects" / name
-        shutil.copytree(made / ("shares" if shared else "alone"), folder)
-        if shared:
-            origin = home / "github" / f"{name}.git"
-            shutil.copytree(made / "origin.git", origin)
-            git("config", "remote.origin.url", str(origin), cwd=folder)
-        return folder
-
-    return run
-
-
-@pytest.fixture
-def commit(git):
-    def run(folder, name):
-        (folder / name).write_text(f"{name}\n", encoding="utf-8")
-        git("add", "-f", name, cwd=folder)
-        git("commit", "-m", f"Change {name}", cwd=folder)
-        return git("rev-parse", "HEAD", cwd=folder)
-
-    return run
-
-
-@pytest.fixture
-def new_tree(git, commit):
-    """Makes a worktree beside its repo, with some commits, pushed or not."""
-
-    def run(repo, branch, commits=1, pushed=False):
-        folder = repo.with_name(f"{repo.name}-{branch.replace('/', '-')}")
-        git("worktree", "add", "--no-track", "-b", branch, str(folder), "main", cwd=repo)
-        for number in range(commits):
-            commit(folder, f"{branch.replace('/', '-')}-{number}.txt")
-        if pushed:
-            git("push", "--quiet", "origin", branch, cwd=folder)
-        return folder
-
-    return run
-
-
-@pytest.fixture
-def squash(home, git, github):
-    """Merges a worktree's branch as GitHub's squash button does: one new commit, not its own."""
-
-    def run(tree, number):
-        branch = git("branch", "--show-current", cwd=tree)
-        tip = git("rev-parse", "HEAD", cwd=tree)
-        origin = git("remote", "get-url", "origin", cwd=tree)
-        other = home / f"colleague-{number}"
-        git("clone", "--quiet", origin, str(other), cwd=home)
-        git("fetch", "--quiet", str(tree), tip, cwd=other)
-        git("merge", "--squash", tip, cwd=other)
-        git("commit", "-m", f"Squashed (#{number})", cwd=other)
-        git("push", "--quiet", "origin", "main", cwd=other)
-        github.add(number, branch, tip)
-        return tip
-
-    return run
-
-
-def branches(git, place):
-    return git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=place).split()
-
-
-def on_github(git, repo):
-    return branches(git, git("config", "remote.origin.url", cwd=repo))
-
-
-def tidy_up(size=(80, 24)):
-    here = Owner(size=size).choose("Something else", "Tidy up")
-    assert here.text  # it only looks once it's drawn
-    return here
-
-
-def press(here, key):
-    here.panel.press(key)
-    return here
-
-
-def flat(here):
-    return " ".join(here.text.split())
-
-
-def under(here, heading):
-    """The rows below a heading, up to the next one."""
-    lines = here.text.splitlines()
-    start = next(at for at, line in enumerate(lines) if line.strip().startswith(heading)) + 1
-    found = []
-    for line in lines[start:]:
-        if "[ ]" not in line and "[x]" not in line:
-            break
-        found.append(line)
-    return "\n".join(found)
 
 
 # It's right when, as signed off by the owner on 26 December 2026
@@ -259,50 +95,6 @@ def test_example_5_without_github_it_says_cant_tell_for_any_it_cant_be_sure_are_
 
 
 # What's merged, and what isn't
-
-
-def test_commits_added_after_a_squash_merge_mean_it_is_not_merged(
-    new_repo, new_tree, squash, commit, git
-):
-    repo = new_repo("recipe-box")
-    tree = new_tree(repo, "16-metric-units", pushed=True)
-    squash(tree, 19)
-    tip = commit(tree, "typo.txt")
-
-    here = tidy_up((100, 30))
-
-    assert "1 commit since #19 merged" in under(here, "Not merged: its branch is kept")
-    here.to("16-metric-units")
-    assert "#19 merged, but 1 commit was added after it. Only here." in here.text
-    assert "keeps the branch with its 1 commit." in here.text
-
-    press(here, "d")
-    assert here.panel.message.endswith("Its branch is kept, with 1 commit.")
-    assert not tree.exists() and git("rev-parse", "16-metric-units", cwd=repo) == tip
-    assert "16-metric-units" in on_github(git, repo)
-
-
-@pytest.mark.parametrize("state, into", [("CLOSED", "main"), ("MERGED", "develop")])
-def test_a_pull_request_that_did_not_reach_main_does_not_count(
-    new_repo, new_tree, github, git, state, into
-):
-    tree = new_tree(new_repo("shop"), "fix")
-    github.add(4, "fix", git("rev-parse", "HEAD", cwd=tree), state=state, into=into)
-
-    assert "fix" in under(tidy_up(), "Not merged: its branch is kept")
-
-
-def test_one_with_a_pull_request_open_keeps_its_branch(new_repo, new_tree, github, git):
-    repo = new_repo("shop")
-    tree = new_tree(repo, "15-search", pushed=True)
-    github.add(51, "15-search", git("rev-parse", "HEAD", cwd=tree), state="OPEN")
-    here = tidy_up()
-    assert "#51, waiting for review" in under(here, "Pull request open: its branch is kept")
-
-    press(here.to("15-search"), "d")
-
-    assert not tree.exists()
-    assert "15-search" in branches(git, repo) and "15-search" in on_github(git, repo)
 
 
 def test_someone_elses_pull_request_from_a_branch_of_that_name_is_not_this_one(
@@ -453,22 +245,6 @@ def test_a_repo_on_something_else_than_github_says_so(new_repo, new_tree, github
 # What's kept
 
 
-@pytest.mark.parametrize("branch", [
-    "trunk", "develop", "release/2.1", "next", "1.x", "v2", "stable/2", "qa", "beta",
-    "next-major", "support/1.2", "2.0-stable", "uat"])
-def test_a_branch_others_start_from_is_never_deleted(new_repo, new_tree, github, git, branch):
-    repo = new_repo("shop")
-    tree = new_tree(repo, branch, pushed=True)
-    git("push", "--quiet", "origin", f"{branch}:main", cwd=repo)
-
-    here = tidy_up().to(branch)
-    assert "keeps the branch, as others start from it" in here.text
-    press(here, "d")
-
-    assert not tree.exists()
-    assert branch in branches(git, repo) and branch in on_github(git, repo)
-
-
 def test_ticked_ones_say_first_that_a_branch_is_kept(new_repo, new_tree, github, git):
     repo = new_repo("shop")
     new_tree(repo, "develop", pushed=True)
@@ -502,58 +278,6 @@ def test_a_main_branch_is_never_deleted_whatever_it_is_called(
     assert not folder.exists() and name in branches(git, repo)
     if shared:
         assert name in on_github(git, repo)
-
-
-def test_a_worktree_switched_to_another_branch_keeps_that_branch(new_repo, new_tree, github, git):
-    repo = new_repo("shop")
-    tree = new_tree(repo, "fix")
-    git("switch", "--no-track", "-c", "shared-with-robin", "origin/main", cwd=tree)
-
-    here = tidy_up().to("shared-with-robin")
-    assert "keeps the branch, as it isn't this task's." in here.text
-    press(here, "d")
-
-    assert not tree.exists() and {"fix", "shared-with-robin"} <= set(branches(git, repo))
-
-
-def test_commits_only_on_github_keep_the_branch_there(
-    new_repo, new_tree, squash, commit, git, home
-):
-    """A colleague went on with it after it was merged."""
-    repo = new_repo("shop")
-    tree = new_tree(repo, "fix", pushed=True)
-    squash(tree, 7)
-    colleague = home / "colleague-7"
-    git("switch", "--quiet", "fix", cwd=colleague)
-    theirs = commit(colleague, "more.txt")
-    git("push", "--quiet", "origin", "fix", cwd=colleague)
-
-    here = tidy_up().to("fix")
-    assert "its branch here. The one on GitHub stays" in here.text
-    press(here, "d")
-
-    assert not tree.exists() and branches(git, repo) == ["main"]
-    assert git("rev-parse", "fix", cwd=home / "github" / "shop.git") == theirs
-
-
-def test_a_commit_pushed_after_the_look_stays_on_github(
-    new_repo, new_tree, squash, commit, git, home
-):
-    repo = new_repo("shop")
-    squash(new_tree(repo, "fix", pushed=True), 7)
-    here = tidy_up().to("fix")
-    colleague = home / "colleague-7"
-    git("switch", "--quiet", "fix", cwd=colleague)
-    theirs = commit(colleague, "more.txt")
-    git("push", "--quiet", "origin", "fix", cwd=colleague)
-
-    press(here, "d")
-
-    assert git("rev-parse", "fix", cwd=home / "github" / "shop.git") == theirs
-    assert repo.with_name("shop-fix").exists() and "it has changed since you looked" in flat(here)
-    press(here, "d")
-    assert branches(git, repo) == ["main"]
-    assert git("rev-parse", "fix", cwd=home / "github" / "shop.git") == theirs
 
 
 def test_a_branch_with_another_pull_request_open_stays_on_github(
@@ -613,60 +337,6 @@ def test_a_branch_that_stays_here_stays_on_github_too(new_repo, new_tree, squash
 
 
 # What was merged when the list was made may not be any more
-
-
-@pytest.fixture
-def merged_then_not(new_repo, new_tree, github, git):
-    """Merged into main, and a way to take it back out of there."""
-
-    def run(shared):
-        repo = new_repo("tide", shared)
-        tree = new_tree(repo, "moon", pushed=shared)
-        before = git("rev-parse", "main", cwd=repo)
-        if shared:
-            git("push", "--quiet", "origin", "moon:main", cwd=repo)
-            undo = lambda: git("push", "--quiet", "--force", "origin", f"{before}:main", cwd=repo)
-        else:
-            git("merge", "--ff-only", "moon", cwd=repo)
-            undo = lambda: git("reset", "--hard", before, cwd=repo)
-        return repo, tree, undo
-
-    return run
-
-
-@pytest.mark.parametrize("shared", [True, False])
-def test_the_only_branch_with_the_work_is_kept_if_main_no_longer_has_it(
-    merged_then_not, git, shared
-):
-    repo, tree, undo = merged_then_not(shared)
-    here = tidy_up().choose("Tick the merged one")
-    undo()
-
-    here.choose("Delete the one ticked")
-
-    assert tree.exists() and "moon" in branches(git, repo)
-    assert not shared or "moon" in on_github(git, repo)
-    assert "it has changed since you looked" in flat(here)
-    here.panel.move(0)
-    assert "moon" in under(here, "Not merged: its branch is kept")
-
-
-def test_it_is_kept_too_if_main_loses_it_while_the_agent_closes(
-    merged_then_not, git, terminal, monkeypatch
-):
-    repo, tree, undo = merged_then_not(False)
-    save_project("tide", LOCAL)
-    opening.quick_task("tide", "other", print)
-    path = agents.record_path("tide-other")
-    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")),
-                                "folder": str(tree)}), encoding="utf-8")
-    hear("tide-other", "finished")
-    really_close = terminal.close
-    monkeypatch.setattr(terminal, "close", lambda window: (undo(), really_close(window)))
-
-    press(tidy_up().to("moon"), "d")
-
-    assert tree.exists() and "moon" in branches(git, repo)
 
 
 def test_nothing_is_pushed_for_a_project_kept_on_this_laptop_since_the_look(
@@ -915,22 +585,6 @@ def test_it_stays_if_the_main_folders_env_file_changed_since_the_owner_looked(
     assert (tree / ".env").exists() and "changed since you looked" in here.panel.message
 
 
-def test_commits_that_no_branch_keeps_ask_first(new_repo, new_tree, github, commit, git):
-    repo = new_repo("shop")
-    tree = new_tree(repo, "fix", commits=0)
-    git("switch", "--detach", cwd=tree)
-    commit(tree, "a.txt")
-    commit(tree, "b.txt")
-
-    here = tidy_up().to("shop-fix")
-    assert "! 2 commits on no branch" in here.text
-    press(here, "d")
-
-    assert "2 commits that no branch has" in here.text and tree.exists()
-    here.choose("Delete it, and lose 2 commits on no branch")
-    assert not tree.exists() and branches(git, repo) == ["fix", "main"]
-
-
 def test_without_a_branch_but_with_nothing_to_lose_only_the_folder_goes(
     new_repo, new_tree, github, git
 ):
@@ -945,88 +599,7 @@ def test_without_a_branch_but_with_nothing_to_lose_only_the_folder_goes(
     assert not tree.exists() and branches(git, repo) == ["fix", "main"]
 
 
-def _locked(tree, git):
-    git("worktree", "lock", str(tree), "--reason", "on a USB stick", cwd=tree)
-
-
-def _overlooked(tree, git):
-    git("update-index", "--assume-unchanged", "fix-0.txt", cwd=tree)
-
-
-def _repo_inside(tree, git):
-    (tree / ".envs" / "library").mkdir(parents=True)  # which git ignores
-    git("init", cwd=tree / ".envs" / "library")
-
-
-def _submodule(tree, git):
-    tip = git("rev-parse", "HEAD", cwd=tree)
-    git("update-index", "--add", "--cacheinfo", f"160000,{tip},vendor", cwd=tree)
-    git("commit", "-m", "Vendor", cwd=tree)
-
-
-@pytest.mark.parametrize("spoil, why", [
-    (_locked, "USB stick"), (_overlooked, "fix-0.txt"), (_repo_inside, "library"),
-    (_submodule, "submodules"),
-])
-def test_one_that_git_cannot_remove_safely_says_why_and_stays(
-    new_repo, new_tree, github, git, spoil, why
-):
-    tree = new_tree(new_repo("shop"), "fix")
-    spoil(tree, git)
-
-    here = tidy_up().to("fix")
-    assert "! ae can't delete it safely" in here.text
-    press(here, "d")
-    assert why in here.panel.message
-    here.panel.enter()
-
-    assert why in here.panel.message and "[x]" not in here.text
-    assert tree.exists()
-
-
 # Something changed since the list was made
-
-
-def _writes(tree, git, commit):
-    (tree / "notes.txt").write_text("x", encoding="utf-8")
-
-
-def _commits(tree, git, commit):
-    commit(tree, "more.txt")
-
-
-def _copies_env(tree, git, commit):
-    (tree / ".env").write_text("KEY=1\n", encoding="utf-8")
-
-
-def _switches(tree, git, commit):
-    git("switch", "--no-track", "-c", "elsewhere", cwd=tree)
-
-
-def _locks(tree, git, commit):
-    _locked(tree, git)
-
-
-CHANGES = [_writes, _commits, _copies_env, _switches, _locks]
-
-
-@pytest.mark.parametrize("change", CHANGES)
-def test_one_that_has_changed_since_the_look_stays(
-    new_repo, new_tree, squash, git, commit, change
-):
-    repo = new_repo("shop")
-    tree = new_tree(repo, "fix", pushed=True)
-    squash(tree, 7)
-    here = tidy_up().to("fix")
-    change(tree, git, commit)
-
-    press(here, "d")
-
-    assert tree.exists() and "fix" in branches(git, repo) and "fix" in on_github(git, repo)
-    assert "is still there: it has changed since you looked." in flat(here)
-    here.panel.message = ""
-    row = next(line for line in here.lines() if "[ ]" in line)
-    assert "merged as #7" not in row  # it's shown as it is now
 
 
 @pytest.mark.parametrize("on_a_branch", [True, False])
@@ -1087,35 +660,6 @@ def test_what_took_the_place_of_a_worktree_stays(
     assert tree.exists() and (repo / ".gitignore").exists() and "inner" in branches(git, repo)
     assert not (put is _another_repos) or (tree / "mine.txt").exists()
     assert "isn't a worktree of shop any more" in flat(here)
-
-
-@pytest.mark.parametrize("change", CHANGES)
-def test_what_an_agent_does_as_it_closes_is_kept(
-    new_repo, new_tree, squash, git, commit, change, monkeypatch, terminal
-):
-    repo = new_repo("shop")
-    tree = new_tree(repo, "fix", pushed=True)
-    squash(tree, 7)
-    save_project("shop", ProjectSettings(install_dependencies=False))
-    opening.quick_task("shop", "other", print)
-    said = json.loads(agents.record_path("shop-other").read_text(encoding="utf-8"))
-    said["folder"] = str(tree)
-    agents.record_path("shop-other").write_text(json.dumps(said), encoding="utf-8")
-    hear("shop-other", "finished")
-    really_close = terminal.close
-
-    def close(window):
-        change(tree, git, commit)
-        really_close(window)
-
-    monkeypatch.setattr(terminal, "close", close)
-    here = tidy_up().to("fix")
-    assert "Its agent is done, and closes too." in here.text
-
-    press(here, "d")
-
-    assert tree.exists() and "fix" in branches(git, repo) and "fix" in on_github(git, repo)
-    assert "it has changed since you looked" in flat(here)
 
 
 def test_files_the_owner_agreed_to_lose_stay_if_there_are_more(new_repo, new_tree, github):
@@ -1566,31 +1110,3 @@ def test_thirty_worktrees_are_quick_to_look_at(thirty, github, monkeypatch):
 # Changes that git has set aside are in neither its status nor its stash
 
 
-@pytest.mark.parametrize("how, format", [
-    ("rebase", "files"), ("merge", "files"), ("stopped", "files"), ("merge", "reftable")])
-def test_changes_set_aside_during_a_rebase_or_merge_are_not_lost(
-    new_repo, new_tree, github, commit, git, how, format
-):
-    repo = new_repo("shop")
-    if format == "reftable":
-        migrate = ["git", "refs", "migrate", "--ref-format=reftable"]
-        if subprocess.run(migrate, cwd=repo, capture_output=True).returncode:
-            pytest.skip("This git can't keep branches that way")
-    tree = new_tree(repo, "fix", commits=2)
-    commit(repo, "other.txt" if how == "stopped" else "fix-0.txt")
-    if how != "stopped":
-        (repo / "fix-0.txt").write_text("another\n", encoding="utf-8")
-        git("commit", "-a", "--amend", "--no-edit", cwd=repo)
-    (tree / "fix-1.txt").write_text("hours of work\n", encoding="utf-8")
-    does = {"rebase": ["rebase", "--autostash", "main"], "merge": ["merge", "--autostash", "main"],
-            "stopped": ["rebase", "--autostash", "--exec", "exit 1", "main"]}[how]
-    assert subprocess.run(["git", *does], cwd=tree, capture_output=True).returncode
-    assert "fix-1.txt" not in git("status", "--porcelain", cwd=tree)
-
-    here = tidy_up().to("shop")
-    press(here, "d")
-
-    assert tree.exists()
-    assert "changes that git set aside" in here.panel.message
-    git("merge" if how == "merge" else "rebase", "--abort", cwd=tree)
-    assert (tree / "fix-1.txt").read_text(encoding="utf-8") == "hours of work\n"

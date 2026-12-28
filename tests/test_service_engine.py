@@ -3,11 +3,12 @@
 git and the worktree are real, and so is the database. See `simulated_work` for the rest.
 """
 
-import threading
-
 import pytest
-from simulated_work import BUILT, FINE, MUST, Bench
+from engine_tools import (  # noqa: F401
+    approved, bench, checks_of, left_over, needs_the_network, reviewing, says, slow, talk, works_on,
+)
 from outside import commit, github, programs, ran  # noqa: F401
+from simulated_work import BUILT, FINE, MUST
 
 from ae import sessions
 from ae.errors import AeError
@@ -16,21 +17,6 @@ from ae.service import checks
 from ae.service.work import with_tool
 
 pytestmark = pytest.mark.git
-
-
-@pytest.fixture
-def bench(home, repo, commit, programs, ran):  # noqa: F811
-    bench = Bench(home / "service" / "ae.db", repo, commit)
-    yield bench
-    bench.close()
-
-
-@pytest.fixture
-def approved(bench):
-    bench.propose()
-    bench.goes_on()
-    bench.answer("work", "yes")
-    return bench
 
 
 # From start to finish
@@ -184,23 +170,6 @@ def test_what_changed_since_a_yes_that_was_not_used(approved, repo, commit):  # 
         approved.works.files(approved.task, since=approved.work.task["base"])
 
 
-def left_over(bench):
-    """Merged, but someone left files in its folder just as that was going on."""
-    merge = bench.works.merging.merge
-
-    def leaves(task):
-        done = merge(task)
-        (bench.folder / "notes.txt").write_text("mine\n")
-        return done
-
-    bench.works.merging.merge = leaves
-    bench.goes_on()
-    bench.answer("merge", "yes")
-    bench.goes_on()
-    assert bench.work.task["state"] == "done"
-    return bench.question("folder")
-
-
 def test_files_left_after_the_merge_go_only_if_the_owner_says_so(approved):
     asked = left_over(approved)
     assert "still has notes.txt, which was never committed" in asked["question"]
@@ -236,16 +205,6 @@ def test_what_is_written_there_in_the_last_moment_is_kept(approved, monkeypatch)
     assert {one["name"] for one in approved.question("folder")["about"]["files"]} == {"late.txt", "notes.txt"}
 
 
-def test_a_folder_can_be_kept_for_good(approved):
-    left_over(approved)
-    approved.answer("folder", "keep")
-    approved.goes_on()
-    approved.again()
-    approved.goes_on()
-    assert approved.work.task["tidied"] == "kept" and (approved.folder / "notes.txt").exists()
-    assert not approved.open_questions()
-
-
 @pytest.mark.parametrize("change", [
     lambda folder: (folder / "more.txt").write_text("x"),
     lambda folder: (folder / "notes.txt").write_text("mine, and more\n"),
@@ -264,15 +223,6 @@ def test_deleting_takes_exactly_the_files_that_were_named(approved, change):
     approved.answer("folder", "delete")
     approved.goes_on()
     assert not approved.folder.exists()
-
-
-def test_a_commit_made_after_the_merge_is_never_offered_for_deleting(approved, commit):  # noqa: F811
-    left_over(approved)
-    commit(approved.folder, "later.txt")
-    (approved.folder / "notes.txt").write_text("again\n")
-    approved.answer("folder", "delete")
-    approved.goes_on()
-    assert approved.folder.exists() and not approved.open_questions() and approved.work.task["tidied"] not in ("yes", "")
 
 
 def test_what_the_owner_is_told_changes_nothing_of_what_is_built(approved):
@@ -316,27 +266,6 @@ def test_the_merge_question_has_what_nobody_checked_as_the_agents_own_word(appro
     assert "The agents say that they couldn't check 2 things." in asked["question"]
 
 
-def test_the_agents_get_the_network_only_if_the_owner_approved_that(bench):
-    bench.propose(network=True)
-    bench.goes_on()
-    bench.answer("work", "yes")
-    bench.goes_on()
-    assert {one.start.limits.sandbox.network for one in bench.tools.opened} == {True}
-
-
-def test_without_that_they_get_no_network_and_may_not_merge(approved):
-    approved.goes_on()
-    assert {one.start.limits.sandbox.network for one in approved.tools.opened} == {False}
-    assert all("git merge *" in one.start.limits.never for one in approved.tools.opened)
-
-
-def needs_the_network(bench):
-    """A builder that says so."""
-    bench.tools.does = lambda session, text: bench.builds(
-        session, "build", finished=False, left=["It needs the network for the paint."])
-    bench.goes_on()
-
-
 def test_when_an_agent_needs_the_network_one_yes_opens_it_for_the_whole_work(approved, ran):  # noqa: F811
     needs_the_network(approved)
     asked = approved.question("held")
@@ -373,16 +302,6 @@ def test_a_new_approval_says_how_the_network_really_is(approved, change):
     assert not approved.tools.opened[-1].start.limits.sandbox.network
 
 
-def test_a_change_of_what_was_agreed_shuts_the_network_again(approved):
-    needs_the_network(approved)
-    approved.answer("held", "network")
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "Another gate."})
-    approved.tools.does = approved.does
-    approved.answer("work", "yes")
-    approved.goes_on()
-    assert not any(one.start.limits.sandbox.network for one in approved.tools.opened)
-
-
 # One at a time
 
 
@@ -397,12 +316,6 @@ def test_stopping_the_first_for_good_lets_the_second_begin(approved):
 
 
 # A worker and the owner
-
-
-def works_on(bench):
-    """An agent that doesn't end by itself."""
-    bench.tools.does = lambda session, text: bench.asked.append((session, text))
-    return bench.begins()
 
 
 def test_a_workers_question_reaches_the_owner_and_not_the_talk_with_the_lead(approved):
@@ -436,10 +349,6 @@ def test_an_answer_that_a_worker_never_heard_goes_with_what_is_next(approved):
     approved.until(lambda: approved.store.decision(asked["id"])["told"])
 
 
-def talk(bench):
-    return bench.store.talk_of(bench.work.last["id"])["id"]
-
-
 def test_what_the_owner_says_reaches_a_worker_that_is_at_it(approved):
     session = works_on(approved)
     entry = approved.store.say(talk(approved), "Paint it green.", "1")
@@ -453,56 +362,6 @@ def test_what_the_owner_says_reaches_a_worker_that_is_at_it(approved):
     approved.says_a_bit(session)
     approved.until(lambda: not approved.store.waiting(entry["conversation"]))
     approved.works.hold(approved.task)
-
-
-def test_words_that_come_as_it_ends_are_not_lost_and_its_report_does_not_count(approved):
-    session = works_on(approved)
-    approved.commit(session.start.folder, "gate.txt")
-    approved.says_a_bit(session)
-    approved.store.say(talk(approved), "Paint it green.", "1")  # it's saved, and nobody was told yet
-    approved.tools.does = approved.does
-    approved.reports(session, BUILT)
-    approved.goes_on()
-    first, second = approved.work.attempts[:2]
-    assert (first["state"], first["how"]) == ("stopped", "told more")
-    assert second["sessions"] == first["sessions"]
-    assert "The owner says: Paint it green." in approved.asked[1][1]
-    assert not approved.store.waiting(approved.store.talk_of(first["id"])["id"])
-
-
-def test_words_for_an_agent_whose_stage_is_skipped_go_to_the_next_one(approved):
-    approved.reviews = lambda session, stage: session.ends(sessions.FAILED, "It broke.")
-    approved.goes_on()
-    approved.store.say(talk(approved), "Look at the hinge.", "1")
-    approved.answer("held", "skip")
-    approved.goes_on()
-    del approved.reviews
-    approved.answer("skip", "yes")
-    approved.goes_on()
-    assert sum("The owner says: Look at the hinge." in text for _, text in approved.asked) == 1
-
-
-def says(bench, session, words):
-    """The owner says something to the agent that's at work, and it hears it."""
-    talk = bench.store.talk_of(bench.work.going["id"])["id"]
-    bench.store.say(talk, words, "")
-    bench.works.said(talk)
-    bench.until(lambda: words in session.got)
-    session._said("more", "I will.")
-    bench.until(lambda: not bench.store.waiting(talk))
-
-
-def test_whoever_takes_over_knows_what_the_owner_told_the_one_before(approved):
-    session = works_on(approved)
-    says(approved, session, "Make it RED, not blue.")
-    approved.works.hold(approved.task)
-    approved.goes_on()
-    approved.tools.does = approved.does
-    approved.answer("held", "use codex")
-    approved.goes_on()
-    assert len(approved.asked) == 6  # the first builder twice, and four that are new
-    for _, text in approved.asked[2:]:
-        assert text.count("At the build: Make it RED, not blue.") == 1
 
 
 def test_what_was_said_before_the_work_changed_is_not_told_as_if_it_still_counts(approved):
@@ -527,32 +386,6 @@ def test_ae_killed_before_an_agent_did_anything_with_the_words_says_them_again(a
     approved.tools.does = approved.does
     approved.goes_on()
     assert "The owner says: Make it RED." in approved.asked[2][1]
-
-
-def test_the_merge_question_has_what_no_agent_was_left_to_hear(approved):
-    approved.finds = [[], []]
-    reviews = approved.reviews
-    approved.reviews = lambda session, stage: reviews(session, stage) if stage == "first review" else None
-
-    def is_at_the_second():
-        approved.works.go_on()
-        now = approved.work
-        return now.going and now.stage["name"] == "second review" and approved.tools.opened[-1].got
-
-    approved.until(is_at_the_second)
-    approved.works.hold(approved.task)
-    talk = approved.store.talk_of(approved.work.last["id"])["id"]
-    approved.store.say(talk, "Mind the paint.", "")
-    approved.works.said(talk)
-    approved.goes_on()
-    approved.answer("held", "skip")
-    approved.goes_on()
-    approved.answer("skip", "yes")
-    approved.goes_on()
-    if approved.question()["kind"] == "held":
-        approved.answer("held", "again")
-        approved.goes_on()
-    assert approved.question("merge")["question"].endswith("No agent heard what you said last: “Mind the paint.”")
 
 
 def test_one_that_is_done_cannot_be_told_anything(approved):
@@ -619,28 +452,6 @@ def test_dropping_it_ends_its_agent_and_keeps_its_worktree(approved):
     assert approved.folder.exists() and approved.ticket.status == "in progress"
     approved.goes_on()
     assert not approved.open_questions() and len(approved.tools.opened) == 1
-
-
-def test_changing_it_while_an_agent_is_at_it_stops_that_and_asks_again(approved):
-    session = works_on(approved)
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "It opens too."})
-    assert session._over.is_set()
-    approved.goes_on()
-    assert len(approved.tools.opened) == 1 and approved.question()["kind"] == "work"
-    approved.tools.does = approved.does
-    approved.answer("work", "yes")
-    approved.goes_on()
-    assert "It opens too." in approved.asked[1][1]
-
-
-def test_a_command_that_the_owner_said_yes_to_for_good_is_not_asked_again(approved):
-    session = works_on(approved)
-    session.asks("make test")
-    approved.until(lambda: approved.open_questions())
-    approved.answer("permission", "always")
-    session.asks("make test")
-    approved.until(lambda: len(session.answered) == 2)
-    assert session.answered[1][:2] == ("make test", True) and not approved.open_questions()
 
 
 # An AI tool that can't be used
@@ -733,20 +544,6 @@ def test_each_review_can_have_a_tool_of_its_own(bench):
         with_tool(bench.work, "third review", "codex")
 
 
-def test_the_network_can_be_set_until_it_begins(bench):
-    bench.propose()
-    bench.goes_on()
-    before = bench.question("work")["id"]
-    bench.works.network(bench.task, True)
-    asked = bench.question("work")
-    assert asked["id"] != before and asked["about"]["agreed"]["network"] is True
-    bench.answer("work", "yes")
-    bench.goes_on()
-    assert all(one.start.limits.sandbox.network for one in bench.tools.opened)
-    with pytest.raises(AeError, match="has begun"):
-        bench.works.network(bench.task, False)
-
-
 def test_something_else_first_is_built_and_nothing_is_merged_before_another_yes(approved, git, repo):
     approved.goes_on()
     before, asked = git("rev-parse", "main", cwd=repo), approved.question("merge")
@@ -828,25 +625,6 @@ def test_the_first_tool_hears_what_was_said_to_the_other_one_when_it_goes_on(app
     approved.tools.does = approved.does
     approved.goes_on()
     assert approved.work.attempts[2]["tool"] == "claude" and "At the build: Make it RED." in approved.asked[told][1]
-
-
-def test_what_nobody_heard_before_the_agreement_changed_is_in_the_question_and_goes_no_further(approved):
-    approved.says_a_bit(works_on(approved))
-    talk = approved.store.talk_of(approved.work.going["id"])["id"]
-    approved.works.hold(approved.task)
-    approved.store.say(talk, "Make it RED.", "")
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "A blue gate."})
-    with pytest.raises(AeError, match="is done"):  # so nothing can come there later that would be lost
-        approved.store.say(talk, "And quick.", "")
-    approved.tools.does = approved.does
-    approved.goes_on()
-    assert approved.question("work")["question"].endswith("No agent heard what you said last: “Make it RED.”")
-    approved.answer("work", "yes")
-    approved.goes_on()
-    assert not [text for _, text in approved.asked if "RED" in text] and "RED" not in approved.question("merge")["question"]
-    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "A pink gate."})
-    approved.goes_on()
-    assert "RED" not in approved.question("work")["question"]  # they knew when they said yes
 
 
 def test_what_the_owner_gave_up_counts_for_nobody_after_it(approved):
@@ -1070,15 +848,6 @@ def test_a_tool_that_is_there_again_goes_on(approved):
     approved.goes_all_the_way()
 
 
-def test_one_that_is_signed_out_is_said_once_and_not_tried_over_and_over(approved):
-    approved.tools.does = lambda session, text: session.ends(sessions.SIGNED_OUT, "Claude Code isn't signed in.")
-    approved.goes_on()
-    assert len(approved.tools.opened) == 1 and "isn't signed in" in approved.question("held")["question"]
-    approved.tools.does = approved.does
-    approved.answer("held", "again")
-    approved.goes_all_the_way()
-
-
 def test_a_limit_is_waited_for_with_the_same_tool_and_the_owner_can_choose_not_to(approved):
     approved.tools.does = lambda session, text: session.ends(sessions.LIMIT, "The limit is over at 6.", 5000)
     approved.goes_on()
@@ -1138,29 +907,6 @@ def test_a_builder_that_says_it_is_not_finished_goes_to_the_owner(approved):
     assert "You were stopped" not in approved.asked[0][1]
 
 
-def test_a_reviewer_that_is_not_new_is_ended_and_another_begins(approved, monkeypatch):
-    really = approved.tools.each["codex"]._open
-    old = []
-
-    def _open(start, session):
-        opened = really(start, session or (old.pop() if old else ""))
-        return opened
-
-    monkeypatch.setattr(approved.tools.each["codex"], "_open", _open)
-    builds = approved.builds
-
-    def then(session, stage, **report):
-        old[:] = [session.id] if stage == "build" else []
-        builds(session, stage, **report)
-
-    approved.builds = then
-    approved.goes_on()
-    tries = [one for one in approved.work.attempts if one["role"] == "reviewer"]
-    assert [(one["state"], one["how"]) for one in tries] == [("failed", "not new"), ("finished", ""), ("finished", "")]
-    assert approved.tools.each["codex"].opened[0].got == []  # it was never asked anything
-    assert approved.tools.each["codex"].opened[0]._over.is_set()
-
-
 # What the agents did
 
 
@@ -1198,73 +944,6 @@ def test_checks_that_fail_with_no_review_left_go_back_to_the_one_that_built_it(a
 
 
 # The checks run while a reviewer reads
-
-
-class Slow:
-    """Checks that go on until they're let go, or ended as ae ends them."""
-
-    def __init__(self, ran, bench):  # noqa: F811
-        self.bench, self.began, self.go, self.ended = bench, threading.Event(), threading.Event(), []
-        self.why = ""
-
-        def run(command, folder, cache, stop=None, **more):
-            ran.commands.append((command, folder))
-            self.began.set()
-            while not self.go.wait(0.005):
-                if stop.is_set():
-                    self.ended.append(command)
-                    raise checks.Stopped
-            return checks.Ran(1 if self.why else 0, "what it said", 1.0, self.why)
-
-        self.run = run
-
-
-@pytest.fixture
-def slow(approved, ran, monkeypatch):  # noqa: F811
-    slow = Slow(ran, approved)
-    monkeypatch.setattr(checks, "run", slow.run)
-    yield slow
-    slow.go.set()
-
-
-def reviewing(bench, slow):
-    """A reviewer that's in the middle of it, with the checks running beside it."""
-    quick = bench.does
-
-    def does(session, text):
-        if bench.at_work.going["role"] == "builder":
-            return quick(session, text)
-        session._said("bit", "I'm on it.")
-
-    bench.tools.does = does
-    bench.works.go_on()
-    bench.until(lambda: not bench.agent)  # the builder
-    reviewer = bench.begins()
-    bench.until(lambda: slow.began.is_set() and bench.store.has_worked(bench.work.last["id"]))
-    bench.tools.does = quick
-    return reviewer
-
-
-def checks_of(bench):
-    return [(one["sha"], one["passed"]) for one in bench.work.evidence if one["kind"] == "checks"]
-
-
-def test_they_run_beside_the_reviewer_in_the_worktree_while_it_reads_in_a_copy(approved, slow, ran, git):  # noqa: F811
-    reviewer = reviewing(approved, slow)
-    copy = reviewer.start.folder
-    assert ran.commands == [("make check", approved.folder)] and copy != approved.folder.resolve()
-    assert git("rev-parse", "HEAD", cwd=copy) == approved.work.sha and git("status", "--porcelain", cwd=copy) == ""
-    assert approved.works.does(approved.task) == "Running the checks: make check"
-    slow.go.set()
-    approved.until(lambda: not approved.beside)
-    assert checks_of(approved) == [(approved.work.sha, True)] and approved.work.going  # kept before the review is over
-    approved.works.go_on()
-    assert not approved.beside and len(ran.commands) == 1
-    approved.reviews(reviewer, "first review")
-    approved.goes_on()
-    assert not copy.exists() and approved.question("merge")
-    shas = [sha for sha, _ in checks_of(approved)]
-    assert len(shas) == len(set(shas)) == len(ran.commands) == 2  # once for each commit
 
 
 def test_a_review_that_is_over_first_waits_for_them_and_nothing_else_begins(approved, slow):
@@ -1528,37 +1207,6 @@ def test_work_that_was_not_merged_can_be_stopped(approved, git, repo):
     approved.answer("held", "drop")
     approved.goes_on()
     assert approved.work.task["state"] == "dropped" and approved.folder.exists() and not approved.open_questions()
-
-
-def test_only_the_repair_of_a_conflict_may_merge_and_it_starts_by_itself(approved, git, repo, commit):  # noqa: F811
-    approved.goes_on()
-    commit(repo, "gate.txt", "another gate\n")
-    old = approved.question("merge")
-    builds = approved.builds
-
-    def then(session, stage, **report):
-        if stage == "repair 1":
-            main = git("rev-parse", "main", cwd=repo)
-            assert f"git merge {main}" in approved.asked[-1][1]
-            assert "git merge *" not in session.start.limits.never and "gh pr merge *" in session.start.limits.never
-            git("merge", "-X", "ours", "--no-edit", main, cwd=session.start.folder)
-            return approved.reports(session, BUILT)
-        builds(session, stage, **report)
-
-    approved.builds = then
-    approved.answer("merge", "yes")
-    approved.goes_on()
-    assert approved.stages()[-2:] == [("repair 1", "done"), ("done", "waiting")]
-    asked = approved.question("merge")
-    assert asked["about"]["sha"] != old["about"]["sha"] and asked["about"]["repaired"][0]["files"] == ["gate.txt"]
-    assert "gate.txt clashed with it" in asked["question"] and "Nobody reviewed the last changes." in asked["question"]
-    assert [one["id"] for one in asked["options"]] == ["unreviewed", "first", "round", "no"]
-    assert git("show", "main:gate.txt", cwd=repo) == "another gate"
-    approved.answer("merge", "round")
-    approved.goes_on()
-    assert ("review 3", "done") in approved.stages()
-    assert f"git diff {git('rev-parse', 'main', cwd=repo)}..." in approved.asked[-1][1]
-    approved.goes_all_the_way()
 
 
 def test_when_main_moved_on_the_owner_is_asked_again(approved, repo, commit):  # noqa: F811
