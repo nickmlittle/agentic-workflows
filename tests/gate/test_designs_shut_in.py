@@ -224,18 +224,24 @@ def test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else():
 
 
 @needs_node
-def test_a_design_in_the_talk_does_not_get_what_is_typed_to_the_lead():
+@pytest.mark.parametrize("when", [
+    "document.activeElement = frame; blurs();",
+    "blurs(); document.activeElement = frame; await passes(1);",  # a browser may say who has it only after that
+    "document.activeElement = frame; for (const run of every) run();",  # it was taken while the owner was in another window
+])
+def test_a_design_in_the_talk_does_not_get_what_is_typed_to_the_lead(when):
     """Its script can take the keyboard, though its frame is inert. So that one stops, and can still be tried by itself."""
     got = played("""
-        const box = el('box'), takes = async (frame) => { document.activeElement = frame; for (const run of heard.blur) run(); await settle(); };
+        const box = el('say'), blurs = () => { for (const run of heard.blur) run({ type: 'blur' }); }, takes = async (frame) => { WHEN await settle(); };
         const [a, b] = frames(log); await word(a, 'opened');
-        box.focus(); for (const run of heard.blur) run(); out.push(names(log));                // to another window, and nothing took it
+        box.focus(); for (const run of every) run(); blurs(); await passes(1); out.push(names(log)); // to another window, and nothing took it
         await takes(a); out.push(document.activeElement === box, names(log), log.textContent.includes('It takes the keyboard'), log.textContent.includes('Try A'));
         await takes(b); out.push(document.activeElement === box, names(log), log.textContent.includes('Three to try'), failures());
         await click('It takes the keyboard', log); const tried = frames()[0]; await word(tried, 'opened'); await takes(tried);
         out.push(document.activeElement === tried, names());                                   // there you may type in it
-    """, [a_set()])
-    assert got == [["A", "B", "C"], True, ["B", "C"], True, True, True, ["C"], True, [], True, ["A"]]
+        await pressed('Escape'); out.push(names(log), log.textContent.includes('It takes the keyboard')); // and back in the talk it doesn't begin again
+    """.replace("WHEN", when), [a_set()])
+    assert got == [["A", "B", "C"], True, ["B", "C"], True, True, True, ["C"], True, [], True, ["A"], ["C"], True]
 
 
 # ae's own page around a design

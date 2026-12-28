@@ -2,7 +2,7 @@
 
 A design to try is one HTML file that an agent wrote, with scripts of its own. `ae` takes it to be hostile: it may do what it likes inside its frame, and should get at nothing outside of it. The browser is what holds it, by what `ae` tells it. Its scripts run at once, in every browser. This says what each part is for, and what isn't held. The largest of those are two ways to the internet: see below.
 
-**What was tried, and what wasn't.** The tests check what `ae` sends, whom it sends it to and what its page takes from a design. No browser starts in `ae`'s sandbox, so no test shows what a real one does with it. On 28 December 2026 it was tried by hand, outside the sandbox, on a Mac: in Chromium 148 without a window, both the full one and the smaller one made for that, and in the WebKit of macOS that Safari 26.6 uses. Two ways out worked: WebRTC in each of them, and having a page got ready ahead in the full Chromium. Both are below. Safari and Chrome themselves weren't opened, and neither was Firefox or anything on Windows. To see it in your own browser:
+**What was tried, and what wasn't.** The tests check what `ae` sends, whom it sends it to and what its page takes from a design. No browser starts in `ae`'s sandbox, so no test shows what a real one does with it. On 28 December 2026 it was tried by hand, outside the sandbox, on a Mac: in Chromium 148 without a window, both the full one and the smaller one made for that, and in the WebKit of macOS that Safari 26.6 uses. Two ways out are open: in each of them WebRTC could have connected to another computer, and the full Chromium asked for a page that was to be got ready ahead. Both are below. Safari and Chrome themselves weren't opened, and neither was Firefox or anything on Windows. To see it in your own browser:
 
 ```sh
 uv run python scripts/try_page.py hostile
@@ -24,7 +24,7 @@ There are two frames. `ae`'s page shows a small page of `ae`'s own, and that one
 | `frame-ancestors` with `ae`'s address | No other site can show it | `shut_in.py` |
 | An address with a long random word | Nobody can guess it. It isn't `ae`'s key and says nothing about it, and it's another one each time `ae` starts | `web.py` |
 | `Permissions-Policy` | No camera, microphone, place, clipboard and so on, and no question to you about them | `shut_in.py` |
-| A design in the talk that takes the keyboard is stopped there | Its script can do that, though the card can't be used, and would get what you type to the lead. The page takes that frame away at once and gives the keyboard back. The design can still be tried by itself. A key pressed in that very moment can go to the design | `page/designs.js` |
+| A design in the talk that takes the keyboard is stopped there | Its script can do that, though the card can't be used, and would get what you type to the lead. The page takes that frame away at once and gives the keyboard back. The design doesn't run in the talk again until the page is loaded anew, and can still be tried by itself. A key pressed in that very moment can go to the design | `page/designs.js` |
 | The second time a frame loads, it's closed | It was led somewhere, or began again. This is a second lock behind `frame-src`. If the browser didn't say that it stopped it, `ae` says that too | `around_a_design.js`, `page/designs.js` |
 
 The page's own scripts are held as before: only `ae`'s files, no HTML from text, and requests to `ae` alone. One thing was added to its rules: that `frame-src`.

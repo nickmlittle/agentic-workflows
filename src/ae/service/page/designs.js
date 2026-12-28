@@ -21,6 +21,7 @@ const cells = new Map(); // design -> { el, screen, over, head }, of the version
 const view = { size: 'phone', side: false, whole: false, sheet: false };
 const looked = remembered(LOOKED, {});
 const untold = new Map(); // design -> how it went, until ae has taken it
+const takers = new Set(); // designs that took the keyboard in the talk. They don't run there again
 
 const sets = () => [...page.kept.design_sets.values()];
 const setOf = (id) => page.kept.design_sets.get(id);
@@ -117,12 +118,11 @@ function hear(e) {
     the frame is inert, and no rule stops that. So its card stops at once. It can still be tried by itself, as an honest one
     may begin with a field. Only giving the keyboard back isn't enough: Chrome can go on sending the keys to the design. */
 let had = null; // what had the keyboard before
-function keepKeys() {
+function keepKeys(e) {
   const el = document.activeElement, live = el?.tagName === 'IFRAME' && [...lives.values()].find((one) => one.thumb && one.frame === el);
-  if (!live) { had = el; return; }
-  cards.get(live.holder).took = true;
+  if (!live) { if (e?.type !== 'blur') had = el; return; } // on its way to another, nothing may have it for a moment
+  takers.add(rules.idOf(live.set, live.one.key));
   close(live);
-  live.holder.replaceChildren('It takes the keyboard, so it isn\'t shown here');
   follow();
   had?.focus({ preventScroll: true });
 }
@@ -150,13 +150,13 @@ export function draw(it) {
 /** What the cards say now, in place: drawing one again would open its design again. */
 function drawCards() {
   for (const [holder, card] of cards) {
-    const set = setOf(card.set.id) || card.set, { one } = card, wrong = wrongWith(set, one.key);
-    if (!card.begun) { card.begun = true; if (!wrong) { mount(holder, set, one, true); return drawCards(); } } // it comes back here
+    const set = setOf(card.set.id) || card.set, { one } = card, wrong = wrongWith(set, one.key), took = takers.has(rules.idOf(set, one.key));
+    if (!card.begun) { card.begun = true; if (!wrong && !took) { mount(holder, set, one, true); return drawCards(); } } // it comes back here
     card.head.textContent = `${toTry(set)}: ${set.name}`;
     card.under.textContent = one.line;
     card.go.textContent = wrong ? 'See what\'s wrong' : `Try ${set.designs.length > 1 ? one.key : 'it'}`;
-    holder.className = wrong || card.took ? 'thumb gone' : 'thumb';
-    if (wrong && !lives.get(holder)?.frame) holder.replaceChildren('doesn\'t open');
+    holder.className = wrong || took ? 'thumb gone' : 'thumb';
+    if ((wrong || took) && !lives.get(holder)?.frame) holder.replaceChildren(wrong ? 'doesn\'t open' : 'It takes the keyboard, so it isn\'t shown here');
   }
 }
 
@@ -292,7 +292,7 @@ export function begin(its) {
   page = its;
   $('tryback').onclick = leave;
   addEventListener('message', hear);
-  addEventListener('blur', keepKeys); // at once
+  addEventListener('blur', (e) => { keepKeys(e); setTimeout(keepKeys, 0, e); }); // at once, and again as a browser may only then say who has it
   document.addEventListener('focusin', keepKeys);
   setInterval(keepKeys, KEYS); // it can also take it while you're in another window
   wide.addEventListener('change', () => { if (ui.design) drawTrying(); });

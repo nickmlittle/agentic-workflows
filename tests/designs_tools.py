@@ -16,7 +16,8 @@ def a_set(id="s1", version=1, keys="ABC", name="The list", failed=None, pick="",
 
 
 FRAMES = r"""
-const heard = {}, sent = [], posts = [], asks = [];
+const heard = {}, sent = [], posts = [], asks = [], every = [];
+globalThis.setInterval = (run) => { every.push(run); };
 globalThis.addEventListener = (name, run) => { (heard[name] ||= []).push(run); };
 globalThis.window = globalThis;
 let room = false; // whether there's any for them side by side
