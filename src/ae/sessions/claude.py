@@ -258,8 +258,7 @@ class ClaudeSession(Session):
             chosen = {question: ", ".join(words) for question, words in answer.choices.items()}
             result = PermissionResultAllow(updated_input={**given, "answers": chosen})
         else:
-            name = {READ: "file_path", SEARCH: "path"}.get(asked.what) if answer.place else None
-            result = PermissionResultAllow(updated_input={**given, **({name: answer.place} if name else {})})
+            result = PermissionResultAllow(updated_input={**given, **_at(asked, given, answer.place)})
         waiting = self._waiting.pop(asked.id)
 
         def settle() -> None:
@@ -766,6 +765,18 @@ def _question(id: str, tool: str, given: Mapping[str, Any], context: Any) -> Ask
     else:  # one of the owner's own add-ons, so all it's given
         detail = json.dumps(given, ensure_ascii=False, indent=2)
     return Asks(id, PERMISSION, what, about, detail, where=_where(tool, given) if what == SEARCH else "")
+
+
+def _at(asked: Asks, given: Mapping[str, Any], place: str) -> dict[str, str]:
+    """What it asked for, by the place where that really is."""
+    if not place or asked.what not in (READ, SEARCH):
+        return {}
+    if asked.what == READ:
+        return {"file_path": place}
+    if asked.where == str(given.get("path") or ""):
+        return {"path": place}
+    folder, name = os.path.split(place)  # `Glob` had it in what it looks for, and `path` has to be a folder
+    return {"path": folder, "pattern": name}
 
 
 def _where(tool: str, given: Mapping[str, Any]) -> str:

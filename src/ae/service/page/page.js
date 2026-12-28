@@ -241,7 +241,7 @@ const DRAW = {
     const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : it.steps.length && it.steps.every(rules.keptShut) ? '-' : '✓'); // ✓ at a piece of work is for what ae checked
     if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
     const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
-    return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out)))))), it.steps.map(rules.keptShut).filter((name, i, all) => name && all.indexOf(name) === i).map((name) => h('div', { class: 'note' }, 'ae kept ', h('code', {}, name), ' shut. By its name it may hold sign-ins or keys. Those stay shut in a folder that you opened for the lead, also with a yes.'))));
+    return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out)))))), it.steps.map(rules.keptShut).filter((name, i, all) => name && all.indexOf(name) === i).map((name) => h('div', { class: 'note' }, 'ae kept ', h('code', {}, name), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.'))));
   },
   note(it, p) {
     const [mark, usual] = NOTES[it.how] || NOTES.failed, words = p.session?.tool === 'codex' ? usual.replace('Claude Code', 'Codex') : usual;
@@ -282,11 +282,12 @@ function drawAsk(it, p, its = {}) {
   return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
 }
 /** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */
-function drawPlainly({ what, plainly }) {
+function drawPlainly({ what, plainly, may_show: shows }) {
   if (!plainly) return null;
   const out = rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
   return [plainly.does.length > 0 && h('div', { class: 'prose' }, h('ul', {}, plainly.does.map((line) => h('li', {}, h('span', {}, spaced(line.map((one) => one.words || code(one.name)))))))),
-    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after)];
+    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after),
+    shows && h('p', { class: 'prose' }, h('b', {}, 'It could show more than reading there does. '), 'In ', code(homeless(shows)), ' are files that usually hold sign-ins and keys, or what git keeps. ae keeps those shut when the lead reads there without asking, but not from this, if you say yes.')];
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
 function tickBox(decision, id, ...words) {

@@ -105,6 +105,11 @@ def test_a_file_that_it_only_reads():
     assert "It can read and change" not in text
 
 
+def test_it_says_when_a_yes_could_show_what_ae_keeps_shut():
+    text, code, _, _ = asked("python x.py /ours/papers", {"may_show": "/ours/papers", "plainly": plainly.command("python x.py /ours/papers", "/ours/shop", Places())})
+    assert "It could show more than reading there does." in text and "/ours/papers" in code and "if you say yes" in text
+
+
 # A folder that the lead may read in for good
 
 OPENS = [{"id": "yes", "label": "Yes"}, {"id": "opens", "label": "Yes, and from now on"}, {"id": "no", "label": "No"}]
@@ -147,13 +152,14 @@ def test_what_is_open_is_shown_at_the_top_and_taken_back_there():
         out.push([top.hidden, box.hidden]);
     """, d=yes, e=back)
     assert before is True and there == [False, "reads: 1 folder"] and after == [True, True]
-    assert shown[:2] == [False, "/ours/papers"] and "can't change anything there" in shown[2]
+    assert shown[:2] == [False, "/ours/papers"] and "can't change anything there without your yes" in shown[2]
     assert sent == [["/api/close_folder", {"project": "p", "folder": "/ours/papers"}]]
 
 
-@pytest.mark.parametrize("output, says", [(f"{reading.KEPT_SHUT}: .env", True), ("No such file", False)])
-def test_a_file_that_stayed_shut_says_why_without_being_opened_up(output, says):
-    step = entry(1, "activity", "lead", "/ours/papers/.env", state="failed", what="read", output=output)
+@pytest.mark.parametrize("more, says", [({"kept": ".env"}, True), ({}, False)])
+def test_a_file_that_stayed_shut_says_why_without_being_opened_up(more, says):
+    """Not by what it printed, as a command of the lead can print the same."""
+    step = entry(1, "activity", "lead", "/ours/papers/.env", state="failed", what="read", output=f"{reading.KEPT_SHUT}: .env", **more)
     notes, line = page("await says(one); out.push(log.querySelectorAll('.note').map((el) => el.textContent), log.textContent);", one=step)
     assert ("Read nothing" in line, "Read 1 file" in line) == (says, not says)
     assert any("ae kept .env shut. By its name it may hold sign-ins or keys." in one for one in notes) == says

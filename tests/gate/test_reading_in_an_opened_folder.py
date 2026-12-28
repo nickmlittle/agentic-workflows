@@ -52,7 +52,7 @@ def test_it_reads_what_is_in_there_and_gets_the_real_place(ours, file, real):
 @pytest.mark.parametrize("file", [
     "OURS/keys/a.md", "OURS/papers-old/a.md", "OURS/papers/to-key", "OURS/papers/to-keys/a.md", "OURS/papers/up/keys/a.md",
     "OURS/papers/../keys/a.md", "OURS/papers/nowhere", "OURS/papers/gone", "OURS/papers", "OURS/papers/letters", "costs.md",
-    "../papers/costs.md", "~/papers/costs.md", "", "OURS/papers/.git/config", "OURS/papers/costs.md\0", "OURS/papers/costs.md\n",
+    "../papers/costs.md", "~/papers/costs.md", "", "OURS/papers/costs.md\0", "OURS/papers/costs.md\n",
 ])
 def test_all_else_is_for_the_owner(ours, file):
     assert how(ours, READ, file).how == reading.ASK
@@ -60,7 +60,7 @@ def test_all_else_is_for_the_owner(ours, file):
         assert how(ours, RUN, f"cat {file}").how == reading.ASK
 
 
-@pytest.mark.parametrize("file", ["papers/.env", "papers/letters/.env.local", "papers/secrets/a.md", "papers/to-env", "papers/.envrc", "into/.env"])
+@pytest.mark.parametrize("file", ["papers/.env", "papers/letters/.env.local", "papers/secrets/a.md", "papers/to-env", "papers/.envrc", "into/.env", "papers/.git/config"])
 def test_a_secret_stays_shut_by_either_name(ours, file):
     assert how(ours, READ, f"OURS/{file}").how == reading.SHUT
     if sys.platform != "win32":
@@ -288,6 +288,89 @@ def test_the_lasting_yes_runs_what_was_asked_only_if_nothing_secret_is_in_there(
     assert goes_through(bench, str(ours / "papers/costs.md"), READ)
 
 
+@POSIX
+@pytest.mark.parametrize("command, over", [
+    ("grep -r 30 OURS/papers", True), ("grep -r 30 ../papers", True), ("cat ../papers/*", True), ("cat OURS/papers/.e*", True),
+    ("cd ../papers && grep -r 30 .", True), ("ls ../papers/letters; git log", True), ("cat '../papers/.env'", True),
+    ("cat ../papers/.git/config; ls", True), ("cat ../into/.env", True), ("cat ../papers/costs.md; ls", False), ("cat '../papers/costs.md'", False),
+    ("ls ..", False), ("ls ../keys", False), ("python x.py ../papers", False), ("rm -r ../papers", False),
+])
+def test_a_command_that_only_looks_never_goes_over_secrets_there(bench, lead, ours, command, over):
+    """The owner isn't asked, as after a yes nothing would hold it back. What does more than look is for the owner."""
+    opens(bench)
+    assert goes_through(bench, command.replace("OURS", str(ours))) is over
+    if over:
+        _, yes, note = bench.tool.last.answered[-1]
+        assert not yes and (reading.KEPT_SHUT in note or "file by file" in note)
+
+
+@POSIX
+@pytest.mark.parametrize("command, shows", [
+    ("python x.py ../papers", True), ("rm -r ../papers/letters", True), ("ls ..", True), ("git -C ../papers log", True),
+    ("cat ../papers/costs.md; ls", False), ("python x.py ../keys", False),
+])
+def test_the_question_says_if_a_yes_could_show_what_is_shut(bench, lead, ours, command, shows):
+    opens(bench)
+    bench.tool.last.asks(command)
+    assert bench.question("permission")["about"].get("may_show") == (str(ours / "papers") if shows else None)
+
+
+def test_taking_it_back_ends_every_yes_to_it(bench, lead, ours):
+    """Two questions that waited at once can give two."""
+    bench.answer(bench.question("permission"), ["no"])
+    bench.tool.last.asks(f"cat {ours}/papers/costs.md; ls {ours}/papers")
+    bench.tool.last.asks(str(ours / "papers/costs.md"), READ)
+    bench.until(lambda: len(open_ones(bench)) == 2, "both questions")
+    for one in open_ones(bench):
+        bench.answer(one, [decisions.OPENS])
+    project = bench.store.project_of(lead)["id"]
+    bench.store.close_folder(project, str(ours / "papers"))
+    assert bench.store.opened(project) == {}
+
+
+def test_a_folder_that_ae_would_not_offer_any_more_is_not_open(bench, lead, ours, monkeypatch):
+    """Such as one that ae's settings are in since."""
+    opens(bench)
+    assert goes_through(bench, str(ours / "papers/costs.md"), READ)
+    (ours / "papers/ae").mkdir()
+    monkeypatch.setenv("AE_CONFIG_DIR", str(ours / "papers/ae"))
+    monkeypatch.setattr(settings, "config_dir", lambda: ours / "papers/ae")
+    assert not goes_through(bench, str(ours / "papers/costs.md"), READ)
+
+
+@pytest.mark.parametrize("more", [{"usual": False}, {"where": "OURS/keys"}])
+def test_no_folder_is_offered_for_a_command_typed_or_run_elsewhere(bench, lead, ours, more):
+    bench.answer(bench.question("permission"), ["no"])
+    bench.tool.last.asks(f"cat {ours}/papers/costs.md", **{name: value.replace("OURS", str(ours)) if name == "where" else value for name, value in more.items()})
+    assert "opens" not in bench.question("permission")["about"]
+
+
+def test_a_folder_by_another_name_of_the_disk_is_the_same_one(ours, monkeypatch):
+    """A Mac has the home folder at `/System/Volumes/Data/Users` too, and that's no link."""
+    home, shop = ours / "home", [ours / "shop"]
+    for folder in ("home/.ssh/old", "home/notes", "other"):
+        (ours / folder).mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    assert opened.may_open(str(home / "notes"), shop) and opened.may_open(str(ours / "other"), shop)
+    really = opened._on_disk
+    for same in (home, home / ".ssh", home / ".ssh/old", ours, ours / "shop"):
+        monkeypatch.setattr(opened, "_on_disk", lambda path, same=same: really(same if path == ours / "other" else path))
+        assert not opened.may_open(str(ours / "other"), shop), same
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has it")
+def test_the_second_name_of_a_macs_disk_is_never_offered(ours):
+    for folder in ("/System/Volumes/Data", f"/System/Volumes/Data{ours}/papers"):
+        assert not opened.may_open(folder, [ours / "shop"])
+
+
+@POSIX
+def test_a_folder_with_a_backslash_is_not_offered(ours):
+    """No rule of Claude Code can name it, so a search there would find the secrets too."""
+    (ours / "a\\b/c").mkdir(parents=True)
+    assert not opened.may_open(str(ours / "a\\b"), []) and not opened.may_open(str(ours / "a\\b/c"), [])
+
+
 def test_the_lead_is_told_in_the_conversation_what_is_open_now(bench, lead, ours):
     opens(bench)
     bench.tool.last.says("30")
@@ -339,12 +422,15 @@ def test_a_search_waits_until_the_tool_itself_keeps_secrets_shut(bench, lead, ou
     """It's told that only when it's opened, which ae does once the turn is over."""
     opens(bench)
     session, asked = bench.tool.last, ("30", SEARCH)
-    assert session.start.limits.shut_in == () and not goes_through(bench, *asked, where=str(ours / "papers"))
+    assert session.start.limits.shut_in == () and goes_through(bench, *asked, where=str(ours / "papers"))
+    _, yes, note = session.answered[-1]  # nobody is asked, as a yes would show the secrets
+    assert not yes and "From" not in note and "from your next turn on" in note
+    assert not goes_through(bench, *asked, where=str(ours))  # the owner is, about the folder above it
     session.says("30")
     bench.until(lambda: len(bench.tool.opened) == 2, "the next opening")
     limits = bench.tool.last.start.limits
     assert bench.tool.last.resumed and limits.shut_in == (ours / "papers",)
-    assert (limits.shut_files, limits.shut_folders) == (secrets.NAMES, (*secrets.NAMES, *secrets.FOLDERS))
+    assert (limits.shut_files, limits.shut_folders) == (secrets.NAMES, (*secrets.NAMES, *secrets.FOLDERS, ".git"))
     bench.idle()
     bench.tool.answer = lambda session, text: session.asks("30", SEARCH, where=str(ours / "papers"))
     bench.say(lead, "Look for 30")
@@ -369,6 +455,26 @@ def test_what_the_tool_itself_refused_there_says_why(bench, lead, ours):
     bench.hears(lead, "I can't")
     said = [one["data"].get("output") for one in bench.entries(lead) if one["kind"] == "activity"]
     assert said == [f"{reading.KEPT_SHUT}: .env", "Permission to use Bash with command git push has been denied.", "No such file"]
+
+
+def test_only_what_is_in_an_open_folder_counts_as_kept_shut_by_ae(bench, lead, ours):
+    """The owner's own rules can shut the project's `.env`, and a command can print what ae says."""
+    opens(bench)
+    bench.tool.last.says("30")
+    bench.until(lambda: len(bench.tool.opened) == 2, "the next opening")
+    bench.idle()
+    denied = "Permission to use Read has been denied."
+
+    def answer(session, text):
+        for command, said in ((f"cat {ours}/shop/.env", denied), ("cat .env", denied), ("cat ../papers/.env", denied),
+                              ("sh try.sh", f"{reading.KEPT_SHUT}: nothing at all")):
+            session.does(command, said)
+        session.says("I can't")
+
+    bench.tool.answer = answer
+    bench.say(lead, "And the key?")
+    bench.hears(lead, "I can't")
+    assert [one["data"].get("kept") for one in bench.entries(lead) if one["kind"] == "activity"] == [None, None, ".env", None]
 
 
 @pytest.mark.parametrize("what, text", [

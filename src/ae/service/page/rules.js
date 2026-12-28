@@ -25,7 +25,7 @@ export function items(entries, decisions, working = false) {
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
     if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going' });
     else if (one.kind === 'activity') {
-      const step = { what: one.data.what, about: one.text, out: one.data.output || '', state: one.state, at: base.at };
+      const step = { what: one.data.what, about: one.text, out: one.data.output || '', kept: one.data.kept || '', state: one.state, at: base.at };
       const before = list.at(-1);
       if (before?.k === 'act') before.steps.push(step);
       else list.push({ ...base, k: 'act', steps: [step], secs: 0 });
@@ -89,8 +89,8 @@ export function opened(decisions, project) {
   const on = new Map(all.filter((one) => one.kind === 'permission' && one.choices[0] === 'opens' && one.about.opens && !over.has(one.id)).map((one) => [one.about.opens, one]));
   return [...on.values()].sort((a, b) => a.about.opens.localeCompare(b.about.opens));
 }
-/** The secret file that ae kept shut at this step, in a folder that the owner opened. As `ae.rules.reading` says it. */
-export const keptShut = (step) => (step.state === 'failed' && /^ae keeps what usually holds sign-ins and keys, by its name, shut, also in a folder that the owner opened: (.+)$/.exec(step.out?.trim() || '')?.[1]) || '';
+/** What ae kept shut at this step, by its name, in a folder that the owner opened. */
+export const keptShut = (step) => (step.state === 'failed' && step.kept) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */
 export function tried({ about, outcome }) {
   if (!about.setup && !about.checks) return 'passed';

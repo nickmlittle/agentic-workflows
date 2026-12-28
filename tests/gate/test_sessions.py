@@ -208,13 +208,15 @@ class TestClaude(SessionContract):
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),
         ("Glob", {"pattern": "../keys/*", "path": "src/a"}, "src/a/../keys/*"), ("Glob", {"pattern": "a/../../keys/*"}, "a/../../keys/*"),
         ("Glob", {"pattern": "docs/papers/*"}, "docs/papers/*"), ("Glob", {"pattern": "{../keys,a}/*"}, "{../keys,a}/*"),
-        ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Bash", {"command": "ls /etc"}, "")])
+        ("Glob", {"pattern": "*.py", "path": "~/keys"}, "~/keys"), ("Glob", {"pattern": "..", "path": "src"}, "src/.."), ("Bash", {"command": "ls /etc"}, "")])
     def test_a_question_says_where_a_search_looks(self, name, given, where):
         assert claude._question("q", name, given, SimpleNamespace(decision_reason="")).where == where
 
     @pytest.mark.parametrize("name, given, place, then", [
         ("Read", {"file_path": "/ours/link", "limit": 5}, "/ours/a", {"file_path": "/ours/a", "limit": 5}),
         ("Grep", {"pattern": "x", "path": "/ours/link"}, "/ours/a", {"pattern": "x", "path": "/ours/a"}),
+        ("Glob", {"pattern": "*.md", "path": "/ours/link"}, "/ours/a", {"pattern": "*.md", "path": "/ours/a"}),
+        ("Glob", {"pattern": "b/c.md", "path": "/ours/link"}, "/ours/a/b/c.md", {"pattern": "c.md", "path": "/ours/a/b"}),
         ("Glob", {"pattern": "/ours/a/*"}, "", {"pattern": "/ours/a/*"}), ("Bash", {"command": "cat /ours/a"}, "", {"command": "cat /ours/a"})])
     def test_a_yes_can_say_where_it_really_is(self, name, given, place, then):
         """So that a link that's changed meanwhile isn't followed."""

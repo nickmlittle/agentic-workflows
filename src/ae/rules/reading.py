@@ -12,8 +12,7 @@ from typing import Iterable, Sequence
 from ae.rules import plainly, secrets
 
 YES, ASK, SHUT = "yes", "ask", "shut"
-# What git keeps of a repository: addresses with a password in them, and all that was ever committed.
-ASKED = (".git",)
+GIT = ".git"  # it can have addresses with a password in them, and has all that was ever committed
 KEPT_SHUT = "ae keeps what usually holds sign-ins and keys, by its name, shut, also in a folder that the owner opened"
 
 # One command, and the options with which it only shows what's in the files it names. `ls` shows names alone, and with
@@ -69,10 +68,7 @@ def searched(where: str) -> tuple[str, ...]:
 
 def kind(names: Iterable[str]) -> str:
     """Whether something may be read by the names on the way to it, in a folder that's open."""
-    names = [name.casefold() for name in names]
-    if shut(names):
-        return SHUT
-    return ASK if any(name in ASKED for name in names) else YES
+    return SHUT if shut(names) else YES
 
 
 def shut(names: Iterable[str]) -> str:
@@ -80,7 +76,7 @@ def shut(names: Iterable[str]) -> str:
 
     An example or code with such a name counts too: outside the project, git can't tell ae whether that's all it is.
     """
-    return next((name for name in names if secrets.usual(f"{name.casefold()}/")), "")
+    return next((name for name in names if name.casefold() == GIT or secrets.usual(f"{name.casefold()}/")), "")
 
 
 def may_open(folder: Sequence[str], holds: Iterable[Sequence[str]], apart: Iterable[Sequence[str]]) -> bool:
@@ -91,7 +87,7 @@ def may_open(folder: Sequence[str], holds: Iterable[Sequence[str]], apart: Itera
     """
     if len(folder) < 2 or folder[0].startswith(FAR) or not all(part.isprintable() for part in folder):
         return False
-    if kind(folder[1:]) != YES:
+    if kind(folder[1:]) != YES or any("\\" in part for part in folder[1:]):  # no tool's own rules can name such a one
         return False
     return not any(_is_in(one, folder) for one in holds) and not any(
         _is_in(one, folder) or _is_in(folder, one) for one in apart)

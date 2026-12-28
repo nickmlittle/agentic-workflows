@@ -178,9 +178,10 @@ NONE_OPEN = "No folder outside the project is open to you any more. Each look ou
 
 def not_like_this(folder: str) -> str:
     return (
-        f"The owner said yes, and opened {folder} for you, for reading only. This wasn't run, as it could go through files "
-        "with sign-ins and keys in there, which stay shut. Read what you need file by file, with your own tool for that and "
-        "whole paths. From your next turn on you can search there too.")
+        f"The owner opened {folder} for you, for reading only. But ae didn't run this, as it could go over files in there "
+        "that usually hold sign-ins and keys, and those stay shut. To see which files there are, run "
+        f"`ls -R {folder}` by itself. Then read what you need file by file, with whole paths, and with your own tool for "
+        "that if you have one. If you have one to search with, it goes through all of that folder from your next turn on.")
 
 
 LONGEST_NOTES = 30_000  # letters

@@ -367,6 +367,8 @@ class Store:
                 )
             elif kind == "did" and going:
                 data = {**going["data"], "output": event.get("output") or ""}
+                if event.get("kept"):  # from `ae.service.leads`, and never from the agent
+                    data["kept"] = event["kept"]
                 state = "done" if event.get("worked") else "failed"
                 self._put("entry", going["id"], data=data, state=state, ended=_now())
             elif kind == "asks":
@@ -1366,7 +1368,7 @@ class Store:
         about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
         if event.get("about") == "permission":
             options = YES_OR_NO
-            about.update({name: event[name] for name in ("note", "where") if event.get(name)})
+            about.update({name: event[name] for name in ("note", "where", "may_show") if event.get(name)})
             if event.get("plainly"):  # what ae says of it itself: see `ae.rules.plainly`
                 about["plainly"] = event["plainly"]
             always = commands.may_stand(text) if about["what"] == "run" and event.get("usual", True) else ""

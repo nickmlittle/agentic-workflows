@@ -126,7 +126,8 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **You can open one folder outside the project for its lead,** such as one with notes. When the lead asks to read there, "Yes, and from now on it may read in this folder without asking" is one of the answers. It's for that project's lead only, also a fresh one, and only for reading. Builders and reviewers get nothing from it. What it reads goes to the company of its AI tool. "reads: 1 folder" at the top of the page shows what's open, and you can take it back there.
 
-- **What usually holds secrets stays shut there,** by its name, also with a yes: `.env` files, `server.pem`, `credentials.json` and the others [listed for builders](#what-holds-an-agent-that-ae-runs-for-one-piece-of-work). Here that goes for examples and code with such a name too. A secret in a file called `notes.txt` can be read.
+- **What usually holds secrets stays shut there,** by its name: `.env` files, `server.pem`, `credentials.json` and the others [listed for builders](#what-holds-an-agent-that-ae-runs-for-one-piece-of-work), and what git keeps in `.git`. Here that goes for examples and code with such a name too. A secret in a file called `notes.txt` can be read.
+- **A command that only looks and would go over such files is refused,** such as `grep -r` over that folder. If one does more than look, `ae` can't hold it back once you say yes, and the question says so.
 - **The lead still asks** about whatever `ae` can't be sure of: joined commands, git, a command in a worktree and, on Windows, every command. Codex reads with commands, so it asks more often than Claude Code.
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.

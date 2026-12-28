@@ -6,16 +6,18 @@ What may be read there is in `ae.rules.reading`. It's looked up anew for each qu
 from __future__ import annotations
 
 import os
+import re
 import stat
 from pathlib import Path
-from typing import Iterable, NamedTuple, Sequence
+from typing import Iterable, Iterator, NamedTuple, Sequence
 
 from ae import sessions, settings
-from ae.rules import reading, worker
+from ae.rules import plainly, reading, worker
 
-# Where a system keeps keys, besides what's in the home folder.
 MOST = 5_000  # files and folders that ae goes through before a search
-SYSTEMS = ("/etc", "/private/etc", "/Library/Keychains")
+# Where a system keeps keys, besides what's in the home folder, and where a Mac has the whole disk by another name.
+SYSTEMS = ("/etc", "/private/etc", "/Library/Keychains", "/System", "/.vol")
+WORDS = re.compile(r"""'([^']*)'|"([^"]*)"|([^\s'";|&]+)""")  # of a command
 
 
 class Answer(NamedTuple):
@@ -33,8 +35,12 @@ def may_open(folder: str, ours: Iterable[Path]) -> bool:
         holds = [home, *ours]
         apart = [settings.config_dir(), settings.data_dir(), *map(Path, SYSTEMS),
                  *(home / name for name in (*worker.SIGN_INS, *worker.REMEMBERS))]
-        # As they're named, and wherever a link there leads.
-        return reading.may_open(path.parts, _parts(holds), _parts(apart))
+        # As they're named, and wherever a link there leads. And by what the disk says, as one can have two names.
+        mine = _on_disk(path)
+        return (
+            reading.may_open(path.parts, _parts(holds), _parts(apart))
+            and not any(mine[0] in _on_disk(one) for one in (*holds, *apart))
+            and not any(one.exists() and _on_disk(one)[0] in mine for one in apart))
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -118,6 +124,36 @@ def has_secrets(folder: str) -> bool:
         return True
 
 
+def goes_over(text: str, at: str, folders: Sequence[str]) -> tuple[str, str]:
+    """The open folder in which this command could show what stays shut there, and its name if the command has that.
+    `at` is where it runs. Empty if ae doesn't see any."""
+    for folder, place, names in _named(text, at, folders):
+        if name := reading.shut(names):
+            return folder, name
+        if place.is_dir() and has_secrets(str(place)):
+            return folder, ""
+    return "", ""
+
+
+def shut_there(text: str, at: str, folders: Sequence[str]) -> str:
+    """The name of what's shut in an open folder, if a command or a path has one. Empty if not."""
+    return next(filter(None, (reading.shut(names) for _, _, names in _named(text, at, folders))), "")
+
+
+def _named(text: str, at: str, folders: Sequence[str]) -> Iterator[tuple[str, Path, tuple[str, ...]]]:
+    """Each place in an open folder that's named there: that folder, the place, and the names on the way."""
+    words = [text, *(next(filter(None, found.groups()), "") for found in WORDS.finditer(text))]
+    for word in filter(None, words):
+        try:
+            place = Path(os.path.normpath(os.path.join(at, os.path.expanduser(plainly.before_globs(word)))))
+            for one in dict.fromkeys((place, place.resolve())):  # by the name of a link, and where it leads
+                for folder in folders:
+                    if Path(folder) in (one, *one.parents):
+                        yield folder, one, one.relative_to(folder).parts
+        except (OSError, RuntimeError, ValueError):
+            continue
+
+
 def shut_name(text: str) -> str:
     """The secret file that a command or a path names. Empty if there's none."""
     for word in text.replace('"', " ").replace("'", " ").split():
@@ -125,6 +161,19 @@ def shut_name(text: str) -> str:
             if name and reading.kind([name]) == reading.SHUT:
                 return name
     return ""
+
+
+def _on_disk(path: Path) -> list[tuple[int, int]]:
+    """What the disk knows this one by, and each folder above it."""
+    found = []
+    for one in (path, *path.parents):
+        try:
+            there = one.stat()
+        except OSError:
+            continue
+        if there.st_ino:
+            found.append((there.st_dev, there.st_ino))
+    return found or [(0, 0)]
 
 
 def _parts(paths: Iterable[Path]) -> list[tuple[str, ...]]:
