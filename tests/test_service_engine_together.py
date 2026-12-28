@@ -234,6 +234,55 @@ def test_new_work_waits_for_what_changes_the_same_part(bench):
     assert bench.goes() == {two, three}
 
 
+def test_what_a_ticket_touches_is_read_after_the_yes_to_it(bench):
+    two = bench.wants("Hinge", approved=False)
+    one = bench.wants("Gate", touches="docs")
+    row = next(each for each in bench.store.state()["projects"] if each["name"] == bench.repo.name)
+    tickets_of(row).edit(bench.store.work(two).task["ticket"], tickets.Changes(touches="docs"))
+    bench.says_yes(two)
+    bench.settles()
+    assert bench.goes() == {one} and "both change docs" in bench.why(two)
+
+
+def test_one_that_ends_while_it_asks_goes_on_only_once_there_is_a_place(bench, monkeypatch):
+    """What it did is on record a moment before its agent is gone. That's no place of its own."""
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    one, two = bench.wants("Gate"), bench.wants("Pond", project="pond")
+    bench.at[one].asks("make water")
+    bench.settles()
+    assert bench.goes() == {one, two}
+    over, turns = bench.works._over, []
+
+    def then(agent):
+        turns.append(bench.works._decide(bench.works._lane(one), begins=True)[0])
+        over(agent)
+
+    monkeypatch.setattr(bench.works, "_over", then)
+    bench.ends(one)
+    bench.until(lambda: turns)
+    assert [turn.goes for turn in turns] == [False]
+
+
+def test_an_agent_that_asked_two_things_goes_on_once_both_are_answered(bench):
+    """Or it would do what it may now without a place, as it waits for the other."""
+    settings.save_settings(settings.Settings(agents_at_once=1))
+    one, two = bench.wants("Gate"), bench.wants("Pond", project="pond")
+    session = bench.at[one]
+    session.asks("make water")
+    session.asks("make fire")
+    bench.settles()
+    assert bench.goes() == {one, two}  # the first waits for the owner
+    for left in (1, 0):
+        assert session.answered == []
+        bench.says_yes(one, "permission")
+        bench.settles()
+        assert bool(bench.asks(one)) == bool(left)
+    assert session.answered == [] and "has your answer" in bench.why(one)
+    bench.works.hold(two)
+    bench.settles()
+    assert len(session.answered) == 2
+
+
 def test_a_ticket_that_cannot_be_read_names_nothing(bench, monkeypatch):
     monkeypatch.setattr("ae.service.work.tickets_of", lambda project: (_ for _ in ()).throw(AeError("No network")))
     one, two = bench.wants("Gate", "Shed", touches="docs")

@@ -11,6 +11,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+import threading
 
 from ae import process, worktrees
 from ae.errors import AeError
@@ -1259,6 +1260,26 @@ def test_says_why_github_would_not_merge_it(how, says, there, github):
     assert there.merging.merge(there.task) is False
     assert says in there.held and github.tip("main") == before
     assert workflow.next_step(there.work).do == "owner"
+
+
+def test_a_push_keeps_no_other_work_in_the_repo_from_its_git(there, github, repo, monkeypatch):
+    """The project's own hook for it can run its tests, which takes minutes."""
+    really, free = merging._push, []
+
+    def push(main, *given):
+        def other():
+            with there.merging._git_of(main):
+                free.append(True)
+
+        one = threading.Thread(target=other, daemon=True)
+        one.start()
+        one.join(5)
+        really(main, *given)
+
+    monkeypatch.setattr(merging, "_push", push)
+    there.approved()
+    there.go()
+    assert free == [True] and github.merges == 1
 
 
 def test_another_commit_on_the_pull_request_is_not_merged(there, github, colleague, git, commit):

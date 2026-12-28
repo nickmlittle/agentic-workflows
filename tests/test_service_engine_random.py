@@ -43,10 +43,11 @@ class Any(Several):
         for title, repo in (("Gate", self.repo), *others):
             task = self.wants(f"{title} {seed}", repo, self.random.choice(["", "gate", "gate, docs"]))
             self.ones[task] = One(f"{seed} {title}", repo, f"{title.lower()}.txt")
+        self.most = 3
         if others:
-            most = self.random.choice([1, 2, 3])
-            self.log.append(f"{most} at once")
-            settings.save_settings(settings.Settings(agents_at_once=most))
+            self.most = self.random.choice([1, 2, 3])
+            self.log.append(f"{self.most} at once")
+            settings.save_settings(settings.Settings(agents_at_once=self.most))
 
     @property
     def one(self):
@@ -115,7 +116,7 @@ class Any(Several):
     def no_more_than_allowed(self, lanes):
         """That go on. One may still be there that waits for the owner."""
         busy = [self.store.work(lane.task).task["project"] for lane in lanes if lane.agent and not lane.agent.asks()]
-        assert len(busy) <= 3, busy
+        assert len(busy) <= self.most, busy
 
     def waits(self, task):
         """Whether an agent is in the middle of something, for as long as nobody does anything."""

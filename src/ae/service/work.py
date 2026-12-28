@@ -37,6 +37,7 @@ Row = dict[str, Any]
 OFFERED = False
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
+NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have changed how many there are
 YOU_STOPPED_IT = "You stopped it."
 OPEN, ANSWERED = "open", "answered"
 ALL = ""  # instead of one piece of work
@@ -94,6 +95,7 @@ class Works:
         self._tidied: set[str] = set()  # tried since ae started
         self._sweeping, self._swept = threading.Lock(), False
         self._looked = _now()  # at what waits
+        self._most = 0  # how many places there were then
         self._thread = threading.Thread(target=self._work, daemon=True)
         if runs:
             self._thread.start()
@@ -189,8 +191,8 @@ class Works:
             self._ask_for_a_yes(work)
 
     def _ask_for_a_yes(self, work: workflow.Work) -> Row:
-        """What they said to an agent that never heard it doesn't count for the work as it's proposed now.
-        So the question has it, or it would be gone without a word."""
+        """What they said to an agent that never heard it, or wanted before a merge, doesn't count for the work
+        as it's proposed now. So the question has it, or it would be gone without a word."""
         yes = [
             one["answered"] for one in work.decisions
             if one["kind"] == decisions.WORK and one["choices"] == [decisions.YES]
@@ -199,6 +201,11 @@ class Works:
         said = [
             one for each in work.attempts if each["role"] != workflow.AE and each["stage"] not in now
             for one in self.store.waiting(self.store.talk_of(each["id"])["id"]) if one["made"] >= max(yes, default="")
+        ]
+        began = max((one["began"] for one in work.attempts if one["role"] != workflow.AE), default="")
+        said += [
+            {"text": one["words"]} for one in work.decisions
+            if one["kind"] == decisions.MERGE and one["words"] and one["answered"] >= max([began, *yes])
         ]
         return self.store.ask_about(work.task["id"], decisions.WORK, also=_unheard(said))
 
@@ -266,10 +273,15 @@ class Works:
     def _work(self) -> None:
         while True:
             with self._new:
-                self._new.wait_for(lambda: self._woken or self._closing, self._patience())
+                if not self._woken and not self._closing:
+                    self._new.wait(self._patience())  # also ends once there's another time to wait for
                 if self._closing:
                     return
                 woken, self._woken = self._woken | self._due(), set()
+            if not woken and self._waits_for_a_place() and _most_at_once() != self._most:
+                woken = {ALL}
+            if not woken:
+                continue
             try:
                 tasks = self._to_see_to() if ALL in woken else woken
             except Exception:  # such as a full disk. It tries again when something happens
@@ -279,8 +291,13 @@ class Works:
                 self._send(self._lane(task))
 
     def _patience(self) -> float | None:
-        ends = [at for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at) if at]
-        return max(0.05, min(ends) - self.clock()) if ends else None
+        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at) if at]
+        waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
+        return max(0.05, min(waits)) if waits else None
+
+    def _waits_for_a_place(self) -> bool:
+        turns = [lane.turn for lane in self._all_lanes()]
+        return any(turn and not turn.goes and turn.what == going.PLACE for turn in turns)
 
     def _due(self) -> set[str]:
         """Work that waited for a time which has come. That needs no other reminder."""
@@ -364,9 +381,10 @@ class Works:
             lanes = {task: self._lane(task) for task in works}
             for one in self._all_lanes():
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
+            self._most = _most_at_once()
             turns = going.turns(
-                works.values(), _most_at_once(),
-                busy={task for task, one in lanes.items() if self._is_busy(one)},
+                works.values(), self._most,
+                busy={task for task, one in lanes.items() if self._is_busy(one, works[task])},
                 holds={task for task, one in lanes.items() if one.has_place},
                 rests={task for task, one in lanes.items() if self._rests(one, works[task])},
                 answered={task for task, one in lanes.items() if one.agent and one.agent.asks() == ANSWERED},
@@ -387,10 +405,13 @@ class Works:
                 lane.in_step = lane.has_place
             return lane.turn, works.get(lane.task)
 
-    def _is_busy(self, lane: Lane) -> bool:
+    def _is_busy(self, lane: Lane, work: workflow.Work) -> bool:
+        """An agent counts until its try is over on record. It's there for a moment longer, and if it had given its
+        place away while it asked, what comes next mustn't go on by that."""
         with self._new:
             agent, beside = lane.agent, lane.beside
-        return lane.in_step or bool(beside) or bool(agent and not agent.asks())
+        at_it = agent and work.going and work.going["id"] == agent.attempt
+        return lane.in_step or bool(beside) or bool(at_it and not agent.asks())
 
     def _rests(self, lane: Lane, work: workflow.Work) -> bool:
         """It can't go on by itself, though the records don't say so."""
@@ -422,6 +443,8 @@ class Works:
         if why != lane.told:
             self.store.wait(lane.task, why)
             lane.told = why
+            with self._new:
+                self._new.notify_all()  # as there's something to look at again, if it waits for a place
 
     def _keep_waits(self, works: Mapping[str, workflow.Work]) -> None:
         """How long each waits for anything but the owner. For them, the questions say it."""
@@ -440,14 +463,14 @@ class Works:
                 lane.waits = what, self.store.begins("wait", what, task=lane.task, began=began)
 
     def _know_touches(self, lane: Lane, work: workflow.Work) -> None:
-        """What the tickets say that's changed, of this work and of all in the same repo. Only before it begins.
-        Not where it's decided who goes on, as a ticket can take a while."""
+        """What the tickets say that's changed, of this work and of all in the same repo. Only before it begins,
+        and once they're approved, as a ticket can still change until then. Not where it's decided who goes on, as a ticket can take a while."""
         if going.has_begun(work) or not workflow.approved(work):
             return
         for one in self.store.tasks():
             other = self._lane(one["id"])
             if one["project"] == work.task["project"] and one["state"] not in (workflow.DONE, workflow.DROPPED) and (
-                    other.touches is None):
+                    other.touches is None and workflow.approved(self.store.work(one["id"]))):
                 try:
                     project = self.store.project_of(one["conversation"])
                     other.touches = tickets_of(project).show(one["ticket"]).touches
@@ -799,7 +822,9 @@ class Works:
         except Exception as error:
             if not isinstance(error, AeError):
                 traceback.print_exc()
-            lane.ticket_at = self.clock() + TICKET_AGAIN
+            with self._new:
+                lane.ticket_at = self.clock() + TICKET_AGAIN
+                self._new.notify_all()  # or that time comes and nobody looks
             return
         self.store.after(task, ticket_is=wanted)
 
@@ -900,6 +925,8 @@ class Agent:
 
     def pass_on(self) -> None:
         """What the owner has said to it since it began."""
+        if not self._worker:
+            return  # it's just starting, and gets it as its first turn begins
         with self.sending:
             for one in self._store.waiting(self.talk):
                 if one["id"] in self.sent:
@@ -912,9 +939,10 @@ class Agent:
                 self._entries = [*self._entries, one["id"]]
 
     def asks(self) -> str:
-        """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on."""
+        """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on.
+        If it asked more than one thing it's told once all of them are answered, or it would go on without a place."""
         states = {self._state(ask) for ask in self._asked()}
-        return ANSWERED if ANSWERED in states else OPEN if OPEN in states else ""
+        return OPEN if OPEN in states else ANSWERED if ANSWERED in states else ""
 
     def _asked(self) -> set[str]:
         return {one["ask"] for one in self._store.asked_by(self._row)} - self._handed
@@ -925,7 +953,9 @@ class Agent:
     def hand_over(self) -> None:
         """What the owner answered. Each once, whoever does it."""
         with self.sending:
-            answered = [ask for ask in self._asked() if self._state(ask) == ANSWERED]
+            answered = self._asked()
+            if any(self._state(ask) == OPEN for ask in answered):
+                return
             self._handed.update(answered)
         for ask in answered:
             with suppress(AeError):  # it doesn't wait for it any more. It's told as news, if it goes on

@@ -583,7 +583,9 @@ class Merging:
         pulls = _pulls(repo, task, main)
         if any(_is_it_merged(one, sha) for one in pulls):
             return
-        with self._git_of(main), timed(self.store, "push", task=task["id"]):
+        # Without this repo's git, as the project's own hook for a push can take minutes. It's one commit that's there
+        # already, to a branch that's only this work's.
+        with timed(self.store, "push", task=task["id"]):
             _push(main, task, sha)
         pull = next((one for one in pulls if one["state"] == "OPEN"), None)
         if not pull:

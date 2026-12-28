@@ -581,6 +581,15 @@ def test_stopping_keeps_the_files_and_asks_what_should_happen(approved):
     assert "But paint it green." in approved.asked[1][1] and "But paint it green." in approved.asked[2][1]
 
 
+def test_what_they_wanted_first_is_in_the_question_if_they_then_change_the_work(approved):
+    """Nobody has begun with it yet, and what was agreed before doesn't count any more. So it's not gone without a word."""
+    approved.goes_on()
+    approved.works.answered(approved.store.answer(approved.question("merge")["id"], ["first"], "Paint it green."))
+    approved.works.change(approved.task, agreed={**approved.work.task["agreed"], "what": "The gate shuts slowly."})
+    approved.goes_on()
+    assert "Paint it green." in approved.question("work")["question"]
+
+
 def test_an_agent_that_had_done_nothing_yet_is_told_all_of_it_again(approved):
     session = works_on(approved)
     approved.works.hold(approved.task)
