@@ -183,6 +183,10 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
+**Designs to try come in the talk too**, one to three at a time. No agent makes them yet: this is the place for them. Each has a card, and opens in the page: one at a time or side by side, at the size of a phone or a laptop, or in the whole window. No agent has seen them, so you look yourself, and beside the design it says at what first. An older version stays what it was, and can still be opened. If one doesn't open, `ae` says so there and the others go on.
+
+A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it can't reach `ae` or anything of yours. Not every browser can be made to keep it from the internet. In one that doesn't say it does, a design's scripts are off, so you see how it looks and can't try it. Nothing switches them on there: open `ae` in a browser that does say it. Don't type anything secret in a design.
+
 **Type "/" to see the commands**, each with what it does.
 
 **Nothing is built in a project until you switch work on there**, each by itself. [Your first piece of work](first-work.md) goes through it from the start. The lead looks up how a fresh copy is got ready and checked, and asks you. Before your yes you see those commands, what the checks leave out, whether work leaves this laptop, what holds an agent, and who may still be open in a terminal. A yes that you write in the talk doesn't count, only the button does. "work: on" beside the project's name shows it again, and switches it off.

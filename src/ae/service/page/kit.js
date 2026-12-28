@@ -5,11 +5,11 @@ import * as rules from './rules.js';
 export const $ = (id) => document.getElementById(id);
 export const small = matchMedia('(max-width: 699px)');
 
-/* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox */
-export const ui = { view: '', desk: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
+/* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox, `design` what's tried */
+export const ui = { view: '', desk: null, design: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
 
-const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
-const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };
+export const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
+export const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };
 const DRAFTS = 'ae-drafts', SEEN = 'ae-seen-work';
 export const drafts = remembered(DRAFTS, {});
 export function draft(key, words) { if (words) drafts[key] = words; else delete drafts[key]; remember(DRAFTS, drafts); }

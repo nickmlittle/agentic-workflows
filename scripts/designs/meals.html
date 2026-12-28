@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>By meal</title>
+<style>
+  body { margin: 0; background: #f7f3ee; color: #2e2620; font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 20px 18px 40px; } h1 { margin: 0 0 14px; font-size: 26px; }
+  #meals { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  section { padding: 14px 16px; border-radius: 12px; background: #fff; border: 1px solid #e2d6c9; } h2 { margin: 0 0 6px; font-size: 18px; }
+  ul { margin: 0 0 12px; padding-inline-start: 20px; } button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #7a3b1d; color: #fff; font: inherit; }
+  .out { opacity: .6; } .out ul { text-decoration: line-through; } button:focus-visible { outline: 3px solid #2e2620; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main><h1>What to buy for each meal</h1><div id="meals"></div></main>
+<script>
+  const meals = { 'Leek soup': ['Leeks, 3', 'Butter, 50 g', 'Rye loaf'], 'Carrot salad': ['Carrots, 500 g', 'Lemon, 1'], 'Lemon yoghurt': ['Yoghurt, 500 g', 'Lemon, 1'] };
+  for (const [name, things] of Object.entries(meals)) {
+    const card = document.createElement('section'), head = document.createElement('h2'), list = document.createElement('ul'), skip = document.createElement('button');
+    head.textContent = name; skip.textContent = 'Leave this one out';
+    list.append(...things.map((thing) => { const row = document.createElement('li'); row.textContent = thing; return row; }));
+    skip.onclick = () => { const out = card.classList.toggle('out'); skip.textContent = out ? 'Take it back in' : 'Leave this one out'; };
+    card.append(head, list, skip);
+    document.getElementById('meals').append(card);
+  }
+</script>
+</body>
+</html>

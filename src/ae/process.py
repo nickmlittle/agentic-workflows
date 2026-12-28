@@ -36,6 +36,12 @@ def run(
     return _execute(list(args), cwd, text, timeout, without)
 
 
+def exactly(args: Sequence[str], cwd: Path, timeout: float) -> tuple[int, bytes]:
+    """Its exit code, and what it said byte for byte."""
+    code, output, _ = _to_its_end(list(args), cwd, None, timeout)
+    return code, output
+
+
 def _execute(
     args: list[str],
     cwd: Path | None,
@@ -43,6 +49,17 @@ def _execute(
     timeout: float | None = None,
     without: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
+    code, output, errors = _to_its_end(args, cwd, text, timeout, without)
+    return subprocess.CompletedProcess(args, code, _decode(output), _decode(errors))
+
+
+def _to_its_end(
+    args: list[str],
+    cwd: Path | None,
+    text: str | None,
+    timeout: float | None = None,
+    without: Sequence[str] = (),
+) -> tuple[int, bytes, bytes]:
     # Windows finds `code.cmd` and the like only when given the whole path.
     program = shutil.which(args[0])
     if program is None:
@@ -73,9 +90,7 @@ def _execute(
                     os.killpg(program_run.pid, signal.SIGINT)
             program_run.communicate()
             raise
-    return subprocess.CompletedProcess(
-        args, program_run.returncode, _decode(output), _decode(errors)
-    )
+    return program_run.returncode, output, errors
 
 
 def _stop(program_run: subprocess.Popen) -> None:

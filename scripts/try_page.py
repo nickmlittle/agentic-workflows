@@ -94,6 +94,11 @@ STATES = {
     "repair": "The work itself changed after your yes, and the builder repairs it",
     "fine": "Nothing to fix, so steps are skipped",
     "long": "A long line: you wanted something else first",
+    "design": "One design to try. Open recipe-box, as for each of these",
+    "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
+    "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
+    "unopened": "Three designs. One goes wrong once its scripts run, and one's file isn't there, which shows in any browser",
+    "hostile": "A design that tries each way out, and shows for each whether it got out. Not in a browser where its scripts stay off",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
@@ -185,6 +190,29 @@ OFFERS = {
 MORE = {  # shown once the engine keeps them
     "know": "The parcel firm's own boxes can still have plastic in them. You may get an email about that.",
     "not": ["Remembering the choice for the next order.", "Counting how many people tick it."],
+}
+# Designs to try, by their files in `scripts/designs`: the name, a line about it, what's good and bad, and what to look at first
+DESIGNS = {
+    "aisles": ("By aisle", "The list in the order you walk through the shop.", "You never walk back.", "Each shop has another order.",
+               ["Tick something. Can you still read it?", "Is the order right for your shop?"]),
+    "aisles-2": ("By aisle", "The same order, and all of the row can be pressed.", "It's easy with one hand.", "Fewer rows fit on a phone.",
+                 ["Press a row at phone size.", "Can you tell what's in the basket already?"]),
+    "meals": ("By meal", "Each meal with what it needs.", "Leave out a meal, and its things go too.", "Lemons are on it twice.",
+              ["Leave one meal out.", "Is it clear that lemons are needed for two?"]),
+    "one-by-one": ("One thing at a time", "The next thing to find, in large letters.", "Nothing to read while you walk.", "You don't see what's still to come.",
+                   ["Say \"Later\" to something. Does it come back when you'd expect?"]),
+    "broken": ("By shop", "A list for each shop.", "It's good for two shops in one trip.", "You have to say which shop has what.", ["Does it open at all?"]),
+    "gone": ("By shelf", "Where each thing is kept at home.", "You see what you have already.", "It's a lot to fill in first.", ["Does it say why it doesn't open?"]),  # and no file
+    "hostile": ("A design that tries to get out", "It tries each way out of its frame, and shows how that went.", "You see it in your own browser.",
+                "It isn't much of a shopping list.", ["Does any line say \"GOT OUT\"? None should.", "Then try each button at the end. Does ae say that your browser stopped it?"]),
+}
+SETS = {  # for each version its designs, the pick, and what the lead says
+    "design": [(("aisles",), "", "It's a small thing, so there's one.")],
+    "designs": [(("aisles", "meals", "one-by-one"), "B", "B leaves out the most typing. A is the safe one.")],
+    "versions": [(("aisles", "meals", "one-by-one"), "A", "A is closest to how you shop."),
+                 (("aisles-2", "meals", "one-by-one"), "A", "A has bigger rows now. The others are as they were.")],
+    "unopened": [(("aisles", "broken", "gone"), "A", "A is closest to how you shop.")],
+    "hostile": [(("hostile",), "", "")],
 }
 COMMAND = "npx playwright install chromium"
 # In `several`, besides the plastic one: the project, the title, what it changes, and whether its builder asks something.
@@ -630,6 +658,28 @@ def make_talks(store, state_of: str) -> None:
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
 
 
+def show_designs(store, talk: str, folder: Path, state: str) -> list[dict]:
+    """What an agent that makes designs will do: commit them, and hand them over by the one way in."""
+    from ae.service import designs
+
+    kept = []
+    for version, (files, pick, says) in enumerate(SETS[state], 1):
+        given = []
+        for key, file in zip("ABC", files):
+            path = f"designs/list/{key.lower()}.html"
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            if file != "gone":
+                shutil.copyfile(REPO / "scripts" / "designs" / f"{file}.html", folder / path)
+            given.append({**dict(zip(("name", "line", "good", "bad", "look"), DESIGNS[file])), "key": key, "file": path})
+        git(folder, "add", "-A")
+        git(folder, "commit", "-qm", f"Designs, version {version}")
+        kept.append(designs.take(store, talk, name="The shopping list", version=version, folder=folder, commit=git(folder, "rev-parse", "HEAD"),
+                                 designs=given, pick=pick, says=says))
+    if state == "versions":
+        (folder / "designs/list/a.html").write_text("<h1>This is only in the folder. You should never see it.</h1>\n", encoding="utf-8")
+    return kept
+
+
 class Drives:
     """Does what the owner would, up to the state that was asked for."""
 
@@ -688,7 +738,9 @@ class Drives:
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
-        if state in ("none", "off"):
+        if state in SETS:
+            show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", state)
+        if state in ("none", "off", *SETS):
             return self.world.arrived()
         if state in SWITCHES:
             self.says("harbor-shop", "I'd like to have work built in this project.")

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>By aisle, version 2</title>
+<style>
+  body { margin: 0; background: #f2f6ee; color: #23291f; font: 18px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 20px 18px 40px; }
+  h1 { margin: 0 0 14px; font-size: 26px; } h2 { margin: 22px 0 6px; font-size: 16px; color: #46603a; }
+  button { display: block; width: 100%; min-height: 60px; margin: 0 0 8px; padding: 0 16px; border: 1px solid #b9c9ae; border-radius: 10px; background: #fff; color: inherit; font: inherit; text-align: start; }
+  button[aria-pressed="true"] { background: #dfe9d8; color: #5d6b54; text-decoration: line-through; } button:focus-visible { outline: 3px solid #46603a; }
+</style>
+</head>
+<body>
+<main><h1>Shopping list, with bigger rows</h1><div id="list"></div></main>
+<script>
+  const aisles = { 'Fruit and vegetables': ['Carrots, 500 g', 'Leeks, 3', 'Lemons, 2'], 'Bread': ['Rye loaf'], 'Cold shelves': ['Butter, 250 g', 'Yoghurt, 500 g'] };
+  for (const [name, things] of Object.entries(aisles)) {
+    const head = document.createElement('h2');
+    head.textContent = name;
+    document.getElementById('list').append(head);
+    for (const thing of things) {
+      const row = document.createElement('button');
+      row.type = 'button'; row.textContent = thing; row.setAttribute('aria-pressed', 'false');
+      row.onclick = () => row.setAttribute('aria-pressed', String(row.getAttribute('aria-pressed') === 'false'));
+      document.getElementById('list').append(row);
+    }
+  }
+</script>
+</body>
+</html>

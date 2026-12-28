@@ -1,10 +1,12 @@
 """Serves the page's files, and its requests as JSON, to this laptop only.
 
 Any site that's open in the browser can reach this address, and so can any program here. So each
-request needs the key, comes under this address's own name, and from ae's own page. There are three
+request needs the key, comes under this address's own name, and from ae's own page. There are four
 exceptions. The page's own files: they hold nothing private, and a browser can't send a key for
-them. `key` gives the page its key, for a code that works once and for a few seconds. And `open` has
-ae open one more page in the owner's browser. It tells whoever asks nothing.
+them. `key` gives the page its key, for a code that works once and for a few seconds. `open` has
+ae open one more page in the owner's browser. It tells whoever asks nothing. And a design, which a
+frame shows and so has no key either: its address has a word of its own that only the page is told.
+What's sent there is shut in as `ae.service.shut_in` says, and the page's own rules never go for it.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from urllib.parse import parse_qsl
 
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import known
+from ae.service import designs, known, shut_in
 from ae.service.store import Store
 
 HERE = "127.0.0.1"
@@ -50,11 +52,14 @@ POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
     # So that a slip in the page can't make HTML of what an agent wrote.
-    "frame-ancestors 'none'; require-trusted-types-for 'script'"
+    "frame-ancestors 'none'; require-trusted-types-for 'script'; "
+    # Only ae's own page around a design. What that one lets a design do is in `ae.service.shut_in`.
+    "frame-src {address}{place}; "
+    # The page has no use for it, and so sees whether this browser holds to it: see `page/designs.js`.
+    "webrtc 'block'"
 )
 HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": POLICY,
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Referrer-Policy": "no-referrer",
@@ -73,6 +78,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "files": ({"task": TEXT}, {"stage": TEXT, "since": TEXT}),
     "tools": ({}, {}),
     "building": ({"project": TEXT}, {}),
+    "design": ({"set": TEXT, "key": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -93,6 +99,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
+    "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
 }
 # Without the key.
 OPEN, KEY = "/api/open", "/api/key"
@@ -128,11 +135,30 @@ class Codes:
             return good and in_time
 
 
+class Addresses:
+    """Where each design is shown, until ae stops. Nobody can guess one, and it says nothing about ae's key."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._words: dict[tuple[str, str], str] = {}
+        self._designs: dict[str, tuple[str, str]] = {}
+
+    def of(self, set: str, key: str) -> str:
+        with self._lock:
+            word = self._words.setdefault((set, key), secrets.token_urlsafe(32))
+            self._designs[word] = (set, key)
+            return f"{shut_in.PLACE}{word}"
+
+    def design(self, path: str) -> tuple[str, str] | None:
+        with self._lock:
+            return self._designs.get(path[len(shut_in.PLACE):])
+
+
 class Requests:
     """What the page can ask for."""
 
     def __init__(self, store: Store, runner: Any) -> None:
-        self.store, self.runner = store, runner
+        self.store, self.runner, self.addresses = store, runner, Addresses()
 
     def state(self) -> dict:
         problems = []
@@ -221,6 +247,19 @@ class Requests:
         self.store.close_folder(project, folder)
         return {}
 
+    # Designs to try. The page can't add one, or change one: see `ae.service.designs.take`.
+
+    def design(self, set: str, key: str) -> dict:
+        """Where to show it, or why it can't be shown."""
+        self.store.designs(set)
+        problem = designs.problem(self.store, set, key)
+        return {"problem": problem, "address": "" if problem else self.addresses.of(set, key)}
+
+    def design_opened(self, set: str, key: str, opened: bool, words: str = "") -> dict:
+        """What the page saw of a design, with the design's own words, which can be anything."""
+        self.store.design_opened(set, key, opened, words)
+        return {}
+
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
 
     def work(self, id: str) -> dict:
@@ -298,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers:
             raise Refused(400, "That request has more than it should.")
         path, _, query = self.path.partition("?")
+        if path.startswith(shut_in.PLACE):
+            return self._design(self.path)  # with all that's behind it: a design's address has nothing there
         if not path.startswith("/api/"):
             kind, body = self._file(path)
             return self._send(200, kind, body)
@@ -313,6 +354,17 @@ class Handler(BaseHTTPRequestHandler):
         self._must_have_key()
         name, takes = self._request(self.path, POSTS)
         self._reply(name, _fitting(self._body(), *takes))
+
+    def _design(self, path: str) -> None:
+        """Only in a frame. In a tab of its own nothing could keep it from leading that tab to another address, so
+        there it isn't sent at all. A browser that doesn't say what it's for, or that ae's own page asks, doesn't get it
+        either. All of that comes before anything is looked up."""
+        found = self.server.requests.addresses.design(path)
+        if not found:
+            raise Refused(404, "There's nothing here.")
+        framed = self.headers.get_all("Sec-Fetch-Dest") == [shut_in.FRAME] and self.headers.get_all("Sec-Fetch-Site") == [shut_in.OURS]
+        body = shut_in.page_of(designs.read(self.server.requests.store, *found)) if framed else shut_in.NOT_HERE
+        self._send(200 if framed else 403, KINDS[".html"], body, shut_in.headers(self.server.address))
 
     def _open(self) -> None:
         """One more page. Whoever asks learns nothing: the code goes to the owner's browser alone."""
@@ -402,9 +454,9 @@ class Handler(BaseHTTPRequestHandler):
         # Never as HTML, as agents wrote some of it.
         self._send(status, "application/json", json.dumps(body, ensure_ascii=False).encode())
 
-    def _send(self, status: int, kind: str, body: bytes) -> None:
+    def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
-        for name, value in HEADERS.items():
+        for name, value in (headers or self.server.headers).items():
             self.send_header(name, value)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
@@ -457,6 +509,8 @@ class Server(ThreadingHTTPServer):
             )
         self.name = f"{HERE}:{self.server_address[1]}"
         self.address = f"http://{self.name}"
+        policy = POLICY.format(address=self.address, place=shut_in.PLACE)
+        self.headers = {**HEADERS, "Content-Security-Policy": policy}
 
     def server_bind(self) -> None:
         if sys.platform == "win32":  # or another program could take the port over

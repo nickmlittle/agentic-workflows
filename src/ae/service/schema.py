@@ -272,6 +272,30 @@ STEPS: tuple[tuple[str, ...], ...] = (
         # What it waits for besides the owner, and that in words. Empty while it goes on.
         """ALTER TABLE task ADD COLUMN turn TEXT""",
     ),
+    (
+        # A version of a set of designs: which files of which commit. `failed` has each that didn't open, by its key.
+        """CREATE TABLE design_set (
+            id TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            name TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            repo TEXT NOT NULL,
+            sha TEXT NOT NULL,
+            designs TEXT NOT NULL,
+            pick TEXT NOT NULL,
+            says TEXT NOT NULL,
+            failed TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL,
+            UNIQUE (conversation, name, version)
+        )""",
+        # Once it's kept, a version never changes.
+        """CREATE TRIGGER design_set_stays
+            BEFORE UPDATE OF conversation, name, version, sha, designs, pick, says, made ON design_set
+            BEGIN SELECT RAISE(ABORT, 'A version of a design never changes.'); END""",
+        # Where it is in the talk: a note with nothing in it but this.
+        """ALTER TABLE entry ADD COLUMN design_set TEXT REFERENCES design_set (id)""",
+    ),
 )
 
 

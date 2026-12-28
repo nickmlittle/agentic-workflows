@@ -13,7 +13,7 @@ export const waiting = (entries) => entries.filter((one) => one.state === 'waiti
 
 /** What's in the way of this conversation now, if anything is. */
 export function trouble(entries) {
-  const last = entries.findLast((one) => one.kind === 'note' && !one.session);
+  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set);
   return last && TROUBLES.includes(last.data.how) && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
 }
 
@@ -34,7 +34,8 @@ export function items(entries, decisions, working = false) {
       if (before?.decision.state === 'withdrawn' && sameProposal(before.decision, decision)) before.decision = decision;
       else if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept', work: 'work' }[decision.kind] || 'ask', decision });
       if (decision?.kind === 'work' && list.at(-1)?.decision === decision) proposed.set(decision.task, list.at(-1));
-    } else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });
+    } else if (one.design_set) list.push({ ...base, k: 'designs', set: one.design_set });
+    else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });
     else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
     else if (one.session || one.data.how === LIMIT) {
       if (one.data.how !== LIMIT || one.data.cut) list.push({ ...base, k: 'note', how: one.data.how, text: one.text });

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions, switch, workflow
+from ae.rules import commands, decisions, designs, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -34,7 +34,10 @@ TOLD = {
     ),
     "entry": (
         "id", "conversation", "place", "session", "kind", "by", "text", "data", "state",
-        "decision", "made", "rev",
+        "decision", "design_set", "made", "rev",
+    ),
+    "design_set": (
+        "id", "conversation", "name", "version", "repo", "sha", "designs", "pick", "says", "failed", "made", "rev",
     ),
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
@@ -65,6 +68,7 @@ LISTS = {
     "sessions": "session",
     "entries": "entry",
     "decisions": "decision",
+    "design_sets": "design_set",
     "tasks": "task",
     "stages": "stage",
     "attempts": "attempt",
@@ -83,7 +87,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn",
+    "sessions", "said", "turn", "designs", "failed",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -280,7 +284,7 @@ class Store:
 
     def _trouble_now(self, conversation: str) -> Row | None:
         found = self._all(
-            "entry", "conversation = ? AND kind = 'note' AND session IS NULL", conversation,
+            "entry", "conversation = ? AND kind = 'note' AND session IS NULL AND design_set IS NULL", conversation,
             order="place DESC LIMIT 1",
         )
         return found[0] if found and not found[0]["data"].get("over") else None
@@ -685,6 +689,46 @@ class Store:
             if asked["state"] != "open":
                 return asked
             return self._put("decision", decision, state="withdrawn", why=why, withdrawn=_now())
+
+    # Designs to try. Only `ae.service.designs` adds one, once it has checked all of it.
+
+    def keep_designs(
+        self, conversation: str, name: str, version: int, *, repo: str, sha: str, designs: Sequence[Row], pick: str, says: str,
+    ) -> Row:
+        """The next version of a set, and its place in the talk. The one that's there already, if it's given again."""
+        with self._change():
+            if self._one("conversation", conversation)["attempt"]:
+                raise AeError("Designs are shown in the conversation with the lead.")
+            before = self._all("design_set", "conversation = ? AND name = ?", conversation, name, order="version")
+            again = next((one for one in before if one["version"] == version), None)
+            if again:
+                if (again["sha"], again["designs"], again["pick"], again["says"]) != (sha, list(designs), pick, says):
+                    raise AeError(f"There's a version {version} of {name} already, and it never changes.",
+                                  f"Give this one as version {before[-1]['version'] + 1}.")
+                return again
+            if version != len(before) + 1:
+                raise AeError(f"The next version of {name} is {len(before) + 1}, not {version}.")
+            made = self._add("design_set", conversation=conversation, name=name, version=version, repo=repo, sha=sha,
+                             designs=list(designs), pick=pick, says=says, failed={}, made=_now())
+            self._add_entry(conversation, "note", "lead", "", design_set=made["id"])
+            return made
+
+    def designs(self, id: str) -> Row:
+        """One version of a set. `failed` has the words about each design in it that didn't open, by its key."""
+        with self._reading():
+            return self._one("design_set", id)
+
+    def design_opened(self, id: str, key: str, opened: bool, words: str = "") -> None:
+        """What the page saw of it, and what the design says of itself. That can be a lie, so it's only kept."""
+        with self._change():
+            found = self._one("design_set", id)
+            if key not in [one["key"] for one in found["designs"]]:
+                raise AeError("There's no such design.")
+            failed = {name: why for name, why in found["failed"].items() if name != key}
+            if not opened:
+                failed[key] = words[:designs.WORDS]
+            if failed != found["failed"]:
+                self._put("design_set", id, failed=failed)
 
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
@@ -1109,6 +1153,7 @@ class Store:
                 "conversations": self._all("conversation", A_LEADS["conversation"]),
                 "sessions": self._all("session", A_LEADS["session"]),
                 "decisions": self._all("decision", "state = 'open'"),
+                "design_sets": self._all("design_set"),
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],

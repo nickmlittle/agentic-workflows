@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>By aisle</title>
+<style>
+  body { margin: 0; background: #fbf8f1; color: #2c2a24; font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 20px 18px 40px; }
+  h1 { margin: 0; font-size: 26px; } h2 { margin: 26px 0 4px; font-size: 16px; color: #6c5b2f; }
+  ul { margin: 0; padding: 0; list-style: none; } li { border-bottom: 1px solid #e6dfcd; }
+  label { display: flex; gap: 12px; align-items: center; min-height: 48px; } input { width: 20px; height: 20px; accent-color: #4d6b3c; }
+  .in span { color: #7b7566; text-decoration: line-through; } p { margin: 4px 0 0; color: #5f594b; }
+</style>
+</head>
+<body>
+<main><h1>Shopping list</h1><p id="left" aria-live="polite"></p><div id="list"></div></main>
+<script>
+  const aisles = { 'Fruit and vegetables': ['Carrots, 500 g', 'Leeks, 3', 'Lemons, 2'], 'Bread': ['Rye loaf'], 'Cold shelves': ['Butter, 250 g', 'Yoghurt, 500 g'] };
+  const list = document.getElementById('list');
+  function count() { const all = [...list.querySelectorAll('input')], left = all.filter((one) => !one.checked).length; document.getElementById('left').textContent = left ? `${left} of ${all.length} to find` : 'That\'s everything.'; }
+  for (const [name, things] of Object.entries(aisles)) {
+    const head = document.createElement('h2'), items = document.createElement('ul');
+    head.textContent = name;
+    for (const thing of things) {
+      const row = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input'), words = document.createElement('span');
+      box.type = 'checkbox'; words.textContent = thing;
+      box.onchange = () => { row.className = box.checked ? 'in' : ''; count(); };
+      label.append(box, words); row.append(label); items.append(row);
+    }
+    list.append(head, items);
+  }
+  count();
+</script>
+</body>
+</html>
