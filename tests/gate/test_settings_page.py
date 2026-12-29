@@ -202,6 +202,13 @@ def test_a_wrong_answer_about_a_project_is_said_at_its_field(served, shop, field
     assert kept() == before
 
 
+@pytest.mark.parametrize("field", ["local_main", "agreed", "permissions", "others", "found", ""])
+def test_no_other_answer_can_be_named(served, shop, field):
+    before = kept()
+    assert save_project(served, shop, {field: "yes", "check_command": "x"})[0] == 400
+    assert kept() == before
+
+
 def test_a_command_is_kept_as_text_and_never_run(served, shop, tmp_path):
     ran = tmp_path / "ran"
     command = f"touch '{ran}'; $(touch '{ran}') `touch '{ran}'`"
@@ -228,3 +235,33 @@ def test_once_the_work_stays_the_lead_may_not_merge_any_more(served, shop, origi
     settings.save_project("shop", ProjectSettings(lead_may_merge_small_fixes=True))
     assert save_project(served, shop, {"stays": "yes"})[1]["saved"] is True
     assert settings.load_project("shop") == ProjectSettings(local_main="main")
+
+
+# The same files as Setup's.
+
+
+def test_what_is_in_the_file_is_the_same_as_from_setup(served, shop, origin):
+    from ae import projects, setup, tools
+    from ae.checks import Look
+
+    claude = Look(tools.get("claude"), True, "ready")
+    begin = setup.with_tool(Settings(terminal="cmux"), claude)
+    settings.save_settings(begin)
+    saved = ToolSettings(Choice("opus", "low"), Choice("sonnet", "high"), Choice("opus", "high"), "auto")
+    from dataclasses import replace
+    settings.save_settings(replace(begin, projects_folder="~/Projects", agents_at_once=4, tools={"claude": saved}))
+    by_setup = settings.settings_path().read_bytes()
+    settings.save_settings(Settings(terminal="cmux"))
+    assert save(served, {"tool": "claude", "projects_folder": "~/Projects", "agents_at_once": "4", "claude.everyday.model": "opus", "claude.everyday.effort": "low",
+                         "claude.risky.model": "sonnet", "claude.reviews.model": "opus", "claude.permissions": "auto"})[1]["saved"] is True
+    assert settings.settings_path().read_bytes() == by_setup
+
+    repo, before = projects.look_at("shop"), settings.load_project("shop")
+    answers = replace(projects.answers_for(repo, before), stays=False, others=replace(
+        before, check_command="npm test", copy_env_files=True, install_dependencies=False, lead_may_merge_small_fixes=True))
+    projects.change("shop", before, answers)
+    by_setup = settings.project_path("shop").read_bytes()
+    settings.save_project("shop", before)
+    changed = {"stays": "no", "check_command": "npm test", "copy_env_files": "yes", "install_dependencies": "no", "lead_may_merge_small_fixes": "yes"}
+    assert save_project(served, shop, changed, save_project(served, shop, changed)[1]["asks"])[1]["saved"] is True
+    assert settings.project_path("shop").read_bytes() == by_setup

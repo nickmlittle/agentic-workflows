@@ -618,7 +618,7 @@ prototypes.begin({ kept, tell, changed, goDesign, say });
 rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
-settings.begin({ kept, changed, goSettings, leaveSettings, noteAddress, say });
+settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, noteAddress, say });
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));

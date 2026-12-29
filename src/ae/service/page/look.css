@@ -1265,7 +1265,7 @@ select:hover { border-color: var(--ink); }
 #switch, #rips, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 #switch:hover, #rips:hover, #reads:hover, #protos:hover, #health:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#rips.on, #deskrips, #tryrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
+#rips.on, #deskrips, #tryrips, #setrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
 #building, #ripping, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
 #building .stagehead, #ripping .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
 #building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 16px/24px var(--ui); }
@@ -1438,6 +1438,7 @@ select:hover { border-color: var(--ink); }
 #setback:hover { color: var(--ink); }
 #setname { align-self: center; font: 700 14px/22px var(--mono); }
 #setname:focus { outline: none; }
+#setrips { display: none; align-self: center; }
 #settabs { display: flex; margin-inline-start: 2ch; }
 #settabs button { margin-bottom: -1px; padding: 0 2ch; border-bottom: 2px solid transparent; color: var(--quiet); white-space: nowrap; }
 #settabs button:hover { color: var(--ink); }
@@ -1498,7 +1499,7 @@ select:hover { border-color: var(--ink); }
 @media (max-width: 699px) {
   #prefs { min-height: 44px; }
   #app[data-view="settings"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  #sethead { flex-wrap: wrap; } #setback, #settabs button { min-height: 44px; } #settabs { flex-basis: 100%; margin: 0 -2ch; }
+  #setrips { display: block; margin-inline-start: auto; } #sethead { flex-wrap: wrap; } #setback, #settabs button { min-height: 44px; } #settabs { flex-basis: 100%; margin: 0 -2ch; }
   #setview { padding-block: 14px 24px; } .pane { padding: 12px 14px 16px; }
   #setview .two.listed { grid-template-columns: minmax(0, 1fr); } #setview nav ul { display: flex; flex-wrap: wrap; gap: 8px; } #setview nav li + li { margin: 0; }
   #setview nav button, .pane .few label > span, .pane .tick, #settings :is(.solid, .plain) { min-height: 44px; } .pane .tick { align-items: center; }

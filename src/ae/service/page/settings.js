@@ -149,7 +149,7 @@ function general() {
     text(LAPTOP, 'agents_at_once', NAMES.agents_at_once, `How many pieces of work go on at once, over all projects. More than ${most} counts as ${most} here. It counts at once, and nothing that goes on is stopped. In a terminal it's for each project.`, { inputmode: 'numeric' })),
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
-    h('dt', {}, 'Whether work is on in a project'), h('dd', {}, 'At the top of that project.'),
+    h('dt', {}, 'Whether work is on, and "let her rip"'), h('dd', {}, 'At the top of each project.'),
     h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It has the settings of these pages too, and changes the same ones.'))));
 }
 
@@ -171,13 +171,13 @@ function tools() {
 }
 function drawTool(tool) {
   const rows = (ids) => WORK.filter(([id]) => ids.includes(id)).map(([id, label, about]) => {
-    const part = (name, offered) => pick(LAPTOP, `${tool.name}.${id}.${name}`, name, [...new Set([...offered, told.get(LAPTOP).values[`${tool.name}.${id}.${name}`]])].map((one) => [one, one === 'auto' ? 'auto: it chooses' : one]));
+    const part = (name, offered) => pick(LAPTOP, `${tool.name}.${id}.${name}`, name, [...new Set([...offered, told.get(LAPTOP).values[`${tool.name}.${id}.${name}`]])].map((one) => [one, one]));
     return h('fieldset', { class: 'one' }, h('legend', {}, label), h('div', { class: 'pair' }, part('model', tool.models), part('effort', tool.efforts)), why(LAPTOP, `${tool.name}.${id}.model`), why(LAPTOP, `${tool.name}.${id}.effort`), hint(about));
   });
-  const { permissions } = { permissions: `${tool.name}.permissions` };
+  const permissions = `${tool.name}.permissions`;
   return box(`${tool.label}${tool.there ? '' : ' (not on this laptop)'}`, rows(['everyday', 'reviews']),
-    tool.models.length === 1 && hint(`ae can't look up which models ${tool.label} has, so it chooses itself.`),
-    tool.terminal && terminalOnly('No agent of this app goes by these. What they may do is fixed, and they ask you about the rest.', rows(['risky']),
+    hint(`With auto, ${tool.label} chooses itself.${tool.models.length === 1 ? ' ae can\'t look up which models it has, so there\'s nothing else to choose.' : ''}`),
+    tool.terminal && terminalOnly('No agent of this app goes by these. They ask you, unless you let her rip in a project.', rows(['risky']),
       choose(LAPTOP, permissions, 'Permissions', [['ask', 'ask me'], ['auto', 'auto']], valueOf(LAPTOP, permissions) === 'auto' ? 'It decides what is safe, and asks about the rest.' : 'It asks before it changes files or runs commands.')));
 }
 
@@ -191,7 +191,7 @@ function drawProject(id) {
   if (!at) return box(name, trouble ? hint(trouble) : h('p', { class: 'muted' }, spin(), ' Looking at it.'));
   if (at.why_not) return box(name, hint(at.why_not));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = rules.switched(page.kept.decisions.values(), id).filter((one) => one.about.checks);
-  const only = stays ? 'While its work stays here, you approve every merge.' : !at.has_gh ? 'The lead can\'t merge without gh.' : 'In this app the lead never merges by itself because of this.';
+  const only = stays ? 'While its work stays here, you approve every merge.' : !at.has_gh ? 'The lead can\'t merge without gh.' : 'In this app it changes nothing. Here that\'s "let her rip", at the top of the project.';
   return box(name,
     at.answered === false && h('div', { class: 'first' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), !edits.has(id) && button('Use them as they are', () => { edits.set(id, {}); saved = null; forgetForm(); page.changed(); }, 'solid')),
     choose(id, 'stays', NAMES.stays, [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else, so it can only stay here.'),
@@ -231,8 +231,9 @@ function drawBar() {
 export function draw() {
   const press = $('prefs');
   if (fresher('prefs', [unsaved(), Boolean(ui.settings)])) { press.textContent = unsaved() ? 'settings: not saved' : 'settings'; press.setAttribute('aria-current', ui.settings ? 'page' : 'false'); }
-  if (!ui.settings) return;
+  if (!ui.settings) { saved = null; return; }
   const { tab, project } = ui.settings, scope = tab === 'projects' ? project : LAPTOP;
+  $('setrips').hidden = !page.rips();
   drawTabs(); drawBar();
   const typed = (all) => Object.fromEntries(Object.entries(all || {}).filter(([field]) => !TYPED.includes(field)));
   const sig = [tab, project, told.get(scope), typed(edits.get(scope)), wrong[scope], trouble, tab === 'tools' && openLeads(), tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id)]), project && rules.switched(page.kept.decisions.values(), project).map((one) => one.id)]];
