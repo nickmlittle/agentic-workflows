@@ -105,6 +105,24 @@ def test_ae_adds_what_is_new_since_their_yes_but_nothing_that_they_said_not_now_
     assert [one["title"] for one in planning.adds(less, yes, no)] == ["A footer"]
 
 
+def test_what_they_said_not_now_to_is_neither_added_nor_asked_about_again():
+    content = plan(**WINTER)
+    yes = planning.asked_about(content, None)
+    paid, _ = changed(content, tickets=[{"title": "Paid maps", "text": "On the page.", "costs_money": True}])
+    no = planning.asked_about(paid, None)
+    more, _ = changed(paid, tickets=[{"title": "A footer", "text": "Below."}])
+    assert not planning.needs_yes(more, yes, no)
+    assert [one["title"] for one in planning.adds(more, yes, no)] == ["A footer"]
+    assert [one["title"] for one in planning.declined(more, yes, no)] == ["Paid maps"]
+    # Also one that's taken out and put in again, under a new id.
+    much, _ = changed(content, hours=9, tickets=[{"title": "A banner", "text": "On top."}])
+    no = planning.asked_about(much, None)
+    without, _ = changed(much, drop=["t3"], hours=4)
+    again, _ = changed(without, tickets=[{"title": "A Banner", "text": "On top."}])
+    assert planning.adds(again, yes, no) == [] and [one["id"] for one in planning.declined(again, yes, no)] == ["t4"]
+    assert planning.declined(content, yes, no) == [] == planning.declined(again, None, no)
+
+
 def test_their_yes_covers_what_ae_added_to_the_stream_since():
     content = plan(**WINTER)
     yes = planning.asked_about(content, None)

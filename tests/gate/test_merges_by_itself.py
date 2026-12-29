@@ -68,6 +68,26 @@ def test_what_was_asked_before_ae_merged_by_itself_still_waits_for_the_owner(wor
     assert world.work.task["state"] == "done" and not workflow.merged_by_itself(world.work)  # it's their own yes
 
 
+@LANDS
+def test_a_stop_that_comes_just_before_the_merge_still_stops_it(world, lands, monkeypatch):
+    really, looks = merging.Merging._must_be_on, []
+    last = {"laptop": 1, "github": 3}[lands]  # the one with nothing after it but the merge
+
+    def stopped(self, task):
+        looks.append(task)
+        if len(looks) == last:
+            self.store.pause(task)  # their Stop, while ae was on its last steps: on record,
+            self.stop.set()  # and whatever it's at is told to halt
+        really(self, task)
+
+    monkeypatch.setattr(merging.Merging, "_must_be_on", stopped)
+    world.at("agreed", lands)
+    before = world.main()
+    world.answer("work", "yes")
+    world.goes_on()
+    assert len(looks) == last and world.main() == before and world.work.task["state"] != "done"
+
+
 def ready(world, lands="laptop"):
     """Just before it would merge by itself. The last review is still to come."""
     world.at("agreed", lands)

@@ -99,6 +99,16 @@ def test_much_more_time_takes_their_yes_before_anything_is_added(agreed):
     assert "A banner" not in [one.title for one in agreed.tracker.open_tickets()] and decided(agreed) == []
 
 
+def test_the_lead_is_told_to_take_out_what_they_said_not_now_to(agreed):
+    agreed.plan(hours=4, tickets=[{**BANNER, "costs_money": True}])
+    agreed.press("no")
+    told = agreed.plan()
+    assert "They said “Not now” to “A banner”" in told and "`drop`" in told
+    told = agreed.plan(hours=4, tickets=[{"title": "A footer", "text": "Below."}])
+    assert agreed.open_questions() == [] and agreed.titled("A footer")
+    assert "A banner" not in [one.title for one in agreed.tracker.open_tickets()]
+
+
 def test_nothing_is_added_while_they_are_asked_to_change_what_is_agreed(talk):
     talk.says("It ends by itself.")
     talk.plan(**WINTER, agreed=[{"what": "It ends by itself", "quote": "it ends by itself"}])

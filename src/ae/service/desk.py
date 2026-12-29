@@ -516,6 +516,9 @@ class Desk:
                 told.append(f"They're asked about what goes against what's agreed, as {lead.short(one['id'])}. The answer comes as a message.")
         if not asked:
             told.append(planning.why_not_ask(content) or "There's nothing new for the owner to agree to.")
+            if no := self._store.declined(plan["id"]):
+                named = ", ".join(f"“{one}”" for one in no)
+                told.append(f"They said “Not now” to {named}, so ae doesn't add that. Take it out with `drop`, and give the `hours` without it.")
         if free := self._store.free_tickets(plan["id"]):
             told.append(f"Free to start, on their yes to the plan: {', '.join(free)}. Propose {'it' if len(free) == 1 else 'them'} with `propose_work`.")
         return "\n".join(told)

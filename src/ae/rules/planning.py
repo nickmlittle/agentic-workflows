@@ -117,7 +117,8 @@ def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Map
         return False
     if not yes:
         return True
-    return (content["outcome"] != yes["outcome"] or bool(_marked(content["tickets"], yes["tickets"]))
+    asked = [*yes["tickets"], *(no["tickets"] if no else ())]  # what they said not now to isn't asked about again
+    return (content["outcome"] != yes["outcome"] or bool(_marked(content["tickets"], asked))
             or content["hours"] > yes["hours"] * 1.25 and content["hours"] >= yes["hours"] + 1)
 
 
@@ -126,8 +127,18 @@ def adds(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[
     to. None while something takes another yes."""
     if not yes or why_not_ask(content) or needs_yes(content, yes, no):
         return []
-    had = [*yes["tickets"], *(no["tickets"] if no else ())]
+    had = [*yes["tickets"], *declined(content, yes, no)]
     return [one for one in content["tickets"] if not _in(one, had) and not (one["id"] in content.get("own", ()) and one.get("ticket"))]
+
+
+def declined(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> list[Row]:
+    """The tickets in the plan that they said not now to after their yes, also one that was taken out and put in again."""
+    if not yes or not no:
+        return []
+    then = [one for one in no["tickets"] if not _in(one, yes["tickets"])]
+    titles = {one["title"].casefold() for one in then if not one.get("ticket")}
+    return [one for one in content["tickets"] if (_in(one, then) or one["title"].casefold() in titles)
+            and not (one["id"] in content.get("own", ()) and one.get("ticket"))]
 
 
 def _in(ticket: Mapping[str, Any], others: list[Row]) -> bool:

@@ -1719,6 +1719,13 @@ class Store:
                 return []
             return planning.adds(its["content"], yes["about"], no and no["about"])
 
+    def declined(self, plan: str) -> list[str]:
+        """The titles of the tickets in a plan that the owner said not now to after their yes."""
+        with self._reading():
+            its = self._one("plan", plan)
+            yes, no = self._answered_to(its)
+            return [one["title"] for one in planning.declined(its["content"], yes and yes["about"], no and no["about"])]
+
     def record_decided(self, conversation: str, what: str, why: str, back: str, stream: str | None = None) -> Row:
         """Something that was added or decided without the owner, with what it takes to undo it."""
         with self._change():

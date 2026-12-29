@@ -654,7 +654,7 @@ def news(
     What an agent wrote can be in there, such as why it couldn't go on. So each has one line, or it could look like
     what comes after this: the owner's own words.
     """
-    told = [f"{_in_one_line(in_a_line(work))}. {_happened(what, unopened.get(work.task['id'], ()))}{_look_at_it(work, what)}"
+    told = [f"{_in_one_line(in_a_line(work))}. {_happened(what, unopened.get(work.task['id'], ()))}{_look_at_it(work, what)}{_left_to_them(work, what)}"
             for work, what in happened]  # what happened is never cut off
     now = [_in_one_line(in_a_line(one)) for one in others if one.task["state"] not in (workflow.DONE, workflow.DROPPED)]
     return "\n".join([
@@ -670,6 +670,17 @@ def _look_at_it(work: Work, what: str) -> str:
     if what != MERGED or not design:
         return ""
     return f" It was built from {designs.which(design)}. Tell the owner to look at it now, with these words: {_in_one_line(workflow.look_first(design, workflow.seen_on_screen(work)))}"
+
+
+def _left(work: Work) -> list[str]:
+    """What builders say is for the owner to do, or isn't done, each once. With no question about a merge, only this tells them."""
+    said = [one["said"] for one in work.attempts if one["role"] == workflow.BUILDER and isinstance(one["said"], Mapping)]
+    return list(dict.fromkeys(each for report in said for each in report.get("left") or ()))
+
+
+def _left_to_them(work: Work, what: str) -> str:
+    left = _left(work) if what == MERGED else []
+    return f" The builder left this for the owner, so tell them: {_in_one_line(' '.join(left))}" if left else ""
 
 
 def _happened(what: str, unopened: Sequence[tuple[str, str]]) -> str:
@@ -735,6 +746,8 @@ def described(work: Work) -> str:
     other = [f"{one['stage']}{', before the last review' if one.get('earlier') else ''}: {one['text']}" for one in workflow.differs(work)] if agreed.get("design") else []
     if other:
         parts.append(_listed("What the agents say differs from the design:", other))
+    if left := _left(work):
+        parts.append(_listed("What the builders left for the owner, or say isn't done:", left))
     said = [(one["role"], one["said"]) for one in work.attempts if isinstance(one["said"], Mapping) and one["said"]]
     if said:
         parts.append(_listed("What the agents said of their own work, which proves nothing:", [

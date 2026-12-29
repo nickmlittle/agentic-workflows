@@ -350,6 +350,7 @@ def test_a_search_is_refused_until_the_tool_itself_keeps_secrets_shut(bench, lea
     bench.answer(asked_back_then(bench, lead, ours / "papers"), [decisions.OPENS])
     assert session.start.limits.shut_in == () and not lets(bench, "30", SEARCH, where=str(ours / "papers"))
     assert "stay shut to you" in session.answered[-1][2]
+    bench.tool.answer = lambda session, text: session.says("Fine")  # so that any turn after this one ends
     session.says("30")
     bench.until(lambda: not bench.leads._leads[lead]._busy, "the end of the turn")
     bench.say(lead, "And now?")  # by then at the latest it's opened again
