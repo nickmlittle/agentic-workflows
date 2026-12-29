@@ -107,7 +107,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "carry_on": ({"task": TEXT}, {}),
     "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
-    "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT}),
+    "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT, "stream": TEXT}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
@@ -122,6 +122,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
 }
 # Without the key.
 OPEN, KEY = "/api/open", "/api/key"
+NEW = "/new/index.html"  # the front page
 OPEN_HEADER = "X-AE-Open"  # another site can't send this without the browser asking us first
 CODE_LASTS = 30  # seconds, as a browser can be slow to start
 OPENS_AGAIN = 2  # seconds
@@ -478,8 +479,8 @@ class Requests:
         self.runner.resume(task, stream)
         return {}
 
-    def new_chat(self, project: str, once: str, title: str = "") -> dict:
-        return self.store.new_chat(project, title=title, once=once)
+    def new_chat(self, project: str, once: str, title: str = "", stream: str | None = None) -> dict:
+        return self.store.new_chat(project, stream=stream, title=title, once=once)
 
     def put_away(self, conversation: str, away: bool) -> dict:
         return self.store.put_away(conversation, away)
@@ -517,6 +518,9 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path.startswith(shut_in.PLACE):
             return self._design(self.path)  # with all that's behind it: a design's address has nothing there
+        if path == "/" and NEW in _files(self.server.page):
+            # The new screens are the front page. Today's page is still at /index.html.
+            return self._send(302, KINDS[".html"], b"", {**self.server.headers, "Location": NEW})
         if not path.startswith("/api/"):
             kind, body = self._file(path)
             return self._send(200, kind, body)

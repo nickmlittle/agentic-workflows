@@ -1,0 +1,277 @@
+// A chat: its header with tabs, the talk, what's asked under it and the box. The parts are made once and filled again,
+// so that what's being typed stays. Whatever an agent wrote goes in as text, never as HTML.
+
+import * as api from '../api.js';
+import { draft, drafts, h, prose, redraw } from '../kit.js';
+import * as rules from '../rules.js';
+import * as says from './chat-rules.js';
+import { today, work } from './now-rules.js';
+import * as asking from './ask.js';
+import { pane } from './plan.js';
+
+const MOST = 100; // entries fetched at a time
+const talks = new Map(); // conversation -> what was said in it
+const once = new Map(); // conversation -> the key of what's being sent, so that a second try isn't a second message
+const open = new Set();
+let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '';
+
+const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
+
+/* ---- what was said ---- */
+
+async function fetchTalk(conversation, before) {
+  const talk = talks.get(conversation) || { entries: new Map(), decisions: new Map(), earlier: 0, more: false, there: false };
+  talks.set(conversation, talk); // before it's asked for, so that nothing said meanwhile is lost
+  const part = await api.get('conversation', { id: conversation, most: MOST, ...(before && { before }) });
+  for (const one of part.entries) if (!talk.entries.has(one.id)) talk.entries.set(one.id, one);
+  for (const one of part.decisions) hear(talk, one);
+  Object.assign(talk, { earlier: part.earlier, more: part.more, there: true });
+}
+const hear = (talk, one) => { const had = talk.decisions.get(one.id); if (!had || !(had.rev > one.rev)) talk.decisions.set(one.id, one); };
+
+export function merge(changes) {
+  for (const one of [...changes.entries || [], ...changes.worker_entries || []]) talks.get(one.conversation)?.entries.set(one.id, one);
+  for (const one of [...changes.decisions || [], ...changes.switches || [], ...changes.opened || []]) { const talk = talks.get(one.conversation); if (talk) hear(talk, one); }
+}
+/** After ae was away, what was said meanwhile is fetched again. */
+export function forget() { talks.clear(); }
+
+/* ---- opening and leaving ---- */
+
+export async function show(conversation, context) {
+  ctx = context;
+  const changed = conversation !== id;
+  id = conversation;
+  if (!changed && talks.get(id)?.there) return draw();
+  if (changed) {
+    sheet = false;
+    picked = '';
+    asking.stir();
+    build();
+    parts.box.value = drafts[id] || '';
+    grow();
+  }
+  draw();
+  if (!talks.get(id)?.there) {
+    await ctx.tell(() => fetchTalk(id));
+    if (!ctx.down) api.post('opened', { conversation: id }).catch(() => {});
+  }
+  if (id !== conversation) return;
+  draw();
+  parts.talk.scrollTop = parts.talk.scrollHeight;
+}
+
+export function leave() {
+  id = '';
+  redraw(document.getElementById('plan'));
+  document.getElementById('plan').classList.remove('open');
+}
+
+/* ---- the frame of it, made once per chat ---- */
+
+function build() {
+  const box = h('textarea', { rows: '1', 'data-f': 'box', 'aria-label': 'Message' });
+  box.addEventListener('input', () => { draft(id, box.value); once.delete(id); if (ctx.hinted) ctx.hint(''); grow(); foot(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(max-width: 899px)').matches) return;
+    e.preventDefault();
+    if (!e.repeat) send();
+  });
+  parts = { head: h('header', { class: 'chathead' }), talk: h('div', { class: 'talk' }), asks: h('div', { class: 'under' }), box, foot: h('div', { class: 'to' }) };
+  document.getElementById('chat').replaceChildren(parts.head, parts.talk, h('div', { class: 'below' }, parts.asks, h('div', { class: 'box' }, box, parts.foot)));
+}
+function grow() {
+  parts.box.style.height = 'auto';
+  parts.box.style.height = `${Math.min(parts.box.scrollHeight, 200)}px`;
+}
+
+/* ---- what's true of the chat now ---- */
+
+function look() {
+  const conv = ctx.kept.conversations.get(id);
+  if (!conv) return null;
+  const talk = talks.get(id);
+  const entries = [...talk?.entries.values() || []].sort((a, b) => a.place - b.place);
+  const decisions = talk?.decisions || new Map();
+  const attempt = conv.attempt && ctx.kept.attempts.get(conv.attempt);
+  const task = attempt && ctx.kept.tasks.get(attempt.task);
+  const session = [...ctx.kept.sessions.values()].filter((one) => one.conversation === id).at(-1);
+  const flight = task && ctx.now?.projects.flatMap((p) => [...p.streams, p.fixes || {}]).flatMap((s) => s.flight || []).find((f) => f.task === task.id);
+  // A builder's own chat goes by its own agent: the work may be at another's step by now.
+  const working = !ctx.down && (session?.state === 'working' || (!conv.attempt && flight?.state === 'working'));
+  const stream = conv.stream && ctx.kept.streams.get(conv.stream);
+  const shown = conv.stream && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === conv.stream);
+  const conversations = [...ctx.kept.conversations.values()];
+  const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations) : [];
+  const plans = says.planFor(conv, [...ctx.kept.plans.values()]);
+  return {
+    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan: plans,
+    trouble: rules.trouble(entries),
+    list: rules.items(entries, decisions, working),
+    // The plan's own question is pinned beside the talk, the rest are under it.
+    planAsks: waits.filter((w) => w.kind === 'plan' && !conv.attempt),
+  };
+}
+
+const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble || it.trouble.how === 'limit');
+
+/* ---- the header ---- */
+
+function header(it) {
+  const { conv } = it;
+  const tabs = says.tabs(conv, it.conversations);
+  const name = it.task ? it.task.title : it.stream ? it.stream.title : conv.title || (says.canPutAway(conv, it.conversations) ? 'New chat' : ctx.kept.projects.get(conv.project)?.name || 'Lead');
+  const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
+  return [
+    h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
+    h('h1', {}, it.task && it.stream && h('a', { class: 'crumb', href: says.talk(it.conversations.find((c) => c.stream === it.stream.id && !c.attempt)?.id || id), 'data-f': 'crumb' }, `${it.stream.title} ›`), ' ', name),
+    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Talk' : one.title || 'Side chat'))),
+    it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, conv.stream), 'plus', h('span', { 'aria-hidden': 'true' }, '+'), h('span', { class: 'unseen' }, 'Another chat about this')),
+    h('span', { class: 'gap' }),
+    says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
+    pause?.note && h('span', { class: 'muted' }, pause.note),
+    pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
+    says.canPutAway(conv, it.conversations) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
+    h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
+  ];
+}
+
+/** Opens the pane on the plan that was asked for. */
+function showPlan(decision) {
+  picked = decision;
+  sheet = true;
+  asking.stir();
+  draw();
+}
+
+/* ---- the talk ---- */
+
+const toggle = (key) => () => { if (!open.delete(key)) open.add(key); draw(); };
+const elsewhere = (it, words) => h('p', { class: 'quietline' }, words, ' ', h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': `look:${words}` }, 'Look'));
+
+function question(it, one) {
+  const d = one.decision;
+  const about = d.kind === 'plan' ? d.about.outcome : d.question;
+  if (d.state === 'open') {
+    // One that `now` doesn't have is put in today's page only.
+    if (!it.waits.some((w) => w.decision === d.id)) return elsewhere(it, about);
+    const planned = d.kind === 'plan' && !it.task;
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : 'waits below');
+  }
+  if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
+  return h('p', { class: 'quietline' }, about, h('b', {}, ` ${rules.answered(d)}`));
+}
+
+function item(it, one) {
+  if (one.k === 'me') return h('div', { class: 'me' }, h('p', {}, one.text));
+  if (one.k === 'lead') return h('div', { class: 'reply' }, prose(one.text, { live: one.live }));
+  if (one.k === 'act') {
+    const last = one.steps.at(-1);
+    const head = one.live ? (last ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 80)}` : 'Thinking') : rules.sumUp(one.steps);
+    const shown = open.has(one.id);
+    return h('div', { class: 'act' },
+      h('button', { type: 'button', class: 'quiet', 'data-f': `act:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, head),
+      shown && h('ol', {}, one.steps.map((step) => h('li', {}, h('b', {}, rules.DID[step.what] || 'Used'), ' ', step.about, step.out && h('pre', {}, step.out)))));
+  }
+  if (['ask', 'set', 'kept', 'work'].includes(one.k)) return question(it, one);
+  if (['designs', 'shown', 'dropped', 'picked'].includes(one.k)) return elsewhere(it, one.k === 'designs' ? 'There are designs to try.' : `Designs ${one.k === 'picked' ? 'picked up' : one.k}.`);
+  if (one.k === 'asked') { // a worker's brief, which is long: shut until it's asked for
+    const shown = open.has(one.id);
+    return h('div', { class: 'act' }, h('button', { type: 'button', class: 'quiet', 'data-f': `asked:${one.id}`, 'aria-expanded': String(shown), onclick: toggle(one.id) }, 'What it was told'), shown && h('pre', {}, one.text));
+  }
+  if (one.k === 'fresh') return h('p', { class: 'quietline' }, 'A new lead starts here.');
+  return h('p', { class: 'quietline' }, one.text || (one.how === 'interrupted' ? 'You stopped it.' : one.how === 'ae stopped' ? 'Cut off when ae stopped.' : 'It stopped before it had answered.'));
+}
+
+function talkOf(it) {
+  const waiting = rules.waiting(it.entries);
+  return h('div', { class: 'column' },
+    it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
+    !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
+    it.list.map((one) => item(it, one)),
+    it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
+    waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
+      h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
+    it.working && !ctx.down && h('p', { class: 'quietline' }, 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
+}
+
+async function takeBack(entry) {
+  const at = id;
+  if (!await ctx.tell(() => api.post('take_back', { entry: entry.id }))) return;
+  talks.get(at)?.entries.delete(entry.id);
+  const words = [entry.text, drafts[at]].filter(Boolean).join('\n');
+  draft(at, words);
+  if (at === id) { parts.box.value = words; grow(); }
+  draw();
+}
+
+/* ---- the box ---- */
+
+let sending = false;
+async function send() {
+  const it = look(), typed = parts.box.value.trim(), at = id;
+  if (!it || !typed || sending || !canSend(it)) return;
+  if (says.refusesYes(typed, it.waits)) { ctx.hint('A typed yes isn\'t taken as an answer. Press the answer\'s own button.'); return draw(); }
+  if (!once.has(at)) once.set(at, crypto.randomUUID());
+  sending = true;
+  const sent = await ctx.tell(() => api.post('say', { conversation: at, text: typed, once: once.get(at) }));
+  sending = false;
+  if (!sent) return;
+  once.delete(at);
+  if (drafts[at]?.trim() === typed) draft(at, '');
+  if (at === id && parts.box.value.trim() === typed) { parts.box.value = ''; grow(); parts.talk.scrollTop = parts.talk.scrollHeight; }
+  draw();
+}
+
+function foot() {
+  const it = look();
+  if (!it) return;
+  const to = it.task ? 'To the builder' : 'To the lead';
+  parts.box.placeholder = canSend(it) ? 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
+  redraw(parts.foot, h('span', {}, to), press('send', send, 'btn yes', 'Send'));
+  parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
+}
+
+/* ---- the plan, and how the building goes ---- */
+
+function beside(it) {
+  const box = document.getElementById('plan');
+  const has = says.hasPane(it);
+  document.body.classList.toggle('planned', has);
+  box.classList.toggle('open', has && sheet);
+  redraw(box, has ? pane({
+    plan: it.plan, stream: it.shown || null, waits: it.planAsks, shown: says.asked(it.planAsks, picked),
+    mine: (w) => w.kind === 'plan' && w.conversation === it.planAsks[0]?.conversation,
+  }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+}
+
+/* ---- drawing it ---- */
+
+export function draw() {
+  if (!id || !parts) return;
+  const it = look();
+  if (!it) {
+    redraw(parts.head, h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'), h('h1', {}, ctx.now ? 'This chat isn\'t here' : ''));
+    return;
+  }
+  const stuck = parts.talk.scrollHeight - parts.talk.scrollTop - parts.talk.clientHeight < 40;
+  redraw(parts.head, header(it));
+  redraw(parts.talk, talkOf(it));
+  redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id, ctx.forCards(id)));
+  foot();
+  beside(it);
+  asking.drawn();
+  if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
+  const last = it.entries.at(-1)?.place || 0;
+  if (last > (seenAt.get(id) ?? it.conv.seen) && !document.hidden && !ctx.down) {
+    seenAt.set(id, last);
+    api.post('seen', { conversation: id, place: last }).catch(() => {});
+  }
+}
+
+/** The phone's plan is over the talk. */
+export function shutPlan() {
+  if (!sheet) return false;
+  sheet = false; asking.stir(); draw();
+  return true;
+}

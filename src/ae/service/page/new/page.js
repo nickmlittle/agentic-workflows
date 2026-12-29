@@ -1,20 +1,25 @@
-// The new Now screen and the frame around it. All of Now is one answer of /api/now, asked again when `changes` moves.
+// The new screens and the frame around them: Now here, a chat in `chat.js`. All of Now is one answer of /api/now, asked again when `changes` moves.
 // What it says is in `now-rules.js`. Text from agents and tickets only ever goes in as text.
 
 import * as api from '../api.js';
 import { $, h, redraw, say } from '../kit.js';
+import * as asking from './ask.js';
+import * as chat from './chat.js';
+import { route } from './chat-rules.js';
 import * as says from './now-rules.js';
 import * as stopping from './stop.js';
 
-const SETTLES = 500; // ms in which a press on an answer was meant for what was there before
-const TOLD = 6000; // ms that what was just answered stays
-const kept = { projects: new Map(), streams: new Map(), conversations: new Map() };
-const ui = { down: '', open: new Set(), more: false, shown: new Map(), sending: new Set(), told: new Map(), hint: '' };
+const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessions', 'plans', 'tasks', 'attempts'].map((name) => [name, new Map()]));
+// What builders say and run comes apart from the lead's, and is the same to look at.
+const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
+const ui = { down: '', open: new Set(), more: false, pick: false, hint: '' };
 let now = null, rev = 0, round = 0;
 
 /* ---- asking ae ---- */
 
-const merge = (given) => { for (const [name, map] of Object.entries(kept)) for (const one of given[name] || []) map.set(one.id, one); };
+function merge(given) {
+  for (const [name, map] of Object.entries(kept)) for (const one of [...given[name] || [], ...given[ALSO[name]] || []]) map.set(one.id, one);
+}
 
 async function load() {
   const state = await api.get('state');
@@ -28,10 +33,10 @@ async function listen() {
   let ready = false;
   while (mine === round) {
     try {
-      if (!ready) { await load(); ready = true; ui.down = ''; draw(); }
+      if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); draw(); open(); }
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== rev) { rev = changes.rev; merge(changes); now = await api.get('now'); draw(); }
+      if (changes.rev !== rev) { rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw(); }
     } catch (error) {
       if (mine !== round) return;
       ready = false;
@@ -58,6 +63,36 @@ async function tell(doing) {
 /** They've seen what there was, up to when it was asked for. */
 const seen = () => (now && !ui.down && document.body.dataset.view === 'now' ? api.post('here', { at: now.at }).catch(() => {}) : Promise.resolve());
 
+/** A new chat of a project: a stream's, or a quick one that's tied to nothing. */
+async function start(project, stream) {
+  ui.more = ui.pick = false;
+  let made;
+  if (await tell(async () => { made = await api.post('new_chat', { project, once: crypto.randomUUID(), ...(stream && { stream }) }); merge({ conversations: [made] }); })) location.hash = says.talk(made.id);
+}
+
+function fresh() {
+  const [only, more] = [...kept.projects.keys()];
+  if (only && !more) return start(only);
+  ui.pick = !ui.pick;
+  draw();
+}
+
+const context = {
+  kept, tell, draw, start,
+  get now() { return now; },
+  get down() { return Boolean(ui.down); },
+  get hinted() { return ui.hint; },
+  hint(words) { ui.hint = words; if (words) say(words); },
+  building: (s) => [flights(s.flight), s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))]],
+  forCards: (here, more) => ({ kept, tell, draw, here, down: Boolean(ui.down), building: context.building, ...more }),
+};
+
+/** The chat in the address, if it names one. */
+function open() {
+  const at = route(location.hash);
+  if (at.view === 'chat') chat.show(at.id, context); else chat.leave();
+}
+
 /* ---- small parts ---- */
 
 const SHAPES = {
@@ -78,50 +113,61 @@ const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': 
 
 /* ---- the list on the left ---- */
 
+/** The chats of a project that hang on no stream shown: its lead's own, and the quick ones. */
+function loose(project) {
+  const all = [...kept.conversations.values()].filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1));
+  const under = (c) => c.stream && kept.streams.has(c.stream);
+  return { lead: all[0] && !under(all[0]) ? all[0] : null, quick: all.slice(1).filter((c) => !c.away && !under(c)), away: all.slice(1).filter((c) => c.away) };
+}
+
+const chatName = (c) => c.title || 'New chat';
+
+/** Which project a new chat is of. */
+const picking = () => [...kept.projects.values()].map((p) => press(`new:${p.id}`, () => start(p.id), 'row', h('span', { class: 'name' }, `New chat in ${p.name}`)));
+
 function side() {
-  const view = document.body.dataset.view;
+  const at = route(location.hash), view = document.body.dataset.view;
   const projects = [...kept.projects.values()];
   const rows = new Map((now?.projects || []).flatMap((p) => p.streams.map((s) => [s.id, s])));
   const waiting = new Set((now?.waits || []).map((w) => w.conversation)), waits = new Set((now?.waits || []).map((w) => w.stream).filter(Boolean));
-  const talks = [...kept.conversations.values()].filter((c) => !c.attempt && !c.away);
-  const row = (href, f, name, tail, needs, current) => h('li', {}, h(href ? 'a' : 'span', { class: `row${needs ? ' needs' : ''}${current ? ' on' : ''}`, 'data-f': f, href: href || null, title: name },
+  const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
+  const row = (id, f, name, tail, needs, current = id === at.id) => h('li', {}, h(id ? 'a' : 'span', { class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id) : null, title: name },
     needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
+  const chatRow = (c, name = chatName(c)) => row(c.id, `c:${c.id}`, name, '', waiting.has(c.id));
+  const sets = projects.map((p) => ({ p, ...loose(p.id) }));
+  const quick = sets.flatMap((one) => one.quick);
   const finished = [...kept.streams.values()].filter((s) => s.state === 'done');
+  const away = sets.flatMap((one) => one.away);
   return [
     h('h1', { class: 'first' }, 'Chats'),
     h('ul', { class: 'top' },
-      h('li', {}, link(says.talk(''), 'new', 'row new', icon('plus'), h('span', { class: 'name' }, 'New'))),
-      h('li', {}, press('gonow', () => go('now'), `row gonow${view === 'now' ? ' on' : ''}`, h('span', { class: 'name' }, 'Now')))),
-    projects.map((p) => {
+      h('li', {}, press('new', fresh, 'row new', icon('plus'), h('span', { class: 'name' }, 'New'))),
+      ui.pick && !ui.more && picking().map((one) => h('li', {}, one)),
+      h('li', {}, h('a', { class: `row gonow${view === 'now' ? ' on' : ''}`, href: '#now', 'data-f': 'gonow' }, h('span', { class: 'name' }, 'Now')))),
+    quick.length > 0 && h('section', {}, h('h2', {}, 'Quick chats'), h('ul', {}, quick.map((c) => chatRow(c)))),
+    sets.map(({ p, lead }) => {
       const streams = [...kept.streams.values()].filter((s) => s.project === p.id && !['done', 'dropped'].includes(s.state)).sort((a, b) => a.place - b.place);
-      // A stream's chat is under its stream, here or under "Finished", and not a second time.
-      const listed = new Set(kept.streams.keys());
-      const chats = talks.filter((c) => c.project === p.id && !listed.has(c.stream));
       return h('section', {}, h('h2', {}, p.name), h('ul', {},
+        lead && chatRow(lead, lead.title || 'Lead'),
         streams.map((s) => {
-          const its = rows.get(s.id), chat = talks.find((c) => c.stream === s.id);
-          return row(chat && says.talk(chat.id), `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id));
-        }),
-        chats.map((c) => row(says.talk(c.id), `c:${c.id}`, c.title || 'Chat', '', waiting.has(c.id)))));
+          const its = rows.get(s.id), own = talks.filter((c) => c.stream === s.id);
+          return row(own[0]?.id, `s:${s.id}`, s.title, s.state === 'planned' ? 'planning' : its ? `${its.done}/${its.total}` : '', waits.has(s.id), own.some((c) => c.id === at.id));
+        })));
     }),
     h('div', { class: 'foot' },
-      finished.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length}`), ui.open.has('finished') && h('ul', {}, finished.map((s) => {
-        const chat = [...kept.conversations.values()].find((c) => c.stream === s.id && !c.attempt);
-        return row(chat && says.talk(chat.id), `f:${s.id}`, s.title, '', false);
-      }))],
-      link(says.talk(''), 'today', 'quiet todays', 'Settings, backlog and the rest'),
+      finished.length + away.length > 0 && [opener('finished', 'quiet', `Finished, ${finished.length + away.length}`), ui.open.has('finished') && h('ul', {},
+        finished.map((s) => row(talks.find((c) => c.stream === s.id)?.id, `f:${s.id}`, s.title, '', false)),
+        away.map((c) => chatRow(c)))],
+      link(says.today(), 'today', 'quiet todays', 'Settings, backlog and the rest'),
       stopControl('side')),
   ];
 }
 
-/** Nothing to stop and nothing that a press stopped: no control. */
 function stopControl(where) {
-  if (!now || ui.down) return null;
-  const does = (f, run, words) => press(`${f}:${where}`, () => { ui.more = false; tell(() => run(now)); }, 'underlined', words);
-  return [
-    stopping.toStop(now).length > 0 && does('stop', stopping.stopAll, 'Stop all work'),
-    stopping.stopped(now).length > 0 && does('go', stopping.continueAll, 'Continue all work'),
-  ];
+  const which = now && !ui.down && says.allWork(now);
+  if (!which) return null;
+  const run = which === 'stop' ? stopping.stopAll : stopping.continueAll;
+  return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', which === 'stop' ? 'Stop all work' : 'Continue all work');
 }
 
 /* ---- Now ---- */
@@ -140,11 +186,18 @@ function header() {
       ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.titles.map((title) => h('li', {}, title))))))));
 }
 
+/** The builder's chat of a piece of work, or the work in today's page while there's none. */
+function builder(task) {
+  const builds = (a) => a?.task === task && ['builder', 'designer'].includes(a.role); // not a reviewer's
+  const its = [...kept.conversations.values()].filter((c) => c.attempt && builds(kept.attempts.get(c.attempt))).sort((a, b) => (a.made < b.made ? -1 : 1)).at(-1);
+  return its ? says.talk(its.id) : says.work(task);
+}
+
 function block(f) {
   const its = says.flight(f);
   const along = h('i');
   along.style.width = `${its.along}%`; // set here, as the page's policy allows no style in the markup
-  return h('li', {}, h('a', { class: `block ${its.kind}`, href: says.work(f.task), 'data-f': `t:${f.task}` },
+  return h('li', {}, h('a', { class: `block ${its.kind}`, href: builder(f.task), 'data-f': `t:${f.task}` },
     h('b', {}, its.kind === 'stuck' && h('span', { 'aria-label': 'stuck' }, '! '), f.title),
     h('span', { class: 'says' }, its.says, h('span', { class: 'unseen' }, `, step ${f.step} of ${f.of}`)),
     h('span', { class: 'along', 'aria-hidden': 'true' }, along)));
@@ -171,7 +224,8 @@ function stream(s) {
         h('span', { class: 'strips', 'aria-hidden': 'true' }, whole.map((kind) => h('span', { class: `strip ${kind}` }))),
         h('div', { class: 'far' },
           done.length ? opener(doneKey, 'quiet', words.join(', ')) : h('span', {}, words.join(', ')),
-          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'))),
+          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
+          !ui.down && says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
       flights(s.flight),
       lined(nextKey, s.next)),
     done.length > 0 && listed(doneKey, 'done-list', done.map((one) => one.title)),
@@ -190,59 +244,7 @@ function fixes(p) {
 }
 
 /** The questions that belong here, and what was just answered here. */
-function asks(here) {
-  return [
-    [...ui.told.values()].filter((told) => here(told.wait)).map((told) => h('p', { class: 'answered' }, told.words)),
-    now.waits.filter((w) => here(w) && !ui.told.has(w.decision)).map(ask),
-  ];
-}
-
-function facts(w) {
-  const { kind, about } = w;
-  const permits = kind === 'permission';
-  return [
-    permits && w.title && h('p', { class: 'muted' }, `For: ${w.title}`),
-    permits && about.helper && h('p', { class: 'muted' }, 'A helper started it for: ', h('code', {}, about.helper)),
-    permits && about.detail && h('p', {}, `Its reason: “${about.detail}”`),
-    permits && about.always && w.options.some((one) => one.id === 'always') && h('p', { class: 'muted' }, `Always here: any command that starts with ${about.always}, in this project only.`),
-    kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'),
-    about.means && h('p', {}, about.means),
-    about.background && h('p', { class: 'muted' }, about.background),
-    kind === 'permission' && about.where && h('p', { class: 'muted' }, `In ${about.where}`),
-    kind === 'permission' && about.note && h('p', { class: 'muted' }, about.note),
-    kind === 'trust' && h('pre', {}, (about.folders || []).join('\n')),
-    kind === 'held' && about.why && h('p', {}, about.why),
-    kind === 'folder' && h('pre', {}, says.fileNames(about).join('\n')),
-  ];
-}
-
-const byLead = (w) => { const its = kept.conversations.get(w.conversation); return Boolean(its && !its.attempt); };
-
-function ask(w) {
-  if (!ui.shown.has(w.decision)) ui.shown.set(w.decision, Date.now());
-  const exact = w.kind === 'permission';
-  const pick = w.options.find((one) => w.pick.includes(one.id));
-  const answer = (option) => async () => {
-    if (ui.sending.has(w.decision) || Date.now() - ui.shown.get(w.decision) < SETTLES) return;
-    ui.sending.add(w.decision);
-    const done = await tell(async () => {
-      await api.post('answer', { decision: w.decision, choices: [option.id] });
-      ui.told.set(w.decision, { wait: w, words: `You chose “${option.label}”: ${w.title || w.question}` });
-    });
-    ui.sending.delete(w.decision);
-    if (done) setTimeout(() => { ui.told.delete(w.decision); draw(); }, TOLD);
-  };
-  return h('div', { class: 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
-    h('div', { class: 'what' },
-      h('h3', {}, exact ? 'May it do this?' : w.question),
-      exact && h('pre', {}, w.question),
-      facts(w),
-      pick && says.answersHere(w) && h('p', {}, h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`),
-      says.answersHere(w) && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`))),
-    h('div', { class: 'do' },
-      says.answersHere(w) ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: Boolean(ui.down), onclick: answer(one) }, one.label)) : link(says.lookAt(w), `look:${w.decision}`, 'btn', 'Look and answer'),
-      says.answersHere(w) && link(says.talkAbout(w, byLead(w)), `talk:${w.decision}`, 'btn quiet', 'Talk about it')));
-}
+const asks = (here) => asking.cards(now.waits.filter(here), here, context.forCards(''));
 
 function project(p) {
   const ids = new Set(p.streams.map((s) => s.id));
@@ -274,44 +276,60 @@ function tabs() {
     h('div', { class: 'bar' },
       tab('now', 'Now', view === 'now' && !ui.more, () => go('now')),
       tab('chats', 'Chats', view === 'chats' && !ui.more, () => go('chats')),
-      link(says.talk(''), 'tab:backlog', '', icon('backlog'), h('span', {}, 'Backlog')),
-      tab('more', 'More', ui.more, () => { ui.more = !ui.more; draw(); })),
-    link(says.talk(''), 'fab', 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
+      link(says.today(), 'tab:backlog', '', icon('backlog'), h('span', {}, 'Backlog')),
+      tab('more', 'More', ui.more, () => { ui.more = !ui.more; ui.pick = false; asking.stir(); draw(); })),
+    press('fab', () => { const [, more] = [...kept.projects.keys()]; if (more) { ui.more = ui.pick = true; asking.stir(); draw(); } else fresh(); }, 'fab', icon('plus'), h('span', { class: 'unseen' }, 'New')),
   ];
 }
 
+const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
 const sheet = () => ui.more && [
-  press('scrim', () => { ui.more = false; draw(); }, 'scrim', h('span', { class: 'unseen' }, 'Close')),
-  h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'More' }, stopControl('more'), link(says.talk(''), 'moretoday', '', 'Settings, backlog and the rest')),
+  press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
+  h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
+    ui.pick ? picking() : [stopControl('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
 ];
 
 function draw() {
+  asking.fresh();
+  document.body.dataset.view = route(location.hash).view;
   redraw($('side'), side());
-  redraw($('main'), main());
+  redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
+  chat.draw();
   redraw($('tabs'), tabs());
   redraw($('more'), sheet());
+  asking.drawn();
   document.title = now?.waits.length ? `(${now.waits.length}) ae` : 'ae';
 }
 
 /* ---- leaving, coming back, and the start ---- */
 
-async function go(view) {
-  ui.more = false;
-  if (view !== 'now') await seen();
-  document.body.dataset.view = view;
-  if (view === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
-  draw();
-  scrollTo(0, 0);
-}
+const go = (view) => { if (ui.more) shutSheet(); location.hash = view; };
 
-// A link away from Now: say so first, as the next page would cut the request off.
+// From one screen to another inside this page. What was seen on Now is said as it's left.
+addEventListener('hashchange', async (e) => {
+  const from = route(new URL(e.oldURL).hash).view, to = route(location.hash).view;
+  ui.more = ui.pick = false;
+  ui.hint = '';
+  asking.stir();
+  if (from === 'now' && to !== 'now' && now && !ui.down) await api.post('here', { at: now.at }).catch(() => {});
+  if (to === 'now' && now && !ui.down) try { now = await api.get('now'); } catch { /* the loop says so */ }
+  draw();
+  open();
+  if (to !== 'chat') scrollTo(0, 0);
+});
+
+// A link away from these screens: say what's been seen first, as the next page would cut the request off.
 addEventListener('click', (e) => {
   const to = e.target.closest?.('a[href]');
-  if (!to || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  if (!to || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || to.getAttribute('href').startsWith('#')) return;
   e.preventDefault();
   Promise.race([seen(), new Promise((then) => { setTimeout(then, 800); })]).then(() => location.assign(to.href));
 });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && (ui.more || ui.open.has('since'))) { ui.more = false; ui.open.delete('since'); draw(); } });
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || chat.shutPlan() || !(ui.more || ui.pick || ui.open.has('since'))) return;
+  ui.open.delete('since');
+  shutSheet();
+});
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { seen(); return; }
   if (now && !ui.down) try { now = await api.get('now'); draw(); } catch { /* the loop says so */ }
