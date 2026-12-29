@@ -6,15 +6,16 @@ import { $, button, fresher, h, opens, redraw, spin, ui, when } from './kit.js';
 import { many } from './rules.js';
 import { long } from './work-rules.js';
 import { sec } from './work.js';
+import * as trees from './worktrees.js';
 
 let page; // what `page.js` gives
-export const begin = (given) => { page = given; };
+export const begin = (given) => { page = given; trees.begin(given); };
 
 const told = new Map(); // project -> what ae said of it, or { wrong } if it couldn't
 const asking = new Map(); // project -> the last time it was asked, while it's on its way
 const typed = new Map(); // project -> a limit that isn't set yet
 const stale = new Set(); // projects in which tests ended or work was merged since
-export const clear = () => { told.clear(); asking.clear(); stale.clear(); };
+export const clear = () => { told.clear(); asking.clear(); stale.clear(); trees.clear(); };
 /** Once all of it is kept. */
 export function follow({ tasks, evidence }) {
   for (const one of tasks) if (one.state === 'done') stale.add(one.project);
@@ -100,12 +101,13 @@ export function drawPanel(p) {
   const slow = Boolean(all?.says?.length);
   if (fresher('health', [p.id, slow, open])) {
     press.textContent = slow ? 'health: slow tests' : 'health'; press.setAttribute('aria-expanded', String(open));
-    press.onclick = () => { ui.panel = ui.panel === me ? '' : me; if (ui.panel) look(project); page.changed(); };
+    press.onclick = () => { ui.panel = ui.panel === me ? '' : me; if (ui.panel) { look(project); trees.look(project); } page.changed(); };
   }
-  if (!open || !fresher('healthy', [p.id, all, off, ui.opened.has(`runs:${project}`)])) return;
+  if (open) trees.need(project);
+  if (!open || !fresher('healthy', [p.id, all, off, ui.opened.has(`runs:${project}`), trees.sigOf(project)])) return;
   const close = button('Close', () => { ui.panel = ''; page.changed(); press.focus(); }, 'plain', { 'data-f': 'closehealth' });
   redraw(box, h('div', { class: 'stagehead' }, h('h3', {}, `The health of ${p.name}`), close),
     !all ? h('p', { class: 'muted' }, spin(), ' Working it out.')
       : all.wrong ? [h('p', { class: 'prose' }, `It couldn't be worked out. ${all.wrong}`), button('Try again', () => { look(project); }, 'solid', { disabled: off, 'data-f': 'healthagain' })]
-        : [drawSays(all, off), drawTests(project, all, off), drawShare(all)]);
+        : [drawSays(all, off), drawTests(project, all, off), drawShare(all)], trees.draw(project));
 }
