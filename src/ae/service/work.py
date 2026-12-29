@@ -667,8 +667,8 @@ class Works:
             # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
             elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED, workflow.CHANGED_JUST_NOW) or not workflow.may_go_on(self.store.work(task)):
                 return True
-            elif workflow.why_not_this_design(self.store.work(task)) or self.store.work(task).unread:
-                return True  # its design was dropped or changed just before it began, so the yes was for something else, or can be
+            elif not workflow.approved(self.store.work(task)) or self.store.work(task).unread:
+                return True  # just before it began something came that the yes isn't for, such as another version of its design
             self._cannot(lane, f"{error} {error.next_step or ''}".strip())
         finally:
             lane.doing = ""

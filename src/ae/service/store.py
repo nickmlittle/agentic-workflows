@@ -98,7 +98,6 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
-IDEA_DROPPED = "The idea was dropped."  # why a designer's work is over. It's another thing than only stopping the designer
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
 
@@ -640,9 +639,7 @@ class Store:
     def _still_counts(self, project: str, ticket: str, said: Row, agreed: Row) -> None:
         """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
         owner decided about it later goes before what they had written. None starts what's for designs."""
-        for task in self._all("task", "project = ? AND ticket IN (?, '')", project, ticket):
-            _refuse(rip.why_no_yes_with(task, ticket, said) if workflow.is_design(task) else "")
-        _refuse(self._why_not_on_words(project, ticket, agreed))
+        _refuse(self._why_no_words(project, ticket, agreed, said))
         for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
             about = self._all("decision", "task = ?", task["id"])
             _refuse(rip.why_not_again(task, about, said))
@@ -666,13 +663,23 @@ class Store:
                           and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
             return self._taken_for_yes(asked, [decisions.YES], said)
 
-    def _why_not_on_words(self, project: str, ticket: str, agreed: Row) -> str:
-        """Why no words of the owner's start this ticket, as it's for designs that they tried, or could be."""
+    def _why_no_words(self, project: str, ticket: str, agreed: Row, said: Row | None = None) -> str:
+        """The one check whether words of the owner's may start this ticket, and why not. All else asks this. If ae can't tell, they
+        may not: one press too many costs the owner a second.
+
+        It's asked as the words are taken for a yes, with `said`, and once more in the change in which the first builder begins:
+        see `workflow._asked`. What the words were about is settled by then, and designs of a later thought can't be it. But the
+        ticket can have become one for designs in between."""
         if agreed.get("design"):
             return rip.why_a_press(agreed, {})
         its = self._drawn_for(project, ticket)
         if its:
             return rip.why_no_yes_for_them(its[0][1])
+        if said is None:
+            return ""
+        for task in self._all("task", "project = ?", project):
+            if workflow.is_design(task) and (why := rip.why_no_yes_before(task, said)):
+                return why
         if agreed.get("designs") == designs.NONE or self._said_to_be_for_none(project, ticket):
             return ""
         why = rip.why_name_them(self._unbuilt(project), "beside its `ticket`")
@@ -985,7 +992,7 @@ class Store:
                 if asked["about"].get("designs") == name:
                     self.withdraw(asked["id"], "You dropped the idea that it was about." if said is None else "The idea that it was about was dropped.")
             if at_it:
-                self._drop(at_it["id"], IDEA_DROPPED)
+                self._drop(at_it["id"], "The idea was dropped.")
             if not sets:
                 self._note_dropped(at_it, words)
             elif not sets[-1]["dropped"]:
@@ -1134,16 +1141,21 @@ class Store:
                 self._close_questions(task["id"])
 
     def _drawn_for(self, project: str, ticket: str, open: bool = False) -> list[tuple[str, str]]:
-        """The designs that are for this ticket, each by its talk and its name. As they were asked for, as the ticket was made for
-        them, or as they were ever to be built for it: that stays, whatever the work or the ticket is changed to. What a ticket
-        was split from or had joined into it counts too. With `open`, only those that aren't dropped or built."""
+        """The designs that are for this ticket, each by its talk and its name: they were asked for it, it was made for them, or
+        they were to be built for it. That only ever grows. Nothing that comes of the designs, the work or the ticket later takes
+        it away. What a ticket was split from, or was joined with, counts too. With `open`, only those that aren't dropped or built."""
         its, changes, more = {ticket}, self._ticket_changes(project), True
         while more:
-            more = {row["of"] for row, made, _ in changes if row.get("of") and (row["into"] in its if row["kind"] == backlog.JOIN else its & set(made))} - its
+            more = set()
+            for row, made, _ in changes:
+                if row["kind"] == backlog.JOIN and row.get("of"):
+                    more |= {row["of"], row["into"]} if its & {row["of"], row["into"]} else set()
+                elif row.get("of") and its & set(made):
+                    more.add(row["of"])
+            more -= its
             its |= more
         tasks = self._all("task", "project = ?", project)
-        drawn = [(one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and one["ticket"] in its
-                 and (one["state"] != workflow.DROPPED or one["why"] == IDEA_DROPPED)]
+        drawn = [(one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and one["ticket"] in its]
         drawn += [(talk, row["designs"]) for row, made, talk in changes if its & set(made) and row.get("designs") not in (None, designs.NONE)]
         for one in tasks:
             if one["ticket"] in its:
@@ -2045,10 +2057,25 @@ class Store:
             idea=self._idea(its["conversation"], chosen["name"]) if its else None,
             drawn=[name for _, name in self._drawn_for(found["project"], found["ticket"], open=True)]
             if new and not attempts and not chosen and found["agreed"].get("designs") != designs.NONE else (),
-            tied=new and not chosen and bool(self._drawn_for(found["project"], found["ticket"])),
-            unread=bool(new and its and any(self._name_of((one["data"].get("looking") or {}).get("set")) == chosen["name"] for one in self.waiting(its["conversation"]))),
+            no_words=self._why_no_words(found["project"], found["ticket"], found["agreed"]) if new else "",
+            unread=bool(new and its) and self._is_unread(task, its["conversation"], chosen["name"]),
             broken=bool(new and its and chosen["key"] in its["failed"]),
         )
+
+    def _is_unread(self, task: str, conversation: str, name: str) -> bool:
+        """Whether the owner wrote something beside this design that its lead isn't done with: it doesn't have it yet, or got it
+        after they were last asked, and is still at it."""
+        asked = [one["id"] for one in self._all("decision", "task = ? AND kind = ?", task, decisions.WORK)][-1:]
+        since = max((one["place"] for id in asked for one in self._all("entry", "decision = ?", id)), default=0)
+        for one in self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state IN ('waiting', 'done')", conversation):
+            if self._name_of((one["data"].get("looking") or {}).get("set")) == name and (
+                    one["state"] == "waiting" or one["place"] > since and self._is_at_it(one["session"])):
+                return True
+        return any(one["about"].get("designs") == name for one in self._all(
+            "decision", "conversation = ? AND kind = ? AND state = 'answered' AND told IS NULL", conversation, decisions.QUESTION))
+
+    def _is_at_it(self, session: str) -> bool:
+        return self._db.execute("SELECT 1 FROM span WHERE kind = 'turn' AND session = ? AND how = 'going'", (session,)).fetchone() is not None
 
     def _lay_out(self, task: Row) -> None:
         for place, plan in enumerate(task["workflow"], 1):

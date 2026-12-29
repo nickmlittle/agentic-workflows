@@ -109,17 +109,10 @@ def why_not_again(task: Row, about: Sequence[Row], said: Row) -> str:
     return ""
 
 
-def why_no_yes_with(designs: Row, ticket: str, said: Row) -> str:
-    """Why building this ticket takes the owner's press, as they had these designs made. ae can't tell whether “B is nice”
-    is a yes to building B, so for a ticket with designs no message is one. Designs of only a thought have no ticket, so
-    there it's what they wrote before a designer began on it: that can have been for this."""
-    if designs["state"] == workflow.DROPPED:
-        return ""
-    if designs["ticket"]:
-        return "" if designs["ticket"] != ticket else (
-            f"There are designs to try for ticket {ticket}, or a designer makes them, so building it takes the owner's press. Propose it "
-            "without `yes`, and they're asked.")
-    return "" if designs["made"] < said["said"] else (
+def why_no_yes_before(designs: Row, said: Row) -> str:
+    """Why these words start nothing: they wrote them before a designer began on this thought of theirs, which has no ticket.
+    So they can have been for that."""
+    return "" if designs["ticket"] or designs["made"] < said["said"] else (
         f"The owner wrote that before a designer began on “{designs['title']}”, so it can have been for that and starts no building. Propose "
         "it without `yes`, and they're asked.")
 
@@ -136,9 +129,10 @@ def why_name_them(open_ones: Sequence[str], where: str) -> str:
 
 
 def why_no_yes_for_them(name: str) -> str:
-    """Why this ticket takes the owner's press, as ae has on record that it's for these designs."""
-    return (f"This ticket is for the designs “{name}”, so building it takes the owner's press: no words in the conversation start that. Propose it "
-            "without `yes`, with `design` for the version that they want.")
+    """Why this ticket takes the owner's press, as ae has on record that these designs were for it. ae can't tell whether “B is
+    nice” is a yes to building B, so no message is one."""
+    return (f"This ticket is for the designs “{name}”, or was once, so building it takes the owner's press: no words in the conversation start that. Propose it "
+            "without `yes`: with `design` for the version that they want, or with `\"designs\": \"none\"` if they want it without.")
 
 
 def why_not_as_it_is(work: workflow.Work) -> str:

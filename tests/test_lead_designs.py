@@ -186,7 +186,7 @@ def test_the_lead_hears_that_the_same_design_is_other_work_too(office, chat, on,
     assert worked and "Mind that version 1 of “The gate” is the design of other work too" in told and "for ticket 1" in told
 
 
-def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F811
+def test_a_ticket_that_had_designs_asked_for_takes_a_press_also_once_they_are_dropped(office, chat, on, ran):  # noqa: F811
     lead = office.lead(chat)
     rips(office)
     assert asks(lead, ticket="1")[0]
@@ -194,7 +194,9 @@ def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F81
     lead.says("Dropped.")
     a_moment_later()
     yes = says(office, chat, lead, "Never mind the drawing, just build ticket 1")
-    assert lead.uses("propose_work", **GATE, yes=yes)[0]
+    worked, told = lead.uses("propose_work", **GATE, yes=yes)
+    assert not worked and "or was once" in told and "without `yes`" in told
+    assert lead.uses("propose_work", **GATE)[0]  # so they're asked, with the button
 
 
 def test_asked_for_again_it_does_not_say_that_someone_is_at_it(office, chat):  # noqa: F811

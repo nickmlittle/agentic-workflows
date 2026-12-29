@@ -311,8 +311,8 @@ class Work:
     idea: designs.Idea | None = None  # behind the design that it's built from, as it is now
     drawn: Sequence[str] = ()  # designs for its ticket that it says nothing about, by their names. Only until it begins
     # These are only looked at while a yes to it is still to come, or just came.
-    tied: bool = False  # ae knows by now that its ticket is for designs, so no words start it, whenever they were taken for a yes
-    unread: bool = False  # the owner wrote something about its design that no lead has yet
+    no_words: str = ""  # why no words of the owner's start it, whenever they were taken for a yes: see `Store._why_no_words`
+    unread: bool = False  # the owner wrote something about its design that the lead isn't done with
     broken: bool = False  # its design didn't open the last time that the owner's page tried
 
     @property
@@ -683,7 +683,7 @@ def _asked(work: Work, kind: str) -> Row | None:
     if kind == WORK and why_not_this_design(work):
         return None
     last = next((one for one in reversed(work.decisions) if one["kind"] == kind), None)
-    if kind == WORK and work.tied and last and decisions.taken_for_yes(last):
+    if kind == WORK and work.no_words and last and decisions.taken_for_yes(last):
         return None
     return last if last and last["about"] == about(work, kind) else None
 
@@ -752,7 +752,7 @@ def why_not_this_design(work: Work) -> str:
     return ASKED_ANEW
 
 
-UNREAD = "You wrote something about this design that the lead hasn't read yet. After that it goes on, or you're asked with it."
+UNREAD = "The lead isn't done yet with what you wrote about this design. After that it goes on, or you're asked with it."
 CHANGED_JUST_NOW = "What was agreed changed just as someone was about to begin on it."  # they begin on what's agreed now
 ASKED_ANEW = "Something happened with its design since this was asked, so you're asked again."
 
