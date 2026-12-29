@@ -1623,6 +1623,7 @@ svg.bar .of { fill: var(--line); }
   #slim u { flex: none; color: var(--quiet); text-underline-offset: 4px; }
   #agent { border: 0; --gutter: 14px; }
   #ahead { grid-template-columns: auto minmax(0, 1fr) auto auto; min-height: 56px; }
+  #ahead h2 { white-space: normal; } /* there's room for a word or two beside the links */
   #ahead button { min-height: 44px; }
   #aclose { display: block; }
   #about1 details > summary { min-height: 44px; padding-block: 9px; }
