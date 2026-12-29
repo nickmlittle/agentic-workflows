@@ -68,7 +68,7 @@ PIECE = re.compile(r"""
 ODD = re.compile(r"[`\\“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
 
 MUST, SHOULD, NOTE = "must fix", "should fix", "note"
-FIXED, LEFT = "fixed", "left"
+FIXED, LEFT, OPEN = "fixed", "left", "open"
 LONGEST = 10_000  # letters of one text in a report
 
 TEXT = {"type": "string"}
@@ -109,6 +109,10 @@ REPORTS = {
                 "fix": {"type": "string", "description": "What you'd do about it"}}}},
     },
 }
+TICK = {"type": "object", "required": ["finding", "state"], "properties": {
+    "finding": {"type": "string", "description": "Its number, as you were given it"},
+    "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
+    "came": {"type": "string", "description": "In one sentence what you did about it, or why you leave it"}}}
 NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked")}
 
 BOTH = """\
@@ -294,6 +298,16 @@ def read(role: str, given: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
     return (found if not wrong else {}), tuple(wrong)
+
+
+def read_tick(given: Mapping[str, Any]) -> tuple[int, str, str, tuple[str, ...]]:
+    """The number of a finding, what a builder says of it so far and why, and what's wrong with that."""
+    wrong: list[str] = []
+    found = _read(TICK, given, "", wrong)
+    number = "" if wrong else found["finding"].lstrip("#").rstrip(".")
+    if not wrong and not re.fullmatch(r"[0-9]{1,4}", number):
+        wrong.append("finding should be its number")
+    return (0, "", "", tuple(wrong)) if wrong else (int(number), found["state"], found["came"], ())
 
 
 def _read(form: Mapping[str, Any], given: Any, name: str, wrong: list[str]) -> Any:

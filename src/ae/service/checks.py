@@ -15,13 +15,14 @@ import tempfile
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
 from ae import settings
 from ae.errors import AeError
 from ae.rules import secrets, worker
+from ae.rules.counting import Counting
 from ae.service import shut, workers
 from ae.sessions.program import WINDOWS, Program
 
@@ -98,6 +99,7 @@ class Ran:
     said: str  # the end of it
     seconds: float
     why: str  # it failed, or empty
+    tests: tuple[int, ...] = ()  # how many it had, for each tool that ran some. Empty if that isn't known
 
     @property
     def passed(self) -> bool:
@@ -146,7 +148,11 @@ def run(
 def _run(
     command: str, folder: Path, cache: Path, temporary: Path, network: bool, within: float, stop: threading.Event
 ) -> Ran:
-    said, over, codes = _End(), threading.Event(), []
+    said, counting, over, codes = _End(), Counting(), threading.Event(), []
+
+    def heard(line: str) -> None:
+        said.add(line)
+        counting.hear(line)
 
     def ended(code: int) -> None:
         codes.append(code)
@@ -155,13 +161,13 @@ def _run(
     closed = shut.around(folder) if MAC else []
     began = time.monotonic()
     one = Program(
-        _held_in(command, folder, cache, temporary, network, closed), folder, "checks", said.add, ended,
+        _held_in(command, folder, cache, temporary, network, closed), folder, "checks", heard, ended,
         env=_environment(cache, temporary, network), spoken_to=False,
     )
     one.watch(True)
     late = False
     with _lock:
-        _running[folder] = (command, began, said)
+        _running[folder] = (command, began, said, counting)
     try:
         while not over.wait(LOOKS_EVERY):
             late = time.monotonic() - began > within
@@ -177,7 +183,7 @@ def _run(
     if late:
         return Ran(None, said.text(), took, f"It took longer than {within / 60:g} minutes, so ae ended it.")
     why = f"It ended with {codes[0]}. {_why_shut(said.text(), folder, closed)}".strip() if codes[0] else ""
-    return Ran(codes[0], said.text(), took, why)
+    return Ran(codes[0], said.text(), took, why, counting.had())
 
 
 def _why_shut(said: str, folder: Path, closed: Sequence[Path]) -> str:
@@ -204,6 +210,7 @@ class Now:
     command: str
     seconds: float  # so far
     said: str  # the end of it. The project's own tests wrote it, so it can say anything
+    counting: Counting = field(default_factory=Counting)  # how far they are
 
 
 def running(folder: Path) -> Now | None:
@@ -212,8 +219,8 @@ def running(folder: Path) -> Now | None:
         now = _running.get(folder.resolve())
     if not now:
         return None
-    command, began, said = now
-    return Now(command, time.monotonic() - began, said.text()[-SHOWN:])
+    command, began, said, counting = now
+    return Now(command, time.monotonic() - began, said.text()[-SHOWN:], counting)
 
 
 class _End:
@@ -236,7 +243,7 @@ class _End:
             return "\n".join(self._lines)[-KEPT:]
 
 
-_running: dict[Path, tuple[str, float, _End]] = {}  # by the worktree
+_running: dict[Path, tuple[str, float, _End, Counting]] = {}  # by the worktree
 _lock = threading.Lock()
 
 

@@ -1053,6 +1053,17 @@ def why_not_settle(work: Work, outcomes: Mapping[str, Row]) -> str:
     return ""
 
 
+def why_not_tick(work: Work, attempt: str, number: int, state: str, came: str = "") -> str:
+    """Why a builder can't say this of a finding while it's at it. It would settle nothing: `why_not_settle` is about that."""
+    if not work.going or work.going["id"] != attempt or "answered" not in work.stage["plan"]["shows"]:
+        return "There's nothing to tick now."
+    if not 1 <= number <= len(work.to_answer):
+        return f"There's no finding {number}."
+    if state not in (FIXED, LEFT, OPEN):
+        return f"Say {FIXED}, {LEFT} or {OPEN}."
+    return "Say why you leave it as it is." if state == LEFT and not _says(came) else ""
+
+
 def why_not_evidence(
     work: Work, kind: str, attempt: str | None, sha: str, data: Row, passed: bool = True
 ) -> str:

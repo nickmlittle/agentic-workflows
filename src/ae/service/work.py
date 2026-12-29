@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, switch, workflow
+from ae.rules import commands, decisions, going, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
@@ -850,10 +850,13 @@ class Works:
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent
-        agent.begin(self._job(work, attempt, asked, copy))
+        agent.begin(self._job(work, attempt, asked, copy, agent.ticks if going.can_tick(work) else None))
         return True
 
-    def _job(self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None) -> workers.Job:
+    def _job(
+        self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None,
+        ticks: Callable[[Mapping[str, Any]], str] | None = None,
+    ) -> workers.Job:
         agreed, plan = work.task["agreed"], work.stage["plan"]
         project = self.store.project_of(work.task["conversation"])
         standing = decisions.standing_yeses(self.store.decisions(project["id"]))
@@ -866,6 +869,7 @@ class Works:
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
             standing=[*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"],
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
+            ticks=ticks,
         )
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
@@ -937,6 +941,10 @@ class Works:
         lane = self._lane(task)
         beside = lane.beside
         return lane.doing or (beside.line if beside else "")
+
+    def on_github(self, task: str) -> tuple[int, int] | None:
+        """How many of GitHub's checks passed and how many there are, while its merge waits for them."""
+        return self.merging.github.get(task)
 
     # Around the work.
 
@@ -1023,6 +1031,7 @@ class Agent:
         self.task, self.attempt, self.role = work.task["id"], attempt["id"], attempt["role"]
         self.talk = self._store.talk_of(attempt["id"])["id"]
         self._row = self._store.begin_session(self.talk, attempt["tool"], asked)["id"]
+        self._checks = work.task["agreed"]["checks"]
         self._entries, self._answers = entries, answers  # what it was told, and may not have heard yet
         self._handed: set[str] = set()  # answers, by what it asked
         self.sent: list[str] = []  # of what the owner said since it began
@@ -1068,6 +1077,14 @@ class Agent:
                 self.sent.append(one["id"])
                 self._entries = [*self._entries, one["id"]]
 
+    def ticks(self, given: Mapping[str, Any]) -> str:
+        """It says that it's done with a finding. That's its word, and settles nothing."""
+        number, state, came, wrong = worker.read_tick(given)
+        if wrong:
+            raise AeError(f"ae can't read that: {'; '.join(wrong)}.", "Put that right, and call it again.")
+        self._store.tick(self.attempt, number, state, came)
+        return "ae has it. Go on."
+
     def asks(self) -> str:
         """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on.
         If it asked more than one thing it's told once all of them are answered, or it would go on without a place."""
@@ -1106,6 +1123,8 @@ class Agent:
                 self._worker.answer(event.id, sessions.Answer(yes=True))
             return
         told = event.as_data()
+        if isinstance(event, sessions.Doing) and event.what == sessions.RUN and commands.runs_tests(event.about, self._checks):
+            told["tests"] = True
         if self._stopped:  # so nobody else did
             if isinstance(event, sessions.TurnEnded):
                 told.update(how=AE_STOPPED if self._stopped == AE_STOPPED else sessions.INTERRUPTED, why="")
@@ -1300,6 +1319,9 @@ class Team(Runner):
 
     def doing(self, task: str) -> str:
         return self.works.does(task)
+
+    def on_github(self, task: str) -> tuple[int, int] | None:
+        return self.works.on_github(task)
 
     def close(self) -> None:
         self.works.closing()  # first, so that what ends now isn't taken for something going wrong

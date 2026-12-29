@@ -9,6 +9,7 @@ from test_page_rules import NODE
 from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question, r, saw, work
 
 from ae import sessions
+from ae.rules.counting import Counting
 from ae.service import work as engine
 from ae.sessions import claude
 
@@ -20,8 +21,13 @@ PASSED = {"command": "make check", "seconds": 170.0, "said": "612 passed in 170s
 FAILED = {"command": "make check", "seconds": 96.0, "said": "2 failed, 610 passed in 96s"}
 
 
-def running(seconds=42.0, said=""):
-    return {"seconds": seconds, "said": said}
+def running(seconds=42.0, said="", last=None):
+    """The tests, as `GET work` tells of them once they've printed that. `last` is the last run that passed."""
+    counting = Counting()
+    for one in said.split("\n"):
+        counting.hear(one)
+    far = counting.far((), last["said"]) if last else counting.far()
+    return {"seconds": seconds, "said": said, "count": far and vars(far)}
 
 
 def line(this, now="2026-03-01T10:05:00Z", **more):
@@ -92,7 +98,7 @@ def test_the_fix_has_both_what_was_found_and_what_failed():
     (42, "✓ one\n[300/616] shop", {"seconds": 170, "said": "612 passed"}, "300 of 616", 300 / 616),
     (42, "( 300/616) shop\nsomething else 3/4", {"seconds": 170, "said": "612 passed"}, "300 of 616", 300 / 616),
     (42, "ok 306 - a day\n  more", {"seconds": 170, "said": "612 passed"}, "306 of ~612", 0.5),
-    (42, "ok 700 - a day", {"seconds": 170, "said": "612 passed"}, "700 of ~612", 1),
+    (42, "ok 700 - a day", {"seconds": 170, "said": "612 passed"}, "0:42 of ~2:50", 42 / 170),  # so that isn't how many there are
     (42, "ok 306 - a day", {"seconds": 170, "said": "fine"}, "0:42 of ~2:50", 42 / 170),
     (42, "[300/616]", {"seconds": 170, "said": "fine"}, "0:42 of ~2:50", 42 / 170),
     (42, "ok 306 - a day", {"seconds": 170, "said": "# tests 612\n# pass 612"}, "306 of ~612", 0.5),
@@ -105,14 +111,16 @@ def test_the_fix_has_both_what_was_found_and_what_failed():
 def test_how_far_the_tests_are_goes_by_their_own_count_or_the_last_run_and_is_never_a_guess(seconds, said, last, short, part):
     """2. The tests show the time so far beside what the last run took, or the count if they print one. A first run
     shows only the time so far, and never a guess."""
-    this = reading(checking=running(seconds, said), last_checks=last)
+    this = reading(checking=running(seconds, said, last), last_checks=last)
     far = r("w.far(one)", one=this)
     assert far["short"] == short and far["part"] == (None if part is None else pytest.approx(part))
     assert flat(line(this))["tests after build"] == ("going", short)
     if last is None:
         assert far["long"] == "42 s so far." and "nobody knows how long they take" in far["by"]
+    elif " of " in short and ":" not in short:
+        assert far["by"].startswith("Counted from what the tests print.")
     elif " of ~2:50" in short:
-        assert (far["long"], far["by"]) == ("42 s so far.", "The last run took 2 min 50 s.")
+        assert (far["long"], far["by"]) == ("42 s so far.", "The last run took 2 min 50 s. It goes by time, as they don't say how many have run.")
 
 
 def test_the_time_goes_on_between_two_times_that_the_page_asked():

@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.git, pytest.mark.skipif(not NODE, reason="needs Node")
 
 def told(bench):  # noqa: F811
     """A piece of work as the page has it."""
-    there = SimpleNamespace(doing=lambda task: "", works=bench.works)
+    there = SimpleNamespace(doing=lambda task: "", on_github=lambda task: None, works=bench.works)
     answer = json.loads(json.dumps(Requests(bench.store, there).work(bench.task)))
     return {**answer.pop("work"), **answer}
 

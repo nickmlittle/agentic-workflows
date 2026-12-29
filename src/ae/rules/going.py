@@ -27,6 +27,10 @@ NO_NETWORK = (
     "say in `left` what it needs the network for: the owner can open it."
 )
 LONGEST_CHECKS = 8_000  # letters of what the checks said, from the end
+TICKS = (
+    "As soon as you're done with one, say so with `tick`, by its number. Then the owner sees how far you are. It doesn't "
+    "settle them: your report still needs an answer for each."
+)
 LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent gets it
 
 
@@ -216,7 +220,7 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
         parts = [worker.GO_ON]
     if work.stage["plan"]["role"] == worker.REVIEWER:
         parts.append(_checks_told(work))
-    if "answered" in work.stage["plan"]["shows"] and work.to_answer:
+    if can_tick(work):
         parts.append(_findings(work.to_answer))
     if "wanted" in given:
         parts.append(f"What the owner wants: {given['wanted'].strip()}")
@@ -383,7 +387,7 @@ def _findings(findings: Sequence[Row]) -> str:
         place = f" at {one['place']}" if one["place"] else ""
         lines.append(f"{number}. ({one['weight']}{place}) {one['text']}")
         lines += [f"   They'd do this: {one['fix']}"] if one["fix"] else []
-    return "\n".join(["Answer each of these by its number:", *lines])
+    return "\n".join(["Answer each of these by its number:", *lines, "", TICKS])
 
 
 def _reads_last(work: Work) -> bool:
@@ -410,6 +414,11 @@ def _to_put_together(work: Work) -> str:
         f"`together`, by their numbers. What you put in `unchecked` yourself goes on from there: the first is {len(before) + 1}. "
         "Use each number once, and leave out what stands by itself.",
     ])
+
+
+def can_tick(work: Work) -> bool:
+    """Whether a builder is asked to do something about findings, and gets `tick` for it."""
+    return "answered" in work.stage["plan"]["shows"] and bool(work.to_answer)
 
 
 def _listed(title: str, lines: Iterable[str]) -> str:

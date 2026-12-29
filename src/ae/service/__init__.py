@@ -117,6 +117,10 @@ class Runner:
         """What ae itself does in it right now, such as running the checks. Empty if nothing."""
         return ""
 
+    def on_github(self, task: str) -> tuple[int, int] | None:
+        """How many of GitHub's checks passed and how many there are, while its merge waits for them."""
+        return None
+
     def close(self) -> None:
         """End every agent. What they still say can be saved until this is done, and not after.
 
