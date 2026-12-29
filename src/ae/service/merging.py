@@ -211,7 +211,7 @@ class Merging:
                 )
             except AeError as error:
                 return self.store.saw(task, workflow.ANSWERS, sha, False, {"why": str(error)}, last["id"])
-            return self.store.took(last["id"], made["id"])
+            return self.store.took_designs(last["id"], made["id"])
 
     def look(self, task: str) -> Row:
         """Look at what's there, or for the last stage whether it's merged."""

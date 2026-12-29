@@ -1110,7 +1110,7 @@ class Store:
                     )
             return seen
 
-    def took(self, attempt: str, made: str) -> Row:
+    def took_designs(self, attempt: str, made: str) -> Row:
         """That ae took a designer's designs, as this set. They're in the talk by then."""
         with self._change():
             work = self._work(self._one("attempt", attempt)["task"])
