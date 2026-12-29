@@ -10,7 +10,7 @@ from test_service_leads import Bench
 from ae import sessions, settings
 from ae.errors import AeError
 from ae.rules import decisions, reading, rip
-from ae.service import held
+from ae.service import held, leads
 
 pytestmark = pytest.mark.night_on_windows
 MAC = sys.platform == "darwin"
@@ -161,10 +161,42 @@ def test_an_ordinary_turn_of_25_steps_asks_nothing(bench, lead, ours, holds):
     rips(bench)
     bench.until(lambda: not questions(bench), "the question that nobody has to answer any more")
     for text, what in steps:
-        text = text.replace("{home}", str(ours))
+        # Its own tools name a place as the system does. In a command on Windows, `C:/papers` is the same to both shells there.
+        text = text.replace("{home}", ours.as_posix() if what == sessions.RUN else str(ours))
         answer = asked(bench, lead, text, what)
         assert answer and answer[1], text
     assert not questions(bench)
+
+
+# On Windows a lead has two shells, and Git Bash reads some places otherwise than PowerShell.
+
+
+@pytest.mark.parametrize("holds", [False])
+@pytest.mark.parametrize("command", [
+    "cat /c/papers/list.md", "grep -r Peas /c/keys", "ls /tmp", "git diff /c/keys/list.md README.md", r'cat "\c\keys\list.md"',
+    "cat /cygdrive/c/keys/list.md", "cat //server/keys/list.md", "cat C:list.md", "git diff C:list.md README.md", "ls ~/papers", "cat README.md:x",
+    "cd /tmp && cat list.md", "cd ~ && cat list.md", "cd C: && cat list.md", r"ls -la C:\papers",
+])
+def test_a_place_that_is_another_to_git_bash_is_not_let_through_on_windows(bench, lead, monkeypatch, command):
+    """`/c/keys` is `C:\\keys` to Git Bash and `C:\\c\\keys` to PowerShell. If ae looked at one of them, it could be the other."""
+    monkeypatch.setattr(leads, "WINDOWS", True)
+    rips(bench)
+    assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has such places")
+@pytest.mark.parametrize("holds", [False])
+def test_places_as_a_lead_on_windows_writes_them(bench, lead, ours):
+    rips(bench)
+    slashes, drive = ours.as_posix(), f"/{ours.drive[0].lower()}{ours.as_posix()[2:]}"
+    for command in (f"ls -la {slashes}/papers", f"cat {slashes}/papers/list.md", f'cat "{ours}\\papers\\list.md"', f"grep -r Beans '{ours}\\papers'"):
+        assert asked(bench, lead, command)[1], command
+    for command in (f"cat {slashes}/keys/.env", f'cat "{ours}\\keys\\.env"', f"git diff {slashes}/keys/.env README.md",
+                    f'git diff "{ours}\\keys\\.env" README.md', r'git diff "..\keys\.env" README.md'):
+        answer = asked(bench, lead, command)
+        assert answer[1] is False and reading.KEPT_SHUT in answer[2], command
+    for command in (f"cat {ours}\\papers\\list.md", f"grep -r Peas {slashes}/keys", f"grep -r Peas {drive}/keys", f"cat {drive}/keys/list.md"):
+        assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD), command
 
 
 @HELD

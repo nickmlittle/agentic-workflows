@@ -25,6 +25,8 @@ COUNTS = ("head", "tail")  # these take a number as the next word too
 # Nothing in it means more to bash or zsh than a letter, as each place begins with `/`.
 PLAIN = re.compile(r"[\w@%+=:,./ -]+")
 FAR = ("//", "\\\\")  # on another computer
+# A place that's the same to Git Bash, to PowerShell and to ae: from a drive on with a slash, or from the folder it's in.
+ALIKE = re.compile(r"(?:[A-Za-z]:[\\/])?(?![\\/~])[^:]*")
 
 
 def places(command: str) -> tuple[str, ...]:
@@ -44,6 +46,12 @@ def places(command: str) -> tuple[str, ...]:
         elif not OPTIONS[program].fullmatch(option):
             return ()
     return tuple(rest) if all(is_whole(one) and one.startswith("/") for one in rest) else ()
+
+
+def is_alike_on_windows(place: str) -> bool:
+    """Whether both shells there surely read it as ae does. To Git Bash `/c/papers` is `C:\\papers`, `/tmp` is a folder of
+    its own, and `~` can be on another drive. What `C:papers` is, depends on where each was before."""
+    return bool(ALIKE.fullmatch(place))
 
 
 def is_whole(path: str) -> bool:

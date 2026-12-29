@@ -63,6 +63,7 @@ SHORT = re.compile(r"-[A-Za-z]+\d*|-\d+")
 NUMBER = re.compile(r"[+-]?\d+[A-Za-z]?")
 ODD_WORD = re.compile(r"=|(?:.*/)?\.{1,2}[*?]")  # to zsh it's a program's own file, and to bash the folder above too
 FOLLOWS = {"ls": "L", "rg": "L", "grep": "RS", "egrep": "RS", "fgrep": "RS"}  # these go wherever a link in a folder leads
+ELSEWHERE = re.compile(r"[/\\~]|[A-Za-z]:")  # how a place begins that isn't from here on, also on Windows
 DRIVE = re.compile(r"\w{2,}:")  # what PowerShell has besides folders, such as `env:`
 GREP_VALUED = {"rg": "ABCmefgtTdEjMr"}
 GREP_LONG = frozenset(
@@ -380,7 +381,7 @@ def _git(rest: Sequence[Word]) -> tuple[Line, list[str]]:
         raise Unclear
     after = [_ae(IN), *map(_its, elsewhere)] if elsewhere else []
     # What it's given is mostly the name of a commit or a branch.
-    read = [word.text for word in others if word.text[:1] in ("/", "~") or ".." in word.text.split("/")]
+    read = [word.text for word in others if ELSEWHERE.match(word.text) or ".." in re.split(r"[/\\]", word.text)]
     if elsewhere:  # from there on, and that's outside anyway if it is
         read = [f"{elsewhere[0].text}/{one}" if one.startswith("..") else one for one in read]
     if does == "grep":

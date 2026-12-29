@@ -25,6 +25,7 @@ from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
 from ae.service.store import Store
+from ae.sessions.program import WINDOWS
 from ae.status import STOPPED
 
 Row = dict[str, Any]
@@ -824,7 +825,7 @@ class Lead:
     def _shut_to(self, read: plainly.Read) -> str | bool:
         """The name of what's shut in what this command reads, or whether it could be more than one. It has no sandbox."""
         ours, found = self._ours(), opened._places(read)
-        if not found:
+        if not found or WINDOWS and not reading.is_alike_on_windows(read.word):
             return True
         for path in found:
             if name := opened.shut_anywhere(path.resolve(), ours):
@@ -1006,7 +1007,7 @@ class Places:
 
     def goes_to(self, at: str, word: str) -> str:
         """By its name, as a shell does: from a link it goes back to where the link is."""
-        if _real(word, at) is None:
+        if _real(word, at) is None or WINDOWS and not reading.is_alike_on_windows(word):
             return ""
         named = os.path.normpath(os.path.join(at, os.path.expanduser(word)))
         return named if _is_folder(Path(named)) else ""
