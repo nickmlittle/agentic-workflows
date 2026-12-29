@@ -322,8 +322,11 @@ class News:
     problem: tuple[str, str] | None = None  # what couldn't be looked at, and why
 
 
-def look_everywhere(tell: Callable[[News], None]) -> None:
-    """Every worktree in the projects folder, each as soon as it's known.
+def look_everywhere(
+    tell: Callable[[News], None], mains: Iterable[Path] | None = None, first: Callable[[Worktree], None] = lambda tree: None
+) -> None:
+    """Every worktree in the projects folder, each as soon as it's known. Or only those of the repos with these main
+    checkouts. `first` is done before git looks in one, and may refuse.
 
     Each repo and each worktree has a thread of its own, so a slow or broken one doesn't hold up
     the others.
@@ -347,7 +350,11 @@ def look_everywhere(tell: Callable[[News], None]) -> None:
     def say(found: Found | None = None, problem: tuple[str, str] | None = None) -> None:
         tell(News(looked, total, tuple(sorted(set(under_way.values()))), found, problem))
 
-    mains, bare = _repos_here()
+    def look_at(tree: Worktree, around: Around) -> Found:
+        first(tree)
+        return _look_at(tree, around)
+
+    mains, bare = _repos_here() if mains is None else (mains, [])
     for main in mains:
         begin("list", main, main.name, lambda main=main: _worktrees_of(main))
     trees: dict[Path, list[Worktree]] = {}
@@ -378,7 +385,7 @@ def look_everywhere(tell: Callable[[News], None]) -> None:
             say()
         else:
             for tree in trees[about]:
-                begin("tree", tree, repo, lambda tree=tree, around=answer: _look_at(tree, around))
+                begin("tree", tree, repo, lambda tree=tree, around=answer: look_at(tree, around))
     slow, under_way = under_way, {}
     for (_, about), repo in slow.items():
         name = about.folder.name if isinstance(about, Worktree) else repo

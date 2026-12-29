@@ -1320,6 +1320,11 @@ select:hover { border-color: var(--ink); }
 #healthy .field { justify-content: start; margin: 12px 0 0; }
 #healthy .field label { flex: none; }
 #healthy .field input { width: 14ch; }
+#healthy h5 { margin: 16px 0 6px; font: 700 14px/22px var(--ui); }
+#healthy .trees { margin-top: 10px; }
+#healthy .trees .stays > b { grid-column: 2; }
+#healthy .trees b { overflow-wrap: anywhere; }
+#healthy .came + .prose, #healthy .do + .muted { margin-top: 8px; }
 .runs { max-width: 420px; font: var(--small); font-variant-numeric: tabular-nums; }
 .runs li { display: flex; justify-content: space-between; gap: 2ch; }
 .shares { max-width: 560px; margin: 8px 0; font-variant-numeric: tabular-nums; }

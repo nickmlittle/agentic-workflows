@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
@@ -1244,6 +1244,9 @@ class Team(Runner):
 
     def switch_off(self, project: str) -> None:
         self.works.switch_off(project)
+
+    def alone_in(self, main: Path) -> AbstractContextManager[None]:
+        return self.works.merging._git_of(main)
 
     def let_rip(self, project: str, on: bool, seen: str = "") -> None:
         self.store.let_rip(project, on, seen)
