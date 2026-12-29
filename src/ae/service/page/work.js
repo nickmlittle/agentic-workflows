@@ -220,14 +220,14 @@ export const looseOf = (design) => h('ul', { class: 'facts loose' }, design.loos
 /** Which design it's built from, or that the lead says it's for none. */
 const drawFrom = ({ code, agreed: { design, designs } }) => (design ? sec('The design it\'s built from', h('p', { class: 'prose' }, `${rules.which(design).replace(/^v/, 'V')} of "${design.name}": ${design.called}.`, code && [' With all that\'s said of it: ', h('code', {}, code), '.'], ' ', button('See it', () => page.goDesign({ set: design.set, key: design.key }), 'plain', { 'data-f': `see${design.set}${design.key}` })), design.loose.length > 0 && looseOf(design))
   : designs === 'none' && h('p', { class: 'muted' }, 'Built without a design. The lead says that it isn\'t for any of those there are.'));
-const theRest = (key, { agreed }, branch) => opens(`${key}rest`, agreed.not?.length ? 'What\'s left out, and where it goes' : 'Where it goes, and what ae checks', 'Show', h('div', { class: 'brief' }, agreed.not?.length > 0 && h('section', {}, h('h3', {}, 'Not in it'), bullets(agreed.not)),
-  h('section', {}, h('h3', {}, 'Where it goes'), h('p', {}, 'Built on a branch of its own', branch && [', ', h('code', {}, branch)], `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`)),
+const theRest = (key, { agreed, workflow }, branch) => opens(`${key}rest`, agreed.not?.length ? 'What\'s left out, and where it goes' : 'Where it goes, and what ae checks', 'Show', h('div', { class: 'brief' }, agreed.not?.length > 0 && h('section', {}, h('h3', {}, 'Not in it'), bullets(agreed.not)),
+  h('section', {}, h('h3', {}, 'Where it goes'), h('p', {}, work.takesUp({ agreed, workflow }) ? 'On a branch of its own' : 'Built on a branch of its own', branch && [', ', h('code', {}, branch)], work.takesUp({ agreed, workflow }) && [', which begins at the last commit of ', h('code', {}, agreed.branch.name), ' that you see above'], `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`)),
   agreed.setup && h('section', {}, h('h3', {}, 'What gets a fresh copy ready'), h('p', {}, h('code', {}, agreed.setup))),
   agreed.checks && h('section', {}, h('h3', {}, 'What ae checks itself'), h('p', {}, h('code', {}, agreed.checks), ', after everything that\'s built or fixed.'), agreed.leaves_out && h('p', {}, `They leave something out: ${agreed.leaves_out}`))));
 function whoFolded(decision, missing) {
   const key = `${decision.task}who`;
   if (missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); }
-  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow, decision.about.agreed), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, 'The stages: build, first review, fix, second review, final fixes, done.'))), howMany(decision.about));
+  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow, decision.about.agreed), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, `The stages: ${work.takesUp(decision.about) ? '' : 'build, '}first review, fix, second review, final fixes, done.`))), howMany(decision.about));
 }
 /** The AI tools that nothing holds in its folder here, of those that would do any of these. */
 const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => work.whoDoes(one.about.workflow)).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
@@ -245,7 +245,7 @@ export const whoIsMissing = (decision) => work.whoDoes(decision.about.workflow).
 export function drawAgreed(decision) {
   const { agreed } = decision.about, missing = whoIsMissing(decision);
   return [agreed.changed && sec('Changed since you were last asked', prose(agreed.changed)), sec('What it does', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), agreed.not?.length > 0 && sec('Not in it', bullets(agreed.not)),
-    !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, { agreed: { ...agreed, not: [] } }),
+    !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, { ...decision.about, agreed: { ...agreed, not: [] } }),
     h('p', { class: 'muted' }, page.rips(decision.project) ? 'You let her rip here, so once it\'s built it\'s merged by itself if all is fine. Then ae tells you what to look at.' : 'Merging is asked separately.')];
 }
 /** The same question where the design isn't beside it. The yes is only there. */
@@ -663,7 +663,7 @@ export function drawDesk(all) {
   if (inboxed) {
     for (const each of inbox()) if (each.open) ui.visit.add(each.key);
     items = inbox();
-    if (!small.matches && !items.some((each) => each.key === desk.item)) desk.item = (items.find((each) => each.open) || items[0])?.key || '';
+    if (!items.some((each) => each.key === desk.item)) desk.item = small.matches ? '' : (items.find((each) => each.open) || items[0])?.key || ''; // on a phone it's the list then
     const waits = items.filter((each) => each.open).length;
     $('deskrips').hidden = !page.rips(); $('deskrips').textContent = 'rip: on'; $('deskname').textContent = 'Needs you'; $('deskof').textContent = 'every project';
     $('deskback').textContent = small.matches && desk.item ? `< All ${items.length}` : '< Projects';

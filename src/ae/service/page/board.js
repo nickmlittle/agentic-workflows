@@ -35,7 +35,7 @@ const changedIn = (one) => { const told = works.changedBy(one)?.told; return tol
 const drawPath = (steps, waits) => h('div', { class: 'path' }, steps.map(([name, its, on]) => (on && !waits ? h('span', { class: 'at', 'aria-current': 'step' }, name) : h('span', {}, on || ['waiting', 'skipped'].includes(its) ? h('span', { class: 'mark', 'aria-hidden': 'true' }, '-') : markOf(its), name, h('span', { class: 'unseen' }, `, ${works.STANDS[its] || its}`)))));
 function cardOf({ one, more }) {
   const how = bar.howIs(one, more), question = asked(one, more), steps = stepsNow(one, more), { id, title } = one.task;
-  return { id, sig: JSON.stringify([title, how, question?.sig, steps]), make: () => h('section', { class: `piece ${how === 'asks' ? 'you' : ''}`, 'aria-label': title },
+  return { id, sig: JSON.stringify([title, how, question?.sig, steps]), make: () => h('section', { class: `piece ${how === 'asks' ? 'you' : ''}`, 'aria-label': title, tabindex: '-1', 'data-f': `on${id}` }, // so that a press anywhere on it puts the keyboard in it
     h('button', { type: 'button', class: 'opens', 'data-f': `card${id}`, onclick: () => page.goBeside(id) }, markOf(how), h('span', {}, title), h('u', {}, 'Open')),
     h('div', {}, question ? question.make() : [h('p', { class: `how1 ${how === 'quiet' ? 'bad' : ''}` }), h('div', { class: 'far1' }), h('p', { class: 'muted now1' }, h('span', { class: 'who1' }), h('span', { class: 'files1' })), drawPath(steps, how === 'turn')])) };
 }

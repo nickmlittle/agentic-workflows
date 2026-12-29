@@ -4,10 +4,12 @@ The real page runs in Node with the stand-ins of `test_page_bar`. Widths can't b
 looked at here, and the page itself was measured in a browser. To see it: `scripts/try_page.py several`.
 """
 
+import json
 import re
 
 import pytest
 from test_page_bar import NOW, THREE, counted, fixing, going, one, reviewing, seen
+from test_page_copy import entry
 from test_page_look import CSS
 from test_page_rules import NODE
 from test_page_work import AGENTS, question, work
@@ -197,6 +199,39 @@ def test_after_an_answer_the_keyboard_is_at_none_of_the_others():
         await change(then[0]); later(); await hits('1'); await hits('Enter'); out.push(given());
     """, *TWO, then=[QUIET])
     assert out == [True, [["t1-q-permission-open", "yes"]]]
+
+
+LEADS = {**question("permission", what="run"), "id": "of-lead", "question": "make fire", "task": "", "conversation": "lead-p", "project": "p", "pick": [], "outcome": {},
+         "options": [{"id": "yes", "label": "Yes", "detail": ""}, {"id": "no", "label": "No", "detail": ""}]}
+ENTRY = json.dumps({**entry(9, "question", "lead", decision="of-lead"), "conversation": "lead-p"})
+
+
+def test_when_the_question_on_a_card_goes_away_a_number_isnt_for_the_leads():
+    """Answered in another window, say. The keyboard was in the card, so what they press next is never a yes to the lead."""
+    out = big("""
+        await hit(row('p')); hears.then({ ...none(), rev: ++rev, entries: [ENTRY] }); await settle(); out.push($$('log').querySelectorAll('.opts').length);
+        later(); card('A till').querySelectorAll('.opts button')[0].focus(); await change(then[0]);
+        out.push(document.activeElement === $$('cards')); later(); await hits('1'); out.push(given(), $$('say').value);
+    """.replace("ENTRY", ENTRY), ASKS, then=[QUIET], asked=[LEADS])
+    assert out == [1, True, [], ""]
+
+
+def test_nor_when_the_question_of_the_work_thats_open_goes_away():
+    out = big("""
+        $$('agent').append($$('ahead'), $$('about1')); $$('ahead').append($$('aname')); await hit(row('p')); hears.then({ ...none(), rev: ++rev, entries: [ENTRY] }); await settle(); await push(card('A till').children[0]);
+        later(); $$('about1').querySelectorAll('.opts button')[0].focus(); await change(then[0]);
+        out.push(document.activeElement === $$('aname')); later(); await hits('1'); out.push(given());
+    """.replace("ENTRY", ENTRY), ASKS, then=[QUIET], asked=[LEADS])
+    assert out == [True, []]
+
+
+def test_a_press_on_a_card_puts_the_keyboard_in_it():
+    """So "1 to 2 answers at once" is true there. Without a question a number does nothing, and isn't written to the lead."""
+    out = big("""
+        await hit(row('p')); later(); out.push(card('A till').attrs.tabindex); card('A bell').focus(); await hits('1'); $$('cards').focus(); await hits('1'); out.push(given(), document.activeElement === $$('cards'));
+        card('A till').focus(); await hits('1'); out.push(given().length);
+    """, ASKS, THREE[1])
+    assert out == ["-1", [], True, 1]
 
 
 def test_a_number_on_the_first_page_still_opens_a_project():

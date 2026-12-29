@@ -1736,7 +1736,7 @@ svg.bar .of { fill: var(--line); }
   #about1 .tiny.big > * { height: 4px; }
 }
 @media (min-width: 1600px) and (max-width: 1999px) { #keys { column-gap: 2ch; } }
-@media (min-width: 1600px) and (max-width: 1759px) { #head .kind { display: none; } } /* no room for the folder */
+@media (min-width: 1600px) and (max-width: 1799px) { #head { flex-wrap: wrap; padding-block: 4px; } #head .kind { display: none; } } /* no room for the folder, and with a long state it takes two lines */
 @media (min-width: 1760px) { #app { --bar: 330px; --beside: 620px; } }
 /* Room for two columns in the one that's open: what it's about, and what it does right now */
 @media (min-width: 2200px) {

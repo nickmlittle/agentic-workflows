@@ -640,8 +640,14 @@ function drawLive() {
 function hint(words) { ui.hint = words; }
 
 let talksNow = []; // all about each conversation, as last drawn
+/** What they were at may be gone once it's drawn again. Then the keyboard stays in that part. From the page itself a number would
+ *  be for whatever question is left, such as the lead's. */
+function keepKeyboard() {
+  const was = document.activeElement, part = ['cards', 'about1'].find((id) => $(id).contains(was));
+  return () => { if (part && document.activeElement !== was && [document.body, null].includes(document.activeElement)) (part === 'about1' ? ui.beside && $('aname') : $('board').hidden ? ui.view && box : $('cards'))?.focus?.({ preventScroll: true }); };
+}
 function changed(all) {
-  const were = asks.places(), every = chats().map((one) => look(one.id));
+  const were = asks.places(), stay = keepKeyboard(), every = chats().map((one) => look(one.id));
   noteSince(every);
   current = every.find((p) => p.id === ui.view) || null;
   $('app').dataset.view = current ? (ui.beside ? 'beside' : 'talk') : ui.desk ? ui.desk.what : ui.design ? 'trying' : ui.settings ? 'settings' : 'home';
@@ -653,7 +659,7 @@ function changed(all) {
   if (ui.desk) work.drawDesk(all);
   if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
-  toQuestion();
+  stay(); toQuestion();
   asks.settle(were, seenNow());
 }
 const seenNow = () => JSON.stringify([ui.view, ui.beside, ui.desk, ui.design?.set, ui.design?.key, ui.settings?.tab, covered()]);
@@ -752,7 +758,7 @@ document.addEventListener('keydown', (e) => {
   if (card || el === $('cards')) {
     if (e.key === 'Escape') { if (current) toBox(); else bar.focus(); return; }
     if (card && !inBox && !(current && box.value) && asks.takesNumber(e, card)) return;
-    if (move || !current) return; // it scrolls
+    if (move || !current || /^[0-9]$/.test(e.key)) return; // it scrolls, and a number isn't something to say to the lead
   }
   if (!current) {
     if (inBox) { if (e.key === 'Escape') { ui.other = ''; changed(); } return; }
@@ -791,7 +797,7 @@ board.begin({ goBeside });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
 work.begin({ goBeside, goDesign, rips, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire(); bar.wire(); beside.wire();
-setInterval(() => { if (!document.hidden && ui.ready) { const were = asks.places(); bar.draw(); if (ui.beside) beside.tick(); board.draw(talksNow); drawLive(); asks.settle(were, seenNow()); } }, 1000); // the minutes go on by themselves
+setInterval(() => { if (!document.hidden && ui.ready) { const were = asks.places(), stay = keepKeyboard(); bar.draw(); if (ui.beside) beside.tick(); board.draw(talksNow); drawLive(); stay(); asks.settle(were, seenNow()); } }, 1000); // the minutes go on by themselves
 api.onKey(() => { ui.ready = false; listen(); });
 changed();
 api.unlock().catch(() => {}).then(listen);
