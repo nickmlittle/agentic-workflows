@@ -1,8 +1,8 @@
-// Draws pieces of work and what waits for the owner: the line above the conversation, the work with its steps and
-// its worker, and the inbox. What it says comes from `work-rules.js`.
+// Draws pieces of work and what waits for the owner: the work with its steps and its worker, and the inbox. What it says
+// comes from `work-rules.js`. The bar and whoever is open beside the talk go by what's here: see `bar.js` and `beside.js`.
 
 import * as api from './api.js';
-import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, small, spin, turned, ui, when } from './kit.js';
+import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, narrow, small, spin, turned, ui, when } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import * as work from './work-rules.js';
@@ -29,7 +29,7 @@ export async function fetchWork(task) {
 export const toolsThere = () => tools;
 export async function fetchTools() { try { ({ tools } = await api.get('tools')); } catch { tools = []; } }
 /** All that isn't over, and merged work that the owner hasn't looked at yet. */
-export const load = () => Promise.all([fetchTools(), ...[...page.kept.tasks.values()].filter((one) => one.state !== 'dropped' && !(one.state === 'done' && hasSeen(one.id))).map((one) => tryWork(one.id)), ui.desk?.task && page.kept.tasks.has(ui.desk.task) && tryWork(ui.desk.task)]);
+export const load = () => Promise.all([fetchTools(), ...[...page.kept.tasks.values()].filter((one) => one.state !== 'dropped' && !(one.state === 'done' && hasSeen(one.id))).map((one) => tryWork(one.id)), ...[ui.desk?.task, ui.beside].filter((id) => id && page.kept.tasks.has(id)).map(tryWork)]);
 /** If one piece of work can't be read, the rest of the page goes on, and this is asked for again. */
 async function tryWork(task) {
   try { await fetchWork(task); } catch (error) {
@@ -55,8 +55,8 @@ function questionOf(one) {
   const open = [...page.kept.decisions.values()].filter((each) => each.state === 'open' && taskOf(each) === one.task.id && (each.kind !== 'work' || one.task.base));
   return open.sort((a, b) => a.asked.localeCompare(b.asked)).at(-1);
 }
-const talkOf = (one, attempt) => one.worker_conversations.find((talk) => talk.attempt === attempt.id) || [...page.kept.worker_conversations.values()].find((talk) => talk.attempt === attempt.id);
-const entriesOf = (one, attempt) => { const talk = talkOf(one, attempt); return talk ? page.entriesOf(talk.id) : []; };
+export const talkOf = (one, attempt) => one.worker_conversations.find((talk) => talk.attempt === attempt.id) || [...page.kept.worker_conversations.values()].find((talk) => talk.attempt === attempt.id);
+export const entriesOf = (one, attempt) => { const talk = talkOf(one, attempt); return talk ? page.entriesOf(talk.id) : []; };
 /** When a limit is over, as its worker was told. */
 function untilOf(one) {
   const last = work.triesOf(one, work.current(one)).at(-1);
@@ -69,22 +69,29 @@ function around(one) {
   return { question: questionOf(one), down: Boolean(ui.down), until: untilOf(one), clock: when, seen: hasSeen(one.task.id), tools };
 }
 
-/** The lines of a project's work: what needs the owner first, then what goes on, then what waits. */
-function linesOf(conversation) {
-  const all = [...works.values()].filter((one) => one.task.conversation === conversation).map((one) => ({ one, more: around(one) })).map((it) => ({ ...it, line: work.line(it.one, it.more) })).filter((it) => it.line);
-  const rank = ({ one, line }) => (line.how === 'asks' ? 4 : work.over(one) ? 0 : line.how === 'going' ? 3 : one.task.base ? 2 : 1);
-  return all.sort((a, b) => rank(b) - rank(a) || a.one.task.made.localeCompare(b.one.task.made));
+let away = 0; // since when ae isn't running, as nobody is at anything then
+const heardAt = new Map(); // conversation -> when something came in from there
+/** A sign of life from whoever is at a piece of work. */
+export const hears = (conversation) => heardAt.set(conversation, Date.now());
+const heardOf = (one, attempt) => {
+  const talk = attempt?.state === 'going' && talkOf(one, attempt);
+  return talk && page.talks.get(talk.id)?.there ? Math.max(Date.parse(attempt.began), heardAt.get(talk.id) || 0, ...page.entriesOf(talk.id).map((each) => Date.parse(each.made) || 0)) : 0;
+};
+/** The same for the bar, with the time, and what's known of whoever is at it now. */
+export function aroundNow(one) {
+  away = ui.down ? away || Date.now() : 0;
+  const stage = work.current(one), last = work.triesOf(one, stage).at(-1);
+  return { ...around(one), at: away || Date.now(), tests: work.roleOf(stage) ? testsBy(one, stage) : 0, heard: heardOf(one, last) };
 }
-/** For the first page: what a project's work is doing, if it does anything. Each has a line there. */
-export function standing(conversation) {
-  const all = linesOf(conversation).filter((it) => !work.over(it.one)), [it] = all;
-  if (!it) return null;
-  const lines = all.map(({ one, line }) => `${one.task.title}: ${line.words}`), going = all.filter(({ line }) => line.how === 'going').length;
-  const { one, line } = it;
-  if (line.how === 'asks') return { you: true, lines };
-  if (line.how === 'going') return { work: going > 1 ? `${going} at work` : work.nowDoing(one, line.stage), lines };
-  return { still: line.how === 'limit' ? (it.more.until ? `Waits until ${it.more.until}` : 'Waits') : line.how === 'turn' ? 'Waits its turn' : line.how === 'refused' ? 'Waits' : 'Work stopped', lines };
+const isOpen = (task) => ui.beside === task || ui.desk?.task === task;
+/** What the bar has below a lead, in the order it was begun: { one, more, merged }. Merged work stays until it was looked at. */
+export function inBar(conversation) {
+  return [...works.values()].filter((one) => one.task.conversation === conversation).sort((a, b) => a.task.made.localeCompare(b.task.made))
+    .map((one) => ({ one, more: aroundNow(one), merged: one.task.state === 'done' && Boolean(one.task.tidied) && !work.isDesign(one) }))
+    .filter(({ one, more }) => work.line(one, { ...more, seen: more.seen && !isOpen(one.task.id) }));
 }
+/** Hears what those say who are at work now, also if they aren't on screen: whether they run tests, and that they're still there. */
+export function listenToAll() { for (const one of works.values()) if (!work.over(one)) { const last = one.attempts.at(-1); if (last?.state === 'going' && last.role !== 'ae') listenTo(one, one.stages.find((stage) => stage.id === last.stage), last); } }
 /** Where what has begun there and isn't over is to land. */
 export const begunIn = (project) => [...works.values()].filter((one) => one.task.project === project && one.task.base && !work.over(one)).map((one) => one.task.agreed.lands);
 export const loaded = () => works;
@@ -157,7 +164,7 @@ function drawFile(key, f) {
   const what = f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.') : f.text ? [h('pre', { class: 'exact' }, diffLines(f.text)), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')] : h('p', { class: 'muted' }, f.how === 'renamed' ? 'Only its name is different.' : 'Nothing in it is different.');
   return h('li', {}, opens(`${key}${f.path}`, h('span', {}, h('code', {}, f.before ? `${f.before} > ${f.path}` : f.path), f.how === 'deleted' ? ' deleted' : f.binary ? '' : ` +${f.added} −${f.removed}`), 'Changes', h('div', {}, what)));
 }
-function drawFiles(key, told, head) {
+export function drawFiles(key, told, head) {
   if (!told) return h('p', { class: 'muted' }, 'Looking at what changed.');
   if (told.problem) return h('p', { class: 'muted' }, told.problem);
   if (!told.files.length) return h('p', { class: 'muted' }, 'No file is different.');
@@ -165,7 +172,7 @@ function drawFiles(key, told, head) {
 }
 
 /** How serious it is always comes first, in a place of its own. Once something came of it the label is quiet. */
-const drawWeight = (f, over) => { const [word, cls] = work.weightOf(f.weight); return h('span', { class: `how ${cls} ${over ? 'over' : ''}` }, word); };
+export const drawWeight = (f, over) => { const [word, cls] = work.weightOf(f.weight); return h('span', { class: `how ${cls} ${over ? 'over' : ''}` }, word); };
 const why = (f, rest) => h('div', {}, rest && h('p', { class: 'muted' }, rest), f.fix && h('p', { class: 'muted' }, `What the reviewer would do: ${f.fix}`));
 function drawFinding(one, f, key) {
   const [head, rest] = work.halves(f.text), came = work.cameOf(one, f);
@@ -299,7 +306,7 @@ export function drawProposed(it) {
   if (decision.state === 'open') return drawAskW(decision, it.all);
   const mine = rules.onYour(decision, rules.IN_THE_TALK);
   const line = decision.state === 'withdrawn' ? `${title}: ${/switched off/.test(decision.why) ? 'not asked any more, as you switched work off' : 'the lead changed it, see below'}` : its ? `${mine ? 'Started' : 'You approved'}: ${title}` : decision.choices[0] === 'change' ? `${title}: you wanted something changed first` : `${title}: not now. Nothing was started`;
-  const how = !one ? '' : one.task.state === 'done' ? `Merged at ${when(Date.parse(one.task.ended))}.` : one.task.state === 'dropped' ? 'You ended the work. Nothing was merged.' : one.task.held ? 'It\'s stopped, and its files are kept.' : mine ? '' : 'It has a line of its own at the top.';
+  const how = !one ? '' : one.task.state === 'done' ? `Merged at ${when(Date.parse(one.task.ended))}.` : one.task.state === 'dropped' ? 'You ended the work. Nothing was merged.' : one.task.held ? 'It\'s stopped, and its files are kept.' : mine ? '' : 'It has a line of its own in the bar.';
   return marked(its ? '>' : '-', '', opens(it.id, line, 'Show', h('div', { class: 'brief' }, whatWas(decision.about), decision.words && h('p', {}, `You added: "${decision.words}"`), sec('Who does it', whoDoes(decision)))), its && h('div', { class: 'note' }, mine && `${mine.charAt(0).toUpperCase()}${mine.slice(1)} `, how, mine && canStop(one) && stopButton(one, it.id), button('See the work', () => seeWork(decision.task), 'plain', { 'data-f': `${it.id}see` })));
 }
 /** Whatever a drawing of that decision depends on. */
@@ -309,21 +316,10 @@ export async function seeWork(task, stage = '') {
   page.goDesk({ what: 'work', task, stage });
 }
 
-/* The lines above the conversation, one for each piece of work. They change when a stage does, and not in between */
 const markOf = ([mark, cls]) => (mark ? { mark, cls } : { mark: spin(), cls: '' });
-export function drawStrip(conversation) {
-  const all = linesOf(conversation), strip = $('strip');
-  strip.hidden = !all.length;
-  if (!fresher('strip', all.map(({ one, line, more }) => [one.task.id, one.task.title, line.words, line.how, line.stage.name, more.question?.id]))) return;
-  redraw(strip, all.map(({ one, line, more }) => {
-    const asks = line.how === 'asks', { mark, cls } = markOf(work.MARKS[line.how]);
-    const press = () => (asks && more.question.kind === 'work' ? page.goDesk({ what: 'inbox', item: work.keyOf(more.question) }) : page.goDesk({ what: 'work', task: one.task.id, stage: '' }));
-    return h('button', { type: 'button', class: `strip ${asks ? 'you' : ''}`, 'data-f': `strip${one.task.id}`, onclick: press }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('b', {}, one.task.title), h('span', { class: 'words' }, line.words), h('span', { class: 'more' }, asks ? 'Answer' : 'Look in'));
-  }));
-}
 
 /* ---- the work and the inbox. The work has its steps across the top and one pane beneath. The inbox is a list, and what's chosen in it ---- */
-const workerKey = (stage) => `w-${stage.id}`;
+export const workerKey = (stage) => `w-${stage.id}`;
 const deskWork = () => (ui.desk?.what === 'work' ? works.get(ui.desk.task) : undefined);
 /** The conversation whose work is on screen. */
 export const whose = () => deskWork()?.task.conversation || '';
@@ -368,8 +364,8 @@ function keepUp(one, columns) {
 }
 
 /* The line of steps */
-const stepMark = (how) => (how === 'going' ? { mark: ring(), cls: '' } : markOf(work.MARKS[how]));
-const STANDS = { waiting: 'not started', turn: 'not started', done: 'done', unsure: 'done, and nothing checked it', skipped: 'not needed', failed: 'failed', halfway: 'stopped halfway', going: 'going on now', cut: 'stopped' };
+export const stepMark = (how) => (how === 'going' ? { mark: ring(), cls: '' } : markOf(work.MARKS[how]));
+export const STANDS = { waiting: 'not started', turn: 'not started', done: 'done', unsure: 'done, and nothing checked it', skipped: 'not needed', failed: 'failed', halfway: 'stopped halfway', going: 'going on now', cut: 'stopped' };
 const given = (one, step) => ({ ...around(one), at: Date.now(), tests: step?.stage && work.roleOf(step.stage) ? testsBy(one, step.stage) : 0 });
 /** Since when whoever is at that stage runs tests of its own, or 0. */
 const testsBy = (one, stage) => { const last = work.triesOf(one, stage).at(-1); return last ? work.ownTests(last, entriesOf(one, last)) : 0; };
@@ -467,6 +463,24 @@ const WAITS = (one, stage) => {
   if (stage.plan.shows.includes('review')) return `${last ? `After ${work.nameOf(last.name).replace(/^[A-Z]/, (c) => c.toLowerCase())}.` : ''}${tests ? ' ae runs all the tests at the same time.' : ''}`;
   return before && stage.plan.shows.includes('answered') ? `Only if the ${work.nameOf(before.name).toLowerCase()} finds something to fix${tests ? ', or the tests fail' : ''}.` : `${work.waitsFor(one, stage)}.`;
 };
+const sigOfQuestion = (question) => [question, question.kind === 'permission' ? '' : sigOfAsk(question), turned(question.id)];
+/** What's open about the work, with its choices: ae's own question, or one of whoever is at it. */
+const drawQuestion = (one, question) => (work.ABOUT_WORK.includes(question.kind) ? drawAskW(question) : page.draw('ask', { id: question.id, k: 'ask', decision: question }, page.look(one.task.conversation), { who: `the ${work.roleOf(work.current(one))}`, folder: homeless(one.task.worktree || ''), offline: !one.network }));
+/** The same as a part of whoever is open beside the talk. Null if nothing is asked. */
+export function questionPart(one, more) {
+  const { question } = more;
+  return question && !work.quiet(question, one) && !work.over(one) ? { id: `ask${question.id}`, sig: JSON.stringify([sigOfQuestion(question), ui.down]), make: () => drawQuestion(one, question) } : null;
+}
+/** The folder that's left of merged work, with the question about it. */
+export const untidyPart = (one, { question }) => (one.task.state === 'done' && !['', 'yes', 'kept'].includes(one.task.tidied) ? { id: 'untidy', sig: JSON.stringify([one.task.tidied, question, ui.down]), make: () => drawUntidy(one, question?.kind === 'folder' ? question : null) } : null);
+/** What's different in its files: of whoever builds at the moment, or else in all of the work. Null until it's known. */
+export function changedBy(one) {
+  const stage = work.current(one), last = work.triesOf(one, stage).at(-1), builds = work.roleOf(stage) === 'builder' && last && !work.over(one);
+  if (!one.task.base || !one.attempts.length) return null;
+  return { stage: builds ? stage : null, told: builds ? filesOf(one, stage.name, sigOfFiles(one, stage)) : filesOf(one, '', `all ${one.evidence.length} ${one.attempts.length}`) };
+}
+/** When a builder's files have to be looked at again: after each step that it did. */
+const sigOfFiles = (one, stage) => { const tries = work.triesOf(one, stage), last = tries.at(-1); return `${tries.length} ${last.state} ${one.evidence.length} ${last.state === 'going' ? entriesOf(one, last).filter((each) => each.kind === 'activity' && each.state !== 'going').length : 0}`; };
 /** One stage: first what came of it, then all that was said and done. Kept apart: what ae checked, and what an agent only says. */
 function stageParts(one, step, columns) {
   const { stage, how } = step, parts = [], more = around(one), role = work.roleOf(stage), tries = work.triesOf(one, stage), last = tries.at(-1), mine = stage === work.current(one) && !work.over(one), done = how === 'done' || how === 'unsure';
@@ -483,7 +497,7 @@ function stageParts(one, step, columns) {
   if (words) part('began', [words, task.held], () => h('p', { class: 'muted' }, `Started ${words} `, canStop(one) && stopButton(one, 'began')));
   if (ui.down && mine) part('down', [ui.trying], () => page.wrong({ how: ui.down }));
   if (how === 'limit' && !ui.down) part('held', [ui.trying, more.until, more.question?.id], () => drawLimit(one, more, role));
-  if (question) part(`ask${question.id}`, [question, question.kind === 'permission' ? '' : sigOfAsk(question)], () => (work.ABOUT_WORK.includes(question.kind) ? drawAskW(question) : page.draw('ask', { id: question.id, k: 'ask', decision: question }, page.look(task.conversation), { who: `the ${role}`, folder: homeless(task.worktree || ''), offline: !one.network })));
+  if (question) part(`ask${question.id}`, sigOfQuestion(question), () => drawQuestion(one, question));
   if (how === 'refused') part('refused', [ui.ending], () => h('div', { class: 'do' }, button('Ask me again', () => page.tell('carry_on', { task: task.id }), 'solid'), endButton(one)));
   if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
   if (how === 'turn') part('turn', [ui.ending], () => h('div', { class: 'do' }, endButton(one)));
@@ -503,8 +517,7 @@ function stageParts(one, step, columns) {
   if (found.length && !isReview && last) part('found', [sigFound, live], () => (live && found.some((f) => f.weight !== 'note' && !work.cameOf(one, f).over) ? sec(toldDone(one, found), drawToDo(one, found, stage.id)) : sec('What came of each finding', drawFindings(one, found, stage.id))));
   const checks = role && (done || role === 'designer' && !live) ? work.checked(one, stage) : [], unsure = role === 'builder' && !work.commandOf(one);
   if (checks.length) part('checks', [checks], () => sec(unsure ? 'ae checked nothing about how it works' : 'ae checked', drawChecks(checks, stage.id), unsure && h('p', { class: 'muted' }, 'This project has no checks.')));
-  const edits = role === 'builder' && going ? entriesOf(one, last).filter((each) => each.kind === 'activity' && each.state !== 'going').length : 0;
-  if (role === 'builder' && tries.length) { const told = filesOf(one, stage.name, `${tries.length} ${last.state} ${one.evidence.length} ${edits}`); if (told?.files.length || told?.problem || !live) part('files', [told], () => sec(live ? 'Its changes so far' : 'What it changed', drawFiles(`files${stage.id}`, told))); }
+  if (role === 'builder' && tries.length) { const told = filesOf(one, stage.name, sigOfFiles(one, stage)); if (told?.files.length || told?.problem || !live) part('files', [told], () => sec(live ? 'Its changes so far' : 'What it changed', drawFiles(`files${stage.id}`, told))); }
   const report = tries.findLast((each) => each.said?.summary)?.said;
   const lastly = question?.kind === 'permission' && role && last && entriesOf(one, last).findLast((each) => each.kind === 'message' && !['owner', 'ae'].includes(each.by) && each.text)?.text;
   if (lastly) part('said', [lastly], () => sec(`What the ${role} says`, prose(lastly), h('p', { class: 'muted' }, 'Its own words. ae doesn\'t count them.')));
@@ -523,7 +536,7 @@ function drawLanding(one, step) {
   return fact(mark, cls, step.how === 'going' ? h('b', {}, step.name) : step.how === 'waiting' ? h('span', { class: 'muted' }, step.name) : step.name, h('span', { class: 'unseen' }, `: ${STANDS[step.how]}`), step.words && h('span', { class: step.how === 'going' ? '' : 'muted' }, `, ${step.words}`), step.how === 'halfway' && h('span', { class: 'muted' }, ', cut off'), step.secs !== null && h('span', { class: 'muted' }, work.lasted(one, step, Date.now()) && ', ', h('span', { class: 'lasts', 'data-lasts': step.id }, work.lasted(one, step, Date.now()))));
 }
 /** One line of what a worker did. */
-function drawIt(it) {
+export function drawIt(it) {
   if (it.k === 'asked') return marked('-', '', opens(it.id, 'What it was asked', 'Show', h('div', { class: 'brief' }, prose(it.text))));
   if (it.k === 'no') return marked('-', '', opens(it.id, `ae didn't allow one ${{ run: 'command', edit: 'change' }[it.what] || 'step'}${it.on ? '. It went on another way' : ''}`, 'Show', h('dl', { class: 'was refused' }, h('dt', {}, 'Refused'), h('dd', {}, h('pre', {}, it.about)), h('dt', {}, 'Why'), h('dd', {}, it.why),
     (it.instead || it.lost > 0) && [h('dt', {}, 'Instead'), h('dd', {}, [it.instead && `${rules.DID[it.instead.what] || 'Used'}: ${rules.oneLine(it.instead.about).slice(0, 200)}.`, it.lost > 0 && `It lost ${many(it.lost, 'second')}.`].filter(Boolean).join(' '))])));
@@ -532,7 +545,7 @@ function drawIt(it) {
   return page.draw(it.k, it, null, { worker: true });
 }
 const endButton = (one) => (ui.ending ? h('span', { class: 'sure' }, work.isDesign(one) ? 'Nothing was built, and what\'s drawn so far is kept. ' : 'Nothing is merged, and its files are kept. ', button('End it', () => { ui.ending = false; page.tell('drop', { task: one.task.id }); }), button('Never mind', () => { ui.ending = false; page.changed(); })) : button('End this work', () => { ui.ending = true; page.changed(); $('view').querySelector('.sure button')?.focus(); }));
-function drawLimit(one, { until, question }, role) {
+export function drawLimit(one, { until, question }, role) {
   const stage = work.current(one), last = work.triesOf(one, stage).at(-1), other = question?.options.find((each) => each.id.startsWith('use ')), go = async () => { ui.trying = 'limit'; page.changed(); await page.tell('carry_on', { task: one.task.id }); setTimeout(() => { ui.trying = ''; page.changed(); }, 1500); };
   const free = other && tools.find((each) => each.name === other.id.slice(4) && each.not_held);
   return h('section', { class: 'wrong' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '-'), h('div', {}, h('h3', {}, `${last.tool === 'claude' ? 'Claude' : work.toolName(last.tool)}'s usage limit is reached${until && ` until ${until}`}`), h('p', {}, `The ${role} goes on by itself then, from where it was. Until then you can wait, or let another AI tool take over.`, !other?.detail && free && ` On this laptop, ae can't hold ${free.label} inside its folder.`), other?.detail && h('p', {}, other.detail), h('div', { class: 'do' }, button(ui.trying ? 'Trying...' : 'Try now', go, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'trynow' }), other && button(`Have ${work.toolName(other.id.slice(4))} take over`, () => page.answer(question, [other.id]), 'solid'))));
@@ -562,7 +575,7 @@ function drawInboxItem(it, items) {
 }
 
 let partDrawn = new Map(), partFor = '';
-function keyed(box, store, list, make) {
+export function keyed(box, store, list, make) {
   const keep = new Set(list.map((one) => one.id)); let before = null, grew = false;
   for (const [key, one] of store) if (!keep.has(key)) { one.el.remove(); store.delete(key); grew = true; }
   for (const one of list) {
@@ -578,8 +591,8 @@ function keyed(box, store, list, make) {
   return grew;
 }
 /** Hears what the workers of the stage on screen say. */
-function listenTo(one, stage) {
-  for (const attempt of stage ? work.triesOf(one, stage) : []) { const talk = talkOf(one, attempt); if (talk && !page.talks.has(talk.id) && !ui.down) page.fetchPart(talk.id).then(() => page.changed()).catch(() => {}); }
+export function listenTo(one, stage, only) {
+  for (const attempt of only ? [only] : stage ? work.triesOf(one, stage) : []) { const talk = talkOf(one, attempt); if (talk && !page.talks.has(talk.id) && !ui.down) page.fetchPart(talk.id).then(() => page.changed()).catch(() => {}); }
 }
 /** How the work is, in a few words at the top. */
 function stateOf(one, columns, now) {
@@ -624,7 +637,7 @@ export function drawDesk(all) {
     drawMeanwhile(one, columns, at);
     $('deskrips').hidden = !page.rips(one.task.project); $('deskrips').textContent = 'rip: on';
     $('deskname').textContent = one.task.title; $('deskof').textContent = `${page.kept.projects.get(one.task.project)?.name || ''}${one.task.ticket && `, ticket ${one.task.ticket}`}`;
-    $('deskback').textContent = '< The lead';
+    $('deskback').textContent = narrow.matches ? '< The lead' : '< Beside the lead';
     $('agreed').textContent = work.isDesign(one) ? (small.matches ? 'Asked' : 'What was asked') : small.matches ? 'Agreed' : 'What you agreed'; $('agreed').setAttribute('aria-current', String(desk.stage === 'agreed'));
     $('deskstate').textContent = stateOf(one, columns, at);
     $('deskstate').className = at.how === 'asks' && !work.over(one) ? 'you' : ui.down && !work.over(one) ? 'bad' : '';
@@ -670,19 +683,23 @@ function drawBox(one, step) {
     !can && !ui.down && button('Put it in the box for the lead', () => { const to = one.task.conversation; draft(to, [drafts[to], said.value].filter(Boolean).join('\n')); draft(key, ''); said.value = ''; page.go(to); }, ''),
     !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead${{ builder: ' and the reviewers', reviewer: ' and the builder' }[role] || ''} can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
 }
-/** Whether it was sent. If not, it stays in the box. */
-async function tellWorker(words) {
-  const one = deskWork(), stage = stageOn(), role = stage && work.roleOf(stage), question = one && questionOf(one);
-  if (!words.trim()) return true;
-  if (ui.down) { ui.whint = 'It stays here. Nothing can be sent until ae is back.'; return false; }
-  if (!one || !stage) return false;
-  const why = stepOn(one).how === 'done' ? work.whyNotTell(one, stage, null, true) : work.whyNotTell(one, stage, question);
-  if (why) { ui.whint = why; if (stage === work.current(one)) scrollTo(0); return false; }
-  const talk = talkOf(one, tryOf(one, stage));
-  if (!talk) return false;
-  try { await api.post('say', { conversation: talk.id, text: words, once: crypto.randomUUID() }); } catch (error) { ui.whint = error.message || 'It stays here. Nothing can be sent until ae is back.'; return false; }
+/** Says something to whoever is at that stage. Why it wasn't sent, or nothing if it was. If not, it stays in the box. */
+export async function tellAgent(one, stage, words) {
+  const why = work.whyNotTell(one, stage, questionOf(one)), talk = tryOf(one, stage) && talkOf(one, tryOf(one, stage));
+  if (ui.down) return 'It stays here. Nothing can be sent until ae is back.';
+  if (why || !talk) return why || 'It stays here. Nobody is at it yet.';
+  try { await api.post('say', { conversation: talk.id, text: words, once: crypto.randomUUID() }); } catch (error) { return error.message || 'It stays here. Nothing can be sent until ae is back.'; }
   if (work.stands(one, stage, around(one)).how === 'stopped') await page.tell('carry_on', { task: one.task.id });
-  return true;
+  return '';
+}
+/** Whether it was sent from the page of the work. */
+async function tellWorker(words) {
+  const one = deskWork(), stage = stageOn();
+  if (!words.trim()) return true;
+  if (!one || !stage) return false;
+  ui.whint = !ui.down && stepOn(one).how === 'done' ? work.whyNotTell(one, stage, null, true) : await tellAgent(one, stage, words);
+  if (ui.whint && stage === work.current(one)) scrollTo(0);
+  return !ui.whint;
 }
 function stopWorker() {
   const one = deskWork(), stage = stageOn();
@@ -714,14 +731,18 @@ export function wire() {
   $('steps').addEventListener('scroll', edges, { passive: true });
   addEventListener('resize', () => { if (deskWork()) edges(); });
   $('agreed').onclick = () => choose(ui.desk.stage === 'agreed' ? '' : 'agreed');
-  $('tray').onclick = () => page.goDesk({ what: 'inbox', item: '' });
+  $('every').onclick = () => page.goDesk({ what: 'inbox', item: '' });
   $('deskback').onclick = () => {
     const { desk } = ui;
-    if (desk.what === 'inbox') { if (small.matches && desk.item) page.goDesk({ what: 'inbox', item: '' }); else page.go(''); } else page.go(deskWork().task.conversation);
+    if (desk.what === 'inbox') { if (small.matches && desk.item) page.goDesk({ what: 'inbox', item: '' }); else page.go(''); } else if (narrow.matches) page.go(deskWork().task.conversation); else page.goBeside(desk.task);
   };
-  small.addEventListener('change', () => { forget(); page.changed(true); });
+  for (const size of [small, narrow]) size.addEventListener('change', () => { forget(); page.changed(true); });
   // What ae itself is doing isn't kept, so nothing tells of it.
-  setInterval(() => { const one = deskWork(); if (one && !document.hidden && !ui.down && (work.landingNow(one) || !work.over(one) && (!['owner', 'running'].includes(one.next.do) || work.testsBeside(one)))) fetchWork(one.task.id).then(() => page.changed()).catch(() => {}); }, 2000);
+  setInterval(async () => {
+    if (document.hidden || ui.down) return;
+    const ask = [...works.values()].filter((one) => work.landingNow(one) || !work.over(one) && (!(one.task.id === ui.desk?.task ? ['owner', 'running'] : ['owner', 'running', 'place', 'trying']).includes(one.next.do) || work.testsBeside(one)));
+    if (ask.length) { await Promise.all(ask.map((one) => fetchWork(one.task.id).catch(() => {}))); page.changed(); }
+  }, 2000);
   setInterval(tick, 1000);
 }
 export function deskKey(e) {

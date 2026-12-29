@@ -44,10 +44,10 @@ const seen = (work, kind, attempt) => work.evidence.findLast((one) => one.kind =
 /** What ae saw in the last try at a stage. */
 const sawIn = (work, stage, kind) => work.evidence.findLast((one) => one.kind === kind && one.stage === stage.id);
 const NOW = { build: 'Building', fix: 'Fixing', design: 'Designing' };
-/** Only ae's tests are going: whoever was at this stage is done. */
 /** What it waits for besides the owner, in ae's words. Its tests can wait by themselves, while someone is at work. */
 export const waitsIn = ({ task: { turn } }, tests) => (turn && (turn.for === 'tests') === tests ? turn.words.replace(/^It waits/, 'Waits').replace(/\.$/, '') : '');
-const onlyTests = (work) => Boolean(work.checking || waitsIn(work, true)) && work.attempts.at(-1)?.state !== 'going';
+/** Only ae's tests are going: whoever was at this stage is done. */
+export const onlyTests = (work) => Boolean(work.checking || waitsIn(work, true)) && work.attempts.at(-1)?.state !== 'going';
 export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) || byItself(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast(reviews);
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
@@ -413,7 +413,7 @@ export const mended = (work, stage) => { const ran = gotBroken(work, stage); ret
 /* How serious something is. The word is always there, so that nobody needs the colour */
 const WEIGHTS = { 'must fix': ['Must fix', 'must'], 'should fix': ['Should fix', 'should'], note: ['Observation', ''] };
 export const weightOf = (weight) => WEIGHTS[weight] || [weight, ''];
-const toFix = (work, stage) => findingsOf(work, stage).filter((one) => one.weight !== 'note');
+export const toFix = (work, stage) => findingsOf(work, stage).filter((one) => one.weight !== 'note');
 /** What the builder said of a finding while it's still at the fix. It's only its word: nothing is settled by it. */
 export function tickOf(work, finding) {
   const { ticked } = finding, by = ticked && finding.state === 'open' && work.attempts.find((one) => one.id === ticked.attempt);
