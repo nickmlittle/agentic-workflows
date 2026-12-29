@@ -109,23 +109,9 @@ def test_what_a_lead_wrote_is_taken_apart_and_never_html():
     assert js("r.prose('**open and `not closed')") == [{"words": [{"text": "**open and `not closed"}]}]
 
 
-def test_what_a_project_shows_first():
-    def stands(**given):
-        usual = {"entries": [], "list": [], "session": None, "seen": 0, "here": False, "folder": "~/shop"}
-        return js("r.standing(g)", g={**usual, **given})
-
-    said = [entry(3, by="lead", text="**Done**")]
-    drawn = [{"k": "lead", "text": "**Done**", "at": 5}]
-    ask = {"k": "ask", "decision": {"state": "open", "kind": "permission", "question": "npm test",
-                                    "about": {"what": "run"}}}
-    assert stands() == {"at": 0, "about": "~/shop"}
-    assert stands(entries=said, list=drawn) == {"fresh": 1, "about": "Done"}
-    assert stands(entries=said, list=drawn, seen=3) == {"at": 5, "about": "Done"}
-    assert stands(entries=said, list=drawn, here=True)["at"] == 5
-    assert stands(session={"state": "working"}, list=drawn)["work"] == "Working"
-    assert stands(session={"state": "working"}, list=[*drawn, ask]) == {
-        "you": True, "about": "Done"}  # what it asks is on the list of all that needs the owner
-    assert stands(list=[ask]) == {"you": True, "about": "May the lead run this? npm test"}
+def test_what_a_project_has_that_is_new():
+    said = [entry(3, by="lead", text="**Done**"), entry(4, text="Fine"), entry(5, by="lead", state="going")]
+    assert [js("r.unread(all, seen)", all=said, seen=seen) for seen in (0, 3)] == [1, 0]
 
 
 def test_where_work_is_on_is_the_same_on_the_page_as_in_ae():

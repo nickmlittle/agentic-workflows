@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "The bar with each lead and its work below it, and one that opens beside the talk",
+  "version": "v2",
+  "page": "../220-agents-bar/v2.html",
+  "finished": "d3a183d",
+  "examples": [
+    {
+      "says": "With three developers going, all three stages are seen without pressing anything, and every row stays the same height as stages change.",
+      "mark": "same",
+      "how": "the reviewer's look at both pictures and at the styles. In a browser each row was 61 pixels high in each state that was tried",
+      "note": ""
+    },
+    {
+      "says": "When ae has run 143 of 214 tests, the bar is about two thirds full, and pointing at it says \"143 of 214\".",
+      "mark": "same",
+      "how": "a test, and the reviewer's look at both pictures",
+      "note": "In the picture of the signed-off version the made-up tests went on for a second, so it says 145."
+    },
+    {
+      "says": "With 2 of 5 fixes done, two of the five pieces are filled.",
+      "mark": "same",
+      "how": "a test, and the reviewer's look at both pictures",
+      "note": ""
+    },
+    {
+      "says": "While writing to the lead, pressing from one developer to the next keeps what was typed.",
+      "mark": "",
+      "how": "a test, and tried in a browser by whoever built this",
+      "note": "The reviewer found it the same. After that, what's written to a developer was made to stay right too, and nobody has reviewed that. A developer in another project brings that project's lead with it, as chosen. What was typed to the first lead is there again when you go back."
+    },
+    {
+      "says": "When a developer is stopped or needs the owner, its row says so in words, without a moving bar.",
+      "mark": "same",
+      "how": "a test, and the reviewer's look at both pictures",
+      "note": ""
+    }
+  ],
+  "others": [
+    "\"1 needs you\" opens the next one that does. When there's more than one, \"see all\" beside it opens the list of all of them. Version 2 doesn't have that list.",
+    "A lead that asks something itself has \"Needs you\" on its own row, and \"1 needs you\" opens its talk at the question. In version 2 only developers ask.",
+    "\"Add a project\" is below the bar on the first page. Version 2 leaves it out.",
+    "A developer's question looks as it does in the talk and in the list: its choices are lines below each other, except for \"Merge\". Version 2 has buttons.",
+    "While a developer waits for a yes to run something, you answer with its choices and can't write an answer of your own. ae takes no other answer there.",
+    "While something is fixed, the files are those of this step, and it says so. Version 2 shows all files in the worktree.",
+    "Final fixes is a step of its own in the row of steps, as it's one in ae.",
+    "A finding that the builder leaves as it is, with a reason, fills its piece too. Then it says \"2 of 5 done\" and not \"fixed\".",
+    "On a phone \"Whole page\" is there too, as it's the only way to what you agreed and to each step.",
+    "At a usage limit you can still write to the developer, and it's read once it goes on.",
+    "\"Tests\" is added to \"Build\" only once a builder's own tests take more than 30 seconds.",
+    "Designs that are done leave the bar, as the talk has them to try.",
+    "Of each finding only the first sentence is beside the talk. The rest is on the whole page.",
+    "A file that was changed just now isn't marked as such.",
+    "The talk still has its days as headings, and on a phone the way back says how many need you elsewhere.",
+    "How many tests there are can be a guess from the last run. Then it says \"of about 214\".",
+    "The merge has a piece for each step that this project's merge really has, and not always five.",
+    "On the whole page Escape leads back, as in version 2. Before this it stopped the developer. Its Stop button still does."
+  ],
+  "pictures": [
+    {
+      "state": "A morning with all of it at once",
+      "size": "1280 by 800",
+      "signedOff": "morning-signed-off.png",
+      "finished": "morning-finished.png"
+    },
+    {
+      "state": "Pointing at tests that run",
+      "size": "1280 by 800",
+      "signedOff": "tests-signed-off.png",
+      "finished": "tests-finished.png"
+    },
+    {
+      "state": "2 of 5 fixed, opened while writing to the lead",
+      "size": "1280 by 800",
+      "signedOff": "fixes-signed-off.png",
+      "finished": "fixes-finished.png"
+    },
+    {
+      "state": "One that needs you",
+      "size": "1280 by 800",
+      "signedOff": "needs-you-signed-off.png",
+      "finished": "needs-you-finished.png"
+    },
+    {
+      "state": "One that you stopped",
+      "size": "1280 by 800",
+      "signedOff": "stopped-signed-off.png",
+      "finished": "stopped-finished.png"
+    },
+    {
+      "state": "A narrow window: in place of the talk",
+      "size": "1000 by 800",
+      "signedOff": "narrow-signed-off.png",
+      "finished": "narrow-finished.png"
+    },
+    {
+      "state": "A phone: the bar is the first page",
+      "size": "390 by 844",
+      "signedOff": "phone-signed-off.png",
+      "finished": "phone-finished.png"
+    },
+    {
+      "state": "A phone: one opened",
+      "size": "390 by 844",
+      "signedOff": "open-phone-signed-off.png",
+      "finished": "open-phone-finished.png"
+    }
+  ],
+  "noPictures": "",
+  "unchecked": [
+    "The reviewer found nine things that went wrong with words, focus and places, and they were put right after the review. Each has a test or was tried in a browser, but nobody has reviewed those changes.",
+    "It was used with made-up projects and agents only, in Chromium on a Mac. Nobody tried it with real agents, in Safari or on a real phone.",
+    "Nobody listened to it with a screen reader."
+  ],
+  "open": [
+    "In the project's folder: uv run python scripts/try_page.py several",
+    "For one state at a time: put counts, fix, asks, stopped, limit, merged or designer in place of several, and --still behind it."
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>

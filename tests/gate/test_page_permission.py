@@ -83,9 +83,7 @@ def test_more_folders_than_it_shows_and_a_command_that_runs_elsewhere():
 
 
 def test_an_answered_one_keeps_all_of_its_letters():
-    decision = {"kind": "permission", "state": "open", "about": {"what": "run"}, "question": "rm  *\n`ls`"}
-    list_ = [{"k": "ask", "decision": decision}]
-    assert js("r.standing({ entries: [], list, seen: 0 }).about", list=list_) == "May the lead run this? rm * `ls`"
+    assert js("r.inOneLine(line)", line="rm  *\n`ls`") == "rm * `ls`"
 
 
 def test_what_it_cannot_tell_about_other_folders_it_says():

@@ -1,4 +1,4 @@
-"""Several pieces of work at once on the page: a line for each, what each waits for, and whose question it is.
+"""Several pieces of work at once on the page: a row for each, what each waits for, and whose question it is.
 
 The real page runs in Node with the stand-ins of `test_page_copy`. For how it looks, open it with
 `scripts/try_page.py several`.
@@ -18,7 +18,7 @@ answers.state = () => ({ ...none(), rev, problem: '', projects: [{ id: 'p', rev:
 answers.work = (path) => { const { task, stages, attempts, evidence, findings, decisions, next, waits, ...rest } = ones.find((one) => path.includes(`id=${one.task.id}`)); return { work: { task: { ...task, project: 'p', rev }, stages, attempts, evidence, findings, decisions, next, waits }, worker_conversations: [], ...rest }; };
 answers.files = () => ({ files: [], problem: '' });
 const $$ = (id) => document.getElementById(id);
-const strips = () => $$('strip').querySelectorAll('.strip').map((one) => ['b', '.words', '.more'].map((part) => one.querySelector(part).textContent));
+const jobs = () => $$('tree').querySelectorAll('.job'), said = () => jobs().map((one) => ['.title', '.step1'].map((part) => one.querySelector(part).textContent));
 """
 
 
@@ -38,21 +38,12 @@ def seen(scenario, *works, at=""):
     return page(scenario, setup=SETUP, ones=list(works), at=at)
 
 
-def test_each_has_a_line_of_its_own_in_the_talk_and_what_needs_the_owner_comes_first():
-    [lines], on = seen("""
-        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle(); out.push([strips()]);
-        $$('strip').querySelectorAll('.strip')[2].onclick(); await settle(); out.push($$('deskname').textContent);
+def test_each_has_a_row_below_its_lead_and_what_needs_the_owner_stays_in_its_place():
+    rows, on = seen("""
+        out.push(said()); jobs()[1].onclick(); await settle(); out.push($$('aname').textContent);
     """, GOES, BEHIND, ASKS)
-    assert [line[0] for line in lines] == ["Bigger pictures", "A till", "Shorter words"]
-    assert lines[0][2] == "Answer" and lines[1][1].startswith("Building, since")
-    assert lines[2][1:] == ['Waits until "A till" is over, as both change src', "Look in"]
+    assert rows[1:] == [["Shorter words", 'Waits for "A till"'], ["Bigger pictures", "Needs you"]] and rows[0][0] == "A till"
     assert on == "Shorter words"  # a press opens that one, and no other
-
-
-def test_each_has_a_line_in_the_list_of_projects():
-    [lines] = seen("out.push($$('places').querySelectorAll('.last').map((one) => one.textContent));", GOES, BEHIND)
-    assert len(lines) == 2 and lines[0].startswith("A till: Building, since")
-    assert lines[1] == 'Shorter words: Waits until "A till" is over, as both change src'
 
 
 def test_a_question_says_whose_it_is():

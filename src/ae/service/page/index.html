@@ -15,11 +15,12 @@
     <h1><button type="button" id="home" aria-label="ae, every project">ae</button></h1>
     <p id="count"></p>
     <button type="button" id="tray" hidden></button>
+    <button type="button" id="every" hidden>see all</button>
     <button type="button" id="alerts" aria-controls="alerting"></button>
     <button type="button" id="prefs">settings</button>
     <section id="alerting" aria-label="Alerts on your desktop" hidden></section>
   </header>
-  <nav id="places" aria-label="Projects"><div></div></nav>
+  <nav id="places" aria-label="Projects and their work"><div><div id="downs"></div><div id="tree" role="tree" aria-label="Projects and their work"></div><div id="adds"></div></div></nav>
   <main id="talk" hidden>
     <header id="head">
       <button type="button" id="back"></button>
@@ -32,7 +33,7 @@
       <button type="button" id="reads" aria-controls="folders" hidden></button>
       <p id="lead"></p>
     </header>
-    <div id="strip" role="group" aria-label="Work in this project" hidden></div>
+    <button type="button" id="slim" hidden></button>
     <div id="scroll" tabindex="-1"><ol id="log" aria-label="The conversation"></ol></div>
     <div id="dock">
       <button type="button" id="latest" hidden></button>
@@ -53,6 +54,27 @@
       <div id="keys"></div>
     </div>
   </main>
+  <section id="agent" aria-label="The work that's open" hidden>
+    <header id="ahead">
+      <button type="button" id="aback"></button>
+      <div><h2 id="aname" tabindex="-1"></h2><p id="aof"></p></div>
+      <button type="button" class="plain" id="awhole">Whole page</button>
+      <button type="button" class="plain" id="aclose"></button>
+    </header>
+    <ol id="asteps" aria-label="The steps"></ol>
+    <div id="about1"></div>
+    <div id="alog" tabindex="-1" role="group" aria-label="What it does, live"></div>
+    <div id="adock">
+      <form id="aline">
+        <span id="ato" aria-hidden="true"></span>
+        <label for="asay" id="alabel" class="unseen"></label>
+        <textarea id="asay" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+        <button type="button" id="astop" hidden>Stop</button>
+        <button type="submit" id="asend">Enter</button>
+      </form>
+      <div id="akeys"></div>
+    </div>
+  </section>
   <main id="desk" hidden>
     <header id="deskhead">
       <button type="button" id="deskback"></button>
@@ -118,6 +140,7 @@
     <footer id="setbar"></footer>
   </main>
 </div>
+<div id="tip" role="tooltip" aria-hidden="true" hidden></div>
 <p id="tell" class="unseen" aria-live="polite"></p>
 </body>
 </html>

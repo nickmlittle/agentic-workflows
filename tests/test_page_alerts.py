@@ -253,11 +253,21 @@ def test_not_what_they_are_looking_at_but_all_else():
     assert got == [[], ["asks q"], [["garden", "The lead has a question."]], [["shop", "The lead has a question."]]]
 
 
+def test_nothing_is_told_of_the_work_that_is_open_beside_the_talk():
+    got = alerts("""
+        await has(builds); await passes(3000); told();
+        await hit($$('tree').querySelector('.job')); out.push($$('app').dataset.view); await has(ready); await passes(3000); out.push(told());
+        await hit($$('aclose')); await has(stuck); await passes(3000); out.push(told());
+    """, builds=BUILDS, ready=READY, stuck=one("build", "t2", "A lamp", attempts=[attempt("build", state="failed")],
+                                              decisions=[question("held", why="It failed 3 times.")]))
+    assert got == ["beside", [], [["shop", "“A lamp” failed several times, and needs you."]]]
+
+
 def test_what_they_open_before_it_is_told():
     """Then it counts as told in the other pages too."""
     got = alerts("""
         await asks(ask('g', { project: 'o', conversation: 'other' })); out.push(kept['ae-alerted'] ?? null);
-        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle(); out.push(JSON.parse(kept['ae-alerted'] ?? '[]'));
+        $$('tree').querySelectorAll('.lead').at(-1).onclick(); await settle(); out.push(JSON.parse(kept['ae-alerted'] ?? '[]'));
         await passes(3000); out.push(told());
     """)
     assert got == [None, ["asks g"], []]

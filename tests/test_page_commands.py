@@ -139,7 +139,7 @@ def test_escape_closes_it_and_leaves_what_is_written():
         await type('/fr'); out.push(open(), await key('Escape'), await key('ArrowDown'), await key('Tab'));
         await key('Enter'); out.push(hinted(), box.value);
         await type(''); await type('/'); out.push(open());
-        await key('Escape'); $$('back').onclick(); location.hash = '#talk'; $$('places').querySelector('.place').onclick(); await settle(); await type('/w'); out.push(open());
+        await key('Escape'); $$('back').onclick(); location.hash = '#talk'; $$('tree').querySelector('.lead').onclick(); await settle(); await type('/w'); out.push(open());
     """)
     assert got == [True, None, "/f", [], None, False, False, False,
                    "There's no /fr. There's /where, /refine, /fresh.", "/fr", [ALL, "/where"], ["/where", "/where"]]
@@ -192,7 +192,7 @@ answers.state = () => ({ ...none(), rev, problem: '',
   projects: [{ id: 'p', rev: 1, name: 'shop', folders: [], settings: '' }, { id: 'q', rev: 1, name: 'garden', folders: [], settings: '' }],
   conversations: [{ id: 'talk', rev: 1, project: 'p', seen: 99 }, { id: 'other', rev: 1, project: 'q', seen: 99 }] });
 answers.conversation = (path) => ({ entries: path.includes('talk') ? entries : [], decisions: [], earlier: 0, more: false });
-const place = (name) => $$('places').querySelectorAll('.place').find((el) => el.textContent.includes(name));
+const place = (name) => $$('tree').querySelectorAll('.lead').find((el) => el.textContent.includes(name));
 const goes = async (name) => { $$('back').onclick(); await settle(); if (name) { place(name).onclick(); await settle(); } };
 const written = () => [box.value, JSON.parse(kept['ae-drafts'] || '{}')];
 let reply;
