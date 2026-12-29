@@ -35,7 +35,7 @@ Row = dict[str, Any]
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
 NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have changed how many there are
-YOU_STOPPED_IT = "You stopped it."
+YOU_STOPPED_IT = going.STOPPED_BY_OWNER
 OPEN, ANSWERED = "open", "answered"
 ALL = ""  # instead of one piece of work
 
@@ -82,9 +82,11 @@ class Works:
         runs: bool = True,
         tried: Callable[[Row], None] = lambda yes: None,
         tries: bool = True,
+        happened: Callable[[str], None] = lambda conversation: None,
     ) -> None:
         """Without `runs`, it only goes on when `go_on` is called. `tried` hears what came of a project's
-        checks, once they were tried. Without `tries` they aren't."""
+        checks, once they were tried. Without `tries` they aren't. `happened` hears in which conversation there's
+        news of the work for the lead, maybe more than once."""
         self.store, self.tool, self.clock = store, tool, clock
         self.merging = Merging(store, lambda line: None)
         self.merging.waits = self._waits_for_tests
@@ -97,7 +99,7 @@ class Works:
         self._looked = _now()  # at what waits
         self._most = 0  # how many places there were then
         self._thread = threading.Thread(target=self._work, daemon=True)
-        self._tried = tried
+        self._tried, self._happened = tried, happened
         self.trials = Trials(store, self.merging, self._have_been_tried, tries)
         if runs:
             self._thread.start()
@@ -380,7 +382,18 @@ class Works:
             if self._closing:
                 return False
         with lane.acting:
-            return self._something(lane)
+            more = self._something(lane)
+        self._tell_the_lead(lane.task)
+        return more
+
+    def _tell_the_lead(self, task: str) -> None:
+        """What's new is on record already, so if this goes wrong the lead gets it with what's next."""
+        try:
+            talk = self.store.work(task).task["conversation"]
+            if self.store.news(talk):
+                self._happened(talk)
+        except AeError:
+            pass  # ae is stopping
 
     @contextmanager
     def _instead(self, task: str) -> Iterator[Lane]:
@@ -1107,8 +1120,9 @@ class Team(Runner):
         """Without `runs`, everyone is there and nobody does anything: no agent begins, and nothing in a project's
         folder is touched. That's to see whether it all can be made."""
         super().__init__(store)
-        self.works = Works(store, tool, clock, runs, tried=self._tried, tries=runs)
+        self.works = Works(store, tool, clock, runs, tried=self._tried, tries=runs, happened=self._happened)
         self.leads = Leads(store, tool, clock, self.works, runs)
+        self.leads.look_again()
 
     def said(self, conversation: str) -> None:
         (self.works if self._is_a_workers(conversation) else self.leads).said(conversation)
@@ -1148,6 +1162,10 @@ class Team(Runner):
         """The lead gets the owner's yes only now, with what came of the checks."""
         if hasattr(self, "leads"):  # one that begins later looks for itself
             self.leads.answered(yes)
+
+    def _happened(self, conversation: str) -> None:
+        if hasattr(self, "leads"):
+            self.leads.happened(conversation)
 
     def retry(self, decision: str, part: str) -> None:
         if self.store.decision(decision)["kind"] == decisions.SWITCH:

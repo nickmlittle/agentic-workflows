@@ -157,6 +157,10 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **What was said is kept on this laptop**, with your decisions and what the lead did. If `ae` stops in the middle of an answer, the page shows how far it came, and "Carry on" goes on from there.
 
+**You can go on writing while the lead works.** It gets what you write at its next step, without stopping, and answers it there. While it's only writing an answer, it reads yours right after. A message counts as read once the lead's AI tool says that it has it. If `ae` or the lead ends before that, the next lead gets it. If you stop a lead that runs on Codex, it answers what you wrote meanwhile only with your next message.
+
+**The lead tells you by itself how work goes**: when it's merged, when it can't go on, and when it waits for you. `ae` waits a few seconds with that, so that what happens together is one message. Each such message takes a little of your allowance.
+
 **A lead here reads and works with tickets. It can't edit a project's files, commit, push or merge**, also if you have allowed that in Claude Code or Codex. It can't use your add-ons (MCP servers) either. It asks you before it runs anything that isn't just looking, unless you have allowed that command for good in the tool's own settings. A command you say yes to, such as the tests, runs as you, so that can change files. It proposes work, and [`ae` has that built](#how-a-piece-of-work-goes-on) once you've switched it on for the project and approved it.
 
 **It can't open the project's files that usually hold secrets**, such as `.env`, `server.pem` and what's in `secrets/`. They're the same ones as for [the agents that build](#what-holds-an-agent-that-ae-runs-for-one-piece-of-work), and what git has committed stays open. What a lead reads goes to the company of its AI tool.

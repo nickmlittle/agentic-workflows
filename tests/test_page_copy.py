@@ -244,6 +244,18 @@ def test_the_whole_page_drawing_again_keeps_the_place_and_the_word():
     assert after == [["Copy", "Copied"], True, True]
 
 
+@pytest.mark.parametrize("state, says, button", [
+    ("working", "the lead reads it at its next step", False), ("starting", "goes when it's ready", True)])
+def test_what_was_written_while_the_lead_works_says_when_it_is_read(state, says, button):
+    line, buttons = page("""
+        hears.then({ ...none(), rev: ++rev, sessions: [session], entries: [{ conversation: 'talk', ...one }] }); await settle();
+        const above = document.getElementById('above');
+        out.push(above.textContent, above.querySelectorAll('button').length);
+    """, one=entry(1, by="owner", text="And peas?", state="waiting"),
+        session={"id": "s", "rev": 5, "conversation": "talk", "tool": "claude", "state": state, "why": ""})
+    assert "> And peas?" in line and says in line and buttons == button
+
+
 # Every line in the log is 20 pixels high, and the window shows ten of them
 LAYOUT = r"""
 const scroll = document.getElementById('scroll'), high = (el) => (el.hidden ? 0 : el.childNodes ? el.childNodes.reduce((sum, one) => sum + high(one), 0) : el.textContent.split('\n').length * 20);

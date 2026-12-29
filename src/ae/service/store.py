@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions, designs, switch, workflow
+from ae.rules import commands, decisions, designs, going, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -61,6 +61,7 @@ TOLD = {
         "id", "task", "stage", "attempt", "number", "weight", "place", "text", "fix", "state",
         "came", "settled_by", "rev",
     ),
+    "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
 }
 LISTS = {
     "projects": "project",
@@ -224,14 +225,16 @@ class Store:
                 place = self._last_place(found["conversation"]) + 1 if later else found["place"]
                 self._put("entry", entry, state="done", session=session, place=place)
 
-    def give_back(self, entries: Iterable[str], answers: Iterable[str] = ()) -> None:
-        """No session did anything with these messages and answers after all, so they wait again."""
+    def give_back(self, entries: Iterable[str], answers: Iterable[str] = (), news: Iterable[str] = ()) -> None:
+        """No session did anything with these messages, answers and news after all, so they wait again."""
         with self._change():
             for entry in entries:
                 if self._one("entry", entry)["state"] == "done":
                     self._put("entry", entry, state="waiting", session=None)
             for answer in answers:
                 self._put("decision", answer, told=None)
+            for one in news:
+                self._put("news", one, told=None)
 
     def take_back(self, entry: str) -> Row:
         """The owner doesn't want to send it any more."""
@@ -871,11 +874,14 @@ class Store:
         with self._change():
             work = self._work(task)
             _refuse(workflow.why_not_ask(work, kind))
-            return self.ask(
+            asked = self.ask(
                 work.task["conversation"], f"{workflow.question(work, kind)} {also}".strip(), kind=kind, task=task,
                 about=workflow.about(work, kind), options=workflow.options(work, kind, ways), pick=pick,
                 pick_why=pick_why,
             )
+            if kind in decisions.AES_OWN and going.is_news(work, kind):
+                self._is_news(work.task, kind, asked["id"])
+            return asked
 
     def placed(self, task: str, worktree: str, branch: str, base: str) -> Row:
         """Where it's done, and the commit it began from. That's settled once."""
@@ -1000,6 +1006,7 @@ class Store:
             done = self._put("stage", work.stage["id"], state=workflow.DONE, sha=sha, ended=_now())
             if done["id"] == work.stages[-1]["id"]:
                 self._put("task", task, state=workflow.DONE, held="", ended=_now())
+                self._is_news(work.task, going.MERGED)
             self._close_questions(task)
             return done
 
@@ -1069,6 +1076,19 @@ class Store:
         """All that's on record of a piece of work. `workflow.next_step` says what comes next."""
         with self._reading():
             return self._work(task)
+
+    def news(self, conversation: str) -> list[Row]:
+        """What happened with the work that its lead doesn't know yet, in order. Only what's still so: a question
+        that's closed or answered by now is none any more. An agent can ask several at once, and waits for all."""
+        with self._reading():
+            return self._all(
+                "news", "told IS NULL AND conversation = ? AND (decision IS NULL OR decision IN "
+                "(SELECT one.id FROM decision one JOIN decision still ON still.id = one.id "
+                "OR (still.session = one.session AND still.ask = one.ask) WHERE still.state = 'open'))", conversation)
+
+    def heard_news(self, id: str) -> None:
+        with self._change():
+            self._put("news", id, told=_now())
 
     def attempt(self, id: str) -> Row:
         with self._reading():
@@ -1241,6 +1261,10 @@ class Store:
         )
 
     # Inside a change.
+
+    def _is_news(self, task: Row, what: str, decision: str | None = None) -> None:
+        """For the lead, in the same go as what happened. So it's never told twice, or not at all."""
+        self._add("news", conversation=task["conversation"], task=task["id"], what=what, decision=decision, made=_now())
 
     @contextmanager
     def _reading(self) -> Iterator[None]:
@@ -1448,9 +1472,9 @@ class Store:
                 about["opens"] = event["opens"]
                 more = {"id": decisions.OPENS, "label": "Yes, and from now on it may read in this folder without asking"}
                 options = (options[0], more, options[1])
-            self.ask(conversation, text, kind="permission", about=about, options=options,
-                     session=session, ask=id)
-            return
+            made = self.ask(conversation, text, kind="permission", about=about, options=options,
+                            session=session, ask=id)
+            return self._worker_asks(conversation, made)
         for one in event.get("questions") or [{"question": text}]:
             options = [
                 {
@@ -1460,8 +1484,14 @@ class Store:
                 }
                 for number, option in enumerate(one.get("options") or (), 1)
             ]
-            self.ask(conversation, _first(one.get("question"), unclear), about=about,
-                     options=options, many=bool(one.get("many")), session=session, ask=id)
+            made = self.ask(conversation, _first(one.get("question"), unclear), about=about,
+                            options=options, many=bool(one.get("many")), session=session, ask=id)
+        self._worker_asks(conversation, made)  # once, however much it asks
+
+    def _worker_asks(self, conversation: str, asked: Row) -> None:
+        attempt = self._one("conversation", conversation)["attempt"]
+        if attempt:
+            self._is_news(self._one("task", self._one("attempt", attempt)["task"]), going.ASKS, asked["id"])
 
     def _nobody_waits(self, session: str, why: str, ask: str | None = None, when: str | None = None) -> None:
         for one in self._all("decision", "state = 'open' AND session = ?", session):
