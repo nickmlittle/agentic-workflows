@@ -116,6 +116,11 @@ jobs:
       - name: Get what the tests need
         if: steps.needs.outputs.tests != 'no'
         run: uv sync
+      # Windows reads Node from a slow disk at its first start. Between the tests, with git at work, that
+      # took up to 30 seconds and failed one. After opening the whole page once it takes a quarter of a second.
+      - name: Start Node once
+        if: steps.needs.outputs.tests != 'no'
+        run: uv run --no-sync pytest -n 0 tests/gate/test_designs_shut_in.py::test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else
       - name: Tests
         id: tests
         if: steps.needs.outputs.tests != 'no'

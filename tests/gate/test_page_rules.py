@@ -11,7 +11,7 @@ import ae.service
 
 RULES = Path(ae.service.__file__).with_name("page") / "rules.js"
 NODE = shutil.which("node")
-NODE_MAY_TAKE = 120  # seconds, only so that one that hangs ends: it once took over 30 on a busy Windows
+NODE_MAY_TAKE = 120  # seconds, so that one that hangs ends. A first start on a busy Windows took over 30
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 

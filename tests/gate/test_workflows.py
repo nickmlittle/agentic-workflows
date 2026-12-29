@@ -83,9 +83,17 @@ def test_only_these_wait_for_the_night_on_windows():
         assert len(single) + len(re.findall(r"^pytestmark = .*night_on_windows", text, re.M)) == text.count("night_on_windows"), path.name
         marked |= {f"{path.name}::{name}" for name in single} or ({path.name} if "night_on_windows" in text else set())
     assert marked == {f"test_{name}.py" for name in (
-        "engine_guards", "finish_loses_nothing", "let_rip", "merges_by_itself", "merging_guards", "only_what_was_approved_is_merged",
+        "engine_guards", "finish_loses_nothing", "let_rip", "merge_steps", "merges_by_itself", "merging_guards", "only_what_was_approved_is_merged",
         "page_permission", "page_to_agents", "tidying_loses_nothing", "trying_guards")
     } | {"test_update_loses_nothing.py::test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed"}
+
+
+def test_node_is_started_on_windows_before_the_tests_keep_the_disk_busy():
+    names = [name for name, _ in steps(CHECKS["windows"])]
+    assert names.index("Start Node once") == names.index("Tests") - 1
+    (which,) = re.findall(r"pytest -n 0 (\S+::\w+)\n", dict(steps(CHECKS["windows"]))["Start Node once"])
+    path, name = which.split("::")
+    assert f"\ndef {name}(" in (REPO / path).read_text(encoding="utf-8")
 
 
 def test_what_fails_makes_its_job_fail():
