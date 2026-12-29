@@ -1,0 +1,140 @@
+"""On the page: several pieces of work in one question, and work that began on the owner's words and not on a press.
+
+The real page runs in Node with the stand-ins of `test_page_copy`.
+"""
+
+import pytest
+from test_page_copy import page
+from test_page_rules import NODE, entry, js
+from test_page_several import SETUP, one
+from test_page_work import AGENTS, AGREED, attempt, question, r
+
+from ae.rules import workflow
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+YES = {"yes": {"entry": "e1", "words": "Here are three\nsmall things, do them all", "said": "2026-03-01T10:00:00Z"}}
+
+
+def asked(id, title, state="open", choices=None, outcome=None, ticket="31"):
+    """A piece of work with the question whether to start it."""
+    about = {"title": title, "ticket": ticket, "agreed": AGREED, "agents": AGENTS, "workflow": workflow.plan(AGENTS)}
+    its = {**question("work", state, choices, **about), "outcome": outcome or {}, "pick": [], "many": False, "why": "",
+           "answered": "2026-03-01T10:21:00Z" if choices else None}
+    began = state == "answered" and choices == ["yes"]
+    return one(id, title, decisions=[its], ticket=ticket, tries=[attempt("build", state="going")] if began else (),
+               **({} if began else {"state": "proposed", "base": ""}))
+
+
+def three(**more):
+    return [asked(f"t{number}", title, outcome={"together": "g"}, ticket=str(number), **more)
+            for number, title in enumerate(("A bell", "A lamp", "A mat"), 1)]
+
+
+TOLD = """
+const sent = [], plain = globalThis.fetch;
+globalThis.fetch = async (path, { body } = {}) => { if (!body) return plain(path); const given = JSON.parse(body), name = path.split('/').at(-1); sent.push([name, given]); const said = posts[name]?.(given) ?? {}; return { ok: true, status: 200, json: async () => said }; };
+const posts = {};
+posts.answer = (given) => { const work = ones.find((one) => one.decisions[0].id === given.decision), had = work.decisions[0];
+  rev++; work.decisions[0] = { ...had, rev, state: 'answered', choices: given.choices, answered: '2026-03-01T10:30:00Z' }; return { decision: work.decisions[0] }; };
+posts.hold = ({ task }) => { ones.find((one) => one.task.id === task).task.held = 'You stopped it.'; return {}; };
+const posted = (name) => sent.filter(([each]) => each === name).map(([, given]) => given);
+const buttons = (name) => $$('view').querySelectorAll('button').filter((one) => one.textContent === name);
+"""
+
+
+def seen(scenario, *works, at="", setup=TOLD):
+    return page(scenario, setup=SETUP + setup, ones=list(works), at=at)
+
+
+# The rules
+
+
+def entries(*decisions):
+    return [entry(place, "question", decision=one["id"]) for place, one in enumerate(decisions, 1)]
+
+
+def items(*works):
+    all = [one["decisions"][0] for one in works]
+    return js("r.items(es, new Map(ds.map((d) => [d.id, d]))).map((it) => [it.decision.about.title, it.all?.length || 0])",
+              es=entries(*all), ds=all)
+
+
+def test_what_was_proposed_together_is_one_question_while_two_of_it_are_open():
+    works = three()
+    assert items(*works) == [["A bell", 3]]
+    works[0] = asked("t1", "A bell", "answered", ["yes"], {"together": "g"}, "1")
+    assert items(*works) == [["A bell", 0], ["A lamp", 2]]
+    works[1] = asked("t2", "A lamp", "answered", ["no"], {"together": "g"}, "2")
+    assert items(*works) == [["A bell", 0], ["A lamp", 0], ["A mat", 0]]
+
+
+def test_what_was_not_proposed_together_stays_apart():
+    assert items(asked("t1", "A bell"), asked("t2", "A lamp"), asked("t3", "A mat", outcome={"together": "h"})) == [
+        ["A bell", 0], ["A lamp", 0], ["A mat", 0]]
+
+
+def test_the_owners_words_are_in_one_line_and_not_said_to_be_a_press():
+    began = asked("t1", "A bell", "answered", ["yes"], YES)
+    said = "on your: “Here are three small things, do them all”"
+    assert js("r.onYour(d)", d=began["decisions"][0]) == said
+    assert r("w.result(d, null)", d=began["decisions"][0]) == f"Started {said}"
+    long = {"yes": {**YES["yes"], "words": "a" * 500}}
+    assert len(js("r.onYour({ outcome: o })", o=long)) < 200
+    assert js("[r.onYour({ outcome: {} }), r.onYour(undefined)]") == ["", ""]
+
+
+# The page
+
+
+def test_all_of_them_start_with_one_press_and_what_is_not_ticked_is_left():
+    [names, first, body, left] = seen("""
+        const all = () => $$('list').querySelectorAll('.pickrow .name').map((one) => one.textContent);
+        out.push(all());
+        const start = () => $$('view').querySelector('.do').querySelector('button');
+        out.push(start().textContent);
+        const box = $$('view').querySelectorAll('input').find((one) => one.dataset.f === 'gt2'); box.checked = false; box.onchange(); await settle();
+        const clock = Date.now; Date.now = () => clock() + 5000; // a question that only just came can't be answered yet
+        out.push(start().textContent);
+        start().onclick(); await settle();
+        out.push(posted('answer').map(({ decision, choices }) => [decision, choices]));
+    """, *three(), at="#inbox")
+    assert names == ["Start all 3 of these?"] and first == "Start all 3" and body == "Start 2, leave 1"
+    assert left == [["t1-q-work-open", ["yes"]], ["t2-q-work-open", ["no"]], ["t3-q-work-open", ["yes"]]]
+
+
+def test_work_that_began_on_their_words_says_so_and_one_press_stops_it():
+    [words, held] = seen("""
+        out.push($$('view').textContent);
+        buttons('Stop it')[0].onclick(); await settle();
+        out.push(posted('hold'));
+    """, asked("t1", "A bell", "answered", ["yes"], YES), at="#work/t1")
+    assert "Started on your: “Here are three small things, do them all”" in words
+    assert held == [{"task": "t1"}]
+
+
+def test_work_that_they_pressed_for_says_nothing_of_that():
+    [words] = seen("out.push($$('view').textContent);", asked("t1", "A bell", "answered", ["yes"]), at="#work/t1")
+    assert "Build" in words and "Started on your" not in words and "Stop it" not in words
+
+
+def test_one_alert_for_the_one_question():
+    from test_page_rules import RULES
+    works = three()
+    found = js(f"""await (async () => {{ const a = await import({RULES.with_name('alert-rules.js').as_uri()!r});
+        return a.happened({{ projects: new Map([['p', {{ name: 'shop' }}]]), conversations: new Map([['lead', {{ id: 'lead', project: 'p' }}]]), sessions: new Map(),
+          decisions: new Map(ds.map((d) => [d.id, d])), works: new Map(), entriesOf: () => [], taskOf: (d) => d.task, roleOf: () => '' }}).map((one) => [one.what, one.key]); }})()""",
+               ds=[each["decisions"][0] for each in works])
+    assert found == [["Build 3 things? They need your yes.", "work-t1"]]
+
+
+def test_work_that_was_stopped_before_it_began_still_has_a_line_and_can_carry_on():
+    stopped = asked("t1", "A bell", "answered", ["yes"], YES)
+    stopped["task"].update(state="proposed", base="", held="You stopped it.")
+    stopped.update(attempts=[], next={"do": "owner", "stage": None, "why": "You stopped it."})
+    [line, carries] = seen("""
+        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle(); out.push(strips());
+        $$('strip').querySelector('.strip').onclick(); await settle();
+        buttons('Carry on')[0].onclick(); await settle(); out.push(posted('carry_on'));
+    """, stopped)
+    assert line[0][:2] == ["A bell", "Build, stopped by you"] and carries == [{"task": "t1"}]

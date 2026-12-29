@@ -1019,6 +1019,9 @@ class Store:
                 about=workflow.about(work, kind), options=workflow.options(work, kind, ways), pick=pick,
                 pick_why=pick_why,
             )
+            before = [one for one in work.decisions if one["kind"] == decisions.WORK]
+            if kind == decisions.WORK and before and before[-1]["outcome"].get("together") and _same_but_who(before[-1], asked):
+                asked = self.outcome(asked["id"], "together", before[-1]["outcome"]["together"])
             if kind in decisions.AES_OWN and going.is_news(work, kind):
                 self._is_news(work.task, kind, asked["id"])
             return asked
@@ -1707,6 +1710,13 @@ def _now() -> str:
     """As all times are kept. They sort as text."""
     now = datetime.now(timezone.utc)
     return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03}Z"
+
+
+def _same_but_who(one: Row, other: Row) -> bool:
+    """Whether two questions are about the same work, whoever does it. The page has the same: `sameProposal`."""
+    first, second = ({name: value for name, value in each["about"]["agreed"].items() if name not in ("network", "changed")}
+                     for each in (one, other))
+    return first == second and one["about"]["title"] == other["about"]["title"]
 
 
 def _refuse(why: str) -> None:

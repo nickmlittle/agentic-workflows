@@ -32,12 +32,14 @@ export function drawPanel(p) {
     h('p', { class: 'prose' }, on ? 'You turned this on, so nearly everything goes on without asking you.' : 'For a project that only you use. Nearly everything then goes on without asking you.'),
     sec(on ? 'What goes by itself' : 'What goes by itself then', facts(
       fact('-', '', h('b', {}, 'The lead looks around. '), looks(told)),
+      fact('-', '', h('b', {}, 'Your yes in the conversation is enough. '), 'The lead then makes the tickets and starts the work, without a press. It says what it started, and one press there stops it. ae can\'t tell whether your words were a yes. That\'s up to the lead.'),
+      fact('-', '', h('b', {}, 'The lead writes the project\'s notes. '), 'Only that one file, and ae keeps each version before.'),
       fact('-', '', h('b', {}, 'Builders and reviewers use the network. '), 'What they and the lead read can be sent out, and goes to the company of their AI tool.'),
-      fact('-', '', h('b', {}, 'Work that you approved is merged. '), 'Only once both reviews are done, nothing that must be fixed is open, and the checks passed on exactly that commit. Otherwise you\'re asked.'))),
+      fact('-', '', h('b', {}, 'Work that you agreed to is merged. '), 'Only once both reviews are done, nothing that must be fixed is open, and the checks passed on exactly that commit. Otherwise you\'re asked.'))),
     sec('What stays', facts(
-      fact('✓', '', 'You approve each piece of work before it begins.'),
+      fact('✓', '', 'Only what you agreed to begins. How work is set up here, and whether it may leave this laptop, still takes your press.'),
       fact('✓', '', 'Files that usually hold secrets stay shut, by their names.'),
-      fact('✓', '', 'Nobody may change or delete anything outside the project, or force push.'),
+      fact('✓', '', 'Apart from those notes, nobody may change or delete anything outside the project, or force push.'),
       fact('✓', '', 'Nothing is merged by itself while main is broken.'))),
     h('div', { class: 'do' }, button(on ? 'Turn it off' : 'Let her rip', () => page.tell('let_rip', { project: p.project.id, on: !on, seen: rules.lastPress(page.kept.decisions.values(), p.project.id) }), 'solid', { disabled: off, 'data-f': 'letrip' })),
     h('p', { class: 'muted' }, on ? 'That counts from the next step on, also for a merge that hasn\'t begun. An agent that\'s at work keeps the network until its step is over.' : 'It\'s for this project only, and stays on until you turn it off here. Nobody else can turn it on. A merge that you\'re asked about already still waits for you.'));

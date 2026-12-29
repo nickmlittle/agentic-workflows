@@ -317,7 +317,8 @@ def test_what_is_passed_on_while_it_works_says_that_it_changed_since(bench, lead
     rips(bench)
     bench.say(chat, "Go and look")
     bench.until(lambda: "Go and look" in lead.got[-1], "the words in the middle of its turn")
-    assert on in lead.got[-1] and lead.got[-1].endswith("[from the owner]\n\nGo and look")  # it's ae that says so
+    said = bench.entries(chat)[-1]["id"][:8]
+    assert on in lead.got[-1] and lead.got[-1].endswith(f"[from the owner, message {said}]\nGo and look")  # it's ae that says so
     bench.say(chat, "At the tests too")
     bench.until(lambda: "At the tests too" in lead.got[-1], "more words")
     assert on not in lead.got[-1]  # once

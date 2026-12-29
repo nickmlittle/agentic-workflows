@@ -41,6 +41,10 @@ export function items(entries, decisions, working = false) {
       if (one.data.how !== LIMIT || one.data.cut) list.push({ ...base, k: 'note', how: one.data.how, text: one.text });
     }
   }
+  for (const it of [...list]) { // what was proposed together is one question, for as long as at least two of it are open
+    const all = it.k === 'work' ? inOne(it.decision, list.map((one) => one.decision)) : [];
+    if (all[0] === it.decision) it.all = all; else if (all.length) list.splice(list.indexOf(it), 1);
+  }
   list.forEach((it, i) => {
     if (it.k !== 'act') return;
     it.live = it.steps.some((step) => step.state === 'going') || (working && i === list.length - 1);
@@ -49,6 +53,18 @@ export function items(entries, decisions, working = false) {
   if (working && !list.at(-1)?.live && !open(list)) list.push({ id: 'thinking', k: 'act', live: true, steps: [], at: list.at(-1)?.at || 0, place: Infinity });
   return list;
 }
+
+/** The pieces of work that the owner is asked about in one question with this one, in the order they were proposed. None if it's
+ *  asked by itself. Each is still answered for itself, as a yes is only for exactly that. */
+export function inOne(decision, decisions) {
+  const together = decision.state === 'open' && decision.outcome?.together, all = together ? [...decisions].filter((one) => one?.state === 'open' && one.outcome?.together === together) : [];
+  return all.length > 1 ? all.sort((a, b) => Number(a.about.ticket) - Number(b.about.ticket) || a.asked.localeCompare(b.asked)) : [];
+}
+
+/** The owner's message that a lead took for their yes to this, in a line. Empty if they pressed it themselves. */
+export const onYour = (decision, most = 160) => (decision?.outcome?.yes ? `on your: “${short(decision.outcome.yes.words, most)}”` : '');
+export const IN_THE_TALK = 60; // letters of it, as the message itself is right there
+const short = (text, most) => { const all = [...inOneLine(text)]; return all.length > most ? `${all.slice(0, most).join('').trimEnd()}…` : all.join(''); };
 
 /** Whether two proposals are for the same work, whoever does it. */
 export function sameProposal(one, other) {
@@ -106,8 +122,8 @@ export function tried({ about, outcome }) {
   return how.state === 'failed' && how.anyway ? 'anyway' : how.state || 'going';
 }
 
-export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', offers: 'Writing a question', work: 'Looking at the work', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', work: 'Work', other: 'Used' };
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', notes: 'Notes', work: 'Work', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(all) {
@@ -125,6 +141,7 @@ export function sumUp(all) {
   if (count('asks') + count('offers')) words.push('wrote a question');
   if (count('writes')) words.push('wrote down what you agreed');
   if (count('proposes')) words.push('wrote up a proposal');
+  if (count('notes')) words.push('changed the project\'s notes');
   if (count('work')) words.push('looked at the work');
   if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);
   const line = words.join(', ');

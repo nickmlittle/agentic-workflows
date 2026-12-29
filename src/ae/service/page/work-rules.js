@@ -3,7 +3,7 @@
 // `work` here is what `GET work` tells, with what's on record beside what comes next. ✓ is only for
 // what ae saw itself. What an agent says is shown as that, and what nobody looked at has a ?.
 
-import { items, many, oneLine } from './rules.js';
+import { items, many, oneLine, onYour } from './rules.js';
 
 const AE_STOPPED = 'ae stopped'; // likewise, when it was stopped as it should: if it was killed, the try is `lost`
 export const STOPPED_BY_YOU = 'You stopped it.'; // as the engine says it, see `ae.service.work`
@@ -534,7 +534,7 @@ const reportOf = (work, stage) => triesOf(work, stage).findLast((one) => one.sta
 export function result(decision, work) {
   const { kind, state, about, why } = decision, id = decision.choices?.[0], sha = short(about.sha);
   if (state === 'withdrawn') return `No longer asked. ${why}`;
-  if (kind === 'work') return id === 'yes' ? (decision.words ? 'You approved it. Everyone who works on it gets what you wrote.' : 'You approved it.') : id === 'no' ? 'Not now. Nothing was started, and the ticket stays as it is.' : 'You wanted something changed first. Nothing was started.';
+  if (kind === 'work') return onYour(decision) ? `Started ${onYour(decision)}` : id === 'yes' ? (decision.words ? 'You approved it. Everyone who works on it gets what you wrote.' : 'You approved it.') : id === 'no' ? 'Not now. Nothing was started, and the ticket stays as it is.' : 'You wanted something changed first. Nothing was started.';
   if (kind === 'merge') {
     if (said(decision)) return `You said yes to ${sha}, and only to that.${work && isUnused(decision, work) ? ` It wasn't used: ${work.task.agreed.into} had moved, so ${sha} was no longer what would go in.` : ''}`;
     return { no: 'Not merged. It waits, and nothing is thrown away.', round: 'Not merged yet. A new reviewer reads it first, and then you\'re asked again.', first: 'Not merged. What you wrote comes first, and then you\'re asked again.' }[id] || 'Not merged.';
@@ -564,8 +564,8 @@ export function whoLine(workflow) {
 /* ---- the line above the conversation. It changes when a stage does, and not in between ---- */
 export function line(work, { question, down, until, clock = String, seen: known } = {}) {
   const { task } = work, stage = current(work);
-  const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since
-  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !(work.switch === null && approved))) return null;
+  const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since, or if they stopped it before it began
+  if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !((work.switch === null || task.held) && approved))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
   if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };

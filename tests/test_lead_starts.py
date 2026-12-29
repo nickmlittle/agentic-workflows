@@ -180,3 +180,17 @@ def test_one_press_stops_what_was_started_and_it_can_go_on(office, chat, lead):
     office.team.carry_on(task["id"])
     office.until(lambda: not office.store.work(task["id"]).task["held"], "it going on")
     assert workflow.approved(office.store.work(task["id"]))
+
+
+def test_one_that_waits_for_another_can_be_stopped_too_and_goes_on_from_there(office, chat, lead):
+    rips(office)
+    yes = says(office, chat, lead, "Do both")
+    lead.uses("propose_tickets", **three_tickets(yes, ("shop/till", "shop/till", "mat")))
+    lead.uses("propose_work", yes=yes, pieces=pieces("2", "3"))
+    office.until(lambda: begun(office), "the first at work")
+    waits = next(one for one in office.store.tasks() if one["ticket"] == "3")["id"]
+    office.team.hold(waits)
+    work = office.store.work(waits)
+    assert work.task["held"] and not work.task["base"] and workflow.next_step(work).do == workflow.OWNER
+    office.team.carry_on(waits)
+    assert not office.store.work(waits).task["held"] and workflow.approved(office.store.work(waits))

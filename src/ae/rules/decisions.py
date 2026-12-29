@@ -127,7 +127,7 @@ def answer_to(one: Row) -> str:
 def taken_for_yes(one: Row) -> Row | None:
     """The owner's message that a lead took for their yes to this, if it wasn't their press: see `rip`. `entry` is which
     one, `words` what they wrote, and `said` when."""
-    return one["outcome"].get("yes")
+    return (one.get("outcome") or {}).get("yes")
 
 
 def needs_choice(one: Row) -> bool:
