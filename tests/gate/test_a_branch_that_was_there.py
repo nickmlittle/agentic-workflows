@@ -109,7 +109,7 @@ def test_the_newer_commits_come_along_once_they_are_approved(world, old):
 
 
 @pytest.mark.parametrize("words", [("worktree", "add"), ("merge", "--ff-only")], ids=" ".join)
-def test_ended_as_it_begins_it_comes_back_with_all_of_it(world, old, words):
+def test_ended_as_it_begins_it_comes_back_with_all_of_it(world, old, words, ran):
     was = tip(world)
     takes_up(world, setup="make ready")
     world.answer("work", "yes")
@@ -117,6 +117,7 @@ def test_ended_as_it_begins_it_comes_back_with_all_of_it(world, old, words):
     world.comes_back()
     world.goes_on()
     assert world.work.attempts[0]["sha"] == was and world.question("merge")
+    assert [one for one, _ in ran.commands][:2] == ["make ready", "make check"]  # and not once more on what's on the branch
 
 
 def test_the_setup_never_runs_on_what_is_on_the_branch_as_it_has_the_network(world, old, ran):

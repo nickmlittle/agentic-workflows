@@ -666,7 +666,7 @@ def test_a_branch_that_is_taken_up_is_named_with_its_commit_and_nobody_is_said_t
         "[w.headOf(q), w.whoLine(plan, q.about.agreed), w.reviewsOf(q.about.agreed), w.whoDoes(plan), w.reviewsOfAll([q.about, q.about])]", q=asked, plan=plan)
     assert head == 'Take up the branch old-gate for "The gate"?'
     assert who == "Nobody builds it, as it's there already. Codex reviews it twice, new to it each time. Claude Code fixes what they find."
-    assert told.startswith("It's there already: the branch old-gate, as it is in commit a41c0de, with its 3 commits.")
+    assert told.startswith("It goes on from the branch old-gate, as it is in commit a41c0de, with its 3 commits.")
     assert [(one["role"], one["label"]) for one in rows] == [
         ("builder", "Fix what they find"), ("first review", "First review"), ("second review", "Second review")]
     assert several.count("commit a41c0de, with its 3 commits") == 2

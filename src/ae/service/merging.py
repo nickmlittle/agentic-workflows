@@ -187,7 +187,8 @@ class Merging:
             sha, _ = self._there(tree)
             # An earlier try can have stopped at an older commit of that branch, or where it left main then.
             if sha != before["sha"] if before else not _contains(main, taken or base.main_ref, sha):
-                raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
+                raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.",
+                              "If nobody has, stop this work and have the lead propose it again.")
             if setup and (not taken or _contains(main, base.main_ref, sha)):  # never with what's on that branch, as the setup has the network
                 self.tell("Getting the worktree ready.")
                 self._set_up(task, setup, tree.folder, workers.cache_of(tree.folder))

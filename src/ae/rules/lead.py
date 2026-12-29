@@ -197,7 +197,7 @@ what's missing. If they want several that can go side by side, propose them all 
 you say which has to wait for which, and why. Say of each with `sensitive` whether it touches money, data, security, sign-in or a \
 live system. If you aren't sure, it does. To change work that was proposed or is going, give its id.
 - No builder can merge, so never propose a merge as work to build. For work that's there already on a branch, such as from before ae, use \
-`propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always.
+`propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always. The owner has to press for that, so leave `yes` out.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
 designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
 and in `loose` what isn't settled and a builder would have to guess, each with your pick. What the designer left for whoever builds it, which `work` has, goes in `what` if it belongs to this. \

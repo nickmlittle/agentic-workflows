@@ -660,7 +660,7 @@ export const toolName = (tool) => TOOL[tool] || tool;
 /** How many reviews there are, and why. The lead's word decides it, so the owner sees that before their yes. */
 const SENSITIVE = 'money, data, security, sign-in or a live system';
 export function reviewsOf({ sensitive, branch }) {
-  if (branch) return `It's there already: the branch ${commitsOf(branch)}. ae works on a branch of its own that begins there, and leaves that one alone. ${reviewsOf({ sensitive })}`;
+  if (branch) return `It goes on from the branch ${commitsOf(branch)}. ae works on a branch of its own that begins there, and leaves that one alone. ${reviewsOf({ sensitive })}`;
   if (sensitive === false) return `One review if it finds nothing to fix, as the lead says that this doesn't touch ${SENSITIVE}. If it does, tell the lead: then there are always two.`;
   return `Always two reviews, as the lead ${sensitive ? `says that this touches ${SENSITIVE}, or may` : `didn't say whether this touches ${SENSITIVE}`}.`;
 }
