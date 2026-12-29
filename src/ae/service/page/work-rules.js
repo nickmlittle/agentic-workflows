@@ -52,8 +52,8 @@ export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.pl
 /** The second review, if ae left it out: the first found nothing to fix, and what was agreed says that this is enough then. */
 const leftOut = (work) => work.stages.find((one) => one.name === 'second review' && one.state === 'skipped' && !one.skipped_by);
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => reviews(one) && one !== leftOut(work));
-/** Whether this is the second review, and it only comes if the first finds something to fix. */
-export const onlyIfNeeded = (work, stage) => stage.name === 'second review' && work.task.agreed.sensitive === false;
+/** Whether this is the second review, and it isn't known yet if it comes: that's so until the first is over. */
+export const onlyIfNeeded = (work, stage) => stage.name === 'second review' && work.task.agreed.sensitive === false && work.stages.indexOf(current(work)) < work.stages.findIndex((one) => one.name === 'fix');
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
 export const saidYes = (work) => said(lastMerge(work));

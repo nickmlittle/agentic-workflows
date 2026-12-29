@@ -640,6 +640,8 @@ def test_before_that_the_second_review_only_comes_if_something_has_to_be_fixed()
     assert stands(work("first review", agreed=NOT_SENSITIVE), "second review") == ("waiting", "Only if there's something to fix")
     assert stands(work("first review", agreed={**AGREED, "sensitive": True}), "second review") == ("waiting", "After fix")
     assert stands(work("second review", agreed=NOT_SENSITIVE), "second review") == ("going", "Going on now")
+    # The first found something, so it surely comes.
+    assert stands(work("fix", [attempt("fix", state="going")], findings=[finding("first review")], agreed=NOT_SENSITIVE), "second review") == ("waiting", "After fix")
 
 
 def test_the_approval_says_how_many_reviews_and_why():

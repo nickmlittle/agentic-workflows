@@ -278,8 +278,8 @@ def why_not_designed(asked: Row) -> str:
 
 
 def same_work(one: Row, other: Row, but: Sequence[str] = ()) -> bool:
-    """Whether the same is built, whatever the owner is told with it."""
-    left_out = (*TOLD, AS_OF, DRAWN, *but)
+    """Whether the same is built, whatever the owner is told with it and however often it's reviewed."""
+    left_out = (*TOLD, AS_OF, DRAWN, SENSITIVE, *but)
     return all(one.get(name) == other.get(name) for name in {*one, *other} if name not in left_out)
 
 
@@ -1100,6 +1100,14 @@ def is_left_out(work: Work) -> bool:
     """Whether the second review was, as `needs_no_second` said, and not because the owner skipped it."""
     return may_need_no_second(work) and any(
         one["name"] == REVIEWS[1] and one["state"] == SKIPPED and not one["skipped_by"] for one in work.stages)
+
+
+def comes_back(work: Work, agreed: Row) -> list[str]:
+    """The stages that ae left out and somebody has to do after all, once this is agreed: the second review, and the fixes after it."""
+    if not is_left_out(work) or agreed.get(SENSITIVE) is False:
+        return []
+    second = next(place for place, one in enumerate(work.stages) if one["name"] == REVIEWS[1])
+    return [one["id"] for one in work.stages[second:second + 2] if one["state"] == SKIPPED and not one["skipped_by"]]
 
 
 def _found_nothing(work: Work) -> bool:

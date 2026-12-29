@@ -103,6 +103,8 @@ def test_the_lead_says_whether_it_is_sensitive_and_a_no_is_only_for_what_it_was_
     assert not worked and "money, data, security" in said
     assert "It has one review if that finds nothing to fix" in lead.uses("propose_work", work=task[:8], sensitive=False)[1]
     assert office.question("work")["about"]["agreed"]["sensitive"] is False
+    now = agreed()
+    assert "nothing changed" in lead.uses("propose_work", work=task[:8], what=now["what"], right=now["right"])[1]
     lead.uses("propose_work", work=task[:8], know="It takes a day.")
     assert agreed()["sensitive"] is False  # the same is built
     assert "It always has two reviews" in lead.uses("propose_work", work=task[:8], what="It asks for a card before it shuts.")[1]

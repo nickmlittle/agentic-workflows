@@ -887,6 +887,7 @@ def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out
     made = one_read()
     made.stages[3]["skipped_by"] = "d9"
     refused(rules.why_not_by_itself(ready(made)), "skipped")
+    assert not rules.is_left_out(made.work) and rules.LEFT_OUT not in rules.question(made.work, "merge")
 
 
 # Asking the owner.

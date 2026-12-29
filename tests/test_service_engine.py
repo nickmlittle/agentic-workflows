@@ -62,6 +62,37 @@ def test_each_agent_is_told_what_it_needs(approved):
     assert "squeaks" not in second  # or it would only look at that
 
 
+def says_it_is(bench, sensitive):
+    bench.works.change(bench.task, agreed={**bench.work.task["agreed"], "sensitive": sensitive})
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+
+
+def test_a_second_review_that_was_left_out_comes_after_all_if_the_work_is_sensitive(bench):
+    bench.finds = [[], [MUST]]
+    bench.propose(sensitive=False)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    assert bench.question()["kind"] == "merge" and [stage for stage, state in bench.stages() if state == "done"] == ["build", "first review"]
+    says_it_is(bench, True)
+    # Nothing is built again. The second is by someone new, and what it finds is fixed.
+    assert bench.stages() == [("build", "done"), ("first review", "done"), ("fix", "skipped"), ("second review", "done"),
+                              ("final fixes", "done"), ("done", "waiting")]
+    assert len(bench.tools.opened) == 4 and bench.question()["kind"] == "merge" and not bench.question()["about"]["skipped"]
+
+
+def test_work_that_is_said_not_to_be_sensitive_on_the_way_goes_on_where_it_was(bench):
+    bench.finds = [[], []]
+    bench.propose()
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    says_it_is(bench, False)
+    assert bench.stages()[3] == ("second review", "done") and len(bench.tools.opened) == 3 and bench.question()["kind"] == "merge"
+
+
 def test_nothing_begins_before_a_yes_and_a_no_ends_it(bench, repo):
     bench.propose()
     bench.goes_on()

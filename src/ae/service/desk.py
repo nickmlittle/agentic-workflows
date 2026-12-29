@@ -601,8 +601,6 @@ class Desk:
         usual = {name: about[name] for name in ("into", "lands", "network")}
         if about["lands"] == "laptop" and before.get("lands") == "github":  # the owner has changed that since
             before = {name: value for name, value in before.items() if name not in ("into", "lands")}
-        if before.get("sensitive") is False and any(name in given for name in ("what", "right", "not", "design")):
-            before = {name: value for name, value in before.items() if name != "sensitive"}  # that was said of something else
         agreed = {**usual, **before, **{name: given[name] for name in takes if name in given}}
         if type(agreed["network"]) is not bool:
             raise AeError("Say whether the agents need the network with true or false.")
@@ -616,6 +614,9 @@ class Desk:
         if about["leaves_out"]:
             agreed["leaves_out"] = about["leaves_out"]
         agreed = self._of_design(given, agreed, main)
+        if before.get("sensitive") is False and "sensitive" not in given and any(
+                agreed.get(name) != before.get(name) for name in ("what", "right", "not", "design")):
+            del agreed["sensitive"]  # that was said of something else
         return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
 
     def _of_design(self, given: Given, agreed: Row, main: Path) -> Row:
