@@ -4,24 +4,29 @@ The target is [PRODUCT.md](PRODUCT.md). The older design is in `docs/superpowers
 
 ## Checks
 
-Run these before pushing:
+Run only what you need:
 
-```sh
-uv run --isolated --python 3.10 pytest
-python3 scripts/privacy_check.py origin/main..HEAD
-```
+- **While building:** the tests that go with what you changed, such as `uv run pytest tests/test_panel.py`.
+- **Once, before the pull request:** the set, and the privacy check.
 
-`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about 45 seconds on a Mac. All other tests are in `tests`, and run at night: `pytest tests` is every one of them. That takes just under three minutes on a Mac, with 12 at a time instead of 8. So also run those that go with what you changed, such as `pytest tests/test_panel.py`.
+  ```sh
+  uv run pytest
+  python3 scripts/privacy_check.py origin/main..HEAD
+  ```
+
+**All the rest is GitHub's and the night's.** Don't run every test (`pytest tests`), another Python or the long engine tests yourself, unless the ticket asks for it.
+
+`pytest` by itself runs `tests/gate`: a small set of tests that decides whether something may merge. It takes about a minute on a Mac. All other tests are in `tests`, and run at night.
 
 | When | What runs |
 | --- | --- |
-| Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Four machines share it on Windows, where the files marked `night_on_windows` wait for the night. For documents only, just the privacy check |
+| Every pull request, and main after each merge | `Checks` and `Windows`: the set, on Linux and on Windows, and the privacy check. Two machines share it on Linux and six on Windows, where what's marked `night_on_windows` waits for the night. For documents only, just the privacy check |
 | It touches installing | The real installer on Windows too, and an update and going back with it |
 | Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
 | By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
 
-Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only a warning, but tests that take far over their budget are a no: see "Staying quick". A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
+Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only ever a warning: see "Staying quick". A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
 
 **No merge waits for a Mac,** as GitHub's can take long to come. What only a Mac can show is in the set too, such as what its sandbox holds, so run the set on one before asking for a merge.
 
@@ -46,9 +51,9 @@ Tests of a whole piece of work begin from a state that's made once and then copi
 
 ### Staying quick
 
-From a push to `Ready to merge`, and from a merge to `Main is fine`, may take three minutes. The set may take 60 seconds on Linux, which is about what it takes on a Mac, and 120 for each of the parts on Windows. Both are in `scripts/checks`, in `night.py` and `times.py`. GitHub's machines aren't all as quick, so one slow run says little. This is how going over is noticed:
+From a push to `Ready to merge`, and from a merge to `Main is fine`, may take three minutes. Each part of the set may take 60 seconds on Linux, and 120 on Windows. Both are in `scripts/checks`, in `night.py` and `times.py`. GitHub's machines aren't all as quick, so one slow run says little. This is how going over is noticed:
 
-- **In the pull request:** tests that take one and a half times their budget fail their job, and nothing merges. Run it once more. If it's the same again, make them quicker.
+- **In the pull request:** it's a warning, however long it took. A slow machine never stands in the way of a merge. A test that fails does, and so does one that hangs until the job's own limit.
 - **On main:** `night.py` takes the last five runs in which tests ran. If the middle one is over, it says so and ends with 1, so `Last night` is red too. Whoever sees that makes a ticket of it, with the command it gives, unless there is one.
 
 A small change gets one review, of about five minutes, on what could now go wrong without anyone noticing. Mend what it finds that matters, and don't have that reviewed again. Making a test nicer after that waits for another time, unless it hides a real fault: each new push means another round of checks.
@@ -82,7 +87,7 @@ The marks:
 | Mark | For |
 | --- | --- |
 | `timing` | What depends on how fast things go. At night it runs five times over |
-| `night_on_windows` | A file of the set that Windows leaves to the night, as it starts git or Node a lot and what it checks is the same on every system |
+| `night_on_windows` | A file of the set, or one test, that Windows leaves to the night, as it starts git or Node a lot and what it checks is the same on every system |
 | `old` | What only protects the terminal ae. Never on Linux, where that never ran. Not for new tests |
 | `unheld` | What a Mac's sandbox refuses: looking at other programs with `ps`, or having a sandbox of its own. It's skipped in there, which is where `ae` runs the checks of a change to itself, and runs everywhere else |
 
@@ -154,7 +159,9 @@ An AI tool in `sessions/` subclasses `SessionContract` and `ProgramContract` fro
 
 After changing what a worker may do, or how its sandbox is set up, also run `uv run --no-project python scripts/try_worker.py`. It tries all that a builder, a reviewer and a designer can't do in each real tool's sandbox, in a made-up project: Claude Code's agent runs the tries itself, and for Codex, whose agent declined to, `codex sandbox` does. Claude Code's designer has no commands, so that one only tries its tools for files. It opens nothing of yours, so keep it that way: a new place goes in `SIGN_INS` or `REMEMBERS`, and gets a made-up one there. With `--stop` it stops one in the middle, and with `--as-on-windows` it shows what Claude Code asks where it has no sandbox. It takes a little of your allowance too.
 
-After changing how a piece of work goes on, also run `AE_EVERY_MOMENT=1 uv run pytest tests/test_service_engine_killed.py`, which ends `ae` at every moment there is, with one piece of work and with three, and takes a while, and `AE_SEEDS=200 uv run pytest tests/test_service_engine_random.py`. If a seed fails there, `AE_SEED=` with its number runs only that one. `AE_BUSY=40 uv run pytest tests/test_service_engine_busy.py` has the owner press things while several go on with real threads. Then run `uv run python scripts/try_work.py`: a real Claude Code builds something small there and a real Codex reviews it, in a made-up project. With `--yes --model haiku` it answers itself and takes the least. With `--designs` too, a real designer makes three designs there from a thought, and `ae` is closed and opened again afterwards. After changing how a design is built, add `--build`: then the changed one is taken, built and merged.
+After changing how a piece of work goes on, the tests in `tests/test_service_engine*.py` that go with it are enough. The night tries some more, others each day. Only if the ticket asks for the long ones, run `AE_EVERY_MOMENT=1 uv run pytest tests/test_service_engine_killed.py`, which ends `ae` at every moment there is, with one piece of work and with three, and takes a while, and `AE_SEEDS=200 uv run pytest tests/test_service_engine_random.py`. If a seed fails there, `AE_SEED=` with its number runs only that one. `AE_BUSY=40 uv run pytest tests/test_service_engine_busy.py` has the owner press things while several go on with real threads.
+
+After such a change, also run `uv run python scripts/try_work.py`: a real Claude Code builds something small there and a real Codex reviews it, in a made-up project. With `--yes --model haiku` it answers itself and takes the least. With `--designs` too, a real designer makes three designs there from a thought, and `ae` is closed and opened again afterwards. After changing how a design is built, add `--build`: then the changed one is taken, built and merged.
 
 After changing how the page shows a piece of work, run `uv run python scripts/try_page.py` and look at it. Its projects and agents are made up, so it takes nothing of your allowance and needs no network, but the service, git and the merge are real. `--list` tells which states it can begin in, and `--still` keeps it there. Look at each in a wide window and at the size of a phone. After changing how designs are shown or shut in, begin in `designs`, `versions`, `unopened`, `prototypes` and `hostile`: the last one tries to get out in your own browser, and nothing else shows that it can't. Do that one in each browser you have. Its designs are in `scripts/designs`.
 

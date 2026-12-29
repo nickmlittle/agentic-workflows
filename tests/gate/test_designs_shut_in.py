@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 import pytest
 from designs_tools import a_design, a_set, played
-from test_page_rules import NODE
+from test_page_rules import NODE, NODE_MAY_TAKE
 
 import ae.service
 from ae import service
@@ -281,7 +281,7 @@ globalThis.document = { getElementById: () => ({ textContent: '"<h1>Hi"' }), cre
 def around(scenario):
     script = shut_in.page_of(b"").decode().rsplit("<script>", 1)[1].removesuffix("</script>")
     code = f"{AROUND}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
-    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=NODE_MAY_TAKE)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
@@ -329,7 +329,7 @@ def in_a_design(scenario):
     script = shut_in.inside("").split("<script>", 1)[1].removesuffix("</script>")
     assert "</script" not in script
     code = f"{WINDOW}\n(0, eval)({json.dumps(script)});\nconst out = [];\n{scenario}\nconsole.log(JSON.stringify(out));"
-    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=NODE_MAY_TAKE)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 

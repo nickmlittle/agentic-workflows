@@ -1,4 +1,8 @@
-"""Main gets exactly the commit that the owner said yes to, once, and nothing else ever moves it."""
+"""Main gets exactly the commit that the owner said yes to, once, and nothing else ever moves it.
+
+On Windows this waits for the night. Whole merges run there before that too, in `test_it_comes_back.py` and
+`test_not_in_each_others_way.py`.
+"""
 
 import subprocess
 
@@ -10,6 +14,7 @@ from ae.service import merging
 from ae.settings import ProjectSettings, save_project
 from simulated_work import BUILT, switched_on
 
+pytestmark = pytest.mark.night_on_windows
 LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
 
 
