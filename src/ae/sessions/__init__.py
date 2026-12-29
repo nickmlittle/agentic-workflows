@@ -278,6 +278,7 @@ class Asks(Event):
     questions: tuple[Mapping[str, Any], ...] = ()
     usual: bool = True  # for a command: it begins by itself, in the session's own folder
     where: str = ""  # the folder that a search looks in, or a command runs in, if it's not the session's own
+    begins: str = ""  # for a command: the folder that it surely begins in, as a `cd` before it can last. Empty if the tool doesn't say
     note: str = ""  # what ae has to say about it. `detail` is the tool's or the agent's
     # From a helper of the agent's: what that one is for, in the agent's words, or empty if the tool doesn't say. A
     # helper can go on after the turn, and so does its question.
