@@ -7,7 +7,9 @@ The real page runs in Node with the stand-ins of `test_page_copy`. For how it lo
 import pytest
 from test_page_copy import page
 from test_page_rules import NODE
-from test_page_work import attempt, question, work
+from test_page_work import AGENTS, AGREED, attempt, question, work
+
+from ae.rules import workflow
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -70,3 +72,27 @@ def test_an_agent_that_waits_with_its_answer_is_not_said_to_think():
     thinks = "out.push($$('view').textContent.includes('Thinking'));"
     assert seen(thinks, GOES, at="#work/t1") == [True]
     assert seen(thinks, waits, at="#work/t1") == [False]
+
+
+@pytest.mark.parametrize("small, shows", [(True, "list"), (False, "part")])
+def test_an_address_of_a_question_that_isnt_there_any_more_is_no_empty_page(small, shows):
+    """On a small screen it's the list then, and on a wide one the first of them."""
+    out = page("out.push($$('pair').dataset.one, $$('list').querySelectorAll('.pickrow').length, location.hash);",
+               setup=f"globalThis.matchMedia = (what) => ({{ matches: {str(small).lower()} && what.includes('699'), addEventListener() {{}} }});\n" + SETUP, ones=[ASKS], at="#inbox/work-gone")
+    assert out[:2] == [shows, 1]
+
+
+BRANCH = {"name": "old-gate", "sha": "a41c0de" + "0" * 33, "commits": 3}
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_work_thats_there_already_isnt_said_to_be_built(taken):
+    """239: it goes on from a branch, so there's no build stage."""
+    plan = [one for one in workflow.plan(AGENTS) if one["name"] != "build" or not taken]
+    asks = {**question("work", title="The gate", ticket="1", agreed={**AGREED, **({"branch": BRANCH} if taken else {})}, workflow=plan), "options": []}
+    this = one("t4", "The gate", decisions=[asks], state="proposed")
+    said, = seen("out.push($$('view').textContent);", this, at="#inbox")
+    assert ("The stages: first review, fix, second review, final fixes, done." in said) is taken
+    assert ("The stages: build, first review, fix, second review, final fixes, done." in said) is not taken
+    assert ("On a branch of its own, which begins at the last commit of old-gate that you see above. It goes into" in said) is taken
+    assert ("Built on a branch of its own. It goes into" in said) is not taken

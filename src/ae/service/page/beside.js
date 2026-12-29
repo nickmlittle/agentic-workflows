@@ -21,7 +21,8 @@ export const opened = () => (ui.beside ? works.loaded().get(ui.beside) : undefin
 export const forgetIt = () => { drawn = ''; };
 
 const part = (id, sig, make) => ({ id, sig: JSON.stringify([sig, ui.down]), make });
-const doer = (one) => (work.onlyTests(one) ? '' : work.roleOf(work.current(one)));
+/** Who is at it, if it isn't only ae. */
+export const doer = (one) => (work.onlyTests(one) ? '' : work.roleOf(work.current(one)));
 
 function drawHead(one) {
   const { task } = one;
@@ -29,8 +30,13 @@ function drawHead(one) {
   $('aname').textContent = task.title; $('aof').textContent = [page.kept.projects.get(task.project)?.name, task.ticket && `ticket ${task.ticket}`].filter(Boolean).join(', ');
   $('aback').textContent = small.matches ? '< All' : '< The lead'; $('aclose').textContent = small.matches ? 'The lead' : 'Close';
 }
+/** Its steps, but for the tests: [name, how it stands, whether it's at that one]. */
+export function stepsNow(one, more) {
+  const now = work.current(one), how = bar.howIs(one, more);
+  return work.stepsOf(one, more).flat().filter((step) => step.kind !== 'tests').map((step) => [step.name, step.stage === now && !work.over(one) ? (how === 'going' && step.how === 'done' ? 'done' : how) : step.how, step.stage === now && !work.over(one)]);
+}
 function drawSteps(one, more) {
-  const now = work.current(one), how = bar.howIs(one, more), steps = work.stepsOf(one, more).flat().filter((step) => step.kind !== 'tests').map((step) => [step.name, step.stage === now && !work.over(one) ? (how === 'going' && step.how === 'done' ? 'done' : how) : step.how, step.stage === now && !work.over(one)]);
+  const steps = stepsNow(one, more);
   if (!fresher('asteps', [one.task.id, steps])) return;
   $('asteps').replaceChildren(...steps.map(([name, its, on]) => h('li', { class: on ? `at ${its === 'asks' ? 'you' : ''}` : '', 'aria-current': on && 'step' }, its === 'waiting' || its === 'skipped' ? h('span', { class: 'mark', 'aria-hidden': 'true' }, '-') : markOf(its), name, h('span', { class: 'unseen' }, on ? '' : `, ${works.STANDS[its] || its}`))));
 }
@@ -64,7 +70,9 @@ export function tick() {
 }
 
 /* ---- what it does, as it does it ---- */
-const DOES = { run: 'runs', read: 'reads', edit: 'changes', search: 'looks for', web: 'looks up', helper: 'asks a helper', ticks: 'ticks off', records: 'looks up', other: 'uses' };
+export const DOES = { run: 'runs', read: 'reads', edit: 'changes', search: 'looks for', web: 'looks up', helper: 'asks a helper', ticks: 'ticks off', records: 'looks up', other: 'uses' };
+/** What ae itself is at. */
+export const aeDoes = (one) => { const landing = work.landingOf(one).find((step) => step.how === 'going'); return landing ? `ae is ${landing.name.startsWith('Wait') ? 'waiting for GitHub' : landing.short}` : one.checking ? 'ae runs the tests' : 'ae is at it'; };
 function drawAct({ steps, before }) {
   const some = steps.slice(before);
   return h('ul', { class: 'did' }, before > 0 && h('li', {}, h('span', {}, ''), h('div', { class: 'muted' }, `${before} before this`)), some.map((step) => h('li', {}, h('span', {}, DOES[step.what] || DOES.other), h('div', { title: step.about }, rules.oneLine(step.about), step.state === 'failed' && h('span', { class: 'bad' }, ' · didn\'t work')))));
@@ -89,8 +97,7 @@ function logOf(one, more, reads) {
     else list.push(...work.landingOf(one, { down: Boolean(ui.down) }).filter((step) => step.how === 'done').map((step) => ({ id: `land${step.id}`, k: 'said', text: step.name })));
   }
   if (!begun.length) list.push({ id: 'nobody', k: 'said', text: 'Nobody has begun. What they do is shown here, as they do it.' });
-  const landing = work.landingOf(one).find((step) => step.how === 'going');
-  if (['going', 'quiet'].includes(how)) list.push({ id: 'live', k: 'live', text: role && begun.length ? `The ${role} is at it` : landing ? `ae is ${landing.name.startsWith('Wait') ? 'waiting for GitHub' : landing.short}` : one.checking ? 'ae runs the tests' : 'ae is at it' });
+  if (['going', 'quiet'].includes(how)) list.push({ id: 'live', k: 'live', text: role && begun.length ? `The ${role} is at it` : aeDoes(one) });
   for (const it of list) if (it.k === 'act') { const last = Math.max(0, it.steps.length - LAST); it.before = reads ? Math.min(first.acts.get(it.id) ?? last, last) : last; first.acts.set(it.id, it.before); }
   return list.map((it) => ({ id: it.id, sig: JSON.stringify(it), it }));
 }

@@ -481,7 +481,7 @@ export const quiet = (decision, work) => decision.kind === 'folder' || decision.
 export const whoAsks = (decision, attempt) => (attempt ? `the ${attempt.role}` : ['merge', 'held', 'skip', 'folder'].includes(decision.kind) ? 'ae' : 'the lead');
 
 /** The branch that's taken up, if the work is there already. */
-const takesUp = ({ agreed, workflow }) => (agreed?.branch && workflow?.[0].name !== 'build' ? agreed.branch : null);
+export const takesUp = ({ agreed, workflow }) => (agreed?.branch && workflow?.[0].name !== 'build' ? agreed.branch : null);
 const MOVED = /^The branch .+ has changed: /; // since they approved it, as `workflow.why_not_take` says it
 const commitsOf = ({ name, sha, commits }) => `${name}, as it is in commit ${short(sha)}, with its ${many(commits, 'commit')}`;
 
