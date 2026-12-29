@@ -72,6 +72,11 @@ def test_a_design_that_is_there_is_not_called_unfinished_for_what_is_not_the_des
     assert worker.read("designer", fewer, count) == ({**fewer}, ())
 
 
+def test_a_designer_leaves_all_that_its_version_needs_as_the_lead_sees_only_what_the_last_one_left():
+    told = worker.told("designer", False)
+    assert "Those files are the whole job" in told and "not only what's new since the version before" in told
+
+
 def test_the_file_and_the_letter_of_a_design_are_up_to_ae():
     made = drawn(change=lambda all: all[2].update(file="../../x.html", key="A", name="Clear"))["designs"]
     kept = designs.of_report(made, "docs/drawings/7-list")

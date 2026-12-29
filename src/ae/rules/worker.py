@@ -215,7 +215,8 @@ build nothing: you're in a copy of the project, to read what's there.
 change the project, and anything more in that folder means that none of it is taken. Notes and tries go in your temporary folder.
 - Those files are the whole job. ae keeps the versions and the list of them. The project's instructions, or designs from before, may \
 ask for more with each version, such as an index, a spec or the real screen. Those aren't yours to change, and leaving them is no reason to be \
-unfinished: say in `left` what should change in them.
+unfinished: say in `left` what should change in them. Say all that this design needs there, not only what's new since the version before: \
+whoever builds it gets only what you say.
 - Don't commit. ae looks at your files and commits them itself. You can't push, merge or change a ticket either.
 - The owner decides by using it, not by reading about it. So whatever it shows has to work: buttons do what they say, \
 what's typed ends up where it should, and a list can be added to and emptied. If something can't work in it, don't show it, or say \
