@@ -184,7 +184,7 @@ What is ae's own is how work is shown: one block for each ticket, six parts for 
 Greys with a hint of blue, and amber and red.
 
 ### Meaning
-- **Needs you** (`needs`, amber): a question, a plan or a draft that waits for your answer, the headline that counts them, the mark in the list, the dot on the phone's bar. `needs-tint` is the ground of a question. `on-needs` is the text on an amber button.
+- **Needs you** (`needs`, amber): a question, a plan or a draft that waits for your answer, the button that gives your yes to it, the headline that counts them, the mark in the list, the dot on the phone's bar. `needs-tint` is the ground of a question. `on-needs` is the text on an amber button.
 - **Stuck or broken** (`bad`, red): a ticket that can't go on, Claude out of reach, a field that's wrong.
 - **Done** is `ink-strong`: black in light, white in dark. Done since you left is `ink-strong`, done before that is `edge`.
 
@@ -230,7 +230,7 @@ On a phone: body 15, headline 28, a page's title 17, and anything you type into 
 
 ## Layout
 
-Steps of 4, with 2 between blocks.
+Steps of 4, with 2 between the blocks of a progress bar. Ticket blocks are 8 apart.
 
 **Laptop, 900 and wider**
 - The list, 248 wide (220 under 1200), sits on `ground`.
@@ -259,6 +259,8 @@ Flat. Surfaces differ by tone, and hairlines separate. A shadow says "this is on
 - **2** `0 8px 28px rgba(16,16,24,.14), 0 0 0 1px rgba(16,16,24,.08)`: menus and sheets.
 - **float** `0 6px 22px rgba(16,16,24,.12)`: the phone's bar and +.
 
+In the code these are `--shadow-1`, `--shadow-2`, `--shadow-float` and `--scrim`.
+
 In dark: `0 1px 2px rgba(0,0,0,.4)`, `0 12px 32px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.09)` and `0 8px 24px rgba(0,0,0,.55)`. Behind a sheet the page dims: `rgba(12,12,16,.28)` in light, `rgba(0,0,0,.55)` in dark.
 
 ## Shapes
@@ -267,11 +269,12 @@ Round, and rounder the larger it is: 3 for the parts of a block, 5 for keys, 8 f
 
 ## Components
 
-A new kind of control needs a reason. These are all there are.
+A new kind of control needs a reason. These cover Now, the chats and the backlog.
 
 ### Buttons
-- **Go** (ink fill): starts or agrees. One on a screen.
-- **Needs** (amber fill): the recommended answer to a question.
+- **Go** (ink fill): what you start yourself, such as "Start chat", or "Keep". One on a screen.
+- **Needs** (amber fill): the yes that ae is waiting for: the recommended answer to a question, agreeing a plan that's ready ("Agree and start 5 tickets"), sending a draft. While a plan still has a question open, its start is a plain button.
+- **Soon** (amber frame): on the backlog, something waits for you and holds nothing up yet ("Answer a question", "Look at the design").
 - **Button** (raised, `line-strong` frame): every other choice.
 - **Quiet** (no frame): a third way out, such as "Talk about it".
 - **Link** (underlined): goes somewhere, or takes something back ("Undo").
@@ -281,17 +284,29 @@ A new kind of control needs a reason. These are all there are.
 12 px, one shape for each state, with its word for a screen reader: working (a turning arc), needs you (amber dot), something new (small ink dot), stuck (red !), done (tick), not started (ring), stopped (two bars).
 
 ### List row
-A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an amber dot.
+A mark, a name, a count. Selected: `ground-selected`. A stream that needs you is 600 with an amber dot. A project's name has "Backlog" beside it. Chats that belong to no project are under "Quick chats". "Finished" and "Stop all work" stay at the bottom.
 
 ### Progress
 - **A stream:** one block for each ticket. `edge` done earlier, `ink-strong` done since you left, half for being built, red stuck, outline to come, dashed held off.
 - **A ticket:** six parts for Build, First review, Fix, Second review, Final fixes, Merge. Full, half for where it is, empty. In a builder's chat each part has its name.
 
 ### Ticket block
-Name, six parts, the step in words. Frame `line-strong`. Stuck: red frame, red !, what's wrong and when it tries again. Waiting for Claude or paused by you: grey parts, "Waits in Fix" or "Paused in Fix".
+Name, six parts, the step in words. Frame `line-strong`. Stuck: red frame, red !, what's wrong and when it tries again. Claude away, or paused by you: grey parts, "Waits in Fix" or "Paused in Fix". A ticket that was stuck already keeps saying why: "Bank busy, waits in Build".
 
 ### Question
 Amber frame on `needs-tint`: the question, what it means, **the recommendation** and why, then the answers: recommended (needs), other (button), talk about it (quiet). Once answered, a plain line in the same place says what happened, with Undo. There are no pop-up messages.
+
+### A plan or a draft that waits
+One amber line on Now: the amber dot, the stream's name, what it has ("has a plan", "has a draft"). The whole line opens it.
+
+### Counts that open
+"8 of 14", "3 lined up", "done since you left" and "Finished" carry a small chevron, and open their list in place.
+
+### Decided without you
+One decision at a time: what was decided in the heading, what it changed, then Keep (go), Undo and Talk about it, with a picture of the page beside it on a laptop.
+
+### Backlog row
+A chevron, the stream, how far it is and what it comes after, its number of tickets, and a soon or needs button when it waits for you. It opens in place to its tickets.
 
 ### Talk
 Yours on `mine`, full width. The lead's plain, with the first words strong. Steps are one grey line that opens. "Since you left" is a ruled line. Working: the turning mark and a word.
@@ -302,7 +317,7 @@ Who you're talking to, what you type, send. A frame of `line-strong`, `edge` whi
 ### Tabs, menus, sheets, banners, empty
 - **Tabs:** pills. The chosen one is on `selected`.
 - **Menu:** 32 px rows with an icon. On a phone it's a sheet from the bottom, with 48 px rows.
-- **Banner:** across the top of the content, on `mine`: what's wrong in a few bold words, what happens, and a button if you can do something.
+- **Banner:** across the top of the content, on `mine`: what's wrong in a few bold words, what happens, and a button if you can do something. Claude out of reach, Claude's limit reached, all work stopped.
 - **Empty:** what there is (nothing), and the one thing to do about it.
 
 ### Bubble
@@ -327,6 +342,25 @@ What you asked for is there at once. What moves from one place to another takes 
 | Something just changed | A grey tint, held, gone in 1.6 s |
 | A step is finished | The part fills in 250 ms |
 | Working | The mark turns once in 1.6 s |
+| A chevron opening | Turns in 180 ms |
+| The page dimming | 250 ms |
+
+### Motion tokens
+
+| Token | Value |
+| --- | --- |
+| `--t-quick` | 100 ms |
+| `--t-out` | 150 ms |
+| `--t-fade` | 180 ms |
+| `--t-regular` | 250 ms |
+| `--t-sheet` | 300 ms |
+| `--t-push` | 380 ms |
+| `--t-arrive` | 1600 ms |
+| `--ease-sheet` | `cubic-bezier(.32,.72,0,1)` |
+| `--ease-out` | `cubic-bezier(.16,1,.3,1)` |
+| `--ease-in` | `cubic-bezier(.4,0,1,1)` |
+| `--ease-move` | `cubic-bezier(.45,0,.55,1)` |
+| `--ease-settle` | `cubic-bezier(.34,1.25,.64,1)` |
 
 Curves: going into a page and sheets `cubic-bezier(.32,.72,0,1)`; things arriving `cubic-bezier(.16,1,.3,1)`; leaving `cubic-bezier(.4,0,1,1)`; a change of place `cubic-bezier(.45,0,.55,1)`; the one with the small overshoot `cubic-bezier(.34,1.25,.64,1)`, used nowhere but the phone's More.
 

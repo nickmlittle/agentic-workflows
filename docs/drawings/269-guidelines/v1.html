@@ -52,7 +52,8 @@ svg { flex: none; }
 .btn.needs:hover, .btn.needs.is-hover { border-color: var(--needs-hover); background: var(--needs-hover); }
 .btn.plain { border-color: transparent; background: none; box-shadow: none; color: var(--quiet); }
 .btn.plain:hover, .btn.plain.is-hover { background: var(--hover); color: var(--ink-strong); }
-.btn:disabled { border-color: var(--line); background: none; color: var(--faint); box-shadow: none; cursor: default; scale: 1; }
+.btn.btn:disabled { border-color: var(--line); background: none; color: var(--faint); box-shadow: none; cursor: default; scale: 1; font-weight: 500; }
+.btn.soon { border-color: var(--needs); color: var(--needs); font-weight: 600; } .btn.soon:hover { background: var(--needs-tint); }
 .btn.small { min-height: 28px; padding: 0 10px; font-size: var(--fs-small); }
 .is-focus { outline: 2px solid var(--ink-strong); outline-offset: 2px; }
 .link { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
@@ -67,7 +68,7 @@ svg { flex: none; }
 /* A mark for each state, with its word read out */
 .mark { flex: none; display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--quiet); }
 .mark svg { width: 12px; height: 12px; overflow: visible; }
-.mark.needs { color: var(--needs); } .mark.new { color: var(--ink-strong); } .mark.stuck { color: var(--bad); }
+.mark.done { color: var(--ink-strong); } .mark.needs { color: var(--needs); } .mark.new { color: var(--ink-strong); } .mark.stuck { color: var(--bad); }
 .mark.work svg { animation: turn calc(1600ms) linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 
@@ -103,6 +104,10 @@ button.block:hover, .block.is-hover { background: var(--hover); border-color: va
 .ask.wide { grid-template-columns: minmax(0, 1fr); }
 .settled { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-panel); }
 
+/* A plan or a draft that waits: one amber line */
+.waiting-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 14px; border: 1px solid var(--needs); border-radius: var(--r-panel); background: var(--needs-tint); }
+.waiting-line b { color: var(--ink-strong); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+
 /* The message box */
 .box { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--raised); box-shadow: var(--shadow-1); transition: border-color var(--t-out) ease-out; }
 .box:focus-within { border-color: var(--edge); }
@@ -115,7 +120,7 @@ button.block:hover, .block.is-hover { background: var(--hover); border-color: va
 .send svg { width: 16px; height: 16px; }
 
 /* The talk. What you said stands out, steps are one grey line */
-.talk { display: flex; flex-direction: column; gap: 14px; font: var(--fs)/1.57 var(--talk); }
+.talk { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 780px; font: var(--fs)/1.57 var(--talk); }
 .talk > * { max-width: 76ch; }
 .talk .me { max-width: none; padding: 8px 12px; border-radius: var(--r); background: var(--mine); color: var(--ink-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .talk .say { padding-inline: 12px; text-wrap: pretty; overflow-wrap: anywhere; } .talk .say b { color: var(--ink-strong); }
@@ -214,13 +219,16 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
 .stem .count { font-size: var(--fs-small); color: var(--quiet); font-variant-numeric: tabular-nums; } .stem .count b { color: var(--ink-strong); }
 .blocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .idle { padding-top: 9px; color: var(--quiet); }
-.lined { display: grid; gap: 8px; padding-top: 9px; font-size: var(--fs-small); color: var(--quiet); text-align: start; }
+.lined { display: grid; gap: 8px; align-content: start; padding-top: 9px; font-size: var(--fs-small); color: var(--quiet); text-align: start; border-radius: var(--r); }
+.lined svg, .count svg { width: 10px; height: 10px; margin-inline-start: 4px; } .lined[aria-expanded=true] span { color: var(--ink-strong); font-weight: 600; } .lined[aria-expanded=true] svg { rotate: 180deg; }
+.proj .landed { margin: 8px 0 0; }
+[hidden] { display: none !important; }
 .proj .ask { margin-top: 8px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; }
 .proj .ask p { max-width: 72ch; }
 .proj .settled { margin-top: 8px; }
 .ask.ring { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--needs); }
 .empty { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 60%; padding: 32px 16px; text-align: center; color: var(--quiet); }
-.empty h2 { font-size: var(--fs-large); color: var(--ink-strong); }
+.empty h2 { font-size: var(--fs-heading); letter-spacing: -.018em; color: var(--ink-strong); }
 
 /* A stream */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 372px; grid-template-rows: minmax(0, 1fr); min-height: 0; }
@@ -239,6 +247,7 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
 .agreed li { display: flex; gap: 10px; padding: 2px 0; } .agreed li::before { content: ""; flex: none; width: 5px; height: 5px; margin-top: 8px; border-radius: 1px; background: var(--edge); }
 .queue li { display: flex; justify-content: space-between; gap: 12px; min-height: 28px; align-items: center; border-bottom: 1px solid var(--line); }
 .phone-only { display: none; }
+.talk-open { margin-inline-start: auto; }
 
 /* A builder */
 .six { padding: 0 20px 10px; border-bottom: 1px solid var(--line); }
@@ -277,6 +286,14 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
 .brow .dot { display: none; }
 .aim { display: flex; align-items: baseline; gap: 14px; min-width: 0; } .aim p { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.backlog { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.backlog.two { grid-template-columns: minmax(0, 1fr) 320px; }
+.backlog > .chat { grid-template-rows: auto minmax(0, 1fr) auto; border-inline-start: 1px solid var(--line); }
+.backlog > .chat > header { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
+.backlog > .chat h2 { font-size: var(--fs); color: var(--ink-strong); }
+.backlog > .chat > .scroll { grid-row: 2; padding: 12px 8px; } .backlog > .chat > .foot-box { grid-row: 3; padding: 0 10px 12px; }
+.backlog .talk { font-size: var(--fs-small); } .backlog .talk .say, .backlog .talk .me { padding-inline: 10px; }
+
 /* New */
 .newscreen { display: grid; align-content: center; justify-items: center; padding: 24px 20px; }
 .newscreen > div { display: grid; gap: 16px; width: min(100%, 620px); }
@@ -310,11 +327,12 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
   .bar-of { grid-template-columns: 170px minmax(0, 1fr) 84px; }
   .proj .ask { grid-template-columns: minmax(0, 1fr); }
   .split { grid-template-columns: minmax(0, 1fr) 300px; }
+  .backlog.two { grid-template-columns: minmax(0, 1fr) 280px; }
   .brow summary { grid-template-columns: 10px minmax(0, 1fr) auto; } .brow summary .how { grid-column: 2 / -1; grid-row: 2; } .brow summary .slot { grid-column: 2 / -1; }
 }
 /* The phone */
 @container app (max-width: 899px) {
-  .shell { display: block; position: relative; --fs: 15px; --fs-headline: 28px; font-size: var(--fs); background: var(--page); }
+  .shell { display: block; position: relative; --fs: var(--fs-phone); --fs-headline: 28px; font-size: var(--fs); background: var(--page); }
   .side { display: none; }
   .panel { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
   .top { min-height: 56px; padding: 6px 12px; border-bottom: 0; }
@@ -336,11 +354,12 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
   .since-btn { min-height: 44px; }
   .proj { padding: 14px 0 18px; }
   .bar-of { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .stem { padding: 0; } .stem .name { font-size: 17px; min-height: 32px; }
+  .stem { padding: 0; } .stem .name { font-size: 17px; min-height: 44px; }
+  .now > header h1 button { min-height: 44px; }
   .blocks { grid-template-columns: minmax(0, 1fr); }
   .blocks .block { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 14px; border-radius: var(--r-card); }
   .blocks .block > small { grid-column: 2; grid-row: 1; align-self: center; } .blocks .block > .parts { grid-column: 1 / -1; } .blocks .block > .parts i { height: 4px; }
-  .lined { padding-top: 4px; }
+  .lined { padding-top: 4px; min-height: 44px; }
   .proj .ask, .ask { grid-template-columns: minmax(0, 1fr); border-radius: var(--r-card); padding: 14px; }
 
   .split { display: block; min-height: 0; position: relative; }
@@ -362,6 +381,12 @@ button.bub:hover, .bub.is-hover { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px
   .shot .two { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 16px 0; }
 
   .map { display: none; }
+  .backlog, .backlog.two { grid-template-columns: minmax(0, 1fr); }
+  .backlog[data-tab=talk] > .board, .backlog[data-tab=plan] > .chat { display: none; }
+  .backlog > .chat { border: 0; } .backlog > .chat > header { display: none; } .backlog > .chat > .scroll { grid-row: 1 / 3; }
+  .backlog > .chat > .foot-box { padding-bottom: 92px; } .nav-top .backlog > .chat > .foot-box { padding-bottom: 14px; }
+  .view.board-view { grid-template-rows: auto auto minmax(0, 1fr); }
+  .talk-open { display: none; }
   .board { grid-template-rows: minmax(0, 1fr); }
   .rows { padding: 0 16px 112px; }
   .aim p { white-space: normal; }
@@ -525,7 +550,7 @@ const MEANS = {
 
 // ---------------- What's kept ----------------
 const fresh = () => ({ section: 'app', mode: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', size: 'window', grey: 'cool', corners: 8, text: 14, motion: 'system', phonenav: 'tabs', talk: 'mono', own: { light: {}, dark: {} },
-  look: 'waiting', screen: 'now', tab: 'talk', answers: {}, said: {}, draft: '', newDraft: '', project: 'harbor-shop', made: [], landed: false, open: {} });
+  look: 'waiting', before: 'waiting', screen: 'now', tab: 'talk', answers: {}, said: {}, drafts: {}, newDraft: '', project: 'ae picks the project', made: [], landed: false, open: {}, paused: {}, backTalk: true });
 let S = fresh();
 try { const kept = JSON.parse(localStorage.getItem(KEEP) || 'null'); if (kept) S = { ...S, ...kept }; } catch { /* it starts fresh */ }
 const save = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* it forgets */ } };
@@ -539,6 +564,7 @@ function paint() {
   for (const [name, value] of Object.entries(tokens())) root.style.setProperty(`--${name}`, value);
   root.style.colorScheme = S.mode;
   root.style.setProperty('--fs', `${S.text}px`);
+  root.style.setProperty('--fs-phone', `${S.text + 1}px`);
   root.style.setProperty('--r', `${S.corners}px`);
   root.style.setProperty('--m', speed());
   root.style.setProperty('--talk', S.talk === 'mono' ? 'var(--mono)' : 'var(--sans)');
@@ -547,7 +573,7 @@ function paint() {
 // ---------------- Icons and marks ----------------
 const ic = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
-  send: ic('<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>'), plus: ic('<path d="M8 3v10M3 8h10"/>'), back: ic('<path d="M10 3 5 8l5 5"/>'), down: ic('<path d="M3.5 6 8 10.5 12.5 6"/>'),
+  send: ic('<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>'), plus: ic('<path d="M8 3v10M3 8h10"/>'), close: ic('<path d="m4 4 8 8M12 4l-8 8"/>'), back: ic('<path d="M10 3 5 8l5 5"/>'), down: ic('<path d="M3.5 6 8 10.5 12.5 6"/>'),
   more: ic('<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4"/>'), menu: ic('<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>'),
   now: ic('<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/>'), chats: ic('<path d="M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.500 4v5.500A1.500 1.500 0 0 1 12 11H7l-3 2.500V11a1.500 1.500 0 0 1-1.500-1.500Z"/>'),
   backlog: ic('<circle cx="4" cy="4.5" r="2"/><circle cx="12" cy="11.5" r="2"/><path d="M6 4.5h3a2 2 0 0 1 2 2v3"/>'), pause: ic('<path d="M5.500 3.500v9M10.500 3.500v9"/>'), top: ic('<path d="M3 2.500h10M8 13.500V6M4.500 9 8 5.500 11.500 9"/>'),
@@ -573,6 +599,7 @@ const PROJECTS = [
   { key: 'trail-notes', stream: 'Share a walk', done: 1, since: 0, total: 6, lined: 5, held: true, blocks: [] },
 ];
 const FLOW = ['Build', 'First review', 'Fix', 'Second review', 'Final fixes', 'Merge'];
+const QUEUE = { 'harbor-shop': ['Switch it on for everyone', 'Basket for two tabs', 'Say when a link has ended'], 'tide-tables': ['High water in the calendar'], 'recipe-box': ['A timer in the step', 'Read a step out loud', 'Photos for each step'], 'trail-notes': ['Photos along the way', 'A walk on paper', 'Take a link away again', 'See who opened it', 'Print the map'] };
 const LANDED = [['Basket survives a closed tab', 'harbor-shop'], ['Receipt by email', 'harbor-shop'], ['Postcode fills in the town', 'harbor-shop'], ['Pick a harbour', 'tide-tables'], ['One step at a time', 'recipe-box'], ['A shopping list', 'recipe-box']];
 
 const answered = (id) => (S.answers[id] ? S.answers[id] : '');
@@ -590,24 +617,25 @@ function far(p) {
     if (i < f.done) k = 'done';
     else if (i < f.done + f.since) k = 'since';
     else if (i < f.done + f.since + f.running.length) { const b = f.running[i - f.done - f.since]; k = b[4] && isStuck() ? 'stuck' : 'work'; }
-    cells.push(`<i class="${k}${f.extra && i >= f.total - f.extra ? ' just' : ''}"></i>`);
+    cells.push(`<i class="${k}${justAdded && f.extra && i >= f.total - f.extra ? ' just' : ''}"></i>`);
   }
   return `<div class="far" role="img" aria-label="${f.done + f.since} of ${f.total} tickets done, ${f.since} since you left">${cells.join('')}</div>`;
 }
 const parts = (at) => `<span class="parts" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < Math.floor(at) ? 'on' : i < at ? 'is' : ''}"></i>`).join('')}</span>`;
 function block([id, name, step, at, trouble]) {
-  const stuck = trouble && isStuck(), still = S.look === 'down' || S.look === 'stopped';
+  const paused = S.paused.stream && ['checkout', 'track', 'wallet'].includes(id) || S.paused[id];
+  const stuck = trouble && isStuck(), still = S.look === 'down' || S.look === 'stopped' || paused;
   let words = step;
-  if (stuck) words = still ? 'Bank busy, paused' : trouble;
+  if (stuck) words = S.look === 'down' ? `Bank busy, waits in ${step}` : S.look === 'stopped' ? 'Bank busy, stopped' : paused ? 'Bank busy, paused' : trouble;
   else if (S.look === 'down') words = `Waits in ${step}`;
-  else if (S.look === 'stopped') words = `Paused in ${step}`;
+  else if (still) words = `Paused in ${step}`;
   return `<button type="button" class="block lit ${stuck ? 'stuck' : ''} ${still ? 'still' : ''}" data-do="builder" data-k="b-${id}"><b>${stuck ? mark('stuck') : ''}${esc(name)}</b>${parts(at)}<small>${esc(words)}</small></button>`;
 }
 function askCard(id, where = '') {
   const a = ASKS[id], got = answered(id);
   if (got) { const [head, rest] = got === 'yes' ? a.saidYes : a.saidNo; return `<div class="settled" data-k="s-${id}"><span><b>${head}</b> ${rest}</span><button type="button" class="link" data-do="undo:${id}" data-k="undo-${id}${where}">Undo</button></div>`; }
   return `<article class="ask" data-ask="${id}"><div><h3>${a.q}</h3><p>${a.means} <b>Recommended: ${a.advice[0]},</b> ${a.advice[1]}.</p></div>
-    <div class="acts"><button type="button" class="btn needs" data-do="answer:${id}:no" data-k="no-${id}${where}">${a.no}</button><button type="button" class="btn" data-do="answer:${id}:yes" data-k="yes-${id}${where}">${a.yes}</button><button type="button" class="btn plain" data-do="talk" data-k="talk-${id}${where}">Talk about it</button></div></article>`;
+    <div class="acts"><button type="button" class="btn needs" data-do="answer:${id}:no" data-k="no-${id}${where}">${a.no}</button><button type="button" class="btn" data-do="answer:${id}:yes" data-k="yes-${id}${where}">${a.yes}</button><button type="button" class="btn plain" data-do="talk:${id}" data-k="talk-${id}${where}">Talk about it</button></div></article>`;
 }
 
 // ---------------- The small app's screens ----------------
@@ -623,7 +651,9 @@ function list() {
     const made = S.made.filter((m) => m.project === p.key).map((m, i) => nav('made', m.text, { cls: 'stream', sign: mark('none'), tail: 'planning', act: 'go:made', k: `made-${p.key}-${i}`, never: true })).join('');
     return `<div class="proj-head"><span>${p.key}</span><button type="button" data-do="go:backlog" data-k="bl-${p.key}"${S.screen === 'backlog' && p.key === 'harbor-shop' ? ' aria-current="page"' : ''}>Backlog</button></div>${stream}${made}`;
   }).join('');
-  return `${projects}`;
+  const loose = S.made.filter((m) => !PROJECTS.some((p) => p.key === m.project));
+  const quick = loose.length ? `<div class="proj-head"><span>Quick chats</span></div>${loose.map((m, i) => nav('made', m.text, { cls: 'stream', sign: mark('none'), act: 'go:made', k: `quick-${i}`, never: true })).join('')}` : '';
+  return `${projects}${quick}`;
 }
 function side() {
   const nav = (screen, label, sign) => `<button type="button" class="nav lit" data-do="go:${screen}" data-k="side-${screen}"${S.screen === screen ? ' aria-current="page"' : ''}>${sign}<span class="name">${label}</span></button>`;
@@ -639,9 +669,11 @@ function now() {
   const rows = PROJECTS.map((p) => {
     const f = figures(p), count = `${p.held ? 'Build, ' : 'Build, '}<b>${f.done + f.since}</b> of ${f.total}${p.added && S.look !== 'done' ? `, ${p.added} added` : ''}${p.left && !['done', 'down', 'stopped'].includes(S.look) ? `, ${p.left}` : ''}`;
     const middle = S.look === 'done' ? '<p class="idle">All of this stream is done</p>' : p.held ? '<p class="idle">All held off by you</p>' : `<div class="blocks">${p.blocks.map(block).join('')}</div>`;
-    const lined = S.look === 'done' ? '<span></span>' : `<div class="lined"><div class="far" aria-hidden="true">${Array.from({ length: p.lined }, () => `<i class="${p.held ? 'later' : ''}"></i>`).join('')}</div><span>${p.lined} lined up</span></div>`;
+    const opened = S.open[`lined-${p.key}`];
+    const lined = S.look === 'done' ? '<span></span>' : `<button type="button" class="lined lit" data-do="lined:${p.key}" data-k="lined-${p.key}" aria-expanded="${!!opened}"><div class="far" aria-hidden="true">${Array.from({ length: p.lined }, () => `<i class="${p.held ? 'later' : ''}"></i>`).join('')}</div><span>${p.lined} lined up ${ICON.down}</span></button>`;
+    const queue = opened && S.look !== 'done' ? `<ul class="landed">${QUEUE[p.key].map((t) => `<li><span>${t}</span><span>${p.held ? 'held off' : 'lined up'}</span></li>`).join('')}</ul>` : '';
     const ask = p.ask && S.look === 'waiting' ? askCard(p.ask, '-now') : '';
-    return `<section class="proj"><h2>${p.key}</h2><div><div class="bar-of"><div class="stem"><button type="button" class="name link" data-do="${p.key === 'harbor-shop' ? 'go:stream' : 'none'}" data-k="st-${p.key}">${p.stream}</button>${far(p)}<span class="count">${count}</span></div>${middle}${lined}</div>${ask}</div></section>`;
+    return `<section class="proj"><h2>${p.key}</h2><div><div class="bar-of"><div class="stem"><button type="button" class="name link" data-do="${p.key === 'harbor-shop' ? 'go:stream' : 'none'}" data-k="st-${p.key}">${p.stream}</button>${far(p)}<span class="count">${count}</span></div>${middle}${lined}</div>${queue}${ask}</div></section>`;
   }).join('');
   return `<div class="view plain"><div class="banners">${busyBanner()}</div><div class="scroll"><div class="now"><header><h1>${title}</h1>${landed}<button type="button" class="link" data-do="none" data-k="decided">6 decided without you</button></header>
     ${S.landed ? `<ul class="landed">${LANDED.map(([t, p]) => `<li><span>${t}</span><span>${p}</span></li>`).join('')}</ul>` : ''}${rows}</div></div></div>`;
@@ -654,12 +686,12 @@ let busy = '';
 const said = (key) => (S.said[key] || []).map((m) => (m.me ? me(m.me) : say(m.say))).join('') + (busy === key ? `<p class="busy">${mark('work')} Working</p>` : '');
 function msgBox(key, to) {
   const off = S.look === 'down';
-  return `<div class="box"><span class="to">${to}</span><textarea id="msg" rows="1" data-k="msg" aria-label="Say something to the ${to.toLowerCase()}" placeholder="${off ? 'Kept until Claude is back' : 'Say something'}" data-for="${key}">${esc(S.draft)}</textarea><button type="button" class="send" data-do="send:${key}" data-k="send" aria-label="Send" ${S.draft.trim() && !off ? '' : 'disabled'}>${ICON.send}</button></div>`;
+  return `<div class="box"><span class="to">${to}</span><textarea id="msg" rows="1" data-k="msg" aria-label="Say something to the ${to.toLowerCase()}" placeholder="${off ? 'Kept until Claude is back' : 'Say something'}" data-for="${key}">${esc(S.drafts[key] || '')}</textarea><button type="button" class="send" data-do="send:${key}" data-k="send" aria-label="Send" ${(S.drafts[key] || '').trim() && !off ? '' : 'disabled'}>${ICON.send}</button></div>`;
 }
 function stream() {
   const p = PROJECTS[0], f = figures(p), open = S.look === 'waiting' && !answered('guest');
   const talk = S.look === 'empty' ? '<div class="empty"><h2>No stream yet</h2><p>Say what you want done.</p></div>' : `<div class="talk">${me('Let people buy without an account. Yes to the plan, go.')}${step('Wrote 12 tickets, started 3 builders', ['Checkout on one page', 'Track an order by link', 'Pay with a phone'])}${say('**Started.** Twelve tickets, about a day. I only ask if that changes.')}<p class="since">Since you left</p>${me('How is it going?')}${say(`**${f.done + f.since} of ${f.total} are done.** I added two small ones: a closed tab lost the basket, and receipt links never ended.`)}${open ? say('**One thing needs you:** guests who order from abroad. They can\'t buy yet.') : ''}${said('stream')}</div>`;
-  const tickets = S.look === 'done' ? '<p class="quiet">All of this stream is done.</p>' : `<div class="blocks">${p.blocks.map(block).join('')}</div><h3>${p.lined} lined up</h3><ul class="queue"><li><span>Switch it on for everyone</span></li><li><span>Basket for two tabs</span></li><li><span>Say when a link has ended</span></li>${answered('guest') === 'yes' ? '<li class="just"><span>Customs form</span></li><li class="just"><span>Duty in the total</span></li><li class="just"><span>A test order from abroad</span></li>' : ''}</ul>`;
+  const tickets = S.look === 'done' ? '<p class="quiet">All of this stream is done.</p>' : `<div class="blocks">${p.blocks.map(block).join('')}</div><h3>${p.lined} lined up</h3><ul class="queue"><li><span>Switch it on for everyone</span></li><li><span>Basket for two tabs</span></li><li><span>Say when a link has ended</span></li>${answered('guest') === 'yes' ? ['Customs form', 'Duty in the total', 'A test order from abroad'].map((t) => `<li${justAdded ? ' class="just"' : ''}><span>${t}</span></li>`).join('') : ''}</ul>`;
   const ask = S.look === 'waiting' ? askCard('guest', '-pane') : '';
   const above = S.look === 'waiting' ? askCard('guest', '-phone') : '';
   return `<div class="view stream"><div class="top">${back()}<h1>${p.stream}</h1><div class="tabs wide-only"><button type="button" class="tab" aria-current="page">Main</button><button type="button" class="tab" data-do="none" data-k="refunds">Refunds</button><button type="button" class="icon-btn" data-do="none" data-k="newtab" aria-label="New tab">${ICON.plus}</button></div><div class="end"><button type="button" class="icon-btn" data-do="actions" data-k="actions" aria-label="More for this stream" aria-haspopup="menu">${ICON.more}</button></div></div>
@@ -671,10 +703,10 @@ const shot = () => `<div class="shot" role="img" aria-label="The checkout page t
 function builder() {
   const at = 2.5;
   return `<div class="view builder deep">
-    <div class="top">${back()}<button type="button" class="link crumb" data-do="go:stream" data-k="crumb">Buy without an account</button><span class="quiet" aria-hidden="true">/</span><h1>Checkout on one page</h1><div class="end"><button type="button" class="btn plain small" data-do="actions" data-k="actions">Pause</button></div></div>
+    <div class="top">${back()}<button type="button" class="link crumb" data-do="go:stream" data-k="crumb">Buy without an account</button><span class="quiet" aria-hidden="true">/</span><h1>Checkout on one page</h1><div class="end"><button type="button" class="btn plain small" data-do="pause:checkout" data-k="pause">${S.paused.checkout ? 'Continue' : 'Pause'}</button></div></div>
     <div class="six"><ol aria-label="Step 3 of 6: Fix">${FLOW.map((n, i) => `<li class="${i < Math.floor(at) ? 'was' : i < at ? 'is' : ''}"><i></i><span>${n}</span></li>`).join('')}</ol></div>
     <div class="tabs segments phone-only"><button type="button" class="tab" data-do="tab:talk" data-k="t-talk"${S.tab === 'talk' ? ' aria-current="page"' : ''}>Talk</button><button type="button" class="tab" data-do="tab:plan" data-k="t-plan"${S.tab === 'plan' ? ' aria-current="page"' : ''}>Page</button></div>
-    <div class="split" data-tab="${S.tab}"><div class="chat"><div class="scroll" data-scroll="build">${busyBanner()}<div class="talk">${step('Built the page, changed 14 files', ['The checkout', 'The address form', 'Twelve more'])}${say('**Everything is on one page now.** Address on the left, payment on the right.')}${step('First review found 2 things', ['A field has no label', 'On a phone the fields come in the wrong order'])}${say('**Fixing both:** a missing label, and the order of the fields on a phone.')}${said('builder')}${S.look === 'down' || S.look === 'stopped' || busy ? '' : `<p class="busy">${mark('work')} Working</p>`}</div></div><div class="above"></div><div class="foot-box">${msgBox('builder', 'Builder')}</div></div><div class="made">${shot()}</div></div></div>`;
+    <div class="split" data-tab="${S.tab}"><div class="chat"><div class="scroll" data-scroll="build">${busyBanner()}<div class="talk">${step('Built the page, changed 14 files', ['The checkout', 'The address form', 'Twelve more'])}${say('**Everything is on one page now.** Address on the left, payment on the right.')}${step('First review found 2 things', ['A field has no label', 'On a phone the fields come in the wrong order'])}${say('**Fixing both:** a missing label, and the order of the fields on a phone.')}${said('builder')}${S.look === 'down' || S.look === 'stopped' || busy ? '' : S.paused.checkout ? '<p class="busy">Paused in Fix</p>' : `<p class="busy">${mark('work')} Working</p>`}</div></div><div class="above"></div><div class="foot-box">${msgBox('builder', 'Builder')}</div></div><div class="made">${shot()}</div></div></div>`;
 }
 
 const STREAMS = [
@@ -691,15 +723,20 @@ function backlog() {
   const rows = streams.map((s) => `<details class="brow" ${S.open[s.id] ? 'open' : ''} data-row="${s.id}"><summary>${ICON.down}<span class="dot ${s.dot}" aria-hidden="true"></span><b>${s.name}</b><span class="how">${s.how}</span><span class="n">${s.n}</span><span class="slot">${s.btn ? `<button type="button" class="btn small" style="border-color:var(--needs);color:var(--needs)" data-do="go:stream" data-k="answer-row">${s.btn}</button>` : ''}</span></summary><ul class="inside">${s.tk.map(([m, t]) => `<li>${mark(m)}<span>${t}</span></li>`).join('')}</ul></details>`).join('');
   const body = S.look === 'empty' ? '<div class="scroll"><div class="empty"><h2>No tickets yet</h2><p>Write one by talking to the lead.</p></div></div>'
     : `<div class="board"><div class="map"><div class="field-map"><svg viewBox="0 0 684 204" aria-hidden="true"><path d="M196 42h48M196 150h48"/><path d="M440 42h48" stroke-dasharray="2 5"/></svg>${streams.map((s) => bubble(s, `left:${s.x}px;top:${s.y}px`)).join('')}</div></div><div class="scroll rows" data-scroll="rows">${rows}</div></div>`;
-  return `<div class="view"><div class="top large"><div class="aim"><h1>harbor-shop</h1><p>Anyone can buy in under a minute, and is happy to come back.</p></div></div>${body}</div>`;
+  const talk = `<aside class="chat" aria-label="Talk about the backlog"><header><h2>Talk about the backlog</h2><button type="button" class="icon-btn" data-do="backtalk" data-k="talk-close" aria-label="Close the talk">${ICON.close}</button></header><div class="scroll" data-scroll="backtalk"><div class="talk">${say(S.look === 'empty' ? '**Nothing here yet.** What should this project do next?' : '7 tickets aren\'t in a stream yet. **Three are about returns.** Shall I make that a stream?')}${said('backlog')}</div></div><div class="foot-box">${msgBox('backlog', 'Lead')}</div></aside>`;
+  const open2 = S.backTalk || phone();
+  return `<div class="view board-view"><div class="top large"><div class="aim"><h1>harbor-shop</h1><p>Anyone can buy in under a minute, and is happy to come back.</p></div>${open2 ? '' : '<button type="button" class="btn small talk-open" data-do="backtalk" data-k="talk-open">Talk</button>'}</div>
+    <div class="tabs segments phone-only"><button type="button" class="tab" data-do="tab:plan" data-k="t-plan"${S.tab === 'plan' ? ' aria-current="page"' : ''}>Backlog</button><button type="button" class="tab" data-do="tab:talk" data-k="t-talk"${S.tab === 'talk' ? ' aria-current="page"' : ''}>Talk</button></div>
+    <div class="backlog ${open2 ? 'two' : ''}" data-tab="${S.tab}">${body}${open2 ? talk : ''}</div></div>`;
 }
 function neu() {
   return `<div class="view plain"><div class="scroll newscreen"><div><h1>What do you want done?</h1>${startBox()}</div></div></div>`;
 }
+const WHERE = ['ae picks the project', 'None, a quick chat', ...PROJECTS.map((p) => p.key)];
 const startBox = () => `<div class="start"><textarea id="new" data-k="new" aria-label="What do you want done?" placeholder="Why do parcels arrive late?">${esc(S.newDraft)}</textarea><div class="foot-row"><button type="button" class="btn plain" data-do="pick" data-k="pick" aria-haspopup="menu">${esc(S.project)} ${ICON.down}</button><button type="button" class="btn go" data-do="start" data-k="start" ${S.newDraft.trim() && S.look !== 'down' ? '' : 'disabled'}>Start chat</button></div></div>`;
 function made() {
   const m = S.made.at(-1) || { text: 'Why do parcels arrive late?', project: 'harbor-shop' };
-  return `<div class="view stream deep"><div class="top">${back()}<h1>${esc(m.text)}</h1></div><div class="tabs segments phone-only" hidden></div><div class="split" data-tab="talk" style="grid-template-columns:minmax(0,1fr)"><div class="chat"><div class="scroll"><div class="talk">${me(m.text)}${said('made')}</div></div><div class="above"></div><div class="foot-box">${msgBox('made', 'Lead')}</div></div></div></div>`;
+  return `<div class="view deep"><div class="top">${back()}<h1>${esc(m.text)}</h1></div><div class="split" data-tab="talk" style="grid-template-columns:minmax(0,1fr)"><div class="chat"><div class="scroll"><div class="talk">${me(m.text)}${said('made')}</div></div><div class="above"></div><div class="foot-box">${msgBox('made', 'Lead')}</div></div></div></div>`;
 }
 function chats() {
   return `<div class="view plain"><div class="top large plain-title"><h1>Chats</h1></div><div class="scroll"><div class="chatlist">${list()}</div></div></div>`;
@@ -790,6 +827,8 @@ function more() {
   focusFirst();
 }
 
+let justAdded = false;
+const seen = (start) => [...app().querySelectorAll(`[data-k^="${start}"]`)].find((el) => el.offsetParent);
 let replyTimer = 0;
 function reply(key) {
   busy = key; draw();
@@ -800,7 +839,7 @@ function go(screen) {
   const from = S.screen; if (from === screen) { closeLayer(); return; }
   const how = DEEP.includes(screen) && !DEEP.includes(from) ? 'push' : screen === 'builder' && from === 'stream' ? 'push' : !DEEP.includes(screen) && DEEP.includes(from) ? 'pop' : from === 'builder' && screen === 'stream' ? 'pop' : '';
   if (how === 'push') S.back = from;
-  S.screen = screen; S.tab = 'talk'; S.draft = ''; busy = ''; save(); draw(how);
+  S.screen = screen; S.tab = screen === 'backlog' ? 'plan' : 'talk'; busy = ''; save(); draw(how);
 }
 const ACTS = {
   go: (s) => go(s),
@@ -808,23 +847,26 @@ const ACTS = {
   none: () => toastless('Not part of this sample.'),
   builder: () => go('builder'),
   tab: (t) => { S.tab = t; save(); draw(); },
-  talk: () => go('stream'),
-  answer: (id, what) => { S.answers[id] = what; save(); draw(); app().querySelector(`[data-k^="undo-${id}"]`)?.focus({ preventScroll: true }); },
-  undo: (id) => { delete S.answers[id]; save(); draw(); },
+  talk: (id) => { if (id !== 'guest') return toastless('Only the first question has a chat in this sample.'); if (S.screen !== 'stream') go('stream'); else { S.tab = 'talk'; save(); draw(); } setTimeout(() => app()?.querySelector('#msg')?.focus({ preventScroll: true }), speed() ? ms(400) : 0); },
+  lined: (key) => { S.open[`lined-${key}`] = !S.open[`lined-${key}`]; save(); draw(); },
+  backtalk: () => { S.backTalk = !S.backTalk; save(); draw(); },
+  answer: (id, what) => { S.answers[id] = what; justAdded = what === 'yes' && id === 'guest'; save(); draw(); justAdded = false; seen(`undo-${id}`)?.focus({ preventScroll: true }); },
+  undo: (id) => { delete S.answers[id]; save(); draw(); seen(`no-${id}`)?.focus({ preventScroll: true }); },
   first: () => { const card = app().querySelector('.ask'); if (!card) return; card.scrollIntoView({ block: 'center', behavior: speed() ? 'smooth' : 'auto' }); card.classList.add('ring'); card.querySelector('button').focus({ preventScroll: true }); setTimeout(() => card.classList.remove('ring'), 1600); },
   landed: () => { S.landed = !S.landed; save(); draw(); },
-  stop: () => { closeLayer(true); setLook('stopped'); },
-  continue: () => { closeLayer(true); setLook('waiting'); },
+  stop: () => { closeLayer(true); S.before = S.look; S.look = 'stopped'; busy = ''; save(); $('look').value = S.look; draw(); },
+  continue: () => { closeLayer(true); S.look = S.before; save(); $('look').value = S.look; draw(); },
   finished: (x) => toastless('Finished streams: not part of this sample.'),
   mode: () => { closeLayer(true); S.mode = S.mode === 'light' ? 'dark' : 'light'; save(); paint(); labels(); draw(); },
   more: () => more(),
   close: () => { closeLayer(); app().querySelector(`[data-k="${lastOpener}"]`)?.focus({ preventScroll: true }); },
-  actions: (x, y, el) => menu(el, 'This stream', [[ICON.pause, 'Pause', 'close'], [ICON.top, 'Move to the front', 'close'], [ICON.beside, 'Open beside', 'close'], '-', [ICON.backlog, 'Show in the backlog', 'go:backlog']]),
-  pick: (x, y, el) => { if (el.closest('.layer')) { const all = PROJECTS.map((p) => p.key); S.project = all[(all.indexOf(S.project) + 1) % all.length]; save(); el.firstChild.textContent = `${S.project} `; return; } menu(el, 'Where', PROJECTS.map((p) => [ICON.backlog, p.key, `project:${p.key}`, p.key === S.project])); },
+  pause: (what) => { S.paused[what] = !S.paused[what]; closeLayer(true); save(); draw(); },
+  actions: (x, y, el) => menu(el, 'This stream', [[ICON.pause, S.paused.stream ? 'Continue' : 'Pause', 'pause:stream'], [ICON.top, 'Move to the front', 'none'], [ICON.beside, 'Open beside', 'none'], '-', [ICON.backlog, 'Show in the backlog', 'go:backlog']]),
+  pick: (x, y, el) => { if (el.closest('.layer')) { const all = WHERE; S.project = all[(all.indexOf(S.project) + 1) % all.length]; save(); el.firstChild.textContent = `${S.project} `; return; } menu(el, 'Where', WHERE.map((p) => [ICON.backlog, p, `project:${p}`, p === S.project])); },
   project: (p) => { S.project = p; save(); closeLayer(true); draw(); app().querySelector('[data-k=pick]')?.focus(); },
   compose: () => { lastOpener = 'fab'; sheet('New', startBox()); },
   start: () => { const text = S.newDraft.trim(); if (!text) return; S.made.push({ text, project: S.project }); S.newDraft = ''; S.said.made = []; closeLayer(true); save(); go('made'); reply('made'); },
-  send: (key) => { const text = S.draft.trim(); if (!text || S.look === 'down') return; (S.said[key] ||= []).push({ me: text }); S.draft = ''; save(); reply(key); app().querySelector('#msg')?.focus({ preventScroll: true }); },
+  send: (key) => { const text = (S.drafts[key] || '').trim(); if (!text || S.look === 'down') return; (S.said[key] ||= []).push({ me: text }); S.drafts[key] = ''; save(); reply(key); app().querySelector('#msg')?.focus({ preventScroll: true }); },
   row: (id) => { S.open[id] = !S.open[id]; save(); draw(); },
 };
 /** Says something where it happened, for what this sample doesn't have */
@@ -876,8 +918,8 @@ function partsDoc() {
   const askSample = `<article class="ask"><div><h3>Let guests abroad buy without an account?</h3><p>3 tickets, 3 h. If not, they must sign in. <b>Recommended: not now,</b> 94 in 100 orders don't need it.</p></div><div class="acts"><button type="button" class="btn needs">Not now</button><button type="button" class="btn">Add it</button><button type="button" class="btn plain">Talk about it</button></div></article>`;
   return `<h1>Components</h1><p class="lead">Each with the states it has. Point at them, and move through them with the Tab key.</p>
     <h2>To press</h2><div class="demo">
-      ${card('Main button: starts or agrees. One on a screen', `<div class="states">${B('go', 'Agree and start')}</div>`, '', true)}
-      ${card('Amber button: the recommended answer to a question', `<div class="states">${B('needs', 'Not now')}</div>`, '', true)}
+      ${card('Main button: starts what you asked for', `<div class="states">${B('go', 'Start chat')}</div>`, '', true)}
+      ${card('Amber button: the yes that ae is waiting for', `<div class="states">${B('needs', 'Agree and start')}</div>`, 'A recommended answer, a plan that\'s ready, a draft to send.', true)}
       ${card('Button', `<div class="states">${B('', 'Add it')}</div>`, '', true)}
       ${card('Quiet button and link', `<div class="states">${fig('quiet', '<button type="button" class="btn plain">Talk about it</button>')}${fig('link', '<button type="button" class="link">Undo</button>')}${fig('icon', `<button type="button" class="icon-btn" aria-label="More">${ICON.more}</button>`)}${fig('tabs', '<div class="tabs"><button type="button" class="tab" aria-current="page">Main</button><button type="button" class="tab">Refunds</button></div>')}${fig('chips', '<div class="acts"><button type="button" class="chip" aria-pressed="true">All</button><button type="button" class="chip" aria-pressed="false">Waiting</button></div>')}</div>`, '', true)}</div>
     <h2>Where the work is</h2><div class="demo">
@@ -888,15 +930,19 @@ function partsDoc() {
     <h2>What needs you</h2><div class="demo">
       ${card('A question: what changes, what it means, what\'s recommended and why', askSample, '', true)}
       ${card('Answered: says what happened, where it happened', '<div class="settled"><span><b>Not added.</b> Guests abroad still sign in.</span><button type="button" class="link">Undo</button></div>', 'No pop-up messages: the answer stays where the question was.')}
-      ${card('On the backlog, when its turn hasn\'t come', '<button type="button" class="btn small" style="border-color:var(--needs);color:var(--needs)">Answer a question</button>')}</div>
+      ${card('On the backlog, when its turn hasn\'t come', '<div class="acts"><button type="button" class="btn small soon">Answer a question</button><button type="button" class="btn small soon">Look at the design</button></div>', 'An amber frame: it waits for you, and holds nothing up yet.')}
+      ${card('A plan or a draft that waits, on Now', '<div class="stack"><button type="button" class="waiting-line">' + mark('needs') + '<span><b>Winter sale prices</b> has a plan</span></button><button type="button" class="waiting-line">' + mark('needs') + '<span><b>Late orders, SHOP-212</b> has a draft</span></button></div>')}
+      ${card('A plan that\'s ready', '<div class="stack"><p>About 4 hours. 5 tickets.</p><div class="acts"><button type="button" class="btn needs">Agree and start 5 tickets</button></div></div>', 'While a question is open it\'s a plain button, and says what it starts.')}
+      ${card('Decided without you: one at a time', '<div class="stack"><h2 style="margin:0;font-size:var(--fs-heading)">Left the phone number out</h2><p>Guests are only asked for an email address.</p><div class="acts"><button type="button" class="btn go">Keep</button><button type="button" class="btn">Undo</button><button type="button" class="btn plain">Talk about it</button></div></div>')}
+      ${card('A row of the backlog, closed and open', '<details class="brow"><summary>' + ICON.down + '<span class="dot"></span><b>Send it as a gift</b><span class="how">Design, being drawn</span><span class="n">3 tickets</span></summary><ul class="inside"><li>' + mark('wait') + '<span>Gift message at checkout</span></li></ul></details><details class="brow" open><summary>' + ICON.down + '<span class="dot"></span><b>Winter sale prices</b><span class="how">Plan, being made</span><span class="n">2 tickets</span></summary><ul class="inside"><li>' + mark('wait') + '<span>Old price crossed out</span></li></ul></details>', '', true)}</div>
     <h2>Talking</h2><div class="demo">
       ${card('The talk', `<div class="talk">${me('How is it going?')}${say('**8 of 14 are done.** One thing needs you.')}${step('Ran 2 queries, 4 seconds', ['late-by-carrier, last week', 'late-by-carrier, this week'])}<p class="since">Since you left</p><p class="busy">${mark('work')} Working</p></div>`)}
       ${card('The message box', `<div class="stack"><div class="box"><span class="to">Lead</span><textarea rows="1" placeholder="Say something" aria-label="Empty box"></textarea><button type="button" class="send" disabled aria-label="Send">${ICON.send}</button></div><div class="box"><span class="to">Builder</span><textarea rows="1" aria-label="Box with text">put the total on the pay button</textarea><button type="button" class="send" aria-label="Send">${ICON.send}</button></div><div class="box"><span class="to">Lead</span><textarea rows="1" placeholder="Kept until Claude is back" aria-label="Claude is away"></textarea><button type="button" class="send" disabled aria-label="Send">${ICON.send}</button></div></div>`, 'Empty, typing, Claude away.')}
-      ${card('A draft to send', '<div class="stack"><textarea class="field" rows="3" aria-label="Draft">Late orders fell from 9 in 100 to 2 in 100. Island Freight hasn\'t changed.</textarea><div class="acts"><button type="button" class="btn go">Send to SHOP-212</button><button type="button" class="btn plain">Change it</button></div></div>')}
+      ${card('A draft to send', '<div class="stack"><textarea class="field" rows="3" aria-label="Draft">Late orders fell from 9 in 100 to 2 in 100. Island Freight hasn\'t changed.</textarea><div class="acts"><button type="button" class="btn needs">Send to SHOP-212</button><button type="button" class="btn plain">Change it</button></div></div>')}
       ${card('A field that\'s wrong', '<div class="stack"><input class="field" aria-invalid="true" aria-describedby="err" value="14" aria-label="Builders at once"><span id="err" style="color:var(--bad)">At most 5 builders at once.</span></div>')}</div>
     <h2>Menus, banners, empty</h2><div class="demo">
       ${card('Menu', `<div class="menu" style="width:240px"><button type="button">${ICON.pause}<span>Pause</span></button><button type="button" class="is-hover">${ICON.top}<span>Move to the front</span></button><button type="button">${ICON.beside}<span>Open beside</span></button><hr><button type="button">${ICON.backlog}<span>Show in the backlog</span></button></div>`, 'There at once. On a phone it\'s a sheet from the bottom.')}
-      ${card('Banners', '<div class="stack"><div class="banner"><b class="bad">Claude can\'t be reached.</b><span>Work waits, and goes on by itself.</span></div><div class="banner"><b>All work is stopped.</b><button type="button" class="btn small go">Continue all work</button></div></div>')}
+      ${card('Banners', '<div class="stack"><div class="banner"><b class="bad">Claude can\'t be reached.</b><span>Work waits, and goes on by itself.</span></div><div class="banner"><b>All work is stopped.</b><button type="button" class="btn small go">Continue all work</button></div><div class="banner"><b>Claude\'s limit is reached.</b><span>Work goes on at 16:00.</span></div></div>')}
       ${card('Empty', '<div class="empty" style="min-height:0;padding:20px"><h2>Nothing under way</h2><p>Say what you want done.</p><button type="button" class="btn go">Start something</button></div>')}</div>`;
 }
 const MOVES = [
@@ -911,7 +957,7 @@ const MOVES = [
   ['fill', 'A step is finished', 'The part fills in 250 ms', 'Finish a step'],
 ];
 function motionDoc() {
-  const stage = { hover: '<div class="pg-row lit" data-t>Buy without an account</div>', press: '<button type="button" class="btn go" data-t>Agree and start</button>', menu: '<div class="menu" data-t style="visibility:hidden"><button type="button"><span>Pause</span></button><button type="button"><span>Move to the front</span></button></div>',
+  const stage = { hover: '<div class="pg-row lit" data-t>Buy without an account</div>', press: '<button type="button" class="btn needs" data-t>Agree and start</button>', menu: '<div class="menu" data-t style="visibility:hidden"><button type="button"><span>Pause</span></button><button type="button"><span>Move to the front</span></button></div>',
     switch: '<div style="display:grid;gap:10px;justify-items:center"><div class="tabs"><span class="tab" data-a aria-current="page">Talk</span><span class="tab" data-b>Plan</span></div><b data-t>The talk</b></div>', push: '<div data-u style="position:absolute;inset:0;display:grid;place-items:center;background:var(--page)">Chats</div><div data-t style="position:absolute;inset:0;display:grid;place-items:center;background:var(--raised);translate:100% 0;box-shadow:var(--shadow-2)">Buy without an account</div>',
     sheet: '<div data-u class="scrim" style="opacity:0"></div><div data-t class="sheet" style="translate:0 100%"><div class="grab"></div><h2>This stream</h2><p style="padding:0 12px">Pause</p></div>', bar: '<div data-t style="position:absolute;left:20%;right:20%;bottom:10px;border:1px solid var(--line);border-radius:20px;background:var(--overlay);box-shadow:var(--shadow-float);padding:6px 14px;transform-origin:50% 100%"><div data-r>Now</div></div>',
     arrive: '<div class="pg-row" data-t>Customs form</div>', fill: '<div style="width:70%" data-t>' + parts(2.5) + '</div>' };
@@ -1031,7 +1077,7 @@ $('stage').addEventListener('change', (e) => { const k = e.target.dataset?.token
 $('stage').addEventListener('input', (e) => {
   const t = e.target;
   if (!t.closest('.ae')) return;
-  if (t.id === 'msg') { S.draft = t.value; save(); const b = t.parentElement.querySelector('.send'); b.disabled = !t.value.trim() || S.look === 'down'; }
+  if (t.id === 'msg') { S.drafts[t.dataset.for] = t.value; save(); const b = t.parentElement.querySelector('.send'); b.disabled = !t.value.trim() || S.look === 'down'; }
   if (t.id === 'new') { S.newDraft = t.value; save(); const b = t.closest('.start').querySelector('[data-do=start]'); b.disabled = !t.value.trim() || S.look === 'down'; }
 });
 addEventListener('keydown', (e) => {
