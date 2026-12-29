@@ -66,6 +66,58 @@ def to_make(rows: Iterable[Row], choices: Iterable[str] | None, outcome: Mapping
     return [row for row in covered(rows, choices) if outcome.get(row["id"], {}).get("state") != MADE]
 
 
+def made_before(rows: Iterable[Row], earlier: Iterable[Mapping[str, Any]]) -> str:
+    """What of this an earlier set made already, or still makes: a new ticket of that title, or the same comment. Empty if
+    nothing. `earlier` are those that the same message of the owner's was the yes to, so nothing is meant twice."""
+    before: dict[tuple[str, ...], str] = {}
+    for one in earlier:
+        for row in covered(one["about"]["changes"], one["choices"]):
+            how = one["outcome"].get(row["id"], {})
+            if how.get("state") != FAILED:
+                before.update({new: ", ".join(how.get("made") or ()) for new in _new_in(row)})
+    for row in rows:
+        for new in _new_in(row):
+            if new in before:
+                made = f", as {before[new]}" if before[new] else ""
+                return f"“{new[-1]}” was made already on that message{made}. Leave it out."
+    return ""
+
+
+def chosen_since(rows: Iterable[Row], pressed: Iterable[Mapping[str, Any]]) -> str:
+    """Why these can't be made on a message of the owner's. `pressed` are the sets that they answered with a press after
+    they wrote it: what they ticked there is made already, and what they left out they didn't want."""
+    rows = list(rows)
+    both = [row for row in rows if any(in_both([row], one["about"]["changes"]) for one in pressed)]
+    if not both:
+        return ""
+    return (f"The owner chose about {_named(both)} with a press after they wrote that, so what they chose counts. Look with `tickets` "
+            "what's there, and leave those out. If they should be made all the same, ask them.")
+
+
+def left_open(rows: Iterable[Row], replaced: Iterable[Mapping[str, Any]]) -> str:
+    """What was in the open sets that these took the place of, and isn't in these. Empty if nothing."""
+    rows = list(rows)
+    rest = [row for one in replaced for row in one["about"]["changes"] if not in_both([row], rows)]
+    return _named(rest) if rest else ""
+
+
+def _named(rows: Iterable[Row]) -> str:
+    return ", ".join(f"“{row['what']}: {row['title']}”" for row in rows)
+
+
+def in_both(rows: Iterable[Row], others: Iterable[Row]) -> bool:
+    """Whether two sets are partly for the same: a new ticket of the same title, or a change to the same one."""
+    first, second = ({step["draft"]["title"] if step["do"] == "new" else (step["ticket"],) for row in each for step in row["steps"]}
+                     for each in (rows, others))
+    return bool(first & second)
+
+
+def _new_in(row: Row) -> list[tuple[str, ...]]:
+    """What would be there twice if it was done twice."""
+    return [("new", step["draft"]["title"]) if step["do"] == "new" else ("comment", step["ticket"], step["text"])
+            for step in row["steps"] if step["do"] in ("new", "comment")]
+
+
 def changed_since(row: Row, tickets: Tickets) -> str:
     """Why it can't be made any more as the owner saw it. Empty if it can."""
     for id, saw in row["saw"].items():

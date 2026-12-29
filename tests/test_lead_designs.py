@@ -4,9 +4,10 @@ import pytest
 from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import PAGE, drew
 from team_tools import GATE, chat, office, on  # noqa: F401
+from test_lead_starts import rips, says
 
-from ae.rules import designs, workflow
-from ae.service import leads
+from ae.rules import designs, lead, rip, workflow
+from ae.service import leads as leads_file
 
 pytestmark = pytest.mark.git
 
@@ -31,7 +32,7 @@ def draws(office):
 def hears(office, lead, words):
     """What happens together is told together, so it waits a little first."""
     def told():
-        office.now += leads.TOGETHER
+        office.now += leads_file.TOGETHER
         office.team.leads.look_again()
         return [text for text in lead.got if words in text]
 
@@ -83,6 +84,26 @@ def test_for_a_ticket_it_can_still_be_proposed_to_build_that(office, chat, on): 
     assert not lead.uses("propose_work", work=task["id"][:8], what="x")[0]  # that's not work to change
     worked, said = lead.uses("propose_work", **GATE)
     assert worked, said
+
+
+def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, chat, on, ran):  # noqa: F811
+    """While the owner lets her rip, a yes in the talk starts building. What they wrote before they saw the designs is none."""
+    lead = office.lead(chat)
+    rips(office)
+    before = says(office, chat, lead, "Have someone draw ticket 1 first")
+    assert asks(lead, ticket="1", how_many=1)[0]
+    draws(office)
+    office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
+    worked, said = lead.uses("propose_work", **GATE, yes=before)
+    assert not worked and "before the designs for ticket 1 were there" in said
+    assert len(office.store.tasks()) == 1 and "work" not in {one["kind"] for one in office.store.state()["decisions"]}
+    worked, said = lead.uses("propose_work", **GATE)  # and that's a question, for their press
+    assert worked and "Nothing has begun" in said
+
+
+@pytest.mark.parametrize("text", [rip.told(True, True), lead.role("shop", True, True, True)])
+def test_the_lead_is_told_that_liking_a_design_is_no_yes_to_building_it(text):
+    assert "no yes to" in text and "start_designs" in text
 
 
 def test_everyday_work_says_which_ai_tool_designs_and_the_owner_can_want_another(office, chat):  # noqa: F811

@@ -133,21 +133,22 @@ async function send(words) {
     return one[3]();
   }
   if (!canSend(p)) { hint(`It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`); return false; }
-  if (p.asks && rules.likeAnAnswer(typed)) { hint('That doesn\'t answer the question above. Use its own choices, so that a yes can\'t land on something else.'); place(true); return false; }
+  if (p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind))) { hint('That doesn\'t answer the question above. Use its own choices, so that a yes can\'t land on something else.'); place(true); return false; }
   ui.stuck = true; ui.news = 0;
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
 async function answer(decision, choices, words = '') {
-  if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < JUST_SHOWN) return;
+  if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < JUST_SHOWN) return false;
   ui.stuck = true;
   const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
-  if (!done) return; // what they wrote stays
+  if (!done) return false; // what they wrote stays
   keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
   work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
   changed();
   if (ui.desk) $('view').focus({ preventScroll: true }); else toBox();
+  return true;
 }
 async function again() {
   if (ui.trying) return;
@@ -348,7 +349,7 @@ function drawSet(it, p) {
   if (set.state === 'none') return marked('-', '', opens(it.id, `${set.name}: none of them. Nothing changed`, 'Show', list));
   if (set.state === 'replaced') return marked('-', '', opens(it.id, `${set.name}: replaced by a newer set. Nothing changed`, 'Show', list));
   if (set.state === 'making') return h('div', { class: 'ask' }, marked(spin(), '', h('h3', {}, `${set.name}: making ${many(set.chosen, 'change')}`), h('div', { class: 'body' }, list)));
-  if (!set.failed) return marked('✓', '', opens(it.id, `${set.name}: ${set.made === all ? `all ${all}` : `${set.made} of ${all}`} made`, 'Show', list));
+  if (!set.failed) return marked('✓', '', opens(it.id, `${set.name}: ${set.made === all ? `all ${all}` : `${set.made} of ${all}`} made`, 'Show', list), rules.onYour(decision) && h('div', { class: 'note' }, `Made ${rules.onYour(decision, rules.IN_THE_TALK)}`));
   const retry = async () => { for (const row of set.rows) if (row.res === 'failed') await tell('retry', { decision: decision.id, part: row.id }); };
   return h('div', { class: 'ask' }, marked('!', 'bad', h('h3', {}, `${set.name}: ${set.made} made, ${set.failed} not`), h('div', { class: 'body' }, list, h('div', { class: 'do' }, button(set.failed === 1 ? 'Try that one again' : `Make the other ${set.failed}`, retry, 'solid', { disabled: busy })))));
 }
@@ -622,7 +623,7 @@ settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, n
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
-work.begin({ rips, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.begin({ rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

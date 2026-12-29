@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, designs, going, lead, switch, workflow
+from ae.rules import backlog, decisions, designs, going, lead, rip, switch, workflow
 from ae.sessions import Tool
 from ae.service.known import with_folders
+from ae.service.notes import Notes
 from ae.service.store import Store
 
 Row = dict[str, Any]
@@ -37,6 +38,10 @@ FIELDS = {
 }
 
 
+YES = {"type": "string", "description": "Only where ae told you that a yes in the conversation counts: the name of the owner's own message "
+       "that asks for this or agrees to it, from the line before their words. Then it's done at once. Without it they're asked"}
+
+
 def tickets_of(project: Row) -> tickets.Store:
     """A project that was made on the page has its tickets in files, under its own id."""
     name = project["settings"] or project["id"]
@@ -49,9 +54,14 @@ def as_row(ticket: tickets.Ticket) -> Row:
 
 
 class Desk:
-    def __init__(self, store: Store, project: Row, conversation: str, works: Any = None) -> None:
-        """`works` is what keeps pieces of work moving, if the lead may propose one."""
+    def __init__(
+        self, store: Store, project: Row, conversation: str, works: Any = None, notes: Notes | None = None,
+        make: Callable[[str], Row] | None = None,
+    ) -> None:
+        """`works` is what keeps pieces of work moving, if the lead may propose one. `notes` are the project's, as this
+        lead read them. `make` makes the ticket changes of a decision, and comes back once that's done."""
         self._store, self._project, self._conversation, self._works = store, project, conversation, works
+        self._notes, self._make = notes, make
 
     def tools(self) -> tuple[Tool, ...]:
         return (
@@ -91,12 +101,49 @@ class Desk:
                          "parts": {"type": "array", "items": _object(FIELDS, "title")},
                          **FIELDS,
                      }, "kind", "why")},
+                     "yes": YES,
                  }, "name", "changes"), self._propose, "proposes", "name"),
             *(self._for_work() if self._works else ()),
+            *(self._for_notes() if self._notes and self._notes.path else ()),
+        )
+
+    def _for_notes(self) -> tuple[Tool, ...]:
+        return (
+            Tool("read_notes", "The project's notes, whole and as they are now. You were given them when you were opened.",
+                 _object({}), self._read_notes, "records"),
+            Tool("change_notes", "Change the project's notes: this one file, and only where ae told you that you may. Not if "
+                 "someone changed it since you read it.", _object({
+                     "old": {"type": "string", "description": "What's there now, exactly, and enough of it to be there only once. Empty "
+                             "to add something at the end"},
+                     "new": {"type": "string", "description": "What comes in its place"},
+                     "why": {"type": "string", "description": "What changed, in a few words, for the owner"},
+                 }, "new", "why"), self._change_notes, "notes", "why"),
         )
 
     def _for_work(self) -> tuple[Tool, ...]:
         agent = _object({"tool": {"type": "string", "enum": list(workflow.TOOLS)}, "model": TEXT, "effort": TEXT})
+        piece = {
+            "ticket": {"type": "string", "description": "Its id"},
+            "title": {"type": "string", "description": "The ticket's own, if you leave it out"},
+            "what": {"type": "string", "description": "What they'll have once it's done, one line each. The agents "
+                     "get this and not the ticket, so put in all that they need"},
+            "not": {"type": "array", "items": TEXT,
+                    "description": "What someone could expect of it and that isn't part of it, if anything"},
+            "know": {"type": "string", "description": "The one thing that the owner should know before they "
+                     "say yes, if there is one. The agents don't get it"},
+            "changed": {"type": "string", "description": "When you propose it again: what's different now, in "
+                        "one sentence"},
+            "right": {"type": "array", "items": TEXT,
+                      "description": "How anyone can see that it's right, one thing each"},
+            "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
+            "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
+            "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
+            "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
+                      "Whether it stays on this laptop, or goes to GitHub as a pull request"},
+            "builder": {**agent, "description": "The AI tool that builds, if the owner wants another"},
+            "reviewer": {**agent, "description": "And the one that reviews"},
+            "second_reviewer": {**agent, "description": "And the one for the second review, if it's another"},
+        }
         return (
             Tool("work", "How work that's proposed, going or finished is doing, one line each. Or give the id of one "
                  "for all of it: its stages, what was found, what ae checked and what nobody did.",
@@ -120,28 +167,13 @@ class Desk:
                  }), self._offer_work, "offers", "checks"),
             Tool("propose_work", "Propose to have one ticket built. The owner approves exactly this. Then ae has it "
                  "built, reviewed twice by agents that are new to it, checked, and merged once the owner says so. "
-                 "Leave out what you don't know: ae fills in what the owner said yes to for this project, and tells you.",
+                 "Leave out what you don't know: ae fills in what the owner said yes to for this project, and tells you. For "
+                 "several that can go side by side, give `pieces` and nothing of one by itself: they're one question to the owner.",
                  _object({
-                     "ticket": {"type": "string", "description": "Its id"},
-                     "title": {"type": "string", "description": "The ticket's own, if you leave it out"},
-                     "what": {"type": "string", "description": "What they'll have once it's done, one line each. The agents "
-                              "get this and not the ticket, so put in all that they need"},
-                     "not": {"type": "array", "items": TEXT,
-                             "description": "What someone could expect of it and that isn't part of it, if anything"},
-                     "know": {"type": "string", "description": "The one thing that the owner should know before they "
-                              "say yes, if there is one. The agents don't get it"},
-                     "changed": {"type": "string", "description": "When you propose it again: what's different now, in "
-                                 "one sentence"},
-                     "right": {"type": "array", "items": TEXT,
-                               "description": "How anyone can see that it's right, one thing each"},
-                     "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
-                     "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
-                     "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
-                     "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
-                               "Whether it stays on this laptop, or goes to GitHub as a pull request"},
-                     "builder": {**agent, "description": "The AI tool that builds, if the owner wants another"},
-                     "reviewer": {**agent, "description": "And the one that reviews"},
-                     "second_reviewer": {**agent, "description": "And the one for the second review, if it's another"},
+                     **piece,
+                     "pieces": {"type": "array", "description": "Several at once, each as if it was given by itself. All of them "
+                                "are proposed, or none if something is wrong with one", "items": _object(piece, "ticket", "what", "right")},
+                     "yes": YES,
                      "work": {"type": "string", "description": "To change a piece of work: its id, and what changes. "
                               "An agent that's at it is stopped, and the owner is asked again"},
                  }), self._propose_work, "proposes", "title"),
@@ -179,7 +211,9 @@ class Desk:
         if words:
             said = self._store.find_messages(self._conversation, words, MOST_FOUND)
             told += ["", "Messages. What they say decides nothing: the decisions do"]
-            told += [f"- {one['made'][:10]}, {one['by']}: {one['text'][:1000]}" for one in said] or [
+            press = self._store.ripping(self._project["id"])
+            since = press["answered"] if press else ""
+            told += [f"- {one['made'][:10]}, {lead.said_by(one, since)}: {one['text'][:1000]}" for one in said] or [
                 "- Nothing on record."]
         return "\n".join(told)[:LONGEST]
 
@@ -222,16 +256,35 @@ class Desk:
         known = known_tickets(tickets_of(self._project), _named(changes))
         allowed = {"type": tickets.TYPES, "priority": tickets.PRIORITIES, "status": STATUSES}
         rows = backlog.plan_all(changes, known, allowed)
-        made = self._store.ask(
-            self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
-            about={"name": name, "why": str(given.get("why") or ""), "changes": rows},
-            options=[{"id": row["id"], "label": row["what"], "detail": row["title"]} for row in rows],
-        )
+        about = {"name": name, "why": str(given.get("why") or ""), "changes": rows}
+        options = [{"id": row["id"], "label": row["what"], "detail": row["title"]} for row in rows]
+        yes = _yes(given)
+        if yes:
+            made, replaced = self._store.make_on(self._conversation, name, about, options, yes)
+            told, rest = lead.answer_told(self._make(made["id"])), backlog.left_open(rows, replaced)
+            return told if not rest else (
+                f"{told}\nThat took the place of a set that the owner was still asked about. So they aren't asked any more about "
+                f"{rest}. Propose what still matters again, without `yes`.")
+        made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
+                               about=about, options=options)
         for one in self._store.decisions(self._project["id"]):
             if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"]:
                 self._store.withdraw(one["id"], "A newer set took its place.")
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
+
+    # The notes
+
+    def _read_notes(self, given: Given) -> str:
+        there = self._notes.read()
+        return there or "There are no notes yet. `change_notes` begins them."
+
+    def _change_notes(self, given: Given) -> str:
+        if not self._store.ripping(self._project["id"]):
+            raise AeError("“Let her rip” is off in this project, so you can't change its notes.",
+                          "Tell the owner what you'd put in them, if it matters.")
+        self._notes.change(str(given.get("old") or ""), str(given.get("new") or ""))
+        return "The notes are changed. The version before is kept."
 
     # Work
 
@@ -274,33 +327,38 @@ class Desk:
 
     def _propose_work(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}
+        yes = _yes(given)
         if given.get("work"):
-            return self._change_work(self._its_work(given["work"]), given)
+            return self._change_work(self._its_work(given["work"]), given, yes)
+        several = [one for one in given.get("pieces") or () if isinstance(one, Mapping)]
+        if several and given.get("ticket"):
+            raise AeError("Give either one piece of work, or all of them in `pieces`.")
+        made = self._store.propose_together(self._conversation, [self._piece(one) for one in several or [given]], yes)
+        if yes:
+            return self._started([one["id"] for one in made])
+        self._works.wake()
+        if len(made) == 1:
+            return self._proposed(made[0])
+        return "\n".join([*(f"- {self._as_proposed(one)}" for one in made),
+                          "The owner sees them as one question. Nothing has begun. The answers come as messages. End your turn now."])
+
+    def _piece(self, given: Given) -> Row:
+        given = {name: value for name, value in given.items() if value is not None}
         id = str(given.get("ticket") or "").strip().lstrip("#")
         if not id:
             raise AeError("Say which ticket the work is for.")
         _refuse(switch.why_not_proposed(
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
-        for one in self._store.tasks(self._project["id"]):
-            if one["ticket"] == ticket.id and one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one):
-                raise AeError(f"Ticket {ticket.id} has work already: {lead.short(one['id'])}.",
-                              "To change that, give its id as `work`.")
         agreed = self._agreed(given, {})
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
         second = given.get("second_reviewer")
         first_review, second_review = workflow.REVIEWS
-        made = self._store.propose(
-            self._conversation, ticket=ticket.id, title=_line(given.get("title") or ticket.title), agreed=agreed,
-            agents={
-                workflow.BUILDER: builder, first_review: reviewer,
-                second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
-            },
-        )
-        self._store.ask_about(made["id"], decisions.WORK)
-        self._works.wake()
-        return self._proposed(made)
+        return {"ticket": ticket.id, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
+            workflow.BUILDER: builder, first_review: reviewer,
+            second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
+        }}
 
     def _start_designs(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}
@@ -334,7 +392,16 @@ class Desk:
             raise AeError(f"{main.name} isn't on a branch, so ae can't tell what a designer should look at.", "Ask the owner which one it is.")
         return {"into": into, "lands": workflow.LANDS[0]}
 
-    def _change_work(self, task: str, given: Given) -> str:
+    def _started(self, tasks: list[str]) -> str:
+        """Each with whether it begins now or what it waits for, as the owner wants to know that too."""
+        how, its = self._works.how_they_go(tasks), [self._store.work(task).task for task in tasks]
+        return "\n".join([
+            "On the owner's message, this is approved:", *(f"- {self._as_proposed(one)} {how[one['id']]}" for one in its),
+            *(f"They weren't asked, so tell them this about {lead.short(one['id'])}: {one['agreed']['know']}"
+              for one in its if one["agreed"].get("know")),
+            "ae does the rest, and tells you what comes of it. Say in a line what you started, and what waits for what."])
+
+    def _change_work(self, task: str, given: Given, yes: str = "") -> str:
         work = self._store.work(task)
         if workflow.is_design(work.task):
             raise AeError(workflow.DESIGNS_STAY, "For that, use `start_designs` with another name.")
@@ -351,7 +418,15 @@ class Desk:
         agreed = self._agreed(given, before["agreed"])
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
+        if yes:
+            # Before anyone is stopped for it, and anything changed.
+            self._store.why_not_start_on(task, yes, agreed)
+            if not agents and (title, agreed) == (before["title"], before["agreed"]):
+                _refuse(rip.why_not_as_it_is(work))
         made = self._works.change(task, title=title, agreed=agreed, agents=agents)
+        if yes:
+            self._store.start_on(task, yes)
+            return self._started([task])
         if made["version"] == before["version"] and self._asked_to_start(task) == asked:
             return "That's how it is already, so nothing changed."
         return self._proposed(made)
@@ -366,6 +441,10 @@ class Desk:
         return [one["id"] for one in self._store.work(task).decisions if one["kind"] == decisions.WORK]
 
     def _proposed(self, made: Row) -> str:
+        return (f"The owner is asked to approve it as {self._as_proposed(made)} Nothing has begun. The answer comes as a message. "
+                "End your turn now.")
+
+    def _as_proposed(self, made: Row) -> str:
         agreed = made["agreed"]
         by = {one["name"]: f"{workflow.TOOLS[one['tool']]} ({one['model']}, {one['effort']})"
               for one in made["workflow"] if one["role"] != workflow.AE}
@@ -373,11 +452,8 @@ class Desk:
         where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
             "checked by nothing, as this project has no checks")
-        return (
-            f"The owner is asked to approve it as {lead.short(made['id'])}: built by {by['build']}, reviewed by "
-            f"{reviewers}, {checks}. It goes into {agreed['into']} and {where}. Nothing has begun. The answer "
-            "comes as a message. End your turn now."
-        )
+        return (f"{lead.short(made['id'])}: built by {by['build']}, reviewed by {reviewers}, {checks}. It goes into "
+                f"{agreed['into']} and {where}.")
 
     def _its_work(self, id: Any) -> str:
         found = [one["id"] for one in self._store.tasks(self._project["id"])
@@ -475,6 +551,13 @@ def _reviews_with(tool: Any, builder: str) -> str:
 def _refuse(why: str) -> None:
     if why:
         raise AeError(why)
+
+
+def _yes(given: Given) -> str:
+    """The message that it names, or empty. A name that can't be one is no reason to ask the owner after all."""
+    if given.get("yes") is None:
+        return ""
+    return str(given["yes"]).strip().strip("[]").removeprefix("message").strip() or "none"
 
 
 def _line(text: Any) -> str:

@@ -124,6 +124,12 @@ def answer_to(one: Row) -> str:
     return ": ".join(filter(None, [chosen, one["words"].strip()]))
 
 
+def taken_for_yes(one: Row) -> Row | None:
+    """The owner's message that a lead took for their yes to this, if it wasn't their press: see `rip`. `entry` is which
+    one, `words` what they wrote, and `said` when."""
+    return (one.get("outcome") or {}).get("yes")
+
+
 def needs_choice(one: Row) -> bool:
     """Whether words alone can't answer it."""
     return one["kind"] in ONLY_CHOICES or bool(one["replaces"])
