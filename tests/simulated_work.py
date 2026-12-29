@@ -15,7 +15,7 @@ from ae import sessions, tickets
 from ae.rules import switch, workflow
 from ae.service import times
 from ae.service.desk import tickets_of
-from ae.service.store import Store
+from ae.service.store import Store, _now
 from ae.service.work import Works
 
 AGREED = {
@@ -40,6 +40,12 @@ def switched_on(store, chat, agreed, **outcome):
     store.answer(asked, ["yes"])
     store.outcome(asked, "try", {"state": "passed", "seconds": 1.0, **outcome})
     return asked
+
+
+def a_moment_later():
+    """What comes next is on record as later. A yes in the same millisecond as the press that lets it count is refused."""
+    then = _now()
+    patience.until(lambda: _now() > then, _now, _now, "the clock")
 
 
 def how_far(store, works, task):

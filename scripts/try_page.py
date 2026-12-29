@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,8 @@ STATES = {
     "landing": "The merge goes on: GitHub, which is made up here, is at its checks. With --still it stays at 3 of 6",
     "merged": "Merged and tidied up",
     "rip": '"Let her rip" is on: work goes on, and merges by itself',
+    "together": "Three small things in one question, and one press starts all of them",
+    "agreed": '"Let her rip" is on, and the lead starts three small things on your message. One waits for another',
     "redmain": "The same, but main is broken, so you're asked before the merge",
     "ripped": "The same, once it merged by itself after one more look",
     "untidy": "Merged, but not all tidied up",
@@ -240,6 +243,9 @@ SEVERAL = [
     ("recipe-box", "Round the grams", "", False), ("tide-tables", "Show the moon", "", False),
     ("harbor-shop", "Shorter words at the checkout", "src/shop/checkout.js", False), ("harbor-shop", "Bigger pictures", "", False),
 ]
+# In `together` and `agreed`: the title and what it changes.
+SMALL = [("Bigger pictures", "src/shop/pictures.js"), ("Shorter words at the checkout", "src/shop/checkout.js"),
+         ("A total that stays in view", "src/shop/checkout.js")]
 ALWAYS_OUT = {"unchecked": ["A real payment. The tests use a pretend one."]}
 # What each says that it didn't check, and how the last reviewer puts that together: by its number, in the order they said it.
 LEFT_OUT = {
@@ -544,6 +550,15 @@ class World:
             session._did(id, True)
             worked, told = session.uses("offer_work", **OFFERS.get(self.state, OFFERS["switch"]))
             return self._says(session, "**I've asked you to switch it on.** I found how it's checked in its files." if worked else told)
+        if "do them all" in said:
+            name = re.search(r"message ([0-9a-f]{8})\]", text)
+            yes = {"yes": name[1]} if name else {}
+            _, told = session.uses("propose_tickets", name="Three small things", **yes, changes=[
+                {"kind": "add", "title": title, "why": "You asked for it.", "touches": touches} for title, touches in SMALL])
+            worked, told = session.uses("propose_work", **yes, pieces=[small_piece(title, id) for (title, _), id in zip(
+                SMALL, re.findall(r"made as (\w+)", told))])
+            return self._says(session, "**All three are started.** The total waits for the shorter words, as both change the checkout."
+                              if worked else told)
         if project == "harbor-shop" and ("build" in said or "leave out" in said or "ready to start" in said):
             tasks = [one for one in self.store.tasks() if one["state"] == "proposed"]
             session._doing(id, "tickets", "1")
@@ -759,6 +774,11 @@ def show_from_before(folder: Path) -> None:
     store.new(tickets.Draft("Plan a week of meals", text="As agreed: `docs/drawings/2-week-of-meals/v1a.html`.", status="ready"))
 
 
+def small_piece(title: str, id: str) -> dict:
+    return {"ticket": id, "title": title, "what": f"- {title}, on every page that has it.\n- Nothing else looks different.",
+            "right": ["Open the shop, and look."]}
+
+
 def show_health(store, talk: str) -> None:
     """Two weeks of work, only as far as times go."""
     from datetime import datetime, timedelta, timezone
@@ -901,6 +921,23 @@ class Drives:
             if state == "stuck":
                 self.answer("switch", "yes")
                 self.until(lambda: self.store.state()["switches"][0]["outcome"].get("try", {}).get("state") == "failed", "the try")
+            return self.world.arrived()
+        if state in ("together", "agreed"):
+            talk = self.talk("harbor-shop")
+            if state == "agreed":
+                self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "harbor-shop"), True)
+                self.world.fast = False  # or it's merged before you see it
+                self.says("harbor-shop", "Three small things: bigger pictures, shorter words at the checkout, and a total that stays "
+                          "in view. Do them all.")
+                self.until(lambda: len([one for one in self.tasks() if one["state"] == "going"]) == 2, "two of them")
+            else:
+                shop = tickets.open_store("harbor-shop", settings.ProjectSettings(local_main="main"))
+                self.store.propose_together(talk, [{
+                    "ticket": one.id, "title": one.title, "agents": AGENTS, "agreed": {
+                        **{name: value for name, value in small_piece(one.title, "").items() if name in ("what", "right")},
+                        "checks": WORK["checks"], "leaves_out": "", "lands": "laptop", "repo": "harbor-shop", "into": "main"}}
+                    for one in [shop.new(tickets.Draft(title, touches=touches)) for title, touches in SMALL]])
+                self.until(lambda: len(self.open("work")) == 3, "the question")
             return self.world.arrived()
         self.says("harbor-shop", "Is the plastic one ready to start?")
         self.question("work")

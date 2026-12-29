@@ -2,7 +2,7 @@
 // touches nothing outside itself. The words are ae's own, with the project's name and the title of the work. What a file
 // or an agent says is never in one, as an alert also shows on a locked screen.
 
-import { inOneLine, many, trouble, tried } from './rules.js';
+import { inOne, inOneLine, many, trouble, tried } from './rules.js';
 import { keyOf, nameOf, quiet, whyHeld } from './work-rules.js';
 
 /** The kinds, each with a switch of its own. `on` is how it begins. */
@@ -47,8 +47,10 @@ export function happened({ projects, conversations, sessions, decisions, works, 
     const task = taskOf(one), work = works.get(task);
     if (one.state === 'open') {
       if ((task && !work && one.kind !== 'work') || quiet(one, work)) continue; // without its work nobody can tell yet what it is
+      const beside = one.kind === 'work' ? inOne(one, all) : [];
+      if (beside.length && beside[0] !== one) continue; // it's one question
       const kind = mainBroke(one) ? 'main' : { merge: one.about.fits ? 'merge' : 'stuck', held: 'stuck' }[one.kind] || 'you';
-      add(`asks ${one.id}`, kind, work?.task.conversation || one.conversation, asks(one, work, roleOf(one)), { at: Date.parse(one.asked), task: one.kind === 'work' ? '' : task, key: keyOf(one), open: true });
+      add(`asks ${one.id}`, kind, work?.task.conversation || one.conversation, beside.length ? `Build ${beside.length} things? They need your yes.` : asks(one, work, roleOf(one)), { at: Date.parse(one.asked), task: one.kind === 'work' ? '' : task, key: keyOf(one), open: true });
     } else if (one.kind === 'switch' && one.choices?.[0] === 'yes' && tried(one) === 'failed') add(`tried ${one.id} ${one.outcome.try.at}`, 'stuck', one.conversation, 'The project\'s checks failed when ae tried them. No new work can begin.', { at: Date.parse(one.outcome.try.at) });
   }
   for (const { task, stages } of works.values()) {
@@ -80,7 +82,7 @@ const stageName = (stage) => { const name = nameOf(stage.name); return name.char
 function answer(entries, session, decisions) {
   if (!session || ['working', 'starting'].includes(session.state)) return null;
   const asked = entries.findLast((one) => one.kind === 'message' && one.by === 'owner' && one.state === 'done');
-  const chose = decisions.filter((one) => one.state === 'answered' && ['question', 'permission', 'tickets'].includes(one.kind)).sort((a, b) => a.answered.localeCompare(b.answered)).at(-1);
+  const chose = decisions.filter((one) => one.state === 'answered' && ['question', 'permission', 'tickets'].includes(one.kind) && !one.outcome?.yes).sort((a, b) => a.answered.localeCompare(b.answered)).at(-1);
   const later = chose && (!asked || chose.answered > asked.made);
   if (!asked && !chose) return null;
   const since = entries.filter((one) => (later ? one.made > chose.answered : one.place > asked.place)), last = since.findLast((one) => one.by === 'lead' && one.kind === 'message' || one.kind === 'note' && one.session);

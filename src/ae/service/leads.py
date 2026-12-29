@@ -23,6 +23,7 @@ from ae.rules import commands, decisions, going, lead, plainly, reading, rip, se
 from ae.service import Runner, held, making, opened, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
+from ae.service.notes import Notes
 from ae.service.store import Store
 from ae.status import STOPPED
 
@@ -201,6 +202,7 @@ class Lead:
         self._held_until = until or 0.0
         self._has_place = ExitStack()
         self._making = threading.Lock()
+        self._in_hand: set[str] = set()  # ticket changes that it waits for itself, so it's told with those and not again
         self._threads: list[threading.Thread] = []
         self._run(self._work)
 
@@ -285,6 +287,23 @@ class Lead:
             self.wake(again=True)
 
         self._run(run)
+
+    def _make_now(self, decision: str) -> Row:
+        """For its own tool, which waits for it. If ae ends in between, the next start makes the rest and tells the lead."""
+        with self._lock:
+            self._in_hand.add(decision)
+        try:
+            with self._making:
+                if self._closing:
+                    raise AeError("ae is stopping.", "What's left is made once it's back, and you're told.")
+                made = making.make(self._store, tickets_of(self._project()), decision)
+            with self._lock:
+                self._store.told(decision)
+            return made
+        finally:
+            with self._lock:
+                self._in_hand.discard(decision)
+            self.wake()
 
     def closing(self) -> None:
         with self._new:
@@ -414,7 +433,7 @@ class Lead:
                 told += lead.opened(folders) or [lead.NONE_OPEN]
             told_rips = self._told_rips
             told += self._says_rips()
-            text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told + self._in_words(work))
+            text = lead.together([one["text"] for one in words], names=self._names(words), news=[lead.GO_ON] * self._cut_off + told + self._in_words(work))
             self._told, self._spoke, self._busy = _ids(words, news, work), False, True
             self._goes_on = self._cut_off
             self._cut_off, self._used, self._tell_open = False, True, False
@@ -450,7 +469,7 @@ class Lead:
             id = sessions.new_id()
             self._passed[id] = _ids(words, news, work)
             try:
-                self._session.send(lead.together([one["text"] for one in words], told), id)
+                self._session.send(lead.together([one["text"] for one in words], told, self._names(words)), id)
             except sessions.Over:
                 del self._passed[id]  # `Ended` comes next
             except AeError:
@@ -464,6 +483,10 @@ class Lead:
             return []
         self._told_rips = rips
         return [rip.told(rips, self._holds)]
+
+    def _names(self, words: list[Row]) -> list[str]:
+        """What it calls the owner's messages by, while a yes in one of them counts. After `_says_rips`, which explains it."""
+        return [one["id"] for one in words] if self._told_rips else []
 
     def _has(self, told: Told) -> None:
         for one in told.words:
@@ -506,7 +529,7 @@ class Lead:
             passed = {id for one in self._passed.values() for id in one.answers}
             return [
                 one for one in self._store.untold(self._conversation)
-                if one["id"] not in passed and (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+                if one["id"] not in passed and one["id"] not in self._in_hand and (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
                 and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
                          and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
             ]
@@ -523,17 +546,17 @@ class Lead:
         self._holds = held.can() and tool.runs_instead  # the owner may choose another tool while this one is open
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
-        kept, may_read, rips = chosen.for_tool(name), self._opened(project), self._rips()
+        kept, may_read, rips, notes = chosen.for_tool(name), self._opened(project), self._rips(), Notes(project)
         secrets_in = tuple(dict.fromkeys(one.resolve() for one in (folder, *self._folders(project))))
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
             model=kept.everyday.model, effort=kept.everyday.effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
-                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
-                self._store.briefing(row["id"]) or self._briefing(), *_notes(project),
+                lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works), rips),
+                self._store.briefing(row["id"]) or self._briefing(), *_in_words(notes),
                 *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), *([rip.told(True, self._holds)] if rips else [])]),
-            tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
+            tools=Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,
@@ -584,6 +607,7 @@ class Lead:
             project["name"], self._store.decisions(project["id"]), open_tickets,
             self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
             in_lines(self._store, project["id"]) if self._leads.works else None,
+            (self._store.ripping(project["id"]) or {}).get("answered", ""),
         )
 
     def _end_session(self) -> None:
@@ -950,17 +974,13 @@ def _ids(*rows: Sequence[Row]) -> Told:
     return Told(*([one["id"] for one in some] for some in rows))
 
 
-def _notes(project: Row) -> list[str]:
+def _in_words(notes: Notes) -> list[str]:
     """The project's notes as they are now, for each time that a lead is opened. So it needn't look them up."""
-    if not project["settings"]:
-        return []
-    path = settings.project_notes_path(project["settings"])
     try:
-        return [lead.notes(path.read_text(encoding="utf-8-sig", errors="replace"), str(path))]
-    except FileNotFoundError:
-        return []
+        there = notes.read()
     except OSError as error:
-        return [lead.notes("", str(path), str(error))]
+        return [lead.notes("", str(notes.path), str(error))]
+    return [] if there is None else [lead.notes(there, str(notes.path))]
 
 
 class Places:

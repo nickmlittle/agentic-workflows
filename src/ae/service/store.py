@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions, designs, going, rip, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, going, rip, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -98,6 +98,7 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
+LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
 
 class Store:
@@ -601,6 +602,92 @@ class Store:
                 pick_why="", state="answered", why="", choices=[choice], words="", asked=now, answered=now, told=now,
             )
 
+    # A yes in the talk, while that's on. The lead only says which message it was: see `ae.rules.rip`.
+
+    def propose_together(self, conversation: str, pieces: Sequence[Mapping[str, Any]], yes: str = "") -> list[Row]:
+        """Pieces of work, each as `propose` takes it: all of them or none. Each has a question of its own, as a yes is
+        only for exactly that. The page shows them as one. With a `yes`, a message of the owner's, they're approved."""
+        with self._change():
+            made = []
+            for piece in pieces:
+                self._no_work_yet(self._one("conversation", conversation)["project"], piece["ticket"])
+                made.append(self.propose(conversation, **piece))
+            together = uuid.uuid4().hex
+            for one in made:
+                asked = self.ask_about(one["id"], decisions.WORK)
+                if yes:
+                    self.start_on(one["id"], yes)
+                elif len(made) > 1:
+                    self.outcome(asked["id"], "together", together)
+            return made
+
+    def _no_work_yet(self, project: str, ticket: str) -> None:
+        its = self._all("task", "project = ? AND ticket = ?", project, ticket)
+        going = next((one for one in its if one["state"] in (workflow.PROPOSED, workflow.GOING)), None)
+        if going:
+            raise AeError(f"Ticket {ticket} has work already: {going['id'][:8]}.", "To change that, give its id as `work`.")
+
+    def _still_counts(self, project: str, ticket: str, said: Row) -> None:
+        """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
+        owner decided about it later goes before what they had written."""
+        for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
+            about = self._all("decision", "task = ?", task["id"])
+            _refuse(rip.why_not_again(task, about, said))
+
+    def why_not_start_on(self, task: str, yes: str, agreed: Row) -> None:
+        """Raises if `start_on` would once the work is changed to that."""
+        with self._reading():
+            work = self._work(task)
+            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes))
+            _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
+
+    def start_on(self, task: str, yes: str) -> Row:
+        """The owner agreed to this in the talk, says the lead. So it's approved exactly as it's proposed now."""
+        with self._change():
+            work = self._work(task)
+            said = self._yes(work.task["conversation"], yes)
+            self._still_counts(work.task["project"], work.task["ticket"], said)
+            _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
+            _refuse(workflow.why_not_about(work, decisions.WORK))
+            asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
+                          and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
+            return self._taken_for_yes(asked, [decisions.YES], said)
+
+    def make_on(
+        self, conversation: str, name: str, about: Row, options: Sequence[Mapping[str, str]], yes: str
+    ) -> tuple[Row, list[Row]]:
+        """The same for a set of ticket changes: all in it. Whoever makes them says so with `told`.
+
+        Also gives the open sets whose place it took, as those are partly for the same. That's in the same go, so that a
+        press on one of them comes before this and counts, or finds it closed."""
+        with self._change():
+            said = self._yes(conversation, yes)
+            sets = self._all("decision", "conversation = ? AND kind = ?", conversation, decisions.TICKETS)
+            _refuse(backlog.made_before(about["changes"], [
+                one for one in sets if (decisions.taken_for_yes(one) or {}).get("entry") == said["entry"]]))
+            _refuse(backlog.chosen_since(about["changes"], [
+                one for one in sets if one["state"] == "answered" and not decisions.taken_for_yes(one)
+                and one["answered"] >= said["said"]]))
+            replaced = [self.withdraw(one["id"], "A newer set took its place.") for one in sets
+                        if one["state"] == "open" and backlog.in_both(about["changes"], one["about"]["changes"])]
+            asked = self.ask(conversation, name, kind=decisions.TICKETS, many=True, about=about, options=options)
+            return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False), replaced
+
+    def _yes(self, conversation: str, message: str) -> Row:
+        """The owner's message that it names, as it's kept with what it starts."""
+        press = self._ripping(self._one("conversation", conversation)["project"])
+        mine = "conversation = ? AND kind = 'message' AND by = 'owner'"
+        lead = not self._one("conversation", conversation)["attempt"] and len(message) >= rip.SHORTEST
+        found = self._all("entry", f"{mine} AND substr(id, 1, ?) = ?", conversation, len(message), message) if lead else []
+        _refuse(rip.why_no_yes(press, found))
+        return {"entry": found[0]["id"], "words": found[0]["text"][:LONGEST_YES], "said": found[0]["made"]}
+
+    def _taken_for_yes(self, asked: Row, choices: list[str], said: Row, told: bool = True) -> Row:
+        """It says so for good, and never that they pressed anything. The words aren't an addition of theirs either."""
+        now = _now()
+        return self._put("decision", asked["id"], state="answered", choices=choices, words="", answered=now,
+                         told=now if told else None, outcome={**asked["outcome"], "yes": said})
+
     def _last_press(self, project: str) -> Row | None:
         return next(reversed(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)), None)
 
@@ -939,6 +1026,9 @@ class Store:
                 about=workflow.about(work, kind), options=workflow.options(work, kind, ways), pick=pick,
                 pick_why=pick_why,
             )
+            before = [one for one in work.decisions if one["kind"] == decisions.WORK]
+            if kind == decisions.WORK and before and before[-1]["outcome"].get("together") and _same_but_who(before[-1], asked):
+                asked = self.outcome(asked["id"], "together", before[-1]["outcome"]["together"])
             if kind in decisions.AES_OWN and going.is_news(work, kind):
                 self._is_news(work.task, kind, asked["id"])
             return asked
@@ -1120,8 +1210,12 @@ class Store:
         if not why.strip():
             raise AeError("Say why it's held.")
         with self._change():
-            _refuse_if_over(self._work(task))
+            work = self._work(task)
+            _refuse_if_over(work)
             held = self._put("task", task, held=why)
+            asked = [one for one in work.decisions if one["kind"] == decisions.WORK]
+            if asked:  # when, as what the owner wrote before that can't start it again: see `rip.why_not_again`
+                self.outcome(asked[-1]["id"], "stopped", _now())
             self._close_questions(task)
             return held
 
@@ -1644,6 +1738,13 @@ def _now() -> str:
     """As all times are kept. They sort as text."""
     now = datetime.now(timezone.utc)
     return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03}Z"
+
+
+def _same_but_who(one: Row, other: Row) -> bool:
+    """Whether two questions are about the same work, whoever does it. The page has the same: `sameProposal`."""
+    first, second = ({name: value for name, value in each["about"]["agreed"].items() if name not in ("network", "changed")}
+                     for each in (one, other))
+    return first == second and one["about"]["title"] == other["about"]["title"]
 
 
 def _refuse(why: str) -> None:
