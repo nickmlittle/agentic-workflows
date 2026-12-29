@@ -498,11 +498,15 @@ class Claude(Agent):
     def do_helper(self, _):
         id, own = self.new("action"), self.new("action")
         self.uses(id, "Agent", {"description": "Look around", "prompt": "Look"})
+        self.put({"type": "system", "subtype": "task_started", "task_id": f"a{id}", "tool_use_id": id,
+                  "description": "Look around", "task_type": "local_agent"})
         self.put({"type": "assistant", "parent_tool_use_id": id, "message": {
             "id": "msg_h", "model": "standin", "role": "assistant", "content": [
                 {"type": "text", "text": "a helper's own words"},
                 {"type": "tool_use", "id": own, "name": "Read", "input": {"file_path": "x"}}]}})
         self.used_it(own, "", parent=id)
+        # In the real one, 2.1.358, its end comes before what it gave back.
+        self.put({"type": "system", "subtype": "task_updated", "task_id": f"a{id}", "patch": {"status": "completed"}})
         self.used_it(id, [{"type": "text", "text": "looked"}])
 
     def do_aside(self, command):

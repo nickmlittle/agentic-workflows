@@ -35,6 +35,7 @@ IDLE = 15 * 60  # seconds, before a lead that does nothing is ended. The next me
 UNUSED = 2 * 60  # the same for one that was only got ready
 UNTIL_ASKED = float("inf")
 TOGETHER = 5  # seconds. What happens with the work within these is told as one message, as each costs a turn
+REPORTS = 10  # seconds after a helper is over, in which the lead begins a turn about that by itself, unless it was stopped
 NOT_HEARD = 30  # seconds after a turn, before a lead that never took in what was passed on in it is started again
 LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
@@ -181,6 +182,7 @@ class Lead:
         self._asks: set[str] = set()  # the questions that it still waits for itself
         self._busy = False
         self._since = leads.clock()  # it's idle
+        self._reports_until = 0.0  # by then it has begun to tell what its helper found, if it does
         self._told = Told([], [], [])  # in this turn
         self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
         self._unheard: dict[str, float] = {}  # of those, when the first turn ended without it
@@ -363,6 +365,7 @@ class Lead:
         if self._session and not self._busy:
             if not self._session.has_helpers():
                 ends.append(self._since + self._idle_for())
+                ends += [self._reports_until] if self._reports_until > now else []
             ends.extend(since + NOT_HEARD for since in self._unheard.values())
         if self._tell_at > self._looked:  # if it was past by then, whatever kept it from being told has its own end
             ends.append(self._tell_at)
@@ -416,14 +419,18 @@ class Lead:
         elif step in (lead.START, lead.RESUME):
             self._open(project, folder, row)
             self.wake()
-        elif self._session and not self._busy and self._leads.clock() - self._since >= self._idle_for():
-            if not self._session.has_helpers():  # it's told by itself when they're done. The page shows them, with Stop
+        elif (session := self._session) and not self._busy and self._leads.clock() - self._since >= self._idle_for():
+            if not session.has_helpers():  # it's told by itself when they're done. The page shows them, with Stop
                 self._end_session()
 
     def _other_folders(self, folders: Sequence[str]) -> bool:
         """Whether its session has to be started again for the folders that are open now. Not while a helper is at work, as
-        that would end it. Until then it's as in the turn in which one is opened: ae answers for each look in there."""
-        return self._session is not None and self._open_for != frozenset(folders) and not self._session.has_helpers()
+        that would end it, or before the lead has told what it found. Until then it's as in the turn in which one is opened:
+        ae answers for each look in there."""
+        session = self._session  # it can end meanwhile
+        if session is None or self._open_for == frozenset(folders):
+            return False
+        return not session.has_helpers() and self._leads.clock() >= self._reports_until
 
     def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
@@ -739,9 +746,10 @@ class Lead:
             self._spoke = True
         elif isinstance(event, sessions.Did) and not self._busy:  # a helper that went on after the turn is over
             self._since = self._leads.clock()
+            self._reports_until = self._since + REPORTS
             self.wake()
         elif isinstance(event, sessions.TurnEnded):
-            self._busy, self._since = False, self._leads.clock()
+            self._busy, self._since, self._reports_until = False, self._leads.clock(), 0.0
             for id in self._passed:
                 self._unheard.setdefault(id, self._since)
             if event.how in (sessions.LIMIT, sessions.SIGNED_OUT):

@@ -701,7 +701,8 @@ def test_a_helpers_question_goes_when_its_session_does(bench, helped):
     bench.until(lambda: bench.store.decision(one["id"])["state"] == "withdrawn", "its end")
 
 
-def test_a_folder_opened_on_a_helpers_question_does_not_end_the_helper(bench, shop):
+@pytest.mark.parametrize("reports", [True, False])
+def test_a_folder_opened_on_a_helpers_question_ends_neither_the_helper_nor_its_report(bench, shop, reports):
     private = shop.parent / "private"
     private.mkdir()
     (private / "costs.md").write_text("30", encoding="utf-8")
@@ -725,7 +726,18 @@ def test_a_folder_opened_on_a_helpers_question_does_not_end_the_helper(bench, sh
     bench.hears(chat, "Go on")
     bench.idle()
     assert [yes for _, yes, _ in session.answered] == [True] and len(bench.tool.opened) == 1
-    session.over()  # and the next one is started with that folder's rules, and told of it
+    session.over()
+    bench.until(lambda: helps(bench, chat) == ["done"], "the helper's end")
+    bench.leads._of(chat)._step()  # the lead's own turn about it only begins a moment later
+    assert not session._over.is_set()
+    if reports:
+        session._turn_begins()
+        session.says("It costs 30")
+        bench.hears(chat, "It costs 30")
+    else:  # such as after a stop
+        bench.now += leads_file.REPORTS
+        bench.leads._of(chat).wake()
+    bench.until(session._over.is_set, "its end")  # and the next one is started with that folder's rules, and told of it
     bench.say(chat, "And now?")
     bench.hears(chat, "And now?")
     assert len(bench.tool.opened) == 2 and "opened these folders" in bench.tool.last.got[-1]

@@ -79,7 +79,9 @@ class TestClaude(SessionContract):
         agent.session.interrupt()
         assert agent.until("settled") == sessions.Settled(asks.id, "dropped")
         assert not agent.until("did").worked and not agent.session.has_helpers()
-        assert agent.hears("say hello") == "hello"  # and the next turn isn't stopped for it
+        assert agent.hears("say hello") == "hello"
+        ends = [event.how for event in agent.heard if event.kind == "turn_ended"]
+        assert ends == ["finished", "finished"]  # so the next turn isn't stopped for it
 
     def test_a_helper_is_over_when_its_session_is(self, open):
         agent = open()
@@ -87,6 +89,11 @@ class TestClaude(SessionContract):
         agent.until("turn_ended")
         agent.session.stop()
         assert [event.kind for event in agent.rest()][-3:] == ["settled", "did", "ended"]
+
+    def test_a_helper_that_it_waits_for_gives_back_what_it_found_and_is_over_then(self, open):
+        agent = open()
+        did = agent_only(agent.turn("helper"), "did")
+        assert did.worked and did.output == "looked" and not agent.session.has_helpers()
 
     def test_its_own_question_is_from_no_helper(self, open):
         assert agent_only(open().turn("run echo one"), "asks").helper is None
