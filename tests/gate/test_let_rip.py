@@ -285,3 +285,44 @@ def test_the_lead_is_told_when_it_changes_and_when_it_starts(bench, lead, ours, 
     bench.say(chat, "Still?")
     bench.until(lambda: len(lead.got) == 4, "the fourth message")
     assert rip.told(False) in lead.got[3]
+
+
+@HELD
+def test_what_is_passed_on_while_it_works_says_that_it_changed_since(bench, lead, holds):
+    chat, on = bench.chats["Shop"], rip.told(True, holds)
+    rips(bench)
+    bench.say(chat, "Go and look")
+    bench.until(lambda: "Go and look" in lead.got[-1], "the words in the middle of its turn")
+    assert on in lead.got[-1] and lead.got[-1].endswith("[from the owner]\n\nGo and look")  # it's ae that says so
+    bench.say(chat, "At the tests too")
+    bench.until(lambda: "At the tests too" in lead.got[-1], "more words")
+    assert on not in lead.got[-1]  # once
+    rips(bench, False)
+    lead.hears()
+    lead.says("Done")
+    bench.say(chat, "And now?")
+    bench.until(lambda: "And now?" in lead.got[-1], "the next turn")
+    assert rip.told(False) in lead.got[-1]
+
+
+@HELD
+def test_one_that_never_heard_of_it_is_told_from_the_start(bench, lead, holds):
+    rips(bench)
+    bench.say(bench.chats["Shop"], "Go and look")
+    bench.until(lambda: "Go and look" in lead.got[-1], "the words in the middle of its turn")
+    lead.crashes()
+    bench.until(lambda: len(bench.tool.opened) == 2 and bench.tool.last.got, "the next one")
+    assert rip.told(True, holds) in bench.tool.last.start.instructions and "Go and look" in bench.tool.last.got[0]
+    assert rip.told(True, holds) not in bench.tool.last.got[0]
+
+
+@HELD
+def test_a_no_while_it_is_on_says_that_it_is_from_ae(bench, lead, ours, monkeypatch):
+    """Codex gets it as a message, and would take it for the owner's."""
+    given, really = [], lead._answer
+    monkeypatch.setattr(lead, "_answer", lambda asks, answer: (given.append(answer), really(asks, answer)))
+    rips(bench)
+    asked(bench, lead, str(ours / "keys" / ".env"), sessions.READ)
+    asked(bench, lead, "x", sessions.SEARCH, where=str(ours / "keys"))
+    asked(bench, lead, "npm test", usual=False)
+    assert len(given) == 3 and all(one.yes is False and one.note and one.from_ae for one in given)

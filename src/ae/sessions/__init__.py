@@ -186,6 +186,7 @@ class Answer:
 
     yes: bool | None = None
     note: str = ""  # with a no: why, or what to do instead
+    from_ae: bool = False  # nobody asked the owner, so the note isn't their words
     place: str = ""  # with a yes to reading or searching: where that really is, so that no link is followed
     instead: str = ""  # with a yes to a command: what runs in its place. Only for a tool that `runs_instead`
     # Question -> the labels chosen, or the owner's own words.
@@ -216,6 +217,14 @@ class TurnBegan(Event):
     """It's at work. It can begin by itself too, such as when something it left running ends."""
 
     kind = "turn_began"
+
+
+@dataclass(frozen=True)
+class Heard(Event):
+    """It has what was sent with this id. One that came while it was at work can wait for its next step until then."""
+
+    kind = "heard"
+    id: str
 
 
 @dataclass(frozen=True)
@@ -332,19 +341,22 @@ class Session(ABC):
                 return
             yield event
 
-    def send(self, text: str) -> None:
-        """It may be at work. Then it takes this in when it can, in this turn or in one after it."""
+    def send(self, text: str, id: str = "") -> bool:
+        """It may be at work. Then it takes this in when it can, in this turn or in one after it that begins by
+        itself. With an `id`, one that wasn't sent before, `Heard` says when it has. Gives whether it was at rest,
+        so that a turn began with this."""
         if not text.strip():
             raise AeError("There's nothing to send.")
         self._still_there()
         began = self._turn_begins()
         try:
             with self._over_if_not_taken():
-                self._send(text)
+                self._send(text, id)
         except Exception as error:
             if began:
                 self._turn_ends(FAILED, str(error))
             raise
+        return began
 
     def answer(self, question: str, answer: Answer) -> None:
         # The lock is so that nothing it does because of the answer comes before `Settled`.
@@ -376,7 +388,7 @@ class Session(ABC):
     # For each tool
 
     @abstractmethod
-    def _send(self, text: str) -> None: ...
+    def _send(self, text: str, id: str) -> None: ...
 
     @abstractmethod
     def _answer(self, asked: Asks, answer: Answer) -> None:

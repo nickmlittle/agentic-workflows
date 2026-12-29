@@ -50,7 +50,7 @@ KEPT = re.compile(
 FAILED = (
     "[ae] That ran in ae's sandbox: it can't read files that usually hold secrets, change anything but $TMPDIR, or use the owner's "
     "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, try a plainer command, or do without. "
-    "If you need exactly this one all the same, run it once more as it was, and the owner is asked. If it failed for another reason, "
+    "If you need exactly this one all the same, run it once more as it was, and not in the background, and the owner is asked. If it failed for another reason, "
     "it only runs like this again.")
 CAME_BACK = "It didn't go in ae's sandbox, or ae has none for it. With your yes it runs as it is, and can do whatever you can."
 NOT_HELD = (

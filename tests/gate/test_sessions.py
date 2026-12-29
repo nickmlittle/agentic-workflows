@@ -484,7 +484,7 @@ class TestClaude(SessionContract):
         agent.session.stop()
         patience.ends(agent.session._thread)
         with pytest.raises(program.NotTaken):
-            agent.session._send("say lost")
+            agent.session._send("say lost", "")
 
     @pytest.mark.parametrize("closed", [False, True])
     def test_an_answer_that_nobody_passes_on_any_more_did_not_go_in(self, open, monkeypatch, closed):
@@ -645,7 +645,7 @@ class TestCodex(SessionContract):
         codex.CodexSession._is_asked(session, 7, "item/commandExecution/requestApproval", {**given, "command": "cat .env\n"})
         assert (sent, asked) == ([{"id": 7, "result": {"decision": "decline"}}], [])
         (method, told), = steered
-        assert method == "turn/steer" and "“.env”" in told["input"] and "Tell the owner" in told["input"]
+        assert method == "turn/steer" and told["input"].startswith("[from ae] ") and "“.env”" in told["input"] and "Tell the owner" in told["input"]
 
     def test_one_that_cannot_be_held_to_its_limits_is_not_started(self, open, home, folder):
         (home / "no-hooks").touch()
