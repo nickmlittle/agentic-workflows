@@ -387,6 +387,10 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """CREATE UNIQUE INDEX conversation_once ON conversation (once)""",
     ),
     (
+        # Up to when the owner has seen what was done, as Now showed it. No page is told.
+        """CREATE TABLE here (one INTEGER PRIMARY KEY CHECK (one = 1), seen TEXT NOT NULL)""",
+    ),
+    (
         # A stream's plan, as it's made and after: `ae.rules.planning`. What the owner was asked about is in that decision.
         # `conversation` is the one that it was changed in last.
         """CREATE TABLE plan (

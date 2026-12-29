@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>ae, coming back after 30 minutes</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+select { padding: 0 4px; } label { margin-inline-start: 10px; }
+#chart { margin-inline-start: 10px; } button:disabled { opacity: .55; cursor: default; } button[aria-pressed=true] { background: #fff; font-weight: 600; } :focus-visible { outline: 2px solid #17222b; outline-offset: 2px; }
+#about { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 28px; padding: 6px 2px 4px; } #about p { margin: 0; } #about .try { grid-column: 1 / -1; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { #about { grid-template-columns: minmax(0, 1fr); } .big { display: none; } .end { margin: 0; } label { margin: 0; } select { max-width: 150px; } button, select { min-height: 36px; } }
+</style>
+<header>
+  <div class="line"><div id="which" class="line" role="group" aria-label="Layouts"></div><div id="chart" class="line" role="group" aria-label="How far it is, shown as"><button type="button" data-chart="blocks">Blocks</button><button type="button" data-chart="hill">Hill</button></div><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><span id="scaled" class="big" role="status"></span><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button><button type="button" id="notes" aria-controls="about">Notes</button></div></div>
+  <div id="about"></div>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Version 2: the first screen of A, the list, in two layouts with the same made-up work. Once handed over, a version is never changed.
+const DIRECTIONS = [
+  { file: 'v2a.html', name: 'All projects', what: 'A row for each project, every fact in the same place. How many are done leads.', best: 'You answer everything that waits without going anywhere, and compare projects at a look.', risk: 'The lead\'s talk is only its last words. With many decisions the rows get long.' },
+  { file: 'v2b.html', name: 'One at a time', what: 'The project that needs you most is large, with its lead\'s talk. The others are cards on top.', best: 'All projects fit on a small screen, and you can really talk to a lead here.', risk: 'The second decision is one press away, and you see the work of one project only.' },
+];
+const CASES = [
+  ['four', 'Four projects at work', 'Answer both decisions. Then say something to one of the leads.'], ['thirty', 'Four, one with 30 tickets', 'Compare the blocks with the hill.'], ['two', 'Two projects', 'Two decisions, one in each.'], ['one', 'One project', 'Both layouts are the same here.'], ['quiet', 'Nothing waits', 'Is it clear at once that you can leave again?'],
+  ['did', 'Decided without you', 'Keep one, undo one, go half-way and back to Now. Then "Keep all".'], ['stopped', 'State: all work is stopped', 'Let it go on.'], ['down', 'State: Claude can\'t be reached', 'You can still decide.'], ['finished', 'State: all done', 'Everything has landed.'], ['empty', 'State: nothing yet', 'Start the first thing.'],
+];
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), KEEP = 'ae-255-v2';
+let at = { which: 0, look: 'four', size: 0, chart: 'blocks', mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', notes: innerWidth > 899 };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins with the first */ }
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+  $('scaled').textContent = scale < 1 ? `Shown at ${Math.round(scale * 100)}%` : '';
+}
+function show(load) {
+  try { localStorage.setItem(KEEP, JSON.stringify(at)); } catch { /* it forgets */ }
+  const d = DIRECTIONS[at.which], c = CASES.find(([id]) => id === at.look);
+  [...$('which').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === at.which)));
+  $('case').value = at.look; document.querySelectorAll('[data-chart]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.chart === at.chart)); b.disabled = at.which === 1; }); $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').hidden = !at.notes; $('about').style.display = at.notes ? '' : 'none'; $('notes').setAttribute('aria-expanded', String(at.notes)); $('notes').textContent = at.notes ? 'Hide notes' : 'Notes';
+  $('about').innerHTML = `<p><b>${d.what}</b></p><p><b>Best at:</b> ${d.best}</p><p><b>Risk:</b> ${d.risk}</p><p class="try"><b>Try:</b> ${c[2]}</p>`;
+  if (load) frame.src = d.file;
+  fit();
+}
+DIRECTIONS.forEach((d, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = d.name; b.onclick = () => { at.which = i; show(true); }; $('which').append(b); });
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+document.querySelectorAll('[data-chart]').forEach((b) => { b.onclick = () => { at.chart = b.dataset.chart; show(); tell({ chart: at.chart }); }; });
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'four'; show(); tell({ look: 'again' }); };
+$('notes').onclick = () => { at.notes = !at.notes; show(); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); tell({ look: at.look }); tell({ chart: at.chart }); };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>

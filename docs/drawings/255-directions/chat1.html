@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>ae, the chats</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+select { padding: 0 4px; } label { margin-inline-start: 10px; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; } :focus-visible { outline: 2px solid #17222b; outline-offset: 2px; }
+#about { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 28px; padding: 6px 2px 4px; } #about p { margin: 0; } #about .try { grid-column: 1 / -1; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { #about { grid-template-columns: minmax(0, 1fr); } .big { display: none; } .end { margin: 0; } label { margin: 0; } select { max-width: 150px; } button, select { min-height: 36px; } }
+</style>
+<header>
+  <div class="line"><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><span id="scaled" class="big" role="status"></span><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button><button type="button" id="notes" aria-controls="about">Notes</button></div></div>
+  <div id="about"></div>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// The chats, version 1, on the approved first screen (v5a.html). Once handed over, a version is never changed.
+const ABOUT = { what: 'The list, the talk, and what it\'s about. What waits for you always stands at the bottom right.', best: 'A question is asked once, and you see the plan grow while you talk.', risk: 'What was only said, and isn\'t in the plan, is easy to lose.' };
+const CASES = [
+  ['four', 'Now', 'The first screen, as approved. Open a block or a name in the list, and come back with "Now", Escape or the browser\'s Back.'],
+  ['begin', 'A new talk becomes a stream', 'What you\'d say is in the box: press Enter, twice. The plan opens and grows. Then agree, and go to Now.'],
+  ['plan', 'Planning, one question open', 'Agree with the question open, and undo it. Then answer, and agree.'],
+  ['other', 'Something comes from another tab', 'Wait two seconds and watch the plan. Then open the tab Newsletter.'],
+  ['clash', 'Two tabs contradict each other', 'It\'s one question. Go to Main and see that it\'s the same one, then answer it.'],
+  ['under', 'Under way, a decision waits', 'Say what\'s in the box, and look at what\'s lined up. Then decide, and open "What was agreed". Then pause it.'],
+  ['paused', 'Paused', 'Look at Now too. Then let it continue.'],
+  ['streams', 'Now, with two streams in one project', 'Is it clear that both belong to harbor-shop?'],
+  ['page', 'A builder that makes a page', 'Say what\'s in the box and watch the page. Then go back to the stream: the lead knows.'],
+  ['plain', 'A builder without a page', 'Nothing to show, so the talk has the room.'],
+  ['analyst', 'An analyst', 'Change the draft, or say what\'s in the box. Only you can send it.'],
+  ['past', 'A finished stream', 'It has left the list. You find it at the bottom left, under "Finished".'],
+  ['long', 'A long talk', 'Open an earlier day, scroll up, and go back to the end.'],
+  ['down', 'Claude can\'t be reached', 'What you said is kept. You can still answer and agree.'],
+];
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), KEEP = 'ae-255-chat1';
+let at = { look: 'four', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', notes: innerWidth > 899 };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins with the first */ }
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+  $('scaled').textContent = scale < 1 ? `Shown at ${Math.round(scale * 100)}%` : '';
+}
+function show(load) {
+  try { localStorage.setItem(KEEP, JSON.stringify(at)); } catch { /* it forgets */ }
+  const d = ABOUT, c = CASES.find(([id]) => id === at.look);
+  $('case').value = at.look; $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').hidden = !at.notes; $('about').style.display = at.notes ? '' : 'none'; $('notes').setAttribute('aria-expanded', String(at.notes)); $('notes').textContent = at.notes ? 'Hide notes' : 'Notes';
+  $('about').innerHTML = `<p><b>${d.what}</b></p><p><b>Best at:</b> ${d.best}</p><p><b>Risk:</b> ${d.risk}</p><p class="try"><b>Try:</b> ${c[2]}</p>`;
+  if (load) frame.src = 'chat1a.html';
+  fit();
+}
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'four'; show(); tell({ look: 'again' }); };
+$('notes').onclick = () => { at.notes = !at.notes; show(); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); tell({ look: at.look }); };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>

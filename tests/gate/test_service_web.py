@@ -183,6 +183,8 @@ def propose(served, chat):
 
 EVERY_REQUEST = [
     ("GET", "state", None),
+    ("GET", "now", None),
+    ("POST", "here", {"at": "2020-01-01T00:00:00.000Z"}),
     ("GET", "conversation?id={chat}", None),
     ("GET", "changes?after=0", None),
     ("POST", "project", {"name": "Orchard", "folders": [], "once": "1"}),

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>ae, coming back after 30 minutes</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #cfd9e2; color: #17222b; font: 13px/18px system-ui, sans-serif; }
+header { padding: 5px 12px; border-bottom: 1px solid #a9b8c4; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.end { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+button, select { min-height: 28px; padding: 0 10px; border: 1px solid #6d7f8d; border-radius: 5px; background: #cfd9e2; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+select { padding: 0 4px; } label { margin-inline-start: 10px; }
+button[aria-pressed=true] { background: #fff; font-weight: 600; } :focus-visible { outline: 2px solid #17222b; outline-offset: 2px; }
+#about { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 28px; padding: 6px 2px 4px; } #about p { margin: 0; } #about .try { grid-column: 1 / -1; }
+#room { position: relative; min-height: 0; overflow: hidden; }
+iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 899px) { #about { grid-template-columns: minmax(0, 1fr); } .big { display: none; } .end { margin: 0; } label { margin: 0; } select { max-width: 150px; } button, select { min-height: 36px; } }
+</style>
+<header>
+  <div class="line"><label for="case">Look at</label><select id="case"></select>
+    <div class="end"><span id="scaled" class="big" role="status"></span><select id="size" class="big" aria-label="Size of the screen"></select><button type="button" id="mode"></button><button type="button" id="again">Start again</button><button type="button" id="notes" aria-controls="about">Notes</button></div></div>
+  <div id="about"></div>
+</header>
+<div id="room"><iframe title="The prototype"></iframe></div>
+<script>
+'use strict';
+// Version 5: three sections as wide in every project, the question under them, and an answer that turns into work. Once handed over, a version is never changed.
+const ABOUT = { what: 'Done, in flight, lined up: as wide in every project. The question stands under them.', best: 'Every row reads the same, and a yes shows where the work goes.', risk: 'The short line with Undo is gone after about six seconds. Later, Undo is in the lead\'s chat.' };
+const CASES = [
+  ['four', 'Four projects, five in flight', 'Press "Buy it" and "Add it" and see where the work goes. Then Undo. Then answer with "Not now" and wait.'], ['two', 'Two projects', 'Answer both questions, each way.'], ['single', 'One project', 'One question under three blocks.'], ['one', 'One in flight', 'Does each project say why?'], ['five', 'Five in flight in one project', 'Everybody is busy: "Buy it" goes to lined up.'], ['thirty', '30 tickets', 'The bars are as wide as with 5. Open "Done".'], ['ends', 'Nothing done yet, nothing lined up', 'Trail-notes has just begun, tide-tables is nearly there.'],
+  ['none', 'Claude\'s limit is reached', 'It\'s said once, at the top.'], ['quiet', 'Nothing waits', 'Is it clear at once that you can leave again?'], ['did', 'Decided without you', 'Keep one, undo one, go half-way and back to Now. Then "Keep all".'], ['stopped', 'State: all work is stopped', 'Let it go on.'], ['down', 'State: Claude can\'t be reached', 'You can still decide.'], ['finished', 'State: all done', 'The done bar runs over the whole length.'], ['empty', 'State: nothing yet', 'Start the first thing.'],
+];
+const SIZES = [['This window'], ['1366 x 650', 1366, 650], ['1920 x 1080', 1920, 1080], ['Phone, 360', 360, 740]];
+const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe'), KEEP = 'ae-255-v5';
+let at = { look: 'four', size: 0, mode: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', notes: innerWidth > 899 };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins with the first */ }
+const tell = (words) => frame.contentWindow?.postMessage(words, '*');
+function fit() {
+  const room = $('room').getBoundingClientRect(), [, wide, high] = matchMedia('(max-width: 899px)').matches ? [] : SIZES[at.size], scale = wide ? Math.min(1, room.width / wide, room.height / high) : 1;
+  Object.assign(frame.style, wide ? { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` } : { width: '', height: '', transform: '' });
+  $('scaled').textContent = scale < 1 ? `Shown at ${Math.round(scale * 100)}%` : '';
+}
+function show(load) {
+  try { localStorage.setItem(KEEP, JSON.stringify(at)); } catch { /* it forgets */ }
+  const d = ABOUT, c = CASES.find(([id]) => id === at.look);
+  $('case').value = at.look; $('size').value = at.size; $('mode').textContent = at.mode === 'light' ? 'Dark' : 'Light';
+  $('about').hidden = !at.notes; $('about').style.display = at.notes ? '' : 'none'; $('notes').setAttribute('aria-expanded', String(at.notes)); $('notes').textContent = at.notes ? 'Hide notes' : 'Notes';
+  $('about').innerHTML = `<p><b>${d.what}</b></p><p><b>Best at:</b> ${d.best}</p><p><b>Risk:</b> ${d.risk}</p><p class="try"><b>Try:</b> ${c[2]}</p>`;
+  if (load) frame.src = 'v5a.html';
+  fit();
+}
+CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
+SIZES.forEach(([name], i) => $('size').append(new Option(name, i)));
+$('case').onchange = (e) => { at.look = e.target.value; show(); tell({ look: at.look }); };
+$('size').onchange = (e) => { at.size = Number(e.target.value); show(); };
+$('mode').onclick = () => { at.mode = at.mode === 'light' ? 'dark' : 'light'; show(); tell({ mode: at.mode }); };
+$('again').onclick = () => { at.look = 'four'; show(); tell({ look: 'again' }); };
+$('notes').onclick = () => { at.notes = !at.notes; show(); };
+frame.onload = () => { fit(); tell({ mode: at.mode }); tell({ look: at.look }); };
+addEventListener('resize', fit);
+show(true);
+</script>
+</html>

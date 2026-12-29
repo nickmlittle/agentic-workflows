@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>ae</title>
+<style>
+/* The colours are the ones on main. Amber means "this needs you" and nothing else. */
+:root {
+  color-scheme: dark;
+  --page: #000000; --side: #0f0f0d; --bright: #ffffff; --ink: #eeece2; --step: #d3d0c4; --quiet: #adab9d;
+  --edge: #88877b; --line: #3f3f39; --own: #262623; --hover: #1a1a17; --fill: #2b2b27;
+  --needs-you: #ffb84d; --on-needs-you: #2a1a00; --needs-hover: #ffc870; --needs-tint: #1f1603; --bad: #ff9c8c;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+:root[data-mode="light"] {
+  color-scheme: light;
+  --page: #ffffff; --side: #f6f5f1; --bright: #000000; --ink: #1c1b17; --step: #403f38; --quiet: #5f5d53;
+  --edge: #77756a; --line: #d3d1c7; --own: #ecebe5; --hover: #eeede7; --fill: #e4e2da;
+  --needs-you: #a84a00; --on-needs-you: #ffffff; --needs-hover: #8a3c00; --needs-tint: #fff6ec; --bad: #b00028;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--page); color: var(--ink); font: 14px/20px var(--sans); overflow: hidden; -webkit-text-size-adjust: 100%; }
+#app { height: 100dvh; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, textarea, select, input { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+::selection { background: var(--ink); color: var(--page); }
+* { scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.quiet { color: var(--quiet); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* A mark: one for each state, and its word is read out */
+.mark { flex: none; display: block; width: 12px; height: 12px; color: var(--quiet); }
+.mark svg { display: block; width: 12px; height: 12px; overflow: visible; }
+.mark.needs { color: var(--needs-you); }
+.mark.new { color: var(--bright); }
+.mark.stuck { color: var(--bad); }
+.mark.work svg { animation: turn 1.6s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+.btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 6px; white-space: nowrap; }
+.btn:hover { background: var(--hover); border-color: var(--ink); }
+.btn.yes { border-color: var(--needs-you); background: var(--needs-you); color: var(--on-needs-you); font-weight: 600; }
+.btn.yes:hover { background: var(--needs-hover); }
+.btn.go { border-color: var(--ink); background: var(--ink); color: var(--page); font-weight: 600; }
+.btn.go:hover { background: var(--bright); }
+.btn:disabled { border-color: var(--line); background: none; color: var(--quiet); font-weight: 400; cursor: default; }
+.link { display: inline-block; padding: 3px 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.link:hover { text-decoration-color: currentColor; }
+.icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: var(--quiet); }
+.icon:hover { background: var(--hover); color: var(--ink); }
+.icon svg { width: 16px; height: 16px; }
+
+/* The talk. What the owner said is the strongest thing in it, steps are one grey line */
+.talk { display: flex; flex-direction: column; gap: 14px; font: 14px/22px var(--mono); }
+.talk > * { max-width: 78ch; }
+.talk .me { max-width: none; padding: 8px 14px; border-radius: 6px; background: var(--own); color: var(--bright); white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .say { padding-inline: 14px; text-wrap: pretty; overflow-wrap: anywhere; }
+.talk .say b { color: var(--bright); }
+.talk .step { padding-inline: 14px; color: var(--quiet); font-size: 13px; }
+.talk .step summary { cursor: pointer; list-style: none; }
+.talk .step summary::-webkit-details-marker { display: none; }
+.talk .step summary::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 2px 9px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.talk .step summary:hover { color: var(--ink); }
+.talk .step li { padding-inline-start: 2ch; }
+.talk .busy { display: flex; align-items: center; gap: 10px; padding-inline: 14px; color: var(--quiet); font-size: 13px; }
+.talk .part { margin-inline: 14px; }
+.talk .ask, .talk .answered { font: 14px/20px var(--sans); }
+.talk .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-inline: 14px; font: 14px/20px var(--sans); }
+
+.talk .ask .acts, .talk .plan .acts, .talk .draft .acts { margin-inline: 0; }
+
+.box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; padding: 6px 6px 6px 14px; border: 1px solid var(--edge); border-radius: 10px; background: var(--page); }
+.box.told { grid-template-columns: auto minmax(0, 1fr) auto; } .box .to { align-self: start; padding: 6px 10px 6px 0; margin-inline-end: 4px; border-inline-end: 1px solid var(--line); color: var(--quiet); white-space: nowrap; }
+.halt { color: var(--bright); font-weight: 600; }
+.box:focus-within { border-color: var(--ink); outline: 1px solid var(--ink); }
+.box textarea { display: block; width: 100%; min-height: 32px; max-height: 132px; padding: 5px 0; border: 0; outline: 0; background: none; resize: none; field-sizing: content; font: 14px/22px var(--mono); }
+.box textarea::placeholder { color: var(--quiet); opacity: 1; }
+.box .send { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; background: var(--fill); color: var(--ink); }
+.box .send:hover { background: var(--ink); color: var(--page); }
+.box .send svg { width: 16px; height: 16px; }
+.start { grid-template-columns: minmax(0, 1fr); }
+.start textarea { min-height: 54px; }
+.start .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.start select { min-height: 32px; max-width: 60%; margin-inline-start: -6px; padding: 0 4px; border: 0; border-radius: 6px; background: var(--page); color: var(--quiet); }
+.start select:hover { color: var(--ink); }
+
+/* The fixed flow */
+.flow { display: flex; gap: 4px; }
+.flow li { flex: 1; min-width: 0; padding-top: 7px; border-top: 3px solid var(--line); color: var(--quiet); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow .was { border-color: var(--edge); }
+.flow .is { border-color: var(--bright); color: var(--bright); font-weight: 600; overflow: visible; }
+.flow.stuck .is { border-color: var(--bad); color: var(--bad); }
+
+/* How far an outcome is: one block for each ticket */
+.far { display: flex; gap: 3px; }
+.far i { flex: 1; height: 8px; border-radius: 2px; background: var(--fill); }
+.far i.done { background: var(--ink); }
+.far i.work, .far i.stopped { background: linear-gradient(90deg, var(--edge) 50%, var(--fill) 50%); }
+.far i.stuck { background: var(--bad); }
+
+/* A decision */
+.ask { display: grid; gap: 10px; }
+.ask h2 { font-size: 18px; line-height: 25px; font-weight: 650; color: var(--bright); text-wrap: balance; }
+.ask p { max-width: 68ch; text-wrap: pretty; }
+.ask .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ask details { max-width: 68ch; color: var(--quiet); }
+.ask summary { width: max-content; padding: 3px 0; cursor: pointer; }
+.ask summary:hover { color: var(--ink); }
+.ask details p { padding: 4px 0 2px; }
+.answered { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+
+/* What was decided without the owner */
+.did li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.did li:first-child { border-top: 0; }
+.did .back b { font-weight: 400; color: var(--quiet); text-decoration: line-through; }
+.did b { display: block; font-weight: 500; }
+.did span { color: var(--quiet); }
+
+.data { overflow-x: auto; }
+.data table { border-collapse: collapse; font: 13px/20px var(--sans); font-variant-numeric: tabular-nums; }
+.data caption { padding-bottom: 6px; text-align: start; color: var(--quiet); }
+.data th, .data td { padding: 7px 18px 7px 0; border-bottom: 1px solid var(--line); text-align: end; white-space: nowrap; }
+.data th { color: var(--quiet); font-weight: 500; }
+.data th:first-child, .data td:first-child { text-align: start; }
+.data td:last-child, .data th:last-child { padding-right: 0; }
+.data tr.same td { color: var(--bright); font-weight: 650; }
+.draft { display: grid; gap: 10px; font: 14px/22px var(--sans); }
+.draft textarea { display: block; width: 100%; min-height: 176px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 6px; background: var(--page); resize: vertical; field-sizing: content; font: 14px/22px var(--sans); }
+.draft .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.plan h3 { font: 600 15px/22px var(--sans); color: var(--bright); }
+.plan { font: 14px/20px var(--sans); }
+.plan li { display: flex; align-items: center; gap: 10px; padding: 5px 0; } .plan ul { margin-top: 6px; }
+.plan .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.down { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--own); }
+.down b { color: var(--bad); }
+
+/* A picture of a page being made. Everything in it is in em, so it's the same page at any size. Its colours are the made-up shop's, not ae's */
+.shot { container-type: inline-size; position: relative; aspect-ratio: 3 / 2; overflow: hidden; border-radius: 4px; background: #fff; }
+:root[data-mode="light"] .shot { box-shadow: 0 0 0 1px var(--line); }
+.pg { position: absolute; inset: 0; background: #fff; color: #14303a; font: 1.1111cqw/1.35 system-ui, sans-serif; }
+.pg * { min-width: 0; }
+.pg .top { display: flex; justify-content: space-between; align-items: center; height: 7em; padding: 0 4em; background: #0d4f57; color: #fff; }
+.pg .top b { font-size: 2.6em; } .pg .top span { font-size: 1.9em; }
+.pg .in { padding: 3.2em 4em; }
+.pg h4 { margin: 0 0 .7em; font-size: 2.9em; line-height: 1.2; }
+.pg .f { display: block; margin-bottom: 1.5em; } .pg .f small { display: block; margin-bottom: .3em; font-size: 1.75em; }
+.pg .f i { display: block; height: 4.6em; padding: 0 1.2em; border: .2em solid #7d979b; border-radius: .6em; font-style: normal; } .pg .f i span { font-size: 2em; line-height: 2.1em; }
+.pg .two { display: grid; grid-template-columns: 1.25fr 1fr; gap: 5em; }
+.pg .pay { display: block; padding: .75em 0; border-radius: .35em; background: #c8402f; color: #fff; text-align: center; font-weight: 700; font-size: 2.4em; }
+.pg .sum { margin-bottom: 1.8em; font-size: 2em; } .pg .sum div { display: flex; justify-content: space-between; padding: .32em 0; border-bottom: .1em solid #cbd8da; } .pg .sum div:last-child { border: 0; font-weight: 700; }
+.pg .hit { animation: hit 1.4s var(--ease); } @keyframes hit { from { background: #ffe08a; color: #14303a; } }
+.pg.mail { background: #e3ecec; } .pg.mail .paper { width: 58em; margin: 4em auto 0; height: 60em; padding: 4em; background: #fff; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@media (hover: none) { .icon[data-do^="beside"] { opacity: 1 !important; } }
+@media (pointer: coarse) { .box .to { padding-top: 12px; } .btn, .link, .icon, .box .send, .start select { min-height: 44px; } .icon, .box .send { width: 44px; height: 44px; } .ask summary, .talk .step summary { padding-block: 12px; } .link { padding: 11px 0; } .box textarea { min-height: 44px; padding-block: 11px; } }
+
+/* ---- This direction ---- */
+.frame { display: grid; grid-template: minmax(0, 1fr) / 280px minmax(0, 1fr); height: 100%; }
+.side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 10px 8px; background: var(--side); border-inline-end: 1px solid var(--line); }
+.side h2 { margin: 16px 0 2px; padding-inline: 10px; font-size: 13px; line-height: 24px; font-weight: 500; color: var(--quiet); }
+.side .foot { margin-top: auto; padding: 14px 10px 2px; }
+.row { position: relative; display: flex; border-radius: 6px; }
+.row .name { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; padding-inline: 10px; border-radius: 6px; }
+.row .name > span:nth-of-type(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.in .name { padding-inline-start: 31px; }
+.row:hover { background: var(--hover); }
+.row:has([aria-current]) { background: var(--fill); }
+.row:has(.mark.new) .name, .row:has(.mark.needs) .name { color: var(--bright); font-weight: 600; }
+.row .icon { position: absolute; inset-inline-end: 0; height: 30px; background: var(--hover); opacity: 0; }
+.row:hover .icon, .row .icon:focus-visible { opacity: 1; }
+.row svg { width: 14px; height: 14px; } .row .mark svg { width: 12px; height: 12px; }
+main { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+main:has(> .down) { grid-template-rows: auto minmax(0, 1fr); }
+.views { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; min-height: 0; }
+.views > * + * { border-inline-start: 1px solid var(--line); }
+.page { overflow-y: auto; padding: 26px 40px; }
+.page > div { max-width: 700px; margin-inline: auto; display: grid; gap: 22px; }
+.since { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 20px; } .goals { display: grid; gap: 14px; }
+.landed { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; } .landed .big { grid-column: 1 / -1; order: -1; } .landed button { display: grid; gap: 6px; width: 100%; } .landed .shot { aspect-ratio: 16 / 9; } .landed .big .shot { aspect-ratio: 3 / 2; } .landed button:hover span { text-decoration: underline; text-underline-offset: 4px; }
+.page h1 { font-size: 20px; line-height: 28px; font-weight: 650; color: var(--bright); }
+.page h3 { margin-bottom: 4px; font-size: 14px; font-weight: 600; color: var(--bright); }
+.goal { display: grid; gap: 8px; width: 100%; border-radius: 6px; }
+.goal span { display: flex; justify-content: space-between; gap: 12px; } .goal b { font-weight: 600; color: var(--bright); } .goal:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.short li { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.short li .link:last-child { margin-inline-start: auto; }
+.page.new { display: grid; align-content: center; } .page.new > div { width: 100%; gap: 16px; }
+.page.new h1 { text-align: center; }
+.conv { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.conv.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.conv > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+.conv h1 { font-size: 15px; font-weight: 650; color: var(--bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv header .tools { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; white-space: nowrap; }
+.conv > .chat, .conv > .made { grid-row: 2; }
+.chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.chat .scroll { overflow-y: auto; padding: 20px 20px 24px; }
+.chat .scroll > * { max-width: 760px; margin-inline: auto; } .chat .box { width: calc(100% - 40px); max-width: 760px; margin: 0 auto 16px; }
+.made { min-height: 0; overflow-y: auto; padding: 20px; border-inline-start: 1px solid var(--line); background: var(--side); display: grid; gap: 16px; align-content: start; }
+.made .cap { color: var(--quiet); }
+.chat.topped { grid-template-rows: auto minmax(0, 1fr) auto; } .chat .made { max-height: 40dvh; padding: 12px 20px; border: 0; border-bottom: 1px solid var(--line); } .chat .made .cap { display: none; } .chat .made .shot { width: min(100%, 52dvh); margin-inline: auto; }
+.bar { display: none; } .bar :focus-visible { outline-offset: -3px; }
+@media (max-width: 899px) {
+  .frame { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .bar { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .bar b { flex: 1; min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side { display: none; border: 0; } .frame.nav .side { display: flex; } .frame.nav main { display: none; }
+  .row .name { min-height: 44px; } .row .icon { display: none; }
+  .page { padding: 20px 16px; } .landed { gap: 10px; } .goal { min-height: 44px; } .conv > header { min-height: 0; padding: 0 16px; } .conv h1 { display: none; } .conv > header:not(:has(.flow, button)) { display: none; }
+  .conv > header { padding-block: 8px; } .chat .scroll { padding: 16px 12px; } .chat .box { width: calc(100% - 24px); margin-bottom: 12px; }
+  .views > * + * { display: none; } .talk .part, .talk .acts { margin-inline: 14px 0; }
+  .flow { width: 100%; }
+}
+.conv header .flow { flex: 0 1 640px; }
+@media (max-width: 899px) { .conv header .flow { flex: 1; } }
+@media (max-width: 1500px) and (min-width: 900px) { .views:has(> * + *) .flow li:not(.is) { font-size: 0; } }
+@media (max-width: 899px) { .flow li:not(.is) { font-size: 0; } }
+</style>
+<div id="app"></div>
+<script>
+const DIRECTION = 'v1a', START = 'now'; // A, the list
+'use strict';
+// Everything here is made up: the projects, the people, the tickets and the figures. Nothing leaves this page.
+const KEEP = 'ae-255-' + DIRECTION;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const rich = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+const line = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  send: line('<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>'), plus: line('<path d="M8 3v10M3 8h10"/>'), close: line('<path d="m4 4 8 8M12 4l-8 8"/>'),
+  beside: line('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M8 3v10"/>'), list: line('<path d="M3 4.5h10M3 8h10M3 11.5h10"/>'), back: line('<path d="M10 3 5 8l5 5"/>'),
+};
+const MARKS = {
+  work: ['working', '<path d="M6 1a5 5 0 1 1-5 5"/>'], needs: ['needs you', '<circle cx="6" cy="6" r="4.6" fill="currentColor" stroke="none"/>'],
+  new: ['something new', '<circle cx="6" cy="6" r="3" fill="currentColor" stroke="none"/>'], stuck: ['stuck', '<path d="M6 1.2v5.6M6 10.6v.1" stroke-width="2.4"/>'],
+  done: ['done', '<path d="m1.5 6.5 3 3 6-7"/>'], wait: ['not started', '<circle cx="6" cy="6" r="3.6"/>'], stopped: ['stopped', '<path d="M4 2v8M8 2v8" stroke-width="2"/>'], none: ['', ''],
+};
+const mark = (state) => `<span class="mark ${state}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MARKS[state][1]}</svg><span class="unseen">${MARKS[state][0]}</span></span>`;
+
+// ---- The made-up work ----
+const PROJECTS = ['harbor-shop', 'tide-tables', 'recipe-box'];
+const FLOW = ['Build', 'First review', 'Fix', 'Second review', 'Final fixes', 'Merge'];
+const CHATS = {
+  guest: { name: 'Buy without an account', kind: 'lead', project: 'harbor-shop', to: 'the lead' },
+  checkout: { name: 'Checkout on one page', kind: 'build', project: 'harbor-shop', under: 'guest', to: 'the builder', at: 2 },
+  track: { name: 'Track an order by link', kind: 'build', project: 'harbor-shop', under: 'guest', to: 'the builder', at: 3 },
+  wallet: { name: 'Pay with a phone', kind: 'build', project: 'harbor-shop', under: 'guest', to: 'the builder', at: 0 },
+  sale: { name: 'Winter sale prices', kind: 'lead', project: 'harbor-shop', to: 'the lead' },
+  late: { name: 'Late orders, SHOP-212', kind: 'free', project: 'harbor-shop', to: 'the analyst' },
+  tides: { name: 'A week on one screen', kind: 'build', project: 'tide-tables', to: 'the builder', at: 0, outcome: 'Tides a week ahead' },
+};
+const TALK = {
+  guest: [
+    { me: 'Let people buy without an account. Yes to the plan, go.' }, { step: 'Wrote 12 tickets, started 3 builders', work: ['checkout', 'track', 'wallet'] },
+    { say: '**Started.** Twelve tickets, about a day. I only ask if that changes.' },
+    { me: 'How is it going?' },
+    { say: '**8 of 14 are done.** I added two small ones on the way: a closed tab lost the basket, and receipt links never ended.' },
+    { say: '**One thing is yours to decide:** orders from abroad. The rest goes on.' }, { ask: 1 },
+  ],
+  sale: [
+    { me: 'The winter sale starts on 12 January. How do we show the old price?' }, { step: 'Read the price rules and 4 product pages' },
+    { say: '**Old price crossed out, new price beside it.** The old one is the lowest of the last 30 days. We keep those already.' },
+    { me: 'Good. And when something is sold out?' },
+  ],
+  late: [
+    { me: 'Read SHOP-212. What\'s the current state, and what do we need to test?' }, { step: 'Read SHOP-212 and 3 saved queries' },
+    { say: '**The fix is live since Monday, and nobody has checked it.** To test: are fewer orders late, and is that so for every carrier?' },
+    { me: 'Let\'s look at both.' }, { step: 'Ran 2 queries, 4 seconds', of: ['late-by-carrier, the week before', 'late-by-carrier, this week'] }, { table: 1 },
+    { say: '**It works, but not for Island Freight.** Their ferry day still isn\'t counted. That\'s 11 orders this week.' },
+    { me: 'Draft a comment for the ticket.' }, { say: '**Here it is.** Nothing is sent until you press Send.' }, { draft: 1 },
+  ],
+  checkout: [
+    { step: 'Built the page, changed 14 files', of: ['Read 9 files', 'Changed 14 files', 'Ran 31 tests, all passed'] }, { say: '**Everything is on one page now.** Address on the left, payment on the right.' }, { me: 'Keep the email at the top, please.' }, { say: '**It stays there.**' }, { step: 'First review found 2 things', of: ['The postcode has no label', 'On a phone, the card comes before the address'] },
+    { say: '**Fixing both:** a missing label, and the order of the fields on a phone.' },
+  ],
+  track: [{ step: 'Built it, first review, fixed 1 thing', of: ['Changed 8 files', 'The link also worked for somebody else\'s order. It doesn\'t now.'] }, { say: '**The link in the receipt now shows where the order is.** A second reviewer is looking at it.' }],
+  wallet: [
+    { step: 'Wrote the payment, changed 6 files', of: ['Changed 6 files', 'Asked the test server 6 times, from 13:58'] }, { say: '**I\'m stuck.** The bank\'s test server has said "busy" six times in 12 minutes, so I can\'t try what I built.' },
+    { say: 'I try again at 14:30. No other ticket waits for this one.' }, { stuck: 1 },
+  ],
+  tides: [{ step: 'Read the tide data' }, { say: '**The week fits on one screen.** Next: the times of high water.' }],
+};
+const REPLIES = {
+  guest: ['**Got it.** I\'ve put it in the plan. It doesn\'t change the outcome or the day.', '**Yes.** I\'ll tell the builders it concerns.'],
+  sale: ['**It stays in the list and says "sold out".** Then nobody comes for something that isn\'t there. Here\'s what I\'d agree with you:', '**Changed.** It still fits in half a day.'],
+  late: ['**I\'ve put that in the draft.** Read it once more before you send it.', '**Done.** The draft has it.'],
+  checkout: ['**Done, have a look.** The total is on the button now. I\'m going on with the fixes.', '**All right,** that\'s next, and then the second review.'],
+  track: ['**All right.** I\'ll do it as soon as the reviewer is done.'], wallet: ['**All right.** I\'ll keep that in mind when the server answers.'], tides: ['**All right,** I\'m on it.'],
+};
+const DRAFT = 'Checked on 29 December. For Northpost and Bluevan, late orders fell from 9 in 100 to 2 in 100.\n\nIsland Freight hasn\'t changed: 11 of 97 orders were late this week, because the ferry day isn\'t counted.\n\nI suggest a ticket for Island Freight, and closing this one.';
+const SALE = { name: 'Winter sale prices', time: 'half a day', tickets: ['Old price crossed out', 'Lowest price of 30 days', 'Sold out stays in the list', 'Sale starts and ends by itself'] };
+const DID = [
+  { id: 'tab', what: 'Added "Basket survives a closed tab"', why: 'Guests lost their basket in the test. It took 20 minutes.' },
+  { id: 'days', what: 'Added "Receipt link ends after 30 days"', why: 'The links never ended.' },
+  { id: 'words', what: '"Shorter words" waits for the one-page checkout', why: 'Both change the same page.' },
+  { id: 'phone', what: 'No longer asks for a phone number', why: 'Nothing used it. The direction says to ask for less.' },
+];
+
+// ---- What has happened in it, kept in this browser ----
+const FRESH = () => ({ view: START, beside: '', drafts: {}, said: {}, waits: {}, fresh: {}, decided: '', undone: {}, halted: {}, all: false, wallet: 'stuck', built: 0, total: false, draft: DRAFT, sent: false, agreed: {}, made: [], open: {}, scene: '', nav: false });
+let S = FRESH();
+try { S = { ...S, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins afresh */ }
+let mode = '';
+try { mode = localStorage.getItem('ae-255-mode') || ''; } catch { /* the system's */ }
+const dress = () => { document.documentElement.dataset.mode = mode || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
+const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(S)); } catch { /* it forgets */ } };
+
+const chat = (id) => CHATS[id] || S.made.find((m) => m.id === id);
+const ended = () => S.scene === 'finished';
+/** The tickets of the outcome that's followed here, in order. */
+function tickets() {
+  const on = (id) => stateOf(id), all = [
+    ['skip', 'Skip the sign-in page', 'done'], ['address', 'Address in one step', 'done'], ['basket', 'Basket for guests', 'done'], ['office', 'Guest orders in the back office', 'done'], ['refund', 'Refunds for guests', 'done'],
+    ['town', 'Postcode fills in the town', 'done', { landed: 1 }], ['receipt', 'Receipt by email', 'done', { landed: 1 }], ['tab', 'Basket survives a closed tab', 'done', { landed: 1, added: 'ae' }],
+    ['checkout', 'Checkout on one page', on('checkout')], ['track', 'Track an order by link', on('track')], ['wallet', 'Pay with a phone', S.wallet === 'aside' ? 'wait' : on('wallet')],
+    ['words', 'Shorter words at checkout', S.undone.words ? 'work' : 'wait'], ['days', 'Receipt link ends after 30 days', 'wait', { added: 'ae' }], ['switch', 'Switch it on for everyone', 'wait'],
+  ].filter(([id]) => !(S.undone[id] && (id === 'tab' || id === 'days')));
+  if (S.decided === 'add') all.splice(-1, 0, ['form', 'Customs form', 'wait', { added: 'you' }], ['duty', 'Duty in the total', 'wait', { added: 'you' }], ['abroad', 'A test order from abroad', 'wait', { added: 'you' }]);
+  return all.map(([id, name, state, more = {}]) => ({ id, name, state: ended() ? 'done' : state, ...more }));
+}
+function far() { const t = tickets(), added = t.filter((x) => x.added === 'ae').length, yours = t.filter((x) => x.added === 'you').length; return { done: t.filter((x) => x.state === 'done').length, all: t.length, added, yours, t }; }
+const farWords = () => { const f = far(); return `${f.done} of ${f.all} done${f.added ? `, ${f.added} added` : ''}${f.yours ? `, ${f.yours} by you` : ''}`; };
+const waiting = () => S.scene !== 'empty' && !ended() && !S.decided;
+/** Plans that the lead has put to the owner, and that wait for a yes. */
+const plans = () => (ended() ? [] : ['sale', ...S.made.map((m) => m.id)].filter((id) => !S.agreed[id] && (S.said[id] || []).some((m) => m.plan)));
+const waits = () => Number(waiting()) + plans().length;
+function stateOf(id) {
+  const c = chat(id);
+  if (S.fresh[id]) return 'new';
+  if (id === 'guest' && waiting()) return 'needs';
+  if (S.waits[id]) return 'work';
+  if (plans().includes(id)) return 'needs';
+  if (id === 'guest') return ended() ? 'done' : S.all || S.scene === 'down' ? 'stopped' : 'work';
+  if (c.kind !== 'build') return S.agreed[id] ? (S.all || S.scene === 'down' ? 'stopped' : 'work') : 'none';
+  if (ended()) return 'done';
+  if (S.all || S.halted[id] || S.scene === 'down') return 'stopped';
+  if (id === 'wallet') return { stuck: 'stuck', aside: 'stopped' }[S.wallet] || 'work';
+  return 'work';
+}
+const at = (id) => (ended() ? FLOW.length : id === 'wallet' && S.wallet === 'ok' ? 1 : chat(id).at);
+/** Where it stands, in a word or two. */
+function word(id) {
+  const s = stateOf(id), c = chat(id);
+  if (c.kind !== 'build') return '';
+  if (s === 'done') return 'Merged';
+  if (id === 'wallet' && S.wallet === 'aside') return 'Set aside';
+  if (s === 'stopped') return S.scene === 'down' ? 'Waits for Claude' : 'Stopped';
+  if (s === 'stuck') return 'Stuck for 12 minutes';
+  return id === 'wallet' && S.wallet === 'trying' ? 'Trying again' : FLOW[at(id)];
+}
+
+// ---- Parts that all three have ----
+const PAGES = {
+  checkout: () => `<div class="top"><b>Harbor Shop</b><span>Basket, 3 things</span></div><div class="in two"><div><h4>Where should it go?</h4>${['Email', 'Name', 'Postcode and town', 'Street and number'].map((f, i) => `<span class="f">${i === 2 && S.built < 1 ? '' : `<small class="${i === 2 ? 'hit' : ''}">${f}</small>`}<i><span>${['mara@example', 'Mara Lind', S.built > 1 ? '1016 Westhaven' : '1016', 'Quay 14'][i]}</span></i></span>`).join('')}</div>
+    <div><h4>Your order</h4><div class="sum"><div><span>Rope, 12 m</span><span>18.00</span></div><div><span>Cleat, 2</span><span>14.50</span></div><div><span>Lantern</span><span>16.00</span></div><div><span>Total</span><span>48.50</span></div></div><span class="f"><small>Card number</small><i></i></span><span class="pay ${S.total ? 'hit' : ''}">${S.total ? 'Pay 48.50' : 'Pay'}</span></div></div>`,
+  track: () => `<div class="top"><b>Harbor Shop</b><span>Order 5521</span></div><div class="in"><h4>On its way, here by Thursday</h4><svg viewBox="0 0 82 30" style="display:block;width:100%;margin-top:2em"><path d="M4 10h74" stroke="#cbd8da" stroke-width="1.6"/><path d="M4 10h49" stroke="#0d4f57" stroke-width="1.6"/>${[4, 28.6, 53, 78].map((x, i) => `<circle cx="${x}" cy="10" r="${i === 2 ? 2.6 : 1.8}" fill="${i > 2 ? '#fff' : i === 2 ? '#c8402f' : '#0d4f57'}" stroke="${i > 2 ? '#7d979b' : 'none'}" stroke-width=".5"/>`).join('')}<g font-size="2.5" fill="#14303a"><text x="2" y="17">Packed</text><text x="24" y="17">With Northpost</text><text x="49" y="17">Westhaven</text><text x="72" y="17">At yours</text></g></svg></div>`,
+  wallet: () => `<div class="top"><b>Harbor Shop</b><span>Pay</span></div><div class="in" style="text-align:center;padding-top:6em"><h4>Hold your phone near the reader</h4><svg viewBox="0 0 60 26" style="width:60em"><rect x="24" y="2" width="12" height="21" rx="2" fill="none" stroke="#14303a" stroke-width=".9"/><path d="M39 8c2 3 2 6 0 9M42.5 6c3 4 3 9 0 13" fill="none" stroke="#c8402f" stroke-width=".9" stroke-linecap="round"/></svg><p style="font-size:2.2em">${S.wallet === 'ok' ? 'Paid, 48.50' : 'Waiting for the bank'}</p></div>`,
+  tides: () => `<div class="top" style="background:#23315e"><b>Tide Tables</b><span>Westhaven</span></div><div class="in"><h4>This week</h4><svg viewBox="0 0 82 32" style="display:block;width:100%"><path d="M0 14${Array.from({ length: 14 }, (_, i) => `q2.93 ${(i % 2 ? 1 : -1) * (9 + (i % 5) * 1.5)} 5.86 0`).join('')}V32H0Z" fill="#9fb4ea"/><g font-size="2.5" fill="#14203a">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `<text x="${2 + i * 11.7}" y="30">${d}</text>`).join('')}</g></svg></div>`,
+  town: () => `<div class="top"><b>Harbor Shop</b><span>Checkout</span></div><div class="in" style="width:62em"><h4>Where should it go?</h4><span class="f"><small>Postcode</small><i><span>1016</span></i></span><span class="f"><small>Town, filled in for you</small><i style="background:#e3ecec"><span>Westhaven</span></i></span></div>`,
+  receipt: () => '<div class="paper"><h4>Thank you, Mara</h4><div class="sum"><div><span>Rope, 12 m</span><span>18.00</span></div><div><span>Cleat, 2</span><span>14.50</span></div><div><span>Lantern</span><span>16.00</span></div><div><span>Total</span><span>48.50</span></div></div><span class="pay" style="background:#0d4f57">See where it is</span></div>',
+  tab: () => '<div class="top"><b>Harbor Shop</b><span>Basket, 3 things</span></div><div class="in"><h4>Your basket is still here</h4><div class="sum"><div><span>Rope, 12 m</span><span>18.00</span></div><div><span>Cleat, 2</span><span>14.50</span></div><div><span>Lantern</span><span>16.00</span></div></div></div>',
+};
+const PICTURED = { checkout: 'The checkout: address on the left, order and payment on the right', track: 'A page that shows where an order is', wallet: 'A page to pay by phone', tides: 'The tides of a week as a curve', town: 'The town filled in from the postcode', receipt: 'A receipt by email', tab: 'A basket that\'s still there' };
+const shot = (id) => (PAGES[id] ? `<div class="shot" role="img" aria-label="${PICTURED[id]}"><div class="pg ${id === 'receipt' ? 'mail' : ''}" aria-hidden="true">${PAGES[id]()}</div></div>` : '');
+const act = (name, words, kind = 'btn') => `<button type="button" class="${kind}" data-do="${name}">${words}</button>`;
+const icon = (name, words, which) => `<button type="button" class="icon" data-do="${name}" aria-label="${words}" title="${words}">${ICON[which]}</button>`;
+const flow = (id) => `<ol class="flow ${stateOf(id)}" aria-label="Where it is">${FLOW.map((name, i) => `<li class="${i < at(id) ? 'was' : i === at(id) ? 'is' : ''}"${i === at(id) ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>`;
+const farBar = () => `<div class="far" role="img" aria-label="${farWords()}">${far().t.map((t) => `<i class="${t.state}"></i>`).join('')}</div>`;
+const table = () => `<div class="data"><table><caption>Late orders, the week before and this week</caption><tr><th>Carrier</th><th>Orders</th><th>Before</th><th>Now</th></tr><tr><td>Northpost</td><td>1,204</td><td>9.1%</td><td>2.3%</td></tr><tr><td>Bluevan</td><td>846</td><td>8.4%</td><td>2.0%</td></tr><tr class="same"><td>Island Freight</td><td>97</td><td>11.9%</td><td>11.3%</td></tr></table></div>`;
+const draft = () => `<div class="draft"><label class="unseen" for="the-draft">Comment for SHOP-212</label><textarea id="the-draft" data-draft="draft"${S.sent ? ' readonly' : ''}>${esc(S.draft)}</textarea><div class="acts">${S.sent ? `<span>Sent to SHOP-212.</span>${act('unsend', 'Take it back', 'link')}` : act('sendDraft', 'Send to SHOP-212', 'btn go')}</div></div>`;
+function ask({ why = true } = {}) {
+  if (S.decided) return `<div class="answered">${mark('done')}<span>${S.decided === 'add' ? 'Orders from abroad are in. A day more.' : 'Orders from abroad are left out.'}</span>${act('undecide', 'Undo', 'link')}</div>`;
+  return `<div class="ask"><h2>Orders from abroad need a customs form</h2><p>Adding it takes 3 more tickets and about a day. Without it, guests abroad still sign in: 6 in 100 orders.</p><p><b>Recommended: leave it out for now.</b> 94 in 100 get the quick way to buy today.</p>
+    <div class="acts">${act('decide:leave', 'Leave it out', 'btn yes')}${act('decide:add', 'Add it')}${act('talkAbout', 'Talk about it')}</div>
+    ${why ? `<details><summary>Why this advice</summary><p>From a reviewer who doesn't do the work. The direction says "a guest buys in one minute". Customs asks 5 more questions, so it's better as an outcome of its own.</p></details>` : ''}</div>`;
+}
+const did = () => `<ul class="did">${DID.map((d) => `<li class="${S.undone[d.id] ? 'back' : ''}"><div><b>${esc(d.what)}</b><span>${S.undone[d.id] ? 'Undone.' : esc(d.why)}</span></div>${act(`undo:${d.id}`, S.undone[d.id] ? 'Put back' : 'Undo', 'link')}</li>`).join('')}</ul>`;
+const undid = () => DID.filter((d) => !S.undone[d.id]).length;
+function plan(id) {
+  const p = id === 'sale' ? SALE : chat(id).plan;
+  return `<div class="plan"><h3>${esc(p.name)}</h3><p class="quiet">${p.tickets.length} tickets, ${p.time}</p><ul>${p.tickets.map((t) => `<li>${mark('wait')}${esc(t)}</li>`).join('')}</ul><div class="acts">${S.agreed[id] ? `${mark('work')}<span>Agreed, and started.</span>${act(`agree:${id}`, 'Undo', 'link')}` : act(`agree:${id}`, 'Agree and start', 'btn go')}</div></div>`;
+}
+const stuck = () => (S.wallet === 'stuck' ? `<div class="acts">${act('retry', 'Try now')}${act('aside', 'Set it aside')}</div>` : S.wallet === 'aside' ? `<div class="acts">${act('retry', 'Take it up again')}</div>` : '');
+/** What was said. Once all is done, the talk ends with that. */
+function words(id) {
+  const base = TALK[id] || chat(id).talk || [], said = S.said[id] || [];
+  if (!ended() || !['guest', 'checkout', 'track', 'wallet', 'tides'].includes(id)) return [...base, ...said];
+  return id === 'guest' ? [...base.slice(0, 5), ...said, { say: '**All 14 are merged,** and it\'s on for everyone since 16:20.' }] : [...base.slice(0, id === 'wallet' ? 1 : 2), ...said, { say: '**Merged.** The checks passed.' }];
+}
+/** `away`: the kinds of parts that this direction shows beside the talk, and that are only named in it. */
+function talk(id, { away = [], tail = 0 } = {}) {
+  let all = words(id), more = '';
+  if (tail && all.length > tail && !S.open[`all-${id}`]) { more = act(`open:all-${id}`, `${all.length - tail} earlier`, 'link'); all = all.slice(-tail); }
+  const part = (m) => {
+    const kind = Object.keys(m)[0];
+    if (away.includes(kind)) return '';
+    switch (kind) {
+      case 'me': return `<p class="me"><span class="unseen">You: </span>${esc(m.me)}</p>`;
+      case 'say': return `<p class="say">${rich(m.say)}</p>`;
+      case 'step': return m.work ? `<details class="step"><summary>${esc(m.step)}</summary><ul>${m.work.map((w) => `<li>${act(`go:${w}`, esc(chat(w).name), 'link')}</li>`).join('')}</ul></details>` : m.of ? `<details class="step"><summary>${esc(m.step)}</summary><ul>${m.of.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>` : `<p class="step">${esc(m.step)}</p>`;
+      case 'table': return `<div class="part">${table()}</div>`;
+      case 'draft': return `<div class="part">${draft()}</div>`;
+      case 'plan': return `<div class="part">${plan(id)}</div>`;
+      case 'ask': return `<div class="part">${ask()}</div>`;
+      case 'stuck': return stuck();
+      default: return '';
+    }
+  };
+  const s = stateOf(id), busy = S.waits[id] ? `${chat(id).to.replace('the ', 'The ')} is answering` : chat(id).kind === 'build' && s === 'work' ? `${word(id)}, going on` : '';
+  return `<div class="talk" role="log" aria-label="The talk about ${esc(chat(id).name)}">${more ? `<div class="step">${more}</div>` : ''}${all.map(part).join('')}${busy ? `<p class="busy">${mark('work')}${busy}</p>` : ''}</div>`;
+}
+const box = (id, hint, to = '') => `<form class="box${to ? ' told' : ''}" data-box="${id}">${to ? `<span class="to">${to}</span>` : ''}<label class="unseen" for="box-${id}">Say something to ${chat(id).to}</label><textarea id="box-${id}" rows="1" data-draft="${id}" placeholder="${hint || `Say something to ${chat(id).to}`}">${esc(S.drafts[id] || '')}</textarea><button class="send" aria-label="Send">${ICON.send}</button></form>`;
+const starter = (hint = 'In your own words. A question is fine too.') => `<form class="box start" data-box="new"><label class="unseen" for="box-new">What do you want done?</label><textarea id="box-new" rows="2" data-draft="new" placeholder="${hint}">${esc(S.drafts.new || '')}</textarea><div class="foot"><label class="unseen" for="where">Where it goes</label><select id="where" data-draft="where">${['The lead picks where', ...PROJECTS].map((p) => `<option${(S.drafts.where || '') === p ? ' selected' : ''}>${p}</option>`).join('')}</select><button class="btn go">Start</button></div></form>`;
+const stopAll = () => (S.scene === 'empty' || S.scene === 'down' || ended() ? '' : (S.all ? '' : act('stopAll', 'Stop all work', 'link')));
+const stopOne = (id) => (chat(id).kind === 'build' && ['work', 'stopped'].includes(stateOf(id)) && !S.all && S.scene !== 'down' && !(id === 'wallet' && S.wallet === 'aside') ? act(`stop:${id}`, S.halted[id] ? 'Go on' : 'Stop', 'link') : '');
+const down = () => (S.scene === 'down' ? '<p class="down" role="status"><b>Claude can\'t be reached since 14:08.</b> Nothing is lost. Work goes on by itself once it\'s back.</p>' : S.all ? `<p class="down" role="status"><span class="halt">All work is stopped.</span> ${act('stopAll', 'Go on', 'link')}</p>` : '');
+
+// ---- Things that happen ----
+const say = (id, one) => { (S.said[id] ||= []).push(one); };
+const seen = (id) => S.view === id || S.beside === id || SHOWN(id);
+const timers = {};
+/** An answer comes also when the owner has gone elsewhere. Then its name has a mark. */
+function answer(id, after = 2600) {
+  S.waits[id] = true; clearTimeout(timers[id]);
+  timers[id] = setTimeout(() => {
+    delete S.waits[id];
+    const told = (S.said[id] || []).filter((m) => m.say).length, c = chat(id), list = REPLIES[id] || c.replies;
+    say(id, { say: list[Math.min(told, list.length - 1)] });
+    if (id === 'checkout') S.total = true;
+    if (id === 'late' && !S.sent && S.said.late.some((m) => m.me)) S.draft += `${told ? '\n' : '\n\n'}${S.said.late.filter((m) => m.me).at(-1).me}`;
+    if ((id === 'sale' && !told) || (c.plan && !told)) say(id, { plan: 1 });
+    if (!seen(id)) S.fresh[id] = true;
+    draw();
+  }, after);
+}
+function start(text) {
+  const t = text.toLowerCase(), where = PROJECTS.includes(S.drafts.where) ? S.drafts.where : /tide|water/.test(t) ? 'tide-tables' : /recipe|gram|cook/.test(t) ? 'recipe-box' : 'harbor-shop';
+  const free = /^(why|what|how|which|who|when|is|are|do|does|find|look|check|compare|read|explain)\b/.test(t), id = `n${Date.now()}`, name = text.replace(/\s+/g, ' ').replace(/[.?!]+$/, '').slice(0, 40).trim();
+  S.made.push({ id, name: name[0].toUpperCase() + name.slice(1), project: where, kind: free ? 'free' : 'lead', to: free ? 'the analyst' : 'the lead', talk: [{ me: text }, { step: `${PROJECTS.includes(S.drafts.where) ? 'In' : 'The lead picked'} ${where}` }],
+    plan: free ? null : { name: name[0].toUpperCase() + name.slice(1), time: 'about two hours', tickets: ['How it works today', 'The change itself', 'Try it on a phone'] },
+    replies: free ? ['**I\'m looking into it.** Nothing gets built from this. I\'ll begin with what the project already has, and show you the figures here.', '**All right,** I\'ll look at that too.'] : ['**Here\'s what I\'d agree with you.** Say what\'s wrong with it, or press Agree.', '**Changed.** It still takes about two hours.'] });
+  S.drafts.new = ''; S.drafts.where = ''; if (S.scene) S.scene = S.scene === 'empty' ? 'empty' : '';
+  return id;
+}
+const ACTS = {
+  go: (id) => { S.view = id; S.nav = false; if (S.beside === id) S.beside = ''; delete S.fresh[id]; },
+  beside: (id) => { if (S.view === id) return; S.beside = id; S.nav = false; delete S.fresh[id]; }, alone: () => { S.beside = ''; },
+  open: (key) => { S.open[key] = !S.open[key]; if (S.open[key]) goTo = key; }, nav: () => { S.nav = !S.nav; },
+  decide: (what) => { S.decided = what; focusOn('[data-do="undecide"]'); }, undecide: () => { S.decided = ''; focusOn('[data-do="decide:leave"]'); },
+  talkAbout: () => { S.drafts.guest ||= 'About orders from abroad: '; ABOUT(); focusOn('box-guest'); },
+  undo: (id) => { S.undone[id] = !S.undone[id]; }, agree: (id) => { S.agreed[id] = !S.agreed[id]; },
+  sendDraft: () => { S.sent = true; }, unsend: () => { S.sent = false; },
+  stopAll: () => { S.all = !S.all; }, stop: (id) => { S.halted[id] = !S.halted[id]; }, aside: () => { S.wallet = 'aside'; },
+  retry: () => { S.wallet = 'trying'; setTimeout(() => { S.wallet = 'ok'; say('wallet', { say: '**It answered.** Paying by phone works. On to the first review.' }); draw(); }, 2400); },
+};
+let focusNext = '', goTo = '';
+const focusOn = (id) => { focusNext = id; };
+function run(what) { const [name, ...rest] = what.split(':'); ACTS[name]?.(...rest); draw(); }
+function send(id) {
+  const text = (S.drafts[id] || '').trim();
+  if (!text) return;
+  if (id === 'new') { const made = start(text); ACTS.go(made); answer(made); focusOn(`box-${made}`); } else { S.drafts[id] = ''; say(id, { me: text }); SAID(id); answer(id); }
+  draw();
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) run(b.dataset.do); });
+document.addEventListener('submit', (e) => { e.preventDefault(); send(e.target.dataset.box); });
+document.addEventListener('input', (e) => { const k = e.target.dataset.draft; if (!k) return; if (k === 'draft') S.draft = e.target.value; else S.drafts[k] = e.target.value; keep(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.closest?.('.box textarea')) { e.preventDefault(); send(e.target.closest('.box').dataset.box); }
+  if (e.key === 'Escape') { if (e.target.tagName === 'TEXTAREA' && !S.beside) { e.target.blur(); return; } if (S.beside) S.beside = ''; else ESCAPE(); draw(); }
+});
+
+/** Changes only what's different, so that the keyboard's place and what's half written stay. */
+function morph(from, to) {
+  if (from.nodeType === 3) { if (from.data !== to.data) from.data = to.data; return; }
+  for (const { name, value } of [...to.attributes]) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+  for (const { name } of [...from.attributes]) if (!to.hasAttribute(name) && !(name === 'open' && from.tagName === 'DETAILS')) from.removeAttribute(name);
+  if (from.tagName === 'TEXTAREA') { if (from.value !== to.value) from.value = to.value; return; }
+  if (from.tagName === 'SELECT') { from.value = to.value; return; }
+  const b = [...to.childNodes];
+  b.forEach((n, i) => {
+    let o = from.childNodes[i];
+    const k = n.nodeType === 1 && n.dataset.k;
+    // A part that has only moved stays the same part, so that the keyboard keeps its place in it.
+    if (k && o && o.dataset?.k !== k) {
+      const same = [...from.children].find((c) => c.dataset.k === k), wanted = o.dataset?.k && b.some((x) => x.dataset?.k === o.dataset.k);
+      if (same) { while (from.childNodes[i] !== same) from.childNodes[i].remove(); o = same; } else if (wanted) { o.before(n); return; }
+    }
+    if (!o) from.append(n);
+    else if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName || (o.nodeType === 1 && (o.dataset.k !== n.dataset.k || o.id !== n.id || o.classList[0] !== n.classList[0]))) o.replaceWith(n);
+    else morph(o, n);
+  });
+  while (from.childNodes.length > b.length) from.lastChild.remove();
+}
+const ends = {};
+let title = '', was = '';
+function paint() {
+  const next = document.createElement('div');
+  next.innerHTML = RENDER();
+  const app = document.getElementById('app');
+  morph(app, Object.assign(next, { id: 'app' }));
+  // A talk stays at its end, unless the owner has scrolled up in it.
+  for (const el of app.querySelectorAll('[data-end]')) { const k = el.dataset.end, n = el.scrollHeight, before = ends[k]; if (!el.dataset.seen || el.dataset.seen !== k || (before && el.scrollTop + el.clientHeight > before - 60)) el.scrollTop = n; el.dataset.seen = k; ends[k] = n; }
+  const on = app.querySelector('nav [aria-current]'), bar = on?.closest('nav');
+  if (bar && was !== S.view) { const r = on.getBoundingClientRect(), n = bar.getBoundingClientRect(); if (r.right > n.right - 20) bar.scrollLeft += r.right - n.right + 200; else if (r.left < n.left) bar.scrollLeft += r.left - n.left - 100; }
+  was = S.view;
+  if (focusNext) { const el = document.querySelector(/^\[/.test(focusNext) ? focusNext : `#${focusNext}`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } focusNext = ''; }
+  if (goTo) { const el = app.querySelector(`[data-k="${goTo}"]`); const box = el?.closest('.scroll, .page'); if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 8; goTo = ''; }
+  const now = `${waits() ? `(${waits()}) ` : ''}ae`; if (now !== title) document.title = title = now;
+}
+let last = '', popped = false;
+addEventListener('popstate', (e) => { const v = e.state?.view; if (v && (v === START || ['new', 'ask', 'did', 'landed', 'wall', 'now'].includes(v) || chat(v))) { popped = true; S.view = v; S.beside = ''; draw(); } });
+function draw() {
+  keep(); dress();
+  const moved = last && last !== S.view && GLIDE && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // The browser's Back goes to what was open before.
+  if (last && last !== S.view && !popped) history.pushState({ view: S.view }, ''); else history.replaceState({ view: S.view }, '');
+  popped = false; last = S.view;
+  if (moved) document.startViewTransition(paint); else paint();
+}
+/** One of the cases to look at, from the page around this one or from the address. */
+function look(name) {
+  if (name === 'again') { S = FRESH(); Object.keys(timers).forEach((k) => clearTimeout(timers[k])); answer('sale', 9000); } else if (['empty', 'finished', 'down'].includes(name)) { S = { ...FRESH(), scene: name, ...(name === 'finished' ? { decided: 'leave', wallet: 'ok', built: 2, total: true } : {}) }; } else { if (S.scene) { S = FRESH(); } S.beside = ''; S.nav = false; }
+  if (CASES[name]) CASES[name]();
+  if (name === 'two' && !S.said.sale) answer('sale', 9000);
+  draw();
+}
+addEventListener('message', (e) => { const d = e.data || {}; if (d.look) look(d.look); if ('mode' in d) { mode = d.mode; try { localStorage.setItem('ae-255-mode', mode); } catch { /* it forgets */ } draw(); } });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', draw);
+let wide = innerWidth;
+const narrow = () => innerWidth < 900;
+addEventListener('resize', () => { if ((wide < 900) !== narrow()) draw(); wide = innerWidth; });
+addEventListener('hashchange', () => look(location.hash.slice(1)));
+function begin() {
+  for (const id of ['sale', ...Object.keys(S.said), ...S.made.map((m) => m.id)]) if (chat(id) && words(id).at(-1)?.me !== undefined || S.waits[id]) answer(id, id === 'sale' ? 9000 : 2600);
+  if (S.wallet === 'trying') ACTS.retry();
+  if (location.hash.length > 1) look(location.hash.slice(1)); else draw();
+  setInterval(() => { if (S.built < 2 && !document.hidden && stateOf('checkout') === 'work') { S.built += 1; draw(); } }, 7000);
+}
+
+// ---- This direction ----
+// A. The list: everything has a name on the left, and one conversation fills the rest.
+const GLIDE = false;
+const SHOWN = () => false, SAID = () => {}, ESCAPE = () => {}, ABOUT = () => { S.view = 'guest'; };
+const CASES = {
+  back: () => { S.view = 'now'; }, builder: () => { S.view = 'checkout'; }, analyst: () => { S.view = 'late'; }, two: () => { S.view = 'guest'; }, new: () => { S.view = 'new'; focusOn('box-new'); },
+  ask: () => { S.view = 'now'; S.decided = ''; }, did: () => { S.view = 'now'; S.open.did = true; }, stuck: () => { S.view = 'wallet'; S.wallet = 'stuck'; }, again: () => {}, empty: () => { S.view = 'new'; }, finished: () => {}, down: () => { S.view = 'checkout'; },
+};
+const row = (id, name, state, { count = '', inside = false, two = true, sign = '' } = {}) => `<li class="row${inside ? ' in' : ''}" data-k="${id}"><button type="button" class="name" data-do="go:${id}"${S.view === id ? ' aria-current="page"' : ''}>${sign || mark(state)}<span>${esc(name)}</span>${count ? `<span class="num quiet">${count}</span>` : ''}</button>${two && S.view !== id && chat(S.view) ? icon(`beside:${id}`, `Open ${esc(name)} beside`, 'beside') : ''}</li>`;
+function side() {
+  const f = far(), made = (p) => S.made.filter((m) => m.project === p).map((m) => row(m.id, m.name, stateOf(m.id), { count: S.agreed[m.id] ? `0/${m.plan.tickets.length}` : '' })).join(''), none = S.scene === 'empty';
+  return `<nav class="side" aria-label="All work"><ul>${row('new', 'New', '', { two: false, sign: `<span class="mark">${ICON.plus}</span>` })}${row('now', 'Now', 'none', { two: false })}</ul>
+    <h2>harbor-shop</h2><ul>${none ? '' : row('guest', 'Buy without an account', stateOf('guest'), { count: `${f.done}/${f.all}` }) + ['checkout', 'track', 'wallet'].map((id) => row(id, CHATS[id].name, stateOf(id), { inside: true })).join('') + row('sale', CHATS.sale.name, stateOf('sale'), { count: S.agreed.sale ? '0/4' : '' }) + row('late', CHATS.late.name, stateOf('late'))}${made('harbor-shop')}</ul>
+    <h2>tide-tables</h2><ul>${none ? '' : row('tides', 'A week on one screen', stateOf('tides'))}${made('tide-tables')}</ul>
+    <h2>recipe-box</h2><ul>${made('recipe-box')}</ul><div class="foot">${stopAll()}</div></nav>`;
+}
+function now() {
+  if (S.scene === 'empty') return fresh();
+  const f = far(), landed = f.t.filter((t) => t.landed);
+  const goal = (go, name, words, bar) => `<button type="button" class="goal" data-do="go:${go}"><span><b>${esc(name)}</b><span class="num">${words}</span></span>${bar}</button>`;
+  const blocks = (list) => `<div class="far">${list.map((x) => `<i class="${x}"></i>`).join('')}</div>`, going = S.all || S.scene === 'down' ? 'stopped' : 'work';
+  const agreed = ['sale', ...S.made.map((m) => m.id)].filter((id) => S.agreed[id]).map((id) => { const n = (id === 'sale' ? SALE : chat(id).plan).tickets.length; return goal(id, chat(id).name, `0 of ${n} done`, blocks([going, ...Array(n - 1).fill('wait')])); }).join('');
+  const asks = plans().map((id) => `<li>${mark('needs')}<span>${act(`go:${id}`, esc(chat(id).name), 'link')}: a plan to agree</span></li>`).join(''), held = stateOf('wallet') === 'stuck' ? `<li>${mark('stuck')}<span>${act('go:wallet', 'Pay with a phone', 'link')} is stuck. It tries again at 14:30.</span></li>` : '';
+  return `<section class="page" data-k="now"><div><div class="since"><h1>${ended() ? 'Buy without an account is done' : 'Since you left at 13:40'}</h1>${act('open:did', `${undid()} decided without you`, 'link')}</div>${S.open.did ? `<div data-k="did">${did()}</div>` : ''}
+    ${ended() ? '<p>It\'s on for everyone since 16:20.</p>' : ask()}${asks || held ? `<ul class="short">${asks}${held}</ul>` : ''}
+    <div class="goals">${goal('guest', 'Buy without an account', farWords(), farBar())}${goal('tides', 'Tides a week ahead', ended() ? '5 of 5 done' : '3 of 5 done', blocks(ended() ? Array(5).fill('done') : ['done', 'done', 'done', going, 'wait']))}${agreed}</div>
+    <div><h3>Landed</h3><ul class="landed">${landed.map((t) => `<li class="${S.open[`big-${t.id}`] ? 'big' : ''}"><button type="button" data-do="open:big-${t.id}" aria-expanded="${!!S.open[`big-${t.id}`]}">${shot(t.id)}<span>${t.name}</span></button></li>`).join('')}</ul></div></div></section>`;
+}
+const fresh = () => `<section class="page new" data-k="new"><div><h1>${S.scene === 'empty' ? 'Nothing is going on yet' : 'What do you want done?'}</h1>${starter()}</div></section>`;
+function made(id, inside) {
+  if (chat(id).kind === 'build') return `<aside class="made" data-k="made-${id}">${shot(id)}<p class="cap">${ended() ? 'The page as it was merged' : S.halted[id] || S.all ? 'The page as it was when it stopped' : 'The page as it is now'}</p></aside>`;
+  return id === 'late' && !inside ? `<aside class="made" data-k="made-late">${draft()}</aside>` : '';
+}
+function conv(id, other) {
+  const c = chat(id), tight = narrow() || !!S.beside, shut = S.open[`shut-${id}`], beside = shut ? '' : made(id, tight), panel = beside && !tight;
+  return `<section class="conv${panel ? ' two' : ''}" data-k="${id}"><header><h1>${esc(c.name)}</h1>${c.kind === 'build' ? flow(id) : ''}<div class="tools">${stopOne(id)}${!tight && made(id) ? act(`open:shut-${id}`, shut ? `Show ${c.kind === 'build' ? 'page' : 'draft'}` : `Hide ${c.kind === 'build' ? 'page' : 'draft'}`, 'link') : ''}${other ? icon('alone', 'Close', 'close') : ''}</div></header>
+    <div class="chat${tight && beside ? ' topped' : ''}">${tight ? beside : ''}<div class="scroll" data-end="${id}">${talk(id, { away: panel && id === 'late' ? ['draft'] : [] })}</div>${box(id)}</div>${panel ? beside : ''}</section>`;
+}
+const view = (id, other) => (id === 'now' ? now() : id === 'new' ? fresh() : conv(id, other));
+function RENDER() {
+  const name = S.nav ? 'All work' : S.view === 'now' ? 'Now' : S.view === 'new' ? 'New' : chat(S.view).name;
+  return `<div class="frame${S.nav ? ' nav' : ''}"><div class="bar">${icon('nav', S.nav ? 'Close the list' : 'All work', S.nav ? 'close' : 'list')}<b>${esc(name)}</b>${waits() && S.view !== 'now' && !S.nav ? act('go:now', many(waits(), 'waits', 'wait'), 'link') : ''}</div>${side()}<main>${down()}<div class="views">${view(S.view)}${S.beside ? view(S.beside, true) : ''}</div></main></div>`;
+}
+begin();
+</script>
+</html>
