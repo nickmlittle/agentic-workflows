@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+import re
 import threading
 import time
 import uuid
@@ -2098,6 +2099,37 @@ class Store:
                 "worker_conversations": self._all(
                     "conversation", f"attempt IN (SELECT id FROM attempt WHERE {UNDER_WAY})"),
             }
+
+    def records_of_now(self) -> dict[str, Any]:
+        """What `ae.rules.now` goes by, all from one moment: `state`, and how far each piece of work is."""
+        with self._reading():
+            stages = self._db.execute(
+                "SELECT task, version, place, name, state, "
+                "round((julianday(ended) - julianday(began)) * 86400, 1) AS seconds FROM stage")
+            state = self.state()
+            return {
+                **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
+                "works": {one["id"]: self._work(one["id"]) for one in state["tasks"] if one["state"] == workflow.GOING},
+            }
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def here(self) -> str:
+        """Up to when the owner has seen what was done. Empty if they never were on Now."""
+        with self._reading():
+            found = self._db.execute("SELECT seen FROM here").fetchone()
+            return found[0] if found else ""
+
+    def was_here(self, at: str) -> str:
+        """The owner saw what there was up to then, the `at` of what Now showed them. It never goes back."""
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", at):
+            raise AeError("That's no time that ae gave.")
+        with self._change():
+            seen = max(self.here(), min(at, _now()))
+            self._db.execute("INSERT OR REPLACE INTO here VALUES (1, ?)", (seen,))
+            return seen
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict[str, Any]:
         """Its last entries, or the last ones before a place, and the decisions among them.
