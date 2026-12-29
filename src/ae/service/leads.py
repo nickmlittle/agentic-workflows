@@ -20,7 +20,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets
-from ae.service import Runner, held, making, opened, shown
+from ae.service import Runner, held, making, opened, pythons, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -720,11 +720,12 @@ class Lead:
         if isinstance(event, sessions.TurnEnded):
             told["cut"] = self._spoke or self._goes_on
         if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
+            told.update(pythons.offered(event, self._made_from))
             told["plainly"] = self._plainly(event)
             told["opens"] = self._can_open(event, told["plainly"])
             told["may_show"] = self._may_show(event, told["plainly"]) if told["plainly"] else ""
             if event.text in self._came_back and event.what == sessions.RUN and self._rips():
-                told["note"] = " ".join(filter(None, (rip.CAME_BACK, event.note)))
+                told["note"] = " ".join(filter(None, (rip.CAME_BACK, told["note"])))
             self._asked[event.id] = event
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
@@ -780,7 +781,13 @@ class Lead:
         if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN) or not asks.usual:
             return False
         made = self._store.decisions(self._project()["id"])
-        return commands.stands(asks.text, decisions.standing_yeses(made))
+        return commands.stands(asks.text, decisions.standing_yeses(made), self._made_from)
+
+    def _made_from(self, python: str) -> str | None:
+        try:
+            return pythons.made_from(self._folder(self._project()), python)
+        except AeError:  # its folder is gone
+            return None
 
     # While the owner lets her rip: see `ae.rules.rip`. It's asked of the store at each step, so off counts from the next.
 

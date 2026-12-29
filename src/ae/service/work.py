@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, going, switch, worker, workflow
-from ae.service import Runner, building, changed, checks, copies, designs, workers
+from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import MainNow, Merging
@@ -904,7 +904,8 @@ class Works:
         project = self.store.project_of(work.task["conversation"])
         standing = decisions.standing_yeses(self.store.decisions(project["id"]))
         # The owner approved the checks with the work.
-        checks_too = commands.may_stand(agreed["checks"])
+        checks_too = commands.may_stand(
+            agreed["checks"], lambda python: pythons.made_from(Path(work.task["worktree"]), python))
         return workers.Job(
             role=plan["role"], name=f"{work.task['branch']}-{'-'.join(work.stage['name'].split())}",
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
@@ -1167,6 +1168,8 @@ class Agent:
                 self._worker.answer(event.id, sessions.Answer(yes=True))
             return
         told = event.as_data()
+        if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
+            told.update(pythons.offered(event, self._made_from))
         if isinstance(event, sessions.Doing) and event.what == sessions.RUN and commands.runs_tests(event.about, self._checks):
             told["tests"] = True
         if self._stopped:  # so nobody else did
@@ -1213,7 +1216,10 @@ class Agent:
         if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN) or not asks.usual:
             return False
         made = self._store.decisions(self._store.project_of(self.talk)["id"])
-        return commands.stands(asks.text, decisions.standing_yeses(made))
+        return commands.stands(asks.text, decisions.standing_yeses(made), self._made_from)
+
+    def _made_from(self, python: str) -> str | None:
+        return pythons.made_from(self._worker.job.folder, python)
 
 
 class Beside:

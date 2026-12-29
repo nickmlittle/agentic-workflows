@@ -2219,7 +2219,8 @@ class Store:
             about.update({name: event[name] for name in ("note", "where", "may_show") if event.get(name)})
             if event.get("plainly"):  # what ae says of it itself: see `ae.rules.plainly`
                 about["plainly"] = event["plainly"]
-            always = commands.may_stand(text) if about["what"] == "run" and event.get("usual", True) else ""
+            # `always` is from `ae.service.pythons` and never from the agent. Without it nobody looked at a Python in the project.
+            always = event.get("always", commands.may_stand(text)) if about["what"] == "run" and event.get("usual", True) else ""
             if always:
                 about["always"] = always
                 more = {"id": decisions.ALWAYS, "label": f"Yes, and stop asking about {always} here"}
