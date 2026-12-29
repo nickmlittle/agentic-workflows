@@ -922,7 +922,7 @@ class Works:
             design=design,
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
-            ticks=ticks, rips=lambda: self.store.ripping(project["id"]) is not None,
+            ticks=ticks, agreed="" if makes else agreed["checks"], rips=lambda: self.store.ripping(project["id"]) is not None,
         )
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
@@ -1085,6 +1085,7 @@ class Agent:
         self.talk = self._store.talk_of(attempt["id"])["id"]
         self._row = self._store.begin_session(self.talk, attempt["tool"], asked)["id"]
         self._checks = work.task["agreed"]["checks"]
+        self._tests: set[str] = set()  # the steps that run those now
         self._entries, self._answers = entries, answers  # what it was told, and may not have heard yet
         self._handed: set[str] = set()  # answers, by what it asked
         self._permissions: list[str] = []  # of what it asked, those to do something
@@ -1195,10 +1196,14 @@ class Agent:
         if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
             told.update(pythons.offered(event, self._made_from))
             self._permissions.append(event.id)
-        if isinstance(event, sessions.Did) and not event.worked and rip.was_refused(event.output) and self.rips():
-            told["refused"] = True
+        if isinstance(event, sessions.Did):
+            tests = event.id in self._tests
+            self._tests.discard(event.id)
+            if not event.worked and rip.was_refused(event.output, tests) and self.rips():
+                told["refused"] = True
         if isinstance(event, sessions.Doing) and event.what == sessions.RUN and commands.runs_tests(event.about, self._checks):
             told["tests"] = True
+            self._tests.add(event.id)
         if self._stopped:  # so nobody else did
             if isinstance(event, sessions.TurnEnded):
                 told.update(how=AE_STOPPED if self._stopped == AE_STOPPED else sessions.INTERRUPTED, why="")

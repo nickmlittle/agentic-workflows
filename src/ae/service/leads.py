@@ -712,7 +712,7 @@ class Lead:
                 self._reports_until = self._since + REPORTS
             self._going.discard(event.id)
             what, about = self._doing.pop(event.id, ("", ""))
-            if not event.worked and self._rips() and (about in self._refused or rip.was_refused(event.output)):
+            if not event.worked and self._rips() and (about in self._refused or rip.was_refused(event.output, commands.runs_tests(about))):
                 told["refused"] = True
             self._refused.discard(about)
             kept = self._kept.pop(about, "") if reading.KEPT_SHUT in event.output else ""

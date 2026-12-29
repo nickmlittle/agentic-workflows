@@ -105,6 +105,7 @@ class Job:
     python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
     ticks: Callable[[Mapping[str, Any]], str] | None = None  # hears of each finding that a builder is done with
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
+    agreed: str = ""  # the checks that the owner approved with the work
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
     design: bytes = b""  # the page that the work is built from, exactly as the owner said yes to it. It gets a copy to read
     rips: Callable[[], bool] = lambda: False  # whether the owner lets her rip in the project, right now
@@ -419,14 +420,14 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
     def unasked(command: str, powershell: bool = False) -> bool:
         return worker.needs_no_yes(
             job.role, command, job.standing, lambda place: box.may_read(folder / place), called,
-            made_from, powershell)
+            made_from, powershell, job.rips(), job.agreed)
 
     never = worker.never(job.role, job.merges)
     back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges, held, stand, rips), tools=gets,
+        instructions=worker.told(job.role, job.network, job.merges, held, stand, rips, job.agreed), tools=gets,
         limits=sessions.Limits(
             edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked, goes=job.rips,
             runs=job.role != worker.DESIGNER, may_read=handed),

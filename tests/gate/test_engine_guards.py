@@ -424,6 +424,34 @@ def test_what_a_builder_asked_before_is_settled_once_she_rips(approved):
     assert not permissions(approved) and approved.agent.asks() == ""
 
 
+def test_what_is_asked_just_as_she_is_let_rip_is_settled_too(approved, monkeypatch):
+    session, really = works_on(approved), approved.store.record
+
+    def record(row, told):
+        given = really(row, told)
+        if told["kind"] == "asks":
+            store = approved.store
+            store.let_rip(store.state()["projects"][0]["id"], True)
+        return given
+
+    monkeypatch.setattr(approved.store, "record", record)
+    session.asks("npm run ship")
+    approved.until(lambda: session.answered, "ae's own answer")
+    assert session.answered == [("npm run ship", False, rip.NOT_BY_ITSELF)] and not permissions(approved)
+
+
+def test_failing_tests_about_signing_in_are_not_listed_as_refused(approved):
+    session, project = works_on(approved), rips(approved)
+    session.does("npm test", "expected 'You are not logged in'")
+    session.does("npm run ship", "You are not logged in")
+    approved.until(lambda: approved.store.refused(project), "what was refused")
+    assert [one["about"] for one in approved.store.refused(project)[0]["steps"]] == ["npm run ship"]
+
+
+def test_a_builder_gets_the_checks_that_were_agreed(approved):
+    assert works_on(approved).start and approved.agent._worker.job.agreed == approved.work.task["agreed"]["checks"] != ""
+
+
 def test_with_it_off_a_builder_asks_as_before(approved):
     session = works_on(approved)
     rips(approved)

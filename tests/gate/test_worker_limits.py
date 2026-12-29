@@ -517,6 +517,15 @@ def test_a_shut_file_stays_shut_in_each_way_to_read(start, tree, role):
     assert unasked("sed -n 1,3p till.py deep/a.py")
 
 
+def test_a_builder_runs_tests_without_a_sandbox_only_while_she_rips(start):
+    rips = [True]
+    unasked = start(held=False, rips=lambda: rips[0], agreed="./check.sh && npm run lint").limits.unasked
+    goes = ["npm test", "./check.sh && npm run lint"]
+    assert all(unasked(one) for one in goes) and not unasked("./other.sh")
+    rips[0] = False
+    assert not any(unasked(one) for one in goes)
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac's sandbox shuts that")
 def test_while_she_rips_python_begins_more_than_one_process_in_claude_codes_sandbox(start, tmp_path):
     """It shuts one figure of the system. Python's own way to start, if the project has one, still counts."""

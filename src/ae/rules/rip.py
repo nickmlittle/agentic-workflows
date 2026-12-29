@@ -48,6 +48,7 @@ def as_it_is(command: str) -> str:
 
 
 # What the sandbox keeps a command from, as programs say it. That counts as refused.
+BY_SANDBOX = re.compile(r"operation not permitted|\bEPERM\b", re.IGNORECASE)  # how one says it. What else fails seldom does
 KEPT = re.compile(
     r"operation not permitted|permission denied|read-only file system|\bE(?:PERM|ACCES|ROFS)\b|PermissionError|gh auth login|GH_TOKEN"
     r"|could not read (?:username|password)|authentication (?:failed|required)|bad credentials|not (?:logged|signed) in"
@@ -68,7 +69,7 @@ NOT_THIS = "ae didn't do this, and it's the same the second time: nobody is aske
 # To a builder without a sandbox. How a command goes by itself there, is in what it was told: `worker.UNHELD`.
 NOT_BY_ITSELF = (
     "ae didn't allow this, and it's the same the second time: nobody is asked while the owner lets this project go on by itself. No sandbox holds "
-    "what you run here, so only what you were told goes by itself does. Write it that way if you can. If not, go on with the rest, and say in your "
+    "what you run here, so only what surely looks, a commit, and a builder's plain run of the project's own tests go by themselves. Write it that way if you can. If not, go on with the rest, and say in your "
     "report what you couldn't try.")
 OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do this. If you still need it, ask once more, and the owner is asked."
 
@@ -81,10 +82,10 @@ NOES = ("[ae]", "ae didn't ", "You can't ", "You only read.", "You run nothing h
 LONGEST_WHY = 200  # letters
 
 
-def was_refused(output: str) -> bool:
+def was_refused(output: str, tests: bool = False) -> bool:
     """Whether that's why a step didn't work, by what came of it: ae or its AI tool said no, or a sandbox kept it from something. It
-    goes by words, so a program's own `permission denied` counts too."""
-    return output.startswith(NOES) or bool(KEPT.search(output.replace(FAILED, "")))
+    goes by words, so a program's own `permission denied` counts too, but not in `tests`: those can be about exactly that."""
+    return output.startswith(NOES) or bool((BY_SANDBOX if tests else KEPT).search(output.replace(FAILED, "")))
 
 
 def why_refused(output: str) -> str:
@@ -93,7 +94,9 @@ def why_refused(output: str) -> str:
     if output.startswith(NOES):
         line = re.split(r"(?<=[.!?]) ", " ".join(output.split()), maxsplit=1)[0]
     else:
-        line = ([line.strip() for line in own.splitlines() if KEPT.search(line)] or [" ".join(own.split())])[-1]
+        lines = [line.strip() for line in own.splitlines()]
+        said = [line for line in lines if BY_SANDBOX.search(line)] or [line for line in lines if KEPT.search(line)]
+        line = said[-1] if said else " ".join(own.split())
     return line if len(line) <= LONGEST_WHY else f"{line[:LONGEST_WHY]}…"
 
 

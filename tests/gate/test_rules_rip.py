@@ -80,6 +80,14 @@ def test_what_just_failed_does_not_count(output):
     assert not rip.was_refused(output)
 
 
+def test_tests_about_signing_in_that_fail_are_not_refused():
+    for output in ("AssertionError: 'Authentication failed' != 'Wrong password'", "expected 'You are not logged in'", "PermissionError: made up"):
+        assert rip.was_refused(output) and not rip.was_refused(output, tests=True)
+    kept = "PermissionError: [Errno 1] Operation not permitted: '/x'\nFAILED test_login - Authentication failed"
+    assert rip.was_refused(kept, tests=True) and rip.why_refused(kept) == kept.splitlines()[0]
+    assert rip.was_refused(rip.NOT_BY_ITSELF, tests=True)
+
+
 @pytest.mark.parametrize("no", [rip.NOT_HELD, rip.NOT_SURE, rip.NOT_THIS, rip.NOT_BY_ITSELF, rip.FAILED])
 def test_each_no_says_what_to_do_and_that_nobody_is_asked(no):
     assert "nobody is asked" in no and "go on with the rest" in no and rip.was_refused(no) or no is rip.FAILED

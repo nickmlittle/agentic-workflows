@@ -304,7 +304,9 @@ RIPS_HELD = """
 - A sandbox holds what you run, and you can write commands as you like. In there you can change {writes}. To try something \
 out as a whole, such as a setup, do that in a new folder from `mktemp -d`, as others use `$TMPDIR` too: a `git clone` of this folder in there, and `HOME` set to an empty folder beside it. More than one process at a time is fine."""
 RIPS_UNHELD = """
-- So a test goes only if you were told that the owner always allows it here. ae runs all of the project's checks itself once you've reported, also without that."""
+- The project's own tests go by themselves, as one plain command that surely is that, such as `npm test` or `python -m pytest tests/test_till.py -q`. Any other script is \
+refused.{agreed} ae runs all of the checks itself once you've reported."""
+RIPS_AGREED = " So do the checks that were agreed, written exactly like this: `{agreed}`."
 RIPS_BUILDER = """
 - You're finished once all that you could do is done and committed, also if something was refused or is for the owner to do. Say in `unchecked` what you couldn't try, \
 and in `left` what's for the owner, with the command if there's one. Give `finished` as false only if what was asked can't be used without it."""
@@ -320,10 +322,11 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), rips: bool = False) -> str:
+def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), rips: bool = False,
+    agreed: str = "") -> str:
     """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
     which ones the owner has a standing yes for, as another way to write one would be asked about. `rips` is whether the
-    owner lets her rip."""
+    owner lets her rip, and `agreed` the checks that they approved with the work."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
@@ -333,14 +336,16 @@ def told(role: str, network: bool, merges: bool = False, held: bool = True, stan
         ways = [commands.ways_to_write(one) for one in dict.fromkeys(standing)]
         more += "\n- " + WRITE_IT_SO.format(these=", ".join(
             f"`{bash}`" + "".join(f" (in PowerShell: `{one}`)" for one in others) for bash, *others in ways))
-    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}{_rips(role, held) if rips else ''}"
+    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}{_rips(role, held, agreed) if rips else ''}"
 
 
-def _rips(role: str, held: bool) -> str:
+def _rips(role: str, held: bool, agreed: str) -> str:
     if role == DESIGNER:
         return ""
     writes = "this folder and `$TMPDIR`" if role == BUILDER else "only what's in `$TMPDIR`"
-    return RIPS.format(runs=RIPS_HELD.format(writes=writes) if held else RIPS_UNHELD) + (RIPS_BUILDER if role == BUILDER else "")
+    runs = RIPS_HELD.format(writes=writes) if held else "" if role != BUILDER else RIPS_UNHELD.format(
+        agreed=RIPS_AGREED.format(agreed=agreed) if agreed else "")
+    return RIPS.format(runs=runs) + (RIPS_BUILDER if role == BUILDER else "")
 
 
 def is_a_key(name: str, value: str) -> bool:
@@ -364,6 +369,7 @@ def is_kept_back(name: str, value: str, network: bool) -> bool:
 def needs_no_yes(
     role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
     handed: Sequence[str] = (), made_from: Callable[[str], str | None] | None = None, powershell: bool = False,
+    rips: bool = False, agreed: str = "",
 ) -> bool:
     """Where no sandbox holds it: whether a worker may run this unasked.
 
@@ -371,17 +377,21 @@ def needs_no_yes(
     All else is asked about, which does no harm. It goes by how a command is written, so it's no wall.
     `handed` are the files outside the project that ae gave it to read, by their whole paths. `made_from` is as for
     `commands.may_stand`, and `powershell` is whether it's surely for that.
+    While the owner lets her `rips`, a builder's tests go too, and the checks that they `agreed` to, exactly as those are written.
     """
+    rips = rips and role == BUILDER
+    if rips and agreed.strip() and command.strip() == agreed.strip():
+        return True
     front, rest = commands.in_front(command)
     parts = _parts(rest, handed, powershell)
     if not parts:
         return False
     if any(front):  # that's only for tests, and only what comes right after it is what the yes names
-        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front)):
+        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front), rips):
             return False
-        standing = ()
+        standing, rips = (), False
     return all(
-        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from)) for part in parts)
+        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from, tests=rips)) for part in parts)
 
 
 def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -> list[list[str]]:
@@ -421,11 +431,13 @@ def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -
     return [part for part in parts if part]
 
 
-def _stands(words: Sequence[str], standing: Sequence[str], made_from: Callable[[str], str | None] | None = None, front: str = "") -> bool:
-    """`front` is what stood before these words, as `commands.in_front` gave it."""
+def _stands(words: Sequence[str], standing: Sequence[str], made_from: Callable[[str], str | None] | None = None, front: str = "",
+            tests: bool = False) -> bool:
+    """`front` is what stood before these words, as `commands.in_front` gave it. With `tests` those need no yes."""
     command = " ".join([*([front] if front else []), *words])
+    how = (made_from,) if made_from else ()
     return not any(" " in word for word in words) and (
-        commands.stands(command, standing, made_from) if made_from else commands.stands(command, standing))
+        commands.stands(command, standing, *how) or tests and commands.is_a_test(command, *how))
 
 
 def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequence[str] = ()) -> bool:

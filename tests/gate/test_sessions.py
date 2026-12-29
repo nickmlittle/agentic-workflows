@@ -387,6 +387,13 @@ class TestClaude(SessionContract):
         rips[0] = False  # it counts from the next step
         assert may("Bash", self.LOOP).startswith("You can't do that here")
 
+    @pytest.mark.parametrize("edits", [True, False])
+    def test_without_a_sandbox_she_lets_no_command_go_that_it_could_not_look_through(self, held, tool, monkeypatch, edits):
+        monkeypatch.setattr(type(tool), "no_sandbox", lambda self: "None here.")
+        for name in ("Bash", "PowerShell"):
+            said = held(name, self.LOOP, goes=lambda: True, unasked=lambda command, powershell: False, edits=edits)
+            assert said is None if edits else said.startswith("You only read.")
+
     @pytest.mark.parametrize("name, given, where", [
         ("Grep", {"pattern": "/api/x", "path": "../keys"}, "../keys"), ("Grep", {"pattern": "/api/x"}, ""),
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),

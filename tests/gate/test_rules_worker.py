@@ -301,6 +301,30 @@ def test_while_she_rips_it_is_told_that_nobody_is_asked_and_what_finished_means(
     assert told[worker.DESIGNER] == worker.told(worker.DESIGNER, True, held=held)  # it runs nothing
 
 
+@pytest.mark.parametrize("command", [
+    "npm test", "uv run pytest tests/test_till.py -q", "python -m pytest tests 2>&1 | tail -20", "git add -A && npm test", "cargo test", "npm run test:unit",
+    "PYTHONPATH=src python -m pytest", '$env:PYTHONPATH="src"; & "C:/Tools/py/python.exe" -m pytest', "./check.sh --all"])
+def test_while_she_rips_a_builders_tests_go_without_a_sandbox(command):
+    may = lambda role="builder", rips=True: worker.needs_no_yes(role, command, rips=rips, agreed="./check.sh --all")
+    assert may() and not may(rips=False) and not may("reviewer")
+
+
+@pytest.mark.parametrize("command", [
+    "npm run ship", "python x.py", "python tests/wipe.py", "npm test; rm -rf ../shop", "npm test && node x.js", "pytest ../other", "pytest /etc", "npm test > ../a",
+    "pytest --basetemp=../shop", "pytest -p evil", "npm run lint", "./check.sh", "./check.sh --all; rm a", "FOO=1 npm test", "PYTHONPATH=../x pytest",
+    "PYTHONPATH=src pytest; npm test", "for a in b; do npm test; done", ".venv/Scripts/python.exe -m pytest", ""])
+def test_and_nothing_else_that_is_a_script_does(command):
+    assert not worker.needs_no_yes("builder", command, rips=True, agreed="./check.sh --all")
+
+
+def test_a_builder_without_a_sandbox_is_told_which_tests_go_while_she_rips():
+    told = worker.told("builder", False, held=False, rips=True, agreed="./check.sh --all")
+    said = re.findall(r"`([^`]+)`", told.split("The project's own tests go by themselves")[1].split("ae runs all")[0])
+    assert len(said) == 3 and all(worker.needs_no_yes("builder", one, rips=True, agreed="./check.sh --all") for one in said)
+    for other in (worker.told("builder", False, held=False, agreed="./check.sh --all"), worker.told("reviewer", False, held=False, rips=True)):
+        assert "tests go by themselves" not in other and "check.sh" not in other
+
+
 def test_only_while_she_rips_is_a_builder_finished_with_something_refused():
     finished = lambda **more: worker.form(worker.BUILDER, **more)["properties"]["finished"]
     assert finished() == worker.REPORTS[worker.BUILDER]["finished"] and "refused" in finished(rips=True)["description"]
