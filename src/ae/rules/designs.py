@@ -39,10 +39,11 @@ def why_not_changed(changes: Any, stays: Any, unsure: Any) -> str:
             or (_why_not_a_line(unsure, "What you're not sure of", LONGEST["unsure"]) if unsure else ""))
 
 
-def why_not_on(said: Row, version: int, begun: str, dropped: str = "", picked_up: str = "") -> str:
+def why_not_on(said: Row, version: int, begun: str, dropped: str = "", picked_up: str = "", unread: Sequence[str] = ()) -> str:
     """Why these words of the owner's can't be for what's asked now. They were heard already when that version was begun, or
-    before they last decided something about it. So a lead can't go on with a design by itself, nor twice on one message."""
-    if said["made"] <= begun:
+    before they last decided something about it. So a lead can't go on with a design by itself, nor twice on one message.
+    Those in `unread` had been written by then, but no lead had them yet."""
+    if said["made"] <= begun and said["id"] not in unread:
         return f"The owner wrote that before version {version} was begun, so it can have been for that one. Ask them what they want now."
     if said["made"] <= dropped:
         return "The owner wrote that before this idea was dropped. Ask them whether they want it after all."

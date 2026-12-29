@@ -305,6 +305,7 @@ class Work:
     decisions: Sequence[Row]
     switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
     rips: Row | None = None  # the owner's press that lets everything through there: see `rip`
+    idea_dropped: bool = False  # of designs that are there: nothing comes of them
 
     @property
     def stage(self) -> Row | None:

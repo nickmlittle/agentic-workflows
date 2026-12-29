@@ -138,14 +138,16 @@ async function send(words) {
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
 const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind)); // an answer to the question that's open
-/** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent. */
-async function sendFrom(id, words, { set, key }) {
+/** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent: `then` gets its id. */
+async function sendFrom(id, words, { set, key }, then) {
   const p = look(id), typed = words.trim();
   if (typed.startsWith('/')) return 'Commands go in the talk itself.';
   if (!canSend(p)) return `It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`;
-  if (soundsLikeOne(p, typed)) return 'That doesn\'t answer the question that\'s open. Use its own choices, so that a yes can\'t land on something else.';
-  if (await tell('say', { conversation: id, text: words, once: crypto.randomUUID(), set, key })) return '';
-  return ui.hint || 'ae isn\'t running.';
+  if (soundsLikeOne(p, typed)) return 'A question is open in the talk, and that sounds like an answer to it. Answer it there, so that a yes can\'t land on something else.';
+  const done = await tell('say', { conversation: id, text: words, once: crypto.randomUUID(), set, key });
+  if (!done) return ui.hint || 'ae isn\'t running.';
+  if (then) then(done.entry?.id);
+  return '';
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
 async function answer(decision, choices, words = '') {
@@ -627,7 +629,7 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesk, goDesign, tell, changed, look, sendFrom, draw: (it, p) => DRAW[it.k](it, p), backTo: prototypes.backTo, rips: (project) => rips(project) });
+designs.begin({ kept, go, goDesk, goDesign, tell, answer, changed, look, sendFrom, draw: (it, p) => DRAW[it.k](it, p), backTo: prototypes.backTo, rips: (project) => rips(project) });
 prototypes.begin({ kept, tell, changed, goDesign, say });
 rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });

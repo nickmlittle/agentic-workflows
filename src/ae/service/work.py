@@ -196,10 +196,20 @@ class Works:
         task = self.store.designer_at(conversation, name)
         if task is None:
             return self.store.drop_idea(conversation, name, said)
-        self.hold(task)
+        try:
+            self.hold(task)
+        except AeError:
+            if self.store.designer_at(conversation, name) == task:
+                raise
+            return self.store.drop_idea(conversation, name, said)  # they came just now
         with self._instead(task):
             self.store.drop_idea(conversation, name, said)
         return None
+
+    def take_up(self, set: str) -> None:
+        """The owner wants the idea back after all, from beside these designs or from the archive."""
+        self.store.take_up(set)
+        self.wake()
 
     def pick_up(self, entry: str) -> None:
         self.store.pick_up(entry)
@@ -1338,6 +1348,9 @@ class Team(Runner):
 
     def pick_up(self, entry: str) -> None:
         self.works.pick_up(entry)
+
+    def take_up(self, set: str) -> None:
+        self.works.take_up(set)
 
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> None:
         work = self.store.work(task)

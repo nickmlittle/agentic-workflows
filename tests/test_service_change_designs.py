@@ -7,7 +7,7 @@ from simulated_work import a_moment_later
 from test_service_designer import entries, git, news
 
 from ae.errors import AeError
-from ae.rules import rip, workflow
+from ae.rules import going, rip, workflow
 from ae.service import designs, prototypes
 
 pytestmark = pytest.mark.git
@@ -229,6 +229,28 @@ def test_one_that_does_not_open_is_told_and_can_be_made_again_as_the_next_versio
     assert "Ask the owner whether they want it made anew" in told and "change_designs" in told and "another name" not in told
 
 
+def test_what_no_lead_had_yet_as_it_was_begun_counts_for_the_next(three):
+    """They send two messages, and the lead begins on the first before it has the second."""
+    first = three.owner_says(MIX)
+    second = three.store.say(three.chat, "And make the words bigger", "")["id"]
+    a_moment_later()
+    three.wants_changed(first)
+    three.goes_on()
+    three.store.given(second, three._session())
+    three.wants_changed(second, start=2)
+    three.goes_on()
+    assert [one["version"] for one in three.sets] == [1, 2, 3]
+    for said in (first, second):  # and each of them once
+        with pytest.raises(AeError, match="before version 3 was begun"):
+            three.wants_changed(said, start=3, changes="Something else.")
+
+
+def test_a_change_before_there_is_anything_says_that_it_is_still_being_made(bench):  # noqa: F811
+    bench.wants_designs()
+    with pytest.raises(AeError, match="Version 1 is being made"):
+        bench.wants_changed(bench.owner_says(MIX))
+
+
 # Dropping the idea
 
 
@@ -256,6 +278,56 @@ def test_dropping_it_stops_the_designer_that_is_at_it(three):
     three.goes_on()
     assert three.work.task["state"] == "dropped" and not three.agent and three.sets[0]["dropped"]
     assert [one["how"] for one in notes(three)] == ["dropped"]  # it's told once
+
+
+@pytest.mark.parametrize("by", ["the note in the talk", "beside the design", "the archive"])
+def test_the_version_that_was_being_made_is_begun_again_with_the_idea(three, by):
+    """The lead misread them, and dropped it while version 2 was being made. Having it back loses nothing."""
+    three.tools.does = lambda session, text: three.asked.append(text)
+    three.wants_changed(three.owner_says(MIX))
+    three.begins()
+    three.owner_says("Forget the bread, I never buy that")
+    three.works.drop_named(three.chat, "The gate", "forget the bread, I never buy that")
+    three.goes_on()
+    note, was = entries(three)[-1], three.work.task
+    assert (note["data"]["task"], note["data"]["version"], was["state"]) == (three.task, 2, "dropped")
+    three.tools.does = three.does
+    project = three.store.state()["projects"][0]["id"]
+    for _ in range(2):  # pressed twice
+        if by == "the note in the talk":
+            three.works.pick_up(note["id"])
+        elif by == "beside the design":
+            three.works.take_up(three.sets[0]["id"])
+        else:
+            known = prototypes.Prototypes(three.store)
+            known.move(project, known.of(project)["prototypes"][0]["id"], False, three.works.take_up)
+    assert entries(three)[-1]["data"] == {"how": "picked up", "version": 2}
+    assert "is begun again by itself" in news(three)
+    three.goes_on()
+    assert [(one["version"], one["dropped"]) for one in three.sets] == [(1, None), (2, None)] and len(three.store.tasks()) == 3
+    made = three.store.tasks()[-1]
+    assert made["agreed"]["change"] == was["agreed"]["change"] and made["state"] == "done"
+
+
+def test_the_idea_can_be_dropped_just_as_the_designer_is_done(three, monkeypatch):
+    """It's over in the moment between looking who's at it and stopping them."""
+    three.tools.does = lambda session, text: three.asked.append(text)
+    three.wants_changed(three.owner_says(MIX))
+    three.begins()
+    three.works.drop(three.task)
+    really = three.store.designer_at
+    monkeypatch.setattr(three.store, "designer_at", lambda *its: monkeypatch.setattr(three.store, "designer_at", really) or three.task)
+    three.works.drop_designs(three.sets[0]["id"])
+    assert three.sets[0]["dropped"]
+
+
+def test_whoever_looks_at_the_work_later_sees_that_the_idea_was_dropped(three):
+    line = lambda: going.in_a_line(three.work)  # noqa: E731
+    assert "dropped" not in line()
+    three.works.drop_designs(three.sets[0]["id"])
+    assert "The idea was dropped since" in line()
+    three.works.take_up(three.sets[0]["id"])
+    assert "dropped" not in line()
 
 
 def test_the_lead_drops_it_only_on_the_owners_words_and_the_talk_says_on_which(three):
@@ -317,7 +389,7 @@ def test_a_dropped_idea_is_in_the_archive_and_back_in_play_it_is_picked_up(three
     known, project = prototypes.Prototypes(three.store), three.store.state()["projects"][0]["id"]
     three.works.drop_designs(three.sets[0]["id"])
     (one,) = known.of(project)["prototypes"]
-    assert one["archived"] and one["why"] == "You dropped this idea"
+    assert one["archived"] and one["why"] == "This idea was dropped"
     known.move(project, one["id"], False)
     (one,) = known.of(project)["prototypes"]
     assert not one["archived"] and not three.sets[0]["dropped"]

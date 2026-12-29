@@ -67,20 +67,53 @@ def test_none_of_these_and_show_me_three_are_said_to_the_lead():
     assert posted == [["None of these", "s1", "B"], ["Show me three others", "s1", "B"]]
 
 
-def test_the_leads_question_about_it_can_be_answered_beside_the_design():
-    asked = {"id": "d1", "rev": 1, "project": "p", "conversation": "talk", "kind": "question", "state": "open", "question": "What's wrong in all three?", "about": {},
-             "options": [{"id": "much", "label": "Too much on the screen", "detail": ""}], "pick": [], "pick_why": "", "choices": None, "words": "", "asked": "x",
-             "answered": None, "why": "", "outcome": {}, "many": False, "replaces": None}
-    about, dock, wrong, posted = played_with("let later = 0; const real = Date.now; Date.now = () => real() + later;\nanswers.answer = () => ({ decision: { ...asked, state: 'answered', rev: 99 } });\n" + OPEN + """
-        await comes({ decisions: [asked], entries: [{ ...entries.at(-1), id: 'q2', place: 61, kind: 'question', by: 'lead', design_set: null, decision: 'd1' }] });
-        out.push(el('about').querySelector('.talked').textContent, el('sdo').textContent);
-        el('tsay').value = 'yes'; el('tsay').oninput(); el('tline').onsubmit({ preventDefault() {} }); await settle();
-        out.push([el('thint').textContent, el('tsay').value]);
-        later = 1000; await click('Too much on the screen', el('about')); out.push(posts.filter(([path]) => /say|answer/.test(path)));
-    """, [FIRST], [work()], [{"text": "None of these", "data": {"looking": {"set": "s1", "key": "B"}}}], asked=asked)
-    assert "What's wrong in all three?" in about and "None of these" in about and dock == ""
-    assert "Use its own choices" in wrong[0] and wrong[1] == "yes"
-    assert [path for path, _ in posted] == ["/api/answer"]
+ASKED = {"id": "d1", "rev": 1, "project": "p", "conversation": "talk", "kind": "question", "state": "open", "question": "What's wrong in all three?", "about": {},
+         "options": [{"id": "much", "label": "Too much on the screen", "detail": ""}], "pick": [], "pick_why": "", "choices": None, "words": "", "asked": "x",
+         "answered": None, "why": "", "outcome": {}, "many": False, "replaces": None}
+# The lead's question comes, and time goes by, as a press right after something came is meant for what was there before
+ASKS = "let later = 0; const real = Date.now; Date.now = () => real() + later;\nanswers.answer = () => ({ decision: { ...asked, state: 'answered', rev: 99 } });\n" + OPEN + """
+    const writes = async (words) => { el('tsay').value = words; el('tsay').oninput(); el('tline').onsubmit({ preventDefault() {} }); await settle(); };
+    const went = () => posts.filter(([path]) => /say|answer/.test(path));
+    await comes({ decisions: [asked], entries: [{ ...entries.at(-1), id: 'q2', place: 90, kind: 'question', by: 'lead', design_set: null, decision: 'd1', data: {} }] }); later = 1000;
+"""
+NONE = {"text": "None of these", "data": {"looking": {"set": "s1", "key": "B"}}}
+
+
+@pytest.mark.parametrize("how, given", [
+    ("await click('Too much on the screen', el('about'));", {"decision": "d1", "choices": ["much"], "words": ""}),
+    ("await writes('Far too much text in each');", {"decision": "d1", "words": "Far too much text in each"})], ids=["a press", "written below"])
+def test_the_leads_question_about_it_is_answered_beside_the_design(how, given):
+    about, dock, posted, line = played_with(ASKS + f"out.push(el('about').querySelector('.talked').textContent, el('sdo').textContent); {how} out.push(went(), el('tsay').value);",
+                                            [FIRST], [work()], [NONE], asked=ASKED)
+    assert about.count("What's wrong in all three?") == 1 and "None of these" in about and "Or write it below." in about and dock == ""
+    assert posted == [["/api/answer", given]] and line == ""
+
+
+def test_the_question_stays_beside_it_whatever_else_was_said_there():
+    about = played_with(ASKS + """
+        await comes({ entries: [{ ...entries.at(-1), id: 'q3', place: 91, kind: 'message', by: 'owner', text: 'Show me three others', decision: null, data: { looking: { set: 's1', key: 'B' } } }] });
+        out.push(el('about').textContent);""", [FIRST], [work()], [NONE], asked=ASKED)[0]
+    assert about.count("What's wrong in all three?") == 1
+
+
+def test_what_is_written_beside_a_design_answers_no_question_about_something_else():
+    about, posted, hint, line, dock, later = played_with(ASKS + """
+        out.push(el('about').textContent); await writes('yes'); out.push(went(), el('thint').textContent, el('tsay').value); await writes('Bigger words, please'); out.push(el('sdo').textContent, went());
+    """, [FIRST], [work()], [{"text": "What else is ready?"}], asked=ASKED)
+    assert "What's wrong" not in about and posted == [] and "Answer it there" in hint and line == "yes"
+    assert dock == "None of these" and [(path, given["text"]) for path, given in later] == [("/api/say", "Bigger words, please")]
+
+
+def test_none_of_these_can_not_be_sent_twice():
+    posted, waits, working = played_with(OPEN + """
+        answers.say = () => ({ entry: { id: 'new' } });
+        const button = [...el('sdo').querySelectorAll('button')].find((one) => one.textContent === 'None of these'); button.onclick(); button.onclick(); await settle();
+        out.push(posts.filter(([path]) => path.endsWith('/say')).length, el('sdo').textContent + el('about').textContent);
+        session = { ...session, rev: 9, state: 'turn' };
+        await comes({ sessions: [session], entries: [{ ...entries.at(-1), id: 'new', place: 60, kind: 'message', by: 'owner', text: 'None of these', design_set: null, state: 'waiting', data: { looking: { set: 's1', key: 'B' } } }] });
+        out.push(el('sdo').textContent);
+    """, [FIRST], [work()])
+    assert posted == 1 and "None of these" not in waits and "Show me three" not in waits and "None of these" not in working
 
 
 def test_what_could_not_be_sent_stays_in_the_line():
@@ -96,7 +129,7 @@ def test_on_a_phone_where_the_rest_is_folded_away_it_says_so_beside_the_line():
     small = "globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });\n"
     docks = [played_with(OPEN + "out.push(el('sdo').textContent);", [its], works, before=small)[0]
              for its, works in ((FIRST, [work()]), (FIRST, [work(), work("t2", "going", CHANGE)]), ({**FIRST, "dropped": "x"}, [work()]))]
-    assert "No agent has seen this." in docks[0] and "Version 2 is being made." in docks[1] and "You dropped this idea." in docks[2]
+    assert "No agent has seen this." in docks[0] and "Version 2 is being made." in docks[1] and "This idea was dropped." in docks[2]
 
 
 # Dropping it
@@ -105,7 +138,7 @@ def test_on_a_phone_where_the_rest_is_folded_away_it_says_so_beside_the_line():
 def test_the_idea_is_dropped_with_a_press_and_picked_up_again_beside_the_design():
     posted, state, about, line = played_with(OPEN + """
         await click('Drop the idea', el('about'));
-        await comes({ design_sets: [{ ...sets[0], rev: 9, dropped: '2026-03-02T10:00:00Z' }] });
+        await comes({ design_sets: [{ ...sets[0], rev: 9, dropped: '2026-03-02T10:00:00Z' }], entries: [{ ...entries.at(-1), id: 'q1', place: 60, kind: 'note', by: 'owner', design_set: 's1', data: { how: 'dropped', on: '' } }] });
         out.push(posts.at(-1), el('trystate').textContent, el('about').textContent, el('tline').hidden);
         await click('Pick it up again', el('about')); out.push(posts.at(-1));
     """, [FIRST], [work()])[:4]
@@ -128,12 +161,17 @@ def test_the_talk_says_that_the_lead_dropped_it_and_on_which_words_with_the_way_
 def test_beside_the_design_there_is_one_way_back_and_not_two():
     about = played_with(OPEN + "out.push(el('about').textContent);", [{**FIRST, "dropped": "2026-03-02T10:00:00Z"}], [work()], [
         {"text": "Forget it", "data": {"looking": {"set": "s1", "key": "B"}}}, note("dropped", "lead", on="Forget it")])[0]
-    assert about.count("Pick it up again") == 1 and "Forget it" in about
+    assert about.count("Pick it up again") == 1 and "Forget it" in about and "The lead dropped this idea" in about
 
 
 def test_once_it_is_picked_up_no_note_offers_that_any_more():
     text = played_with("out.push(log.textContent);", [FIRST], [work()], [note("dropped", on=""), note("picked up")])[0]
     assert 'You dropped "The list".' in text and "Pick it up again" not in text and 'You picked "The list" up again.' in text
+
+
+def test_picked_up_it_says_which_version_is_begun_again():
+    text = played_with("out.push(log.textContent);", [FIRST], [work()], [note("picked up", version=2)])[0]
+    assert "Version 2, which was being made, is begun again." in text and "just as you left it" not in text
 
 
 @pytest.mark.parametrize("change, words, button", [(None, 'You dropped "The list". Nothing was built.', "Pick it up again"),
@@ -155,6 +193,16 @@ def test_an_older_version_that_the_lead_shows_again_is_on_the_screen_at_once():
         out.push(el('about').textContent);
     """, [FIRST, SECOND], [work(), work("t2", change=CHANGE)])
     assert "C. Way C" not in before and "C. Way C" in after and "This is version 1" in after
+
+
+def test_but_not_while_they_write_about_the_one_that_is_there():
+    before, after = played_with("""
+        await click('Way A', log); el('tsay').value = 'Bigger'; el('tsay').oninput();
+        await comes({ entries: [{ ...entries.at(-1), id: 'q1', place: 61, kind: 'note', by: 'lead', design_set: 's1', data: { how: 'shown', key: 'C' } }] });
+        out.push(el('about').textContent); await click('See version 1', el('about')); out.push(el('about').textContent);
+    """, [FIRST, SECOND], [work(), work("t2", change=CHANGE)])
+    assert "C. Way C" not in before and "The lead went back to version 1" in before
+    assert "C. Way C" in after and "The lead went back" not in after
 
 
 def test_and_stands_in_the_talk_with_a_way_to_open_it():

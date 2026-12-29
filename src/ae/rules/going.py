@@ -531,7 +531,8 @@ def _designs_to_try(task: Row) -> str:
 def _now(work: Work) -> str:
     task, design = work.task, workflow.is_design(work.task)
     if task["state"] == workflow.DONE and design:
-        return "done, and shown in the talk. Nothing was built"
+        return "done, and shown in the talk. Nothing was built" + (
+            ". The idea was dropped since, so don't bring it up unless the owner does" if work.idea_dropped else "")
     if task["state"] == workflow.DONE:
         return "done and merged" + (". It merged by itself, as the owner let her rip" if workflow.merged_by_itself(work) else "")
     if task["state"] == workflow.DROPPED:
@@ -566,7 +567,8 @@ ASKED = {
               "first. No agent has seen them. `work` has what each one is.",
     IDEA_DROPPED: "The owner dropped this idea themselves, with the button. Nothing comes of it, and the designs stay. Do nothing for it, and "
                   "don't ask why.",
-    PICKED_UP: "The owner had dropped this idea, and picked it up again just now. All is as it was.",
+    PICKED_UP: "The owner had dropped this idea, and picked it up again just now. The designs are as they were, and a version "
+               "that was being made when it was dropped is begun again by itself.",
 }
 
 

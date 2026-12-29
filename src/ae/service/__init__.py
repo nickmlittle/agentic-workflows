@@ -78,6 +78,10 @@ class Runner:
         """Have back what this note in the talk says was dropped."""
         self.store.pick_up(entry)
 
+    def take_up(self, set: str) -> None:
+        """The same for the idea behind these designs."""
+        self.store.take_up(set)
+
     def anyway(self, decision: str) -> None:
         """Build there with the project's checks as they are, though they didn't pass when ae tried them."""
         raise AeError("No agent works here.")

@@ -296,7 +296,8 @@ class Requests:
     def pick_up(self, entry: str = "", set: str = "") -> dict:
         """What a note in the talk says was dropped, or the idea behind these designs."""
         if set:
-            self.store.take_up(set)
+            self.store.designs(set)
+            self.runner.take_up(set)
         else:
             self.store.conversation_of(entry)
             self.runner.pick_up(entry)
@@ -320,7 +321,7 @@ class Requests:
         return {"problem": problem, "address": "" if problem else self.addresses.of(found)}
 
     def shelve(self, project: str, id: str, archived: bool) -> dict:
-        self._prototypes.move(project, id, archived)
+        self._prototypes.move(project, id, archived, lambda set: self.runner.take_up(set))
         return {}
 
     # How long a project's tests take, and what the time of its work goes to.

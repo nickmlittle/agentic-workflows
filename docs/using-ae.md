@@ -216,9 +216,9 @@ Each design has a card, and opens in the page: one at a time or side by side, at
 **Change a design by saying what should be different,** in the line below it or in the talk, such as "B, but with A's list". `ae` tells the lead which one you had on the screen. A designer then makes the next version, without another yes from you, as nothing is built. The lead says what changes, what stays and what it isn't sure you meant, and that stands beside the new one too. If it can be read in two ways, it asks first.
 
 - **Nothing you've seen is gone.** Every earlier version stays what it was, and you can go on trying it while the next one is made. Choose another above the design, or ask the lead to go back to one: then it's on your screen again.
-- **None of these:** press that, and the lead asks what's wrong with them. Then three others are made that go by your answer. "Show me three" gives you three to choose from at any time.
+- **None of these:** press that, and the lead asks what's wrong with them. Press an answer, or write your own below the design. Then three others are made that go by it. "Show me three" gives you three to choose from at any time.
 - **One version at a time.** What you write while one is being made is for the version after it. The lead can only have one made on something you said since the last one was begun, so it never goes on changing by itself.
-- **Drop the idea** with the button beside the design, or tell the lead. A designer that's at it is stopped, and the designs stay, in the archive. The talk says that it's dropped, and if the lead did it, on which words of yours, with "Pick it up again" beside it.
+- **Drop the idea** with the button beside the design, or tell the lead. A designer that's at it is stopped, and the designs stay, in the archive. The talk says that it's dropped, and if the lead did it, on which words of yours, with "Pick it up again" beside it. If a version was being made then, it's begun again too.
 
 These are for designs that a designer in the app made. Those from before can only be looked at.
 

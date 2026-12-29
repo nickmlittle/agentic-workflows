@@ -16,7 +16,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from ae.errors import AeError
 from ae.rules import designs as shows
@@ -112,14 +112,14 @@ class Prototypes:
             raise AeError("This one isn't in the list any more, or has changed since. Go back and look at the list again.")
         return self._told[asked]
 
-    def move(self, project: str, id: str, archived: bool) -> None:
+    def move(self, project: str, id: str, archived: bool, take_up: Callable[[str], None] | None = None) -> None:
         """The owner puts it in the archive or takes it out again. Nothing of the prototype itself changes."""
         about = self.store.project(project)
         ids = {rules.id_of(one["conversation"], one["name"]): one for one in self.store.designs_of(project)}  # the newest of each
         if id not in ids and id not in {one.id for one in self._from_before(about)}:
             raise AeError("There's no such prototype any more.")
         if not archived and id in ids and ids[id]["dropped"]:
-            self.store.take_up(ids[id]["id"])
+            (take_up or self.store.take_up)(ids[id]["id"])
         self.store.shelve(project, id, rules.ARCHIVE if archived else rules.PLAY)
 
     # What's in git.
@@ -195,7 +195,7 @@ class Prototypes:
         files = [one["file"] for each in (last, *sets[:-1]) for one in each["designs"]]  # a ticket can go by an earlier version
         stands = self._stands(files[0], [file.rpartition("/")[2] for file in files], known, opened)
         if last["dropped"]:
-            stands.update(archived=True, why="You dropped this idea")
+            stands.update(archived=True, why="This idea was dropped")
         return {"id": rules.id_of(*key), "name": last["name"], "version": last["version"], "kept": [one["id"] for one in sets], "sets": [],
                 "where": "", **stands}
 

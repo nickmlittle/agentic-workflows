@@ -895,6 +895,8 @@ class Store:
         yes, as nothing is built. Without an `agent` it's the one that designed the newest."""
         with self._change():
             sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
+            if not sets and tasks:
+                _refuse(self._why_not_beside(tasks[-1]))
             if not sets or not sets[-1]["task"]:
                 raise self._no_such_designs(conversation, name)
             newest, last = sets[-1], tasks[-1]
@@ -916,7 +918,7 @@ class Store:
             _refuse(self._why_not_beside(last))
             _refuse(self._why_not_on(words, sets, last))
             agreed = {**{part: before[part] for part in ("repo", "into", "lands")}, "what": what, "count": count, "right": [], "setup": "",
-                      "checks": "", "change": change}
+                      "checks": "", "change": change, **self._unread(conversation)}
             _refuse(workflow.why_not_designed(agreed))
             _refuse(self._why_not_more(conversation))
             if newest["dropped"]:
@@ -964,7 +966,8 @@ class Store:
             elif not sets[-1]["dropped"]:
                 newest = self._put("design_set", sets[-1]["id"], dropped=_now())
                 self._db.execute("DELETE FROM shelf WHERE prototype = ?", (prototypes.id_of(conversation, name),))  # it goes by this now
-                self._add_entry(conversation, "note", "lead" if said else "owner", "", design_set=newest["id"], data={"how": designs.DROPPED, "on": words})
+                self._add_entry(conversation, "note", "lead" if said else "owner", "", design_set=newest["id"], data={
+                    "how": designs.DROPPED, "on": words, **({"task": at_it["id"], "version": designs.version_of(at_it["agreed"])} if at_it else {})})
                 if said is None and newest["task"]:
                     self._is_news(self._one("task", newest["task"]), going.IDEA_DROPPED)
 
@@ -986,23 +989,35 @@ class Store:
             _refuse(self._why_not_more(its["conversation"], by_owner=True))
             if sets and sets[-1]["dropped"]:
                 self._take_up(sets[-1])
-            agreed = {name: value for name, value in its["agreed"].items() if name != "folder"}
-            self._new_task(self._one("conversation", its["conversation"]), its["ticket"], its["title"], agreed, its["workflow"], "")
+            self._begin_again(its)
             return None
 
+    def _begin_again(self, its: Row) -> None:
+        """The same designs, by a designer that begins from the start: what the stopped one had wasn't kept."""
+        agreed = {name: value for name, value in its["agreed"].items() if name != "folder"}
+        self._new_task(self._one("conversation", its["conversation"]), its["ticket"], its["title"], agreed, its["workflow"], "")
+
     def take_up(self, id: str) -> None:
-        """The idea is no longer dropped, by the owner's own press. That's no news if it wasn't."""
+        """The idea is no longer dropped, by the owner's own press. That's no news if it wasn't. If a designer was stopped with
+        it, the version that it was at is begun again."""
         with self._change():
             asked = self._one("design_set", id)
             its = self._versions(asked["conversation"], asked["name"])[-1]
             if its["dropped"]:
-                self._take_up(its)
+                note = next(one["data"] for one in reversed(self._all("entry", "design_set = ?", its["id"], order="place")) if one["data"].get("how") == designs.DROPPED)
+                stopped = self._one("task", note["task"]) if note.get("task") else None
+                if stopped:
+                    _refuse(self._why_not_more(its["conversation"], by_owner=True))
+                self._take_up(its, designs.version_of(stopped["agreed"]) if stopped else 0)
                 if its["task"]:
                     self._is_news(self._one("task", its["task"]), going.PICKED_UP)
+                if stopped:
+                    self._begin_again(stopped)
 
-    def _take_up(self, its: Row) -> None:
+    def _take_up(self, its: Row, again: int = 0) -> None:
+        """`again` is the version that's begun again with it, if one is."""
         self._put("design_set", its["id"], dropped=None)
-        self._add_entry(its["conversation"], "note", "owner", "", design_set=its["id"], data={"how": designs.PICKED_UP})
+        self._add_entry(its["conversation"], "note", "owner", "", design_set=its["id"], data={"how": designs.PICKED_UP, **({"version": again} if again else {})})
 
     def designer_at(self, conversation: str, name: str) -> str | None:
         """The work of the designer that's making these, if one is."""
@@ -1064,7 +1079,8 @@ class Store:
 
     def _why_not_on(self, words: Row, sets: Sequence[Row], last: Row) -> str:
         picked = [one["made"] for each in sets for one in self._all("entry", "design_set = ?", each["id"]) if one["data"].get("how") == designs.PICKED_UP]
-        return designs.why_not_on(words, designs.version_of(last["agreed"]), last["made"], sets[-1]["dropped"] or "" if sets else "", max(picked, default=""))
+        return designs.why_not_on(words, designs.version_of(last["agreed"]), last["made"], sets[-1]["dropped"] or "" if sets else "", max(picked, default=""),
+                                  last["agreed"].get("unread", ()))
 
     def _words_for_drop(self, conversation: str, name: str, said: str) -> str:
         sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
@@ -1170,7 +1186,13 @@ class Store:
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
                 raise AeError(f"There are designs called {title} already, and what's there never changes.", "To change them, use `change_designs`. For something else, give it another name.")
             _refuse(self._why_not_more(conversation))
-            return self._new_task(found, ticket, title, agreed, stages, once)
+            return self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once)
+
+    def _unread(self, conversation: str) -> Row:
+        """What the owner said that no lead has had yet as designs are begun. It can't have been for those."""
+        said = [one["id"] for one in self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'waiting'", conversation)]
+        said += [one["id"] for one in self._all("decision", "conversation = ? AND kind = ? AND state = 'answered' AND told IS NULL", conversation, decisions.QUESTION)]
+        return {"unread": said} if said else {}
 
     def _owners_last_word(self, conversation: str) -> str:
         """When they last wrote something there, or answered what they were asked."""
@@ -1812,6 +1834,7 @@ class Store:
             },
             switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
             rips=self._ripping(found["project"]),
+            idea_dropped=workflow.is_design(found) and any(one["dropped"] for one in self._versions(found["conversation"], found["title"])[-1:]),
         )
 
     def _lay_out(self, task: Row) -> None:
