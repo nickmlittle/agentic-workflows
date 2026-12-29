@@ -412,7 +412,7 @@ class Desk:
         made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
                                about=about, options=options)
         for one in self._store.decisions(self._project["id"]):
-            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"]:
+            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"] and one["conversation"] == self._conversation:
                 self._store.withdraw(one["id"], "A newer set took its place.")
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
@@ -605,6 +605,8 @@ class Desk:
         _refuse(switch.why_not_proposed(
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
+        if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
+            streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
         agreed = self._agreed(given, {})
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())

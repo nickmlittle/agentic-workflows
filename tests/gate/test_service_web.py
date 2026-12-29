@@ -70,6 +70,12 @@ class StandIn(service.Runner):
     def carry_on(self, task):
         self._note("carry_on", task)
 
+    def pause(self, task="", stream=""):
+        self._note("pause", task, stream)
+
+    def resume(self, task="", stream=""):
+        self._note("resume", task, stream)
+
     def drop(self, task, why=""):
         self._note("drop", task, why)
 
@@ -208,6 +214,10 @@ EVERY_REQUEST = [
     ("POST", "let_rip", {"project": "{project}", "on": True}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
+    ("POST", "pause", {"task": "{task}"}),
+    ("POST", "resume", {"stream": "s"}),
+    ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
+    ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
     ("POST", "network", {"task": "{task}", "on": True}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
@@ -988,4 +998,7 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "use", {"task": "t", "role": "reviewer", "tool": "claude", "model": "small"})
     assert served.runner.told[-4:] == [("hold", "t"), ("carry_on", "t"), ("drop", "t", "No need."),
                                        ("use", "t", "reviewer", "claude", "small", "")]
+    api(served, "pause", {"task": "t"})
+    api(served, "resume", {"stream": "s"})
+    assert served.runner.told[-2:] == [("pause", "t", ""), ("resume", "", "s")]
     assert api(served, "tools")[1]["tools"][0]["name"] == "claude"

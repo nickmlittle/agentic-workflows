@@ -104,9 +104,11 @@ def test_work_on_the_plans_yes_says_that_they_pressed_it():
     assert said == "They pressed yes to the plan of its stream, and it was started on that: “Agree and start: Sale prices show.”"
 
 
-def test_a_stream_that_is_paused_starts_nothing(agreed):
+def test_a_stream_that_is_paused_keeps_their_yes_and_holds_the_work_back(agreed):
     agreed.store.change_stream(agreed.stream["id"], state="paused")
-    assert not agreed.work(agreed.titled("Start and end by date").id)[1]
+    task, started, _ = agreed.work(agreed.titled("Start and end by date").id)
+    assert started and agreed.approved(task)
+    assert agreed.store.why_paused(task) == "Its stream is paused."  # by which ae begins nothing
 
 
 def test_work_that_goes_elsewhere_takes_its_own_press(agreed):

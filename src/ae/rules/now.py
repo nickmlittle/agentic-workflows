@@ -10,7 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from ae.rules import streams, workflow
 from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
-from ae.rules.going import STOPPED_BY_OWNER
+from ae.rules.going import PAUSE, STOPPED_BY_OWNER
 
 Row = Mapping[str, Any]
 
@@ -111,15 +111,23 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
         stage = at["name"] if at else "done"
         step = list(FLOW).index(stage) + 1 if stage in FLOW else STEPS - 1
         name = FLOW.get(stage) or stage.rstrip("0123456789 ").capitalize()
-    state, why = _how(task, records)
+    paused = _is_paused(task, records)
+    state, why = _how(task, records, paused, name)
     its = [one["id"] for one in records["attempts"] if one["task"] == task["id"]]
     chat = next((one["id"] for attempt in reversed(its) for one in records["worker_conversations"] if one["attempt"] == attempt), None)
     return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
-            "state": state, "why": why, "chat": chat}
+            "state": state, "why": why, "chat": chat, "paused": paused}
 
 
-def _how(task: Row, records: Mapping[str, Any]) -> tuple[str, str]:
-    """`stuck` with why, `stopped` by the owner, `waits` for their answer to what's asked, `queued` behind other work, or `working`."""
+def _is_paused(task: Row, records: Mapping[str, Any]) -> bool:
+    """By itself, or with its stream."""
+    return bool(task["paused"]) or any(
+        one["id"] == task["stream"] and one["state"] == streams.PAUSED for one in records["streams"])
+
+
+def _how(task: Row, records: Mapping[str, Any], paused: bool, step: str) -> tuple[str, str]:
+    """`stuck` with why, `stopped` by the owner, `waits` for their answer to what's asked, `paused`, `queued` behind other
+    work, or `working`. What was stuck keeps its reason while it's paused."""
     if task["held"] == STOPPED_BY_OWNER:
         return "stopped", task["held"]
     work = records["works"].get(task["id"])
@@ -131,7 +139,9 @@ def _how(task: Row, records: Mapping[str, Any]) -> tuple[str, str]:
     if asked:
         return "waits", asked[0]["question"]
     turn = task["turn"]
-    return ("queued", turn["words"]) if turn else ("working", "")
+    if turn:
+        return ("paused" if turn["for"] == PAUSE else "queued"), turn["words"]
+    return "working", f"Finishing {step}, then it pauses." if paused else ""
 
 
 def _task_of(decision: Row, records: Mapping[str, Any]) -> str | None:
