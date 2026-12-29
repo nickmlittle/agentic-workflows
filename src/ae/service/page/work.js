@@ -3,7 +3,7 @@
 
 import * as api from './api.js';
 import * as asks from './asks.js';
-import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, narrow, small, spin, turned, ui, when } from './kit.js';
+import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, narrow, small, spin, turned, ui, when, wide } from './kit.js';
 import { drawLooks, ticksOf } from './looked.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
@@ -779,7 +779,7 @@ export function wire() {
     const { desk } = ui;
     if (desk.what === 'inbox') { if (small.matches && desk.item) page.goDesk({ what: 'inbox', item: '' }); else page.go(''); } else if (narrow.matches) page.go(deskWork().task.conversation); else page.goBeside(desk.task);
   };
-  for (const size of [small, narrow]) size.addEventListener('change', () => { forget(); page.changed(true); });
+  for (const size of [small, narrow, wide]) size.addEventListener('change', () => { forget(); page.changed(true); });
   // What ae itself is doing isn't kept, so nothing tells of it.
   setInterval(async () => {
     if (document.hidden || ui.down) return;

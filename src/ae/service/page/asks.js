@@ -80,7 +80,7 @@ function choose(list, number) {
 }
 /** Whether all of an answer can be seen, or nothing chooses it: on a phone the last one, "No", lies over what's behind it. */
 function inView(el, last) {
-  const box = ['scroll', 'about1', 'view', 'about'].map($).find((one) => one?.contains(el));
+  const box = ['scroll', 'about1', 'cards', 'view', 'about'].map($).find((one) => one?.contains(el));
   if (!box) return true;
   const its = el.getBoundingClientRect(), { top, bottom } = box.getBoundingClientRect(), over = last.previousSibling?.hidden === false && last.previousSibling.getBoundingClientRect(), end = el === last ? bottom : Math.min(bottom, Math.max(over?.height ? over.top : last.getBoundingClientRect().top, its.top));
   return its.top >= top - MOVED && its.bottom <= end + MOVED || its.top <= top + MOVED && its.bottom >= end; // or it's taller than there's room for, and fills it

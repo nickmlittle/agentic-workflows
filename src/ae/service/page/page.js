@@ -17,6 +17,7 @@ import * as settings from './settings.js';
 import * as work from './work.js';
 import * as bar from './bar.js';
 import * as beside from './beside.js';
+import * as board from './board.js';
 
 const FIRST = 100; // entries of each conversation
 const JUST_GONE = 600; // ms after the list of commands or a question went, as long as a double press can take
@@ -158,14 +159,14 @@ let answeredAt = 0, answeredTo = '';
 async function answer(decision, choices, words = '') {
   if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < asks.SETTLES) return false;
   ui.stuck = true;
-  const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
+  const onCard = $('cards').contains(document.activeElement), key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
   if (!done) return false; // what they wrote stays
   answeredAt = Date.now(); answeredTo = decision.id;
   keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
   work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
   changed();
-  if (ui.desk) $('view').focus({ preventScroll: true }); else if (ui.beside && work.taskOf(decision) === ui.beside) $('aname').focus({ preventScroll: true }); else { toBox(); toQuestion(); }
+  if (ui.desk) $('view').focus({ preventScroll: true }); else if (onCard && !$('board').hidden) $('cards').focus({ preventScroll: true }); else if (ui.beside && work.taskOf(decision) === ui.beside) $('aname').focus({ preventScroll: true }); else { toBox(); toQuestion(); }
   return true;
 }
 async function again() {
@@ -282,7 +283,7 @@ function goBeside(task, stay) {
   const other = ui.beside !== task, here = document.activeElement;
   go(lead, stay, { task, stays: true });
   if (other) say(`${one.task.title} is open.`);
-  if (narrow.matches || !here || here === document.body || !here.isConnected) $('aname').focus({ preventScroll: true });
+  if (narrow.matches || !here || here === document.body || !here.isConnected || $('board').contains(here)) $('aname').focus({ preventScroll: true });
 }
 /** To a question that a lead asked in its talk, also one with more said below it. */
 function goAsked(id, decision) {
@@ -648,13 +649,14 @@ function changed(all) {
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
   talksNow = every;
   work.listenToAll();
-  drawPlaces(every); alerts.draw(); settings.draw();
+  drawPlaces(every); alerts.draw(); settings.draw(); board.draw(every, all);
   if (ui.desk) work.drawDesk(all);
   if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
   toQuestion();
-  asks.settle(were, JSON.stringify([ui.view, ui.beside, ui.desk, ui.design?.set, ui.design?.key, ui.settings?.tab, covered()]));
+  asks.settle(were, seenNow());
 }
+const seenNow = () => JSON.stringify([ui.view, ui.beside, ui.desk, ui.design?.set, ui.design?.key, ui.settings?.tab, covered()]);
 
 /* ---- the box and the keys ---- */
 const box = $('say');
@@ -707,7 +709,7 @@ function shut() {
 }
 box.onblur = () => { if (menu.names && document.activeElement !== box) { shut(); menu.gone = 0; } }; // not when they only went to another window. A press beside the list counts
 // The list lies over the conversation. So the second press of two would answer a question behind it, such as a merge
-for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (['stop', 'astop', 'wstop'].includes(e.target?.closest?.('button')?.id)) return; if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
+for (const id of ['talk', 'agent', 'board', 'desk']) $(id).addEventListener('click', (e) => { if (['stop', 'astop', 'wstop'].includes(e.target?.closest?.('button')?.id)) return; if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
 $('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();
@@ -732,7 +734,7 @@ box.onkeydown = (e) => {
 asks.wire();
 /** From the bar to the talk, to whoever is beside it, and around. */
 function around(by) {
-  const at = document.activeElement, all = [[$('places'), bar.focus], [$('talk'), () => box.focus({ preventScroll: true })], [$('agent'), beside.focusBox]].filter(([el]) => !el.hidden && el.offsetParent !== null), i = all.findIndex(([el]) => el.contains(at));
+  const at = document.activeElement, all = [[$('places'), bar.focus], [$('talk'), () => box.focus({ preventScroll: true })], [$('agent'), beside.focusBox], [$('board'), board.focus]].filter(([el]) => !el.hidden && el.offsetParent !== null), i = all.findIndex(([el]) => el.contains(at));
   all[(i + by + all.length) % all.length]?.[1]();
 }
 document.addEventListener('keydown', (e) => {
@@ -745,6 +747,13 @@ document.addEventListener('keydown', (e) => {
   if (ui.design) { designs.key(e); return; }
   if (ui.desk) { work.deskKey(e); return; }
   const el = document.activeElement, inBox = /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  // On a card a number is only for its own question, and Escape for nobody that's at work
+  const card = el.closest('.piece');
+  if (card || el === $('cards')) {
+    if (e.key === 'Escape') { if (current) toBox(); else bar.focus(); return; }
+    if (card && !inBox && !(current && box.value) && asks.takesNumber(e, card)) return;
+    if (move || !current) return; // it scrolls
+  }
   if (!current) {
     if (inBox) { if (e.key === 'Escape') { ui.other = ''; changed(); } return; }
     const list = [...$('places').querySelectorAll('#tree [tabindex="0"], button:not(:disabled)')], nth = /^[1-9]$/.test(e.key) && chats()[e.key - 1];
@@ -754,7 +763,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { bar.hideTip(); if (ui.beside) go(ui.view, false, { stays: true }); else { if (current.working && !(current.waits && el.closest('.opts'))) stop(); toBox(); } return; } // from a question it only goes to the box
   // The line in the bar that opened a piece of work counts as part of it
   if (move && el.closest('#agent .opts')) { e.preventDefault(); if (move > 0) beside.focusBox(); return; }
-  if (!inBox && !box.value && !$('asay').value && (el === document.body ? asks.takesNumber(e, $('app')) : $('scroll').contains(el) ? asks.takesNumber(e, $('scroll')) : $('about1').contains(el) || $('ahead').contains(el) || ui.beside && el.dataset?.key === ui.beside ? asks.takesNumber(e, $('about1')) : false)) return;
+  if (!inBox && !box.value && !$('asay').value && (el === document.body ? !$('cards').querySelector('.opts') && asks.takesNumber(e, $('app')) : $('scroll').contains(el) ? asks.takesNumber(e, $('scroll')) : $('about1').contains(el) || $('ahead').contains(el) || ui.beside && el.dataset?.key === ui.beside ? asks.takesNumber(e, $('about1')) : false)) return;
   const list = choices(), i = list.indexOf(el);
   if (move && i >= 0) { e.preventDefault(); (list[i + move] || (move > 0 ? box : el)).focus(); return; }
   if (e.key.length === 1 && e.key !== ' ' && !inBox && box.offsetParent !== null) box.focus({ preventScroll: true }); // typing always lands in the box
@@ -778,10 +787,11 @@ health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
 bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
+board.begin({ goBeside });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
 work.begin({ goBeside, goDesign, rips, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire(); bar.wire(); beside.wire();
-setInterval(() => { if (!document.hidden && ui.ready) { bar.draw(); if (ui.beside) beside.tick(); drawLive(); } }, 1000); // the minutes go on by themselves
+setInterval(() => { if (!document.hidden && ui.ready) { const were = asks.places(); bar.draw(); if (ui.beside) beside.tick(); board.draw(talksNow); drawLive(); asks.settle(were, seenNow()); } }, 1000); // the minutes go on by themselves
 api.onKey(() => { ui.ready = false; listen(); });
 changed();
 api.unlock().catch(() => {}).then(listen);

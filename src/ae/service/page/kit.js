@@ -6,6 +6,8 @@ export const $ = (id) => document.getElementById(id);
 export const small = matchMedia('(max-width: 699px)');
 /** No room for the bar, the talk and someone beside it. */
 export const narrow = matchMedia('(max-width: 1099px)');
+/** Room for the work beside the talk all the time. */
+export const wide = matchMedia('(min-width: 1600px)');
 
 /* What only this page knows. `view` is the conversation on screen, `beside` the work that's open
    beside it, `desk` the work or the inbox with the whole page, `design` what's tried,

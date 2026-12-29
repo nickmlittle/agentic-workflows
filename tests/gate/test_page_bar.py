@@ -205,9 +205,9 @@ def one(id, title, this=None, project="p"):
     return {"worker_conversations": talks, **this, "project": project}
 
 
-def seen(scenario, *works, at="", asked=(), then=()):
+def seen(scenario, *works, at="", asked=(), then=(), before=""):
     """`then` is what a piece of work becomes, for `change(then[0])`."""
-    return page(scenario, setup="let ones = all;\n" + SETUP, all=list(works), at=at, asked=list(asked), then=list(then))
+    return page(scenario, setup="let ones = all;\n" + before + SETUP, all=list(works), at=at, asked=list(asked), then=list(then))
 
 
 THREE = [one("t1", "A till"), one("t2", "A bell", reviewing(checking=counted())), one("t3", "A lamp", fixing(), "o")]
@@ -443,11 +443,10 @@ def test_a_designers_files_are_those_it_is_at_now():
     draws["attempts"] = [{**draws["attempts"][0], "stage": "design", "role": "designer"}]
     draws["task"]["agreed"] = {**AGREED, "checks": "", "change": None, "count": 3}
     asked, more = page("""
-        const got_ = []; answers.files = (path) => { got_.push(new URLSearchParams(path.split('?')[1]).get('stage')); return { files: [], problem: '', more: 0 }; };
         await hit(row('t1')); await settle(); out.push([...new Set(got_)]); const n = got_.length;
         rev++; hears.then({ ...none(), rev, worker_entries: [step] }); await settle(); out.push(got_.length > n);
-    """, setup="let ones = all;\n" + SETUP, all=[one("t1", "A list", draws)], at="", asked=[], then=[],
-        step={**entry(9, "activity", "lead", "a.html", what="edit"), "conversation": "t1-build-1-talk"})
+    """, setup="let ones = all;\n" + SETUP + "const got_ = []; answers.files = (path) => { got_.push(new URLSearchParams(path.split('?')[1]).get('stage')); return { files: [], problem: '', more: 0 }; };\n",
+        all=[one("t1", "A list", draws)], at="", asked=[], then=[], step={**entry(9, "activity", "lead", "a.html", what="edit"), "conversation": "t1-build-1-talk"})
     assert asked == ["design"] and more is True
 
 
