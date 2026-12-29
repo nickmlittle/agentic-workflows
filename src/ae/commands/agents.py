@@ -50,8 +50,7 @@ def list_agents(as_json: bool = commands.JSON) -> None:
         line = f"{agent.name:{width}}  {agent.doing:{len(NEEDS_YOU)}}  {agent.tool:8}  {held}"
         typer.echo(line.rstrip())
     if cut_off := [agent.name for agent in everyone if agent.may_be_cut_off]:
-        typer.echo("\nOpened before ae was updated, so ae may not hear these any more. "
-                   f"Close each with `ae close <name>`, then open it again: {', '.join(cut_off)}")
+        typer.echo(f"\n{agents.must_open_again(cut_off)}")
 
 
 def send(name: str, message: str, as_json: bool = commands.JSON) -> None:
@@ -66,6 +65,8 @@ def send(name: str, message: str, as_json: bool = commands.JSON) -> None:
     elif sent.outcome == agents.HELD:
         typer.echo(f"Held for {agent.name}, which {sent.reason}.")
         typer.echo("It gets the message as soon as that's safe.")
+        if agent.may_be_cut_off:
+            typer.echo(agents.must_open_again([agent.name]))
     else:
         typer.echo(f"Put on ticket {agent.ticket}: {agent.name} {sent.reason}.")
 
@@ -76,6 +77,9 @@ def wait(
     as_json: bool = commands.JSON,
 ) -> None:
     """Return when an agent is done, stopped or needs the owner."""
+    cut_off = [agent.name for agent in map(agents.find, names) if agent.may_be_cut_off]
+    if cut_off:  # said first, as it may wait for ever
+        typer.echo(agents.must_open_again(cut_off), err=True)
     finished = agents.wait(names, timeout)
     if as_json:
         _answer({"agents": [_describe(agent) for agent in finished]})
@@ -103,7 +107,6 @@ def _describe(agent: agents.Agent) -> dict[str, object]:
         "folder": agent.folder,
         "held": len(agent.held),
         "held_because": agent.why_not_type if agent.held else "",
-        "open_again": agent.may_be_cut_off,
     }
 
 

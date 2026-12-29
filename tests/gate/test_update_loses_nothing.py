@@ -534,24 +534,23 @@ def test_only_the_programs_that_may_still_be_needed_stay(laptop):
     assert laptop.back() == 0 and laptop.which == "newer"
 
 
-def test_says_which_agents_have_to_be_opened_again(laptop, monkeypatch):
-    """Agents may stay open during an update. ae no longer hears one whose own version is gone."""
-    asked, done = [], laptop.script.subprocess.run
+def test_waits_for_a_hook_that_runs(laptop, monkeypatch):
+    """Agents may stay open during an update. Windows refuses to replace `ae` for as long as one of them runs it."""
+    left = [1, 2, 3]
 
-    def run(command, **how):
-        if command[1:] != ["list", "--json"]:
-            return done(command, **how)
-        asked.append(command[0])
-        return subprocess.CompletedProcess(command, 0, json.dumps({"agents": listed}))
+    def refused():
+        if left:
+            left.pop()
+            raise PermissionError("It runs")
 
-    monkeypatch.setattr(laptop.script.subprocess, "run", run)
-    listed = [{"name": "garden-lead", "open_again": True}, {"name": "garden-7", "open_again": False}]
-    assert laptop.run() == 0
-    assert "then open it again: garden-lead" in laptop.said and "garden-7" not in laptop.said
-    assert asked == [str(laptop.script.starter(laptop.program))]  # the new one
+    monkeypatch.setattr(laptop.script, "WINDOWS", True)
+    laptop.script.once_no_hook_runs(refused)
+    assert not left
 
-    laptop.next, listed = "newer", [{"name": "garden-lead"}]
-    assert laptop.run() == 0 and "Updated." in laptop.said and "open it again" not in laptop.said
+    monkeypatch.setattr(laptop.script, "HOOKS_END_WITHIN", 0)
+    left[:] = [1] * 1000
+    with pytest.raises(PermissionError):
+        laptop.script.once_no_hook_runs(refused)
 
 
 def test_nothing_else_beside_them_is_ever_removed(laptop):

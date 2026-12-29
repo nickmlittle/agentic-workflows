@@ -32,6 +32,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
@@ -52,7 +53,7 @@ INSTALL = "install.ps1" if WINDOWS else "./install.sh"
 NAME = "agentic-workflows"  # what uv calls ae
 PATIENCE = 1.0  # seconds, for an app that's just closing
 STARTS_WITHIN = 120  # seconds, on a slow laptop that looks through each new program first
-LISTS_WITHIN = 30  # seconds, as it asks a terminal about each agent
+HOOKS_END_WITHIN = 15  # seconds. They wait up to 10 for someone else to finish with an agent
 DATABASE = "ae.db"
 # In the folder with the app's data, but only about an app that runs.
 NOT_DATA = {"lock", "address", "leads"}
@@ -108,9 +109,6 @@ def update(uv: str) -> None:
             if is_new:
                 tidy(tools, state, program, now)
                 say(f"Updated. To open the app again: ae app\nTo go back to the ae from before: {BACK}")
-                if names := cut_off_agents(program):
-                    say("These agents were opened before the update, so ae may not hear them any more. Close each with "
-                        f"`ae close <name>`, then open it again: {', '.join(names)}")
             else:
                 before.remove()  # or going back would no longer reach the ae before this one
                 forget(folder)
@@ -430,11 +428,22 @@ def switch(program: Path, bin: Path) -> None:
     else:
         fresh.symlink_to(own)
     try:
-        swap(fresh, there)
+        once_no_hook_runs(lambda: swap(fresh, there))
     except OSError as error:
         with suppress(OSError):
             gone(fresh)
         raise AeError(f"Couldn't replace {there}: {error}") from error
+
+
+def once_no_hook_runs(action: Callable[[], None]) -> None:
+    """Agents that are open start `ae` at each of their steps, and Windows doesn't replace a program that runs."""
+    until = time.monotonic() + HOOKS_END_WITHIN
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not WINDOWS or time.monotonic() > until:
+                raise
 
 
 def its_id(program: Path) -> str:
@@ -796,16 +805,6 @@ def install(lock: BinaryIO, folder: Path) -> None:
 
 def runs(program: Path) -> None:
     _try([str(starter(program)), "--help"], {"PYTHONDONTWRITEBYTECODE": "1"})  # it may only be a look: see `go_back`
-
-
-def cut_off_agents(program: Path) -> list[str]:
-    """Agents may stay open during an update. The new ae knows which of them it doesn't hear."""
-    try:
-        done = subprocess.run([str(starter(program)), "list", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, encoding="utf-8", timeout=LISTS_WITHIN)
-        return [one["name"] for one in json.loads(done.stdout)["agents"] if one.get("open_again")]
-    except (AeError, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-        return []  # that's no reason to call the update a failure
 
 
 def starts(program: Path, data: Path) -> None:

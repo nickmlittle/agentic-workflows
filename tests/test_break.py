@@ -425,9 +425,11 @@ def test_when_ae_cannot_tell_it_says_how_to_do_it_by_hand(
     assert said.index("break") < said.index("ae close shop-lead") < said.index("ae start shop")
 
 
-def test_one_that_was_opened_before_an_update_is_changed_by_hand(ae, handed_over, terminal):
-    """ae heard that it began, and then nothing more. So waiting until it's done would be for ever."""
-    hear("typed")
+@pytest.mark.parametrize("last", [["typed"], ["typed", "question"]])
+def test_one_that_was_opened_before_an_update_is_changed_by_hand(ae, handed_over, terminal, last):
+    """ae heard that, and then nothing more. So waiting until it's done would be for ever."""
+    for event in last:
+        hear(event)
     with agents.changing(LEAD) as lead:
         lead.hooks = str(handover_path("gone"))
 

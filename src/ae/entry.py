@@ -4,6 +4,7 @@ An agent waits for `ae hook` at each of its steps. So that goes without the comm
 than all that it does.
 """
 
+import os
 import sys
 
 
@@ -14,6 +15,10 @@ def main() -> None:
 
         cli.main()
         return
+    # It's in the agent's folder, with what the project sets there. A file of the project's could have the name of one
+    # that ae needs.
+    theirs = {os.path.abspath(one) for one in os.environ.get("PYTHONPATH", "").split(os.pathsep)}
+    sys.path[:] = [one for one in sys.path if os.path.abspath(one) not in theirs]
     try:
         from ae import hook
 

@@ -438,6 +438,16 @@ def test_a_hook_that_ae_is_started_for_is_as_quiet(home, tmp_path):
         assert (done.returncode, done.stdout.split(), done.stderr) == (0, [b"False"], b""), args
 
 
+def test_what_a_project_sets_for_python_does_not_stop_a_hook(home, tmp_path):
+    """Such as a file in the agent's folder that's called as one of Python's own."""
+    (tmp_path / "json.py").write_text("raise SystemExit('Not that one')")
+    code = "import sys; from ae.entry import main; main(); print('ae.hook' in sys.modules)"
+    for theirs in (str(tmp_path), "."):
+        done = subprocess.run([sys.executable, "-c", code, "hook", "started"], input=b"{}", capture_output=True,
+                              env={**os.environ, "PYTHONPATH": theirs, "PYTHONSAFEPATH": "1"}, cwd=tmp_path)
+        assert (done.stdout.split(), done.stderr) == ([b"True"], b""), theirs
+
+
 def test_an_agent_that_ae_cannot_hear_any_more_has_to_be_opened_again(ae, launch, monkeypatch, tmp_path):
     there = tmp_path / "ae"
     there.touch()
@@ -453,8 +463,11 @@ def test_an_agent_that_ae_cannot_hear_any_more_has_to_be_opened_again(ae, launch
     assert "open it again" in listed and listed.count("shop-old") == 2 and listed.count("shop-login") == 1
 
     there.unlink()  # the ae that opened them was removed
-    again = {one["name"]: one["open_again"] for one in json.loads(ae("list", "--json").stdout)["agents"]}
-    assert again == {"shop-login": True, "shop-menu": True, "shop-old": True, "shop-closed": False}
+    assert [agent.name for agent in agents.cut_off()] == ["shop-login", "shop-menu", "shop-old"]
+    # What it can't hear, it can't wait for either.
+    assert "open it again" in ae("send", "shop-login", "hello").stdout
+    waited = ae("wait", "shop-login", "--timeout", "1", "--json")
+    assert "open it again" in waited.stderr and "open it again" not in waited.stdout
 
     there.touch()
     agents.close("shop-old")
@@ -955,7 +968,6 @@ def test_list_shows_everyone(ae, launch, hear, tmp_path):
         "folder": str(tmp_path / "shop-login"),
         "held": 1,
         "held_because": "needs the owner",
-        "open_again": False,
     }
 
 

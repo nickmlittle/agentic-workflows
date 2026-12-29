@@ -739,6 +739,16 @@ def close_unless(name: str, refuse: Callable[[Agent], None]) -> Agent:
     return agent
 
 
+def cut_off() -> list[Agent]:
+    """Those that are open and may have to be opened again. This only looks."""
+    return [agent for agent in everyone() if agent.may_be_cut_off and _is_open(agent) is not False]
+
+
+def must_open_again(names: Sequence[str]) -> str:
+    return ("Opened before ae was updated, so ae may not hear what they do any more. "
+            f"Close each with `ae close <name>`, then open it again: {', '.join(names)}")
+
+
 def everyone() -> list[Agent]:
     return [agent for agent in map(_load, names()) if agent]
 

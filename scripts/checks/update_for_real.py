@@ -189,8 +189,14 @@ def main(place):
     expect((state["last"], state["doing"]) == (None, None), "and nothing is left to do")
 
     # The installer by itself still works once ae was updated, when `ae` isn't the one that uv has a record of.
+    # Another one, opened before ae noted what its hooks call.
+    records = trip.service.parent / "agents"
+    older = {name: value for name, value in json.loads((records / "garden-lead.json").read_text(encoding="utf-8")).items()
+             if name != "hooks"}
+    (records / "garden-7.json").write_text(json.dumps({**older, "name": "garden-7"}), encoding="utf-8")
     code, said = trip.run("update")
-    expect(code == 0 and "open it again" not in said, "it's updated once more")
+    expect(code == 0, "it's updated once more")
+    expect("then open it again: garden-7\n" in said, "it names the agent that has to be opened again, and no other")
     trip.hears_the_agent("after an update")
     expect(trip.run("install", "Yes" if WINDOWS else "yes")[0] == 0, "and installed by hand after that")
     expect(trip.program() == trip.tools / "agentic-workflows", "which is the one in use then")

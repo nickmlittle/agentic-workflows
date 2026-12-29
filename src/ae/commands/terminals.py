@@ -131,7 +131,9 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
             f'Say "break" to it. Once it has written its handover, run `ae close {lead.name}`, '
             f"then `ae start {project}` for a new conversation."
         )
-        if lead.doing in (WORKING, STARTING) and lead.may_be_cut_off:
+        # What it was heard to do last may be long over. An error has a way on of its own, below.
+        unsure = lead.doing in (WORKING, STARTING, NEEDS_YOU) and lead.status != NEEDS_YOU
+        if unsure and lead.may_be_cut_off:
             raise NotHandedOver(
                 f"{lead.name} was opened before ae was updated, so ae may not hear it any more.",
                 yourself,
