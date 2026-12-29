@@ -85,6 +85,17 @@ def test_a_lead_is_told_when_to_use_a_block(builds):
     assert "Never bring it up or tell them to run it." in told  # a block to copy doesn't change that
 
 
+@pytest.mark.parametrize("builds, rips", [(False, False), (True, False), (True, True)])
+def test_a_lead_is_told_to_answer_in_about_five_lines_and_shows_it(builds, rips):
+    told = lead.role("Garden", True, builds, rips)
+    assert "about five lines" in told and "Never leave that out silently" in told and "“more”" in told
+    examples = told.partition("For example,")[2].partition("How you work")[0]
+    answers = [one.partition("\n")[2] for one in examples.split("\n\nAnd asked ")]
+    assert len(answers) == 3
+    for answer in answers:
+        assert answer.startswith("**") and len([line for line in answer.splitlines() if line]) <= 5
+
+
 def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
     told = lead.role("Garden", True)
     assert "use your own tools for that" in told and "one plain command: `git log --oneline -20`" in told

@@ -120,11 +120,12 @@ async function tell(name, given) {
 }
 
 /* ---- what the owner does ---- */
-/* Each with a few words for beside its button, and what it does for the list that "/" opens */
+/* Each with a few words that go on from its name, for its button, and what it does for the list that "/" opens */
 const COMMANDS = [
-  ['/where', 'where things stand', 'Asks the lead where things stand.', () => send('Where do things stand?')],
-  ['/refine', 'go through the backlog', 'Asks the lead to go through the backlog with you.', () => send('Let\'s refine the backlog.')],
-  ['/fresh', 'start a new lead', 'Starts a new lead, for when the conversation gets long. Everything said so far stays on this page. The new lead begins with your decisions, the open tickets and the last messages, and can look up the rest.', async () => { if (look(ui.view).working) hint('Once it\'s finished, or after you stop it.'); else { ui.stuck = true; await tell('fresh', { conversation: ui.view }); } return true; }],
+  ['/where', 'things stand', 'Asks the lead where things stand.', () => send('Where do things stand?')],
+  ['/more', 'of the answer', 'Asks the lead for what it left out of its last answer.', () => send('Give me the rest of your last answer.')],
+  ['/refine', 'the backlog', 'Asks the lead to go through the backlog with you.', () => send('Let\'s refine the backlog.')],
+  ['/fresh', 'lead', 'Starts a new lead, for when the conversation gets long. Everything said so far stays on this page. The new lead begins with your decisions, the open tickets and the last messages, and can look up the rest.', async () => { if (look(ui.view).working) hint('Once it\'s finished, or after you stop it.'); else { ui.stuck = true; await tell('fresh', { conversation: ui.view }); } return true; }],
 ];
 async function send(words) {
   const p = look(ui.view), typed = words.trim();

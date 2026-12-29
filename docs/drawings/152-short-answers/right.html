@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it right?</title>
+
+<script>
+// Fill in this block and nothing below it. The page counts the marks itself.
+window.work = {
+  "title": "Short answers from the lead, and /more for the rest",
+  "version": "v3",
+  "page": "../225-one-look/v3.html",
+  "finished": "822c693",
+  "examples": [
+    {
+      "says": "The lead's words stand out most, and its steps are dimmer below them, with long results cut to three lines and a \"show\".",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 232."
+    },
+    {
+      "says": "A question can be answered with arrows, a number, the mouse or on a phone.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 232."
+    },
+    {
+      "says": "At 1920 wide, opening a piece of work doesn't move the talk.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 233."
+    },
+    {
+      "says": "A failed step is in red with its error, and the lead goes on below it.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 232."
+    },
+    {
+      "says": "\"Where do things stand?\" gets about five lines on a laptop, and `/more` gives the rest.",
+      "mark": "",
+      "how": "tests for the instructions and for /more, and a real lead on a made-up project",
+      "note": "The reviewer marked it different: 7 written lines, 8 on a laptop, and /more as signed off. After that, one piece of work got one line, and nobody has reviewed that. In three runs since it was 6 written lines, 7 or 8 on a laptop: the headline, four points and the question. Before this ticket it was 11, and 17 on a laptop."
+    },
+    {
+      "says": "(from version 3) Light, dark and like this computer are in Settings, count at once, and the page never opens in the wrong one first.",
+      "mark": "",
+      "how": "",
+      "note": "Ticket 231."
+    }
+  ],
+  "others": [
+    "What /more sends is written out in the talk, \"Give me the rest of your last answer.\", as with /where in the app. The version shows \"/more\".",
+    "The pictures don't show the same talk. The signed-off answer is to \"how is it going?\", with three pieces of work and nothing wrong, and its /more follows another question. The finished one has four pieces and a fault."
+  ],
+  "pictures": [
+    {
+      "state": "The short answer. The font and colours are tickets 231 and 232, and the made-up work differs",
+      "size": "360 by 900",
+      "signedOff": "answer-360-signed-off.png",
+      "finished": "answer-360-finished.png"
+    },
+    {
+      "state": "The short answer. The font and colours are tickets 231 and 232, and the made-up work differs",
+      "size": "1280 by 800",
+      "signedOff": "answer-1280-signed-off.png",
+      "finished": "answer-1280-finished.png"
+    },
+    {
+      "state": "The short answer. The font and colours are tickets 231 and 232, and the made-up work differs",
+      "size": "1920 by 1080",
+      "signedOff": "answer-1920-signed-off.png",
+      "finished": "answer-1920-finished.png"
+    },
+    {
+      "state": "After /more",
+      "size": "360 by 900",
+      "signedOff": "more-360-signed-off.png",
+      "finished": "more-360-finished.png"
+    },
+    {
+      "state": "After /more",
+      "size": "1280 by 800",
+      "signedOff": "more-1280-signed-off.png",
+      "finished": "more-1280-finished.png"
+    },
+    {
+      "state": "After /more",
+      "size": "1920 by 1080",
+      "signedOff": "more-1920-signed-off.png",
+      "finished": "more-1920-finished.png"
+    }
+  ],
+  "noPictures": "",
+  "unchecked": [
+    "Light, as the app has none yet (231)",
+    "The lead with Codex, or another model than this Mac's usual one"
+  ],
+  "open": [
+    "uv run python scripts/try_page.py several",
+    "Type / to the lead of harbor-shop, or press /more. The lead there is made up: scripts/try_lead.py has a real one"
+  ]
+};
+</script>
+
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5d0, #45453f); --soft: light-dark(#5c5c55, #b0b0a6); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1b1b19); color: light-dark(#1d1d1a, #ecece6); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 40px 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 4px 0; }
+a { color: light-dark(#0b57b0, #8dbcff); }
+.count { font-size: 19px; font-weight: 600; margin: 16px 0 0; }
+.soft { color: var(--soft); }
+ol, ul { margin: 0; padding-left: 24px; }
+li { padding: 8px 0; }
+.mark { font-weight: 600; border: 1px solid; border-radius: 4px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
+.same { color: light-dark(#1b6b34, #83d39b); }
+.different { color: light-dark(#8a4b00, #f0b45f); }
+.missing { color: light-dark(#a8201a, #ff9d94); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+img { display: block; max-width: 100%; border: 1px solid var(--line); }
+.none { border: 1px dashed var(--line); padding: 24px 12px; color: var(--soft); }
+@media (max-width: 480px) { .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<main>This page needs JavaScript.</main>
+
+<script>
+(() => {
+  const main = document.querySelector("main");
+  const work = window.work;
+  try {
+    if (!work) throw new Error("The block at the top has a slip in it");
+    show(main, work);
+  } catch (error) {
+    console.error(error);
+    main.innerHTML = "<h1>Is it right?</h1><p>The block at the top of this file can&#39;t be read, so there&#39;s nothing to show. Ask for it to be put right.</p>";
+  }
+})();
+
+function show(main, work) {
+  const safe = (text) => String(text ?? "").trim().replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const all = (items) => [].concat(items || []).filter(Boolean);  // one without its brackets counts too
+  const list = (items) => all(items).map((item) => item.says ?? item).filter((item) => safe(item));
+  const lines = (items) => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join("")}</ul>`;
+
+  const MARKS = ["missing", "different", "not checked", "same"];
+  const markOf = (example) => {
+    const mark = safe(example.mark).toLowerCase();
+    return MARKS.includes(mark) ? mark : "not checked";
+  };
+  const examples = all(work.examples).map((each) => (typeof each === "string" ? { says: each } : each));
+  const others = list(work.others);
+  const counted = MARKS
+    .map((mark) => [examples.filter((example) => markOf(example) === mark).length, mark])
+    .filter(([count]) => count)
+    .map(([count, mark]) => `${count} ${mark}`)
+    .join(", ");
+  const count = counted ? `Of ${examples.length} example${examples.length > 1 ? "s" : ""}: ${counted}.` : "No examples to compare.";
+  const more = others.length ? ` ${others.length} other difference${others.length > 1 ? "s" : ""}.` : "";
+
+  const example = (each) => {
+    const mark = markOf(each);
+    const how = safe(each.how) ? `<p class="soft">Checked with: ${safe(each.how)}</p>` : "";
+    const note = safe(each.note) ? `<p>${safe(each.note)}</p>` : "";
+    return `<li><span class="mark ${mark}">${mark[0].toUpperCase()}${mark.slice(1)}</span>${safe(each.says)}${note}${how}</li>`;
+  };
+
+  const picture = (file, title, state) => {
+    const shown = safe(file)
+      ? `<a href="${safe(file)}"><img src="${safe(file)}" alt="${title}: ${safe(state)}"></a>`
+      : `<p class="none">No picture</p>`;
+    return `<figure><figcaption>${title}</figcaption>${shown}</figure>`;
+  };
+  const pair = (each) => `<h3>${safe(each.state)}${safe(each.size) ? ` <span class="soft">${safe(each.size)}</span>` : ""}</h3>
+    <div class="pair">${picture(each.signedOff, "Signed off", each.state)}${picture(each.finished, "Finished", each.state)}</div>`;
+  const pictures = all(work.pictures);
+  const why = safe(work.noPictures);
+
+  const step = (text) => /^https?:\/\/\S+$/.test(String(text).trim())
+    ? `<li><a href="${safe(text)}">${safe(text)}</a></li>` : `<li>${safe(text)}</li>`;
+  const unchecked = list(work.unchecked);
+  const open = list(work.open);
+  const version = safe(work.version) || "a version nobody has named";
+  const page = /^[a-z]+:/i.test(String(work.page ?? "").trim()) ? "" : safe(work.page);  // only a file beside this one
+
+  document.title = `Is it right? ${String(work.title ?? "")}`;
+  main.innerHTML = `
+    <h1>Is it right? ${safe(work.title)}</h1>
+    <p class="soft">${page ? `<a href="${page}">Signed off: ${version}</a>` : `Signed off: ${version}`}.
+      Finished: ${safe(work.finished) || "nobody has said which commit"}.</p>
+    <p class="count">${count}${more}</p>
+
+    <h2>It&#39;s right when</h2>
+    <ol>${examples.map(example).join("")}</ol>
+    ${others.length ? `<h2>Also different</h2>${lines(others)}` : ""}
+
+    <h2>What else nobody has checked</h2>
+    ${unchecked.length ? lines(unchecked) : "<p>Nobody has said. That doesn&#39;t mean everything was checked.</p>"}
+
+    <h2>Open it yourself</h2>
+    ${open.length ? `<ol>${open.map(step).join("")}</ol>` : "<p>Nobody has said how.</p>"}
+
+    <h2>Side by side</h2>
+    ${why ? `<p>${why}</p>` : ""}
+    ${pictures.length ? `<p class="soft">Press a picture to see it full size.</p>` : ""}
+    ${pictures.map(pair).join("") || (why ? "" : "<p>No pictures, and nobody has said why.</p>")}`;
+
+  // A picture that isn't there, and two that can't be compared, have to show.
+  for (const image of main.querySelectorAll("img")) {
+    const gone = () => { image.parentNode.outerHTML = `<p class="none">The picture isn&#39;t there: ${safe(image.getAttribute("src"))}</p>`; };
+    if (image.complete && !image.naturalWidth) gone(); else image.addEventListener("error", gone);
+  }
+  window.addEventListener("load", () => {
+    for (const both of main.querySelectorAll(".pair")) {
+      const [one, two] = both.querySelectorAll("img");
+      if (one && two && one.naturalWidth !== two.naturalWidth) {
+        both.insertAdjacentHTML("beforebegin", `<p>These two were taken at different widths: ${one.naturalWidth} and ${two.naturalWidth}.</p>`);
+      }
+    }
+  });
+}
+</script>
+</body>
+</html>
