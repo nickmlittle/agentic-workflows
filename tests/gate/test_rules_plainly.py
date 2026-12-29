@@ -129,6 +129,38 @@ def test_after_a_cd_that_it_cannot_follow_it_names_no_wrong_folder():
     assert told("cd ../private; cat ../x/a /etc/hosts")["outside"] == ["/ours/private", "/etc"]
 
 
+@pytest.mark.parametrize("command, place", [
+    ("ls -la C:/papers", "C:/papers"), (r'ls "C:\papers"', r"C:\papers"), ("git diff C:/keys/a README.md", "C:/keys/a"),
+    (r'git diff "C:\keys\a" README.md', r"C:\keys\a"), (r'git diff "..\keys\a" README.md', r"..\keys\a"),
+    ("git diff C:a README.md", "C:a"), ("git grep x -- C:/keys/a", "C:/keys/a"), (r"git diff '\keys\a' README.md", r"\keys\a"), (r'git -C docs diff "..\keys\a" b', r"docs/..\keys\a"),
+    ("git -C docs diff ./../../keys/a b", "docs/./../../keys/a"), ("git -C docs diff ../../keys/a b", "docs/b"), ("git diff ../keys/a docs/link/a", "docs/link/a"),
+])
+def test_notes_each_place_as_windows_writes_them(command, place):
+    reads = []
+    assert plainly.command(command, "/ours/tides", Places(), reads)["does"] != [[{"words": plainly.UNCLEAR}]]
+    assert place in [one.word for one in reads]
+
+
+@pytest.mark.parametrize("command", [r"ls -la C:\papers", r"ls -la C:\papers/costs", r"cat ..\papers\a", r"cat 'C:\papers'\a"])
+def test_a_backslash_without_quotes_is_never_clear(command):
+    """PowerShell reads it as it's written, and Git Bash leaves it out: to that, `C:\\papers` is `C:papers`."""
+    assert told(command)["looks"] is False
+
+
+@pytest.mark.parametrize("command, handed", [
+    ("ls C:/keys | cat", True), ("ls C:/keys | sort | cat -n", True), ("echo C:/keys | ls", True), ("git log --oneline | cat", False), ("ls; git log | cat", False),
+    ("ls C:/keys | grep a", False), ("cat a | head -5", False), ("ls; cat a", False), ("ls && cat a", False),
+])
+def test_what_powershell_hands_on_through_a_pipe(command, handed):
+    assert plainly.reads_what_it_is_handed(command) is handed
+
+
+def test_a_pattern_of_gits_own_is_no_place():
+    for command in ('git diff main -- "*.py"', 'git diff -- "docs/many*.md"'):  # `many` is more than ae looks through
+        reads = []
+        assert plainly.command(command, "/ours/tides", Places(), reads)["looks"] and not [one for one in reads if "*" in one.word]
+
+
 def test_what_is_looked_for_is_not_taken_for_a_place():
     assert told("grep -rn /etc/hosts src")["outside"] == []
     assert told("cat docs/plan.md README.md; git log main..12-wind; git show main:src/tides.py")["outside"] == []

@@ -63,6 +63,7 @@ SHORT = re.compile(r"-[A-Za-z]+\d*|-\d+")
 NUMBER = re.compile(r"[+-]?\d+[A-Za-z]?")
 ODD_WORD = re.compile(r"=|(?:.*/)?\.{1,2}[*?]")  # to zsh it's a program's own file, and to bash the folder above too
 FOLLOWS = {"ls": "L", "rg": "L", "grep": "RS", "egrep": "RS", "fgrep": "RS"}  # these go wherever a link in a folder leads
+ELSEWHERE = re.compile(r"[/\\~]|[A-Za-z]:")  # how a place begins that isn't from here on, also on Windows
 DRIVE = re.compile(r"\w{2,}:")  # what PowerShell has besides folders, such as `env:`
 GREP_VALUED = {"rg": "ABCmefgtTdEjMr"}
 GREP_LONG = frozenset(
@@ -167,6 +168,17 @@ def command(text: str, folder: str, places: Places, reads: list[Read] | None = N
     if said and not lines:
         lines.append([_ae(SAYS)])
     return _told(lines, outside, looks)
+
+
+def reads_what_it_is_handed(text: str) -> bool:
+    """Whether PowerShell takes what comes through a pipe for files to look in: `ls keys | cat` shows what's in them."""
+    listed = False
+    for joined, words in _parts(text) or ():
+        listed = listed and joined == "|"
+        if joined == "|" and (words[0].text == "ls" or words[0].text == "cat" and listed):
+            return True
+        listed = listed or words[0].text == "ls"
+    return False
 
 
 def reading(path: str, folder: str, places: Places) -> Row:
@@ -380,9 +392,11 @@ def _git(rest: Sequence[Word]) -> tuple[Line, list[str]]:
         raise Unclear
     after = [_ae(IN), *map(_its, elsewhere)] if elsewhere else []
     # What it's given is mostly the name of a commit or a branch.
-    read = [word.text for word in others if word.text[:1] in ("/", "~") or ".." in word.text.split("/")]
+    # But `diff` compares two files as they are, if one of them is outside.
+    read = [word.text for word in others if ELSEWHERE.match(word.text) or ".." in re.split(r"[/\\]", word.text)
+            or does == "diff" and ":" not in word.text and not GLOB.search(word.text)]
     if elsewhere:  # from there on, and that's outside anyway if it is
-        read = [f"{elsewhere[0].text}/{one}" if one.startswith("..") else one for one in read]
+        read = [one if ELSEWHERE.match(one) else f"{elsewhere[0].text}/{one}" for one in read]
     if does == "grep":
         pattern, others = others[:1], others[1:]
         read = [one for one in read if one != (pattern[0].text if pattern else "")]
