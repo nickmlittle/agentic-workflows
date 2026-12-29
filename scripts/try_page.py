@@ -105,11 +105,12 @@ STATES = {
     "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
     "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. Press prototypes at the top of recipe-box",
     "health": "Tests that have become slower, what the time of ten pieces of work went to, and worktrees to clear. Press health at the top of recipe-box",
+    "settings": "The settings: press settings at the top. One project goes to GitHub, one has no answers yet and one has no folder",
     "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
-ON_GITHUB = ("github", "landing")  # a project that goes there
+ON_GITHUB = ("github", "landing", "settings")  # a project that goes there
 SWITCHES = ("off", "switch", "github", "stuck")  # where work isn't on yet
 PACES = {
     "both": ("build", 170, 12, False, 170), "counts": ("build", 60, 14, True, 58), "nothing": ("build", 170, 8, False, 0),
@@ -638,6 +639,8 @@ def make_projects(own: Path, state: str) -> None:
         (shop / ".env").write_text("PAYMENTS=made-up\n", encoding="utf-8")
         agents.folder().mkdir(parents=True, exist_ok=True)
         agents._save(agents.Agent("harbor-shop-labels", str(shop), str(shop), "claude", "none", "developer", status="ready"))
+    if state == "settings":
+        git(own / "projects" / "tide-tables", "init", "-qb", "main", "../bread-times")
     if state in ON_GITHUB:
         git(own / "projects" / "harbor-shop", "clone", "-q", "--bare", ".", str(own / "projects" / "harbor-shop.git"))
         git(own / "projects" / "harbor-shop", "remote", "add", "origin", str(own / "projects" / "harbor-shop.git"))
@@ -707,6 +710,8 @@ def make_talks(store, state_of: str) -> None:
         if project["name"] == "harbor-shop" and state_of not in SWITCHES or state_of == "several" and project["settings"]:
             switch_on(store, talk, state_of, project["settings"])
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
+    if state_of == "settings":
+        store.make_project("bread-times", [str(settings.load_settings().projects_path / "bread-times")], settings="bread-times")
 
 
 def show_designs(store, talk: str, folder: Path, state: str) -> list[dict]:
@@ -888,7 +893,7 @@ class Drives:
         if state == "health":
             show_health(self.store, self.talk("recipe-box"))
             show_worktrees(self.own / "projects" / "recipe-box")
-        if state in ("none", "off", "prototypes", "health", *SETS):
+        if state in ("none", "off", "prototypes", "health", "settings", *SETS):
             return self.world.arrived()
         if state in SWITCHES:
             self.says("harbor-shop", "I'd like to have work built in this project.")

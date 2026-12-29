@@ -32,7 +32,7 @@ from urllib.parse import parse_qsl
 
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, prototypes, shut_in
+from ae.service import designs, known, preferences, prototypes, shut_in
 from ae.service.store import Store
 
 HERE = "127.0.0.1"
@@ -66,7 +66,7 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 
-TEXT, TEXTS, NUMBER, SWITCH = "text", "a list of texts", "a number", "true or false"
+TEXT, TEXTS, NUMBER, SWITCH, NAMED = "text", "a list of texts", "a number", "true or false", "texts by name"
 
 # What each request must have, and what it may have. Its name is the method's in `Requests`.
 GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
@@ -82,6 +82,8 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "prototypes": ({"project": TEXT}, {}),
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
     "health": ({"project": TEXT}, {}),
+    "settings": ({}, {}),
+    "project_settings": ({"project": TEXT}, {}),
     "worktrees": ({"project": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
@@ -108,6 +110,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "clear": ({"project": TEXT, "ids": TEXTS}, {}),
     "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
+    "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
+    "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
 }
 # Without the key.
 OPEN, KEY = "/api/open", "/api/key"
@@ -171,6 +175,7 @@ class Requests:
     def __init__(self, store: Store, runner: Any) -> None:
         self.store, self.runner, self.addresses = store, runner, Addresses()
         self._prototypes = prototypes.Prototypes(store)
+        self._preferences = preferences.Preferences(store, lambda: runner.tools())
         self._clears, self._making = None, threading.Lock()
 
     def state(self) -> dict:
@@ -312,6 +317,20 @@ class Requests:
 
         health.set_limit(self.store, project, seconds)
         return {}
+
+    # The owner's settings. Nothing but these four leads to `ae.service.preferences`, so no agent can change them.
+
+    def settings(self) -> dict:
+        return self._preferences.laptop()
+
+    def project_settings(self, project: str) -> dict:
+        return self._preferences.project(project)
+
+    def save_settings(self, changed: dict[str, str], mark: str = "") -> dict:
+        return self._preferences.save_laptop(changed, mark)
+
+    def save_project(self, project: str, changed: dict[str, str], agreed: list[str], mark: str = "") -> dict:
+        return self._preferences.save_project(project, changed, agreed, mark)
 
     # The project's worktrees. The page names one by what the last look gave it: see `ae.service.clearing`.
 
@@ -693,6 +712,8 @@ def _fitting(given: Any, must: dict[str, str], may: dict[str, str]) -> dict[str,
 def _fits(value: Any, wanted: str) -> bool:
     if wanted in (NUMBER, SWITCH):
         return type(value) is (int if wanted == NUMBER else bool)
+    if wanted == NAMED:
+        return isinstance(value, dict) and all(_fits(one, TEXT) for pair in value.items() for one in pair)
     if wanted == TEXTS:
         return isinstance(value, list) and all(_fits(one, TEXT) for one in value)
     if not isinstance(value, str):

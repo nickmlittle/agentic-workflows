@@ -194,6 +194,19 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 - **It's kept in the browser.** With the page open in two browsers, each has a switch of its own, and with both on you hear of things twice.
 - **No alerts, though they're on?** Your computer can hold them back: look at the notifications of that browser in its settings, and at its focus or do not disturb.
 
+<a id="the-settings-on-the-page"></a>**`settings` at the top has all that `ae setup` asks**, but for the terminal programs: your projects folder, how many agents work at once, the AI tools with their models, and each project's answers. It changes the same files as `ae setup`.
+
+- **Nothing counts before you press Save.** It then says what changed, and when that counts. Most of it is for what starts from then on. A lead that's open keeps the tool and model it began with, until you type `/fresh` there, and work you approved keeps what you approved.
+- **Where work is on, your yes from then goes on counting**: whether it leaves this laptop, its main branch, its checks and how it's got ready. The page shows what that is. What you change about those counts once you switch work off and on again, at the top of the project. Only "stays on this laptop" counts at once: `ae` then pushes nothing.
+- **Your projects folder, agents at once and where tickets are kept count at once,** also for what's open. `ae` moves no repos and no tickets.
+- **Where a project keeps its tickets can't be changed on the page while work or ticket changes go by them.** Work knows its ticket by the number, and that's another ticket in the new place. `ae setup` doesn't look for that, so change it there only when nothing is going.
+- **A command that checks a project is only kept.** Saving never runs it.
+- **It asks first** before a project's work may leave this laptop, and before agents use GitHub Issues.
+- **If the file was changed elsewhere meanwhile,** such as with `ae setup`, nothing is saved. It says so, and you can read it again.
+- **"Only for agents in a terminal"** is what no agent of the app goes by: Permissions, risky work, copying `.env` files, and whether the lead may merge small fixes.
+- **Only you can change them,** on this page or in `ae setup`. A lead can't, whatever it's asked.
+- **With Codex as the leads' AI tool,** `ae` in a terminal can't open agents, as it has no Codex yet. Saving in `ae setup` puts Claude Code back, also for the leads here.
+
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
 **Designs to try come in the talk too**, one to three at a time. No agent makes them yet: this is the place for them. Each has a card, and opens in the page: one at a time or side by side, at the size of a phone or a laptop, or in the whole window. No agent has seen them, so you look yourself, and beside the design it says at what first. An older version stays what it was, and can still be opened. If one doesn't open, `ae` says so there and the others go on.
@@ -306,11 +319,11 @@ ae setup shop
 
 Say yes to "Keep all work on this laptop". It's suggested when the repo has no `origin`. From then on, `ae open` and `ae task` start from the laptop's own main branch, `ae finish` removes a worktree only when its work is on that branch, and Tidy up keeps the branch of any other. None of them contacts a remote, even if the project has one, and agents are told never to push. It has no pull requests, so `ae review` refuses. Claude Code also refuses the usual ways to push (see [What agents can't do by themselves](#what-agents-cant-do-by-themselves)), but that isn't watertight. If pushing must be impossible, remove the remote.
 
-Run it again to change an answer, or use Setup in the panel. Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
+Run it again to change an answer, or use Setup in the panel or [the settings on the page](#the-settings-on-the-page). Your answers are in `~/.config/ae/projects/shop.json`, never in the repo.
 
 ## Settings
 
-`ae setup` saves them in `~/.config/ae/config.json`. Opening an agent needs them.
+`ae setup` saves them in `~/.config/ae/config.json`, and so does `settings` on the page. Opening an agent needs them.
 
 A file from an older `ae` is kept as `config.old.json` beside it.
 

@@ -1,5 +1,5 @@
 /* The system's font for everything that's read, and a terminal's for code, commands and files.
-   Bright amber means "this needs you", and nothing else has it. How serious a finding is has a dark label with its word in
+   Bright amber means "this needs you", and nothing else has it but what's chosen on the page with settings. How serious a finding is has a dark label with its word in
    it: red, a dark amber, or grey. So the two ambers don't look alike, and nobody needs the colour to know either. */
 :root {
   color-scheme: dark;
@@ -1268,7 +1268,7 @@ select:hover { border-color: var(--ink); }
 #switch, #rips, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 #switch:hover, #rips:hover, #reads:hover, #protos:hover, #health:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#rips.on, #deskrips, #tryrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
+#rips.on, #deskrips, #tryrips, #setrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
 #building, #ripping, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
 #building .stagehead, #ripping .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
 #building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 16px/24px var(--ui); }
@@ -1432,4 +1432,86 @@ svg.bar .of { fill: var(--fill); }
   #side { grid-column: 1; grid-row: 4; border: 0; border-top: 1px solid var(--line); } #about { max-height: 40dvh; padding: 13px 14px 16px; } #sdock { padding: 9px 10px 10px; } #sdock .solid { min-height: 44px; }
   #trying[data-sheet="false"] #about { display: none; }
   .sets > li { padding: 11px 0; } #about .stand .plain { min-height: 44px; }
+}
+
+/* The settings. Closer to a terminal than the rest: its font, thin lines, square corners, and amber for what's chosen */
+#prefs { min-height: 36px; padding: 0 4px; color: var(--quiet); font-size: 14px; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#prefs:hover, #prefs[aria-current="page"] { color: var(--ink); }
+#app[data-view="settings"] { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+#app[data-view="settings"] #places { display: none; }
+#settings { --set: 400 14px/22px var(--mono); --fine: 400 13px/20px var(--mono); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; background: #000; font: var(--set); }
+#settings :is(.muted, .solid, .plain) { font: var(--fine); }
+#sethead { display: flex; align-items: stretch; gap: 0 2ch; min-height: 46px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); }
+#setback { margin-inline-start: -8px; padding: 0 8px; color: var(--quiet); white-space: nowrap; }
+#setback:hover { color: var(--ink); }
+#setname { align-self: center; font: 700 14px/22px var(--mono); }
+#setname:focus { outline: none; }
+#setrips { display: none; align-self: center; }
+#settabs { display: flex; margin-inline-start: 2ch; }
+#settabs button { margin-bottom: -1px; padding: 0 2ch; border-bottom: 2px solid transparent; color: var(--quiet); white-space: nowrap; }
+#settabs button:hover { color: var(--ink); }
+#settabs button[aria-current] { border-color: var(--needs-you); color: var(--needs-you); }
+#setview { min-height: 0; padding: 24px var(--gutter) 32px; overflow-y: auto; scrollbar-color: var(--line) transparent; }
+#setview[inert] { opacity: .6; }
+#setview .page { display: grid; gap: 20px; max-width: 1080px; }
+#setview .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; }
+#setview .two.listed { grid-template-columns: 230px minmax(0, 1fr); }
+.pane { min-width: 0; padding: 16px 20px 20px; border: 1px solid var(--line); }
+.pane > h3 { margin-bottom: 14px; font: 700 14px/22px var(--mono); overflow-wrap: anywhere; }
+.pane .one { min-width: 0; margin: 0; padding: 0; border: 0; }
+.pane .one + .one, .pane .one + .terminal, .first + .one { margin-top: 20px; }
+.pane .muted { margin-top: 6px; overflow-wrap: anywhere; }
+.pane legend, .pane label > span:first-child:not(.box) { display: block; padding: 0; margin-bottom: 6px; color: var(--quiet); font: var(--fine); }
+.pane .few { display: flex; flex-wrap: wrap; gap: 8px; }
+.pane .few label { position: relative; cursor: pointer; }
+.pane .few input, .pane .tick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.pane .few label > span { display: grid; align-items: center; min-height: 40px; margin: 0; padding: 0 14px; border: 1px solid var(--edge); color: var(--ink); font: var(--set); }
+.pane .few label:hover input:enabled + span { border-color: var(--ink); }
+.pane .few input:checked + span { border-color: var(--needs-you); box-shadow: inset 0 0 0 1px var(--needs-you); color: var(--needs-you); }
+.pane .few input:focus-visible + span, .pane .tick input:focus-visible ~ .box { outline: 2px solid var(--ink); outline-offset: 3px; }
+.pane .few .off, .pane .off { cursor: default; }
+.pane .few .off > span, .pane .tick.off { border-color: var(--line); color: var(--quiet); }
+.pane .tick { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 0 1ch; padding: 4px 0; cursor: pointer; }
+.pane .tick > span { margin: 0; color: inherit; font: var(--set); }
+.pane .tick input:checked + .box { color: var(--needs-you); }
+.pane .tick + .muted { margin: 0 0 0 4ch; }
+.pane :is(input[type="text"], select) { display: block; width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 0; background: #000; color: var(--ink); font: var(--set); }
+.pane :is(input[type="text"], select):hover { border-color: var(--ink); }
+.pane [aria-invalid="true"]:is(input, select) { border-color: var(--bad); }
+.pane .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pane .terminal { margin-top: 24px; padding-top: 16px; border-top: 1px dashed var(--line); }
+.pane .terminal h4 { margin: 0; font: 700 13px/20px var(--mono); }
+.pane .terminal .one { margin-top: 14px; }
+.pane dl { margin: 0; }
+.pane dt { font: var(--set); }
+.pane dd { margin: 0 0 14px; color: var(--quiet); font: var(--fine); }
+.pane code { color: var(--ink); }
+.first { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 2ch; padding: 10px 14px; border: 1px dashed var(--edge); }
+.wrongly { margin-top: 6px; color: var(--bad); font: var(--fine); }
+#setview nav li + li { margin-top: 6px; }
+#setview nav button { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 1ch; width: 100%; min-height: 40px; align-items: center; padding: 6px 12px; border: 1px solid var(--line); color: var(--quiet); font: var(--fine); overflow-wrap: anywhere; }
+#setview nav button:hover { border-color: var(--edge); color: var(--ink); }
+#setview nav button[aria-current] { border-color: var(--needs-you); color: var(--needs-you); }
+#setview nav small { margin-inline-start: 1ch; font: inherit; opacity: .8; }
+#setbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; max-height: 45dvh; padding: 12px var(--gutter); overflow-y: auto; border-top: 1px solid var(--line); font: var(--fine); }
+#setbar .said { display: block; flex: 1 1 300px; min-width: 0; padding: 0; overflow-wrap: anywhere; }
+#setbar h3 { font: 700 14px/22px var(--mono); }
+#setbar h3:focus { outline: none; }
+#setbar [role="group"] > p { max-width: 90ch; margin-top: 4px; }
+#setbar .do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
+#setbar [role="group"] .do { margin-top: 12px; }
+#settings .solid { min-height: 40px; padding: 0 18px; border-radius: 0; }
+#settings .solid.yes:enabled { font-weight: 700; }
+#settings .solid:disabled { border-color: var(--line); background: none; }
+.lines li::before { content: "- "; color: var(--quiet); }
+@media (max-width: 899px) { #setview .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 699px) {
+  #prefs { min-height: 44px; }
+  #app[data-view="settings"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  #setrips { display: block; margin-inline-start: auto; } #sethead { flex-wrap: wrap; } #setback, #settabs button { min-height: 44px; } #settabs { flex-basis: 100%; margin: 0 -2ch; }
+  #setview { padding-block: 14px 24px; } .pane { padding: 12px 14px 16px; }
+  #setview .two.listed { grid-template-columns: minmax(0, 1fr); } #setview nav ul { display: flex; flex-wrap: wrap; gap: 8px; } #setview nav li + li { margin: 0; }
+  #setview nav button, .pane .few label > span, .pane .tick, #settings :is(.solid, .plain) { min-height: 44px; } .pane .tick { align-items: center; }
+  .pane :is(input[type="text"], select) { min-height: 44px; font-size: 16px; }
+  #setbar .do { flex: 1 1 100%; justify-content: space-between; } #setbar .do .solid { flex: 1 1 auto; text-align: center; }
 }
