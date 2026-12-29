@@ -1317,11 +1317,11 @@ select:hover { border-color: var(--ink); }
 .proto small { color: var(--quiet); font: var(--small); }
 @media (max-width: 699px) {
   .protos .plain { min-height: 44px; } #protos { min-height: 44px; font-size: 13px; }
-  /* There's no room for these beside the name, so they get a line of their own */
-  #head:has(:is(#protos, #health):not([hidden])) { flex-wrap: wrap; }
-  #head:has(:is(#protos, #health):not([hidden]))::after { content: ""; order: 1; flex-basis: 100%; }
-  #head:has(:is(#protos, #health):not([hidden])) h2 { flex: 1; }
-  #head:has(:is(#protos, #health):not([hidden])) :is(#switch, #rips, #protos, #health, #reads) { order: 2; margin-top: -8px; }
+  /* There's no room for these beside the name, so they get a line of their own, in each project */
+  #head { flex-wrap: wrap; }
+  #head::after { content: ""; order: 1; flex-basis: 100%; }
+  #head h2 { flex: 1; }
+  #head :is(#switch, #rips, #protos, #health, #reads) { order: 2; margin-top: -8px; }
 }
 
 /* How long a project's tests take, and what the time of its work goes to */
@@ -1622,14 +1622,17 @@ svg.bar .of { fill: var(--line); }
 
 /* ---- whoever is open, beside the talk ---- */
 #app[data-view="beside"] { grid-template-columns: var(--bar) minmax(0, 1fr) minmax(0, var(--beside)); }
-#app[data-view="beside"] #talk { --gutter: 20px; }
-#app[data-view="beside"] #head { flex-wrap: wrap; align-content: center; gap: 0 14px; min-height: 76px; }
-#app[data-view="beside"] #head .kind { display: none; }
-#app[data-view="beside"] #head h2 { max-width: 60%; }
-#app[data-view="beside"] #lead { order: 1; }
-#app[data-view="beside"] #head::after { content: ""; order: 2; flex-basis: 100%; }
-#app[data-view="beside"] #head :is(#switch, #rips, #protos, #health, #reads) { order: 3; margin-inline-start: 0; }
-#app[data-view="beside"] #keys :is(#hint:not(.loud), button span) { display: none; }
+/* The talk gives way to it. On a wider screen there's always something beside the talk, so there nothing about it may differ */
+@media (max-width: 1599px) {
+  #app[data-view="beside"] #talk { --gutter: 20px; }
+  #app[data-view="beside"] #head { flex-wrap: wrap; align-content: center; gap: 0 14px; min-height: 76px; }
+  #app[data-view="beside"] #head .kind { display: none; }
+  #app[data-view="beside"] #head h2 { max-width: 60%; }
+  #app[data-view="beside"] #lead { order: 1; }
+  #app[data-view="beside"] #head::after { content: ""; order: 2; flex-basis: 100%; }
+  #app[data-view="beside"] #head :is(#switch, #rips, #protos, #health, #reads) { order: 3; margin-inline-start: 0; }
+  #app[data-view="beside"] #keys :is(#hint:not(.loud), button span) { display: none; }
+}
 #slim { display: none; }
 #agent { display: grid; grid-template: auto auto minmax(0, auto) minmax(120px, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; border-inline-start: 1px solid var(--line); background: var(--page); --gutter: 20px; }
 #ahead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0 14px; min-height: 76px; padding: 0 var(--gutter); }
@@ -1672,8 +1675,77 @@ svg.bar .of { fill: var(--line); }
 #asay:placeholder-shown { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #aline:has(#asay[readonly]) { border-color: var(--line); }
 
+/* ---- all the work, a card for each piece: beside the talk, and on the first page ----
+   It's lighter than the talk: faint frames, nothing in bold but what's asked. Amber is only around what needs the owner */
+#board { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--page); }
+#app[data-view="talk"] #board { border-inline-start: 1px solid var(--line); }
+#boardhead { display: flex; align-items: center; gap: 2ch; min-height: 46px; padding: 0 20px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+#boardhead h3 { min-width: 0; overflow: hidden; font: 700 14px/22px var(--mono); text-overflow: ellipsis; }
+#boardhead .muted { margin-inline-start: auto; }
+#cards { overflow-y: auto; min-height: 0; padding: 20px; outline-offset: -2px; overflow-wrap: anywhere; scrollbar-color: var(--line) transparent; }
+#cards .over { margin: 28px 0 10px; font: 400 14px/22px var(--mono); }
+#cards .over:first-child, .cards:empty { margin-top: 0; }
+#cards.home { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(410px, 100%), 1fr)); align-content: start; gap: 28px 20px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(410px, 100%), 1fr)); align-items: start; gap: 16px; }
+.cards > .part { min-width: 0; }
+.piece { border: 1px solid var(--fill); }
+.piece.you { border-color: var(--needs-you); }
+.piece > .opens { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 0 10px; width: 100%; padding: 11px 14px; }
+.piece > .opens:hover { background: var(--hover); }
+.piece > .opens:focus-visible { outline-offset: -2px; }
+.piece > .opens > .mark { font-size: 13px; text-align: center; }
+.piece > .opens u { color: var(--quiet); font-size: 13px; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.piece > div { padding: 0 14px 14px 38px; }
+.piece.you > div { padding-inline-start: 14px; }
+.piece .how1 { color: var(--step); }
+.piece .how1.bad { color: var(--bad); }
+.piece .now1 { display: flex; margin-top: 4px; white-space: pre; } /* one line, however long the command is, so that nothing below it moves */
+.piece .now1:not(:has(> :not(:empty))) { display: none; }
+.now1 .who1 { overflow: hidden; text-overflow: ellipsis; }
+.now1 .files1 { flex: none; }
+.path { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 8px; color: var(--quiet); font: var(--small); }
+.path .at { color: var(--ink); }
+.path .mark { margin-inline-end: 6px; font-size: 12px; }
+.piece .ask { margin: 0; }
+.piece .ask > .said { grid-template-columns: minmax(0, 1fr); padding: 0; }
+.piece .ask > .said > .mark { display: none; }
+.lately li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 0 10px; padding: 4px 0; color: var(--quiet); }
+#cards.home .lately { max-width: 80ch; margin-top: 10px; } /* the time stays near its title */
+#board .tiny.run i, #board .tiny.parts b { background: var(--quiet); }
+#board .tiny.big > * { height: 4px; }
+
 @media (min-width: 1440px) { #app { --bar: 316px; --beside: 560px; } }
-@media (min-width: 1760px) { #app { --bar: 336px; --beside: 700px; } }
+/* The first page: the bar stays where it is, and all the work is beside it. Without a project there's none, so that has all the room */
+@media (min-width: 1100px) {
+  #app[data-view="home"]:has(#board:not([hidden])) { grid-template-columns: var(--bar) minmax(0, 1fr); }
+  #app[data-view="home"]:has(#board:not([hidden])) #places { border-inline-end: 1px solid var(--line); }
+}
+/* From here on the work is always beside the talk: all of it, or the one that's open. So opening one moves nothing */
+@media (min-width: 1600px) {
+  #app { --beside: 580px; }
+  #app:is([data-view="talk"], [data-view="beside"]) { grid-template-columns: var(--bar) minmax(0, 1fr) minmax(0, var(--beside)); }
+  /* A hint that has no room goes to the next line, which isn't seen */
+  #keys:not(:has(.loud)) { flex-wrap: wrap; align-content: flex-start; height: 32px; }
+  #keys:not(:has(.loud)) > * { height: 32px; line-height: 32px; }
+  #ahead { min-height: 46px; border-bottom: 1px solid var(--line); }
+  #ahead > div { display: flex; align-items: baseline; gap: 2ch; min-width: 0; }
+  #ahead h2 { flex: 0 1 auto; }
+  #ahead p { flex: 1 1 0; }
+  #asteps { border-top: 0; }
+  #about1 .tiny.run i, #about1 .tiny.parts b { background: var(--quiet); }
+  #about1 .tiny.big > * { height: 4px; }
+}
+@media (min-width: 1600px) and (max-width: 1999px) { #keys { column-gap: 2ch; } }
+@media (min-width: 1600px) and (max-width: 1799px) { #head { flex-wrap: wrap; padding-block: 4px; } #head .kind { display: none; } } /* no room for the folder, and with a long state it takes two lines */
+@media (min-width: 1760px) { #app { --bar: 330px; --beside: 620px; } }
+/* Room for two columns in the one that's open: what it's about, and what it does right now */
+@media (min-width: 2200px) {
+  #app { --bar: 360px; --beside: 42vw; }
+  #agent { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); }
+  #agent > :is(#ahead, #asteps, #adock) { grid-column: 1 / -1; }
+  #about1 { max-height: none; border-bottom: 0; border-inline-end: 1px solid var(--line); }
+  :is(#aline, #akeys) { max-width: none; }
+}
 /* No room for three: whoever is open comes in the place of the talk */
 @media (max-width: 1099px) {
   #app { --bar: 276px; }
