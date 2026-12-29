@@ -35,10 +35,14 @@ export function flight(f) {
   return { says, kind, along: Math.round((at / f.of) * 100) };
 }
 
+export const fileNames = (about) => (about.files || []).map((file) => file.name ?? file);
+
 /** Whether all that a yes would cover is in what /api/now says. Otherwise it's answered in today's page, which shows it. */
 export function answersHere(wait) {
   if (wait.many || !wait.options.length || wait.about.designs || wait.options.some((one) => one.id === 'keep' && wait.kind === 'question')) return false;
-  if (wait.kind === 'folder') return (wait.about.files || []).length <= NAMES;
+  if (wait.kind === 'folder') return fileNames(wait.about).length <= NAMES;
+  const { what, opens, may_show: shows, plainly } = wait.about;
+  if (wait.kind === 'permission' && (what === 'edit' || opens || shows || plainly?.outside?.length)) return false;
   return ['question', 'permission', 'trust', 'held', 'skip'].includes(wait.kind);
 }
 
@@ -59,6 +63,13 @@ export function toContinue({ projects }, stopped) {
   return stopped.filter((one) => there.has(one.stream ? `stream:${one.stream}` : `task:${one.task}`));
 }
 
+/** What a press of "Stop all work" would still pause, when an earlier one paused `stopped`. */
+export function stillToStop(now, stopped) {
+  const key = (one) => (one.stream ? `stream:${one.stream}` : `task:${one.task}`);
+  const already = new Set(toContinue(now, stopped).map(key));
+  return toStop(now).filter((one) => !already.has(key(one)));
+}
+
 /** What was done since they were last here, by stream. */
 export function doneBy({ projects, done }) {
   const names = new Map(projects.flatMap((p) => p.streams.map((s) => [s.id, s.title])));
@@ -73,3 +84,8 @@ export function doneBy({ projects, done }) {
 
 /** Where today's page shows a conversation. The chats get screens of their own in another ticket. */
 export const talk = (conversation) => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
+/** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
+export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
+/** Where a question is answered in today's page: with its piece of work, if it's about one. */
+export const lookAt = (wait) => (wait.task ? work(wait.task) : talk(wait.conversation));
+export const talkAbout = (wait, byLead) => (byLead || !wait.task ? talk(wait.conversation) : work(wait.task));

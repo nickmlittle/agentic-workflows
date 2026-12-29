@@ -99,6 +99,40 @@ def test_what_now_can_answer_itself():
     assert not ok(wait(options=()))
     assert not ok(wait(options=("keep", "other")))  # it would replace something: why is in today's page
     assert not ok(wait(about={"designs": "s"}))
+    # What a permission also covers, and only today's page shows: what's written, a folder opened, secrets, other folders.
+    for about in ({"what": "edit", "detail": "+x"}, {"what": "read", "opens": "/tmp/b"}, {"what": "run", "may_show": "/tmp/b"},
+                  {"what": "run", "plainly": {"does": [], "outside": ["/tmp/b"]}}):
+        assert not ok(wait("permission", ("yes", "no"), about=about)), about
+    assert ok(wait("permission", ("yes", "no"), about={"what": "run", "plainly": {"does": [], "outside": []}}))
+
+
+@needs_node
+def test_the_files_that_a_yes_would_delete_go_by_their_names():
+    about = {"files": [{"name": "a.txt", "size": 3}, {"name": "b/c.log", "size": 4}]}
+    assert js("r.fileNames(a)", a=about) == ["a.txt", "b/c.log"]
+
+
+@needs_node
+def test_a_link_to_work_opens_that_piece_of_work():
+    # Today's page opens only a lead's talk by its own id. A worker's goes by its piece of work.
+    worker = {**wait("permission"), "conversation": "w1", "task": "t 1"}
+    lead = {**wait(), "conversation": "c1", "task": "t1"}
+    assert js("r.work('t 1')") == "../index.html#work/t%201"
+    assert js("r.lookAt(w)", w=worker) == "../index.html#work/t%201"
+    assert js("r.lookAt(w)", w=wait()) == "../index.html#c1"
+    assert js("r.talkAbout(w, false)", w=worker) == "../index.html#work/t%201"
+    assert js("r.talkAbout(w, true)", w=lead) == "../index.html#c1"
+
+
+@needs_node
+def test_both_stop_controls_show_when_one_thing_was_continued_again():
+    fixes = {"flight": [], "next": [{"task": "t3", "ticket": "3", "title": "x"}], "done_since": 0}
+    pressed = [{"stream": "s1"}, {"stream": "s2"}, {"task": "t3"}]
+    all_stopped = now([stream("s1", state="paused"), stream("s2", state="paused")], fixes=fixes)
+    assert js("r.stillToStop(a, s)", a=all_stopped, s=pressed) == []
+    one_again = now([stream("s1"), stream("s2", state="paused")], fixes=fixes)
+    assert js("r.stillToStop(a, s)", a=one_again, s=pressed) == [{"stream": "s1"}]
+    assert js("r.toContinue(a, s)", a=one_again, s=pressed) == [{"stream": "s2"}, {"task": "t3"}]
 
 
 @needs_node

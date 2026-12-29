@@ -117,9 +117,11 @@ function side() {
 /** Nothing to stop and nothing that a press stopped: no control. */
 function stopControl(where) {
   if (!now || ui.down) return null;
-  const again = stopping.stopped(now);
-  if (again.length) return press(`go:${where}`, () => { ui.more = false; tell(() => stopping.continueAll(now)); }, 'underlined', 'Continue all work');
-  return says.toStop(now).length > 0 && press(`stop:${where}`, () => { ui.more = false; tell(() => stopping.stopAll(now)); }, 'underlined', 'Stop all work');
+  const does = (f, run, words) => press(`${f}:${where}`, () => { ui.more = false; tell(() => run(now)); }, 'underlined', words);
+  return [
+    stopping.toStop(now).length > 0 && does('stop', stopping.stopAll, 'Stop all work'),
+    stopping.stopped(now).length > 0 && does('go', stopping.continueAll, 'Continue all work'),
+  ];
 }
 
 /* ---- Now ---- */
@@ -142,7 +144,7 @@ function block(f) {
   const its = says.flight(f);
   const along = h('i');
   along.style.width = `${its.along}%`; // set here, as the page's policy allows no style in the markup
-  return h('li', {}, h(f.chat ? 'a' : 'div', { class: `block ${its.kind}`, href: f.chat ? says.talk(f.chat) : null, 'data-f': `t:${f.task}` },
+  return h('li', {}, h('a', { class: `block ${its.kind}`, href: says.work(f.task), 'data-f': `t:${f.task}` },
     h('b', {}, its.kind === 'stuck' && h('span', { 'aria-label': 'stuck' }, '! '), f.title),
     h('span', { class: 'says' }, its.says, h('span', { class: 'unseen' }, `, step ${f.step} of ${f.of}`)),
     h('span', { class: 'along', 'aria-hidden': 'true' }, along)));
@@ -197,16 +199,24 @@ function asks(here) {
 
 function facts(w) {
   const { kind, about } = w;
+  const permits = kind === 'permission';
   return [
+    permits && w.title && h('p', { class: 'muted' }, `For: ${w.title}`),
+    permits && about.helper && h('p', { class: 'muted' }, 'A helper started it for: ', h('code', {}, about.helper)),
+    permits && about.detail && h('p', {}, `Its reason: “${about.detail}”`),
+    permits && about.always && w.options.some((one) => one.id === 'always') && h('p', { class: 'muted' }, `Always here: any command that starts with ${about.always}, in this project only.`),
+    kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'),
     about.means && h('p', {}, about.means),
     about.background && h('p', { class: 'muted' }, about.background),
     kind === 'permission' && about.where && h('p', { class: 'muted' }, `In ${about.where}`),
     kind === 'permission' && about.note && h('p', { class: 'muted' }, about.note),
     kind === 'trust' && h('pre', {}, (about.folders || []).join('\n')),
     kind === 'held' && about.why && h('p', {}, about.why),
-    kind === 'folder' && h('pre', {}, (about.files || []).join('\n')),
+    kind === 'folder' && h('pre', {}, says.fileNames(about).join('\n')),
   ];
 }
+
+const byLead = (w) => { const its = kept.conversations.get(w.conversation); return Boolean(its && !its.attempt); };
 
 function ask(w) {
   if (!ui.shown.has(w.decision)) ui.shown.set(w.decision, Date.now());
@@ -230,8 +240,8 @@ function ask(w) {
       pick && says.answersHere(w) && h('p', {}, h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`),
       says.answersHere(w) && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`))),
     h('div', { class: 'do' },
-      says.answersHere(w) ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: Boolean(ui.down), onclick: answer(one) }, one.label)) : link(says.talk(w.conversation), `look:${w.decision}`, 'btn', 'Look and answer'),
-      says.answersHere(w) && link(says.talk(w.conversation), `talk:${w.decision}`, 'btn quiet', 'Talk about it')));
+      says.answersHere(w) ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: Boolean(ui.down), onclick: answer(one) }, one.label)) : link(says.lookAt(w), `look:${w.decision}`, 'btn', 'Look and answer'),
+      says.answersHere(w) && link(says.talkAbout(w, byLead(w)), `talk:${w.decision}`, 'btn quiet', 'Talk about it')));
 }
 
 function project(p) {

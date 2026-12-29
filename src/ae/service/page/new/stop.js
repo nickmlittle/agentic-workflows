@@ -3,7 +3,7 @@
 
 import * as api from '../api.js';
 import { lastPress, ripping } from '../rules.js';
-import { toContinue, toStop } from './now-rules.js';
+import { stillToStop, toContinue } from './now-rules.js';
 
 const KEPT = 'ae-new-stopped'; // what the press paused, so that Continue leaves alone what was paused before it
 const read = () => { try { return JSON.parse(localStorage.getItem(KEPT)) || []; } catch { return []; } };
@@ -11,6 +11,7 @@ const keep = (stopped) => { try { localStorage.setItem(KEPT, JSON.stringify(stop
 
 /** What there still is to continue of what a press stopped. */
 export const stopped = (now) => toContinue(now, read());
+export const toStop = (now) => stillToStop(now, read());
 
 export async function stopAll(now) {
   const paused = read();
