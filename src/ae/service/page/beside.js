@@ -103,7 +103,9 @@ function whyNobody(one, more) {
   if (!doer(one)) return `Only ae is at it: ${work.onlyTests(one) || one.checking ? 'the tests' : 'the merge'}. Tell the lead instead`;
   return how === 'turn' || !last || !works.talkOf(one, last) ? 'Nobody is at it yet' : '';
 }
-const grow = () => { own.style.height = 'auto'; if (own.value) own.style.height = `${own.scrollHeight}px`; };
+const atEnd = () => { const log = $('alog'); return log.scrollHeight - log.scrollTop - log.clientHeight < NEAR; };
+const toEnd = () => { $('alog').scrollTop = $('alog').scrollHeight; };
+const grow = () => { const end = atEnd(); own.style.height = 'auto'; if (own.value) own.style.height = `${own.scrollHeight}px`; if (end) toEnd(); };
 /** Whose what's written is: whoever it was begun for, or else whoever is at it now. */
 function whoseIs(one, none) {
   const now = work.current(one), begun = one.stages.find((stage) => stage !== now && drafts[works.workerKey(stage)]);
@@ -128,18 +130,18 @@ function drawBox(one, more) {
       : !hint && h('span', {}, none ? `${none}.` : how === 'stopped' ? 'It carries on with what you write.' : `Goes to the ${role}, not to the lead.`));
 }
 
-const atEnd = () => { const log = $('alog'); return log.scrollHeight - log.scrollTop - log.clientHeight < NEAR; };
 export function draw(all) {
   const one = opened(), fresh = one && drawn !== one.task.id;
   if (!one) return;
   if (one.task.state === 'done' && !document.hidden) noteSeenWork(one.task.id);
   if (fresh || all) { about = new Map(); said = new Map(); $('about1').replaceChildren(); $('alog').replaceChildren(); }
-  const more = works.aroundNow(one), end = fresh || all || atEnd();
+  const more = works.aroundNow(one), end = fresh || all || atEnd(), high = $('alog').clientHeight;
   drawHead(one); drawSteps(one, more);
   works.keyed($('about1'), about, aboutParts(one, more), (each) => each.make());
   tick();
   drawBox(one, more); // first, as it takes some of the height
-  if (works.keyed($('alog'), said, logOf(one, more), (each) => drawLine(each.it)) && end) $('alog').scrollTop = $('alog').scrollHeight;
+  const longer = works.keyed($('alog'), said, logOf(one, more), (each) => drawLine(each.it));
+  if (end && (longer || $('alog').clientHeight !== high)) toEnd(); // also when what's above it has grown, such as by its files
   if (fresh) { $('about1').scrollTop = 0; drawn = one.task.id; }
 }
 export const focusBox = () => (own.readOnly ? $('alog') : own).focus({ preventScroll: true });
@@ -153,7 +155,7 @@ export function wire() {
     if (!one || !words.trim() || $('asend').disabled || key !== works.workerKey(stage)) return;
     const wrong = await works.tellAgent(one, stage, words);
     if (!wrong && drafts[key] === words) { draft(key, ''); if (own.dataset.for === key && own.value === words) { own.value = ''; grow(); } }
-    if (ui.beside === one.task.id) { why = wrong; if (!wrong) $('alog').scrollTop = $('alog').scrollHeight; }
+    if (ui.beside === one.task.id) { why = wrong; if (!wrong) toEnd(); }
     page.changed();
   };
   $('astop').onclick = async () => {

@@ -121,7 +121,7 @@ const togetherWith = (decision) => (decision.kind === 'work' ? rules.inOne(decis
 export const waiting = () => inbox().filter((one) => one.open);
 const headOfAll = (all) => `Start ${all.length === 2 ? 'both' : `all ${all.length}`} of these?`;
 export const headOf = ({ decision, one, by, all }) => (all ? headOfAll(all) : work.ABOUT_WORK.includes(decision.kind) ? work.headOf(decision, one, tools) : decision.kind === 'tickets' ? `${decision.about.name}: ${many(decision.about.changes.length, 'ticket change')}` : rules.heading(decision, by));
-export function aboutOf({ decision, one, all }) {
+function aboutOf({ decision, one, all }) {
   if (all) return all.map((each) => each.about.title).join(', ');
   const { kind, about } = decision;
   if (kind === 'merge') { const all = filesAt(one, about.sha); return [work.short(about.sha), all && !all.problem && work.sum(all)].filter(Boolean).join(', '); }
@@ -137,7 +137,6 @@ const byDraft = (key) => Boolean(drafts[askKey(key)]);
 export const sigOf = (list) => list.map((one) => [one.key, one.open, one.decision.state, byDraft(one.key), headOf(one), aboutOf(one)]);
 /** Which work it's about, unless the question says so itself, and in which project. */
 export const whoseIs = (it) => [!it.all && it.one && !headOf(it).includes(it.one.task.title) && it.one.task.title, it.name].filter(Boolean).join(', ');
-export const hasDraft = (one) => byDraft(one.key);
 
 /* ---- what changed, as git sees it ---- */
 function filesOf(one, stage, sig, given = {}) {
@@ -317,7 +316,7 @@ function drawMerge(decision, one) {
 }
 
 /** What the owner is asked about work. It's the same everywhere it's shown. */
-export function drawAskW(asked, all) {
+function drawAskW(asked, all) {
   if (all) return drawTogether(all);
   const decision = latest(asked), one = works.get(decision.task), { kind } = decision;
   if (!one) return h('p', { class: 'muted' }, 'Looking it up.');
@@ -395,7 +394,7 @@ function keepUp(one, columns) {
 }
 
 /* The line of steps */
-export const stepMark = (how) => (how === 'going' ? { mark: ring(), cls: '' } : markOf(work.MARKS[how]));
+const stepMark = (how) => (how === 'going' ? { mark: ring(), cls: '' } : markOf(work.MARKS[how]));
 export const STANDS = { waiting: 'not started', turn: 'not started', done: 'done', unsure: 'done, and nothing checked it', skipped: 'not needed', failed: 'failed', halfway: 'stopped halfway', going: 'going on now', cut: 'stopped' };
 const given = (one, step) => ({ ...around(one), at: Date.now(), tests: step?.stage && work.roleOf(step.stage) ? testsBy(one, step.stage) : 0 });
 /** Since when whoever is at that stage runs tests of its own, or 0. */

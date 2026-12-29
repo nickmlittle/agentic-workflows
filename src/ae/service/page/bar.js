@@ -20,10 +20,11 @@ const MARK = { ...MARKS, quiet: ['?', 'bad'], stopped: ['■', ''], cut: ['■',
 export const markOf = (how) => { const [mark, cls] = MARK[how]; return h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark || h('span', { class: 'ring still' })); };
 /** The tiny bar. `far` is as `bar-rules.js` has it. */
 export function tiny(far, { big = false, still = false } = {}) {
-  const props = { class: `tiny ${far?.kind || ''} ${big ? 'big' : ''} ${still ? 'still' : ''}`, 'aria-hidden': 'true' }, width = (part) => ({ style: `width:${100 * part}%` });
+  const props = { class: `tiny ${far?.kind || ''} ${big ? 'big' : ''} ${still ? 'still' : ''}`, 'aria-hidden': 'true' };
+  const wide = (tag, part) => { const el = h(tag); el.style.width = `${100 * part}%`; return el; }; // not as an attribute: the page may have no styles of its own
   if (!far) return h('span', props);
-  if (far.kind === 'run') return h('span', props, h('span', {}, h('i', width(far.n / far.all))));
-  if (far.kind === 'parts') return h('span', props, far.parts.map((part) => h('i', { class: part >= 1 && 'full' }, part > 0 && h('b', width(part)))));
+  if (far.kind === 'run') return h('span', props, h('span', {}, wide('i', far.n / far.all)));
+  if (far.kind === 'parts') return h('span', props, far.parts.map((part) => h('i', { class: part >= 1 && 'full' }, part > 0 && wide('b', part))));
   return h('span', props, Array.from({ length: Math.min(MOST, far.n) }, () => h('i')));
 }
 const chevron = () => h('span', { class: 'fold', 'aria-hidden': 'true' });

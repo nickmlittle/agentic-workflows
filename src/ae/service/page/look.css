@@ -1480,7 +1480,7 @@ svg.bar .of { fill: var(--fill); }
 .lead[aria-current], .job[aria-selected="true"], .gone[aria-selected="true"] { background: var(--fill); }
 .fold { display: grid; place-content: center; align-self: stretch; color: var(--quiet); }
 .fold:hover { color: var(--ink); }
-.fold::before { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: translateX(-1px) rotate(45deg); }
+.fold::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: translateX(-1px) rotate(45deg); }
 [aria-expanded="true"] > .fold::before { transform: translateY(-1px) rotate(135deg); }
 /* Two lines and a half for each piece of work, whatever it's at */
 .job { grid-template-columns: 14px minmax(0, 1fr); gap: 0 8px; margin-top: 2px; padding: 6px 10px 7px 7px; }
@@ -1507,7 +1507,7 @@ svg.bar .of { fill: var(--fill); }
 .tiny.dots { gap: 3px; }
 .tiny.dots i { flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--edge); }
 .tiny.dots i:last-child { background: var(--ink); }
-.tiny.still :is(b, span i), .tiny.still.dots i:last-child { background: var(--edge); }
+.tiny.still b, .tiny.still.run i, .tiny.still.dots i:last-child { background: var(--edge); }
 /* What to point at is higher than what's seen */
 .job .tiny { position: relative; }
 .job .tiny::before { content: ""; position: absolute; inset: -5px 0 -7px; }
@@ -1577,7 +1577,8 @@ svg.bar .of { fill: var(--fill); }
 @media (max-width: 699px) {
   #app[data-view="beside"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   #app[data-view="home"] #places > div { padding: 8px 6px 24px; }
-  #every, #tray { min-height: 44px; }
+  #count { display: none; }
+  #every, #tray { min-height: 44px; white-space: nowrap; }
   .lead { min-height: 46px; grid-template-columns: 40px minmax(0, 1fr) auto; }
   .lead:not(:first-child) { margin-top: 8px; }
   .job { padding: 9px 10px 10px 14px; }

@@ -227,6 +227,14 @@ def test_with_three_developers_going():
     assert last == ["t1", "A till", "Build, stopped by you"]
 
 
+def test_the_tiny_bars_are_as_full_as_what_is_counted():
+    run, parts = seen("""
+        const bar = (id) => row(id).querySelector('.tiny').children;
+        out.push(parseFloat(bar('t2')[0].children[0].style.width), bar('t3').map((one) => one.children[0]?.style.width ?? ''));
+    """, *THREE)
+    assert run == pytest.approx(66.8, abs=.1) and parts == ["100%", "100%", "", "", ""]
+
+
 def test_while_writing_to_the_lead():
     """4. While writing to the lead, pressing from one developer to the next keeps what was typed."""
     out = seen("""

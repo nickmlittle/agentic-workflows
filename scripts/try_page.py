@@ -584,7 +584,7 @@ class World:
             if not text:
                 return self._says(session, "**That's merged.** You can go on with what's next." if merged else
                                   "**They're there to try.** I'd begin with the first." if drawn else
-                                  "**One piece of work needs you.** The line at the top says what for.")
+                                  "**One piece of work needs you.** Press it in the bar, and you see what for.")
         said, project = text.lower(), session.start.folder.name
         if self.state == "limit" and project == "harbor-shop" and "limit" in self.once and "ready" not in said:
             return session.ends(sessions.LIMIT, "The usage limit is reached.", int(time.time()) // 3600 * 3600 + 2 * 3600)
@@ -646,7 +646,7 @@ class World:
         if "going" in said:
             session._doing(id, "work", "")
             session._did(id, True)
-            return self._says(session, "**It goes on.** The line at the top says where it is.")
+            return self._says(session, "**It goes on.** Its row in the bar says where it is.")
         self._says(session, "**Faster checkout, ticket 2.** It's written up, and it doesn't touch the same files." if "ready" in said
                    else "**All right.** I'll keep that in mind.")
 

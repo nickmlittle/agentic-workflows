@@ -1,10 +1,10 @@
 // The page: draws what ae keeps, and passes on what the owner says and chooses.
 
 import * as api from './api.js';
-import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, narrow, say, small, spin, turned, ui } from './kit.js';
+import { $, after, askKey, button, clock, day, draft, drafts, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, narrow, say, small, spin, turned, ui } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
-import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
+import { ABOUT_WORK, keyOf } from './work-rules.js';
 import * as rip from './rip.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
