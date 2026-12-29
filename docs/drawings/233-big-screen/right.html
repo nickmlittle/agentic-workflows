@@ -15,38 +15,38 @@ window.work = {
   "examples": [
     {
       "says": "The lead's words stand out most, and its steps are dimmer below them, with long results cut to three lines and a \"show\".",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "in Chromium: a run with a failed step at 1920 dark and 1280 light, and by the first reviewer at 360. A long result has three lines, \"+6 lines\" and \"show\"",
       "note": ""
     },
     {
       "says": "A question can be answered with arrows, a number, the mouse or on a phone.",
-      "mark": "",
-      "how": "",
-      "note": ""
+      "mark": "same",
+      "how": "in Chromium, by two reviewers: the lead's question with a number, the arrows and the mouse. A builder's question with a number right after it was opened from the bar and as a whole page. A tap at 360. Several cards that ask at once",
+      "note": "The first reviewer found that after a card's question went away, a number could be a yes to the lead's question. That was fixed, and the second found no way to answer another question than the one they're in. What's left: a number pressed at the title of an opened piece of work that asks nothing is written into the lead's box, and Enter then sends it. It's never a yes to a question of ae's."
     },
     {
       "says": "At 1920 wide, opening a piece of work doesn't move the talk.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "in Chromium, by two reviewers: every part of the talk, the bar and the top was measured before and after opening, in two projects, dark and light. None moved, also not at 1600 and 2560",
       "note": ""
     },
     {
       "says": "A failed step is in red with its error, and the lead goes on below it.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "in Chromium, 1920 dark and 1280 light: a red dot, the error in red, and the lead goes on below it",
       "note": ""
     },
     {
       "says": "\"Where do things stand?\" gets about five lines on a laptop, and /more gives the rest.",
       "mark": "",
       "how": "",
-      "note": "Its length was decided in ticket 152: 6 written lines for four pieces of work, and the owner said that counts as right."
+      "note": "The owner decided in ticket 152 that its length counts as right: 6 written lines for four pieces of work. How it's shown, and what /more sends, was the same for the first reviewer. The second gave no mark, as the made-up lead can't show whether a real one gives the rest."
     },
     {
       "says": "(from version 3) Light, dark and like this computer are in Settings, count at once, and the page never opens in the wrong one first.",
-      "mark": "",
-      "how": "",
+      "mark": "same",
+      "how": "in Chromium, on a dark and on a light computer: all three count at once, \"like this computer\" follows a change, and every frame recorded on opening had the right colours",
       "note": ""
     }
   ],
@@ -62,7 +62,7 @@ window.work = {
     "\"Option+↓ opens the next agent\" is still at the bottom right, as on main. It goes when there's no room, at 1600 for example.",
     "On a phone the name of a project has a line of its own at the top. Before, that of a project without a repository was cut to its first letter.",
     "An edit has no changed lines below it, and \"Took 26 s\" is only under a run of 20 seconds or more. Both as in ticket 232.",
-    "While a builder asks, the version has a line for your own answer to it. The finished page says \"Nobody to write to now\" there, as on main: only a question's own answers count.",
+    "While a builder asks, the version has a line for your own answer to it, and two large buttons on a phone. The finished page has the numbered list and says \"Nobody to write to now\", as on main: only a question's own answers count.",
     "After /more, the version shows \"/more\" as what you said. The finished page shows the whole sentence that's sent.",
     "An opened piece of work has two columns from 2200 wide, as in the version. The ticket says 2560.",
     "The steps have \"Final fixes\" among them, as ae has that step. The version doesn't.",
@@ -207,7 +207,8 @@ window.work = {
     "A real phone, and a screen reader. The phone's size and touch were tried in Chromium.",
     "Safari and Firefox.",
     "Windows, with its own terminal font.",
-    "A real lead or builder in the finished look: those in the pictures are made up."
+    "A real lead or builder in the finished look: those in the pictures are made up.",
+    "The finished pictures were taken again after the first review, and only the developer has compared those."
   ],
   "open": [
     "uv run python scripts/try_page.py several",
