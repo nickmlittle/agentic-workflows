@@ -13,6 +13,8 @@ from ae import settings, tickets, worktrees
 from ae.errors import AeError
 from ae.rules import backlog, decisions, designs, going, lead, rip, switch, workflow
 from ae.sessions import Tool
+from ae.service import designs as drawings
+from ae.service import shut
 from ae.service.known import with_folders
 from ae.service.notes import Notes
 from ae.service.store import Store
@@ -44,6 +46,10 @@ YES = {"type": "string", "description": "Only where ae told you that a yes in th
 
 SAID = {"type": "string", "description": "What the owner said for this, since the last version was begun: the name of their message, if it came with "
         "one, or of the question they answered. If it has no name, their own words exactly. ae looks whether they did"}
+
+
+FOR_NONE = {"type": "string", "enum": [designs.NONE], "description": "Only while there are designs to try that have no ticket, or some for this one: that this isn't "
+            "built from any of those"}
 
 
 def tickets_of(project: Row) -> tickets.Store:
@@ -105,6 +111,8 @@ class Desk:
                          "why": {"type": "string", "description": "For the owner, in one sentence"},
                          "ticket": TEXT, "into": TEXT, "comment": {"type": "string", "description": "For edit"},
                          "parts": {"type": "array", "items": _object(FIELDS, "title")},
+                         "designs": {"type": "string", "description": "For add, while there are designs to try that have no ticket: what the ones are called that this "
+                                     f"ticket is for, exactly, or {designs.NONE} if it's for something else"},
                          **FIELDS,
                      }, "kind", "why")},
                      "yes": YES,
@@ -149,6 +157,19 @@ class Desk:
             "builder": {**agent, "description": "The AI tool that builds, if the owner wants another"},
             "reviewer": {**agent, "description": "And the one that reviews"},
             "second_reviewer": {**agent, "description": "And the one for the second review, if it's another"},
+            "design": {**_object({
+                "name": {"type": "string", "description": "What the designs are called, exactly"},
+                "version": {"type": "integer", "description": "The one that the owner wants"},
+                "key": {"type": "string", "enum": list(designs.KEYS), "description": "Its letter, if that version has several"},
+                "loose": {"type": "array", "description": f"What isn't settled yet in that version and someone who builds it has to know, up to {designs.MOST_LOOSE}. The owner sees "
+                          "each with your pick, and it goes by that if they say nothing", "items": _object({
+                              "what": {"type": "string", "description": f"In one line, up to {designs.LONGEST['loose']} letters"},
+                              "pick": {"type": "string", "description": f"What you'd do, in one line, up to {designs.LONGEST['pick']} letters"},
+                              "said": {"type": "string", "description": "Only if the owner answered it: the name of their message, or their own words exactly"}},
+                              "what", "pick")},
+            }, "name", "version"), "description": "To build a design that the owner tried: exactly that one. ae adds its page and all that was said of it. They're asked with "
+                       "a button beside it, always. Give `what` and `right` as for any work"},
+            "designs": FOR_NONE,
         }
         return (
             Tool("work", "How work that's proposed, going or finished is doing, one line each. Or give the id of one "
@@ -294,6 +315,7 @@ class Desk:
         rows = backlog.plan_all(changes, known, allowed)
         about = {"name": name, "why": str(given.get("why") or ""), "changes": rows}
         options = [{"id": row["id"], "label": row["what"], "detail": row["title"]} for row in rows]
+        self._say_what_for(rows, changes)
         yes = _yes(given)
         if yes:
             made, replaced = self._store.make_on(self._conversation, name, about, options, yes)
@@ -308,6 +330,23 @@ class Desk:
                 self._store.withdraw(one["id"], "A newer set took its place.")
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
+
+    def _say_what_for(self, rows: list[Row], changes: list[Given]) -> None:
+        """Whether each new ticket is for designs of only a thought. That's kept with it, so ae knows later that they belong
+        together, and that no words in the talk start it. If it isn't said, the lead hears exactly what to add."""
+        loose = self._store.loose_designs(self._conversation)
+        for row, one in zip(rows, changes):
+            name = _line(one.get("designs") or "")
+            if row["kind"] != backlog.ADD or not (loose or name):
+                continue
+            if name in loose:
+                row.update(designs=name, then=f"{row['then']}\nFor the designs “{name}”.")
+            elif name.casefold() == designs.NONE:
+                row.update(designs=designs.NONE, beside=loose)
+            elif name:
+                raise AeError(f"There are no designs called {name} without a ticket.", f"There are: {', '.join(loose)}." if loose else "Leave `designs` out.")
+            else:
+                raise AeError(f"{rip.why_name_them(loose, 'in each new ticket')}give what they're called there.")
 
     # The notes
 
@@ -387,6 +426,7 @@ class Desk:
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
         agreed = self._agreed(given, {})
+        _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
         second = given.get("second_reviewer")
@@ -484,6 +524,10 @@ class Desk:
                   for whose, one in wanted.items()}
         if agents == now:
             agents = None
+        since = workflow.why_not_this_design(work)
+        if since and not (given.get("design") or given.get("designs")):
+            raise AeError(f"Something happened with its design, so that isn't what the owner would get. What they see: {since}",
+                          "Give `design` with the version that they want now, and all that's still loose in it.")
         asked, title = self._asked_to_start(task), _line(given.get("title") or before["title"])
         agreed = self._agreed(given, before["agreed"])
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
@@ -512,7 +556,8 @@ class Desk:
 
     def _proposed(self, made: Row) -> str:
         return (f"The owner is asked to approve it as {self._as_proposed(made)} Nothing has begun. The answer comes as a message. "
-                "End your turn now.")
+                + ("They're asked beside the design, with a button for exactly that version and these words. A yes in the talk isn't one, so say that in a line. "
+                   if made["agreed"].get("design") else "") + "End your turn now.")
 
     def _as_proposed(self, made: Row) -> str:
         agreed = made["agreed"]
@@ -522,7 +567,8 @@ class Desk:
         where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
             "checked by nothing, as this project has no checks")
-        return (f"{lead.short(made['id'])}: built by {by['build']}, reviewed by {reviewers}, {checks}. It goes into "
+        design = f"built from {designs.which(agreed['design'])}, " if agreed.get("design") else ""
+        return (f"{lead.short(made['id'])}: {design}built by {by['build']}, reviewed by {reviewers}, {checks}. It goes into "
                 f"{agreed['into']} and {where}.")
 
     def _its_work(self, id: Any) -> str:
@@ -557,7 +603,31 @@ class Desk:
         agreed.pop("leaves_out", None)
         if about["leaves_out"]:
             agreed["leaves_out"] = about["leaves_out"]
+        agreed = self._of_design(given, agreed, main)
         return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
+
+    def _of_design(self, given: Given, agreed: Row, main: Path) -> Row:
+        """With the design that it's built from, if one is given now. The lead only names it: all else comes from ae's records."""
+        chosen, none = given.get("design"), given.get("designs")
+        if chosen is None and none is None:
+            return agreed
+        agreed = {name: value for name, value in agreed.items() if name not in ("design", "designs", workflow.AS_OF)}
+        if chosen is None:
+            if none != designs.NONE:
+                raise AeError(f"`designs` is only ever `{designs.NONE}` here.", "To build one of them, give `design`.")
+            return {**agreed, "designs": none}
+        if none is not None or not isinstance(chosen, Mapping):
+            raise AeError("Give either `design`, with a name and a version, or `designs`.")
+        version = chosen.get("version")
+        its = self._store.to_build(
+            self._conversation, _line(chosen.get("name") or ""), version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
+        there = self._store.repo_of_designs(its["design"]["set"])
+        if not drawings.same(Path(there), shut.main_of(main) or main):
+            raise AeError(f"That design is in {Path(there).name}, and this work is in {main.name}.", "Give the `repo` that it's in.")
+        problem = drawings.problem(self._store, its["design"]["set"], its["design"]["key"])
+        if problem:
+            raise AeError(f"That design can't be shown any more, so it can't be built. {problem}")
+        return {**agreed, **its}
 
     def _called(self, main: Path) -> str:
         """Its name, or its whole path if the project has another of that name."""

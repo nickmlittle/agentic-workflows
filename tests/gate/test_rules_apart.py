@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parents[2]
 # What may be in `src/ae/rules/`, where nothing needs more than the fast check.
 PLAIN = {
     "__future__", "abc", "ae.errors", "ae.rules", "collections", "collections.abc", "dataclasses", "enum",
-    "fnmatch", "functools", "itertools", "json", "math", "operator", "re", "shlex", "string", "types", "typing",
+    "fnmatch", "functools", "hashlib", "itertools", "json", "math", "operator", "re", "shlex", "string", "types", "typing",
 }
 OUTSIDE = {"open", "input", "print", "exec", "eval", "compile", "breakpoint", "__import__", "__builtins__"}
 

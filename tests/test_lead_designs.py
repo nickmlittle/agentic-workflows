@@ -82,7 +82,9 @@ def test_for_a_ticket_it_can_still_be_proposed_to_build_that(office, chat, on): 
     (task,) = office.store.tasks()
     assert task["ticket"] == "1" and workflow.is_design(task)
     assert not lead.uses("propose_work", work=task["id"][:8], what="x")[0]  # that's not work to change
-    worked, said = lead.uses("propose_work", **GATE)
+    worked, said = lead.uses("propose_work", **GATE)  # it has to say whether that's to build one of them
+    assert not worked and "designs for ticket 1" in said and '`"designs": "none"`' in said
+    worked, said = lead.uses("propose_work", **GATE, designs="none")
     assert worked, said
 
 
@@ -99,10 +101,11 @@ def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, ch
         office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
     if when == "that one of them is liked":
         yes = says(office, chat, lead, "Yes, B")
-    worked, said = lead.uses("propose_work", **GATE, yes=yes)
+    assert not lead.uses("propose_work", **GATE, yes=yes)[0]
+    worked, said = lead.uses("propose_work", **GATE, designs="none", yes=yes)
     assert not worked and "takes the owner's press" in said
     assert len(office.store.tasks()) == 1 and "work" not in {one["kind"] for one in office.store.state()["decisions"]}
-    worked, said = lead.uses("propose_work", **GATE)  # and that's a question, for their press
+    worked, said = lead.uses("propose_work", **GATE, designs="none")  # and that's a question, for their press
     assert worked and "Nothing has begun" in said
 
 
@@ -115,7 +118,9 @@ def test_a_thought_that_was_drawn_is_no_yes_to_building_what_was_drawn(office, c
     worked, said = lead.uses("propose_work", **GATE, yes=thought)
     assert not worked and "began on “The gate”" in said
     another = says(office, chat, lead, "And do ticket 1 meanwhile")  # that's about something else
-    assert lead.uses("propose_work", **GATE, yes=another)[0]
+    worked, said = lead.uses("propose_work", **GATE, yes=another)
+    assert not worked and '`"designs": "none"` beside its `ticket`' in said
+    assert lead.uses("propose_work", **GATE, designs="none", yes=another)[0]
 
 
 def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F811

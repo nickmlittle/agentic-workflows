@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, going, switch, worker, workflow
-from ae.service import Runner, building, changed, checks, copies, workers
+from ae.service import Runner, building, changed, checks, copies, designs, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import MainNow, Merging
@@ -629,8 +629,8 @@ class Works:
         if workflow.next_step(work).do == workflow.ASK:
             self._ask_for_a_yes(work)
             return True
-        asked = [one for one in work.decisions if one["kind"] == decisions.WORK][-1]
-        if asked["state"] == "answered" and asked["choices"] == [decisions.NO]:
+        asked = [one for one in work.decisions if one["kind"] == decisions.WORK][-1:]
+        if asked and asked[0]["state"] == "answered" and asked[0]["choices"] == [decisions.NO]:
             self.store.drop(task, "You said no.")
             return True
         return False
@@ -667,6 +667,8 @@ class Works:
             # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
             elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED) or not workflow.may_go_on(self.store.work(task)):
                 return True
+            elif workflow.why_not_this_design(self.store.work(task)):
+                return True  # its design was dropped or changed just before it began, so the yes was for something else
             self._cannot(lane, f"{error} {error.next_step or ''}".strip())
         finally:
             lane.doing = ""
@@ -885,16 +887,18 @@ class Works:
             more = [going.about_copy(copy.tests_run), *more]
         makes = merging.room(task) if stage["plan"]["role"] == workflow.DESIGNER else ()
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
+        chosen = work.task["agreed"].get("design")
+        design = designs.read(self.store, chosen["set"], chosen["key"]) if chosen else b""  # or nobody begins
         attempt = self.store.start(task, work.sha, before)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent
-        agent.begin(self._job(work, attempt, asked, copy, agent.ticks if going.can_tick(work) else None, makes))
+        agent.begin(self._job(work, attempt, asked, copy, agent.ticks if going.can_tick(work) else None, makes, design))
         return True
 
     def _job(
         self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None,
-        ticks: Callable[[Mapping[str, Any]], str] | None = None, makes: Sequence[Path] = (),
+        ticks: Callable[[Mapping[str, Any]], str] | None = None, makes: Sequence[Path] = (), design: bytes = b"",
     ) -> workers.Job:
         agreed, plan = work.task["agreed"], work.stage["plan"]
         project = self.store.project_of(work.task["conversation"])
@@ -906,6 +910,7 @@ class Works:
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
             effort=plan["effort"], network=workflow.may_use_network(self.store.work(work.task["id"])),
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
+            design=design,
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
             ticks=ticks,

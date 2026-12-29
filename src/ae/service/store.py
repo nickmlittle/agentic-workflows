@@ -633,11 +633,12 @@ class Store:
         if going:
             raise AeError(f"Ticket {ticket} has work already: {going['id'][:8]}.", "To change that, give its id as `work`.")
 
-    def _still_counts(self, project: str, ticket: str, said: Row) -> None:
+    def _still_counts(self, project: str, ticket: str, said: Row, agreed: Row) -> None:
         """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
-        owner decided about it later goes before what they had written."""
+        owner decided about it later goes before what they had written. None starts what's for designs."""
         for task in self._all("task", "project = ? AND ticket IN (?, '')", project, ticket):
             _refuse(rip.why_no_yes_with(task, ticket, said) if workflow.is_design(task) else "")
+        _refuse(self._why_not_on_words(project, ticket, agreed))
         for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
             about = self._all("decision", "task = ?", task["id"])
             _refuse(rip.why_not_again(task, about, said))
@@ -646,7 +647,7 @@ class Store:
         """Raises if `start_on` would once the work is changed to that."""
         with self._reading():
             work = self._work(task)
-            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes))
+            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes), agreed)
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
 
     def start_on(self, task: str, yes: str) -> Row:
@@ -654,12 +655,24 @@ class Store:
         with self._change():
             work = self._work(task)
             said = self._yes(work.task["conversation"], yes)
-            self._still_counts(work.task["project"], work.task["ticket"], said)
+            self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
             _refuse(workflow.why_not_about(work, decisions.WORK))
             asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
                           and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
             return self._taken_for_yes(asked, [decisions.YES], said)
+
+    def _why_not_on_words(self, project: str, ticket: str, agreed: Row) -> str:
+        """Why no words of the owner's start this ticket, as it's for designs that they tried, or could be."""
+        if agreed.get("design"):
+            return rip.why_a_press(agreed, {})
+        its = self._drawn_for(project, ticket)
+        if its:
+            return rip.why_no_yes_for_them(its[0][1])
+        if agreed.get("designs") == designs.NONE or self._said_to_be_for_none(project, ticket):
+            return ""
+        why = rip.why_name_them(self._loose_designs(project), "beside its `ticket`")
+        return why and f"{why}propose it without `yes`, with `design` for the version that they want."
 
     def make_on(
         self, conversation: str, name: str, about: Row, options: Sequence[Mapping[str, str]], yes: str
@@ -857,6 +870,7 @@ class Store:
             made = self._add("design_set", conversation=conversation, name=name, version=version, repo=repo, sha=sha,
                              designs=list(designs), pick=pick, says=says, failed={}, made=_now(), task=task)
             self._add_entry(conversation, "note", "lead", "", design_set=made["id"])
+            self._something_happened(conversation, name)
             return made
 
     def designs(self, id: str) -> Row:
@@ -923,7 +937,9 @@ class Store:
             _refuse(self._why_not_more(conversation))
             if newest["dropped"]:
                 self._take_up(newest)
-            return self._new_task(self._one("conversation", conversation), last["ticket"], name, agreed, stages, "")
+            made = self._new_task(self._one("conversation", conversation), last["ticket"], name, agreed, stages, "")
+            self._something_happened(conversation, name)
+            return made
 
     def version_before(self, task: str) -> Row | None:
         """The version that this designer's comes after, with all the earlier ones in its commit. None for the first."""
@@ -961,6 +977,9 @@ class Store:
                 at_it = None  # what it made is in the talk already, and all that's left is ae's own
             if not sets and not at_it:
                 raise self._no_such_designs(conversation, name)
+            for asked in self._all("decision", "conversation = ? AND kind = ? AND state = 'open'", conversation, decisions.QUESTION):
+                if asked["about"].get("designs") == name:
+                    self.withdraw(asked["id"], "You dropped the idea that it was about." if said is None else "The idea that it was about was dropped.")
             if at_it:
                 self._drop(at_it["id"], "The idea was dropped.")
             if not sets:
@@ -970,6 +989,7 @@ class Store:
                 self._db.execute("DELETE FROM shelf WHERE prototype = ?", (prototypes.id_of(conversation, name),))  # it goes by this now
                 self._add_entry(conversation, "note", "lead" if said else "owner", "", design_set=newest["id"], data={
                     "how": designs.DROPPED, "on": words, **({"task": at_it["id"], "version": designs.version_of(at_it["agreed"])} if at_it else {})})
+                self._something_happened(conversation, name)
                 if said is None and newest["task"]:
                     self._is_news(self._one("task", newest["task"]), going.IDEA_DROPPED)
 
@@ -1002,6 +1022,7 @@ class Store:
             "(SELECT id FROM conversation WHERE attempt IN (SELECT id FROM attempt WHERE task = ?))", its["id"]))]
         agreed.update({"told": told} if told else {})
         self._new_task(self._one("conversation", its["conversation"]), its["ticket"], its["title"], agreed, its["workflow"], "")
+        self._something_happened(its["conversation"], its["title"])
 
     def take_up(self, id: str) -> None:
         """The idea is no longer dropped, by the owner's own press. That's no news if it wasn't. If a designer was stopped with
@@ -1024,6 +1045,95 @@ class Store:
         """`again` is the version that's begun again with it, if one is."""
         self._put("design_set", its["id"], dropped=None)
         self._add_entry(its["conversation"], "note", "owner", "", design_set=its["id"], data={"how": designs.PICKED_UP, **({"version": again} if again else {})})
+        self._something_happened(its["conversation"], its["name"])
+
+    # Building one. What's agreed then has that one version with all its words, and `workflow.why_not_this_design` says how long
+    # a yes to that counts.
+
+    def to_build(self, conversation: str, name: str, version: int, key: str = "", loose: Sequence[Mapping[str, Any]] = ()) -> Row:
+        """What's agreed about the design when this one is built, from the records alone. `loose` is what the lead says is still
+        open in it, each with its pick, and with what the owner `said` of it if they did."""
+        with self._reading():
+            sets = self._versions(conversation, name)
+            if not sets:
+                raise self._no_such_designs(conversation, name)
+            found = next((one for one in sets if one["version"] == version), None)
+            if found is None:
+                raise AeError(f"There's no version {version} of {name}. The newest is {sets[-1]['version']}.")
+            if sets[-1]["dropped"]:
+                raise AeError(f"The owner dropped the idea behind “{name}”, so it can't be built.", "They can pick it up again, with the button there. Tell them so.")
+            keys = [one["key"] for one in found["designs"]]
+            if not key and len(keys) > 1:
+                raise AeError(f"Version {version} has {', '.join(keys)}. Say which one the owner wants, as `key`.")
+            self._its_design(conversation, found["id"], key or keys[0])
+            if (key or keys[0]) in found["failed"]:
+                raise AeError("That one doesn't open on the owner's page, so they can't say yes to it.", "Have it made anew with `change_designs`, if they want that.")
+            _refuse(designs.why_not_loose(loose))
+            told = [{"what": one["what"].strip(), "pick": one["pick"].strip(), "said": self._owners_words(conversation, str(one["said"]), name)["text"][:LONGEST_YES]
+                     if str(one.get("said") or "").strip() else ""} for one in loose]
+            change = self._one("task", found["task"])["agreed"].get("change") if found["task"] else None
+            return {"design": designs.to_build(found, key or keys[0], change, told), workflow.AS_OF: self._idea(conversation, name).happened}
+
+    def repo_of_designs(self, set: str) -> str:
+        with self._reading():
+            return self._one("design_set", set)["repo"]
+
+    def why_not_apart(self, conversation: str, ticket: str, agreed: Row) -> str:
+        """Why this can't be proposed without saying which design it's built from, as there are some for its ticket."""
+        with self._reading():
+            its = self._drawn_for(self._one("conversation", conversation)["project"], ticket, open=True)
+            return "" if not its or agreed.get("design") or agreed.get("designs") == designs.NONE else (
+                f"There are designs for ticket {ticket}: “{its[0][1]}”. Give the version that the owner wants as `design`. If they said that it's built without "
+                "those, send exactly the same again, with `\"designs\": \"none\"` beside its `ticket`.")
+
+    def loose_designs(self, conversation: str) -> list[str]:
+        """The designs of only a thought in this project: no ticket is known to be for them yet, and they aren't dropped."""
+        with self._reading():
+            return self._loose_designs(self._one("conversation", conversation)["project"])
+
+    def _idea(self, conversation: str, name: str) -> designs.Idea:
+        sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
+        noted = [one for each in sets for one in self._all("entry", "design_set = ?", each["id"]) if one["data"].get("how") in (designs.DROPPED, designs.PICKED_UP)]
+        at_it = [designs.version_of(one["agreed"]) for one in tasks if one["state"] not in (workflow.DONE, workflow.DROPPED)]
+        return designs.Idea(name, max([one["version"] for one in sets] + at_it, default=0), len(sets) + len(tasks) + len(noted), bool(sets and sets[-1]["dropped"]))
+
+    def _something_happened(self, conversation: str, name: str) -> None:
+        """In the same go as that: what's asked about building one of these isn't what the owner would get any more."""
+        for task in self._all("task", "project = ? AND state = ?", self._one("conversation", conversation)["project"], workflow.PROPOSED):
+            if not workflow.is_design(task):
+                self._close_questions(task["id"])
+
+    def _drawn_for(self, project: str, ticket: str, open: bool = False) -> list[tuple[str, str]]:
+        """The designs that are for this ticket, each by its talk and its name. As they were asked for, as the ticket was made for
+        them, or as they were to be built for it. With `open`, only those that aren't dropped and of which nothing was built."""
+        tasks = self._all("task", "project = ?", project)
+        drawn = [(one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and one["ticket"] == ticket and one["state"] != workflow.DROPPED]
+        for row, made, talk in self._new_tickets(project):
+            if ticket in made and row.get("designs") not in (None, designs.NONE):
+                drawn.append((talk, row["designs"]))
+        built = [(self._one("design_set", its["set"])["conversation"], its["name"], one["ticket"], one["state"])
+                 for one in tasks if (its := one["agreed"].get("design"))]
+        drawn += [(talk, name) for talk, name, its, _ in built if its == ticket]
+        begun = {(talk, name) for talk, name, _, state in built if state in (workflow.GOING, workflow.DONE)}
+        return [one for one in dict.fromkeys(drawn) if not open or one not in begun and not self._idea(*one).dropped]
+
+    def _loose_designs(self, project: str) -> list[str]:
+        tasks = self._all("task", "project = ?", project)
+        mine = dict.fromkeys((one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and not one["ticket"] and one["state"] != workflow.DROPPED)
+        taken = {(talk, row["designs"]) for row, made, talk in self._new_tickets(project) if made and row.get("designs")}
+        taken |= {(self._one("design_set", its["set"])["conversation"], its["name"]) for one in tasks if (its := one["agreed"].get("design"))}
+        return [one[1] for one in mine if one not in taken and not self._idea(*one).dropped]
+
+    def _new_tickets(self, project: str) -> list[tuple[Row, list[str], str]]:
+        """Each new ticket that a set of changes had, with what it was made as and the talk that it was in."""
+        return [(row, one["outcome"].get(row["id"], {}).get("made") or [], one["conversation"])
+                for one in self._all("decision", "project = ? AND kind = ?", project, decisions.TICKETS)
+                for row in one["about"].get("changes", ()) if row.get("designs")]
+
+    def _said_to_be_for_none(self, project: str, ticket: str) -> bool:
+        """The lead said so as the ticket was made, of all designs that there were by then."""
+        return any(ticket in made and row["designs"] == designs.NONE and not set(self._loose_designs(project)) - set(row.get("beside", ()))
+                   for row, made, _ in self._new_tickets(project))
 
     def must_be_designs(self, conversation: str, name: str) -> None:
         """Raises if there are none of that name to ask about."""
@@ -1188,6 +1298,7 @@ class Store:
                 raise AeError("Work is proposed in the conversation with the lead.")
             if agreed["repo"] not in self._switched(found["project"]):
                 raise AeError(workflow.OFF_HERE)
+            _refuse(self.why_not_apart(conversation, ticket, agreed))
             return self._new_task(found, ticket, title, agreed, stages, once)
 
     def ask_for_designs(self, conversation: str, *, ticket: str, title: str, agreed: Row, agent: Mapping[str, str], once: str = "") -> Row:
@@ -1276,6 +1387,10 @@ class Store:
             if same and (title, agreed, stages) == (before["title"], open_now, stages_now):
                 return before
             _refuse(workflow.why_not_change(work))
+            if before["state"] == workflow.GOING and work.idea and agreed.get("design") == before["agreed"]["design"]:
+                agreed = {**agreed, workflow.AS_OF: work.idea.happened}  # what came of it since changed nothing for this. The new yes is from now on
+            if not before["base"]:
+                _refuse(self.why_not_apart(before["conversation"], before["ticket"], agreed))
             version = before["version"] + 1
             after = self._put(
                 "task", task, title=title, agreed=agreed, workflow=stages, version=version,
@@ -1325,6 +1440,9 @@ class Store:
         with self._change():
             work = self._work(task)
             _refuse(workflow.why_not_ask(work, kind))
+            if kind == decisions.WORK and workflow.is_asked_anew(work):
+                self._put("task", task, agreed={**work.task["agreed"], workflow.AS_OF: work.idea.happened})
+                work = self._work(task)
             asked = self.ask(
                 work.task["conversation"], f"{workflow.question(work, kind)} {also}".strip(), kind=kind, task=task,
                 about=workflow.about(work, kind), options=workflow.options(work, kind, ways), pick=pick,
@@ -1851,6 +1969,8 @@ class Store:
 
     def _work(self, task: str) -> workflow.Work:
         found = self._one("task", task)
+        chosen = found["agreed"].get("design")
+        new = found["state"] == workflow.PROPOSED and not found["base"] and not workflow.is_design(found)
         return workflow.Work(
             task=found,
             stages=self._all("stage", "task = ? AND version = ?", task, found["version"], order="place"),
@@ -1861,6 +1981,9 @@ class Store:
             switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
             rips=self._ripping(found["project"]),
             idea_dropped=workflow.is_design(found) and any(one["dropped"] for one in self._versions(found["conversation"], found["title"])[-1:]),
+            idea=self._idea(self._one("design_set", chosen["set"])["conversation"], chosen["name"]) if chosen else None,
+            drawn=[name for _, name in self._drawn_for(found["project"], found["ticket"], open=True)]
+            if new and not chosen and found["agreed"].get("designs") != designs.NONE else (),
         )
 
     def _lay_out(self, task: Row) -> None:
@@ -1881,9 +2004,10 @@ class Store:
         work = self._work(task)
         for one in work.decisions:
             if one["state"] == "open" and one["kind"] in decisions.ABOUT_WORK and (
-                workflow.why_not_about(work, one["kind"]) or one["about"] != workflow.about(work, one["kind"])
+                workflow.why_not_about(work, one["kind"]) or one["kind"] == decisions.WORK and workflow.why_not_this_design(work) or one["about"] != workflow.about(work, one["kind"])
             ):
-                why = "The work changed after this was asked." if work.switch else workflow.OFF_HERE
+                why = (one["kind"] == decisions.WORK and workflow.why_not_this_design(work) or "The work changed after this was asked."
+                       ) if work.switch else workflow.OFF_HERE
                 self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=_now())
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
@@ -2066,7 +2190,7 @@ def _now() -> str:
 
 def _same_but_who(one: Row, other: Row) -> bool:
     """Whether two questions are about the same work, whoever does it. The page has the same: `sameProposal`."""
-    first, second = ({name: value for name, value in each["about"]["agreed"].items() if name not in ("network", "changed")}
+    first, second = ({name: value for name, value in each["about"]["agreed"].items() if name not in ("network", "changed", workflow.AS_OF)}
                      for each in (one, other))
     return first == second and one["about"]["title"] == other["about"]["title"]
 
