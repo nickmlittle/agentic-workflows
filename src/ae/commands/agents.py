@@ -49,6 +49,9 @@ def list_agents(as_json: bool = commands.JSON) -> None:
             held += f": it {agent.why_not_type}"
         line = f"{agent.name:{width}}  {agent.doing:{len(NEEDS_YOU)}}  {agent.tool:8}  {held}"
         typer.echo(line.rstrip())
+    if cut_off := [agent.name for agent in everyone if agent.may_be_cut_off]:
+        typer.echo("\nOpened before ae was updated, so ae may not hear these any more. "
+                   f"Close each with `ae close <name>`, then open it again: {', '.join(cut_off)}")
 
 
 def send(name: str, message: str, as_json: bool = commands.JSON) -> None:
@@ -100,6 +103,7 @@ def _describe(agent: agents.Agent) -> dict[str, object]:
         "folder": agent.folder,
         "held": len(agent.held),
         "held_because": agent.why_not_type if agent.held else "",
+        "open_again": agent.may_be_cut_off,
     }
 
 

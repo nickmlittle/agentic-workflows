@@ -47,6 +47,7 @@ If your folder doesn't have `update.sh` yet, run `git pull` once to get it, and 
 
 - **If something fails, or you press Ctrl-C,** you still have the `ae` from before, and it says what went wrong. Your data isn't touched by an update. The code in the folder may be newer already, which is no problem: `ae` doesn't run from there.
 - **If it was cut off,** such as by a power cut, `ae` still opens. The next time you update or go back, it first puts right what was left.
+- **Agents in a terminal can stay open.** One that was opened before `ae` could keep hearing it through updates has to be closed and opened again. If there's any, the update says which, and so does `ae list`.
 - **If the code has changes of its own, or isn't on main,** it says so and stops. It never throws anything away.
 
 ### Go back

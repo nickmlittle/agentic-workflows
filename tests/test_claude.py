@@ -2,9 +2,10 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from contracts import ToolContract
@@ -459,6 +460,34 @@ def test_the_hook_command_names_programs_by_their_whole_path():
     program, *_, file, event = hook.command("Stop")
     assert os.path.isabs(program) and os.path.isabs(file) and event == "Stop"
     assert program == sys.executable
+
+
+def test_the_hooks_call_the_ae_that_every_update_replaces(module, tmp_path, monkeypatch):
+    """Claude Code reads them once, when it starts. The version that opened it may be removed after that."""
+    windows = sys.platform == "win32"
+    own = tmp_path / "version" / ("Scripts/ae.exe" if windows else "bin/ae")
+    on_path = tmp_path / "on the PATH" / own.name
+    for file in (own, on_path):
+        file.parent.mkdir(parents=True)
+    own.write_text("this one")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "version"))
+    monkeypatch.setenv("PATH", os.pathsep.join((str(on_path.parent), os.environ["PATH"])))
+
+    def called():
+        launch = module.start(Start("shop-login", tmp_path))
+        said = json.loads(Path(launch.command[launch.command.index("--settings") + 1]).read_text(encoding="utf-8"))
+        [run] = said["hooks"]["Stop"][0]["hooks"]
+        return [run["command"], *run["args"]]
+
+    on_path.write_text("another one")
+    on_path.chmod(0o755)
+    assert called()[0] == sys.executable  # this one isn't in use, such as in a worktree
+    on_path.unlink()
+    shutil.copy2(own, on_path) if windows else on_path.symlink_to(own)
+    own.chmod(0o755)
+    assert called() == [str(on_path), "hook", "Stop"]
+    monkeypatch.setenv("PATH", str(own.parent))  # that's inside the version
+    assert called()[0] == sys.executable
 
 
 def test_a_held_message_is_typed_by_another_program(running, monkeypatch):

@@ -425,6 +425,18 @@ def test_when_ae_cannot_tell_it_says_how_to_do_it_by_hand(
     assert said.index("break") < said.index("ae close shop-lead") < said.index("ae start shop")
 
 
+def test_one_that_was_opened_before_an_update_is_changed_by_hand(ae, handed_over, terminal):
+    """ae heard that it began, and then nothing more. So waiting until it's done would be for ever."""
+    hear("typed")
+    with agents.changing(LEAD) as lead:
+        lead.hooks = str(handover_path("gone"))
+
+    said = refused(ae, terminal)
+
+    assert "was updated" in said and "Wait" not in said
+    assert said.index("break") < said.index("ae close shop-lead") < said.index("ae start shop")
+
+
 def test_a_project_without_a_lead(ae, repo, terminal, owner_types, monkeypatch):
     save_project("shop", ProjectSettings(local_main="main"))
     monkeypatch.chdir(repo)

@@ -127,6 +127,15 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
     by_hand = f"`ae start {project}` opens one anyway: it reads the tickets."
     if lead.status != STOPPED:
         again = f"then run `ae break {project}` again."
+        yourself = (
+            f'Say "break" to it. Once it has written its handover, run `ae close {lead.name}`, '
+            f"then `ae start {project}` for a new conversation."
+        )
+        if lead.doing in (WORKING, STARTING) and lead.may_be_cut_off:
+            raise NotHandedOver(
+                f"{lead.name} was opened before ae was updated, so ae may not hear it any more.",
+                yourself,
+            )
         if lead.doing in (WORKING, STARTING):
             raise NotHandedOver(
                 f"{lead.name} is in the middle of something.", f"Wait until it's done, {again}"
@@ -143,9 +152,7 @@ def _must_have_handed_over(lead: agents.Agent) -> None:
             )
         if lead.doing == UNKNOWN:
             raise NotHandedOver(
-                f"ae can't tell what {lead.name} is doing.",
-                f'Say "break" to it. Once it has written its handover, run `ae close {lead.name}`, '
-                f"then `ae start {project}` for a new conversation.",
+                f"ae can't tell what {lead.name} is doing.", yourself
             )
         path = settings.handover_path(project)
         by_hand = f'Say "break" to it. Once it has written {path}, run `ae break {project}` again.'

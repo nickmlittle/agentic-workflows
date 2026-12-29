@@ -534,6 +534,26 @@ def test_only_the_programs_that_may_still_be_needed_stay(laptop):
     assert laptop.back() == 0 and laptop.which == "newer"
 
 
+def test_says_which_agents_have_to_be_opened_again(laptop, monkeypatch):
+    """Agents may stay open during an update. ae no longer hears one whose own version is gone."""
+    asked, done = [], laptop.script.subprocess.run
+
+    def run(command, **how):
+        if command[1:] != ["list", "--json"]:
+            return done(command, **how)
+        asked.append(command[0])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"agents": listed}))
+
+    monkeypatch.setattr(laptop.script.subprocess, "run", run)
+    listed = [{"name": "garden-lead", "open_again": True}, {"name": "garden-7", "open_again": False}]
+    assert laptop.run() == 0
+    assert "then open it again: garden-lead" in laptop.said and "garden-7" not in laptop.said
+    assert asked == [str(laptop.script.starter(laptop.program))]  # the new one
+
+    laptop.next, listed = "newer", [{"name": "garden-lead"}]
+    assert laptop.run() == 0 and "Updated." in laptop.said and "open it again" not in laptop.said
+
+
 def test_nothing_else_beside_them_is_ever_removed(laptop):
     """The owner may keep the app's data in the folder that they gave the installer, or something of their own."""
     place = laptop.script.versions(laptop.tools)
