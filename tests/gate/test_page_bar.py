@@ -455,4 +455,4 @@ def test_no_row_can_become_higher_than_another():
     [lines] = [one for one in look.splitlines() if one.startswith(".job .title, .job .step1 {")]
     [bar_] = [one for one in look.splitlines() if one.startswith(".tiny {")]
     assert "display: block" in lines and "white-space: nowrap" in lines and "overflow: hidden" in lines and "height: 8px" in bar_
-    assert ".job .title { font: 600 14px/20px" in look and ".job .step1 { font: 13px/18px" in look
+    assert ".job .title { font: 700 13px/20px" in look and ".job .step1 { font: 13px/18px" in look
