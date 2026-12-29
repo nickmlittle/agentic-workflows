@@ -14,13 +14,18 @@ const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Proje
 const TYPED = ['projects_folder', 'agents_at_once', 'check_command', 'tickets_repo']; // these aren't drawn again at each letter
 const told = new Map(); // what ae has, as this page last read it
 const edits = new Map(); // what the owner changed and hasn't saved, by field. Empty for answers that are fine as they are
-let wrong = {}, trouble = '', asking = null, saved = null, saving = false, elsewhere = new Map();
+let wrong = {}, trouble = '', failed = '', asking = null, saved = null, saving = false, elsewhere = new Map(); // `trouble` is with reading them, `failed` with saving
 
 /* ---- what's there, and what's changed ---- */
 const nameOf = (scope) => page.kept.projects.get(scope)?.name || '';
 const valueOf = (scope, field) => edits.get(scope)?.[field] ?? told.get(scope)?.values[field];
 const toolOf = (name) => told.get(LAPTOP).tools.find((one) => one.name === name);
-export const unsaved = () => edits.size > 0;
+const unsaved = () => edits.size > 0;
+addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); }); // the browser asks, as a reload would lose it
+
+/** Whether work is on in that project, and so goes by what the owner said yes to then. */
+const FIXED = ['stays', 'main', 'check_command', 'install_dependencies'];
+const onIn = (id) => rules.switched(page.kept.decisions.values(), id).find((one) => rules.lastPart(one.about.repo) === page.kept.projects.get(id)?.settings);
 
 async function read(scope) {
   try {
@@ -35,17 +40,19 @@ function look() {
   if (scope && !edits.has(scope)) read(scope);
 }
 function change(scope, field, value) {
+  if (saving) return; // the page doesn't take anything then either
   const now = { ...edits.get(scope), [field]: value }, at = told.get(scope);
   if (value === at.values[field]) delete now[field];
   if (field === 'stays' && value === 'yes') delete now.lead_may_merge_small_fixes; // on the laptop the owner approves every merge
   if (Object.keys(now).length || at.answered === false) edits.set(scope, now); else edits.delete(scope);
   if (wrong[scope]) delete wrong[scope][field];
-  asking = null; saved = null;
+  asking = null; saved = null; failed = '';
   if (TYPED.includes(field)) { drawBar(); drawTabs(); } else page.changed();
 }
 function putBack() {
-  edits.clear(); elsewhere.clear(); wrong = {}; asking = null; saved = null; trouble = '';
+  edits.clear(); elsewhere.clear(); wrong = {}; asking = null; saved = null; trouble = failed = '';
   forgetForm(); look(); page.changed();
+  $('setname').focus({ preventScroll: true }); // the button is gone
 }
 
 /* In words, for what's to be saved and what was */
@@ -75,8 +82,8 @@ const drawLines = (list) => h('ul', { class: 'lines' }, list.map((one) => h('li'
 /** Everything that was changed. What ae has to ask first is asked, and what's wrong stays here with why. */
 async function save(agreed = {}) {
   if (saving || ui.down) return;
-  saving = true; asking = null; trouble = ''; wrong = {};
-  const done = saved?.going ? saved.list : [];
+  saving = true; asking = null; failed = ''; wrong = {};
+  const done = saved?.going ? saved.list : [], later = new Set(saved?.going ? saved.later : []);
   saved = null; page.changed();
   let tools = false;
   try {
@@ -86,18 +93,19 @@ async function save(agreed = {}) {
       if (got.wrong) { wrong[scope] = got.wrong; continue; }
       if (got.elsewhere) { elsewhere.set(scope, got.elsewhere); continue; }
       if (got.asks) { asking = { scope, question: got.asks.find((one) => !(agreed[scope] || []).includes(one)), agreed }; break; }
-      if (got.why_not) { trouble = got.why_not; continue; }
-      const { values } = got.now, list = Object.keys({ ...was.values, ...values }).filter((field) => values[field] !== was.values[field]).map((field) => line(scope, field, was.values[field] ?? '', values[field] ?? ''));
+      if (got.why_not) { failed = `${nameOf(scope)}: ${got.why_not}`; continue; }
+      const values = got.now.values || {}, fields = Object.keys(values).filter((field) => values[field] !== was.values[field]), list = fields.map((field) => line(scope, field, was.values[field] ?? '', values[field] ?? ''));
       done.push(...(list.length ? list : [{ what: `${nameOf(scope)}: the answers as they are` }]));
+      if (scope !== LAPTOP && onIn(scope) && fields.some((field) => FIXED.includes(field))) later.add(nameOf(scope));
       told.set(scope, got.now); edits.delete(scope);
       if (scope === LAPTOP) { tools = true; for (const one of [...told.keys()]) if (one !== LAPTOP && !edits.has(one)) told.delete(one); } // they may be in another folder now
     }
   } catch (error) {
     if (error instanceof api.Down || error instanceof api.Locked) { ui.ready = false; ui.down = error instanceof api.Down ? 'down' : 'locked'; }
-    trouble = error.message || 'ae isn\'t running.';
+    failed = error.message || 'ae isn\'t running.';
   }
   saving = false;
-  if (done.length) saved = { list: done, going: Boolean(asking) };
+  if (done.length) saved = { list: done, later: [...later], going: Boolean(asking) };
   if (tools) await fetchTools(); // what's proposed can be given to another agent, with these
   forgetForm();
   const first = Object.keys(wrong)[0];
@@ -108,8 +116,9 @@ async function save(agreed = {}) {
   page.noteAddress(true);
   if (asking) $('setbar').querySelector('h3')?.focus({ preventScroll: true });
   else if (first) $('setview').querySelector('[aria-invalid="true"]')?.focus();
-  else if (saved) page.say(`Saved. ${saved.list.map((one) => one.what).join('. ')}`);
+  else if (saved) page.say(`Saved. ${saved.list.map((one) => one.what).join('. ')}. ${whenItCounts()}`);
 }
+const whenItCounts = () => (saved.later.length ? `Work is on in ${saved.later.join(' and ')}, and goes by your yes from then. What you changed about how it's done there counts once you switch work off and on again.` : 'It counts for what starts from now on.');
 const agree = () => { const { scope, question, agreed } = asking; save({ ...agreed, [scope]: [...agreed[scope] || [], question] }); };
 
 /* ---- drawing ---- */
@@ -150,7 +159,7 @@ function general() {
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
     h('dt', {}, 'Whether work is on, and "let her rip"'), h('dd', {}, 'At the top of each project.'),
-    h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It has the settings of these pages too, and changes the same ones.'))));
+    h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))));
 }
 
 const isOpen = (one) => ['starting', 'ready', 'working'].includes(one.state);
@@ -165,7 +174,7 @@ function tools() {
   return [h('div', { class: 'pane' }, choose(LAPTOP, 'tool', NAMES.tool, all.map((one) => [one.name, `${one.label}${one.there ? '' : ' (not on this laptop)'}`, !one.there && one !== chosen]),
     'Leads run on it, and whoever builds, unless the lead proposes another. Reviews go to Codex if it\'s on this laptop.',
     chosen && !chosen.there && `${chosen.label} isn't on this laptop. ${chosen.install}`,
-    chosen && !chosen.terminal && ['With this, ', code('ae'), ` in a terminal can't open agents: it has no ${chosen.label} yet.`],
+    chosen && !chosen.terminal && ['With this, ', code('ae'), ` in a terminal can't open agents: it has no ${chosen.label} yet. And saving in `, code('ae setup'), ' puts Claude Code back here.'],
     leads.length > 0 && ['It all counts for what starts from now on. ', leads.length === 1 ? 'This lead is open and keeps what it began with: ' : 'These leads are open and keep what they began with: ', h('b', {}, leads.join(', ')), '. For a new one, go there and type ', code('/fresh'), '. Work you approved keeps what you approved.'])),
   h('div', { class: 'two' }, all.map(drawTool))];
 }
@@ -190,16 +199,17 @@ function drawProject(id) {
   const at = told.get(id), name = nameOf(id);
   if (!at) return box(name, trouble ? hint(trouble) : h('p', { class: 'muted' }, spin(), ' Looking at it.'));
   if (at.why_not) return box(name, hint(at.why_not));
-  const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = rules.switched(page.kept.decisions.values(), id).filter((one) => one.about.checks);
+  const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
   const only = stays ? 'While its work stays here, you approve every merge.' : !at.has_gh ? 'The lead can\'t merge without gh.' : 'In this app it changes nothing. Here that\'s "let her rip", at the top of the project.';
   return box(name,
     at.answered === false && h('div', { class: 'first' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), !edits.has(id) && button('Use them as they are', () => { edits.set(id, {}); saved = null; forgetForm(); page.changed(); }, 'solid')),
+    on && h('div', { class: 'first' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, `, on.checks ? ['checked with ', code(on.checks)] : 'without checks', on.setup ? [', got ready with ', code(on.setup)] : ', with nothing to get it ready', '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
     choose(id, 'stays', NAMES.stays, [['yes', 'stays on this laptop'], ['no', at.on_github ? 'goes to GitHub' : 'may be pushed', !at.may_leave]], !at.may_leave && 'It has no copy anywhere else, so it can only stay here.'),
     stays && h('div', { class: 'one' }, pick(id, 'main', NAMES.main, (at.branches.length ? at.branches : [at.values.main]).map((one) => [one, one])), why(id, 'main'), hint('Finished work goes there.', at.gone && ` It was ${at.gone}, which isn't there any more.`)),
     choose(id, 'tickets', NAMES.tickets, [['files', 'files on this laptop', !at.has_gh && github], ['github', 'GitHub Issues', !at.has_gh]], !at.has_gh && 'GitHub Issues need gh, which isn\'t on this laptop or doesn\'t run.', at.has_gh && 'Tickets it has now stay where they are. They don\'t move along.'),
     github && text(id, 'tickets_repo', NAMES.tickets_repo, 'As owner/name. Saving tries it, and asks you before agents use it.', { placeholder: at.origin || 'someone/shop' }),
-    text(id, 'check_command', NAMES.check_command, [`Such as its tests. Saving it runs nothing. ${on.length ? 'Work is on here with ' : 'The lead proposes it when it asks you to switch work on.'}`, on.length > 0 && [on.map((one, i) => [i > 0 && ' and ', code(one.about.checks)]), '. That counts until you say yes to another: ask the lead to switch it on again.']]),
-    tick(id, 'install_dependencies', 'Install dependencies in each new worktree', 'It counts from the next time that work is switched on.'),
+    text(id, 'check_command', NAMES.check_command, 'Such as its tests. Saving it runs nothing. The lead proposes it when it asks you to switch work on.'),
+    tick(id, 'install_dependencies', 'Install dependencies in each new worktree', 'The lead proposes that too when it asks you to switch work on.'),
     terminalOnly('No agent of this app goes by these.', tick(id, 'copy_env_files', 'Copy .env files into each new worktree', 'This app never does: they stay out of an agent\'s folder.'),
       tick(id, 'lead_may_merge_small_fixes', 'The lead may merge small fixes without asking you', only, stays || !at.has_gh)));
 }
@@ -211,7 +221,7 @@ function drawTabs() {
 }
 function drawBar() {
   const list = pending(), down = Boolean(ui.down), faults = Object.values(wrong).reduce((sum, one) => sum + Object.keys(one).length, 0);
-  if (!fresher('setbar', [list, asking, saved, saving, trouble, faults, down, [...elsewhere]])) return;
+  if (!fresher('setbar', [list, asking, saved, saving, trouble, failed, faults, down, [...elsewhere]])) return;
   if (asking) {
     const [head, ...rest] = asking.question.split('\n').sort((a, b) => b.endsWith('?') - a.endsWith('?'));
     redraw($('setbar'), h('div', { role: 'group', 'aria-label': head }, h('h3', { tabindex: '-1' }, `${nameOf(asking.scope)}: ${head}`), rest.map((one) => h('p', {}, one)),
@@ -220,11 +230,12 @@ function drawBar() {
   }
   redraw($('setbar'), h('div', { class: 'said' },
     down && h('p', { class: 'bad' }, 'ae isn\'t running. What you changed stays here, and can be saved once it\'s back.'),
-    trouble && !down && h('p', { class: 'bad', role: 'alert' }, `Not saved. ${trouble}`),
+    failed && !down && h('p', { class: 'bad', role: 'alert' }, `Not saved. ${failed}`),
+    trouble && !down && h('p', { class: 'bad', role: 'alert' }, `ae couldn't read them. ${trouble}`),
     [...elsewhere].map(([scope, words]) => h('p', { class: 'bad', role: 'alert' }, `${scope === LAPTOP ? '' : `${nameOf(scope)}: `}${words} `, button('Read them again', () => { forgetForm(); read(scope); }, 'plain', { 'data-f': `read${scope}` }))),
     faults > 0 && h('p', { class: 'bad' }, `Not saved. Put right what's marked, and save again.`),
-    saved && [h('p', { role: 'status' }, h('b', {}, 'Saved.'), ' It counts for what starts from now on.'), drawLines(saved.list)],
-    list.length > 0 ? [h('p', { class: 'muted' }, 'Not saved yet:'), drawLines(list)] : !saved && !trouble && h('p', { class: 'muted' }, 'Nothing changed.')),
+    saved && [h('p', { role: 'status' }, h('b', {}, 'Saved.'), ` ${whenItCounts()}`), drawLines(saved.list)],
+    list.length > 0 ? [h('p', { class: 'muted' }, 'Not saved yet:'), drawLines(list)] : !saved && !trouble && !failed && h('p', { class: 'muted' }, 'Nothing changed.')),
   h('div', { class: 'do' }, list.length > 0 && button('Put it back', putBack, 'plain', { disabled: saving }), button(saving ? 'Saving...' : 'Save', () => save(), 'solid yes', { disabled: saving || down || !list.length || elsewhere.size > 0, 'data-f': 'savesettings' })));
 }
 /** The button at the top, and all of it if it's open. */
@@ -234,6 +245,7 @@ export function draw() {
   if (!ui.settings) { saved = null; return; }
   const { tab, project } = ui.settings, scope = tab === 'projects' ? project : LAPTOP;
   $('setrips').hidden = !page.rips();
+  $('setview').inert = saving; // what's typed while it saves would be lost
   drawTabs(); drawBar();
   const typed = (all) => Object.fromEntries(Object.entries(all || {}).filter(([field]) => !TYPED.includes(field)));
   const sig = [tab, project, told.get(scope), typed(edits.get(scope)), wrong[scope], trouble, tab === 'tools' && openLeads(), tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id)]), project && rules.switched(page.kept.decisions.values(), project).map((one) => one.id)]];

@@ -83,6 +83,8 @@ class Preferences:
                     wrong[field] = str(error)
             if wrong:
                 return {"wrong": wrong}
+            if _mark(settings_path()) != mark:  # once more, as `ae setup` may have saved meanwhile
+                return {"elsewhere": ELSEWHERE}
             save_settings(now)
         return {"saved": True, "now": self.laptop()}
 

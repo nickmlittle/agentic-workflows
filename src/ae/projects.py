@@ -146,9 +146,9 @@ def question_about_tickets(project: str, answers: Answers) -> str:
 def question_about_leaving(repo: Repo, has_gh: bool) -> str:
     """What the owner must agree to before a project's work may leave this laptop."""
     where = "go to GitHub" if repo.on_github else "be pushed"
-    opens = "open pull requests" if has_gh else "you open the pull requests"
-    does = (f"Agents then push their branches and {opens}." if repo.on_github
-            else "Agents may then push it to where the repo came from.")
+    opens = "pull requests are opened" if has_gh else "you open the pull requests"
+    does = (f"Its branches are then pushed, and {opens}." if repo.on_github
+            else "It may then be pushed to where the repo came from.")
     return f"Let its work {where}?\n{does} What has been pushed can't be taken back."
 
 

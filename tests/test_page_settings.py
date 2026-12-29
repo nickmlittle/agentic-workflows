@@ -166,3 +166,43 @@ def test_what_is_in_the_files_is_text():
     got = shows(f"await tab('Projects'); await types('pcheck_command', {NASTY!r}); await save(); out.push(bar().textContent, bar().querySelectorAll('img').length + view().querySelectorAll('img').length);",
                 shop={**SHOP, "values": {**SHOP["values"], "main": NASTY}, "branches": [NASTY]})
     assert NASTY in got[0] and got[1] == 0
+
+
+def test_nothing_can_be_typed_while_it_saves_so_nothing_is_lost():
+    got = shows("""
+        await types('laptopagents_at_once', '5'); const usual = answers.save_settings; let then;
+        answers.save_settings = async () => { await new Promise((done) => { then = done; }); return usual(); };
+        await save(); out.push(view().inert, bar().textContent); await types('laptopprojects_folder', '~/Lost'); then(); await settle();
+        out.push(view().inert, saves()[0][1].changed, bar().textContent, String(at('laptopprojects_folder').value));
+    """)
+    assert got[0] is True and "Saving..." in got[1]
+    assert got[2] is False and got[3] == {"agents_at_once": "5"} and got[4].startswith("Saved.") and got[5] == "~/Projects"
+
+
+@pytest.mark.parametrize("fails, words", [("throw new Error('No room on the disk.')", "No room on the disk."), ("return { why_not: 'It isn\\'t there.' }", "shop: It isn't there.")])
+def test_why_it_was_not_saved_stays_on_screen_also_on_another_tab(fails, words):
+    got = shows(f"""
+        const really_ = fetch; globalThis.fetch = async (path, how) => {{ try {{ return await really_(path, how); }} catch (error) {{ return {{ ok: false, status: 400, json: async () => ({{ error: error.message }}) }}; }} }};
+        await tab('Projects'); await types('pcheck_command', 'x'); await tab('General'); answers.save_project = () => {{ {fails}; }};
+        await save(); out.push(bar().textContent, el('prefs').textContent); await tab('Projects'); await types('pcheck_command', 'y'); out.push(bar().textContent);
+    """)
+    assert f"Not saved. {words}" in got[0] and "make > x" in got[0] and got[1] == "settings: not saved"
+    assert words not in got[2]
+
+
+def test_where_work_is_on_it_says_what_goes_on_counting():
+    switch = """{ id: 'sw', rev: 9, conversation: 'talk', project: 'p', kind: 'switch', state: 'answered', choices: ['yes'], asked: '2026-03-01T10:00:00Z', outcome: {},
+        about: { repo: 'shop', checks: 'make old', setup: 'npm ci', lands: 'laptop', into: 'main' } }"""
+    begin = f"""hears.then({{ ...none(), rev: ++rev, projects: [{{ id: 'p', rev, name: 'shop', folders: [], settings: 'shop' }}], switches: [{switch}] }}); await settle(); await tab('Projects');"""
+    got = shows(begin + "out.push(view().textContent); await types('pcheck_command', 'make new'); await save(); out.push(bar().textContent, el('tell').textContent); await takes('pcopy_env_files'); await save(); out.push(bar().textContent);")
+    for words in ("goes by your yes from then: it stays on this laptop, into main, checked with make old, got ready with npm ci", "switch work off and on again"):
+        assert words in got[0]
+    assert "Work is on in shop" in got[1] and "off and on again" in got[2] and "for what starts from now on" not in got[1]
+    assert "for what starts from now on" in got[3]
+
+
+def test_a_reload_asks_first_only_while_something_is_not_saved():
+    assert shows("""
+        let asked = 0; const leaves = () => heard.beforeunload.forEach((run) => run({ preventDefault() { asked += 1; } }));
+        leaves(); out.push(asked); await types('laptopagents_at_once', '5'); leaves(); out.push(asked); await click('Put it back', bar()); out.push(document.activeElement.id); leaves(); out.push(asked);
+    """) == [0, 1, "setname", 1]

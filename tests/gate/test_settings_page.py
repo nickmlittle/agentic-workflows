@@ -265,3 +265,18 @@ def test_what_is_in_the_file_is_the_same_as_from_setup(served, shop, origin):
     changed = {"stays": "no", "check_command": "npm test", "copy_env_files": "yes", "install_dependencies": "no", "lead_may_merge_small_fixes": "yes"}
     assert save_project(served, shop, changed, save_project(served, shop, changed)[1]["asks"])[1]["saved"] is True
     assert settings.project_path("shop").read_bytes() == by_setup
+
+
+def test_what_setup_saves_while_the_page_is_saving_is_not_overwritten(served, monkeypatch):
+    from ae.service import preferences
+
+    settings.save_settings(Settings(tool="claude"))
+    really = preferences._changed
+
+    def meanwhile(*given):
+        settings.save_settings(Settings(tool="claude", terminal="cmux"))
+        return really(*given)
+
+    monkeypatch.setattr(preferences, "_changed", meanwhile)
+    assert "elsewhere" in save(served, {"agents_at_once": "6"})[1]
+    assert settings.load_settings() == Settings(tool="claude", terminal="cmux")

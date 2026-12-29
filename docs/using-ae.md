@@ -194,15 +194,16 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 - **It's kept in the browser.** With the page open in two browsers, each has a switch of its own, and with both on you hear of things twice.
 - **No alerts, though they're on?** Your computer can hold them back: look at the notifications of that browser in its settings, and at its focus or do not disturb.
 
-<a id="the-settings-on-the-page"></a>**`settings` at the top has all that `ae setup` asks**, but for the terminal programs: your projects folder, how many agents work at once, the AI tools with their models, and each project's answers. It changes the same files, so both show the same.
+<a id="the-settings-on-the-page"></a>**`settings` at the top has all that `ae setup` asks**, but for the terminal programs: your projects folder, how many agents work at once, the AI tools with their models, and each project's answers. It changes the same files as `ae setup`.
 
 - **Nothing counts before you press Save.** It then says what changed. What starts from then on goes by it. A lead that's open keeps the tool and model it began with, until you type `/fresh` there, and work you approved keeps what you approved.
-- **A command that checks a project is only kept.** Saving never runs it. If work is on in that project, its own command counts until you say yes to another.
+- **Where work is on, your yes from then goes on counting**: whether it leaves this laptop, its main branch, its checks and how it's got ready. The page shows what that is. What you change about those counts once you switch work off and on again, at the top of the project. Only "stays on this laptop" counts at once: `ae` then pushes nothing.
+- **A command that checks a project is only kept.** Saving never runs it.
 - **It asks first** before a project's work may leave this laptop, and before agents use GitHub Issues.
 - **If the file was changed elsewhere meanwhile,** such as with `ae setup`, nothing is saved. It says so, and you can read it again.
 - **"Only for agents in a terminal"** is what no agent of the app goes by: Permissions, risky work, copying `.env` files, and whether the lead may merge small fixes.
 - **Only you can change them,** on this page or in `ae setup`. A lead can't, whatever it's asked.
-- **With Codex as the leads' AI tool,** `ae` in a terminal can't open agents, as it has no Codex yet.
+- **With Codex as the leads' AI tool,** `ae` in a terminal can't open agents, as it has no Codex yet. Saving in `ae setup` puts Claude Code back, also for the leads here.
 
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
