@@ -3,6 +3,8 @@
 The real page runs in Node, as in `test_page_designs`. To see it, use `scripts/try_page.py health`.
 """
 
+import re
+
 import pytest
 from designs_tools import played
 from test_page_rules import NODE
@@ -37,6 +39,7 @@ def test_the_numbers_and_what_the_time_went_to():
     for words in ("50 s is the middle of the last 3 runs, and the average is 1 min.", "1 min 30 s", "Building3%20 min", "Waiting for you91%9 h 5 min",
                   "Other waiting0%0 s", "It took 10 h."):
         assert words in got[4], words
+    assert sum(int(one) for one in re.findall(r"(\d+)%", got[4])) == 100
     assert "Have the lead look into it" not in got[4] and "undefined" not in got[4] and "NaN" not in got[4]
 
 
@@ -83,3 +86,21 @@ def test_if_it_cannot_be_worked_out_it_says_so_and_can_be_tried_again():
         told_ = { ...JSON.parse(JSON.stringify(good)) }; await click('Try again', panel()); out.push(panel().textContent.includes('the middle of'));
     """.replace("good", __import__("json").dumps(told())), "broken")
     assert got == ["health", 1, True, 2, True]
+
+
+def test_it_is_asked_again_once_tests_ended_or_work_was_merged_and_not_for_all_else():
+    got = shows("""
+        const task = (state) => ({ id: 't', rev: ++rev, project: 'p', conversation: 'talk', ticket: '1', title: 'x', state }), next = async (some) => { hears.then({ ...none(), rev: ++rev, ...some }); await settle(); out.push(looks.length); };
+        await show(); out.push(looks.length);
+        await next({ tasks: [task('going')] }); await next({ evidence: [{ id: 'e', task: 't', kind: 'look' }] }); told_ = { ...first, says: [{ what: 'share' }] };
+        await next({ evidence: [{ id: 'f', task: 't', kind: 'checks' }] }); out.push(top_().textContent); await next({}); await next({ tasks: [task('done')] });
+    """, told())
+    assert got == [2, 2, 2, 3, "health: slow tests", 3, 4]
+
+
+def test_what_is_typed_while_a_limit_is_being_set_stays():
+    got = shows("""
+        await show(); const box = () => panel().querySelector('input'), type = (words) => { box().value = words; box().oninput(); };
+        type('60'); panel().querySelector('form').onsubmit({ preventDefault() {} }); type('90'); told_ = { ...first, limit: 60 }; await settle(); out.push(String(box().value), panel().textContent.includes('No limit'));
+    """, told())
+    assert got == ["90", True]

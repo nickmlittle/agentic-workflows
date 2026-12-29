@@ -86,7 +86,7 @@ async function listen() {
       if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
+      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); health.follow(changes); changed(); }
     } catch (error) {
       if (mine !== round) return;
       ui.ready = false;

@@ -13,12 +13,18 @@ export const begin = (given) => { page = given; };
 const told = new Map(); // project -> what ae said of it, or { wrong } if it couldn't
 const asking = new Map(); // project -> the last time it was asked, while it's on its way
 const typed = new Map(); // project -> a limit that isn't set yet
-export const clear = () => { told.clear(); asking.clear(); };
+const stale = new Set(); // projects in which tests ended or work was merged since
+export const clear = () => { told.clear(); asking.clear(); stale.clear(); };
+/** Once all of it is kept. */
+export function follow({ tasks, evidence }) {
+  for (const one of tasks) if (one.state === 'done') stale.add(one.project);
+  for (const one of evidence) if (one.kind === 'checks' && page.kept.tasks.has(one.task)) stale.add(page.kept.tasks.get(one.task).project);
+}
 
-const mergedIn = (project) => [...page.kept.tasks.values()].filter((one) => one.project === project && one.state === 'done').length;
 /** Asks ae for it. Only the last answer counts. */
 function look(project) {
-  const merged = mergedIn(project), mine = api.get('health', { project }).then((all) => ({ ...all, merged }), (error) => ({ wrong: error.message || 'ae isn\'t running.', merged }))
+  stale.delete(project);
+  const mine = api.get('health', { project }).catch((error) => ({ wrong: error.message || 'ae isn\'t running.' }))
     .then((all) => { if (asking.get(project) !== mine) return; asking.delete(project); told.set(project, all); page.changed(); });
   asking.set(project, mine);
   return mine;
@@ -53,7 +59,7 @@ function drawSays(all, off) {
 function drawLimit(project, all, off) {
   const wrong = h('p', { role: 'alert' }), box = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', 'data-f': 'testlimit', oninput: () => { typed.set(project, box.value); } });
   box.value = typed.get(project) ?? (all.limit || '');
-  const set = async (seconds) => { if (!await page.tell('test_limit', { project, seconds })) return; typed.delete(project); await look(project); page.say(seconds ? `The limit is ${long(seconds)}.` : 'There\'s no limit any more.'); };
+  const set = async (seconds) => { const was = typed.get(project); if (!await page.tell('test_limit', { project, seconds })) return; if (typed.get(project) === was) typed.delete(project); await look(project); page.say(seconds ? `The limit is ${long(seconds)}.` : 'There\'s no limit any more.'); };
   return h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); const secs = box.value.trim(); if (/^[1-9][0-9]{0,4}$/.test(secs) && secs <= 86400) set(Number(secs)); else wrong.textContent = 'Give it in whole seconds, such as 60. A day is the most.'; } },
     h('label', {}, 'Your limit for a run, in seconds', box), h('button', { type: 'submit', class: 'solid', disabled: off }, all.limit ? 'Change it' : 'Set it'), all.limit && button('No limit', () => set(0), 'plain', { disabled: off, 'data-f': 'nolimit' }), wrong);
 }
@@ -67,24 +73,30 @@ function drawTests(project, all, off) {
 
 /** "45 s", "24 min", "9 h 5 min": a piece of work can have waited all night. */
 const roughly = (secs) => { const mins = Math.round(secs / 60); return secs < 59.5 ? `${Math.round(secs)} s` : mins < 90 ? `${mins} min` : `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}`; };
+/** Of a hundred, so that they add up to it: what's left after rounding down goes to those that lost most by that. */
+function hundredths(parts, whole) {
+  const exact = parts.map((one) => one / whole * 100), found = exact.map(Math.floor), left = 100 - found.reduce((sum, one) => sum + one, 0);
+  exact.map((one, i) => [one - found[i], i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => { found[i] += 1; });
+  return found;
+}
 const PARTS = [['building', 'Building'], ['reviews', 'Reviews'], ['tests', 'Tests'], ['owner', 'Waiting for you'], ['waiting', 'Other waiting'], ['rest', 'All else']];
 function drawShare({ share, pieces }) {
   const whole = Object.values(share).reduce((sum, one) => sum + one, 0);
-  if (!pieces || !whole) return sec('Where the time goes', h('p', { class: 'muted' }, 'Nothing was merged here yet since ae keeps all of it.'));
-  const bar = (part) => svg('svg', { class: 'bar', viewBox: '0 0 100 8', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('rect', { class: 'of', width: 100, height: 8 }), svg('rect', { width: (part * 100).toFixed(1), height: 8 }));
+  if (!pieces || !whole) return sec('Where the time goes', h('p', { class: 'muted' }, 'Nothing was merged here yet that ae kept all the times of.'));
+  const of = hundredths(PARTS.map(([part]) => share[part]), whole), bar = (part) => svg('svg', { class: 'bar', viewBox: '0 0 100 8', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('rect', { class: 'of', width: 100, height: 8 }), svg('rect', { width: (part * 100).toFixed(1), height: 8 }));
   return sec('Where the time goes', h('p', { class: 'prose' }, pieces > 1 ? `The last ${pieces} merged pieces of work, from proposed to merged. They took ${roughly(whole / pieces)} on average.` : `The one merged piece of work, from proposed to merged. It took ${roughly(whole)}.`),
-    h('ul', { class: 'shares' }, PARTS.map(([part, name]) => h('li', {}, h('span', {}, name), bar(share[part] / whole), h('span', {}, `${Math.round(share[part] / whole * 100)}%`), h('span', { class: 'muted' }, roughly(share[part] / pieces))))),
-    h('p', { class: 'muted' }, 'Each moment counts once. An agent\'s own tests count as tests. Tests beside a review count as the review, as they cost no time of their own. All else is getting ready, pushing, merging and tidying up.'));
+    h('ul', { class: 'shares' }, PARTS.map(([part, name], i) => h('li', {}, h('span', {}, name), bar(share[part] / whole), h('span', {}, `${of[i]}%`), h('span', { class: 'muted' }, roughly(share[part] / pieces))))),
+    h('p', { class: 'muted' }, 'Only work that ae kept all the times of. Each moment counts once. An agent\'s own tests count as tests. Tests beside a review count as the review, as they cost no time of their own. All else is getting ready, pushing, merging and tidying up.'));
 }
 
 /** The panel. Its button is beside the project's name. */
 export function drawPanel(p) {
   const press = $('health'), box = $('healthy'), project = p.project.id, me = `health:${p.id}`;
-  const there = p.project.folders.some((one) => one.repository), open = there && ui.panel === me, off = Boolean(ui.down);
+  const there = p.project.folders.some((one) => one.repository || !one.there), open = there && ui.panel === me, off = Boolean(ui.down);
   press.hidden = !there; box.hidden = !open;
   if (!there) return;
   const all = told.get(project);
-  if (!off && !asking.has(project) && (!all || all.merged !== mergedIn(project))) look(project); // also when it isn't open, as its button says it too
+  if (!off && !asking.has(project) && (!all || stale.has(project))) look(project); // also when it isn't open, as its button says it too
   const slow = Boolean(all?.says?.length);
   if (fresher('health', [p.id, slow, open])) {
     press.textContent = slow ? 'health: slow tests' : 'health'; press.setAttribute('aria-expanded', String(open));

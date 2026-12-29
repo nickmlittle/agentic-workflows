@@ -1,7 +1,10 @@
 """The health of a project: its tests, what its time goes to, and when ae says something about that."""
 
+import datetime
+
 import pytest
 from test_service_times import a_day, clock, of, path, store  # noqa: F401
+from test_service_work import World, propose
 
 from ae.errors import AeError
 from ae.rules import health as rules
@@ -77,7 +80,7 @@ def test_an_agent_that_waits_for_a_yes_is_not_building(store, clock):  # noqa: F
     rows = [
         {"kind": "turn", "agent": "builder", "began": "2027-03-01T09:00:00.000Z", "ended": "2027-03-01T10:00:00.000Z"},
         {"kind": "step", "what": "tests", "began": "2027-03-01T09:10:00.000Z", "ended": "2027-03-01T09:30:00.000Z"},
-        {"kind": "question", "what": "permission", "began": "2027-03-01T09:10:00.000Z", "ended": "2027-03-01T09:25:00.000Z"},
+        {"kind": "question", "what": "question", "agent": "builder", "began": "2027-03-01T09:10:00.000Z", "ended": "2027-03-01T09:25:00.000Z"},
         {"kind": "question", "what": "held", "note": times.BY_ITSELF, "began": "2027-03-01T10:00:00.000Z", "ended": "2027-03-01T10:05:00.000Z"},
     ]
     rows = [{**dict.fromkeys(times.COLUMNS, ""), **one} for one in rows]
@@ -139,3 +142,46 @@ def test_a_limit_is_the_projects_own_and_can_be_taken_away(store, clock, garden)
     for wrong in (-1, rules.LONGEST + 1):
         with pytest.raises(AeError):
             health.set_limit(store, garden, wrong)
+
+
+def test_two_projects_of_one_name_are_kept_apart(store, clock, garden):  # noqa: F811
+    ran(store, clock, garden, [40] * 5 + [90] * 5)
+    other = store.make_project("Garden")["project"]["id"]
+    assert health.of(store, garden)["says"] and health.of(store, other)["runs"] == []
+
+
+def merges(store, clock, chat, day, ends="12:00", turn="lost"):  # noqa: F811
+    """A piece of work with an hour of building, in which half was the agent's own tests."""
+    def at(text):
+        clock.at(text)
+        clock.now += datetime.timedelta(days=day)
+    at("9:00")
+    task = propose(store, chat, ticket=str(day))["id"]
+    store.answer(store.ask_about(task, "work")["id"], ["yes"])
+    store.placed(task, f"/garden-{day}", f"{day}-gate", World().sha)
+    building = store.start(task, World().sha)
+    talk = store.begin_session(store.talk_of(building["id"])["id"], "claude")["id"]
+    store.record(talk, {"kind": "began", "session": f"s{day}"})
+    store.record(talk, {"kind": "turn_began"})
+    store.record(talk, {"kind": "doing", "id": "1", "what": "run", "about": "make check"})
+    at("9:30")
+    store.record(talk, {"kind": "did", "id": "1", "worked": True, "output": ""})
+    at("10:00")
+    store.record(talk, {"kind": "turn_ended", "how": "finished"})
+    at(ends)
+    with store._change():
+        store._db.execute("UPDATE task SET state = 'done', ended = ? WHERE id = ?", (clock(), task))
+        if turn == "lost":
+            store._db.execute("UPDATE span SET how = 'lost', ended = NULL WHERE kind = 'turn' AND session = ?", (talk,))
+
+
+def test_work_with_times_that_nobody_knows_is_left_out_and_the_tests_of_an_older_one_are_not(store, clock, garden):  # noqa: F811
+    chat = store.state()["conversations"][0]["id"]
+    store.over(store.begins("ae"), "finished")
+    for day in range(1, 11):
+        merges(store, clock, chat, day, turn="kept")
+    merges(store, clock, chat, 11)  # ae was killed in it
+    merges(store, clock, chat, 12, ends="8:00", turn="kept")  # the clock was put back
+    got = health.of(store, garden)
+    assert got["pieces"] == 10
+    assert {part: seconds / 3600 for part, seconds in got["share"].items() if seconds} == {"tests": 5, "building": 5, "rest": 20}

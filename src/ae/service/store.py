@@ -756,15 +756,6 @@ class Store:
         with self._change():
             self._db.execute("DELETE FROM shelf WHERE project = ? AND prototype = ? AND place = ? AND made = ?", (project, prototype, place, made))
 
-    def health_begins(self, project: str, runs: int, pieces: int) -> str:
-        """When the first of its last runs of the tests that passed began, or of its last merged pieces of work."""
-        with self._reading():
-            return self._db.execute(
-                "SELECT COALESCE(MIN(began), '~') FROM ("
-                "SELECT * FROM (SELECT began FROM span WHERE kind = 'checks' AND how = 'passed' AND project = ? ORDER BY began DESC LIMIT ?) "
-                "UNION ALL SELECT * FROM (SELECT made FROM task WHERE state = 'done' AND project = ? ORDER BY ended DESC LIMIT ?))",
-                (project, runs, project, pieces)).fetchone()[0]
-
     def test_limit(self, project: str) -> int | None:
         """How many seconds its tests may take, if the owner said so."""
         with self._reading():

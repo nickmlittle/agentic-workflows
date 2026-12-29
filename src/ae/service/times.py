@@ -16,7 +16,7 @@ import tempfile
 from contextlib import closing, suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from ae.errors import AeError
 from ae.rules import commands, decisions, workflow
@@ -25,6 +25,7 @@ from ae.service.store import Store
 from ae.settings import AUTO
 
 Row = dict[str, Any]
+Since = Callable[[list[Row]], str]
 
 FINISHED, FAILED, STOPPED = "finished", "failed", "stopped"
 LIMIT, OTHER_WORK = "limit", "other work"  # what work waits for, besides the owner
@@ -82,7 +83,7 @@ def take_out(database: Path, file: Path) -> int:
         handle, half = tempfile.mkstemp(prefix=".ae-times-", dir=file.parent)
         try:
             with open(handle, "w", encoding="utf-8-sig", newline="") as out:
-                table = csv.DictWriter(out, COLUMNS)
+                table = csv.DictWriter(out, COLUMNS, extrasaction="ignore")
                 table.writeheader()
                 table.writerows(found)
             os.replace(half, file)
@@ -103,9 +104,9 @@ def _is_ours(file: Path) -> bool:
         return False
 
 
-def read(database: Path, since: str = "") -> list[Row]:
+def read(database: Path, since: Since = lambda found: "") -> list[Row]:
     """All of it, as it is at this moment. One from an older ae is brought up to date in a copy, and stays as it is.
-    `since` leaves out the agents' actions from before it: there are by far the most of those."""
+    `since` gets all but the agents' actions, of which there are by far the most, and says from when those are needed."""
     if not database.is_file():
         raise AeError("ae has kept nothing yet.", "Run `ae app` first.")
     try:
@@ -127,15 +128,27 @@ def read(database: Path, since: str = "") -> list[Row]:
 # One form for all.
 
 
-def rows(db: sqlite3.Connection, since: str = "") -> list[Row]:
-    """Everything that took time, in the order it began."""
-    found = [{**dict.fromkeys(COLUMNS, ""), **one} for one in _Records(db, since).all()]
+def rows(db: sqlite3.Connection, since: Since = lambda found: "") -> list[Row]:
+    """Everything that took time, in the order it began. Beside the columns, `of` is the project's id, as two can have one name."""
+    records = _Records(db)
+    found = _with_seconds(records.all_but_steps())
+    steps = _whole(records.steps(since(found)))
+    _say_what_waited(steps, found)
+    found += _with_seconds(steps)
     _put_inside(found)
-    _say_what_waited(found)
+    return sorted(found, key=lambda one: one["began"])
+
+
+def _whole(some: Iterable[Row]) -> list[Row]:
+    return [{**dict.fromkeys((*COLUMNS, "of"), ""), **one} for one in some]
+
+
+def _with_seconds(some: Iterable[Row]) -> list[Row]:
+    found = _whole(some)
     for one in found:
         one["seconds"], note = _took(one)
         one["note"] = " ".join(filter(None, (note, one["note"])))
-    return sorted(found, key=lambda one: one["began"])
+    return found
 
 
 def _put_inside(found: list[Row]) -> None:
@@ -155,14 +168,14 @@ def _during(one: Row, other: Row) -> bool:
     return other["began"] <= one["began"] and (not other["ended"] or (one["ended"] or one["began"]) <= other["ended"])
 
 
-def _say_what_waited(found: list[Row]) -> None:
+def _say_what_waited(steps: list[Row], found: list[Row]) -> None:
     """The steps that have the time in them that the owner took to answer."""
     asked: dict[str, list[Row]] = {}
     for one in found:
         if (one["kind"], one["what"]) == ("question", "permission"):
             asked.setdefault(one["inside"], []).append(one)
-    for one in found:
-        if one["kind"] == "step" and any(
+    for one in steps:
+        if any(
             one["began"] < _until(other) and other["began"] < _until(one) for other in asked.get(one["inside"], ())
         ):
             one["note"] = f"{one['note'] or ('' if one['ended'] else STILL)} {WAITED}".strip()
@@ -198,8 +211,8 @@ def _went_on(output: str) -> bool:
 
 
 class _Records:
-    def __init__(self, db: sqlite3.Connection, steps_since: str = "") -> None:
-        self._db, self._steps_since = db, steps_since
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
         self._projects = self._by_id("SELECT id, name FROM project")
         self._tasks = self._by_id("SELECT id, project, ticket, state, made, ended, agreed FROM task")
         self._stages = self._by_id("SELECT id, task, name, state, began, ended FROM stage")
@@ -218,7 +231,7 @@ class _Records:
     def _by_id(self, query: str) -> dict[str, Row]:
         return {row["id"]: dict(row) for row in self._db.execute(query)}
 
-    def all(self) -> Iterator[Row]:
+    def all_but_steps(self) -> Iterator[Row]:
         for one in self._tasks.values():
             yield {**self._of_task(one["id"]), "kind": "work", "inside": "", **self._from_to(one, one["made"]), "how": one["state"]}
         for one in self._stages.values():
@@ -238,7 +251,6 @@ class _Records:
             yield {**whose, "kind": "session", "tool": one["tool"], "id": one["id"], **times,
                    "how": "lost" if lost else one["state"]}
         yield from self._questions()
-        yield from self._steps()
         for one in self._spans.values():
             yield self._span(one)
 
@@ -252,7 +264,7 @@ class _Records:
         elif one["task"]:
             whose, inside = self._of_task(one["task"]), one["task"]
         elif one["project"]:
-            whose = {"project": self._projects[one["project"]]["name"]}
+            whose = self._of_project(one["project"])
         used = json.loads(one["used"] or "{}")
         return {
             **whose, "kind": one["kind"], "what": one["what"], "id": one["id"], "inside": inside, "began": one["began"],
@@ -282,11 +294,11 @@ class _Records:
         why = str(json.loads(asked["about"]).get("why") or "")
         return bool(before) and before[-1]["how"] == LIMIT and why.startswith(before[-1]["why"] or workflow.LIMIT_REACHED)
 
-    def _steps(self) -> Iterator[Row]:
-        """An agent's actions. While one asks the owner first, that's in its time too."""
+    def steps(self, since: str = "") -> Iterator[Row]:
+        """An agent's actions, but not those that were over by then. While one asks the owner first, that's in its time too."""
         for one in self._db.execute(
             "SELECT id, conversation, session, text, data, state, made, ended FROM entry WHERE kind = 'activity' "
-            "AND made >= ?", (self._steps_since,)
+            "AND (made >= ? OR ended > ?)", (since, since)
         ):
             whose, data = self._of_talk(one["conversation"]), json.loads(one["data"])
             what, went_on = data.get("what") or "other", _went_on(str(data.get("output") or ""))
@@ -302,9 +314,12 @@ class _Records:
 
     # What it belongs to.
 
+    def _of_project(self, id: str) -> Row:
+        return {"project": self._projects[id]["name"], "of": id}
+
     def _of_task(self, id: str) -> Row:
         task = self._tasks[id]
-        return {"project": self._projects[task["project"]]["name"], "ticket": task["ticket"], "work": id, "id": id}
+        return {**self._of_project(task["project"]), "ticket": task["ticket"], "work": id, "id": id}
 
     def _of_stage(self, id: str) -> Row:
         return {**self._of_task(self._stages[id]["task"]), "stage": self._stages[id]["name"], "id": id}
@@ -317,7 +332,7 @@ class _Records:
         talk = self._talks[id]
         if talk["attempt"]:
             return {**self._of_attempt(talk["attempt"]), "inside": talk["attempt"]}
-        return {"project": self._projects[talk["project"]]["name"], "agent": "lead"}
+        return {**self._of_project(talk["project"]), "agent": "lead"}
 
     def _from_to(self, one: Row, began: str = "", lost: bool = False) -> Row:
         began = began or one["began"]
