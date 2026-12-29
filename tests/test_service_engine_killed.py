@@ -112,7 +112,7 @@ class Killable(Bench):
         assert self.work.task["state"] == "done", workflow.next_step(self.work)
 
     def main_moves_on(self):
-        if self.lands == "laptop" and not (self.repo / "new.txt").exists():
+        if self.lands != "github" and not (self.repo / "new.txt").exists():
             self.commit(self.repo, "new.txt")
         elif self.lands == "github" and "new" not in self.git("log", "--format=%s", "main", cwd=self.github.folder):
             both = self.git("rev-parse", "main^{tree}", cwd=self.github.folder)
@@ -138,7 +138,7 @@ class Killable(Bench):
         assert len([one for one in work.evidence if one["kind"] == "review" and one["passed"]]) == 2
         # Nobody was asked for more than what's needed, and nothing is left.
         kinds = [one["kind"] for one in work.decisions if one["state"] == "answered"]
-        assert kinds[0] == "work" and set(kinds[1:]) == {"merge"} and len(kinds) <= 3
+        self.was_asked(kinds)
         assert not work.going and not self.open_questions() and not work.task["held"]
         assert self.ticket.status == "done" and work.task["tidied"] == "yes" and not self.folder.exists()
         left = [line.split()[-1] for line in git("branch", cwd=self.repo).splitlines() if "the-gate" in line]
@@ -147,6 +147,35 @@ class Killable(Bench):
             # it made another, and the first is still there, with nothing in it.
             assert (work.task["branch"], left) == ("1-the-gate-2", ["1-the-gate"])
             assert git("rev-parse", "1-the-gate", cwd=self.repo) == work.task["base"]
+
+    def was_asked(self, kinds):
+        assert kinds[0] == "work" and set(kinds[1:]) == {"merge"} and len(kinds) <= 3
+
+
+class Ripping(Killable):
+    """The owner lets her rip. They only say yes to the work, and main moves on during the last review."""
+
+    def goes_all_the_way(self):
+        (project,) = [one["id"] for one in self.store.state()["projects"]]
+        if not self.store.ripping(project):
+            self.store.let_rip(project, True)
+        for _ in range(3):
+            self.goes_on()
+            for one in self.open_questions():
+                assert one["kind"] == "work", one["question"]
+                self.moments("the owner answers")
+                self.answer("work", "yes")
+        assert self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def reviews(self, session, stage):
+        if stage == "second review":
+            with self.store._changed, self.moments.lock:  # the checks run meanwhile, and a copy of half a commit is no kill
+                self.main_moves_on()
+        super().reviews(session, stage)
+
+    def was_asked(self, kinds):
+        assert kinds == ["work"] and workflow.merged_by_itself(self.work)
+        assert self.work.seen("checks", sha=self.work.stages[-1]["sha"])["passed"]
 
 
 class Eventful(Killable):
@@ -361,7 +390,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    kind = Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
+    kind = Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
     bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
@@ -407,11 +436,11 @@ def tried(killable, github, number_of, part, begins=lambda: None):  # noqa: F811
 
 @pytest.mark.slow
 @pytest.mark.parametrize("part", range(PARTS))
-@pytest.mark.parametrize("lands", ["laptop", "github", "eventful"])
+@pytest.mark.parametrize("lands", ["laptop", "github", "eventful", "ripping", "ripping on github"])
 def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
-    killable.begin(lands, github if lands == "github" else None)
+    killable.begin("github" if "github" in lands else lands, github if "github" in lands else None)
     tried(killable, github, EVERY, part,
-          lambda: killable.propose(lands="github" if lands == "github" else "laptop"))
+          lambda: killable.propose(lands="github" if "github" in lands else "laptop"))
 
 
 @pytest.mark.slow

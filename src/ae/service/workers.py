@@ -21,7 +21,7 @@ from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import secrets, worker
 from ae.service import shut
-from ae.service.leads import aliases
+from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
 

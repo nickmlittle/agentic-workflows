@@ -260,7 +260,7 @@ function fit() {
 function drawTrying() {
   const { set, one } = now(), two = beside(set), el = $('trying');
   for (const [name, value] of Object.entries({ way: two ? '2' : '1', whole: String(view.whole && !small.matches), sheet: String(view.sheet) })) el.dataset[name] = value;
-  $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = toTry(set);
+  $('tryrips').hidden = !page.rips(page.kept.conversations.get(set.conversation)?.project); $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = toTry(set);
   const wrongs = set.designs.map((each) => wrongWith(set, each.key)), sig = [set.id, one.key, wrongs, newestOf(set).id, view, wide.matches, small.matches];
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);

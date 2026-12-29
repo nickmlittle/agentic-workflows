@@ -5,6 +5,7 @@ import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
+import * as rip from './rip.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
 import * as designs from './designs.js';
@@ -52,7 +53,7 @@ const keep = (name, one) => { const had = kept[name].get(one.id); if (!had || !(
 function merge(changes) {
   rev = changes.rev;
   for (const name of Object.keys(kept)) for (const one of changes[name] || []) keep(name, one);
-  for (const one of [...changes.switches || [], ...changes.opened || []]) keep('decisions', one);
+  for (const one of [...changes.switches || [], ...changes.opened || [], ...changes.rips || []]) keep('decisions', one);
   for (const one of changes.entries || []) {
     if (!talks.has(one.conversation)) talks.set(one.conversation, { entries: new Map(), earlier: 0, more: false });
     talks.get(one.conversation).entries.set(one.id, one);
@@ -377,8 +378,8 @@ function drawPlaces(all) {
   const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view || (one.one && one.decision.kind !== 'work')).length;
   document.title = you ? `ae (${you})` : 'ae';
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how));
-  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose()])) return;
-  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet');
+  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose(), rip.inWords(all)])) return;
+  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet', rip.inWords(all));
   $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you'; $('tray').setAttribute('aria-current', ui.desk?.what === 'inbox' ? 'page' : 'false');
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< Projects';
   $('back').classList.toggle('you', others > 0);
@@ -520,7 +521,7 @@ function changed(all) {
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
   drawPlaces(every); alerts.draw(); settings.draw();
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
 }
 
@@ -612,13 +613,16 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesign, backTo: prototypes.backTo });
+designs.begin({ kept, go, goDesign, backTo: prototypes.backTo, rips: (project) => rips(project) });
 prototypes.begin({ kept, tell, changed, goDesign, say });
+rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
 settings.begin({ kept, changed, goSettings, leaveSettings, noteAddress, say });
 health.begin({ kept, tell, send, changed, say });
-work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+/** Whether she rips there, or without a project whether she does anywhere. */
+const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
+work.begin({ rips, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

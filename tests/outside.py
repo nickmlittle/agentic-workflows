@@ -85,6 +85,8 @@ class GitHub:
         self.pulls, self.rollup, self.state = {}, [], "CLEAN"
         self.name = "/".join(folder.as_posix().removesuffix(".git").split("/")[-2:])
         self.asked, self.merges, self.down, self.loses = [], 0, "", ""
+        self.main = []  # the checks of main's last commits, from the last on: see `on_main`
+        self.main_has_more = False  # than it gives at once
         self.each_look = []  # what happens as ae looks at a pull request, one each time
 
     def tip(self, branch):
@@ -106,6 +108,10 @@ class GitHub:
 
     def _repo_view(self, args, given, text):
         return {"nameWithOwner": self.name, "url": f"https://github.example/{self.name}"}
+
+    def _api_graphql(self, args, given, text):
+        nodes = [{"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": self.main_has_more}, "nodes": one}}} for one in self.main]
+        return {"data": {"repository": {"ref": {"target": {"history": {"nodes": nodes}}}}}}
 
     def _pr_create(self, args, given, text):
         if any(one["state"] == "OPEN" for one in self.pulls.values()):
@@ -144,6 +150,13 @@ class GitHub:
         one.update(state="MERGED", mergeCommit={"oid": new}, at=head, address=given["--author-email"])
         self.merges += 1
         return {}
+
+
+def on_main(conclusion, file="checks.yml", name="Tests"):
+    """One check on a commit of main. Without a conclusion it isn't over."""
+    return {"__typename": "CheckRun", "name": name, "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion,
+            "startedAt": "2026-01-01T10:00:00Z", "completedAt": "2026-01-01T10:05:00Z" if conclusion else None,
+            "checkSuite": {"workflowRun": {"workflow": {"name": file.split(".")[0], "resourcePath": f"/a/b/actions/workflows/{file}"}}}}
 
 
 @pytest.fixture
