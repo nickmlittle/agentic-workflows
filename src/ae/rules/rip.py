@@ -75,17 +75,18 @@ OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do
 SHORTEST = 8  # letters of a message's id
 
 
-def why_no_yes(press: Row | None, found: Sequence[Row]) -> str:
+def why_no_yes(press: Row | None, found: Sequence[Row], small: bool = False) -> str:
     """Why this doesn't count as the owner's yes. `press` is what turned it on, and `found` their messages in this talk
-    that the lead can mean."""
-    if press is None:
-        return "“Let her rip” is off in this project, so a yes in the conversation starts nothing. Leave `yes` out, and the owner is asked."
+    that the lead can mean. `small` is that it's for work on a ticket in no stream, where their typed yes counts without it."""
+    if press is None and not small:
+        return ("“Let her rip” is off in this project, so a yes in the conversation starts only work on a ticket that's in no stream. "
+                "Leave `yes` out, and the owner is asked.")
     said = found[0] if len(found) == 1 else None
     if said is None or said["state"] not in ("done", "waiting"):  # they took it back
         return "There's no such message of the owner's in this conversation. Give what's after “message” in the line before their words."
     if said["state"] == "waiting":
         return "That message is on its way to you. Read it first, and then try again."
-    if said["made"] <= press["answered"]:
+    if not small and said["made"] <= press["answered"]:
         return ("The owner wrote that before they turned on “let her rip”, when a yes in the conversation started nothing. Leave "
                 "`yes` out, and they're asked.")
     if said["data"].get("looking"):
@@ -208,8 +209,9 @@ def told(on: bool, held: bool = False) -> str:
     if not on:
         return ("“Let her rip” is off in this project by now. All that was said before about what stops the owner with a "
                 "question holds again: outside looks, web pages, joined commands and commands that do more than look. And a yes in the "
-                "conversation starts nothing any more: each set of ticket changes and each piece of work waits for the owner's press on it, so "
-                "leave `yes` out. You can't change the project's notes either. What was started goes on.")
+                "conversation now starts only a small fix, which is work on a ticket that's in no stream: each set of ticket changes and all "
+                "other work waits for the owner's press on it, so leave `yes` out there. You can't change the project's notes either. What was "
+                "started goes on.")
     runs = (
         "Commands run without a question too, also joined ones, in ae's sandbox. In there they can read nearly everything and use the network, "
         "but change nothing except in $TMPDIR, which is a folder of their own, and they have none of the owner's sign-ins and can't talk to other programs on this laptop. Each begins in the "

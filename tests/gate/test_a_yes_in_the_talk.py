@@ -80,7 +80,9 @@ def refused(talk, yes, *pieces, why=""):
     assert talk.store.tasks() == [] or [one["ticket"] for one in talk.store.tasks()] == ["1"]
 
 
-def test_with_the_switch_off_nothing_they_say_starts_anything(talk):
+def test_with_the_switch_off_nothing_they_say_starts_anything_in_a_stream(talk):
+    ticket = {"id": "1", "title": "The gate", "status": "ready", "type": "feature"}  # a small fix is another matter
+    talk.store.know_streams(talk.project, [{"id": "9", "title": "The garden", "text": "", "status": "ready", "tickets": [ticket]}])
     said = talk.says("Yes, do it")
     refused(talk, said, why="off")
     talk.rips()

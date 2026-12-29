@@ -110,6 +110,13 @@ class Runner:
     def carry_on(self, task: str) -> None:
         raise AeError("No agent works here.")
 
+    def pause(self, task: str = "", stream: str = "") -> None:
+        """Nothing new begins in a piece of work, or in a stream's, until `resume`. What's at work finishes its step."""
+        raise AeError("No agent works here.")
+
+    def resume(self, task: str = "", stream: str = "") -> None:
+        raise AeError("No agent works here.")
+
     def drop(self, task: str, why: str = "") -> None:
         """It won't be done. Its worktree and its branch stay."""
         raise AeError("No agent works here.")

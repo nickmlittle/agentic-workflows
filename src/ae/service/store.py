@@ -29,7 +29,8 @@ Row = dict[str, Any]
 # What's told of each. The rest is only for the database.
 TOLD = {
     "project": ("id", "name", "folders", "settings", "made", "rev"),
-    "conversation": ("id", "project", "title", "made", "seen", "attempt", "stream", "rev"),
+    "conversation": ("id", "project", "title", "made", "seen", "attempt", "stream", "away", "rev"),
+    "aside": ("id", "entry", "conversation", "task", "noted", "told", "rev"),
     "session": (
         "id", "conversation", "tool", "tool_id", "state", "why", "began", "ended", "rev",
     ),
@@ -47,7 +48,7 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "paused", "rev",
     ),
     "stream": (
         "id", "project", "epic", "title", "outcome", "status", "state", "phases", "phase", "place", "comes_after",
@@ -192,13 +193,41 @@ class Store:
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 if looking:
                     self._its_design(conversation, looking["set"], looking["key"])
-                return self._add_entry(
+                self._put_if_new("conversation", self._one("conversation", conversation), away=None)
+                made = self._add_entry(
                     conversation, "message", "owner", text, state="waiting", once=once or None,
                     data={"looking": dict(looking)} if looking else None,
                 )
+                its = self._one("attempt", attempt) if attempt else None
+                if its and its["role"] == workflow.BUILDER:
+                    task = self._one("task", its["task"])
+                    self._add("aside", entry=made["id"], conversation=task["conversation"], task=task["id"])
+                return made
             if (before["conversation"], before["text"]) != (conversation, _text(text)):
                 raise AeError("Another message was sent with that id.", "Send it again.")
             return before
+
+    def asides(self, *, task: str = "", conversation: str = "") -> list[Row]:
+        """What the owner said to a builder, and it has: of a piece of work, what isn't on its ticket yet; of a lead's talk,
+        what the lead hasn't heard. Each with their `words`."""
+        where, whose = ("noted IS NULL AND task = ?", task) if task else ("told IS NULL AND conversation = ?", conversation)
+        with self._reading():
+            found = self._all("aside", f"{where} AND entry IN (SELECT id FROM entry WHERE state = 'done')", whose)
+            return [{**one, "words": self._one("entry", one["entry"])["text"]} for one in found]
+
+    def unnoted(self) -> set[str]:
+        """The work that has something for its ticket."""
+        with self._reading():
+            return {one["task"] for one in self._all(
+                "aside", "noted IS NULL AND entry IN (SELECT id FROM entry WHERE state = 'done')")}
+
+    def noted(self, aside: str) -> None:
+        with self._change():
+            self._put("aside", aside, noted=_now())
+
+    def heard_aside(self, aside: str) -> None:
+        with self._change():
+            self._put("aside", aside, told=_now())
 
     def conversation_of(self, entry: str) -> str:
         with self._reading():
@@ -240,7 +269,9 @@ class Store:
                 place = self._last_place(found["conversation"]) + 1 if later else found["place"]
                 self._put("entry", entry, state="done", session=session, place=place)
 
-    def give_back(self, entries: Iterable[str], answers: Iterable[str] = (), news: Iterable[str] = ()) -> None:
+    def give_back(
+        self, entries: Iterable[str], answers: Iterable[str] = (), news: Iterable[str] = (), asides: Iterable[str] = ()
+    ) -> None:
         """No session did anything with these messages, answers and news after all, so they wait again."""
         with self._change():
             for entry in entries:
@@ -250,6 +281,8 @@ class Store:
                 self._put("decision", answer, told=None)
             for one in news:
                 self._put("news", one, told=None)
+            for one in asides:
+                self._put("aside", one, told=None)
 
     def take_back(self, entry: str) -> Row:
         """The owner doesn't want to send it any more."""
@@ -660,14 +693,15 @@ class Store:
         """Raises if `start_on` would once the work is changed to that."""
         with self._reading():
             work = self._work(task)
-            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes), agreed)
+            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
+            self._still_counts(work.task["project"], work.task["ticket"], said, agreed)
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
 
     def start_on(self, task: str, yes: str) -> Row:
         """The owner agreed to this in the talk, says the lead. So it's approved exactly as it's proposed now."""
         with self._change():
             work = self._work(task)
-            said = self._yes(work.task["conversation"], yes)
+            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
             self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
             _refuse(workflow.why_not_about(work, decisions.WORK))
@@ -721,13 +755,13 @@ class Store:
             asked = self.ask(conversation, name, kind=decisions.TICKETS, many=True, about=about, options=options)
             return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False), replaced
 
-    def _yes(self, conversation: str, message: str) -> Row:
-        """The owner's message that it names, as it's kept with what it starts."""
+    def _yes(self, conversation: str, message: str, small: bool = False) -> Row:
+        """The owner's message that it names, as it's kept with what it starts. `small`: see `rip.why_no_yes`."""
         press = self._ripping(self._one("conversation", conversation)["project"])
         mine = "conversation = ? AND kind = 'message' AND by = 'owner'"
         lead = not self._one("conversation", conversation)["attempt"] and len(message) >= rip.SHORTEST
         found = self._all("entry", f"{mine} AND substr(id, 1, ?) = ?", conversation, len(message), message) if lead else []
-        _refuse(rip.why_no_yes(press, found))
+        _refuse(rip.why_no_yes(press, found, small))
         return {"entry": found[0]["id"], "words": found[0]["text"][:LONGEST_YES], "said": found[0]["made"]}
 
     def _taken_for_yes(self, asked: Row, choices: list[str], said: Row, told: bool = True) -> Row:
@@ -1509,6 +1543,16 @@ class Store:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
 
+    def put_away(self, conversation: str, away: bool) -> Row:
+        """Out of the way, with all that was said kept. Saying something there brings it back."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            if talk["attempt"]:
+                raise AeError("That's the conversation with a worker, and not with a lead.")
+            if bool(talk["away"]) == away:
+                return talk
+            return self._put("conversation", conversation, away=_now() if away else None)
+
     def _stream_for(self, talk: Row, ticket: str, epic: str | None) -> str | None:
         """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
         if not ticket:
@@ -1705,7 +1749,8 @@ class Store:
 
     def _covering(self, project: str, ticket: str) -> tuple[Row, str] | None:
         for plan in self.plans(project):
-            if not plan["stream"] or self._one("stream", plan["stream"])["state"] != streams.UNDER_WAY:
+            # A pause only keeps it from beginning, so their yes still counts for it.
+            if not plan["stream"] or self._one("stream", plan["stream"])["state"] not in (streams.UNDER_WAY, streams.PAUSED):
                 continue
             made = [one for one in self._plan_yeses(plan) if one["outcome"].get("made", {}).get("state") == backlog.MADE]
             if made and planning.covers(made[-1]["about"], made[-1]["outcome"]["made"]["tickets"], plan["content"], ticket):
@@ -1976,6 +2021,7 @@ class Store:
             if told and told != workflow.code_of(work.task):
                 raise AeError(workflow.CHANGED_JUST_NOW)
             _refuse(workflow.why_not_start(work, sha, carry_on))
+            _refuse(self.why_paused(task))  # it may have been pressed just now
             stage, plan = work.stage, work.stage["plan"]
             before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
             now, said = _now(), {}
@@ -2156,6 +2202,26 @@ class Store:
             self._close_questions(task)
             return on
 
+    def pause(self, task: str) -> Row:
+        """Nothing new begins in it until `resume`. What's at work finishes, and why it's held stays."""
+        with self._change():
+            work = self._work(task)
+            _refuse_if_over(work)
+            return work.task if work.task["paused"] else self._put("task", task, paused=_now())
+
+    def resume(self, task: str) -> Row:
+        """The owner's Continue for this piece of work. A pause of its stream stays."""
+        with self._change():
+            return self._put_if_new("task", self._one("task", task), paused=None)
+
+    def why_paused(self, task: str) -> str:
+        """What a page says of work that's paused, by itself or with its stream. Empty if it isn't."""
+        with self._reading():
+            its = self._one("task", task)
+            if its["paused"]:
+                return going.PAUSED
+            return going.STREAM_PAUSED if its["stream"] and self._one("stream", its["stream"])["state"] == streams.PAUSED else ""
+
     def drop(self, task: str, why: str) -> Row:
         """It won't be done. Its records and its worktree stay."""
         with self._change():
@@ -2333,9 +2399,9 @@ class Store:
             state = self.state()
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
-                # Also of approved work that can't begin, which is held and still counts as proposed.
+                # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
-                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and one["held"])},
+                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
             }
 
     @property

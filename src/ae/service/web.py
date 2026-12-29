@@ -106,6 +106,10 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "let_rip": ({"project": TEXT, "on": SWITCH}, {"seen": TEXT}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
+    "pause": ({}, {"task": TEXT, "stream": TEXT}),
+    "resume": ({}, {"task": TEXT, "stream": TEXT}),
+    "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT}),
+    "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
@@ -472,6 +476,20 @@ class Requests:
     def carry_on(self, task: str) -> dict:
         self.runner.carry_on(task)
         return {}
+
+    def pause(self, task: str = "", stream: str = "") -> dict:
+        self.runner.pause(task, stream)
+        return {}
+
+    def resume(self, task: str = "", stream: str = "") -> dict:
+        self.runner.resume(task, stream)
+        return {}
+
+    def new_chat(self, project: str, once: str, title: str = "") -> dict:
+        return self.store.new_chat(project, title=title, once=once)
+
+    def put_away(self, conversation: str, away: bool) -> dict:
+        return self.store.put_away(conversation, away)
 
     def drop(self, task: str, why: str = "") -> dict:
         self.runner.drop(task, why)
