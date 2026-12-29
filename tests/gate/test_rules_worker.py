@@ -63,6 +63,15 @@ def test_what_a_designer_hands_over_is_whole_or_it_hears_what_is_missing(given, 
     assert said == ((wrong,) if wrong else ()) and bool(found) is not bool(wrong)
 
 
+@pytest.mark.parametrize("count", [1, 3])
+def test_a_design_that_is_there_is_not_called_unfinished_for_what_is_not_the_designers(count):
+    """It's sent back while the designer is still there, so it's no failed try. Only the designer knows which of the two it is."""
+    found, (wrong,) = worker.read("designer", drawn(count, finished=False, pick="A" if count > 1 else "", left=["index.html"]), count)
+    assert not found and "`finished` as true" in wrong and "`left`" in wrong and "leave that one out of `designs`" in wrong
+    fewer = drawn(count - 1, finished=False, left=["C has no empty state"])
+    assert worker.read("designer", fewer, count) == ({**fewer}, ())
+
+
 def test_the_file_and_the_letter_of_a_design_are_up_to_ae():
     made = drawn(change=lambda all: all[2].update(file="../../x.html", key="A", name="Clear"))["designs"]
     kept = designs.of_report(made, "docs/drawings/7-list")

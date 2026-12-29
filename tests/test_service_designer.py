@@ -249,6 +249,34 @@ def test_one_that_says_it_is_not_finished_waits_for_the_owner(bench):
     assert bench.work.task["state"] == "dropped"
 
 
+LEFT = ["Add v1 to docs/drawings/index.html.", "The spec should say that the gate shuts by itself."]
+
+
+def test_in_a_project_that_asks_for_an_index_and_a_spec_the_design_alone_is_finished(bench, repo, commit):  # noqa: F811
+    """It's right when: a designer in a project whose instructions ask for `index.html` and a spec with each version hands over
+    its one design as finished, with what's left for the builder said, and nothing else changed."""
+    commit(repo, "CLAUDE.md", "With each version of a design, also change docs/drawings/index.html and docs/spec.md.\n")
+    heard = []
+
+    def draws(session, text):
+        heard.append(text)
+        agreed = bench.at_work.task["agreed"]
+        (session.start.folder / agreed["folder"] / "v1.html").write_text("<!doctype html>\n<h1>The gate</h1>\n", encoding="utf-8")
+        worked, told = session.uses("report", **drew(1, finished=False, left=LEFT))
+        assert not worked and "`finished` as true" in told  # it's still there to put that right
+        bench.reports(session, drew(1, left=LEFT))
+
+    bench.tools.does = draws
+    bench.wants_designs()
+    bench.goes_on()
+    (made,) = bench.sets
+    assert "index" in heard[0] and "spec" in heard[0] and "`left`" in heard[0]
+    assert len(bench.work.attempts) == 1 and bench.work.task["state"] == "done" and not bench.open_questions()
+    assert git(repo, "diff", "--name-only", f"main...{made['sha']}") == f"{bench.work.task['agreed']['folder']}/v1.html"
+    assert "whoever builds it" in news(bench)
+    assert all(one in going.described(bench.work) for one in LEFT)
+
+
 # The records
 
 
