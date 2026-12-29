@@ -26,19 +26,22 @@ def run(
     text: str | None = None,
     timeout: float | None = None,
     without: Sequence[str] = (),
+    given: Mapping[str, str] = {},
 ) -> subprocess.CompletedProcess[str]:
     """Run a program to its end and give back its exit code and what it said.
 
     It reads `text`, or nothing, and is cut off from the terminal, where git and ssh
     would otherwise stop to ask for a password. After `timeout` seconds it's stopped,
-    and `NoAnswer` raised. `without` names variables of ours to keep from it.
+    and `NoAnswer` raised. `without` names variables of ours to keep from it, and `given`
+    has some of its own.
     """
-    return _execute(list(args), cwd, text, timeout, without)
+    more = {"given": given} if given else {}
+    return _execute(list(args), cwd, text, timeout, without, **more)
 
 
-def exactly(args: Sequence[str], cwd: Path, timeout: float) -> tuple[int, bytes]:
+def exactly(args: Sequence[str], cwd: Path, timeout: float, given: Mapping[str, str] = {}) -> tuple[int, bytes]:
     """Its exit code, and what it said byte for byte."""
-    code, output, _ = _to_its_end(list(args), cwd, None, timeout)
+    code, output, _ = _to_its_end(list(args), cwd, None, timeout, given=given)
     return code, output
 
 
@@ -48,8 +51,9 @@ def _execute(
     text: str | None,
     timeout: float | None = None,
     without: Sequence[str] = (),
+    given: Mapping[str, str] = {},
 ) -> subprocess.CompletedProcess[str]:
-    code, output, errors = _to_its_end(args, cwd, text, timeout, without)
+    code, output, errors = _to_its_end(args, cwd, text, timeout, without, given)
     return subprocess.CompletedProcess(args, code, _decode(output), _decode(errors))
 
 
@@ -59,6 +63,7 @@ def _to_its_end(
     text: str | None,
     timeout: float | None = None,
     without: Sequence[str] = (),
+    given: Mapping[str, str] = {},
 ) -> tuple[int, bytes, bytes]:
     # Windows finds `code.cmd` and the like only when given the whole path.
     program = shutil.which(args[0])
@@ -75,7 +80,7 @@ def _to_its_end(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env={**env, "GIT_TERMINAL_PROMPT": "0"},
+        env={**env, **given, "GIT_TERMINAL_PROMPT": "0"},
         **cut_off,
     ) as program_run:
         try:

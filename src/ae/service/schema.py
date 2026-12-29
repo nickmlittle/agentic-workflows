@@ -297,6 +297,16 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """ALTER TABLE entry ADD COLUMN design_set TEXT REFERENCES design_set (id)""",
     ),
     (
+        # The prototypes that the owner moved, by hand, to the archive or out of it. All others are where their ticket says.
+        """CREATE TABLE shelf (
+            project TEXT NOT NULL REFERENCES project (id),
+            prototype TEXT NOT NULL,
+            place TEXT NOT NULL CHECK (place IN ('play', 'archive')),
+            made TEXT NOT NULL,
+            PRIMARY KEY (project, prototype)
+        )""",
+    ),
+    (
         # What a lead hears of the work without asking: that it's merged, or what the owner is asked about it.
         """CREATE TABLE news (
             id TEXT PRIMARY KEY,

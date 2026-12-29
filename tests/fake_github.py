@@ -99,6 +99,10 @@ class FakeGitHub:
             return self._reply({"data": _only_asked({"repository": {"issue": found}}, query)})
         states = ("OPEN",) if "states: OPEN" in query else ("OPEN", "CLOSED")
         issues = [self._issue(i) for i in self.issues.values() if i.state in states]
+        if "comments(last: 100)" in query:
+            for one in issues:
+                all_ = self.issues[one["number"]].comments
+                one["comments"] = {"totalCount": len(all_), "nodes": all_[-100:]}
         repository = {**self.info, "issues": self._some(issues, after)}
         return self._reply({"data": _only_asked({"repository": repository}, query)})
 

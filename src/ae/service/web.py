@@ -27,12 +27,12 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
-from typing import Any, Callable
+from typing import Any, Callable, Union
 from urllib.parse import parse_qsl
 
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, shut_in
+from ae.service import designs, known, prototypes, shut_in
 from ae.service.store import Store
 
 HERE = "127.0.0.1"
@@ -77,6 +77,8 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "tools": ({}, {}),
     "building": ({"project": TEXT}, {}),
     "design": ({"set": TEXT, "key": TEXT}, {}),
+    "prototypes": ({"project": TEXT}, {}),
+    "prototype": ({"project": TEXT, "place": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -97,6 +99,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "drop": ({"task": TEXT}, {"why": TEXT}),
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
+    "shelve": ({"project": TEXT, "id": TEXT, "archived": SWITCH}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
 }
 # Without the key.
@@ -133,21 +136,24 @@ class Codes:
             return good and in_time
 
 
+Shown = Union[tuple[str, str], prototypes.Place]  # one that ae keeps, by its set and key, or one from before
+
+
 class Addresses:
     """Where each design is shown, until ae stops. Nobody can guess one, and it says nothing about ae's key."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._words: dict[tuple[str, str], str] = {}
-        self._designs: dict[str, tuple[str, str]] = {}
+        self._words: dict[Shown, str] = {}
+        self._designs: dict[str, Shown] = {}
 
-    def of(self, set: str, key: str) -> str:
+    def of(self, design: Shown) -> str:
         with self._lock:
-            word = self._words.setdefault((set, key), secrets.token_urlsafe(32))
-            self._designs[word] = (set, key)
+            word = self._words.setdefault(design, secrets.token_urlsafe(32))
+            self._designs[word] = design
             return f"{shut_in.PLACE}{word}"
 
-    def design(self, path: str) -> tuple[str, str] | None:
+    def design(self, path: str) -> Shown | None:
         with self._lock:
             return self._designs.get(path[len(shut_in.PLACE):])
 
@@ -157,6 +163,7 @@ class Requests:
 
     def __init__(self, store: Store, runner: Any) -> None:
         self.store, self.runner, self.addresses = store, runner, Addresses()
+        self._prototypes = prototypes.Prototypes(store)
 
     def state(self) -> dict:
         problems = []
@@ -251,11 +258,32 @@ class Requests:
         """Where to show it, or why it can't be shown."""
         self.store.designs(set)
         problem = designs.problem(self.store, set, key)
-        return {"problem": problem, "address": "" if problem else self.addresses.of(set, key)}
+        return {"problem": problem, "address": "" if problem else self.addresses.of((set, key))}
 
     def design_opened(self, set: str, key: str, opened: bool, words: str = "") -> dict:
         """What the page saw of a design, with the design's own words, which can be anything."""
         self.store.design_opened(set, key, opened, words)
+        return {}
+
+    def page_of(self, design: Shown) -> bytes:
+        return prototypes.read(design) if isinstance(design, prototypes.Place) else designs.read(self.store, *design)
+
+    # All prototypes of a project. One from before is only named by what's in that list: see `ae.service.prototypes`.
+
+    def prototypes(self, project: str) -> dict:
+        return self._prototypes.of(project)
+
+    def prototype(self, project: str, place: str) -> dict:
+        """Where to show one from before, or why it can't be shown."""
+        try:
+            found = self._prototypes.place(project, place)
+            problem = prototypes.problem(found)
+        except AeError as error:
+            return {"problem": str(error), "address": ""}
+        return {"problem": problem, "address": "" if problem else self.addresses.of(found)}
+
+    def shelve(self, project: str, id: str, archived: bool) -> dict:
+        self._prototypes.move(project, id, archived)
         return {}
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
@@ -361,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             raise Refused(404, "There's nothing here.")
         framed = self.headers.get_all("Sec-Fetch-Dest") == [shut_in.FRAME] and self.headers.get_all("Sec-Fetch-Site") == [shut_in.OURS]
-        body = shut_in.page_of(designs.read(self.server.requests.store, *found)) if framed else shut_in.NOT_HERE
+        body = shut_in.page_of(self.server.requests.page_of(found)) if framed else shut_in.NOT_HERE
         self._send(200 if framed else 403, KINDS[".html"], body, shut_in.headers(self.server.address))
 
     def _open(self) -> None:

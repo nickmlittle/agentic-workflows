@@ -189,6 +189,14 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **Designs to try come in the talk too**, one to three at a time. No agent makes them yet: this is the place for them. Each has a card, and opens in the page: one at a time or side by side, at the size of a phone or a laptop, or in the whole window. No agent has seen them, so you look yourself, and beside the design it says at what first. An older version stays what it was, and can still be opened. If one doesn't open, `ae` says so there and the others go on.
 
+**All prototypes of a project are in one list:** press `prototypes` at the top. What's in play comes first, and the archive is below. Press one to use it, in the same place as those from the talk. It also has the ones from before: `ae` looks in `docs/drawings` and `drawings`, in the last commit of the project and of the 100 branches on this laptop that changed last. There, `v1.html` and `v2.html` are versions, and `v1a.html` and `v1b.html` two designs of one.
+
+- **In play** is what isn't built yet, by its ticket: the number that its folder's name begins with. It also stays in play while another open ticket names the version it goes by, in its text or a comment, such as `docs/drawings/12-refund/v2.html`. Without a ticket, or if the tickets can't be read, it's in play too, and says so.
+- **The archive** has those whose ticket is done or dropped.
+- **You can move one yourself,** to the archive and back. That counts over its ticket, until both say the same.
+- Opening one changes nothing: not its files, its ticket or where it is in the list. For one from the talk, `ae` does note whether it opened.
+- One from before is shown by itself, so one that needs scripts or pictures from other files looks different here, or doesn't work.
+
 A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it can't reach `ae` or anything of yours. It works in every browser. The page's rules keep it from the internet too, but not in every way: one that's made to do harm could get round them, with what you type in it. So don't type anything secret in a design. One that takes the keyboard while it's in the talk isn't shown there, so that it doesn't get what you write to the lead. You can still try it.
 
 **Type "/" to see the commands**, each with what it does.

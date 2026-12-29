@@ -22,6 +22,8 @@ Row = dict[str, Any]
 
 # Whatever is set up in the repo: a replaced object would change what an older version shows.
 GIT = ("git", "--no-replace-objects", "--literal-pathspecs")
+# A clone can leave out files, and git then asks a server for one as soon as it's read. Here it says that it's missing.
+LOCAL = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}  # an older git only knows the second
 WITHIN = 20.0  # seconds
 FILES = ("100644", "100755")  # and no link, as that leads to something else
 
@@ -61,21 +63,26 @@ def read(store: Store, id: str, key: str) -> bytes:
     main = next((one for one in places if _has(one, sha)), None)
     if main is None:
         raise AeError(f"Its commit, {sha[:7]}, isn't there any more.")
-    listed = [line.partition("\t") for line in _said(main, "ls-tree", "-z", "--full-tree", sha, "--", file).split("\0")]
+    return content(main, sha, file)
+
+
+def content(main: Path, sha: str, file: str) -> bytes:
+    """A page in a commit, exactly as it is there. Refuses what isn't an ordinary file or can't be a design."""
+    listed = [line.partition("\t") for line in said(main, "ls-tree", "-z", "--full-tree", sha, "--", file).split("\0")]
     about = next((about.split() for about, _, path in listed if path == file), None)
     if about is None:
         raise AeError(f"Its file isn't in commit {sha[:7]}.")
     how, _, blob = about
     if how not in FILES:
         raise AeError("Its file isn't an ordinary one, so ae doesn't open it.")
-    size = _said(main, "cat-file", "-s", blob).strip()
-    if not size.isdigit():
+    kind, _, size = said(main, "cat-file", "--batch-check=%(objecttype) %(objectsize)", text=f"{blob}\n").strip().partition(" ")
+    if kind != "blob" or not size.isdigit():  # git would follow a tag to a file of any size
         raise AeError(f"git can't read its file in commit {sha[:7]}.")
-    code, content = (0, b"") if int(size) > rules.BIGGEST else process.exactly([*GIT, "cat-file", "blob", blob], main, WITHIN)
+    code, page = (0, b"") if int(size) > rules.BIGGEST else process.exactly([*GIT, "cat-file", "blob", blob], main, WITHIN, LOCAL)
     if code:
         raise AeError(f"git can't read its file in commit {sha[:7]}.")
-    _refuse(rules.why_not_shown(int(size), content))
-    return content
+    _refuse(rules.why_not_shown(int(size), page))
+    return page
 
 
 def problem(store: Store, id: str, key: str) -> str:
@@ -102,12 +109,12 @@ def _same(one: Path, other: Path) -> bool:
 def _has(main: Path, commit: str) -> bool:
     """Whether that's the whole id of a commit there. A branch can have a name that looks like one, and moves: git then
     gives another id than the one it was asked for."""
-    return main.is_dir() and _said(main, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip() == commit
+    return main.is_dir() and said(main, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip() == commit
 
 
-def _said(main: Path, *args: str) -> str:
+def said(main: Path, *args: str, text: str | None = None) -> str:
     """Nothing if git couldn't. Why is in a language of its own."""
-    done = process.run([*GIT, *args], cwd=main, timeout=WITHIN)
+    done = process.run([*GIT, *args], cwd=main, text=text, timeout=WITHIN, given=LOCAL)
     return "" if done.returncode else done.stdout
 
 
