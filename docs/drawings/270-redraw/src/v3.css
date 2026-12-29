@@ -1,0 +1,168 @@
+
+/* ---- 270: the design guidelines, version 3 (docs/design-kits/dashboard). Last, so it wins. ---- */
+html, body { background: var(--page); font: var(--fw-read) var(--fs)/20px var(--sans); }
+::selection { background: color-mix(in srgb, var(--needs) 30%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+textarea, input { caret-color: var(--ink-strong); }
+:focus-visible { outline: 2px solid var(--ink-strong); outline-offset: 2px; }
+
+/* Type: Inter for the talk and the box too. Monospace is for code. */
+.talk, .box textarea, .talk .fold, .scroll > .step { font-family: var(--sans); }
+.talk { gap: 16px; font-size: var(--fs); line-height: 21px; }
+.talk .step, .talk .fold, .scroll > .step { font-size: var(--fs-small); line-height: 20px; }
+.talk .say b { font-weight: var(--fw-find); }
+.talk .me { align-self: flex-end; width: fit-content; max-width: min(85%, 62ch); margin-inline-end: 0; padding: 8px 12px; border: 0; border-radius: var(--r-card); background: var(--mine); }
+.talk .line { font: var(--fw-press) var(--fs-small)/22px var(--sans); }
+.talk .line::before, .talk .line::after { background: var(--line); }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--raised); color: var(--ink-strong); font-weight: var(--fw-press); box-shadow: var(--shadow-1); }
+.btn:hover { background: var(--hover); }
+.btn:active { transform: scale(.97); }
+.btn.go { background: var(--ink-strong); border-color: var(--ink-strong); color: var(--page); }
+.btn.yes { background: var(--needs); border-color: var(--needs); color: var(--on-needs); font-weight: var(--fw-find); }
+.btn.yes:hover { background: var(--needs-hover); }
+.btn.plain { border-color: transparent; background: none; box-shadow: none; color: var(--quiet); }
+.btn.plain:hover { background: var(--hover); color: var(--ink-strong); }
+.btn.soon { border-color: var(--line-strong); background: var(--raised); color: var(--ink-strong); font-weight: var(--fw-find); }
+.btn.soon::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--needs); }
+.btn:disabled { border-color: var(--line); background: none; box-shadow: none; color: var(--faint); transform: none; }
+.link { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.icon { width: 28px; height: 28px; border-radius: var(--r); color: var(--quiet); }
+.icon:hover { background: var(--hover); color: var(--ink-strong); }
+
+/* The message box: words on top, who and send underneath */
+.box:not(.start), .box.told { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "text text" "to send"; align-items: center; gap: 4px 8px; padding: 8px; }
+.box { border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-1); }
+.box:focus-within { border-color: var(--edge); }
+.box:not(.start) textarea { grid-area: text; min-height: 48px; max-height: 160px; padding: 4px; }
+.box textarea { font-size: var(--fs); line-height: 22px; }
+.box textarea:focus-visible { outline: 0; }
+.box .to { grid-area: to; align-self: center; margin: 0; padding: 0 4px; border: 0; color: var(--quiet); font-size: var(--fs-small); }
+.box .send { grid-area: send; grid-column: 2; justify-self: end; width: 32px; height: 32px; border-radius: var(--r); background: var(--selected); color: var(--ink-strong); }
+.box .send:hover { background: var(--ink-strong); color: var(--page); }
+.chat .box { max-width: 780px; justify-self: center; }
+.scroll > *, .chat > .beside { max-width: 780px; }
+.chat .scroll > * { width: 100%; margin-inline: auto; }
+.chat .scroll > .me, .talk .me { width: fit-content; margin-inline: auto 0; }
+.to-end { bottom: 128px; border-radius: var(--r); }
+
+/* Edge to edge: single lines, no panel inside a panel */
+.frame { position: relative; }
+.side { background: var(--ground); border-inline-end: 1px solid var(--line); }
+.about, .made, .backlog > .chat { background: var(--page); }
+.conv > .top, .conv > header { min-height: 44px; }
+.conv h1, .conv > .top h1 { font-size: var(--fs-title); line-height: 20px; font-weight: var(--fw-find); }
+.about h2, .about .ask h2 { font-size: var(--fs-title); font-weight: var(--fw-find); }
+.about em.holds { color: var(--ink-strong); font-style: normal; }
+.about em.holds::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: var(--needs); }
+.tab { border-radius: var(--r); align-self: center; min-height: 32px; }
+.tab[aria-current] { background: var(--selected); }
+.tab[aria-current]::after { display: none; }
+.tab:hover { background: var(--hover); }
+.tab.last { border: 0; }
+
+/* The list */
+@media (min-width: 900px) {
+  .frame { grid-template-columns: 248px minmax(0, 1fr); }
+  .side { padding-inline: 8px; }
+  .side h1.first, .frame > .tabbar, .frame > .fab, .frame > .menu, .frame > .scrim { display: none; }
+}
+.side .row .name { gap: 6px; min-height: 28px; padding-inline: 8px 6px; border-radius: var(--r); }
+.side .row:has([aria-current]) { background: var(--ground-selected); }
+.side .row:not(:has([aria-current])):hover { background: var(--ground-hover); }
+.side .project { position: relative; }
+.side .project h2 { display: flex; align-items: center; gap: 2px; padding: 0; }
+.side .project h2 .name { flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: var(--r); font-size: var(--fs-small); color: var(--quiet); }
+.side .project h2 .name:hover { background: var(--ground-hover); }
+.side .project h2 .name[aria-current] { background: var(--ground-selected); color: var(--ink-strong); }
+.side .dots { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r); color: var(--quiet); }
+.side .dots svg, .tabbar svg, .fab svg { width: 16px; height: 16px; }
+.side .dots:hover, .side .dots[aria-expanded="true"] { background: var(--ground-hover); color: var(--ink-strong); }
+.scrim { position: fixed; inset: 0; z-index: 20; background: transparent; cursor: default; }
+.menu { position: absolute; z-index: 21; inset-inline-end: 0; top: 30px; display: grid; min-width: 208px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--overlay); box-shadow: var(--shadow-2); }
+.menu button { display: flex; align-items: center; min-height: 32px; padding: 0 10px; border-radius: var(--r); color: var(--ink); font-size: var(--fs); text-align: start; }
+.menu button:hover { background: var(--hover); color: var(--ink-strong); }
+
+/* Waiting and questions: a neutral frame; only the dot and the one button have colour */
+.asked, .asked:hover, .plan-waits:hover { border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--page); }
+button.asked:hover { background: var(--hover); }
+.asked:has(> .ask:focus), .plan-waits:focus { box-shadow: 0 0 0 2px var(--ink-strong); }
+.talk .ask, .talk .plan, .talk .draft, .now .ask { border-radius: var(--r-panel); }
+.bar .waiting { color: var(--ink-strong); font-weight: var(--fw-press); }
+.now h1 button { text-decoration-color: var(--needs); }
+.down, .landed, .list { border-radius: var(--r-panel); }
+.down { background: var(--mine); }
+.landed { border: 1px solid var(--line); background: var(--overlay); box-shadow: var(--shadow-2); }
+
+/* Now */
+.now h1 { font-size: var(--fs-headline); line-height: 30px; }
+.stem h3 { font-size: var(--fs-title); font-weight: var(--fw-find); }
+.proj > h2 { font-size: var(--fs-small); }
+.far i, .strips i, .since i, .six i, .parts i { border-radius: 0; }
+.block, .block:hover { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 1px; min-height: 44px; width: 100%; padding: 4px 0 6px; border: 0; border-radius: 0; background: none; box-shadow: none; text-align: start; }
+.block:hover b { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.block b { min-width: 0; font-size: var(--fs); font-weight: var(--fw-press); color: var(--ink-strong); }
+.block .says { color: var(--quiet); font-size: var(--fs-small); }
+.block .along { flex: none; display: block; height: 2px; margin-top: 4px; background: var(--line-strong); }
+.block .along i { display: block; height: 2px; background: var(--ink-strong); }
+.block.stuck b { color: var(--bad); }
+.block.stuck .says { color: var(--ink); }
+.block.stuck .along i { background: var(--bad); }
+
+/* Backlog map */
+.aim h1 { font-size: var(--fs-title); font-weight: var(--fw-find); }
+.ahead { border-radius: var(--r); }
+.bub { border-radius: var(--r-card); }
+.bub.wants, .bub.needs { border-color: var(--line-strong); }
+.bub.wants small.says { color: var(--ink-strong); }
+.ends .end { border-radius: var(--r-chip); }
+
+/* The phone */
+.tabbar, .fab { display: none; }
+@media (max-width: 899px) {
+  .frame { display: flex; flex-direction: column; }
+  .frame > .bar, .frame > .skip { flex: none; }
+  .frame > main, .frame.nav > .side { flex: 1; min-height: 0; }
+  .frame.nav > .bar, .frame.at-now > .bar { display: none; }
+  .frame.top-level > .bar { min-height: 0; padding: 12px 16px 4px; border: 0; }
+  .frame.top-level > .bar b { font-size: 28px; line-height: 34px; }
+  .frame > .tabbar { display: flex; position: absolute; z-index: 10; left: 14px; right: 80px; bottom: 14px; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--overlay); box-shadow: var(--shadow-float); }
+  .tabbar button { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 48px; border-radius: var(--r); color: var(--quiet); font-size: var(--fs-mini); line-height: 14px; font-weight: var(--fw-press); }
+  .tabbar button svg { width: 22px; height: 22px; }
+  .tabbar button[aria-current] { background: var(--selected); color: var(--ink-strong); }
+  .frame > .fab { display: grid; place-items: center; position: absolute; z-index: 10; right: 14px; bottom: 14px; width: 58px; height: 58px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--overlay); color: var(--ink-strong); box-shadow: var(--shadow-float); }
+  .fab svg { width: 22px; height: 22px; }
+  .frame > .scrim { background: var(--scrim); }
+  .menu, .frame > .menu { position: fixed; inset: auto 0 0; top: auto; padding: 8px 8px 20px; border-radius: var(--r-card) var(--r-card) 0 0; }
+  .menu button { min-height: 48px; font-size: 16px; }
+  .top-level .now.page, .frame.top-level.nav .side .foot { padding-bottom: 92px; }
+  .frame.top-level:not(.nav) .scroll, .frame.top-level:not(.nav) .map, .frame.top-level:not(.nav) .page { padding-bottom: 92px; }
+  .side { padding-inline: 8px; }
+  .side h1.first { margin: 0; padding: 12px 8px 8px; font-size: 28px; line-height: 34px; font-weight: var(--fw-find); color: var(--ink-strong); }
+  .side .row[data-k="new"], .side .row[data-k="now"], .side .foot .link[data-do="stopAll"] { display: none; }
+  .side .row .name, .side .project h2 .name, .side .dots { min-height: 44px; }
+  .side .dots { width: 44px; height: 44px; }
+  .box textarea { font-size: 16px; }
+  .box .send, .icon { width: 44px; height: 44px; }
+  .btn, .tab { min-height: 44px; }
+  .chat .box { width: calc(100% - 16px); }
+  .talk, .talk .ask { font-size: var(--fs-title); }
+  .asked { border-radius: var(--r-card); }
+}
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
+/* The plan pane: 372 wide, 300 under 1200 */
+@media (min-width: 900px) { .conv.two { grid-template-columns: minmax(0, 1fr) 372px; } .conv.builder.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); } .about { min-width: 0; } }
+@media (min-width: 900px) and (max-width: 1199px) { .conv.two { grid-template-columns: minmax(0, 1fr) 300px; } }
+@media (max-width: 899px) { .frame.in-page.at-did > .bar { display: none; } }
+.about > header { flex-wrap: wrap; row-gap: 4px; padding-block: 8px; }
+/* After the critique */
+.asked.over, .asked.over:hover { border: 0; background: none; padding-inline: 0; }
+/* "Continue" has its own line under a paused stream's count */
+.now .stem .goes { position: static; display: block; margin-top: 2px; }
+.about > header { flex-wrap: nowrap; min-height: 44px; }
+.about > header .num { font-size: 14px; white-space: nowrap; }
+@media (max-width: 899px) {
+  .now h1 { font-size: 28px; line-height: 34px; }
+  .now .block b, .now .asked p, .now .asked h2 { font-size: 15px; line-height: 21px; }
+}

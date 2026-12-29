@@ -1,0 +1,89 @@
+/* Dashboard kit, version 1. Every colour, size and timing the kit uses. See DESIGN.md.
+   Light and dark follow the computer. <html data-mode="light"> or "dark" fixes one. */
+:root {
+  color-scheme: light dark;
+
+  /* ---- Accent: the "needs you" colour. Change these four to make the kit yours. ----
+     Each is light-dark(<light mode>, <dark mode>). Indigo is the default. */
+  --needs: light-dark(#545ec9, #9aa3ff);
+  --needs-hover: light-dark(#444db0, #b4bbff);
+  --needs-tint: light-dark(#f1f2fd, #14162b);
+  --on-needs: light-dark(#ffffff, #0e1030);
+
+  /* Stuck, broken or wrong */
+  --bad: light-dark(#b00028, #ff9c8c);
+
+  /* Greys, with a hint of blue */
+  --ground: light-dark(#eeeff1, #09090b);
+  --ground-hover: light-dark(#e6e7ea, #141418);
+  --ground-selected: light-dark(#dfe0e4, #202026);
+  --page: light-dark(#fbfbfc, #101013);
+  --raised: light-dark(#ffffff, #17171b);
+  --overlay: light-dark(#ffffff, #1e1e23);
+  --hover: light-dark(#f0f0f3, #1c1c21);
+  --selected: light-dark(#e6e6ea, #27272d);
+  --mine: light-dark(#ececef, #222228);
+  --line: light-dark(#e6e6ea, #232329);
+  --line-strong: light-dark(#d4d4da, #34343c);
+  --edge: light-dark(#85858f, #73737e);
+  --ink-strong: light-dark(#111114, #f7f7f9);
+  --ink: light-dark(#2c2c31, #e1e1e6);
+  --quiet: light-dark(#5c5c66, #9b9ba5);
+  --faint: light-dark(#9c9ca4, #66666f);
+
+  /* Height: only for what is on top */
+  --scrim: light-dark(rgba(12, 12, 16, .28), rgba(0, 0, 0, .55));
+  --shadow-1: 0 1px 2px light-dark(rgba(16, 16, 24, .05), rgba(0, 0, 0, .4));
+  --shadow-2: 0 8px 28px light-dark(rgba(16, 16, 24, .14), rgba(0, 0, 0, .6)), 0 0 0 1px light-dark(rgba(16, 16, 24, .08), rgba(255, 255, 255, .09));
+  --shadow-float: 0 6px 22px light-dark(rgba(16, 16, 24, .12), rgba(0, 0, 0, .55));
+
+  /* Type. Inter comes from inter.css. Monospace is for code only. */
+  --sans: "Inter Kit", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace;
+  --fs-mini: 12px;
+  --fs-small: 13px;
+  --fs: 14px;
+  --fs-title: 15px;
+  --fs-large: 18px;
+  --fs-heading: 20px;
+  --fs-headline: 24px;
+  --fw-read: 450;
+  --fw-press: 500;
+  --fw-find: 600;
+
+  /* Space, in steps of 4 */
+  --space-hair: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+  --space-2xl: 24px;
+  --space-3xl: 32px;
+
+  /* Corners. No pills: only dots and avatars are fully round. */
+  --r-tiny: 4px;
+  --r-chip: 6px;
+  --r: 8px;
+  --r-panel: 10px;
+  --r-card: 12px;
+
+  /* Motion */
+  --t-quick: 100ms;
+  --t-out: 150ms;
+  --t-fade: 180ms;
+  --t-regular: 250ms;
+  --t-sheet: 300ms;
+  --t-push: 380ms;
+  --t-arrive: 1600ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-move: cubic-bezier(.45, 0, .55, 1);
+  --ease-settle: cubic-bezier(.34, 1.25, .64, 1);
+}
+:root[data-mode="light"] { color-scheme: light; }
+:root[data-mode="dark"] { color-scheme: dark; }
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-quick: 0ms; --t-out: 0ms; --t-fade: 0ms; --t-regular: 0ms; --t-sheet: 0ms; --t-push: 0ms; --t-arrive: 0ms; }
+}
