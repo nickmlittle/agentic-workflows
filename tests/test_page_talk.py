@@ -25,8 +25,8 @@ const lines = () => log.querySelectorAll('.row').map((one) => one.textContent);
 THREE = {**OPEN, "options": [{"id": "yes", "label": "Yes", "detail": ""}, {"id": "later", "label": "Later", "detail": ""}, {"id": "no", "label": "No", "detail": ""}]}
 
 
-def talk(scenario, **given):
-    return play(scenario, setup=SETUP, **{"asks_": entry(9, "question", "lead", decision="d"), "d": THREE, **given})
+def talk(scenario, before="", **given):
+    return play(scenario, setup=before + SETUP, **{"asks_": entry(9, "question", "lead", decision="d"), "d": THREE, **given})
 
 
 # 2. A question can be answered with the arrows, a number, the mouse or on a phone.
@@ -106,6 +106,42 @@ def test_a_key_that_is_held_down_chooses_nothing():
     assert wired == [True, ["Enter", " "]]
 
 
+def test_space_chooses_nothing_where_the_page_itself_put_the_keyboard():
+    """It's also what scrolls a page. Once they've gone on with the arrows, it presses like on any button."""
+    got = talk("""
+        await comes(d); time += 1000; out.push(await hit(' '), late()); time += 1000; out.push(await hit(' '), given.length);
+        time += 1000; await hit('ArrowDown'); out.push(await hit(' '));
+    """)
+    assert got == [True, ["Space chooses nothing here. Press Enter or a number."], True, 0, False]
+
+
+def test_a_number_chooses_nothing_while_two_questions_are_in_view():
+    got = talk("""
+        await talks({ entries: ['d', 'd2'].map((id, i) => ({ ...asks_, id: `e${id}`, place: 9 + i, decision: id, conversation: 'talk' })), decisions: [d, { ...d, id: 'd2' }] });
+        time += 1000; document.activeElement = document.body; out.push(log.querySelectorAll('.opts').length, await hit('1'), given.length);
+    """)
+    assert got == [2, False, 0]
+
+
+def test_a_press_right_after_an_answer_never_reaches_the_next_question_and_it_says_so():
+    got = talk("""
+        const plain_ = globalThis.fetch, two = { ...d, id: 'd2', rev: 40 };
+        globalThis.fetch = async (path, how) => { if (path !== '/api/answer') return plain_(path, how); given.push(JSON.parse(how.body).decision); return { ok: true, status: 200, json: async () => ({ decision: { ...d, rev: 30, state: 'answered', choices: ['no'] } }) }; };
+        const presses = async (button) => { let goes = true; $$('talk').hears_click({ target: button, stopPropagation() { goes = false; }, preventDefault() {} }); if (goes) await button.onclick({ detail: 1 }); await settle(); };
+        await comes(d); time += 1000; await presses(rows()[2]); await talks({ entries: [{ ...asks_, id: 'e2', place: 12, decision: 'd2', conversation: 'talk' }], decisions: [two] });
+        time += 550; await presses(rows()[0]); out.push([...given], late()); time += 700; await presses(rows()[0]); out.push(given);
+    """)
+    assert got == [["d"], ["That came too soon, so nothing is chosen yet. Press once more."], ["d", "d2"]]
+
+
+def test_on_a_phone_no_says_how_many_answers_are_still_below():
+    got = talk("""
+        await comes(d); const at = (i, bottom) => { rows()[i].getBoundingClientRect = () => ({ top: bottom - 40, bottom }); }, tells = () => { heard.scroll(); const one = log.querySelector('.further'); return one.hidden ? '' : one.textContent; };
+        at(3, 600); at(0, 650); at(1, 700); at(2, 750); out.push(tells()); at(0, 400); at(1, 450); out.push(tells()); at(2, 550); out.push(tells());
+    """, before="globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });")
+    assert got == ["3 more answers below", "1 more answer below", ""]
+
+
 def test_nothing_chooses_what_can_not_all_be_seen():
     """Such as the lasting yes on a phone, while what it means is still behind the "No"."""
     got = talk("""
@@ -144,7 +180,7 @@ def test_an_open_question_stays_at_the_end_when_more_is_said():
 
 
 LONG = "\n".join(f"line {n}" for n in range(1, 10))
-STEPS = [entry(1, "message", "owner", "How many?"), entry(2, "activity", "lead", "a.md", what="read"), entry(3, "activity", "lead", "b.md", what="read"),
+STEPS = [entry(1, "message", "owner", "How many?"), entry(2, "activity", "lead", "a.md", what="read"), entry(3, "activity", "lead", "b.md", what="read", output=LONG),
          entry(4, "activity", "lead", "cut orders.csv", what="run", output=LONG), entry(5, "activity", "lead", "npm test", state="failed", what="run", output="Error: it stopped with 1\n<i>2</i> failed"),
          entry(6, "message", "lead", "**Two** fail, and I go on.")]
 
@@ -154,10 +190,11 @@ def test_a_long_result_is_cut_to_three_lines_and_shows_all_of_it():
     got = talk("""
         await talks({ entries: es.map((one) => ({ ...one, conversation: 'talk' })) }); out.push(lines());
         const show = log.querySelectorAll('.showit').find((one) => one.textContent.includes('+6 lines')); show.onclick(); await settle(); out.push(lines()[1]);
-        log.querySelectorAll('.showit')[0].onclick(); await settle(); out.push(lines()[0]);
+        log.querySelectorAll('.showit')[0].onclick(); await settle(); out.push(lines()[0]); log.querySelectorAll('.each .showit')[0].onclick(); await settle(); out.push(lines()[0]);
     """, es=STEPS)
     assert got[0][:2] == ["Read 2 files · show", "Run(cut orders.csv)line 1\nline 2\nline 3… +6 lines · show"]
-    assert LONG in got[1] and got[1].endswith("show less") and got[2] == "Read 2 files · closeRead a.mdRead b.md"
+    assert LONG in got[1] and got[1].endswith("show less") and got[2] == "Read 2 files · closeRead a.mdRead b.mdline 1\nline 2\nline 3… +6 lines · show"
+    assert got[3] == f"Read 2 files · closeRead a.mdRead b.md{LONG}show less"
 
 
 def test_a_failed_step_is_in_red_with_its_error_and_the_lead_goes_on_below_it():
@@ -195,11 +232,11 @@ def test_only_a_long_run_without_a_question_says_how_long_it_took():
 
 
 def test_the_lead_is_shown_at_work_while_a_helpers_question_is_open():
-    """A helper's question holds up only the helper: the lead goes on, and can be stopped."""
+    """A helper's question holds up only the helper: the lead goes on. It can be stopped either way, also on a phone."""
     got = talk("""
-        const session = { id: 's', rev: 50, conversation: 'talk', state: 'working', tool: 'claude' }, seen = () => [$$('live').hidden, $$('stop').hidden, $$('lead').textContent.trim()];
+        const session = { id: 's', rev: 50, conversation: 'talk', state: 'working', tool: 'claude' }, seen = () => [$$('live').hidden, $$('stop').hidden, $$('doing').textContent, $$('lead').textContent.trim()];
         await comes({ ...d, kind: 'permission', question: 'ls', about: { what: 'run', helper: 'Check the tides' } }, { sessions: [session] }); out.push(seen());
         await comes({ ...d, rev: 60, kind: 'permission', question: 'ls', about: { what: 'run' } }, { sessions: [{ ...session, rev: 60 }] }); out.push(seen());
     """)
-    assert got[0][:2] == [False, False] and got[0][2].endswith("lead: waits for you, and at work")
-    assert got[1] == [True, True, "lead: waits for you"]
+    assert got[0][:3] == [False, False, "Thinking…"] and got[0][3].endswith("lead: waits for you, and at work")
+    assert got[1] == [False, False, "Waits for you", "lead: waits for you"]

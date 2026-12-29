@@ -154,13 +154,13 @@ async function sendFrom(id, words, { set, key }, once, then) {
   return '';
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
-let answeredAt = 0;
+let answeredAt = 0, answeredTo = '';
 async function answer(decision, choices, words = '') {
   if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < asks.SETTLES) return false;
   ui.stuck = true;
   const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
   if (!done) return false; // what they wrote stays
-  answeredAt = Date.now();
+  answeredAt = Date.now(); answeredTo = decision.id;
   keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
   work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
@@ -358,7 +358,13 @@ const toggle = (key, open, flip, words) => h('button', { type: 'button', class: 
 const drawFold = ({ id, fold }) => folds(id, (open, flip) => {
   const parts = rules.sums(fold).map((one) => (one.bold ? h('b', {}, one.bold) : one.text));
   if (fold.some((one) => one.state === 'going')) return row(null, h('span', { class: 'showit' }, parts, '…'));
-  return row(null, toggle(id, open, flip, [parts, ' · ', h('u', {}, open ? 'close' : 'show')]), open && h('div', { class: 'each' }, fold.map((one) => h('div', {}, `${rules.DID[one.what] || 'Used'} ${one.about}`))));
+  return row(null, toggle(id, open, flip, [parts, ' · ', h('u', {}, open ? 'close' : 'show')]), open && h('div', { class: 'each' }, fold.map((one) => h('div', {}, `${rules.DID[one.what] || 'Used'} ${one.about}`, drawOut(one)))));
+});
+const more = (id, out, open, flip) => toggle(id, open, flip, open ? h('u', {}, 'show less') : [out.rest ? `… +${many(out.rest, 'line')} · ` : '… · ', h('u', {}, 'show')]);
+/** What came of a step in such a line, cut like any other result. */
+const drawOut = (step, id = `${step.id}+`) => folds(id, (open, flip) => {
+  const out = rules.cutShort(step.out);
+  return out.text && h('div', { class: 'result' }, h('div', {}, h('pre', {}, open ? step.out.replace(/\s+$/, '') : out.text), out.more && more(id, out, open, flip)));
 });
 /** What the owner did with the question that this step had to ask, if it's that one: '', 'open' or 'no'. */
 function askedOf(step, p) {
@@ -368,11 +374,11 @@ function askedOf(step, p) {
 /** What it did: its name and what it was about, and below that what came of it. */
 const drawStep = (step, p) => folds(step.id, (open, flip) => {
   const kept = rules.keptShut(step), asked = askedOf(step, p), failed = step.state === 'failed' && !kept && !asked, going = step.state === 'going';
-  const about = rules.cutShort(step.what === 'notes' ? 'the project\'s notes' : step.about, 2), out = rules.cutShort(kept || asked ? '' : step.out), more = about.more || out.more;
+  const about = rules.cutShort(step.what === 'notes' ? 'the project\'s notes' : step.about, 2), out = rules.cutShort(kept || asked ? '' : step.out), cut = about.more || out.more;
   const came = asked === 'open' ? 'Waits for you' : going ? 'Running…' : asked === 'no' ? 'You said no' : kept ? ['Read nothing. ae kept ', h('code', {}, kept), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.'] : step.state === 'cut off' ? 'Cut off' : failed && !out.text ? 'It didn\'t work' : '';
   return row(asked === 'open' ? 'asks' : going ? 'going' : failed ? 'failed' : kept || asked || step.state === 'cut off' ? 'no' : 'ok',
     h('div', { class: 'act' }, h('b', {}, rules.STEP[step.what] || rules.DID[step.what] || 'Use'), failed && h('span', { class: 'unseen' }, ' didn\'t work'), about.text && ['(', open ? step.about : about.text, ')']),
-    (came || out.text || more) && h('div', { class: `result ${failed ? 'failed' : ''}` }, h('div', {}, came && h('div', { class: kept ? 'note' : 'is' }, came), out.text && h('pre', {}, open ? step.out.replace(/\s+$/, '') : out.text), more && toggle(step.id, open, flip, open ? h('u', {}, 'show less') : [out.rest ? `… +${many(out.rest, 'line')} · ` : '… · ', h('u', {}, 'show')]))));
+    (came || out.text || cut) && h('div', { class: `result ${failed ? 'failed' : ''}` }, h('div', {}, came && h('div', { class: kept ? 'note' : 'is' }, came), out.text && h('pre', {}, open ? step.out.replace(/\s+$/, '') : out.text), cut && more(step.id, out, open, flip))));
 });
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
 
@@ -619,9 +625,11 @@ function noteSince(every) {
   known ||= ui.ready;
 }
 function drawLive() {
-  const p = current, on = Boolean(p) && (p.working || p.helped) && !p.waits && !ui.down;
+  const p = current, on = Boolean(p) && (p.working || p.helped) && !ui.down;
   $('live').hidden = $('stop').hidden = !on;
+  $('live').className = on && p.waits ? 'waits' : '';
   if (!on) return;
+  if (p.waits) { if (fresher('live', ['waits'])) { $('doing').textContent = 'Waits for you'; $('stop').replaceChildren('(', h('u', {}, 'stop'), ')'); } return; }
   const steps = p.entries.filter((one) => one.kind === 'activity' && one.state === 'going'), last = steps.findLast((one) => p.working && one.data.what !== 'helper') || steps.at(-1);
   const words = last ? doing({ what: last.data.what, about: last.text }) : 'Thinking', secs = long((Date.now() - goingSince.get(p.id)) / 1000);
   if (!fresher('live', [words, secs, small.matches])) return;
@@ -699,7 +707,7 @@ function shut() {
 }
 box.onblur = () => { if (menu.names && document.activeElement !== box) { shut(); menu.gone = 0; } }; // not when they only went to another window. A press beside the list counts
 // The list lies over the conversation. So the second press of two would answer a question behind it, such as a merge
-for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); } }, true);
+for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
 $('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();
