@@ -50,6 +50,8 @@ For example, a standard development workflow follows:
 
 **Build → Review → Fix findings → Second review → Final fixes → Done**
 
+If the first review finds nothing to fix, the second is left out, except for money, data, security, sign-in and live systems.
+
 Individual stages are tracked, findings and evidence are retained, and any permitted skips or approved deviations are explicit. A frontend design workflow may instead include discovery, working visual alternatives, user selection, implementation and visual validation.
 
 ### AI resources are shared intelligently

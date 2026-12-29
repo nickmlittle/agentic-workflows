@@ -609,3 +609,58 @@ def test_the_merge_question_says_that_main_is_broken():
         said = f"{why} So it doesn't merge by itself. ae looks again every 10 minutes."
         assert the_merge({**merge(), "question": f"Merge it, as it is in commit a41c0de? {said}"})["broken"] == said
     assert the_merge({**merge(), "question": "Merge it, as it is in commit a41c0de?"})["broken"] == ""
+
+
+# One review, if it finds nothing to fix
+
+
+NOT_SENSITIVE = {**AGREED, "sensitive": False}
+
+
+def left_out(now="done", **more):
+    this = work(now, [attempt("build"), attempt("first review")], [saw("checks", "first review")], agreed=NOT_SENSITIVE,
+                skipped=["fix", "second review", "final fixes"], **more)
+    this["stages"][3]["why"] = workflow.LEFT_OUT
+    return this
+
+
+def test_a_second_review_that_was_left_out_says_why_and_so_does_the_question_to_merge():
+    this = left_out()
+    assert stands(this, "second review") == ("skipped", f"Skipped. {workflow.LEFT_OUT.rstrip('.')}")
+    # Nobody did a second review, so it found nothing either.
+    assert stands(this, "final fixes") == ("skipped", "Skipped. The first review found nothing that has to be fixed, and the tests passed")
+    asked = question("merge", sha=SHA, reviewed=SHA, checked=True, fits=True, main=[], skipped=[], seen=[], unchecked=[])
+    assert r("w.mergeAsks(q, one).leftOut", q=asked, one=this) == f"The second review was left out. {workflow.LEFT_OUT}"
+    for other in (work("done", [attempt("first review"), attempt("second review")], skipped=["fix", "final fixes"]),
+                  {**this, "stages": [{**one, "skipped_by": "q"} for one in this["stages"]]}):
+        assert r("w.mergeAsks(q, one).leftOut", q=asked, one=other) == ""
+
+
+def test_before_that_the_second_review_only_comes_if_something_has_to_be_fixed():
+    assert stands(work("first review", agreed=NOT_SENSITIVE), "second review") == ("waiting", "Only if there's something to fix")
+    assert stands(work("first review", agreed={**AGREED, "sensitive": True}), "second review") == ("waiting", "After fix")
+    assert stands(work("second review", agreed=NOT_SENSITIVE), "second review") == ("going", "Going on now")
+    # The first found something, so it surely comes.
+    assert stands(work("fix", [attempt("fix", state="going")], findings=[finding("first review")], agreed=NOT_SENSITIVE), "second review") == ("waiting", "After fix")
+
+
+def test_the_approval_says_how_many_reviews_and_why():
+    plan = workflow.plan(AGENTS)
+    says = lambda agreed: r("[w.reviewsOf(a), w.whoLine(plan, a)]", a=agreed, plan=plan)  # noqa: E731
+    told, who = says(NOT_SENSITIVE)
+    assert told.startswith("One review if it finds nothing to fix, as the lead says that this doesn't touch money, data, security, sign-in or a live system.")
+    assert who == "Claude Code builds it. Codex reviews it, and once more if something had to be fixed."
+    told, who = says({**AGREED, "sensitive": True})
+    assert told == "Always two reviews, as the lead says that this touches money, data, security, sign-in or a live system, or may."
+    assert who == "Claude Code builds it. Codex reviews it twice, new to it each time."
+    assert says(AGREED)[0] == "Always two reviews, as the lead didn't say whether this touches money, data, security, sign-in or a live system."
+
+
+def test_for_several_at_once_one_line_says_which_have_one_review():
+    def says(*sensitive):
+        return r("w.reviewsOfAll(all)", all=[{"title": f"Gate {number}", "agreed": {**AGREED, **({} if one is None else {"sensitive": one})}}
+                                             for number, one in enumerate(sensitive, 1)])
+    assert says(True, None) == ""
+    assert says(False, False).startswith("Each has one review if that finds nothing to fix, as the lead says that they don't touch money,")
+    assert says(False, None).startswith('"Gate 1" has one review') and says(False, None).endswith("The rest always gets two.")
+    assert says(False, True, False).startswith('"Gate 1" and "Gate 3" have one review')

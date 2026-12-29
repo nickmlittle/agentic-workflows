@@ -424,6 +424,20 @@ def test_an_earlier_reviewer_is_not_asked_to_put_them_together():
     assert workflow.unchecked(one) and "`together`" not in going.asked(one)
 
 
+def test_the_first_reviewer_puts_them_together_if_there_may_be_no_other():
+    one = with_remarks("first review")
+    one.task["agreed"]["sensitive"] = False
+    assert "`together`" in going.asked(one)
+
+
+def test_the_lead_hears_how_many_reviews_there_are():
+    agreed = at("first review").task["agreed"]
+    assert going.how_many_reviews(agreed) == (
+        "It always has two reviews, as you didn't say whether it touches money, data, security, sign-in or a live system.")
+    assert going.how_many_reviews({**agreed, "sensitive": True}).startswith("It always has two reviews, as you said")
+    assert going.how_many_reviews({**agreed, "sensitive": False}).startswith("It has one review if that finds nothing to fix")
+
+
 def test_without_remarks_there_is_nothing_to_put_together():
     assert "`together`" not in going.asked(at("second review").work)
 

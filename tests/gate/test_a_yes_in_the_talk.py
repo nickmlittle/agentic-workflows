@@ -362,6 +362,22 @@ def test_it_changes_these_notes_and_no_other_file_and_keeps_what_was_there(talk,
     assert {one.name: one.read_bytes() for one in path.parent.iterdir() if one != path} == folder
 
 
+def test_changes_while_the_clock_stands_still_keep_every_older_version_in_order(talk, notes, monkeypatch):
+    from ae.service import notes as its
+
+    class Still(its.datetime):  # as on Windows, where it only moves on about every 16 ms
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 3, 4, 59, 999_999, tzinfo=tz)
+
+    monkeypatch.setattr(its, "datetime", Still)
+    for old, new in [("The gate", "The fence"), ("The fence", "The hedge"), ("The hedge", "The wall")]:
+        notes.change(old, new)
+    assert "The wall comes first." in project_notes_path("shop").read_text(encoding="utf-8")
+    assert [one.read_text(encoding="utf-8") for one in versions(talk)] == [
+        f"# Shop\n\n{what} comes first.\n" for what in ("The gate", "The fence", "The hedge")]
+
+
 def test_two_changes_at_once_are_both_in_it(talk, notes, monkeypatch):
     from ae.service import notes as its
     really = its.os.replace
