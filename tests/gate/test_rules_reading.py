@@ -79,3 +79,13 @@ def test_only_the_owners_lasting_yes_opens_one_until_it_is_taken_back():
     again = made("10", decisions.OPENS, opens="/ours/papers")
     assert decisions.opened([yes, back, again]) == {"/ours/papers": again}
     assert decisions.standing_yeses([yes, *others]) == []
+
+
+@pytest.mark.parametrize("place, alike", [
+    ("C:/papers/a", True), (r"C:\papers\a", True), ("c:/", True), ("C:/PROGRA~1/a", True), ("docs/a", True), (r"..\papers", True), (".", True),
+    ("/c/papers", False), ("/cygdrive/c/papers", False), ("/tmp", False), ("//server/papers", False), (r"\papers", False), (r"\\server\papers", False),
+    ("C:papers", False), ("C:", False), ("C://papers", False), ("~/papers", False), ("~", False), ("docs/a:b", False), ("C:/papers/a:b", False),
+    ("C:/papers/[a].md", False),
+])
+def test_what_both_shells_on_windows_read_as_ae_does(place, alike):
+    assert reading.is_alike_on_windows(place) is alike

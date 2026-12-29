@@ -25,6 +25,7 @@ from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
 from ae.service.store import Store
+from ae.sessions.program import WINDOWS
 from ae.status import STOPPED
 
 Row = dict[str, Any]
@@ -810,7 +811,7 @@ class Lead:
         if asks.usual and rip.as_it_is(asks.text) == asks.text:
             return sessions.Answer(yes=True)
         looks, reads = self._looks_in(asks) if asks.usual or asks.where else (False, [])
-        if not looks or asks.note:
+        if not looks or asks.note or WINDOWS and plainly.reads_what_it_is_handed(asks.text):
             return _no(rip.NOT_HELD)
         for read in reads:
             if name := self._shut_to(read):
@@ -823,6 +824,8 @@ class Lead:
 
     def _shut_to(self, read: plainly.Read) -> str | bool:
         """The name of what's shut in what this command reads, or whether it could be more than one. It has no sandbox."""
+        if WINDOWS and not reading.is_alike_on_windows(read.word):  # before ae looks there, as it can be another computer
+            return True
         ours, found = self._ours(), opened._places(read)
         if not found:
             return True
@@ -1006,7 +1009,7 @@ class Places:
 
     def goes_to(self, at: str, word: str) -> str:
         """By its name, as a shell does: from a link it goes back to where the link is."""
-        if _real(word, at) is None:
+        if _real(word, at) is None or WINDOWS and not reading.is_alike_on_windows(word):
             return ""
         named = os.path.normpath(os.path.join(at, os.path.expanduser(word)))
         return named if _is_folder(Path(named)) else ""

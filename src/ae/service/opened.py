@@ -14,6 +14,7 @@ from typing import Iterable, Iterator, NamedTuple, Sequence
 
 from ae import sessions, settings
 from ae.rules import plainly, reading, worker
+from ae.sessions.program import WINDOWS
 
 MOST = 5_000  # files and folders that ae goes through before a search
 # Where a system keeps keys, besides what's in the home folder, and where a Mac has the whole disk by another name.
@@ -60,7 +61,7 @@ def may_read(asks: sessions.Asks, folders: Sequence[str], built_in: Sequence[str
         named = reading.searched(asks.where)
         if named and named[0] != asks.where and os.path.lexists(asks.where):
             named = ()  # `*` is a letter in the name of a file here
-    elif asks.what == sessions.RUN and not asks.where:
+    elif asks.what == sessions.RUN and not asks.where and not WINDOWS:  # there `/papers` is another place to each shell
         named = reading.places(asks.text)
     else:
         named = ()
@@ -179,6 +180,8 @@ def _in_there(read: plainly.Read, folders: Sequence[str]) -> Iterator[tuple[str,
 def _places(read: plainly.Read) -> list[Path]:
     """What it names, both as it's named and where a link there leads. For `*` and `?` in the last part that's each one
     that fits, also a hidden one, as some shells are set to that. For any other it's the folder they're in."""
+    if WINDOWS and read.word.startswith(reading.FAR):
+        return []  # looking there would already talk to that computer
     start = plainly.before_globs(read.word)
     try:
         at = Path(os.path.normpath(os.path.join(read.at, os.path.expanduser(start))))
