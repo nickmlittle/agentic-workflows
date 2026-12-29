@@ -334,7 +334,7 @@ def test_a_builder_without_a_sandbox_is_told_how_a_commit_goes_by_itself():
     told = worker.told("builder", False, held=False)
     said = [one for one in re.findall(r"`([^`]+)`", told) if one.startswith("git commit")]
     assert said and all(worker.needs_no_yes("builder", one) for one in said)
-    assert "heredoc" in told and "`@'`" in told and "git commit -" not in worker.told("reviewer", False, held=False)
+    assert "heredoc" in told and "`@'`" in told and "`C:/`" in told and "git commit -" not in worker.told("reviewer", False, held=False)
 
 
 HERE = "git commit -m @'\nCount beans\n\nIt's `beans` for $5; & more | less\n'@"
@@ -353,6 +353,8 @@ def test_a_longer_message_between_powershells_own_quotes(command):
     "git commit -m @'\nsay \" --template=/x \"\n'@", "git commit -m @'\nx\\\n'@",  # an older PowerShell hands these on as more than one word
     "cat @'\n.env\n'@", "echo -m @'\nx\n'@", "npm test -m @'\nx\n'@", "git commit @'\nx\n'@", "git commit -m x@'\nx\n'@", "git log -m @'\nx\n'@",
     "git commit -m @' x\ny\n'@",
+    # It can end right away, with nothing in it.
+    "git commit -m @'\n'@; rm a\n'@", "git commit -m @'\n'@; rm a\n'@ -m \"it' #\"", "git commit -m @'\n'@\nrm a\n'@",
 ])
 def test_what_is_more_than_such_a_message_is_asked_about(command):
     assert not worker.needs_no_yes("builder", command, ("npm test",), powershell=True)

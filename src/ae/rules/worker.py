@@ -86,7 +86,7 @@ PIECE = re.compile(r"""
 """, re.VERBOSE)
 # PowerShell's own quotes for more than one line, in which nothing means more than a letter. Its older ones hand a `"` or a
 # `\` on in a way that can end the word, and take other quotes for the end.
-HERE = re.compile(r"""@'[ \t]*\n(?P<text>(?:(?!\n'@)[^"\\“”„‘’‚‛\0-\x08\x0b-\x1f\x7f\x85\u2028\u2029])*)\n'@(?=[ \t\n;]|$)""")
+HERE = re.compile(r"""@'[ \t]*\n(?!'@)(?P<text>(?:(?!\n'@)[^"\\“”„‘’‚‛\0-\x08\x0b-\x1f\x7f\x85\u2028\u2029])*)\n'@(?=[ \t\n;]|$)""")
 # Quotes that only PowerShell knows, what a shell works out, and what only some take for a space or a new line.
 # A backslash counts too, but in quotes: see `_parts`.
 ODD = re.compile(r"[`“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
@@ -283,8 +283,9 @@ the quotes there can be more than one line, but no backtick, `$`, `\\` or other 
 go by itself, nor one that's joined to something that doesn't. In PowerShell a longer message can also go like this: `@'` right after \
 `-m`, at the end of that line, then the message, and `'@` at the beginning of the line after it. In there a backtick and `$` are fine, but `\\` \
 and a double quote aren't.
-- Run tests as one plain command with nothing joined to it, also when you name a Python by its path or set `PYTHONPATH`. The owner can then \
-allow that once for good."""},
+- Run tests as one plain command with nothing joined to it, and with no more options than such as `-q`, `-x` and `-k`. The owner can then \
+allow that once for good, also with a Python by its path and `PYTHONPATH` set in front of it. Write such a path with `/` and from the drive on: \
+beginning with `C:/`, and not with `/c/`, in every shell."""},
     REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
 }
 REMINDER = (
