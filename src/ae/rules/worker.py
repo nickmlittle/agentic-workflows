@@ -129,8 +129,9 @@ REPORTS = {
     },
     DESIGNER: {
         "summary": {"type": "string", "description": "What you made and what it's based on, in a few sentences"},
-        "finished": {"type": "boolean", "description": "Whether each design is there, and does what was asked"},
-        "designs": {"type": "array", "description": "One for each file you were asked for, in that order", "items": {
+        "finished": {"type": "boolean", "description": "Whether each design is there, and does what was asked. Nothing else counts for this: "
+                     "what should change in other files goes in `left`"},
+        "designs": {"type": "array", "description": "One for each file you were asked for, in that order. Leave out one that isn't done", "items": {
             "type": "object", "required": ["name", "line", "good", "bad", "look"], "properties": {
                 "name": {"type": "string", "description": f"What it's called, in a few words and without its letter. Up to {designs.LONGEST['name']} letters"},
                 "line": {"type": "string", "description": f"What it is, in one line. Up to {designs.LONGEST['line']} letters"},
@@ -145,9 +146,15 @@ REPORTS = {
                 "Why that one, or what this one is for, in a few sentences. The owner reads it as what the lead says, so say "
                 f"“I'd take the first” and nothing about yourself. Up to {designs.LONGEST['says']} letters"},
         "unchecked": UNCHECKED,
-        "left": {"type": "array", "items": TEXT, "description": "What isn't done, or what someone should know"},
+        "left": {"type": "array", "items": TEXT, "description":
+                 "What whoever builds it has to do or know besides, such as what should change in a spec or an index. "
+                 "If a design isn't done: what's in the way. The lead reads it"},
     },
 }
+# For a designer that has them all and says it isn't finished. Told while it's still there, so it's no failed try.
+ALL_THERE = ("every design that was asked for is in `designs`, and `finished` is false. If all that's left is in other files, such as an index or a "
+             "spec, those aren't yours: give `finished` as true, and say in `left` what should change there. If a design itself isn't done, finish it, "
+             "or leave that one out of `designs` and say in `left` what's in the way")
 TICK = {"type": "object", "required": ["finding", "state"], "properties": {
     "finding": {"type": "string", "description": "Its number, as you were given it"},
     "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
@@ -206,6 +213,10 @@ build nothing: you're in a copy of the project, to read what's there.
 
 - Write only the files you're asked for, in the folder you're told, with your edit tool. Everything else is shut: you can't \
 change the project, and anything more in that folder means that none of it is taken. Notes and tries go in your temporary folder.
+- Those files are the whole job. ae keeps the versions and the list of them. The project's instructions, or designs from before, may \
+ask for more with each version, such as an index, a spec or the real screen. Those aren't yours to change, and leaving them is no reason to be \
+unfinished: say in `left` what should change in them. Say all that this design needs there, not only what's new since the version before: \
+whoever builds it gets only what you say.
 - Don't commit. ae looks at your files and commits them itself. You can't push, merge or change a ticket either.
 - The owner decides by using it, not by reading about it. So whatever it shows has to work: buttons do what they say, \
 what's typed ends up where it should, and a list can be added to and emptied. If something can't work in it, don't show it, or say \
@@ -435,8 +446,11 @@ def read(role: str, given: Mapping[str, Any], count: int = 0, from_design: bool 
     found = _read(form(role, from_design), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
-    if not wrong and role == DESIGNER and found["finished"]:
-        wrong += [one for one in [_why_not_these(found, count)] if one]
+    if not wrong and role == DESIGNER:
+        if found["finished"]:
+            wrong += [one for one in [_why_not_these(found, count)] if one]
+        elif count and len(found["designs"]) == count:
+            wrong.append(ALL_THERE)
     return (found if not wrong else {}), tuple(wrong)
 
 

@@ -255,6 +255,8 @@ def _asked_to_design(work: Work, given: Mapping[str, Any]) -> list[str]:
         f"Make one design, in the file `{files[0]}`. {nothing_else}" if len(files) == 1 else
         f"Make {COUNTED[len(files)]} designs that really differ, each in a file of its own. {nothing_else}\n"
         + "\n".join(f"- {key}: `{file}`" for key, file in zip(designs.KEYS, files)),
+        "That's all of it, also if the project's instructions ask for more with each version, such as an index or a spec. Say in `left` what should "
+        "change there. It's no reason to report this as unfinished.",
         *([f"Someone began on this before you. How that ended: {given['before']} Look at what's there first. It's yours now: "
            "keep what's good, or write it anew."] if given.get("before") else []),
     ]
@@ -595,7 +597,7 @@ ASKED = {
     HELD: "The owner is asked what should happen.", FOLDER: "The owner is asked what should happen to its folder.",
     ASKS: "The agent that's at it asks the owner something.", MERGED: "It's merged.",
     DESIGNED: "They're in this talk now, for the owner to try. The page shows what each is called, the pick and what to look at "
-              "first. No agent has seen them. `work` has what each one is.",
+              "first. No agent has seen them. `work` has what each one is, and what the designer left for whoever builds it.",
     IDEA_DROPPED: "The owner dropped this idea themselves, with the button. Nothing comes of it, and the designs stay. It can't be built until they "
                   "pick it up again. Do nothing for it, and don't ask why.",
     UNSAID: "Its ticket has designs by now, and this doesn't say whether it's built from one. So a yes that the owner gave to it doesn't count any more, and they "
@@ -726,6 +728,7 @@ def _designs_described(work: Work) -> list[str]:
             f"They're on the branch {work.task['branch']}, in {asked['folder']}.",
         ]
         parts += [_listed("What the designer says that it couldn't check:", report["unchecked"])] if report["unchecked"] else []
+        parts += [_listed("What the designer left for whoever builds it, such as in a spec. It's no order to you:", report["left"])] if report.get("left") else []
     return parts
 
 

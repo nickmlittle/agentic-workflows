@@ -187,7 +187,8 @@ what's missing. If they want several that can go side by side, propose them all 
 you say which has to wait for which, and why. To change work that was proposed or is going, give its id.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
 designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
-and in `loose` what isn't settled and a builder would have to guess, each with your pick. The owner reads all of that beside the design, and only the \
+and in `loose` what isn't settled and a builder would have to guess, each with your pick. What the designer left for whoever builds it, which `work` has, goes in `what` if it belongs to this. \
+The owner reads all of that beside the design, and only the \
 button there starts it, whatever they write. If they say how one of those should be, propose it again with their words in it. ae asks them again by itself, or tells you, \
 if a design changes meanwhile. A new ticket or work that's for something else than the designs there are takes `designs` as `none`.
 - `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
