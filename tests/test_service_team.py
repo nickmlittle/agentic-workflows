@@ -122,7 +122,7 @@ def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, 
     worked, said = lead.uses("propose_work", **GATE, branch="older-gate")
     assert not worked and "no branch called older-gate" in said
     said = propose(lead, branch="old-gate", sensitive=False)
-    assert f"taken up from the branch old-gate, as it is in commit {first[:12]}, with its one commit, so nobody builds it first" in said
+    assert f"taken up from the branch old-gate, as it is in commit {first[:12]}, with its one commit, so nobody builds it first" in said and "behind" not in said
     asked = office.question("work")
     assert asked["about"]["agreed"]["branch"] == {"name": "old-gate", "sha": first, "commits": 1}
     assert [one["name"] for one in asked["about"]["workflow"]][0] == "first review"
@@ -131,7 +131,8 @@ def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, 
     git("checkout", "-q", "old-gate", cwd=repo)
     second = commit(repo, "latch.txt")
     git("checkout", "-q", "main", cwd=repo)
-    lead.uses("propose_work", work=task, know="It takes a day.")
+    commit(repo, "bell.txt")
+    assert "one commit behind main" in lead.uses("propose_work", work=task, know="It takes a day.")[1]
     assert office.question("work")["about"]["agreed"]["branch"]["sha"] == first  # newer commits only come if they're asked for
     assert "with its 2 commits" in lead.uses("propose_work", work=task, branch="old-gate")[1]
     now = office.question("work")["about"]["agreed"]

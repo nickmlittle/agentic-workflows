@@ -685,8 +685,9 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = [{"id": AGAIN, "label": on}]
     if plan["role"] == AE and next_step(work).do != FINISH and _said_yes(work):
         found[0]["detail"] = "It's merged then, as you said yes to that. If you write anything, you're asked again first."
-    if _has_moved(work):  # another tool, or the network, would change nothing about that
+    if _has_moved(work):
         found[0]["detail"] = f"It begins at commit {work.task['agreed'][BRANCH]['sha'][:12]}, as you approved. What came after that isn't in it."
+    if is_there(work.task):  # it hasn't begun, so another tool would change nothing about that
         ways = ()
     if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
         found.append({"id": NETWORK, "label": "Let this work use the network", "detail":

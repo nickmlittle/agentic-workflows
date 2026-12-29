@@ -2,6 +2,7 @@
 other. The branch itself, its commits and its worktree stay as they were."""
 
 import pytest
+from simulated_work import AGENTS
 
 from ae.errors import AeError
 from ae.rules import workflow
@@ -169,6 +170,43 @@ def test_what_is_agreed_anew_once_it_began_is_built(world, old):
     assert world.question("work")["question"] == "Start this work: The gate?"
 
 
+def test_another_agent_for_what_is_left_does_not_have_it_built_after_all(world, old):
+    takes_up(world)
+    world.answer("work", "yes")
+    world.goes_on()
+    world.works.change(world.task, agents={"builder": AGENTS["builder"], "reviewer": {**AGENTS["reviewer"], "effort": "low"}})
+    assert "build" not in [one["name"] for one in world.question("work")["about"]["workflow"]]
+
+
+def test_after_a_failed_setup_a_branch_with_main_in_it_is_taken_up_in_the_same_worktree(world, old, ran):
+    there = []
+    ran.does = lambda folder: there.append((folder / "hinge-0.txt").exists())
+    ran.why = "It failed."
+    takes_up(world, setup="make ready")
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.question("held") and there == [False]
+    ran.why = ""
+    world.git("merge", "-q", "--no-edit", "main", cwd=old)
+    world.works.change(world.task, agreed={**world.work.task["agreed"], "branch": merging.branch_to_take(world.repo, NAME, "main", "laptop")})
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.work.attempts[0]["sha"] == tip(world) and there[1] is False
+    assert (world.folder / "bell.txt").exists()
+
+
+def test_a_branch_that_changed_while_the_setup_failed_is_said_too(world, old, ran):
+    ran.why = "It failed."
+    takes_up(world, setup="make ready")
+    world.answer("work", "yes")
+    world.goes_on()
+    ran.why = ""
+    world.commit(old, "newer.txt")
+    world.answer("held", "again")
+    world.goes_on()
+    assert "one commit further" in world.question("held")["question"] and not world.tools.opened
+
+
 def test_there_has_to_be_something_to_take_up(world, old):
     for name, why in (("gone", "no branch called gone"), ("main~1", "no branch called"), ("main", "nothing to take up")):
         with pytest.raises(AeError, match=why):
@@ -177,7 +215,9 @@ def test_there_has_to_be_something_to_take_up(world, old):
     world.git("merge", "-q", "--no-edit", NAME, cwd=world.repo)  # someone merged it by hand meanwhile
     world.answer("work", "yes")
     world.goes_on()
-    assert "nothing left to take up" in world.question("held")["question"] and not world.tools.opened
+    asked = world.question("held")
+    assert "nothing left to take up" in asked["question"] and not world.tools.opened
+    assert [one["id"] for one in asked["options"]] == ["again", "drop"]  # another tool wouldn't change that
 
 
 def test_what_is_agreed_says_which_branch_or_nothing():

@@ -181,14 +181,14 @@ class Merging:
             left = _where_it_left(main, base, work.task["agreed"][workflow.BRANCH]) if taken else ""
             with self._git_of(main), timed(self.store, "worktree", task=task):
                 tree = self._made_for(task, main)
-                if not tree:
-                    if taken:
-                        _must_be_as_approved(main, work)
-                    tree = self._make(work.task, main, replace(base, main_ref=left) if taken else base)
+                if taken and (not tree or self._there(tree)[0] != taken):
+                    _must_be_as_approved(main, work)
+                tree = tree or self._make(work.task, main, replace(base, main_ref=left) if taken else base)
             sha, _ = self._there(tree)
-            if sha != before["sha"] if before else sha not in (left, taken) if taken else not _contains(main, base.main_ref, sha):
+            # An earlier try can have stopped at an older commit of that branch, or where it left main then.
+            if sha != before["sha"] if before else not _contains(main, taken or base.main_ref, sha):
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
-            if setup and (not taken or sha == left):  # never with what's on that branch, as the setup has the network
+            if setup and (not taken or _contains(main, base.main_ref, sha)):  # never with what's on that branch, as the setup has the network
                 self.tell("Getting the worktree ready.")
                 self._set_up(task, setup, tree.folder, workers.cache_of(tree.folder))
                 after, loose = self._there(tree)
@@ -905,6 +905,12 @@ def branch_to_take(main: Path, name: str, into: str, lands: str) -> dict[str, An
     if not count:
         raise AeError(f"All that's on {name} is on {into} already, so there's nothing to take up.")
     return {"name": name, "sha": sha, "commits": count}
+
+
+def how_far_behind(main: Path, its: Row, into: str, lands: str) -> int:
+    """How many commits of what it goes into aren't on that branch. The setup and the checks run without them until the end."""
+    onto = worktrees._on_origin(into) if lands == GITHUB else f"refs/heads/{into}"
+    return int(_git(main, "rev-list", "--count", onto, "--not", its["sha"]))
 
 
 def _where_it_left(main: Path, base: Base, its: Row) -> str:

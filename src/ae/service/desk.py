@@ -16,7 +16,7 @@ from ae.sessions import Tool
 from ae.service import designs as drawings
 from ae.service import shut
 from ae.service.known import with_folders
-from ae.service.merging import branch_to_take
+from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
 from ae.service.store import Store
 
@@ -588,8 +588,15 @@ class Desk:
         who = f"{design}built by {by['build']}, reviewed by {reviewers}" if "build" in by else (
             f"taken up from {workflow.branch_told(agreed[workflow.BRANCH])}, so nobody builds it first. Reviewed by {reviewers}, what they find is "
             f"fixed by {by[workflow.FIX]}")
+        behind = "" if "build" in by else self._behind(agreed)
         return (f"{lead.short(made['id'])}: {who}, {checks}. It goes into "
-                f"{agreed['into']} and {where}. {going.how_many_reviews(agreed)}")
+                f"{agreed['into']} and {where}. {going.how_many_reviews(agreed)}{behind}")
+
+    def _behind(self, agreed: Row) -> str:
+        count = how_far_behind(self._repo(agreed["repo"]), agreed[workflow.BRANCH], agreed["into"], agreed["lands"])
+        return "" if not count else (
+            f" That branch is {'one commit' if count == 1 else f'{count} commits'} behind {agreed['into']}, and what's new there only comes in at the end. If the "
+            f"setup or the checks need something from it, {agreed['into']} has to be merged into that branch first, by whoever works on it. Then propose it again.")
 
     def _its_work(self, id: Any) -> str:
         found = [one["id"] for one in self._store.tasks(self._project["id"])

@@ -1475,7 +1475,7 @@ class Store:
             agreed = open_now if agreed is None else agreed
             # So may another AI tool have been chosen.
             chosen = any("chosen" in one["plan"] for one in work.stages)
-            there = workflow.is_there(before)
+            there = not any(one["name"] == "build" for one in before["workflow"])  # also once it has begun
             stages_now = workflow.plan(workflow.agents_now(work), there) if chosen else before["workflow"]
             stages = stages_now if agents is None else workflow.plan(agents, there)
             _must_describe(before["ticket"], title, agreed)
