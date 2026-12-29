@@ -623,7 +623,13 @@ class Works:
         """What's new on main comes in before a last look, as a repair for that would need another one."""
         if workflow.why_not_repair(work) and not workflow.why_not_look(work) and self._merging(lane).catch_up(lane.task):
             return True
-        return self.store.another_round(lane.task)
+        try:
+            return self.store.another_round(lane.task)
+        except AeError:
+            now = self.store.work(lane.task)
+            if work.rips and not now.rips and workflow.why_not_repair(now):
+                return True  # it was turned off just now, so they're asked
+            raise
 
     # Merging by itself, while the owner lets her rip. What the records say of that is in `workflow.why_not_by_itself`.
 
@@ -645,15 +651,15 @@ class Works:
         return "", now.red
 
     def _need_not_ask(self, lane: Lane, work: workflow.Work) -> bool:
-        """An open question about a merge that goes by itself by now: they let her rip since, or main is fine again."""
+        """An open question about a merge that goes by itself by now, since main is fine again."""
         asked = "" if lane.main_at else workflow.needs_no_answer(work)
         if not asked:
             return False
         why, _ = self._in_the_way(lane, work)
         if why and why in self.store.decision(asked)["question"]:
             return False
-        self.store.withdraw(asked, "ae asks again, with more to know." if why else "It goes on by itself, as you let her rip.")
-        if why:
+        now = self.store.withdraw(asked, "ae asks again, with more to know." if why else "It goes on by itself, as you let her rip.")
+        if why and now["state"] == "withdrawn":  # or they just answered it
             self.store.ask_about(lane.task, decisions.MERGE, also=why)
         return True
 
@@ -1212,7 +1218,7 @@ class Team(Runner):
         self.leads.retry(decision, part)
 
     def building(self, project: str) -> Row:
-        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold()}
+        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project)}
 
     def anyway(self, decision: str) -> None:
         self.store.anyway(decision)

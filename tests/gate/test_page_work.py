@@ -584,6 +584,8 @@ def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
     assert any(one["text"] == "Last night / Everything had failed on main" for one in said)
     assert stands(this, "done") == ("done", "Merged by itself and tidied up")
     this["attempts"][-1]["said"] = {}
+    assert r("w.landed(one)[0].text", one=this) == "a41c0de was in main already"  # someone else did that
+    this["decisions"] = [question("merge", "answered", ["yes"], sha=SHA)]
     assert r("w.landed(one)[0].text", one=this) == "a41c0de is the commit you approved"
     assert stands(this, "done") == ("done", "Merged and tidied up")
 
@@ -597,3 +599,11 @@ def test_the_merge_says_before_it_whether_the_owner_is_asked():
 
 def test_one_more_look_has_a_name_of_its_own():
     assert r("[w.nameOf('look 3'), w.nameOf('review 3')]") == ["One more look", "Third review"]
+
+
+def test_the_merge_question_says_that_main_is_broken():
+    """As `Works._in_the_way` words it."""
+    for why in ("main is broken: checks / Tests failed there on GitHub.", "ae can't tell whether main is broken. GitHub didn't answer. Try again."):
+        said = f"{why} So it doesn't merge by itself. ae looks again every 10 minutes."
+        assert the_merge({**merge(), "question": f"Merge it, as it is in commit a41c0de? {said}"})["broken"] == said
+    assert the_merge({**merge(), "question": "Merge it, as it is in commit a41c0de?"})["broken"] == ""

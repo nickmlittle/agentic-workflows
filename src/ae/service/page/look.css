@@ -1265,7 +1265,7 @@ select:hover { border-color: var(--ink); }
 #switch, #rips, #reads { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 #switch:hover, #rips:hover, #reads:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#rips.on, #deskrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
+#rips.on, #deskrips, #tryrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
 #building, #ripping, #folders { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
 #building .stagehead, #ripping .stagehead, #folders .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
 #building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3 { font: 700 16px/24px var(--ui); }

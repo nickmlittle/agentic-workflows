@@ -834,8 +834,11 @@ def why_not_look(work: Work) -> str:
 
 
 def needs_no_answer(work: Work) -> str:
-    """The open question about merging this, if it would go on without one by now. Empty if not."""
-    if not work.rips or not _is_open(work, MERGE):
+    """The open question about merging this, if it would go on without one by now. Empty if not.
+
+    What was asked before they let her rip still waits for them.
+    """
+    if not work.rips or not _is_open(work, MERGE) or _asked(work, MERGE)["rev"] < work.rips["rev"]:
         return ""
     rest = [one for one in work.decisions if one["kind"] != MERGE or one["state"] != "open"]
     return _asked(work, MERGE)["id"] if next_step(replace(work, decisions=rest)).do in (START, ADD_ROUND) else ""

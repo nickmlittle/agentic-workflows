@@ -108,8 +108,11 @@ class Leads(Runner):
         making.again(self.store, decision, part)
         self._of(self.store.decision(decision)["conversation"]).make(decision)
 
-    def can_hold(self) -> bool:
-        """Whether ae has a sandbox for a lead's commands, on this system and with this AI tool."""
+    def can_hold(self, project: str) -> bool:
+        """Whether ae has a sandbox for its lead's commands, on this system and with the AI tool that it is, or will be."""
+        for conversation in self.store.state()["conversations"]:
+            if conversation["project"] == project and (holds := self._of(conversation["id"]).holds()) is not None:
+                return holds
         chosen = settings.load_settings().tool
         return held.can() and self.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
 
@@ -232,6 +235,10 @@ class Lead:
                 except (sessions.Closed, sessions.Over):
                     pass  # it's told as news, if it still matters
         self.wake(again=True)
+
+    def holds(self) -> bool | None:
+        with self._lock:
+            return self._holds if self._session else None  # nobody's there
 
     def look_again(self) -> None:
         """What the owner is asked now can need no answer of theirs any more. A no is still theirs."""

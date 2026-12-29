@@ -583,8 +583,8 @@ class Store:
         """
         with self._change():
             self._one("project", project)
-            if on == bool(self._ripping(project)):
-                return  # sent again
+            if on and self._ripping(project):
+                return  # sent again. An off is kept each time, so that a yes from before it comes too late
             if on and (last := self._last_press(project)) and last["id"] != seen:
                 raise AeError("You pressed this since, maybe on another page.", "Look at how it is now, and press it again if you want to.")
             now, lead = _now(), self._all("conversation", f"project = ? AND {A_LEADS['conversation']}", project)[0]
@@ -696,7 +696,7 @@ class Store:
         """Nobody needs the owner's answer to that any more. False if they gave one already: then theirs counts."""
         with self._change():
             asked = self._all("decision", "session = ? AND ask = ?", session, ask)
-            if not asked or any(one["state"] != "open" for one in asked):
+            if not asked or any(one["state"] != "open" for one in asked) or not self._ripping(asked[0]["project"]):
                 return False
             self._nobody_waits(session, "It goes on by itself, as you let her rip.", ask, _now())
             return True

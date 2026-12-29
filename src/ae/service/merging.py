@@ -619,7 +619,7 @@ class Merging:
         """Right before what can't be taken back, as the owner can have switched work off since it began, or let her rip no
         longer."""
         work = self.store.work(task)
-        why = workflow.why_not_here(work) or (workflow.why_not_by_itself(work) if _by_itself(work) else "")
+        why = workflow.why_not_here(work) or (work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
         if why:
             raise checks.Stopped(why)
 
@@ -648,14 +648,20 @@ class Merging:
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
             raise Moved(base.main)
-        if _by_itself(self.store.work(task["id"])) and (why := _how_main_is(repo, main, now).broken):
-            raise checks.Stopped(why)  # it asks the owner next
-        self._must_be_on(task["id"])
+        address, about = _address(main), _about(task)
+        if _by_itself(self.store.work(task["id"])):
+            try:
+                why = _how_main_is(repo, main, now).broken
+            except AeError as error:
+                why = f"ae can't tell whether {base.main} is broken. {error}"
+            if why:
+                raise checks.Stopped(why)  # it looks once more, and asks the owner if it's still so
         self.tell(f"Merging pull request {pull['number']}.")
+        self._must_be_on(task["id"])  # with nothing in between that takes time
         with timed(self.store, "merge", task=task["id"]):
             done = _gh(main, "pr", "merge", str(pull["number"]), "--repo", repo, "--squash", "--match-head-commit", sha,
-                       "--author-email", _address(main), "--subject", f"{task['title']} (#{pull['number']})",
-                       "--body-file", "-", text=_about(task))
+                       "--author-email", address, "--subject", f"{task['title']} (#{pull['number']})",
+                       "--body-file", "-", text=about)
             self._wait_until_merged(repo, pull["number"], main, _why(done) if done.returncode else "")
 
     def _open(self, repo: str, task: Row, main: Path) -> Row:
@@ -999,7 +1005,7 @@ def _pulls(repo: str, task: Row, main: Path) -> list[Row]:
 # The last commits of main, each with its checks and the workflow that each is from.
 OF_MAIN = """\
 query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) {
-  target { ... on Commit { history(first: 20) { nodes { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
+  target { ... on Commit { history(first: 50) { nodes { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
     ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { workflow { name resourcePath } } } }
     ... on StatusContext { context state }
@@ -1033,14 +1039,14 @@ def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
                 if how == "failed" and all(one.get("conclusion") in (*FINE, *GIVEN_UP) for one in its):
                     how = "waiting"
                 if how in ("fine", "failed"):
-                    (came_to if counts[of] else other).setdefault(check, how)
+                    (came_to if counts[of] else other).setdefault((of, check), how)
                 over.setdefault(of, []).append(how in ("fine", "failed"))
             known |= {one for one, ended in over.items() if all(ended)}
     except (KeyError, TypeError) as error:
         raise AeError("GitHub gave an answer about main that ae doesn't understand.") from error
-    failed = [check for check, how in came_to.items() if how == "failed"]
+    failed = list(dict.fromkeys(check for (_, check), how in came_to.items() if how == "failed"))
     broken = f"{base.main} is broken: {_listed(failed)} failed there on GitHub." if failed else ""
-    return MainNow(broken, tuple(check for check, how in other.items() if how == "failed"))
+    return MainNow(broken, tuple(dict.fromkeys(check for (_, check), how in other.items() if how == "failed")))
 
 
 def _flat(one: Row) -> Row:

@@ -253,8 +253,8 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
         if seen:
             return (
                 f"Two people reviewed it before you, as it was in commit {seen}. Something changed since, and nobody but its "
-                f"builder saw that: `git diff {seen} {given['commit']}`. Review that, and what it does to the rest. It's merged "
-                f"without another look if you find nothing that must be fixed. All of the work is in `git diff {since}...{given['commit']}`: "
+                f"builder saw that: `git diff {seen} {given['commit']}`. Review that, and what it does to the rest. If you find "
+                f"nothing, it's merged as it is. All of the work is in `git diff {since}...{given['commit']}`: "
                 f"what isn't in there came from {into}. You're new to it, so look for yourself."
                 f"{_said_fixed(work)}"
             )

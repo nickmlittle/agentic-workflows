@@ -64,6 +64,7 @@ STATES = {
     "merge": "Approve the merge",
     "merged": "Merged and tidied up",
     "rip": '"Let her rip" is on: work goes on, and merges by itself',
+    "redmain": "The same, but main is broken, so you're asked before the merge",
     "ripped": "The same, once it merged by itself after one more look",
     "untidy": "Merged, but not all tidied up",
     "inbox": "Several things need you, in three projects",
@@ -250,7 +251,7 @@ class World:
         self.store = self.runner = None
         self.fast, self.held, self.over = True, threading.Event(), threading.Event()
         self.fails = {"fails": 1, "broken": 1, "fails3": 5}.get(state, 0)
-        self.serious = state in ("serious", "unread", "inbox", "tests", "back", "rip", "ripped")
+        self.serious = state in ("serious", "unread", "inbox", "tests", "back", "rip", "ripped", "redmain")
         self.once: set[str] = set()
         Made.runs_instead = True  # as Claude Code
         self.tools = {name: Made(self, name, label) for name, label in (("claude", "Claude Code"), ("codex", "Codex"))}
@@ -754,7 +755,11 @@ class Drives:
             return self.world.arrived()
         self.says("harbor-shop", "Is the plastic one ready to start?")
         self.question("work")
-        if state in ("rip", "ripped"):
+        if state == "redmain":  # this shop stays on the laptop, where nothing checks main by itself
+            from ae.service.merging import MainNow
+
+            self.runner.works.merging.how_main_is = lambda task: MainNow("main is broken: Tests / Everything failed there on GitHub.")
+        if state in ("rip", "ripped", "redmain"):
             self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "harbor-shop"), True)
         if state == "missing":  # since it was proposed
             self.world.tools["codex"].there = False
@@ -765,7 +770,7 @@ class Drives:
             self.question("permission")
         elif state in ("fails3", "out"):
             self.question("held")
-        elif state in ("merge", "inbox", "unread", "nochecks", "fine"):
+        elif state in ("merge", "redmain", "inbox", "unread", "nochecks", "fine"):
             self.question("merge")
         elif state == "several":
             self.question("merge")

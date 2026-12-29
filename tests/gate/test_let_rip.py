@@ -111,6 +111,11 @@ def test_a_press_that_comes_late_never_undoes_a_later_one(bench, ours):
     store.let_rip(its, True, store.state()["rips"][0]["id"])
     store.let_rip(its, False, seen)  # off always counts
     assert not store.ripping(its)
+    shown = store.state()["rips"][0]["id"]
+    store.let_rip(its, False, "x")  # on a page that still showed it as on, while a yes from another is on its way
+    with pytest.raises(AeError, match="since"):
+        store.let_rip(its, True, shown)
+    assert not store.ripping(its)
 
 
 def test_it_is_for_one_project(bench, ours):

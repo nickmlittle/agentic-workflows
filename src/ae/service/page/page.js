@@ -586,10 +586,12 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesign });
+designs.begin({ kept, go, goDesign, rips: (project) => rips(project) });
 rip.begin({ kept, tell, changed });
 switches.begin({ kept, tell, answer, send, changed });
-work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+/** Whether she rips there, or without a project whether she does anywhere. */
+const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
+work.begin({ rips, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

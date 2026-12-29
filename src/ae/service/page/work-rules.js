@@ -142,7 +142,8 @@ export function landed(work) {
   if (!merged?.passed) return list;
   const { data } = merged, { task } = work;
   if (byItself(work)) add('-', 'You weren\'t asked', 'you let her rip in this project');
-  else add('✓', `${short(merged.sha)} is the commit you approved`);
+  else if (work.decisions.some((one) => one.kind === 'merge' && one.about.sha === merged.sha && YES.includes(one.choices?.[0]))) add('✓', `${short(merged.sha)} is the commit you approved`);
+  else add('-', `${short(merged.sha)} was in ${task.agreed.into} already`, 'ae didn\'t merge it');
   if (sawFor(work, merged.sha)?.passed) add('✓', `It had passed all the tests${counts(sawFor(work, merged.sha)) ? `: ${counts(sawFor(work, merged.sha)).all}` : ''}`);
   add('✓', `Merged into ${task.agreed.into}`, [data.commit && data.commit !== merged.sha && `as ${short(data.commit)}`, data.pull && `pull request ${data.pull}`].filter(Boolean).join(', '));
   const { red = [] } = work.attempts.at(-1)?.said || {};
@@ -460,6 +461,8 @@ export function whyNotTell(work, stage, question, finished = false) {
 }
 /** What the owner said that nobody has done anything about, as the question tells it. */
 export const unheardIn = (decision) => unheard(decision.question);
+/** Why it doesn't go by itself though they let her rip, as the question tells it: `Works._in_the_way`. */
+const redIn = (question) => /(?:\S+ is broken: |ae can't tell whether \S+ is broken\. )[\s\S]*? ae looks again every \d+ minutes\./.exec(question)?.[0] || '';
 const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
 /** What changed up to one commit, and never what changed up to another. */
 export const onlyOf = (told, sha) => (!told || told.problem || told.to === sha ? told : { files: [], problem: `The work isn't at ${short(sha)} any more, so its files can't be shown here. You'll be asked again.` });
@@ -492,7 +495,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, unheard: unheard(decision.question.replace(answered, '')),
+    sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
     yes: plain ? { id: 'yes', name: `Merge ${sha}` } : null, no: { id: 'no', name: 'No, don\'t merge it' },

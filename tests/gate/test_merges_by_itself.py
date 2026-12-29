@@ -5,6 +5,7 @@ from outside import on_main
 from simulated_work import MUST
 
 from ae.rules import decisions, workflow
+from ae.service import merging
 from ae.service.work import MAIN_AGAIN
 
 pytestmark = pytest.mark.night_on_windows
@@ -63,13 +64,30 @@ def test_the_yes_to_the_work_is_still_the_owners(world):
 
 
 @LANDS
-def test_turning_it_on_answers_an_open_question_about_a_merge(world, lands):
+def test_what_waited_for_the_owner_before_it_was_on_still_does(world, lands):
     world.at("merge", lands)
-    asked = world.question("merge")["id"]
+    before, asked = world.main(), world.question("merge")["id"]
     rips(world)
+    goes(world)
+    assert world.main() == before and world.question("merge")["id"] == asked
+    world.answer("merge", "yes")
     world.goes_on()
-    world.is_merged_once(world.work.stages[-1]["sha"])
-    assert world.store.decision(asked)["state"] == "withdrawn" and not merges_asked(world)
+    assert world.work.task["state"] == "done" and not workflow.merged_by_itself(world.work)  # it's their own yes
+
+
+def ready(world, lands="laptop"):
+    """With it on, just before it would merge by itself. The last review is still to come."""
+    world.at("agreed", lands)
+    rips(world)
+    really = world.reviews
+
+    def reviews(session, stage):
+        if stage == "second review":
+            world.last_review = True
+        really(session, stage)
+
+    world.reviews = reviews
+    return world
 
 
 @LANDS
@@ -123,10 +141,10 @@ def test_turned_off_while_a_reviewer_is_got_ready_that_one_has_no_network(world)
 
 def test_turned_off_while_github_checks_the_merge_stops(world, github):
     """It's looked at again right before what can't be taken back."""
-    world.at("merge", "github")
+    ready(world, "github")
     before = world.main()
     github.each_look = [lambda: None, lambda: rips(world, False)]
-    rips(world)
+    world.answer("work", "yes")
     goes(world)
     assert world.main() == before and github.merges == 0 and world.question("merge")
 
@@ -193,10 +211,11 @@ def test_a_file_that_may_hold_a_secret_holds_it(world):
 
 
 def test_what_no_agent_heard_holds_it(world):
-    world.at("merge")
+    ready(world)
     before = world.main()
-    world.works._not_heard = lambda work: ([{"text": "Wait, not like that"}], [])
-    rips(world)
+    really = world.works._in_the_way
+    world.works._in_the_way = lambda *given: (setattr(world.works, "_not_heard", lambda work: ([{"text": "Wait, not like that"}], [])), really(*given))[1]
+    world.answer("work", "yes")
     world.goes_on()
     assert world.main() == before and "Wait, not like that" in world.question("merge")["question"]
 
@@ -237,12 +256,13 @@ def test_after_two_more_looks_that_found_something_the_owner_is_asked(world):
 
 
 def test_what_is_new_on_main_comes_in_and_is_checked_first(world, github, git, origin):
-    world.at("merge", "github")
+    ready(world, "github")
+    world.answer("work", "yes")
+    world.begins()
     colleague = world.home / "colleague"
     git("clone", "-q", str(origin), str(colleague), cwd=world.home)
     world.commit(colleague, "other.txt", "new\n")
     git("push", "-q", cwd=colleague)
-    rips(world)
     world.goes_on()
     sha = world.work.stages[-1]["sha"]
     assert world.work.seen("main")["sha"] == sha and world.work.seen("checks", sha=sha)["passed"]
@@ -277,8 +297,9 @@ RED, FINE, GOING, CUT = "FAILURE", "SUCCESS", None, "CANCELLED"
     ([[on_main(RED, "odd.yml")]], True), ([[on_main(RED, "gone.yml")]], True), ([[{"__typename": "StatusContext", "context": "x", "state": "FAILURE"}]], True),
     ([[on_main(FINE), on_main(RED, name="Lint")]], True), ([[on_main(FINE, "other.yml", "Other")], [on_main(RED)]], True),
     ([[on_main(FINE, "other.yml", "Other")], [on_main(FINE)], [on_main(RED)]], False), ([[on_main(FINE, name="New")], [on_main(RED, name="Old")]], False),
+    ([[on_main(FINE)], [{**on_main(RED, "odd.yml"), "checkSuite": {"workflowRun": {"workflow": {"name": "checks", "resourcePath": "/a/odd.yml"}}}}]], True),
 ], ids=["red", "green", "no commits", "no checks", "going after red", "going after green", "mended", "cut off after red", "cut off after green",
-        "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two", "red, and it didn't run since", "mended, and it didn't run since", "that job is gone"])
+        "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two", "red, and it didn't run since", "mended, and it didn't run since", "that job is gone", "another file with the same names"])
 def test_main_is_broken_if_what_also_runs_for_pull_requests_failed_there(world, workflows, github, main, broken):
     world.at("merge", "github")
     workflows()
@@ -289,10 +310,10 @@ def test_main_is_broken_if_what_also_runs_for_pull_requests_failed_there(world, 
 
 
 def test_nothing_merges_by_itself_while_main_is_broken_and_it_goes_on_once_that_is_mended(world, workflows, github):
-    world.at("merge", "github")
+    ready(world, "github")
     github.main, github.rollup = [[on_main(RED)]], [on_main(FINE)]
     before = world.main()
-    rips(world)
+    world.answer("work", "yes")
     goes(world)
     asked = world.question("merge")
     assert world.main() == before and "main is broken" in asked["question"]
@@ -306,21 +327,81 @@ def test_nothing_merges_by_itself_while_main_is_broken_and_it_goes_on_once_that_
 
 
 def test_main_that_breaks_while_github_checks_holds_it_too(world, github):
-    world.at("merge", "github")
+    ready(world, "github")
     before = world.main()
     github.each_look = [lambda: setattr(github, "main", [[on_main(RED)]])]
-    rips(world)
+    world.answer("work", "yes")
     goes(world)
     assert world.main() == before and "main is broken" in world.question("merge")["question"]
 
 
-def test_if_github_cannot_say_how_main_is_nothing_merges(world, github):
-    world.at("merge", "github")
+@pytest.mark.parametrize("when", ["from the start", "at the last moment"])
+def test_if_github_cannot_say_how_main_is_nothing_merges_until_it_can(world, github, when):
+    ready(world, "github")
     before = world.main()
-    github.down = "api graphql"
-    rips(world)
+    if when == "from the start":
+        github.down = "api graphql"
+    else:
+        github.each_look = [lambda: setattr(github, "down", "api graphql")]
+    world.answer("work", "yes")
     goes(world)
-    assert world.main() == before and "can't tell" in world.question("merge")["question"]
+    assert world.main() == before and "can't tell" in world.question("merge")["question"] and not world.work.task["held"]
+    github.down = ""
+    world.now += MAIN_AGAIN + 1
+    world.goes_on()
+    world.is_merged_once(world.work.stages[-1]["sha"])
+
+
+def test_an_answer_that_comes_while_ae_looks_at_main_counts(world, github):
+    ready(world, "github")
+    github.main = [[on_main(RED)]]
+    world.answer("work", "yes")
+    world.goes_on()
+    asked, really = world.question("merge")["id"], world.works._in_the_way
+
+    def meanwhile(lane, work):
+        world.store.answer(asked, ["first"], "Paint it green")
+        world.works._in_the_way = really
+        return "main is broken in another way.", ()
+
+    world.works._in_the_way = meanwhile
+    world.now += MAIN_AGAIN + 1
+    world.goes_on()
+    assert world.store.decision(asked)["state"] == "answered"
+    assert [one["name"] for one in world.work.stages if one["name"].startswith("changes")] == ["changes 1"]
+
+
+def test_stopped_by_the_owner_at_the_last_moment_it_stops(world, github, monkeypatch):
+    ready(world, "github")
+    before, really = world.main(), merging._how_main_is
+    looks = []
+
+    def how(*given):
+        looks.append(given)
+        if len(looks) == 2:  # right before the merge
+            world.store.hold(world.task, "You stopped it.")
+        return really(*given)
+
+    monkeypatch.setattr(merging, "_how_main_is", how)
+    world.answer("work", "yes")
+    world.goes_on()
+    assert len(looks) == 2 and world.main() == before and github.merges == 0
+
+
+def test_turned_off_while_a_last_look_is_got_ready_it_asks(world):
+    ready(world)
+    world.finds = [[MUST], [MUST], []]
+    really = world.works.merging.catch_up
+
+    def catch_up(task):
+        if world.work.stage["name"] == "done":
+            rips(world, False)
+        return really(task)
+
+    world.works.merging.catch_up = catch_up
+    world.answer("work", "yes")
+    world.goes_on()
+    assert [one["kind"] for one in world.open_questions()] == ["merge"] and not world.work.task["held"]
 
 
 def test_a_red_night_is_told_with_the_merge_and_holds_nothing_up(world, workflows, github):
