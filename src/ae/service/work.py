@@ -886,7 +886,7 @@ class Works:
         if copy:
             more = [going.about_copy(copy.tests_run), *more]
         makes = merging.room(task) if stage["plan"]["role"] == workflow.DESIGNER else ()
-        asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
+        asked = going.asked_to_go_on(work, more) if before else going.asked(work, more, workers.is_judged(self.tool(stage["plan"]["tool"]), stage["plan"]["role"]))
         chosen = work.task["agreed"].get("design")
         design = designs.read(self.store, chosen["set"], chosen["key"]) if chosen else b""  # or nobody begins
         attempt = self.store.start(task, work.sha, before, told=workflow.code_of(work.task))
@@ -1378,7 +1378,7 @@ class Team(Runner):
             there = tool.find() is not None
             found.append({"name": name, "label": tool.label, "there": there,
                           "install": "" if there else tool.how_to_install, "not_held": workers.not_held(tool),
-                          **_offered(name),
+                          "goes_online": workers.is_judged(tool, workflow.BUILDER), **_offered(name),
                           "usual": {role: vars(usual_choice(name, role)) for role in workflow.AGENTS}})
         return found
 

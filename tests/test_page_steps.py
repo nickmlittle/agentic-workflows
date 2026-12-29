@@ -9,6 +9,7 @@ from test_page_rules import NODE
 from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question, r, saw, work
 
 from ae import sessions
+from ae.rules import worker
 from ae.rules.counting import Counting
 from ae.service import work as engine
 from ae.sessions import claude
@@ -282,7 +283,7 @@ def refusals():
     for name in ("claude.py", "never.py"):
         text = (Path(sessions.__file__).parent / name).read_text(encoding="utf-8")
         words |= set(re.findall(r'"((?:You can\'t|You only read|You run nothing|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
-    return words
+    return words | {worker.NOT_JUDGED}
 
 
 def test_the_page_knows_each_way_in_which_ae_refuses_something():

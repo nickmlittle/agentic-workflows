@@ -71,6 +71,12 @@ def command(text: str, at: str, folders: Sequence[Path], powershell: bool = Fals
     return Held(asks=_asks(found.names, found.sure))
 
 
+def surely(text: str, at: str, folders: Sequence[Path], powershell: bool = False) -> str:
+    """What a command would surely show, for one that's told no. Empty if there's nothing, or ae can't be sure."""
+    found = shows.command(text, at, _Files(folders), powershell)
+    return _some(found.names) if found.names and found.sure else ""
+
+
 def reading(path: str, at: str, folders: Sequence[Path]) -> Held:
     """With its own tool for that."""
     try:

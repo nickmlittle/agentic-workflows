@@ -7,6 +7,7 @@ and nothing is saved here: whoever starts one is told all that happens, and keep
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -20,7 +21,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, going, secrets, worker
-from ae.service import pythons, shut
+from ae.service import pythons, shown, shut
 from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
@@ -90,9 +91,21 @@ class Outcome(sessions.Event):
     session: str = ""  # to go on with it, if there's a conversation
 
 
+def is_judged(tool: sessions.SessionTool, role: str) -> bool:
+    """Whether the tool judges by itself what this one runs, in place of a sandbox. Then it may go online too."""
+    return role == worker.BUILDER and tool.judges and bool(tool.no_sandbox())
+
+
 def not_held(tool: sessions.SessionTool) -> str:
     """What no sandbox keeps a worker of this tool from, on this system. For the owner to read."""
     why = tool.no_sandbox()
+    if is_judged(tool, worker.BUILDER):
+        return (
+            f"{why} So nothing holds what a worker runs to its folder. {tool.label}'s own auto mode judges each command of a "
+            "builder, as when you run it yourself, and the builder may go online. ae only refuses to push, merge or change "
+            "main, and to show files that usually hold secrets. If auto mode isn't on, ae goes by how a command is written, and "
+            "asks you about the rest. A command that runs can do what you can."
+        )
     return why and (
         f"{why} So what a worker runs isn't held to its folder: ae only goes by how a command is written, and asks "
         "you about the rest. A command you say yes to can do what you can."
@@ -216,7 +229,7 @@ class Worker:
             gets.append(sessions.Tool(
                 "tick", "Say that you're done with one of the findings you were given, right after you are. Then go on.",
                 worker.TICK, job.ticks, "ticks", "finding"))
-        start = _start(job, temporary, *gets, held=not tool.no_sandbox())
+        start = _start(job, temporary, *gets, held=not tool.no_sandbox(), judges=tool.judges)
         if job.design:
             (its,) = start.limits.may_read  # each try has a copy of its own, so no agent before it can have changed this one
             its.write_bytes(job.design)
@@ -342,9 +355,11 @@ class Worker:
 # What it starts with.
 
 
-def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -> sessions.Start:
-    """`held` is whether the tool has a sandbox on this system."""
+def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, judges: bool = False) -> sessions.Start:
+    """`held` is whether the tool has a sandbox on this system, and `judges` whether it can judge what runs without one."""
     folder = job.folder.resolve()
+    judged = judges and not held and job.role == worker.BUILDER
+    network = job.network or judged
     writes, keeps = _places(folder) if job.role == worker.BUILDER else ((), ())
     # Its folder, and for a reviewer in a copy also the worktree, where links in the copy lead.
     folders = (folder, *([job.copy_of.resolve()] if job.copy_of else []))
@@ -368,7 +383,7 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
         # Not in its temporary folder, as tests make such files. On Windows that's in the home folder, and
         # Codex goes through all of these each time there.
         hides_in=(*folders, *(one.parent for one in shared), *(() if WINDOWS else (Path.home(),))),
-        network=job.network,
+        network=network,
         localhost=job.role == worker.BUILDER,  # as a project's tests can start a server and talk to it
     )
 
@@ -387,20 +402,38 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
             job.role, command, job.standing, lambda place: box.may_read(folder / place), called,
             made_from, powershell)
 
+    def refused(command: str, powershell: bool = False, begins: str = "") -> str:
+        at = Path(begins or folder)
+        if worker.changes_main(command, lambda *places: _is_in_main(at, places, folder, shared[0])):
+            return worker.NOT_MAIN
+        # Not those in the home folder: the tool's own rules have them.
+        found = shown.surely(command, str(at), [*folders, *(one.parent for one in shared if one.name == ".git")], powershell)
+        return worker.stays_shut(found) if found else ""
+
     never = worker.never(job.role, job.merges)
-    back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
+    back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, network)]
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
-        permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges, held, stand), tools=gets,
+        permissions="auto" if judged else "ask",  # whatever the owner's settings say
+        instructions=worker.told(job.role, network, job.merges, held, stand, judged), tools=gets,
         limits=sessions.Limits(
             edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
-            runs=job.role != worker.DESIGNER, may_read=handed),
-        env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
+            runs=job.role != worker.DESIGNER, may_read=handed,
+            judged=sessions.Judged(refused, worker.NOT_JUDGED, job.network) if judged else None),
+        env={**_environment(temporary, network, cache_of(folder) if job.role == worker.BUILDER else temporary),
              **_found_first(job.python_path)},
         without=[name for name in back if not worker.is_a_proxy(name)],
         not_for_commands=[name for name in back if worker.is_a_proxy(name)],
     )
+
+
+def _is_in_main(at: Path, places: Sequence[str], folder: Path, common: Path) -> bool:
+    """Whether a shell in `at` that goes to these, one after another, is then in the project's main folder."""
+    for place in places:
+        drive = re.match(r"/([A-Za-z])(?=/|$)", place) if WINDOWS else None  # as Git Bash writes it
+        at = at / (f"{drive[1]}:/{place[3:]}" if drive else place)
+    at = at.resolve()
+    return common.name == ".git" and folder not in (at, *at.parents) and common.parent in (at, *at.parents)
 
 
 def _drawn(job: Job, folder: Path) -> list[Path]:

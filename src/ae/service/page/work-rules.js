@@ -213,6 +213,7 @@ export const REFUSED = {
   'You can\'t do that here, and nobody can allow it.': 'Its AI tool asked before it did this, and ae never says yes to that by itself.',
   'You can\'t do that yourself.': 'No agent may do that, such as merging or pushing.',
   'You can\'t change that file.': 'This work may not change that file.',
+  'You can\'t run that as it is, as Claude Code\'s auto mode isn\'t on here.': 'Claude Code\'s own auto mode isn\'t on here, such as for this model or as a company turned it off. So ae goes by how a command is written, and asks you about the rest.',
   'You can\'t read that.': 'That\'s shut for whoever works on this.',
   'A helper can only work here, without `isolation`.': 'A helper may only work in the same folder.',
   'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',

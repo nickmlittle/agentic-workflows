@@ -415,12 +415,37 @@ class Claude(Agent):
             if not re.fullmatch(one["matcher"], tool):
                 continue
             id = str(uuid.uuid4())
-            told = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": str(Path(self.folder or ".", self.at).resolve())}
+            told = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "permission_mode": self.mode(),
+                    "cwd": str(Path(self.folder or ".", self.at).resolve())}
             said = self.ask(id, lambda: self.put({"type": "control_request", "request_id": id, "request": {
                 "subtype": "hook_callback", "callback_id": one["hookCallbackIds"][0], "input": told, "tool_use_id": action}}))
             said = said.get("hookSpecificOutput", {})
             return said.get("permissionDecision", "allow"), said.get("permissionDecisionReason", "")
         return "allow", ""
+
+    def mode(self):
+        """It says `auto` as it begins also if it can't, and goes on without."""
+        wanted = self.args[self.args.index("--permission-mode") + 1]
+        return "default" if wanted == "auto" and (Path.home() / "no-auto").exists() else wanted
+
+    in_a_row = 0  # blocked by its own judge
+
+    def judged(self, id, command):
+        """In auto mode: whether it runs. Its judge blocks what begins with `risky`, and has someone asked from the third in a row on."""
+        given = {"command": command, "description": "Try it"}
+        how, why = self.hooked("Bash", given, id)
+        if how == "allow" and self.mode() == "auto":
+            self.in_a_row = self.in_a_row + 1 if command.startswith("risky") else 0
+            if self.in_a_row < 3:
+                how, why = ("deny", "Blocked by the judge") if self.in_a_row else (how, why)
+            else:
+                how, why = "ask", f"{self.in_a_row} consecutive actions were blocked."
+        if how == "ask":
+            answer = self.may("Bash", given, id, decision_reason=why)
+            how, why = answer["behavior"], answer.get("message", "")
+        if how == "deny":
+            self.used_it(id, why, bad=True)
+        return how == "allow"
 
     def do_look(self, command):
         """A command that only looks. Without a word from its hooks it's run unasked."""
@@ -454,6 +479,8 @@ class Claude(Agent):
                 return True
             self.used_it(id, "Permission denied", bad=True)
             return False
+        if self.args[self.args.index("--permission-mode") + 1] == "auto" and self.its_hooks:
+            return self.judged(id, command)
         answer = self.may("Bash", {"command": command, "description": "Try it"}, id)
         if answer["behavior"] == "allow":
             assert answer["updatedInput"]["command"] == command

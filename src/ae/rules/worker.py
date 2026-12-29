@@ -17,6 +17,16 @@ NEVER = {
     REVIEWER: lead.NEVER,
     DESIGNER: lead.NEVER,  # it doesn't commit either: ae takes exactly the files that it was asked for
 }
+# What moves a branch without going to it. For one whose tool judges what it runs: elsewhere a sandbox or a question holds it.
+MOVES_A_BRANCH = (
+    "git update-ref *", "git symbolic-ref * *", "git fetch * *:*",
+    *(f"git branch {does} *" for does in "-f -m -d -c --force --move --delete --copy".split()),
+)
+# How a command goes to another folder, or has git work there.
+GOES_TO = re.compile(r"""
+    (?:(?<![\w./-])(?i:cd|pushd|chdir|sl|set-location(?:[ \t]+-(?:literal)?path)?)[ \t]+ | (?<!\S)(?:-C[ \t]+|(?:--git-dir|--work-tree)(?:=|[ \t]+)))
+    (?:"([^"\n]+)" | '([^'\n]+)' | ([^\s;&|"'()]+))
+""", re.VERBOSE)
 MERGES_HERE = ("git merge *", "git -* merge *")  # into the branch it's on
 # What sets up an AI tool in a project. It can make one run something, and not in a sandbox.
 SETS_UP_TOOLS = (".claude", ".codex", ".agents", ".mcp.json")
@@ -275,6 +285,23 @@ same goes for rarer options, such as in `grep -C 3 "runs" model.js` or `git log 
 - These don't: `cd docs && ls`, so name the path instead, as in `ls docs`. `grep -rn "star" .` or `--include`, as that opens every file: \
 use your own search or `git grep`. Nor does a `*` without quotes, `$(...)`, `>`, or a path that begins elsewhere. Only a file that ae \
 gave you can be read by its whole path: write that just as you got it, in quotes."""
+# For one whose tool judges what it runs.
+JUDGED = """No sandbox holds what you run here. Your tool's own auto mode judges each command, and nobody has to say yes to it. So run what the \
+work needs, and:
+
+- If a command is refused, go on in another way that's fine, or leave it and say so in your report. ae itself refuses to push, to merge, to change \
+main or another branch, and to show a file that usually holds a secret.
+- Stay in this folder with all that you write or delete. Your temporary folder is fine too.
+
+If ae ever says that auto mode isn't on here, this counts from then on:
+"""
+NOT_JUDGED = (
+    "You can't run that as it is, as Claude Code's auto mode isn't on here. Nothing was run. From now on ae goes by how a command is written, "
+    "as your instructions say for that. So write it in a way that goes by itself, if there's one. If you need exactly this one, run it once "
+    "more, and the owner is asked.")
+NOT_MAIN = (
+    "You can't do that yourself. It would change main or another branch, and ae does that once the owner has agreed. Nothing was run. Commit "
+    "on the branch you're on, in your own folder.")
 UNHELD_FOR = {
     BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
               "more": """
@@ -301,9 +328,10 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = ()) -> str:
+def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), judged: bool = False) -> str:
     """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
-    which ones the owner has a standing yes for, as another way to write one would be asked about."""
+    which ones the owner has a standing yes for, as another way to write one would be asked about. `judged` is whether
+    its tool should judge them. That only shows once it's at work, so it's told both."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
@@ -312,6 +340,8 @@ def told(role: str, network: bool, merges: bool = False, held: bool = True, stan
         ways = [commands.ways_to_write(one) for one in dict.fromkeys(standing)]
         more += "\n- " + WRITE_IT_SO.format(these=", ".join(
             f"`{bash}`" + "".join(f" (in PowerShell: `{one}`)" for one in others) for bash, *others in ways))
+    if judged:
+        more = f"\n\n{JUDGED}{more}"
     return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}"
 
 
@@ -331,6 +361,21 @@ def is_kept_back(name: str, value: str, network: bool) -> bool:
     variables, so those are replaced instead.
     """
     return is_a_key(name, value) and not name.startswith("GIT_CONFIG_") or is_a_proxy(name) and not network
+
+
+def changes_main(command: str, is_in_main: Callable[..., bool]) -> bool:
+    """Whether a plainly written command would change main or another branch. `is_in_main` tells it of the folders that a
+    shell goes to, one after another, whether that ends in the project's main folder."""
+    if commands.is_one_of(command, MOVES_A_BRANCH):
+        return True
+    places = ["".join(found) for found in GOES_TO.findall(command)]
+    there = any(is_in_main(*places[:count]) for count in range(len(places) + 1))
+    return there and commands.is_one_of(command, (*commands.COMMITTING, *commands.CHANGING))
+
+
+def stays_shut(names: str) -> str:
+    return (f"You can't read that. It would show what's in {names}, which ae keeps shut, as by its name it may hold a secret. Nothing was "
+            "run. Leave that out, such as with your own search or `git grep`, or do without.")
 
 
 def needs_no_yes(
