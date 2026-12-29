@@ -5,12 +5,14 @@ import * as api from './api.js';
 import { $, button, fresher, h, marked, prose, redraw, remember, remembered, say, small, ui } from './kit.js';
 import { many } from './rules.js';
 import * as rules from './design-rules.js';
+import { olds } from './prototypes.js';
 import { fact, facts, sec } from './work.js';
 
 const SILENT = 10000; // ms without a word, after which it counts as not opened
 const RETRY = 1500; // ms, as for the page itself
 const KEYS = 250; // ms between two looks at who has the keyboard
 const LOOKED = 'ae-looked', MOST_LOOKED = 100; // designs whose ticks are kept in this browser
+const MOST_BESIDE = 3; // designs side by side
 const wide = matchMedia('(min-width: 1200px)');
 
 let page; // from page.js
@@ -23,8 +25,8 @@ const looked = remembered(LOOKED, {});
 const untold = new Map(); // design -> how it went, until ae has taken it
 const takers = new Set(); // designs that took the keyboard in the talk. They don't run there again
 
-const sets = () => [...page.kept.design_sets.values()];
-const setOf = (id) => page.kept.design_sets.get(id);
+const sets = () => [...page.kept.design_sets.values(), ...olds.values()];
+export const setOf = (id) => page.kept.design_sets.get(id) || olds.get(id);
 const newestOf = (set) => rules.newest(sets(), set);
 const FINE = ['opening', 'opened'];
 /** Why it doesn't open, or null if nothing says that. A failure that ae kept counts until the design said that it
@@ -37,7 +39,8 @@ function wrongWith(set, key) {
 }
 const badIn = (set) => set.designs.filter((one) => wrongWith(set, one.key)).length;
 const toTry = (set) => rules.toTry(set, badIn(set));
-const beside = (set) => view.side && wide.matches && set.designs.length > 1;
+const canStand = (set) => wide.matches && set.designs.length > 1 && set.designs.length <= MOST_BESIDE;
+const beside = (set) => view.side && canStand(set);
 
 /* ---- a design in its frame ---- */
 
@@ -49,7 +52,7 @@ async function mount(holder, set, one, thumb) {
   verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' });
   follow();
   let told;
-  try { told = await api.get('design', { set: set.id, key: one.key }); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
+  try { told = await (set.before ? api.get('prototype', { project: set.project, place: one.place }) : api.get('design', { set: set.id, key: one.key })); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
   if (lives.get(holder) !== live) return; // it was closed or opened anew meanwhile
   if (told.problem) { became(live, 'gone', told.problem); return; }
   // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
@@ -88,9 +91,9 @@ function became(live, how, words = '') {
   verdicts.set(id, { how, words });
   clearTimeout(live.timer);
   if (!FINE.includes(how)) { live.frame?.remove(); live.frame = null; }
-  // ae keeps it with this version. What it said itself of a file, it knows already
+  // ae keeps it with this version, but for one from before. What it said itself of a file, it knows already
   const kept = one.key in (setOf(set.id) || set).failed || untold.has(id);
-  if (how === 'opened' ? kept : how !== 'gone') pass(id, { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words });
+  if (!set.before && (how === 'opened' ? kept : how !== 'gone')) pass(id, { set: set.id, key: one.key, opened: how === 'opened', words: KEPT[how] || words });
   if (!FINE.includes(how) && was !== how && !live.thumb) say(`${rules.called(set, one)} doesn't open.`);
   follow();
 }
@@ -170,7 +173,7 @@ const seg = (label, list, on, pick) => h('div', { class: 'seg', role: 'group', '
 function drawTools(set, one) {
   const several = set.designs.length > 1, two = beside(set), all = rules.versions(sets(), set);
   return [several && !two && seg('Design', set.designs.map((each) => [each.key, h('span', {}, h('b', {}, each.key), h('span', { class: 'long' }, ` ${each.name}`)), wrongWith(set, each.key) && h('span', { class: 'mark bad' }, ' !', h('span', { class: 'unseen' }, ' doesn\'t open'))]), one.key, (key) => show(key)),
-    several && wide.matches && button(view.side ? 'One at a time' : 'Side by side', press(() => { view.side = !view.side; view.sheet = false; }), 'plain', { 'data-f': 'side' }), // the same button in the same place, there and back
+    several && canStand(set) && button(view.side ? 'One at a time' : 'Side by side', press(() => { view.side = !view.side; view.sheet = false; }), 'plain', { 'data-f': 'side' }), // the same button in the same place, there and back
     two && view.size === 'laptop' && h('p', { class: 'muted', id: 'tiny' }),
     all.length > 1 && h('label', { class: 'vers' }, h('span', { class: 'unseen' }, 'Version'), h('select', { 'data-f': 'vers', onchange: (e) => show(one.key, e.target.value) }, all.map((each) => h('option', { value: each.id, selected: each === set }, `Version ${each.version}${each === all.at(-1) && !small.matches ? ', newest' : ''}`)).reverse())),
     h('span', { class: 'gap' }), seg('Size', [['phone', 'Phone'], ['laptop', 'Laptop']], view.size, (size) => press(() => { view.size = size; })()),
@@ -220,22 +223,24 @@ function tick(set, one, i) {
     drawTrying();
   } }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', {}, one.look[i])));
 }
+/** One that ae doesn't keep. Nobody wrote down what's good about it, or what to look at. */
+const drawBefore = (set, one) => [h('p', { class: 'muted' }, `${set.why}.`), h('p', { class: 'muted' }, 'It\'s from the project itself: ', h('code', {}, one.file), `, as commit ${one.sha.slice(0, 7)} has it. It's shown without the files beside it. What you do in it isn't kept, and changes nothing.`)];
 function drawAbout(set, one) {
   const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
   const goOn = !others ? '' : ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.`;
   return [last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(one.key, last.id))),
     h('h3', { class: 'head' }, rules.called(set, one), set.pick === one.key && h('span', { class: 'tag' }, 'the lead\'s pick')),
-    prose(wrong ? `It doesn't open.${goOn}` : one.line),
-    facts(fact('+', '', h('span', { class: 'unseen' }, 'Good: '), one.good), fact('−', '', h('span', { class: 'unseen' }, 'Bad: '), one.bad)),
+    (wrong || one.line) && prose(wrong ? `It doesn't open.${goOn}` : one.line),
+    set.before ? drawBefore(set, one) : facts(fact('+', '', h('span', { class: 'unseen' }, 'Good: '), one.good), fact('−', '', h('span', { class: 'unseen' }, 'Bad: '), one.bad)),
     set.says && (!set.pick || set.pick === one.key) && h('p', { class: 'muted' }, `The lead: "${set.says}"`),
     two && h('p', { class: 'muted' }, 'About the others: ', set.designs.filter((each) => each !== one).map((each) => [button(rules.called(set, each), () => show(each.key)), ' '])),
-    h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
-    sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`))];
+    set.before ? went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.') : h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
+    !set.before && sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`))];
 }
 const projectOf = (set) => { const chat = page.kept.conversations.get(set.conversation); return page.kept.projects.get(chat?.project)?.name || 'The project'; };
 function drawDock(set, one) {
   if (!small.matches && !beside(set)) return null; // it stands beside the design
-  return [h('p', { class: 'muted' }, `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' })];
+  return [h('p', { class: 'muted' }, set.before ? `${set.why}.` : `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' })];
 }
 
 /** How large each one is. Its frame has the width of a phone or laptop, and is made smaller to fit. */
@@ -279,7 +284,7 @@ export function follow(all) {
   if (all && !ui.down) for (const { holder, set, one, thumb, how } of [...lives.values()]) if (how === 'down') mount(holder, set, one, thumb);
 }
 
-const leave = () => { const { set } = now(), id = `d${set.id}`, { key } = ui.design; view.whole = false; page.go(set.conversation); (document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
+const leave = () => { const { set } = now(), id = `d${set.id}`, { key, list } = ui.design; view.whole = false; page.go(set.conversation); (page.backTo(set, list) || document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
 /** Escape: out of the whole window first, and then back to the talk. A design has the keys while it's used. */
 export function key(e) {
   if (e.key !== 'Escape' || document.activeElement?.tagName === 'SELECT') return;

@@ -101,6 +101,7 @@ STATES = {
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
     "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
+    "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. Press prototypes at the top of recipe-box",
     "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
@@ -217,6 +218,16 @@ SETS = {  # for each version its designs, the pick, and what the lead says
     "unopened": [(("aisles", "broken", "gone"), "A", "A is closest to how you shop.")],
     "hostile": [(("hostile",), "", "")],
 }
+# In `prototypes`, from before: the folder, what it's called, the designs of each version, and the ticket's status. The third is only
+# on a branch, and a ticket that's open goes by the second
+FROM_BEFORE = [
+    ("docs/drawings/1-shopping-list", "The shopping list, by aisle", (("aisles",), ("aisles-2",)), "in progress"),
+    ("docs/drawings/2-week-of-meals", "A week of meals", (("meals", "one-by-one"),), "done"),
+    ("docs/drawings/3-one-at-a-time", "", (("one-by-one",),), "ready"),
+    ("docs/drawings/4-print-it", "A recipe on paper", (("aisles",),), "done"),
+    ("docs/drawings/5-share-it", "", (("broken",),), "dropped"),
+    ("drawings/sketches", "The first sketches", (("meals",),), ""),
+]
 COMMAND = "npx playwright install chromium"
 # In `several`, besides the plastic one: the project, the title, what it changes, and whether its builder asks something.
 SEVERAL = [
@@ -684,6 +695,29 @@ def show_designs(store, talk: str, folder: Path, state: str) -> list[dict]:
     return kept
 
 
+def show_from_before(folder: Path) -> None:
+    """As designers in a terminal left them: only files in git, and tickets."""
+    store = tickets.open_store("recipe-box", settings.ProjectSettings(local_main="main"))
+    for path, title, versions, status in FROM_BEFORE:
+        on_branch = path.endswith("at-a-time")
+        if on_branch:
+            git(folder, "checkout", "-qb", "3-one-at-a-time")
+        (folder / path).mkdir(parents=True)
+        for number, files in enumerate(versions, 1):
+            for letter, file in zip("ab" if len(files) > 1 else ("",), files):
+                shutil.copyfile(REPO / "scripts" / "designs" / f"{file}.html", folder / path / f"v{number}{letter}.html")
+        if title:
+            (folder / path / "index.html").write_text(f"<!doctype html><title>{title}</title><iframe></iframe>\n", encoding="utf-8")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-qm", f"Drawings: {title or path}")
+        if on_branch:
+            git(folder, "checkout", "-q", "main")
+        if status:
+            made = store.new(tickets.Draft(f"Try it: {title or path}", status="ready"))
+            store.drop(made.id, "Nobody shares one.") if status == "dropped" else store.set_status(made.id, status)
+    store.new(tickets.Draft("Plan a week of meals", text="As agreed: `docs/drawings/2-week-of-meals/v1a.html`.", status="ready"))
+
+
 class Drives:
     """Does what the owner would, up to the state that was asked for."""
 
@@ -744,7 +778,10 @@ class Drives:
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
         if state in SETS:
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", state)
-        if state in ("none", "off", *SETS):
+        if state == "prototypes":
+            show_from_before(self.own / "projects" / "recipe-box")
+            show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", "designs")
+        if state in ("none", "off", "prototypes", *SETS):
             return self.world.arrived()
         if state in SWITCHES:
             self.says("harbor-shop", "I'd like to have work built in this project.")

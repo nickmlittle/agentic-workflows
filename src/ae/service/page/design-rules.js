@@ -1,22 +1,23 @@
 // What the page makes of the sets of designs that ae keeps, and of the one word it takes from a design. It touches
 // nothing: no page, no network and no clock.
 
-export const NUM = ['None', 'One', 'Two', 'Three'];
+const NUM = ['None', 'One', 'Two', 'Three'];
+const num = (n) => NUM[n] || String(n); // there can be more from before
 const WORDS = 300; // letters
 
 /** Every version of this set, the first one first. */
-export const versions = (sets, set) => [...sets].filter((one) => one.conversation === set.conversation && one.name === set.name).sort((a, b) => a.version - b.version);
+export const versions = (sets, set) => [...sets].filter((one) => one.conversation === set.conversation && one.name === set.name && one.before === set.before).sort((a, b) => a.version - b.version);
 export const newest = (sets, set) => versions(sets, set).at(-1);
 export const designOf = (set, key) => set.designs.find((one) => one.key === key) || set.designs.find((one) => one.key === set.pick) || set.designs[0];
-/** What one is called. A letter says nothing where there's only one. */
-export const called = (set, one) => (set.designs.length > 1 ? `${one.key}. ${one.name}` : one.name);
+/** What one is called. A letter says nothing where there's only one. One from before may have nothing else. */
+export const called = (set, one) => (set.designs.length < 2 ? one.name : one.name ? `${one.key}. ${one.name}` : `Design ${one.key}`);
 export const idOf = (set, key) => `${set.id}/${key}`;
 
 /** What a set comes down to: how many there are to try. `bad` is how many don't open. */
 export function toTry(set, bad = 0) {
   const all = set.designs.length, good = all - bad;
-  if (!bad) return all === 1 && set.version > 1 ? `Version ${set.version} to try` : `${NUM[all]} to try`;
-  return good ? `${NUM[good]} to try, and ${NUM[bad].toLowerCase()} that ${bad === 1 ? 'doesn\'t' : 'don\'t'} open` : all === 1 ? 'It doesn\'t open' : 'None of them opens';
+  if (!bad) return all === 1 && set.version > 1 ? `Version ${set.version} to try` : `${num(all)} to try`;
+  return good ? `${num(good)} to try, and ${num(bad).toLowerCase()} that ${bad === 1 ? 'doesn\'t' : 'don\'t'} open` : all === 1 ? 'It doesn\'t open' : 'None of them opens';
 }
 export function letters(set) {
   const keys = set.designs.map((one) => one.key);

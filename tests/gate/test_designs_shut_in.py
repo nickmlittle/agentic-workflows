@@ -11,7 +11,7 @@ import re
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 from designs_tools import a_design, a_set, played
@@ -88,6 +88,29 @@ def test_a_design_runs_its_own_scripts_and_reaches_nothing(served, shown):
     assert headers["Referrer-Policy"] == "no-referrer" and headers["Cache-Control"] == "no-store"
     assert headers["X-Content-Type-Options"] == "nosniff" and headers["Cross-Origin-Resource-Policy"] == "same-origin"
     assert "camera=()" in headers["Permissions-Policy"] and "clipboard-read=()" in headers["Permissions-Policy"]
+
+
+def test_one_from_before_is_as_shut_in_and_only_what_ae_lists_can_be_opened(served, repo, git):
+    """It's only in the project's git. The page can't name a file or a commit of its own."""
+    for path in ("docs/drawings/12-refund/v1.html", "docs/drawings/12-refund/notes.html", "secret/v1.html"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(PAGE, encoding="utf-8")
+    git("add", ".", cwd=repo)
+    git("commit", "-qm", "Drawings", cwd=repo)
+    project = served.store.make_project("Shop", [str(repo)])["project"]["id"]
+
+    def asks(what, **given):
+        return json.loads(ask(served, f"/api/{what}?{urlencode({'project': project, **given})}", X_AE_Key=key_of(served))[2])
+
+    one, = asks("prototypes")["prototypes"]
+    its = asks("prototype", place=one["sets"][0]["designs"][0]["place"])
+    status, headers, body = ask(served, its["address"], **FRAMED)
+    assert (its["problem"], status) == ("", 200) and design_in(body).endswith(f"</script>{PAGE}")
+    assert headers["Content-Security-Policy"] == shut_in.policy(served.url.split("/#")[0])
+    assert ask(served, its["address"])[0] == 403  # in a tab of its own
+    for place in ("secret/v1.html", "docs/drawings/12-refund/v1.html", "docs/drawings/12-refund/notes.html", one["sets"][0]["designs"][0]["sha"], "HEAD"):
+        told = asks("prototype", place=place)
+        assert told["address"] == "" and "isn't in the list" in told["problem"]
 
 
 @pytest.mark.parametrize("what_for", [None, "document", "empty", "script", "embed", "object", "frame", "IFRAME", "iframe, document"])

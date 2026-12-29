@@ -9,6 +9,7 @@ import * as rip from './rip.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
 import * as designs from './designs.js';
+import * as prototypes from './prototypes.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -82,7 +83,7 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
@@ -186,6 +187,7 @@ async function toAddress() {
     if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
     if (work.fits(desk)) return goDesk(desk, true);
   }
+  if (what === 'designs') { const at = location.hash, away = await prototypes.find(one); if (away || location.hash !== at) return null; } // it's tried again once ae is back, or they went elsewhere meanwhile
   if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
   return go(kept.conversations.has(what) ? what : '', true);
 }
@@ -208,7 +210,7 @@ function goDesk(desk, stay) {
 function goDesign(design) {
   const was = ui.design;
   shut(); menu.left = false; ui.visit.clear();
-  ui.view = ''; ui.desk = null; ui.design = { ...design }; ui.hint = ''; ui.ending = false;
+  ui.view = ''; ui.desk = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
   changed();
   noteAddress(Boolean(was));
   if (!was) $('tryname').focus({ preventScroll: true });
@@ -228,7 +230,12 @@ function go(id, stay) {
   $('say').value = drafts[id] || ''; grow();
   (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
 }
-addEventListener('popstate', () => { if (location.hash.slice(1) !== addressOf()) toAddress(); });
+addEventListener('popstate', async () => {
+  if (location.hash.slice(1) === addressOf()) return;
+  const left = ui.design && designs.setOf(ui.design.set), list = ui.design?.list;
+  await toAddress();
+  if (left && ui.view === left.conversation) prototypes.backTo(left, list)?.focus();
+});
 
 /** What's really on the screen has been seen. ae keeps how far. */
 function noteSeen() {
@@ -495,7 +502,7 @@ function changed(all) {
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
   drawPlaces(every);
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
 }
 
@@ -586,7 +593,8 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesign, rips: (project) => rips(project) });
+designs.begin({ kept, go, goDesign, backTo: prototypes.backTo, rips: (project) => rips(project) });
+prototypes.begin({ kept, tell, changed, goDesign, say });
 rip.begin({ kept, tell, changed });
 switches.begin({ kept, tell, answer, send, changed });
 /** Whether she rips there, or without a project whether she does anywhere. */
