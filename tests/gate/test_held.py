@@ -112,8 +112,9 @@ def test_it_reaches_no_program_on_this_laptop(run, lead):
     """A database there, or ae itself, could change something for it."""
     with socket.create_server(("127.0.0.1", 0)) as there, socket.create_server(("::1", 0), family=socket.AF_INET6) as six:
         for host, one in (("127.0.0.1", there), ("localhost", there), ("::1", six)):
-            ran = run(f'"{sys.executable}" -c "import socket; socket.create_connection((\'{host}\', {one.getsockname()[1]}), 5); print(5 * 5)"')
-            assert ran.returncode and "25" not in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
+            # Not a number: an error says the port, and the line itself.
+            ran = run(f'"{sys.executable}" -c "import socket; socket.create_connection((\'{host}\', {one.getsockname()[1]}), 5); print(\'reached\'.upper())"')
+            assert ran.returncode and "REACHED" not in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
 
 
 def test_a_file_that_came_later_is_shut_too(run, shop):
