@@ -162,6 +162,9 @@ class Merging:
 
         The setup runs before any agent was there, so on what's on main. If it fails nothing is
         recorded, and the same worktree is used the next time.
+
+        Work that's there already, on a branch that ae takes up, comes in after that: exactly the commit that was approved, and
+        with the commits that it has. Nothing is changed on the branch itself, or in a worktree that it has.
         """
         with self._locks[task]:
             work = self.store.work(task)
@@ -174,18 +177,31 @@ class Merging:
             worktrees._must_know_who(main)
             before = self.store.version_before(task) if design else None
             base = _from_designs(main, before, work.task) if before else self._base(work.task, main)
+            taken = "" if design else work.task["agreed"].get(workflow.BRANCH, {}).get("sha", "")
+            left = _where_it_left(main, base, work.task["agreed"][workflow.BRANCH]) if taken else ""
             with self._git_of(main), timed(self.store, "worktree", task=task):
-                tree = self._made_for(task, main) or self._make(work.task, main, base)
+                tree = self._made_for(task, main)
+                if not tree:
+                    if taken:
+                        _must_be_as_approved(main, work)
+                    tree = self._make(work.task, main, replace(base, main_ref=left) if taken else base)
             sha, _ = self._there(tree)
-            if sha != before["sha"] if before else not _contains(main, base.main_ref, sha):
+            if sha != before["sha"] if before else sha not in (left, taken) if taken else not _contains(main, base.main_ref, sha):
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
-            if setup:
+            if setup and (not taken or sha == left):  # never with what's on that branch, as the setup has the network
                 self.tell("Getting the worktree ready.")
                 self._set_up(task, setup, tree.folder, workers.cache_of(tree.folder))
                 after, loose = self._there(tree)
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
                                   "Choose one that only installs what's needed.")
+            if taken:
+                _move_forward(tree.folder, taken, _without_hooks(tree.folder))
+                sha, loose = self._there(tree)
+                if sha != taken or loose:
+                    raise AeError(f"{tree.folder} isn't as it is in commit {taken[:12]}. {loose}".strip())
+                begun = replace(work, task={**work.task, "base": left})
+                return self.store.placed(task, str(tree.folder), tree.name, left, there={"sha": sha, "secrets": _may_hold_secrets(begun, tree, sha)})
             folder = "" if not design else before["designs"][0]["file"].rpartition("/")[0] if before else drawn.folder_for(main, sha, tree.name)
             return self.store.placed(task, str(tree.folder), tree.name, sha, folder)
 
@@ -531,7 +547,9 @@ class Merging:
         if why and note.get("left", why) == why:
             self._cut_off(work, sha, why, note)
         secret = _may_hold_secrets(work, self._tree(work), sha)
-        seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why, "secrets": secret}, _last(work))
+        gone = "" if why else _what_it_lost(self._main(work.task), work.task["agreed"].get(workflow.BRANCH), sha)
+        seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {
+            "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {})}, _last(work))
         _begun(task).unlink(missing_ok=True)
         return seen
 
@@ -861,6 +879,61 @@ def _from_designs(main: Path, before: Row, task: Row) -> Base:
         raise AeError(f"Commit {before['sha'][:7]}, with version {before['version']} of these designs, isn't there any more.",
                       "It was on a branch of its own. If that can't be brought back, new designs need another name.")
     return Base(task["agreed"]["into"], before["sha"], {}, local=True)
+
+
+# A branch that was there already, with work that ae takes up.
+
+
+def _tip_of(main: Path, name: str) -> str:
+    """The last commit of the branch with exactly this name, on this laptop or as `origin/...`. Empty if there's none."""
+    listed = _git(main, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes")
+    there = {ref: sha for sha, _, ref in (line.partition(" ") for line in listed.splitlines())}
+    return there.get(f"refs/heads/{name}") or there.get(f"refs/remotes/{name}") or ""
+
+
+def branch_to_take(main: Path, name: str, into: str, lands: str) -> dict[str, Any]:
+    """The branch as it is now, for the owner to approve: with its last commit, and how many it has that aren't in what it
+    goes into. That's as this laptop knows it, so origin isn't asked."""
+    sha = _tip_of(main, name)
+    if not sha:
+        raise AeError(f"{main.name} has no branch called {name}.",
+                      "Look with `git branch -a`. One that's only on GitHub begins with `origin/`.")
+    onto = worktrees._on_origin(into) if lands == GITHUB else f"refs/heads/{into}"
+    if not _tip(main, onto):
+        raise AeError(f"{main.name} has no branch called {into} to compare {name} with.")
+    count = int(_git(main, "rev-list", "--count", sha, "--not", onto))
+    if not count:
+        raise AeError(f"All that's on {name} is on {into} already, so there's nothing to take up.")
+    return {"name": name, "sha": sha, "commits": count}
+
+
+def _where_it_left(main: Path, base: Base, its: Row) -> str:
+    """The last commit that it has from main. All after that is the work, so that's what is reviewed."""
+    if _tip(main, its["sha"]) != its["sha"]:
+        raise AeError(f"Commit {its['sha'][:12]}, of the branch {its['name']}, isn't there any more.")
+    left = _ask(main, "merge-base", base.main_ref, its["sha"]).stdout.strip()
+    if not left:
+        raise AeError(f"The branch {its['name']} has nothing in common with {base.main}, so it can't be merged into that.")
+    if left == its["sha"]:
+        raise AeError(f"All that's on {its['name']} is on {base.main} by now, so there's nothing left to take up.")
+    return left
+
+
+def _must_be_as_approved(main: Path, work: workflow.Work) -> None:
+    its = work.task["agreed"][workflow.BRANCH]
+    now = _tip_of(main, its["name"])
+    newer = int(_git(main, "rev-list", "--count", now, "--not", its["sha"])) if now and _contains(main, now, its["sha"]) else 0
+    why = workflow.why_not_take(work, now, newer)
+    if why:
+        raise AeError(why, "To have it as it is now, tell the lead.")
+
+
+def _what_it_lost(main: Path, its: Row | None, sha: str) -> str:
+    """That work which was taken up doesn't have those commits any more, such as after a rebase. The owner approved those."""
+    if not its or _contains(main, sha, its["sha"]):
+        return ""
+    return (f"The commits of the branch {its['name']} aren't all there any more as they were: {its['sha']} is gone. Put them back, and add what's "
+            "new as commits after them.")
 
 
 def _tip(main: Path, ref: str) -> str:

@@ -205,6 +205,7 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
         return "\n\n".join([*_asked_to_design(work, given), *more])
     parts = [
         f"The work: {work.task['title']}, for ticket {work.task['ticket']}.\n\n{agreed['what'].strip()}",
+        *([_taken_up(agreed[workflow.BRANCH], stage["plan"]["role"])] if workflow.BRANCH in agreed else []),
         _listed("It's right when:", agreed["right"]),
     ]
     if agreed.get("not"):
@@ -222,6 +223,13 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
     if given.get("before"):
         parts.append(f"Someone began on this before you. How that ended: {given['before']} Look at what's there first.")
     return "\n\n".join([*parts, *more])
+
+
+def _taken_up(its: Row, role: str) -> str:
+    told = f"This was there already, before anyone was asked for it here: it's taken up from {workflow.branch_told(its)}."
+    return told if role == worker.REVIEWER else (
+        f"{told} Those commits stay just as they are, so add yours after them: no rebase, no squash and no `--amend` of one of them. Leave that "
+        "branch itself alone.")
 
 
 def _from_design(design: Mapping[str, Any], role: str) -> str:
@@ -688,6 +696,7 @@ def described(work: Work) -> str:
         in_a_line(work),
         f"What was agreed: {agreed['what']}",
         *([f"It's built from a design: {designs.which(agreed['design'])}, called “{agreed['design']['called']}”."] if agreed.get("design") else []),
+        *([f"It was there already, and is taken up from {workflow.branch_told(agreed[workflow.BRANCH])}."] if workflow.BRANCH in agreed else []),
         _listed("It's right when:", agreed["right"]),
         *([_listed("What isn't part of it:", agreed["not"])] if agreed.get("not") else []),
         f"ae checks it with: {agreed['checks'] or 'nothing, as the project has no command for it'}",

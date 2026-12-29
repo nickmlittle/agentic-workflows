@@ -1386,7 +1386,7 @@ class Store:
 
         `agents` has the AI tool, model and effort of each role.
         """
-        stages = workflow.plan(agents)
+        stages = workflow.plan(agents, workflow.BRANCH in agreed)
         _must_describe(ticket, title, agreed)
         with self._change():
             found = self._one("conversation", conversation)
@@ -1475,8 +1475,9 @@ class Store:
             agreed = open_now if agreed is None else agreed
             # So may another AI tool have been chosen.
             chosen = any("chosen" in one["plan"] for one in work.stages)
-            stages_now = workflow.plan(workflow.agents_now(work)) if chosen else before["workflow"]
-            stages = stages_now if agents is None else workflow.plan(agents)
+            there = workflow.is_there(before)
+            stages_now = workflow.plan(workflow.agents_now(work), there) if chosen else before["workflow"]
+            stages = stages_now if agents is None else workflow.plan(agents, there)
             _must_describe(before["ticket"], title, agreed)
             # The owner may have chosen another AI tool for some of it since. Only what's left can change.
             same = agents is None or all(
@@ -1486,6 +1487,11 @@ class Store:
             if same and (title, agreed, stages) == (before["title"], open_now, stages_now):
                 return before
             _refuse(workflow.why_not_change(work))
+            _refuse(before["base"] and agreed.get(workflow.BRANCH) != before["agreed"].get(workflow.BRANCH)
+                    and "It has begun, so it can't go over to another branch or to newer commits. Propose that as other work, once this is over.")
+            built = workflow.is_there({**before, "agreed": agreed})  # what's agreed anew once it has begun isn't
+            if not workflow.same_work(agreed, open_now) and built == any(one["name"] == "build" for one in stages):
+                stages = workflow.plan(agents or workflow.agents_now(work), built)
             if before["state"] == workflow.GOING and work.idea and agreed.get("design") == before["agreed"]["design"]:
                 agreed = {**agreed, workflow.AS_OF: work.idea.happened}  # what came of it since changed nothing for this. The new yes is from now on
             if not before["base"]:
@@ -1562,9 +1568,10 @@ class Store:
                 self._is_news(work.task, kind, asked["id"])
             return asked
 
-    def placed(self, task: str, worktree: str, branch: str, base: str, folder: str = "") -> Row:
+    def placed(self, task: str, worktree: str, branch: str, base: str, folder: str = "", there: Row | None = None) -> Row:
         """Where it's done, and the commit it began from. That's settled once. `folder` is where in there a designer's
-        files go."""
+        files go. `there` is what ae saw there, if that's more than what's on main: its `sha`, and the `secrets` in it. It's in the
+        same change, or a reviewer could begin on nothing."""
         with self._change():
             work = self._work(task)
             place: Row = {"worktree": worktree, "branch": branch, "base": base}
@@ -1577,7 +1584,10 @@ class Store:
             _refuse(workflow.why_not_place(work))
             if not workflow.is_commit(base) or not worktree or not branch:
                 raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
-            return self._put("task", task, **place)
+            placed = self._put("task", task, **place)
+            if there:
+                self._see(task, workflow.LOOK, there["sha"], True, {"why": "", "secrets": there["secrets"]}, None)
+            return placed
 
     def start(self, task: str, sha: str, carry_on: str | None = None, ours: Row | None = None, told: str = "") -> Row:
         """An attempt at the next stage, from the commit that's there. Say so here before it begins.
