@@ -101,13 +101,25 @@ def why_not_again(task: Row, about: Sequence[Row], said: Row) -> str:
             return (f"That message started work on ticket {task['ticket']} already: {task['id'][:8]}. Look with `work` how it's doing. "
                     "To begin it again, or with something else, the owner has to say so.")
         later += [one["outcome"].get("stopped", ""), one["answered"] if one["state"] == "answered" and not yes else ""]
-    if workflow.is_design(task) and later[0] >= said["said"]:
-        return (f"The owner wrote that before the designs for ticket {task['ticket']} were there, so it's no yes to building one. Propose it "
-                "without `yes`, and they're asked.")
     if max(later) >= said["said"]:
         return (f"The owner wrote that before they last decided something about ticket {task['ticket']}, or before it was stopped or over. "
                 "So it's no yes to it now. Ask them in the conversation.")
     return ""
+
+
+def why_no_yes_with(designs: Row, ticket: str, said: Row) -> str:
+    """Why building this ticket takes the owner's press, as they had these designs made. ae can't tell whether “B is nice”
+    is a yes to building B, so for a ticket with designs no message is one. Designs of only a thought have no ticket, so
+    there it's what they wrote before a designer began on it: that can have been for this."""
+    if designs["state"] == workflow.DROPPED:
+        return ""
+    if designs["ticket"]:
+        return "" if designs["ticket"] != ticket else (
+            f"There are designs to try for ticket {ticket}, or a designer makes them, so building it takes the owner's press. Propose it "
+            "without `yes`, and they're asked.")
+    return "" if designs["made"] < said["said"] else (
+        f"The owner wrote that before a designer began on “{designs['title']}”, so it can have been for that and starts no building. Propose "
+        "it without `yes`, and they're asked.")
 
 
 def why_not_as_it_is(work: workflow.Work) -> str:

@@ -377,6 +377,10 @@ class Desk:
         self._works.wake()
         (stage,) = made["workflow"]
         many = "one design" if made["agreed"]["count"] == 1 else "three designs"
+        if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word
+            return (f"You had these made before, as {lead.short(made['id'])}, so nothing began now. " + (
+                "They're in the talk already." if made["state"] == workflow.DONE else
+                "That's stopped, and only the owner lets it go on, at that work on the page. Tell them so."))
         return (f"A designer makes {many} as {lead.short(made['id'])}, with {workflow.TOOLS[stage['tool']]} ({stage['model']}, "
                 f"{stage['effort']}). It counts as one of the pieces of work at once, so it can have to wait for its turn. The owner "
                 "sees it above this talk, and can stop it. ae tells you once they can try it. Say that in a line, and end your turn.")

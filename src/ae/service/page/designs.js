@@ -204,11 +204,13 @@ function drawStage(set, one) {
   }
 }
 const WHY = { failed: 'Something in it went wrong before it had opened.', silent: 'It said nothing for 10 seconds, so ae closed it.', left: 'It went to another address, or began again by itself. ae doesn\'t follow it there, so it closed it. Your browser didn\'t say whether it stopped it before anything was asked for.', stopped: 'It tried to go to another address. Your browser says that it stopped that, and ae closed the design.', down: 'ae isn\'t running.' };
+/** One that a designer made has a lead that ae tells. */
+const goesOn = (set) => [set.task && 'The lead hears of it from ae.', set.designs.length > 1 && 'You can go on with the others.'].filter(Boolean).join(' ');
 function drawWrong(set) {
   for (const each of set.designs) {
     const cell = cells.get(rules.idOf(set, each.key)), live = lives.get(cell.screen), how = live && !FINE.includes(live.how) ? live.how : '', words = how === 'down' ? '' : wrongWith(set, each.key)?.words;
     cell.over.hidden = !how;
-    if (fresher(`wrong${each.key}`, [set.id, how, words])) redraw(cell.over, how && [h('h3', {}, how === 'down' ? 'This one can\'t be opened now' : 'This one doesn\'t open'), h('p', {}, WHY[how] || words), how === 'failed' && words && h('p', { class: 'muted' }, 'What it said itself: ', h('q', {}, words)), set.designs.length > 1 && how !== 'down' && h('p', { class: 'muted' }, 'You can go on with the others.'), button('Try again', () => { cell.el.querySelector('figcaption button').focus(); cell.anew(); }, 'solid', // it goes, and the keyboard stays near
+    if (fresher(`wrong${each.key}`, [set.id, how, words])) redraw(cell.over, how && [h('h3', {}, how === 'down' ? 'This one can\'t be opened now' : 'This one doesn\'t open'), h('p', {}, WHY[how] || words), how === 'failed' && words && h('p', { class: 'muted' }, 'What it said itself: ', h('q', {}, words)), how !== 'down' && goesOn(set) && h('p', { class: 'muted' }, goesOn(set)), button('Try again', () => { cell.el.querySelector('figcaption button').focus(); cell.anew(); }, 'solid', // it goes, and the keyboard stays near
  { 'data-f': `again${each.key}` })]);
   }
 }

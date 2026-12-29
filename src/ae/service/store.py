@@ -633,6 +633,8 @@ class Store:
     def _still_counts(self, project: str, ticket: str, said: Row) -> None:
         """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
         owner decided about it later goes before what they had written."""
+        for task in self._all("task", "project = ? AND ticket IN (?, '')", project, ticket):
+            _refuse(rip.why_no_yes_with(task, ticket, said) if workflow.is_design(task) else "")
         for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
             about = self._all("decision", "task = ?", task["id"])
             _refuse(rip.why_not_again(task, about, said))

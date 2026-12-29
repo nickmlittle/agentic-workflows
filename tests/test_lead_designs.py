@@ -2,7 +2,7 @@
 
 import pytest
 from outside import commit, github, programs, ran  # noqa: F401
-from simulated_work import PAGE, drew
+from simulated_work import PAGE, a_moment_later, drew
 from team_tools import GATE, chat, office, on  # noqa: F401
 from test_lead_starts import rips, says
 
@@ -86,19 +86,67 @@ def test_for_a_ticket_it_can_still_be_proposed_to_build_that(office, chat, on): 
     assert worked, said
 
 
-def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, chat, on, ran):  # noqa: F811
-    """While the owner lets her rip, a yes in the talk starts building. What they wrote before they saw the designs is none."""
+@pytest.mark.parametrize("when", ["while the designer is at it", "once they're there, on what was said before", "that one of them is liked"])
+def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, chat, on, ran, when):  # noqa: F811
+    """While the owner lets her rip, a yes in the talk starts building. For a ticket with designs it takes a press."""
     lead = office.lead(chat)
     rips(office)
-    before = says(office, chat, lead, "Have someone draw ticket 1 first")
+    yes = says(office, chat, lead, "Have someone draw ticket 1 first")
     assert asks(lead, ticket="1", how_many=1)[0]
-    draws(office)
-    office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
-    worked, said = lead.uses("propose_work", **GATE, yes=before)
-    assert not worked and "before the designs for ticket 1 were there" in said
+    lead.says("A designer is at it.")
+    if when != "while the designer is at it":
+        draws(office)
+        office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
+    if when == "that one of them is liked":
+        yes = says(office, chat, lead, "Yes, B")
+    worked, said = lead.uses("propose_work", **GATE, yes=yes)
+    assert not worked and "takes the owner's press" in said
     assert len(office.store.tasks()) == 1 and "work" not in {one["kind"] for one in office.store.state()["decisions"]}
     worked, said = lead.uses("propose_work", **GATE)  # and that's a question, for their press
     assert worked and "Nothing has begun" in said
+
+
+def test_a_thought_that_was_drawn_is_no_yes_to_building_what_was_drawn(office, chat, on, ran):  # noqa: F811
+    lead = office.lead(chat)
+    rips(office)
+    thought = says(office, chat, lead, "I keep walking back for the milk. Show me three")
+    assert asks(lead)[0]
+    lead.says("A designer is at it.")
+    worked, said = lead.uses("propose_work", **GATE, yes=thought)
+    assert not worked and "began on “The gate”" in said
+    another = says(office, chat, lead, "And do ticket 1 meanwhile")  # that's about something else
+    assert lead.uses("propose_work", **GATE, yes=another)[0]
+
+
+def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F811
+    lead = office.lead(chat)
+    rips(office)
+    assert asks(lead, ticket="1")[0]
+    office.team.drop(office.store.tasks()[0]["id"])
+    lead.says("Dropped.")
+    a_moment_later()
+    yes = says(office, chat, lead, "Never mind the drawing, just build ticket 1")
+    assert lead.uses("propose_work", **GATE, yes=yes)[0]
+
+
+def test_asked_for_again_it_does_not_say_that_someone_is_at_it(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    asks(lead)
+    office.worker()
+    assert "A designer makes" in asks(lead)[1]
+    office.team.hold(office.store.tasks()[0]["id"])
+    assert "stopped, and only the owner" in asks(lead)[1]
+    office.team.carry_on(office.store.tasks()[0]["id"])
+    office.until(lambda: office.store.tasks()[0]["held"] == "", "it going on")
+
+
+def test_nor_once_they_are_there(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    asks(lead)
+    lead.says("A designer is at it.")
+    draws(office)
+    office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
+    assert "in the talk already" in asks(lead)[1]
 
 
 @pytest.mark.parametrize("text", [rip.told(True, True), lead.role("shop", True, True, True)])
