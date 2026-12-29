@@ -76,7 +76,8 @@ class StandIn(service.Runner):
         self._note("network", task, on)
 
     def tools(self):
-        return [{"name": "claude"}]
+        return [{"name": "claude", "label": "Claude Code", "there": True, "install": "", "models": ["auto", "opus", "sonnet"],
+                 "efforts": ["auto", "low", "high"]}]
 
     def files(self, task, stage="", since=""):
         return {"files": [], "stage": stage}
@@ -201,6 +202,10 @@ EVERY_REQUEST = [
     ("GET", "health?project={project}", None),
     ("POST", "test_limit", {"project": "{project}", "seconds": 60}),
     ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
+    ("GET", "settings", None),
+    ("GET", "project_settings?project={project}", None),
+    ("POST", "save_settings", {"mark": "", "changed": {"agents_at_once": "2"}}),
+    ("POST", "save_project", {"project": "{project}", "mark": "", "changed": {}, "agreed": []}),
 ]
 
 
@@ -957,4 +962,4 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "use", {"task": "t", "role": "reviewer", "tool": "claude", "model": "small"})
     assert served.runner.told[-4:] == [("hold", "t"), ("carry_on", "t"), ("drop", "t", "No need."),
                                        ("use", "t", "reviewer", "claude", "small", "")]
-    assert api(served, "tools")[1]["tools"] == [{"name": "claude"}]
+    assert api(served, "tools")[1]["tools"][0]["name"] == "claude"

@@ -16,6 +16,7 @@
     <p id="count"></p>
     <button type="button" id="tray" hidden></button>
     <button type="button" id="alerts" aria-controls="alerting"></button>
+    <button type="button" id="prefs">settings</button>
     <section id="alerting" aria-label="Alerts on your desktop" hidden></section>
   </header>
   <nav id="places" aria-label="Projects"><div></div></nav>
@@ -91,6 +92,15 @@
       <div id="about" tabindex="-1"></div>
       <div id="sdock" hidden><div id="sdo"></div></div>
     </aside>
+  </main>
+  <main id="settings" hidden>
+    <header id="sethead">
+      <button type="button" id="setback">&lt; Back</button>
+      <h2 id="setname" tabindex="-1">Settings</h2>
+      <nav id="settabs" aria-label="Settings"></nav>
+    </header>
+    <div id="setview"></div>
+    <footer id="setbar"></footer>
   </main>
 </div>
 <p id="tell" class="unseen" aria-live="polite"></p>

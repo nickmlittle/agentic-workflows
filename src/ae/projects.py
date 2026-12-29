@@ -143,6 +143,15 @@ def question_about_tickets(project: str, answers: Answers) -> str:
     return store.setup_question()
 
 
+def question_about_leaving(repo: Repo, has_gh: bool) -> str:
+    """What the owner must agree to before a project's work may leave this laptop."""
+    where = "go to GitHub" if repo.on_github else "be pushed"
+    opens = "open pull requests" if has_gh else "you open the pull requests"
+    does = (f"Agents then push their branches and {opens}." if repo.on_github
+            else "Agents may then push it to where the repo came from.")
+    return f"Let its work {where}?\n{does} What has been pushed can't be taken back."
+
+
 def change(project: str, before: ProjectSettings | None, answers: Answers) -> None:
     """Save the answers, unless they're no longer the ones the owner was shown."""
     settings = answers.as_settings(project)

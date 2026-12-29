@@ -582,7 +582,7 @@ def answers(
 
         def let_it_go() -> None:
             open_question(
-                panel, title, _may_push(repo.on_github, has_gh), ("Yes, once I save", ""),
+                panel, title, projects.question_about_leaving(repo, has_gh), ("Yes, once I save", ""),
                 ("No, keep it here", ""), lambda yes: put(stays=False) if yes else None,
             )
 
@@ -688,11 +688,3 @@ def answers(
         ], leave=leave)
 
     return make
-
-
-def _may_push(on_github: bool, has_gh: bool) -> str:
-    where = "go to GitHub" if on_github else "be pushed"
-    opens = "open pull requests" if has_gh else "you open the pull requests"
-    does = (f"Agents then push their branches and {opens}." if on_github
-            else "Agents may then push it to where the repo came from.")
-    return f"Let its work {where}?\n{does} What has been pushed can't be taken back."
