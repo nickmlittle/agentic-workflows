@@ -213,6 +213,12 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 
 **A project has one lead at a time**, on the page or in a terminal, never both. While one is open, the other says so and waits until you close it.
 
+**How a project's tests are doing** is under `health` at the top: the middle and the average of the last 20 runs, a line of how they went, and what the time of the last 10 merged pieces of work went to: building, reviews, tests, waiting for you, other waiting, and all else. It's worked out from what `ae` keeps anyway, so the numbers are those of `ae app --times`.
+
+- **Runs** are those that `ae` did itself and that passed. One that fails can end at once, so it says nothing about how long they take.
+- **It speaks up** only once that's sure, and then the button says `health: slow tests`: each of the last five runs took longer than usual and the middle one half as long again, or the middle one is over a limit that you set there. Or the last 10 pieces of work together, and most of them, took more time for tests than for building. One slow run says nothing. It says so if other tests ran at the same time, or that it can't tell why.
+- **"Have the lead look into it"** asks the lead to find out and to propose a ticket. Nothing else comes of it.
+
 **`ae` keeps how long everything takes**, on this laptop only: each agent's turns and steps, the tests, the parts of a merge, and what waited for you, for a usage limit or for other work. To look at it with another program, such as Excel, run `ae app --times times.csv`. It writes a table and changes nothing else, also while `ae` runs. It never writes over a file that isn't such a table.
 
 - **Each row is one thing**, with its kind, when it began and ended, how many seconds that was, and how it ended. `inside` has the `id` of what it's a part of, so a turn is inside a session, and that inside a try at a stage. Don't add up rows that are inside one another. A turn or a step goes on while the agent waits for your answer, and that has a row too: the question. A lead's session can be closed and picked up again, so look at its turns to see how long it worked.
