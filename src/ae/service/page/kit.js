@@ -34,10 +34,17 @@ export const button = (name, press, cls = 'plain', more = {}) => h('button', { t
 /** What's going on in the line of steps. The turning line looks like "not needed" whenever it's level. */
 export const ring = () => h('span', { class: 'ring', 'aria-hidden': 'true' });
 export const spin = () => h('span', { class: 'spin', 'aria-hidden': 'true' });
-export const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
+/** What a mark says, for the talk: that has a dot for each. */
+const DOTS = { '✓': 'ok', '>': 'ok', '-': 'no', '!': 'failed', '●': 'asks' };
+export const marked = (mark, cls, ...words) => h('div', { class: 'said' }, h('span', { class: `mark ${cls} ${DOTS[mark] || ''}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
 const inline = (parts) => parts.map((one) => (one.code ? h('code', {}, one.code) : one.bold ? h('strong', {}, one.bold) : one.text));
 /** What an agent wrote. With `copy`, the id of the message, each block in it gets a Copy button. */
-export const prose = (text, { copy = '', live = false } = {}) => h('div', { class: 'prose' }, rules.prose(text, live).map((part, i) => ('block' in part ? drawBlock(part, copy && `copy-${copy}-${i}`) : part.list ? h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
+export const prose = (text, { copy = '', live = false } = {}) => h('div', { class: 'prose' }, rules.prose(text, live).map((part, i) => ('block' in part ? drawBlock(part, copy && `copy-${copy}-${i}`) : part.table ? drawTable(part.table) : part.numbers ? h('ol', {}, part.list.map((one, n) => h('li', { 'data-n': part.numbers[n] }, h('span', {}, inline(one))))) : part.list ? h('ul', {}, part.list.map((one) => h('li', {}, h('span', {}, inline(one))))) : h('p', {}, inline(part.words)))));
+/** One that's wider than the talk is scrolled by itself. */
+const drawTable = ([head, ...rows]) => h('div', { class: 'grid', tabindex: '0', role: 'group', 'aria-label': 'Table' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((one) => h('th', { scope: 'col' }, inline(one))))), h('tbody', {}, rows.map((row) => h('tr', {}, row.map((one) => h('td', {}, inline(one))))))));
+/** Changed lines, each with its sign in front, on a fill of their own. */
+export const changedLines = (lines) => lines.map((one, i) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, `${one || ' '}${i < lines.length - 1 ? '\n' : ''}`));
+const isDiff = (lines) => lines.length > 1 && lines.some((one) => /^\+/.test(one)) && lines.every((one) => /^[-+ ]/.test(one));
 export const bullets = (list) => prose(list.map((one) => `- ${one.replace(/\s*\n\s*/g, ' ')}`).join('\n'));
 
 const COPIED = 2000; // ms that the button says so
@@ -46,7 +53,7 @@ const copies = new Map(); // what came of pressing Copy, by the button's `data-f
 const presses = new Map(); // the last press on each, as an earlier one may be done later
 /** A text to use elsewhere. Until it's closed it has no button, so that nobody copies half of it. */
 function drawBlock({ block, closed }, key) {
-  const can = Boolean(key && closed), el = h('div', { class: 'block' }, h('pre', {}, block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
+  const can = Boolean(key && closed), lines = block.split('\n'), el = h('div', { class: 'block' }, h('pre', {}, isDiff(lines) ? changedLines(lines) : block), can && [button('Copy', () => copy(key, block), 'plain', { 'data-f': key }), h('p', { hidden: true }, COULDNT)]);
   if (can) showCopied(key, el); // so it's the same as the one on screen, and `patch` leaves that where it is
   return el;
 }
@@ -86,6 +93,16 @@ export function opens(key, head, words, inside) {
   el.ontoggle = () => { if (el.isConnected) after.toggled(); };
   return el;
 }
+
+/** A part that opens where it stands. Only that is drawn again, so nothing above it moves and nothing is asked for. */
+export function folds(key, make) {
+  let el = null;
+  const flip = () => { if (ui.opened.has(key)) ui.opened.delete(key); else ui.opened.add(key); const had = el; el = make(ui.opened.has(key), flip); had.replaceWith(el); el.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); after.toggled(); };
+  el = make(ui.opened.has(key), flip);
+  return el;
+}
+/** A line of the talk: a dot that says how it stands, or none, and what's beside it. */
+export const row = (dot, ...inside) => h('div', { class: 'row' }, h('span', dot === null ? {} : { class: `dot ${dot}`, 'aria-hidden': 'true' }), h('div', {}, inside));
 
 /** Words of the owner's own, kept until they're sent. */
 export function ownWords(key, label, name, take, one = false) {

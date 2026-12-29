@@ -28,7 +28,7 @@ export function items(entries, decisions, working = false) {
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
     if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going', ...(one.data.looking && { looking: one.data.looking }) });
     else if (one.kind === 'activity') {
-      const step = { what: one.data.what, about: one.text, out: one.data.output || '', kept: one.data.kept || '', state: one.state, at: base.at };
+      const step = { id: one.id, what: one.data.what, about: one.text, out: one.data.output || '', kept: one.data.kept || '', state: one.state, at: base.at };
       const before = list.at(-1);
       if (before?.k === 'act') before.steps.push(step);
       else list.push({ ...base, k: 'act', steps: [step], secs: 0 });
@@ -135,14 +135,55 @@ export function tried({ about, outcome }) {
 export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', starts: 'Asking a designer for', shows: 'Going back in', drops: 'Dropping', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
 export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', starts: 'Designs', shows: 'Shown again', drops: 'Dropped', offers: 'Asked', notes: 'Notes', work: 'Work', ticks: 'Ticked', other: 'Used' };
 
+/* ---- a lead's steps in the talk ---- */
+/** What a step is called there. What isn't here only looks, or is ae's own, so several of those are one line. */
+export const STEP = { run: 'Run', edit: 'Edit', notes: 'Edit', helper: 'Helper', other: 'Use', read: 'Read', search: 'Search', web: 'Look up' };
+const ALONE = ['run', 'edit', 'notes', 'helper', 'other'];
+/** A line of actions as the talk shows it: [{ id, fold }] or [{ id, step }]. What changed or ran something, or didn't work, has
+ *  a line of its own. */
+export function apart(steps) {
+  const list = [];
+  for (const step of steps) {
+    if (ALONE.includes(step.what) || step.state === 'failed') list.push({ id: step.id, step });
+    else if (list.at(-1)?.fold) list.at(-1).fold.push(step);
+    else list.push({ id: step.id, fold: [step] });
+  }
+  return list;
+}
+export const LINES = 3, LETTERS = 240; // of a result, or of what a step was about, before the rest is folded
+const cutAt = (line) => { const all = [...line]; return all.length > LETTERS ? `${all.slice(0, LETTERS).join('')}…` : line; };
+/** A text cut short: { text, rest, more }, with how many lines were left out, and whether anything was. It's only cut to show it. */
+export function cutShort(text, most = LINES) {
+  const lines = text.replace(/\s+$/, '').replace(/^(?:[ \t]*\r?\n)+/, '').split(/\r?\n/), rest = lines.length > most + 1 ? lines.length - most : 0; // one line more is as long as saying so
+  const some = (rest ? lines.slice(0, most) : lines).map(cutAt);
+  return { text: some.join('\n'), rest, more: rest > 0 || some.some((line, i) => line !== lines[i]) };
+}
+const LONG = 20; // seconds, from which a run says how long it took
+/** Under which answers it says how long that took, with the seconds: only longer runs that are over, with steps, in which the
+ *  owner wasn't asked anything. What they took to answer isn't the lead's. */
+export function took(list, working = false) {
+  const found = new Map();
+  let from = null, last = null, steps = false, asked = false;
+  const end = () => { const secs = from && last ? Math.round((last.at - from.at) / 1000) : 0; if (steps && !asked && last?.k === 'lead' && secs >= LONG) found.set(last.id, secs); };
+  for (const it of list) {
+    if (it.k === 'me') { end(); from = it; last = null; steps = asked = false; continue; }
+    if (it.id === 'thinking') continue;
+    last = it; steps ||= it.k === 'act'; asked ||= Boolean(it.decision) && it.k !== 'kept';
+  }
+  if (!working) end();
+  return found;
+}
+
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
-export function sumUp(all) {
+export const sumUp = (all) => sums(all).map((one) => one.text ?? one.bold).join('');
+/** The same in parts, with the numbers apart, as they're what differs. */
+export function sums(all) {
   const steps = all.filter((step) => !keptShut(step));
-  if (all.length && !steps.length) return 'Read nothing';
+  if (all.length && !steps.length) return [{ text: 'Read nothing' }];
   const count = (what) => steps.filter((step) => step.what === what).length, words = [];
   if (count('records')) words.push('went over the record');
   if (count('tickets')) words.push('read the tickets');
-  if (count('search')) words.push('searched');
+  if (count('search')) words.push(count('search') === 1 ? 'searched' : `searched ${count('search')} times`);
   if (count('read')) words.push(`read ${many(count('read'), 'file')}`);
   if (count('run')) words.push(`ran ${many(count('run'), 'command')}`);
   if (count('edit')) words.push(`changed ${many(count('edit'), 'file')}`);
@@ -158,7 +199,7 @@ export function sumUp(all) {
   if (count('work')) words.push('looked at the work');
   if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);
   const line = words.join(', ');
-  return line.charAt(0).toUpperCase() + line.slice(1);
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}`.split(/(\d+)/).filter(Boolean).map((one) => (/^\d/.test(one) ? { bold: one } : { text: one }));
 }
 
 /** The answer to a question, in a few words. */
@@ -171,7 +212,8 @@ export function answered(decision) {
 // How a fenced block begins, also as the first thing in a point of a list. What's before the fence is its indentation.
 const FENCE = /^((?:\s*(?:[-*]|\d+[.)])\s+)?[ \t]*)(`{3,}(?!.*`)|~{3,})/;
 
-/** What a lead wrote, as parts: paragraphs, lists and blocks, with bold and code in the first two. Never HTML.
+/** What a lead wrote, as parts: paragraphs, lists, tables and blocks, with bold and code in all but the last. Never HTML.
+    A list with numbers keeps them, just as they were written.
     A block has its lines just as they were written, also if its fence is indented.
     While it's `live`, the last line can still grow, so a fence there closes nothing yet. */
 export function prose(text, live = false) {
@@ -195,14 +237,26 @@ export function prose(text, live = false) {
   addWords(parts, lines.slice(from).join('\n'));
   return parts;
 }
+const ROW = /^\s*\|.*\|\s*$/, RULE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
+const cells = (line) => line.trim().slice(1, -1).split(/(?<!\\)\|/).map((one) => inline(one.trim().replaceAll('\\|', '|')));
 function addWords(parts, text) {
   for (const block of text.split(/\n\s*\n/)) {
+    const lines = block.split('\n'), from = lines.findIndex((line, i) => ROW.test(line) && RULE.test(lines[i + 1] || ''));
+    if (from >= 0) { // a table, with what's before and after it
+      let end = from + 2;
+      while (ROW.test(lines[end] || '')) end++;
+      addWords(parts, lines.slice(0, from).join('\n'));
+      parts.push({ table: [lines[from], ...lines.slice(from + 2, end)].map(cells) });
+      addWords(parts, lines.slice(end).join('\n'));
+      continue;
+    }
     let list = null, words = null;
-    for (const line of block.split('\n')) {
-      const point = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
+    for (const line of lines) {
+      const point = line.match(/^\s*(?:[-*]|(\d+[.)]))\s+(.*)$/);
       if (point) {
-        if (!list) parts.push(list = { list: [] });
-        list.list.push(inline(point[1]));
+        if (!list || Boolean(list.numbers) !== Boolean(point[1])) parts.push(list = { list: [], ...(point[1] && { numbers: [] }) });
+        list.list.push(inline(point[2]));
+        list.numbers?.push(point[1]);
       } else if (list && /^\s+\S/.test(line)) list.list.at(-1).push(...inline(` ${line.trim()}`));
       else if (line.trim()) {
         const more = inline(line.replace(/^#+\s+/, ''));

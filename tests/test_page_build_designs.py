@@ -122,7 +122,7 @@ def test_each_of_two_questions_about_one_design_is_the_one_they_came_to_look_at(
     scenario = """
         const second = { ...ask2, rev: 60 }; await comesAsk(second); later += 1000;
         const open = async (task) => { const one = root.querySelectorAll('button').find((each) => each.attrs['data-f'] === `${task}look`); one.onclick(); await settle(); later += 1000; };
-        for (const task of ['b1', 'b2']) { await at(`#inbox/work-${task}`); await open(task); out.push([el('about').textContent.includes(task === 'b1' ? 'ticket 31 ·' : 'ticket 30 ·'), el('about').textContent.includes('asked about version 2 for ticket')]); }
+        for (const task of ['b1', 'b2']) { await at(`#inbox/work-${task}`); later += 1000; await open(task); out.push([el('about').textContent.includes(task === 'b1' ? 'ticket 31 ·' : 'ticket 30 ·'), el('about').textContent.includes('asked about version 2 for ticket')]); }
         await click('Build version 2', el('sdo')); out.push(went('/answer').map((one) => one.decision));"""
     first, second, posted = signing(scenario, works=[work(), work("t2", change=CHANGE), build(), other], ask2=ask(other, id="d2"))
     assert first == second == [True, True] and posted == ["d2"]
@@ -167,7 +167,7 @@ def test_the_talk_and_the_inbox_only_lead_there():
         const buttons = (where) => where.querySelectorAll('.ask').at(-1).querySelectorAll('button').map((one) => one.textContent); out.push([log.querySelectorAll('.ask').at(-1).textContent, buttons(log)]);
         await at('#inbox/work-b1'); out.push(buttons(el('view')));
         await click('Look at it', el('view')); out.push(el('tryname').textContent, el('sdo').textContent);""", at="#talk")[:2]
-    assert 'Build version 2 of "The list"?' in talk[0] and talk[1] == inbox == ["Look at it", "Not yet"]
+    assert 'Build version 2 of "The list"?' in talk[0] and talk[1] == inbox == ["1.Look at it", "2.Not yet"]
 
 
 def test_it_is_never_one_of_several_in_a_question():

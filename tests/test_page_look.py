@@ -30,8 +30,9 @@ def test_light_has_a_colour_of_its_own_for_each_name_but_the_mat_around_a_design
 
 
 def test_everything_is_in_the_terminals_font_and_square():
+    """But the ring that turns, and the dot before each thing in the talk."""
     assert "system-ui" not in CSS and "sans-serif" not in CSS
-    assert [line for line in CSS.splitlines() if "border-radius" in line and not line.startswith(".ring {")] == []
+    assert [line for line in CSS.splitlines() if "border-radius" in line and not line.startswith((".ring {", ".dot {"))] == []
 
 
 def contrast(one, other):

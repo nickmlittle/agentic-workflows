@@ -2,6 +2,7 @@
 // how it is now. What ae sees of the project itself, such as who may be open in a terminal, is asked for each time.
 
 import * as api from './api.js';
+import * as asks from './asks.js';
 import { $, button, fresher, h, marked, opens, redraw, spin, ui } from './kit.js';
 import * as rules from './rules.js';
 import { begunIn, fact, facts, sec, toolsThere } from './work.js';
@@ -66,11 +67,11 @@ export function draw(it) {
     const told = look(decision.project), more = around(told), off = Boolean(ui.down);
     const on = rules.switched(page.kept.decisions.values(), decision.project).some((one) => one.about.repo === about.repo);
     const begun = begunIn(decision.project), waits = about.lands === 'laptop' && begun.includes('github');
-    return h('div', { class: 'ask', role: 'group', 'aria-label': decision.question }, marked('●', 'you', h('h3', {}, decision.question), h('div', { class: 'body' },
+    return h('div', { class: 'ask asks', role: 'group', 'aria-label': decision.question }, marked('●', 'you', h('h3', {}, decision.question), h('div', { class: 'body' },
       h('p', { class: 'prose' }, on ? 'It\'s for what\'s proposed from now on. Work that has begun keeps what you approved.' : 'Agents then build here what you approve, a few at once over all your projects. Nothing is merged without your yes to that exact commit, unless you let her rip here.'),
       sec('How it\'s done here', how(about)), !on && holds(told), more.length > 0 && sec('In this project now', facts(more)),
       h('p', { class: 'prose' }, about.setup || about.checks ? 'After a yes, ae tries this once in a folder of its own. Nothing new is begun before it has passed.' : 'There\'s nothing to try first.', !on && begun.length > 0 && ' Work that had begun here goes on at once, as you approved it. If you had said yes to a merge, that happens too.', waits && ' What you agreed for GitHub waits, until the lead proposes it again for this laptop.'),
-      h('div', { class: 'do' }, decision.options.map((one) => button(one.label, () => page.answer(decision, [one.id]), one.id === 'yes' ? 'solid yes' : 'solid', { disabled: off, 'data-f': `${decision.id}${one.id}` }))),
+      asks.answers(decision.id, decision.options.map((one) => ({ id: one.id, words: one.label, detail: one.detail, off, then: () => page.answer(decision, [one.id]) })), { about: [about, on], box: Boolean(ui.view) }),
       h('p', { class: 'muted' }, on ? 'Or tell the lead what should be different.' : 'It\'s for this project only, and you can switch it off again at the top. Or tell the lead what should be different.'))));
   }
   const yes = decision.choices[0] === 'yes', counts = yes && rules.switched(page.kept.decisions.values(), decision.project).some((one) => one.id === decision.id), state = rules.tried(decision);

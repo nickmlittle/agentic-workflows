@@ -190,7 +190,7 @@ def test_an_answer_lets_the_pane_go_on_only_until_they_are_busy_again(busy):
     answer = """
         let answered = 0; const clock = Date.now; Date.now = () => clock() + 5000; // a question that only just came can't be answered yet
         answers.answer = () => { answered += 1; return { decision: ones[1].decisions[0] }; };
-        view.querySelectorAll('.choices button').find((one) => one.textContent.includes('Yes')).onclick(); await settle(); await goesOn(1);
+        view.querySelectorAll('.opts button').find((one) => one.textContent.includes('Yes')).onclick(); await settle(); await goesOn(1);
     """
     quiet = screen(f"{answer} out.push(answered); await goesOn(2); out.push(on(), bar());", asks, *after)
     assert quiet == [1, "first review", ""]

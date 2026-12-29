@@ -250,6 +250,18 @@ def test_while_writing_to_the_lead():
                    ["garden", "A lamp", ""], ["shop", "And make it"]]
 
 
+def test_a_number_answers_what_was_opened_from_the_bar_or_as_a_whole_page():
+    """The keyboard is still on its line there, or on the page's title."""
+    may = {**question("permission", what="run"), "options": [{"id": "yes", "label": "Yes", "detail": ""}, {"id": "no", "label": "No", "detail": ""}]}
+    asks = one("t1", "A till", {**going(), "decisions": [may]})
+    out = seen("""
+        const clock = Date.now, hits = async (key) => { let went = false; await document.hears_keydown({ key, defaultPrevented: false, preventDefault() { went = true; } }); await settle(); return went; };
+        await hit(row('t1')); document.activeElement = row('t1'); Date.now = () => clock() + 5000; out.push(view(), $$('about1').querySelectorAll('.opts button').length, await hits('9'));
+        document.activeElement = row('p'); out.push(await hits('9'));
+    """, asks)
+    assert out == ["beside", 2, True, False]
+
+
 def test_what_is_begun_for_a_developer_stays_with_it():
     out = seen("""
         await hit(row('t1')); types('asay', 'Use the new'); await hit(row('t2')); out.push($$('asay').value);
@@ -312,7 +324,7 @@ def test_a_question_is_answered_beside_the_talk():
     words, posted = seen("""
         await hit(row('t1')); out.push($$('about1').textContent);
         const clock = Date.now; Date.now = () => clock() + 5000;
-        $$('about1').querySelectorAll('button').find((el) => el.textContent.startsWith('Yes')).onclick(); await settle(); out.push(posts.filter(([name]) => name === 'answer'));
+        $$('about1').querySelectorAll('button').find((el) => el.textContent.startsWith('1.Yes')).onclick(); await settle(); out.push(posts.filter(([name]) => name === 'answer'));
     """, one("t1", "A till", {**going(), "decisions": [ask]}))
     assert "May the lead run this?" in words or "May the builder run this?" in words
     assert "make beds" in words and posted[0][1]["choices"] == ["yes"]

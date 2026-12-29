@@ -1,10 +1,11 @@
 // The page: draws what ae keeps, and passes on what the owner says and chooses.
 
 import * as api from './api.js';
-import { $, after, askKey, button, clock, day, draft, drafts, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, narrow, say, small, spin, turned, ui } from './kit.js';
+import * as asks from './asks.js';
+import { $, after, askKey, button, changedLines, clock, day, draft, drafts, folds, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, row, narrow, say, small, spin, turned, ui } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
-import { ABOUT_WORK, keyOf } from './work-rules.js';
+import { ABOUT_WORK, keyOf, long } from './work-rules.js';
 import * as rip from './rip.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
@@ -18,8 +19,7 @@ import * as bar from './bar.js';
 import * as beside from './beside.js';
 
 const FIRST = 100; // entries of each conversation
-const JUST_SHOWN = 400; // ms, in which a click was meant for what was there before
-const JUST_GONE = 600; // the same after the list of commands went, as long as a double press can take
+const JUST_GONE = 600; // ms after the list of commands or a question went, as long as a double press can take
 
 /* What ae told us, by id */
 const kept = { projects: new Map(), conversations: new Map(), sessions: new Map(), decisions: new Map(), design_sets: new Map(), tasks: new Map(), attempts: new Map(), worker_conversations: new Map() };
@@ -45,6 +45,7 @@ function look(id) {
   p.queue = rules.waiting(entries);
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
+  p.waits = Boolean(p.asks) && typeof p.asks.decision.about.helper !== 'string'; // a helper's question holds up only the helper
   p.helped = !ui.down && rules.helped(entries);
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
   p.fresh = ui.view === id && !covered() ? 0 : rules.unread(entries, chat.seen);
@@ -153,16 +154,18 @@ async function sendFrom(id, words, { set, key }, once, then) {
   return '';
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
+let answeredAt = 0, answeredTo = '';
 async function answer(decision, choices, words = '') {
-  if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < JUST_SHOWN) return false;
+  if (ui.down || Date.now() - (ui.shown.get(decision.id) || 0) < asks.SETTLES) return false;
   ui.stuck = true;
   const key = keyOf(decision), done = await tell('answer', { decision: decision.id, ...(choices && { choices }), words });
   if (!done) return false; // what they wrote stays
+  answeredAt = Date.now(); answeredTo = decision.id;
   keep('decisions', done.decision); draft(askKey(key), ''); delete ui.own[key];
   work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
   changed();
-  if (ui.desk) $('view').focus({ preventScroll: true }); else if (ui.beside && work.taskOf(decision) === ui.beside) $('aname').focus({ preventScroll: true }); else toBox();
+  if (ui.desk) $('view').focus({ preventScroll: true }); else if (ui.beside && work.taskOf(decision) === ui.beside) $('aname').focus({ preventScroll: true }); else { toBox(); toQuestion(); }
   return true;
 }
 async function again() {
@@ -270,6 +273,7 @@ function go(id, stay, { task = '', stays = false } = {}) {
   if (!id) return;
   $('say').value = drafts[id] || ''; grow();
   if (!task) (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
+  askedFor = ''; toQuestion();
 }
 /** Opens a piece of work beside the talk with its lead, or in the place of that if there's no room for both. */
 function goBeside(task, stay) {
@@ -322,14 +326,10 @@ const DRAW = {
   new: () => h('div', { class: 'new' }, 'New'),
   earlier: (it) => h('div', { class: 'note' }, it.n ? `${many(it.n, 'earlier message')}.` : 'There\'s more before this.', button(`Show ${it.n ? Math.min(it.n, 60) : 60} more`, () => earlier()), it.n > 60 && button('From the beginning', () => earlier(true))),
   empty: (it) => h('div', {}, banner(), h('div', { class: 'prose' }, h('p', {}, it.text))),
-  me: (it) => h('div', { class: 'said me', title: clock(it.at) }, h('span', { class: 'mark', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text)),
-  lead: (it, p, its) => h('div', { class: 'said', title: clock(it.at) }, h('span'), its?.worker ? prose(it.text, { live: it.live }) : fromLead(it)),
-  act(it, p, its) {
-    const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : its?.worker ? '·' : it.steps.length && it.steps.every(rules.keptShut) ? '-' : '✓'); // ✓ at a piece of work is for what ae checked
-    if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
-    const head = it.live ? `${rules.DOING[last.what] || 'Using'} ${rules.oneLine(last.about).slice(0, 200)}` : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
-    return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out)))))), it.steps.map(rules.keptShut).filter((name, i, all) => name && all.indexOf(name) === i).map((name) => h('div', { class: 'note' }, 'ae kept ', h('code', {}, name), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.'))));
-  },
+  me: (it) => h('div', { class: 'said me', title: clock(it.at) }, h('span', { class: 'by', 'aria-hidden': 'true' }, '>'), h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text)),
+  lead: (it, p, its) => (its?.worker ? h('div', { class: 'said', title: clock(it.at) }, h('span'), prose(it.text, { live: it.live })) : h('div', { class: 'row', title: clock(it.at) }, h('span', { class: 'dot says', 'aria-hidden': 'true' }), fromLead(it))),
+  act: (it, p, its) => (its?.worker ? workersActs(it) : h('div', { class: 'acts' }, it.steps.length ? rules.apart(it.steps).map((one) => (one.fold ? drawFold(one) : drawStep(one.step, p))) : row('going', 'Thinking…'))),
+  took: (it) => h('div', { class: 'took' }, row(null, `Took ${long(it.secs)} · done ${clock(it.at)}`)),
   note(it, p) {
     const [mark, usual] = NOTES[it.how] || NOTES.failed, words = p.session?.tool === 'codex' ? usual.replace('Claude Code', 'Codex') : usual;
     return marked(mark, mark === '!' ? 'bad' : '', h('div', { class: 'note' }, words, it.text && it.how !== 'interrupted' && ` ${it.text}`, rules.canCarryOn(p.list, it) && !p.working && !p.queue.length && canSend(p) && button('Carry on', carryOn)));
@@ -344,6 +344,42 @@ const DRAW = {
   picked: (it) => designs.drawPicked(it),
   work:(it) => work.drawProposed(it),
 };
+/** What a worker did, in one line that opens. */
+function workersActs(it) {
+  const last = it.steps.at(-1), mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, it.live ? spin() : '·'); // ✓ at a piece of work is for what ae checked
+  if (!last) return h('div', { class: 'said' }, mark, h('div', { class: 'note' }, 'Thinking'));
+  const head = it.live ? doing(last) : `${rules.sumUp(it.steps)}${it.secs ? `, ${it.secs}\u00a0s` : ''}`;
+  return h('div', { class: 'said' }, mark, h('div', {}, opens(it.id, head, 'Show', h('ol', { class: 'did' }, it.steps.map((one) => h('li', {}, h('span', {}, rules.DID[one.what] || 'Used'), h('div', {}, one.about, one.state === 'failed' && h('span', { class: 'res bad' }, ' · didn\'t work'), one.out && h('pre', {}, one.out))))))));
+}
+const doing = (step) => `${rules.DOING[step.what] || 'Using'} ${rules.oneLine(step.about).slice(0, 200)}`;
+/* A lead's steps. What a result shows is only cut here: ae keeps all of it, and "show" has it */
+const toggle = (key, open, flip, words) => h('button', { type: 'button', class: 'showit', 'data-f': key, 'aria-expanded': String(open), onclick: flip }, words);
+/** One line for what belongs together. It opens to each of them. */
+const drawFold = ({ id, fold }) => folds(id, (open, flip) => {
+  const parts = rules.sums(fold).map((one) => (one.bold ? h('b', {}, one.bold) : one.text));
+  if (fold.some((one) => one.state === 'going')) return row(null, h('span', { class: 'showit' }, parts, '…'));
+  return row(null, toggle(id, open, flip, [parts, ' · ', h('u', {}, open ? 'close' : 'show')]), open && h('div', { class: 'each' }, fold.map((one) => h('div', {}, `${rules.DID[one.what] || 'Used'} ${one.about}`, drawOut(one)))));
+});
+const more = (id, out, open, flip) => toggle(id, open, flip, open ? h('u', {}, 'show less') : [out.rest ? `… +${many(out.rest, 'line')} · ` : '… · ', h('u', {}, 'show')]);
+/** What came of a step in such a line, cut like any other result. */
+const drawOut = (step, id = `${step.id}+`) => folds(id, (open, flip) => {
+  const out = rules.cutShort(step.out);
+  return out.text && h('div', { class: 'result' }, h('div', {}, h('pre', {}, open ? step.out.replace(/\s+$/, '') : out.text), out.more && more(id, out, open, flip)));
+});
+/** What the owner did with the question that this step had to ask, if it's that one: '', 'open' or 'no'. */
+function askedOf(step, p) {
+  const its = p.list.map((it) => it.decision).find((one) => one?.kind === 'permission' && one.question === step.about && Date.parse(one.asked) >= step.at);
+  return its?.state === 'open' ? (step.state === 'going' ? 'open' : '') : its?.state === 'answered' && its.choices[0] === 'no' && step.state === 'failed' ? 'no' : '';
+}
+/** What it did: its name and what it was about, and below that what came of it. */
+const drawStep = (step, p) => folds(step.id, (open, flip) => {
+  const kept = rules.keptShut(step), asked = askedOf(step, p), failed = step.state === 'failed' && !kept && !asked, going = step.state === 'going';
+  const about = rules.cutShort(step.what === 'notes' ? 'the project\'s notes' : step.about, 2), out = rules.cutShort(kept || asked ? '' : step.out), cut = about.more || out.more;
+  const came = asked === 'open' ? 'Waits for you' : going ? 'Running…' : asked === 'no' ? 'You said no' : kept ? ['Read nothing. ae kept ', h('code', {}, kept), ' shut. By its name it may hold sign-ins or keys. ae doesn\'t let the lead read such files in a folder that you opened for it.'] : step.state === 'cut off' ? 'Cut off' : failed && !out.text ? 'It didn\'t work' : '';
+  return row(asked === 'open' ? 'asks' : going ? 'going' : failed ? 'failed' : kept || asked || step.state === 'cut off' ? 'no' : 'ok',
+    h('div', { class: 'act' }, h('b', {}, rules.STEP[step.what] || rules.DID[step.what] || 'Use'), failed && h('span', { class: 'unseen' }, ' didn\'t work'), about.text && ['(', open ? step.about : about.text, ')']),
+    (came || out.text || cut) && h('div', { class: `result ${failed ? 'failed' : ''}` }, h('div', {}, came && h('div', { class: kept ? 'note' : 'is' }, came), out.text && h('pre', {}, open ? step.out.replace(/\s+$/, '') : out.text), cut && more(step.id, out, open, flip))));
+});
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
 
 /** `its` says whose question it is, if it's not the lead's: { who, folder, offline }. */
@@ -363,40 +399,45 @@ function drawAsk(it, p, its = {}) {
     const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
     return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, about.opens && decision.choices?.[0] === 'opens' && h('p', { class: 'muted' }, 'The folder: ', h('code', {}, homeless(about.opens))), decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
-  const writes = about.what === 'edit', line = (one) => h('span', { class: { '+': 'plus', '-': 'minus' }[one[0]] }, one.replace(/^[-+]/, '') || ' ');
-  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, opens: about.opens && ['For good: all that\'s in ', h('code', {}, homeless(about.opens)), ', also what\'s added later. Only this project\'s lead, and only reading. What it reads goes to the company of its AI tool. Files that usually hold sign-ins and keys, by their names, stay shut. You can take it back at the top of this page.'], no: kind === 'permission' && (about.what === 'edit' && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
-  const detail = (one) => (decision.kind === 'question' ? one.detail : small_[one.id]);
-  const label = (one) => (kind === 'permission' ? { yes: about.what === 'edit' ? 'Yes, write it' : 'Yes, this once' }[one.id] || one.label : one.label);
-  const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
-    kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(turned(decision.id)), onclick: () => { ui.own[decision.id] = !turned(decision.id); changed(); document.querySelector(`[data-f="${askKey(decision.id)}words"]`)?.focus(); } }, h('span', {}, 'Something else')));
+  const writes = about.what === 'edit', permits = kind === 'permission', looks = permits && !writes;
+  const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, opens: about.opens && ['For good: all that\'s in ', h('code', {}, homeless(about.opens)), ', also what\'s added later. Only this project\'s lead, and only reading. What it reads goes to the company of its AI tool. Files that usually hold sign-ins and keys, by their names, stay shut. You can take it back at the top of this page.'], no: permits && (writes && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
+  const detail = (one) => (kind === 'question' ? one.detail : small_[one.id]);
+  const label = (one) => (permits ? { yes: writes ? 'Yes, write it' : 'Yes, this once' }[one.id] || one.label : one.label);
+  const own = kind === 'question' && !decision.replaces && !decision.many && decision.options.length > 0, asked = { about: [decision.question, about, decision.options, decision.replaces], box: !its.who && Boolean(ui.view) };
+  const list = decision.many ? drawTicks(decision, asked) : decision.options.length > 0 && asks.answers(decision.id, [...decision.options.map((one) => ({ id: one.id, words: [label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick')], detail: [detail(one), decision.pick.includes(one.id) && decision.pick_why && h('span', { class: 'why' }, decision.pick_why)].filter(Boolean), then: () => answer(decision, [one.id]) })),
+    ...(own ? [{ id: 'own', words: 'Something else', open: turned(decision.id), then: () => { ui.own[decision.id] = !turned(decision.id); changed(); document.querySelector(`[data-f="${askKey(decision.id)}words"]`)?.focus(); } }] : [])], asked);
   const words = kind === 'question' && !decision.replaces && (turned(decision.id) || !decision.options.length) && ownWords(askKey(decision.id), 'Your answer', 'Answer', (text) => answer(decision, null, text), true);
-  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, about.helper && h('p', { class: 'prose' }, `${(its.who || 'the lead').replace(/^t/, 'T')} started it for: `, h('code', {}, about.helper)), exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
+  return h('div', { class: `ask asks ${permits ? 'permits' : ''}`, role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, permits ? TO_DO[about.what] || 'Do something' : head), h('div', { class: 'body' },
+    about.helper && h('p', { class: 'why' }, `${(its.who || 'the lead').replace(/^t/, 'T')} started it for: `, h('code', {}, about.helper)), looks && about.detail && h('p', { class: 'why' }, 'Its reason: ', h('q', {}, about.detail)),
+    exact && h('pre', { class: 'exact' }, exact), writes && about.detail && h('pre', { class: 'lines' }, changedLines(about.detail.split('\n'))),
+    looks && drawPlainly(about, where), looks && about.note && h('p', {}, about.note), elsewhere && h('p', {}, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, !looks && where && h('p', { class: 'why' }, where), permits && h('p', { class: 'may' }, head), list, words)));
 }
+const TO_DO = { run: 'Run a command', edit: 'Write a file', web: 'Look at an address', read: 'Read a file', search: 'Search' };
 /** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */
-function drawPlainly({ what, plainly, may_show: shows }) {
-  if (!plainly) return null;
-  const out = rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
-  return [plainly.does.length > 0 && h('div', { class: 'prose' }, h('ul', {}, plainly.does.map((line) => h('li', {}, h('span', {}, spaced(line.map((one) => one.words || code(one.name)))))))),
-    out && h('p', { class: 'prose' }, h('b', {}, 'Outside the project: '), spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after),
-    shows && h('p', { class: 'prose' }, h('b', {}, 'A yes could show it sign-ins and keys. '), 'In ', code(homeless(shows)), ' there may be files that usually hold them. ae keeps those shut when the lead reads there by itself, but can\'t for this.')];
+function drawPlainly({ what, plainly, may_show: shows }, where) {
+  const out = plainly && rules.outside({ what, plainly }), code = (text) => h('code', {}, text), spaced = (parts) => parts.flatMap((one, i) => (i ? [' ', one] : [one]));
+  return [h('p', { class: 'why' }, plainly?.does.map((line) => [h('span', {}, spaced(line.map((one) => one.words || code(one.name)))), '. ']), out && ['Outside the project: ', spaced(out.folders.map((one) => code(homeless(one)))), '. ', out.after, ' '], where),
+    plainly && shows && h('p', {}, h('b', {}, 'A yes could show it sign-ins and keys. '), 'In ', code(homeless(shows)), ' there may be files that usually hold them. ae keeps those shut when the lead reads there by itself, but can\'t for this.')];
 }
 const ticks = (decision) => { if (!ui.ticked.has(decision.id)) ui.ticked.set(decision.id, new Set(decision.pick)); return ui.ticked.get(decision.id); };
-function tickBox(decision, id, ...words) {
-  const on = ticks(decision), box = h('input', { type: 'checkbox', checked: on.has(id), 'data-f': `${decision.id}${id}`, onchange: () => { if (box.checked) on.add(id); else on.delete(id); changed(); } });
-  return h('label', {}, box, h('span', { class: 'box', 'aria-hidden': 'true' }, on.has(id) ? '[x]' : '[ ]'), h('span', { class: 'what' }, words));
-}
-function drawTicks(decision) {
+/** One that can be ticked, as an answer of its question. It changes nothing before they're approved. */
+const tickRow = (decision, id, words, more = {}) => { const on = ticks(decision); return { id, words, ticked: on.has(id), then: () => { if (on.has(id)) on.delete(id); else on.add(id); changed(); }, ...more }; };
+function drawTicks(decision, asked) {
   const on = ticks(decision);
-  return [h('ul', { class: 'changes' }, decision.options.map((one) => h('li', { class: on.has(one.id) ? '' : 'off' }, tickBox(decision, one.id, h('b', {}, one.label)), one.detail && h('div', { class: 'rest muted' }, one.detail)))), decision.pick_why && h('p', { class: 'muted' }, `The lead ticked its own pick: ${decision.pick_why}`),
-    h('div', { class: 'do' }, button(on.size ? `Choose ${on.size === 1 ? 'this one' : `these ${on.size}`}` : 'Nothing is ticked', () => answer(decision, decision.options.map((one) => one.id).filter((id) => on.has(id))), 'solid yes', { disabled: !on.size, 'data-f': `${decision.id}yes` }), button('None of them', () => answer(decision, []), 'solid'))];
+  return [decision.pick_why && h('p', { class: 'why' }, `The lead ticked its own pick: ${decision.pick_why}`), asks.answers(decision.id, [...decision.options.map((one) => tickRow(decision, one.id, one.label, { detail: one.detail })),
+    { id: '+yes', f: `${decision.id}yes`, words: on.size ? `Choose ${on.size === 1 ? 'this one' : `these ${on.size}`}` : 'Nothing is ticked', off: !on.size, then: () => answer(decision, decision.options.map((one) => one.id).filter((id) => on.has(id))) }, { id: '+none', words: 'None of them', then: () => answer(decision, []) }], asked)];
 }
 function drawSet(it, p) {
   const { decision } = it, set = rules.set(decision), on = ticks(decision), open = set.state === 'open', busy = p.working || Boolean(ui.down);
   const result = (row) => (row.res === 'made' ? ['✓', '', ''] : row.res === 'failed' ? ['!', 'bad', ` · not made, ${row.problem.replace(/\.$/, '')}`] : row.res ? ['', '', ''] : ['-', '', ' · left as it was']);
   const line = (row) => { const [mark, cls, words] = result(row); return [h('span', { class: `box mark ${cls}`, 'aria-hidden': 'true' }, ' ', mark || spin()), h('span', { class: 'what' }, h('b', {}, row.what), ` ${row.title}`, h('span', { class: `res ${cls}` }, words, row.made.length > 0 && ` · it's ${row.made.join(', ')}`))]; };
-  const list = h('ul', { class: 'changes' }, set.rows.map((row) => h('li', { class: open ? (on.has(row.id) ? '' : 'off') : row.chosen ? '' : 'off' }, open ? tickBox(decision, row.id, h('b', {}, row.what), ` ${row.title}`) : line(row), row.designs && h('div', { class: 'rest' }, row.designs === 'none' ? `Not for the designs there are: ${row.beside.map((one) => `"${one}"`).join(', ')}.` : `For the designs "${row.designs}".`), h('div', { class: 'rest' }, opens(`${it.id}${row.id}+`, row.why, 'Exact change', h('dl', { class: 'was' }, h('dt', {}, 'Now'), h('dd', {}, row.now), h('dt', {}, 'Then'), h('dd', {}, row.then)))))));
+  const rest = (row) => [row.designs && h('div', {}, row.designs === 'none' ? `Not for the designs there are: ${row.beside.map((one) => `"${one}"`).join(', ')}.` : `For the designs "${row.designs}".`), opens(`${it.id}${row.id}+`, row.why, 'Exact change', h('dl', { class: 'was' }, h('dt', {}, 'Now'), h('dd', {}, row.now), h('dt', {}, 'Then'), h('dd', {}, row.then)))];
+  const list = !open && h('ul', { class: 'changes' }, set.rows.map((row) => h('li', { class: row.chosen ? '' : 'off' }, line(row), h('div', { class: 'rest' }, rest(row)))));
   const all = set.rows.length;
-  if (open) return h('div', { class: 'ask', role: 'group', 'aria-label': set.name }, marked('●', 'you', h('h3', {}, `${set.name}: ${many(all, 'ticket change')}`), h('div', { class: 'body' }, set.why && h('p', { class: 'prose' }, set.why), list, h('div', { class: 'do' }, button(!on.size ? 'Nothing is ticked' : on.size === all ? (all === 1 ? 'Approve it' : `Approve all ${all}`) : `Approve ${on.size}, leave ${all - on.size}`, () => answer(decision, set.rows.map((row) => row.id).filter((id) => on.has(id))), 'solid yes', { disabled: !on.size || busy, 'data-f': `${decision.id}yes` }), button('None of them', () => answer(decision, []), 'solid', { disabled: Boolean(ui.down) })), h('p', { class: 'muted' }, 'Or say what to change, such as "leave out 12". Only what you approve is made.'))));
+  if (open) return h('div', { class: 'ask asks', role: 'group', 'aria-label': set.name }, marked('●', 'you', h('h3', {}, `${set.name}: ${many(all, 'ticket change')}`), h('div', { class: 'body' }, set.why && h('p', { class: 'why' }, set.why),
+    asks.answers(decision.id, [...set.rows.map((row) => tickRow(decision, row.id, [h('b', {}, row.what), ` ${row.title}`], { more: rest(row) })),
+      { id: '+yes', f: `${decision.id}yes`, words: !on.size ? 'Nothing is ticked' : on.size === all ? (all === 1 ? 'Approve it' : `Approve all ${all}`) : `Approve ${on.size}, leave ${all - on.size} out`, detail: p.working && 'Once the lead has finished.', off: !on.size || busy, then: () => answer(decision, set.rows.map((row) => row.id).filter((id) => on.has(id))) }, { id: '+none', words: 'None of them', off: Boolean(ui.down), then: () => answer(decision, []) }], { about: decision.about, box: Boolean(ui.view) }),
+    h('p', { class: 'why' }, 'Such as "leave out 12". Only what you approve is made.'))));
   if (set.state === 'none') return marked('-', '', opens(it.id, `${set.name}: none of them. Nothing changed`, 'Show', list));
   if (set.state === 'replaced') return marked('-', '', opens(it.id, `${set.name}: replaced by a newer set. Nothing changed`, 'Show', list));
   if (set.state === 'making') return h('div', { class: 'ask' }, marked(spin(), '', h('h3', {}, `${set.name}: making ${many(set.chosen, 'change')}`), h('div', { class: 'body' }, list)));
@@ -462,26 +503,31 @@ const scroll = $('scroll');
 function rows(p) {
   const talk = talks.get(p.id), list = [];
   if (talk?.more) list.push({ id: 'earlier', k: 'earlier', n: talk.earlier });
+  const open = p.list.filter((it) => it.decision?.state === 'open'), times = rules.took(p.list, p.working); // what's open stands at the end, right above the box, also when more is said meanwhile
   let was = '', news = false;
   for (const it of p.list) {
-    const d = ['thinking', 'cut'].includes(it.id) ? was || day(Date.now()) : day(it.at);
+    if (it.id === 'thinking' || open.includes(it)) continue; // the first is the line above the box
+    const d = it.id === 'cut' ? was || day(Date.now()) : day(it.at);
     if (d !== was) list.push({ id: `day${d}`, k: 'day', text: d });
     was = d;
     if (ui.news && !news && it.place >= ui.news) { news = true; list.push({ id: 'new', k: 'new' }); }
     list.push(it);
+    if (times.has(it.id)) list.push({ id: `took${it.id}`, k: 'took', secs: times.get(it.id), at: it.at });
   }
+  list.push(...open);
   if (!p.list.length && ui.ready) list.push({ id: 'empty', k: 'empty', text: `Nothing said yet. Tell the lead what ${p.name} is for, or just start with what's on your mind.` });
   return list;
 }
 function drawLog(p, all) {
   const held = all && heldCopy(), was = held && held.getBoundingClientRect().top;
   if (all) { drawn = new Map(); $('log').replaceChildren(); }
-  const list = rows(p), keep = new Set(list.map((it) => it.id)), end = p.list.at(-1);
+  const list = rows(p), keep = new Set(list.map((it) => it.id)), end = p.list.at(-1), tall = !all && p.asks && ui.placed === p.asks.id && drawn.get(p.asks.id)?.el, stood = tall && tall.offsetTop;
+  const said = p.list.filter((it) => it.decision?.kind === 'permission').map(({ decision: { id, state, choices } }) => [id, state, choices]);
   let grew = all, before = null;
   for (const [key, one] of drawn) if (!keep.has(key)) { one.el.remove(); drawn.delete(key); grew = true; }
   for (const it of list) {
     // Designs are only drawn again for another version: each time opens them again
-    const ask = it.decision?.state === 'open', sig = JSON.stringify(it.k === 'designs' ? designs.sigOf(it.set) : [it, ['shown', 'dropped', 'picked'].includes(it.k) && designs.sigOfNote(it), it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
+    const ask = it.decision?.state === 'open', sig = JSON.stringify(it.k === 'designs' ? designs.sigOf(it.set) : [it, it.k === 'act' && said, ['shown', 'dropped', 'picked'].includes(it.k) && designs.sigOfNote(it), it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
     if (ask && !ui.shown.has(it.decision.id)) ui.shown.set(it.decision.id, Date.now());
     if (!had) {
       const el = h('li', { class: it.k === 'day' ? 'day' : null }, it.k === 'day' ? it.text : DRAW[it.k](it, p));
@@ -499,6 +545,7 @@ function drawLog(p, all) {
   }
   const again = held && $('log').querySelector(`[data-f="${CSS.escape(held.dataset.f)}"]`);
   if (again) { again.focus({ preventScroll: true }); scroll.scrollTop += again.getBoundingClientRect().top - was; } // there may be less above it now
+  if (tall && tall.offsetTop !== stood) scroll.scrollTop += tall.offsetTop - stood; // what's said meanwhile comes in above it
   if (grew) place();
 }
 let current = null; // the project on screen, as last drawn
@@ -546,31 +593,55 @@ const STATES = { down: 'not running', locked: 'not running', missing: 'can\'t st
 const inWay = (how) => STATES[how.how] || (until(how) ? `waits until ${until(how)}` : 'waits');
 function drawDock(p) {
   const how = ui.down ? { how: ui.down } : p.trouble, limit = how?.how === 'limit', asks = Boolean(p.asks);
-  const state = how ? inWay(how) : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'thinking' : p.helped ? 'has a helper at work' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
+  const both = asks && !p.waits && p.working && !how; // a helper asks, and the lead itself goes on
+  const state = how ? inWay(how) : asks ? `waits for you${both && !small.matches ? ', and at work' : ''}` : p.starting ? 'getting ready' : p.working ? 'thinking' : p.helped ? 'has a helper at work' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
   if (fresher('head', [p.id, p.name, state, p.folder])) {
     $('name').textContent = p.name;
     const last = p.folder.search(/[\\/][^\\/]*$/); // what's before it gives way when there's no room
     $('kind').title = p.folder;
     $('kind').replaceChildren(...(last > 0 ? [h('span', {}, p.folder.slice(0, last)), h('span', {}, p.folder.slice(last))] : [h('span', {}, p.folder || 'no repository')]));
-    $('lead').replaceChildren(...[(p.working && !asks) || (p.helped && !asks && !how) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
+    $('lead').replaceChildren(...[(p.working && !asks) || both || (p.helped && !asks && !how) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
     $('lead').className = how && !limit ? 'bad' : asks && !how ? 'you' : '';
   }
-  const goes = limit ? (until(how) ? `goes at ${until(how)}` : 'goes when that\'s over') : how ? 'goes once that\'s put right' : p.trust?.state === 'open' || p.refused ? 'waits for a yes to the folder' : p.starting || !p.working ? 'goes when it\'s ready' : asks && typeof p.asks.decision.about.helper !== 'string' ? 'the lead reads it after your answer' : 'the lead reads it at its next step';
+  const goes = limit ? (until(how) ? `goes at ${until(how)}` : 'goes when that\'s over') : how ? 'goes once that\'s put right' : p.trust?.state === 'open' || p.refused ? 'waits for a yes to the folder' : p.starting || !p.working ? 'goes when it\'s ready' : p.waits ? 'the lead reads it after your answer' : 'the lead reads it at its next step';
   const passed = p.working && !how; // ae gives it to the lead at once then, so there's nothing to take back
   const freshens = p.starting && p.list.at(-1)?.k === 'fresh';
   if (fresher('above', [p.id, how, ui.trying, p.queue.map((one) => one.id), goes, passed, p.starting, freshens])) redraw($('above'), how && wrong(how), p.starting && !p.queue.length && h('div', { class: 'waits' }, h('span', {}, freshens ? 'A fresh lead is reading what\'s on record. You can go on writing.' : 'The lead is getting ready. You can already write.')),
     p.queue.map((one) => h('div', { class: 'waits' }, h('span', {}, `> ${one.text}`), h('span', {}, goes), !passed && button('Take it back', () => takeBack(one), 'plain', { 'data-f': one.id }))));
   const can = canSend(p);
-  $('stop').hidden = !(p.working || p.helped) || Boolean(ui.down);
+  drawLive();
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything, or type /' : `Say anything to ${p.name}'s lead`;
-  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : `${ALT}+↓ opens the next agent`));
+  if (fresher('keys', [ui.hint, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, h('b', {}, name), ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, `${ALT}+↓ opens the next agent`));
+}
+/* What goes on, for how long, and that it can be stopped: one line, right above the box */
+const goingSince = new Map(); // conversation -> since when it has been at it, without what the owner took to answer
+let known = false; // whether the page was there when what goes on now began
+function noteSince(every) {
+  for (const p of every) {
+    if (!p.working && !p.helped || p.waits) goingSince.delete(p.id);
+    else if (!goingSince.has(p.id)) goingSince.set(p.id, known ? Date.now() : p.list.findLast((it) => it.k === 'me')?.at || Date.now());
+  }
+  known ||= ui.ready;
+}
+function drawLive() {
+  const p = current, on = Boolean(p) && (p.working || p.helped) && !ui.down;
+  $('live').hidden = $('stop').hidden = !on;
+  $('live').className = on && p.waits ? 'waits' : '';
+  if (!on) return;
+  if (p.waits) { if (fresher('live', ['waits'])) { $('doing').textContent = 'Waits for you'; $('stop').replaceChildren('(', h('u', {}, 'stop'), ')'); } return; }
+  const steps = p.entries.filter((one) => one.kind === 'activity' && one.state === 'going'), last = steps.findLast((one) => p.working && one.data.what !== 'helper') || steps.at(-1);
+  const words = last ? doing({ what: last.data.what, about: last.text }) : 'Thinking', secs = long((Date.now() - goingSince.get(p.id)) / 1000);
+  if (!fresher('live', [words, secs, small.matches])) return;
+  $('doing').textContent = `${words}…`;
+  $('stop').replaceChildren(`(${secs} · `, h('u', {}, small.matches ? 'stop' : 'esc to stop'), ')');
 }
 function hint(words) { ui.hint = words; }
 
 let talksNow = []; // all about each conversation, as last drawn
 function changed(all) {
-  const every = chats().map((one) => look(one.id));
+  const were = asks.places(), every = chats().map((one) => look(one.id));
+  noteSince(every);
   current = every.find((p) => p.id === ui.view) || null;
   $('app').dataset.view = current ? (ui.beside ? 'beside' : 'talk') : ui.desk ? ui.desk.what : ui.design ? 'trying' : ui.settings ? 'settings' : 'home';
   $('talk').hidden = !current; $('agent').hidden = !current || !ui.beside; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design; $('settings').hidden = !ui.settings;
@@ -581,6 +652,8 @@ function changed(all) {
   if (ui.desk) work.drawDesk(all);
   if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
+  toQuestion();
+  asks.settle(were, JSON.stringify([ui.view, ui.beside, ui.desk, ui.design?.set, ui.design?.key, ui.settings?.tab, covered()]));
 }
 
 /* ---- the box and the keys ---- */
@@ -595,6 +668,16 @@ function putBack(id, words) {
   if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; shut(); typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
 }
 const toBox = () => { if (ui.design) { $('tsay').focus({ preventScroll: true }); return; } if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
+/** A question has the keyboard once it's there, but only if nothing is being written, and only if it can be seen. */
+let askedFor = '';
+function toQuestion() {
+  const its = current?.asks && !covered() ? `${ui.view}/${current.asks.id}` : '';
+  if (its === askedFor) return;
+  if (its && (!ui.stuck || !tail())) return; // they read further up. It's tried again once they're back
+  askedFor = its;
+  if (!its || small.matches || matchMedia('(pointer: coarse)').matches || box.value || menu.names || ![document.body, box].includes(document.activeElement)) return;
+  if (asks.focusIn(tail())) asks.stir();
+}
 box.oninput = () => { typed(); offer(); if (ui.hint) { hint(''); drawDock(current); } };
 
 /* The list of commands, for as long as what's in the box can become one. The keyboard stays in the box */
@@ -624,7 +707,7 @@ function shut() {
 }
 box.onblur = () => { if (menu.names && document.activeElement !== box) { shut(); menu.gone = 0; } }; // not when they only went to another window. A press beside the list counts
 // The list lies over the conversation. So the second press of two would answer a question behind it, such as a merge
-$('talk').addEventListener('click', (e) => { if (Date.now() - menu.gone < JUST_GONE) { e.stopPropagation(); e.preventDefault(); } }, true);
+for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (['stop', 'astop', 'wstop'].includes(e.target?.closest?.('button')?.id)) return; if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
 $('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();
@@ -637,15 +720,16 @@ $('line').onsubmit = async (e) => {
 };
 const stop = () => { tell('stop', { conversation: ui.view }); toBox(); };
 $('stop').onclick = stop;
-const choices = () => [...(tail()?.querySelectorAll('.choices button, .changes input, .field input, .field textarea, select, .do button:not(:disabled)') || [])];
+const choices = () => [...(tail()?.querySelectorAll('.opts button, .changes input, .field input, .field textarea, select, .do button:not(:disabled)') || [])];
 box.onkeydown = (e) => {
   if (e.isComposing) return;
   const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey, some = menu.names?.length, move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (menu.names && plain && e.key === 'Escape') { e.preventDefault(); shut(); menu.left = true; return; }
   if (some && plain && move) { e.preventDefault(); mark((menu.at + move + some) % some); return; }
   if (some && plain && e.key === 'Tab') { e.preventDefault(); $('line').requestSubmit(); return; }
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } else if (e.key === 'ArrowUp' && !box.value && choices().length) { e.preventDefault(); choices().at(-1).focus(); }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } else if (e.key === 'ArrowUp' && !box.value && tail() && (asks.focusIn(tail(), true) || choices().length)) { e.preventDefault(); if (document.activeElement === box) choices().at(-1).focus(); }
 };
+asks.wire();
 /** From the bar to the talk, to whoever is beside it, and around. */
 function around(by) {
   const at = document.activeElement, all = [[$('places'), bar.focus], [$('talk'), () => box.focus({ preventScroll: true })], [$('agent'), beside.focusBox]].filter(([el]) => !el.hidden && el.offsetParent !== null), i = all.findIndex(([el]) => el.contains(at));
@@ -667,9 +751,10 @@ document.addEventListener('keydown', (e) => {
     if (nth) { e.preventDefault(); go(nth.id); } else if (move) { e.preventDefault(); list[(list.indexOf(el) + (list.includes(el) ? move : move > 0 ? 1 : 0) + list.length) % list.length]?.focus(); }
     return;
   }
-  if (e.key === 'Escape') { bar.hideTip(); if (ui.beside) go(ui.view, false, { stays: true }); else { if (current.working) stop(); toBox(); } return; }
-  const its = el.closest('#agent .choices');
-  if (move && its) { const all = [...its.querySelectorAll('button')]; e.preventDefault(); all[all.indexOf(el) + move]?.focus(); return; }
+  if (e.key === 'Escape') { bar.hideTip(); if (ui.beside) go(ui.view, false, { stays: true }); else { if (current.working && !(current.waits && el.closest('.opts'))) stop(); toBox(); } return; } // from a question it only goes to the box
+  // The line in the bar that opened a piece of work counts as part of it
+  if (move && el.closest('#agent .opts')) { e.preventDefault(); if (move > 0) beside.focusBox(); return; }
+  if (!inBox && !box.value && !$('asay').value && (el === document.body ? asks.takesNumber(e, $('app')) : $('scroll').contains(el) ? asks.takesNumber(e, $('scroll')) : $('about1').contains(el) || $('ahead').contains(el) || ui.beside && el.dataset?.key === ui.beside ? asks.takesNumber(e, $('about1')) : false)) return;
   const list = choices(), i = list.indexOf(el);
   if (move && i >= 0) { e.preventDefault(); (list[i + move] || (move > 0 ? box : el)).focus(); return; }
   if (e.key.length === 1 && e.key !== ' ' && !inBox && box.offsetParent !== null) box.focus({ preventScroll: true }); // typing always lands in the box
@@ -694,9 +779,9 @@ health.begin({ kept, tell, send, changed, say });
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
 bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
-work.begin({ goBeside, goDesign, rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.begin({ goBeside, goDesign, rips, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire(); bar.wire(); beside.wire();
-setInterval(() => { if (!document.hidden && ui.ready) { bar.draw(); if (ui.beside) beside.tick(); } }, 1000); // the minutes go on by themselves
+setInterval(() => { if (!document.hidden && ui.ready) { bar.draw(); if (ui.beside) beside.tick(); drawLive(); } }, 1000); // the minutes go on by themselves
 api.onKey(() => { ui.ready = false; listen(); });
 changed();
 api.unlock().catch(() => {}).then(listen);
