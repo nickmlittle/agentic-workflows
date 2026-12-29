@@ -9,7 +9,8 @@ tickets aren't read or changed, and the ae that's installed stays as it is.
 Each start begins anew, in the state you name: `--list` tells which there are. From there on the
 work goes on by itself, at about the pace you can read. Write to the lead: "build the plastic one",
 "leave out the email", "how is it going?". To have the lead ask about a command: "look in my papers",
-"read every paper". Say yes from now on to the first, and it reads there without asking: "what does the letter say?".
+"read every paper". For steps with long results and one that fails: "why don't the orders print?".
+For tickets to tick: "write them as tickets". Say yes from now on to the first, and it reads there without asking: "what does the letter say?".
 
 Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delete.
 
@@ -604,6 +605,17 @@ class World:
             (papers / ".env").write_text("KEY=made-up\n", encoding="utf-8")
             file, says = ("letters/harbour.md", "They want it by June.") if "the letter" in said else (".env", "That one stays shut for me.")
             return self._does_and_says(session, ("ask to read", str(papers / file)), says)
+        if "orders print" in said:
+            for n, (what, about, worked, output) in enumerate(COUNTS_ORDERS):
+                session._doing(f"{id}-{n}", what, about)
+                self.pause(1600 if what == "run" else 500)
+                if session.cut:
+                    return None
+                session._did(f"{id}-{n}", worked, output)
+            return self._says(session, PRINTS)
+        if "long one" in said:
+            return self._does_and_says(session, ("ask", " && ".join(f"python -m tides.check --harbour {name} --from 2025-01-01 --to 2025-12-31" for name in (
+                "north", "south", "east", "west", "old", "new", "upper", "lower")), "To see whether all have their times."), "They all do.")
         if "every paper" in said:
             return self._does_and_says(session, ("ask", 'for one in ../papers/*; do cat "$one"; done', "Read them all"), "They want it by June.")
         if project == "recipe-box" and (talked := self._of_designs(session, said)):
@@ -616,6 +628,10 @@ class World:
             session._did(id, True)
             worked, told = session.uses("offer_work", **OFFERS.get(self.state, OFFERS["switch"]))
             return self._says(session, "**I've asked you to switch it on.** I found how it's checked in its files." if worked else told)
+        if "as tickets" in said:
+            worked, told = session.uses("propose_tickets", name="What's next", changes=[
+                {"kind": "add", "title": title, "why": "You asked for it.", "touches": touches} for title, touches in SMALL])
+            return self._says(session, "**Three small ones.** Leave out what you don't want." if worked else told)
         if "do them all" in said:
             name = re.search(r"message ([0-9a-f]{8})\]", text)
             yes = {"yes": name[1]} if name else {}
@@ -707,6 +723,25 @@ class World:
     def _does_and_says(self, session: SimulatedSession, step: tuple, text: str) -> None:
         if self._does(session, step) is not False:
             self._says(session, text)
+
+
+COUNTS_ORDERS = [  # what the lead does before it answers, and what comes of each: (what, about, whether it worked, output)
+    ("read", "src/print.js", True, ""), ("read", "tests/print.test.js", True, ""), ("search", "noPlastic", True, ""),
+    ("run", "npm test -- print", False, "Error: it stopped with 1\nTypeError: Cannot read properties of undefined (reading 'noPlastic')\n    at printOrder (src/print.js:14)"),
+    ("run", "cut -d, -f1,4 orders/2025.csv | sort -k2 | uniq -c -f1", True, "".join(f"{212 - 9 * n:4} 2025-{n + 1:02}, without a choice\n" for n in range(9))),
+    ("notes", "Orders from before 22 December have no choice for plastic.", True, ""),
+]
+PRINTS = """**All 212 orders from last year fail,** since "No plastic, please" on Monday. The packing list reads a choice that they don't have.
+
+| Orders | How many | Print |
+|---|---|---|
+| Since Monday | 41 | yes |
+| Last year | 212 | no |
+
+1. It's one line in `src/print.js`.
+2. A test for an old order goes with it.
+
+Shall I propose the fix as a piece of work?"""
 
 
 class Made(Simulated):

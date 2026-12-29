@@ -131,7 +131,7 @@ def test_a_press_meant_for_the_list_never_answers_the_question_behind_it(closes,
           if (path === '/api/answer') { answers_ += 1; return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: 'No.' }) }); }
           return path === '/api/say' ? new Promise((then) => { refuse = () => then({ ok: false, status: 409, json: async () => ({ error: 'No.' }) }); }) : before(path, given);
         };
-        const through = async () => { let goes = true; $$('talk').hears_click?.({ stopPropagation() { goes = false; }, preventDefault() {} }); if (goes) log.querySelectorAll('.choices button')[0].onclick(); await settle(); };
+        const through = async () => { let goes = true; $$('talk').hears_click?.({ stopPropagation() { goes = false; }, preventDefault() {} }); if (goes) log.querySelectorAll('.opts button')[0].onclick(); await settle(); };
         await type('Mind the email'); await key('Enter'); await type('/');
         """ + closes + """
         time += 150; await through(); out.push(answers_);
@@ -295,7 +295,7 @@ def test_a_helper_that_is_at_work_after_the_turn_is_shown_and_can_be_stopped():
     got = play("""
         const helps = async (state) => {
           hears.then({ ...none(), rev: ++rev, sessions: [{ id: 's', rev, conversation: 'talk', state: 'ready', tool: 'claude' }], entries: [{ ...one, conversation: 'talk', rev, state }] }); await settle();
-          out.push([$$('lead').textContent.trim(), $$('stop').hidden, log.textContent.includes('Asking a helper: Check the tides')]);
+          out.push([$$('lead').textContent.trim(), $$('stop').hidden, !$$('live').hidden && $$('doing').textContent === 'Asking a helper: Check the tides…']);
         };
         await helps('going'); $$('stop').onclick(); await settle(); out.push(posts.splice(0)); await helps('failed');
     """, one=entry(1, "activity", "lead", "Check the tides", what="helper"))

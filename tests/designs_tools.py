@@ -34,7 +34,7 @@ const el = (id) => document.getElementById(id), stage = () => el('stage'), frame
 const names = (where) => frames(where).map((one) => one.attrs.src.split('-')[1]);
 const says_ = async (frame, data, more = {}) => { for (const run of heard.message) run({ source: frame.contentWindow ?? frame, origin: 'null', data, ...more }); await settle(); };
 const word = async (frame, ae, words = '') => { frame.onload(); await says_(frame, { ae, words }); };
-const click = async (words, where = root) => { const one = where.querySelectorAll('button').find((each) => each.textContent.startsWith(words)); if (!one) throw new Error(`No button "${words}" in: ${where.textContent}`); one.focus(); one.onclick(); await settle(); };
+const click = async (words, where = root) => { const one = where.querySelectorAll('button').find((each) => each.textContent.replace(/^\d+\./, '').startsWith(words)); if (!one) throw new Error(`No button "${words}" in: ${where.textContent}`); one.focus(); one.onclick(); await settle(); };
 const pressed = async (key) => { for (const run of keys) run({ key, preventDefault() {} }); await settle(); };
 const keys = [];
 document.addEventListener = (name, run) => { if (name === 'keydown') keys.push(run); };

@@ -93,15 +93,15 @@ def test_all_of_them_start_with_one_press_and_what_is_not_ticked_is_left():
     [names, first, body, left] = seen("""
         const all = () => $$('list').querySelectorAll('.pickrow .name').map((one) => one.textContent);
         out.push(all());
-        const start = () => $$('view').querySelector('.do').querySelector('button');
+        const row = (words) => $$('view').querySelectorAll('.opts button').find((one) => one.textContent.replace(/^\d\./, '').startsWith(words)), start = () => row('Start');
         out.push(start().textContent);
-        const box = $$('view').querySelectorAll('input').find((one) => one.dataset.f === 'gt2'); box.checked = false; box.onchange(); await settle();
         const clock = Date.now; Date.now = () => clock() + 5000; // a question that only just came can't be answered yet
+        row('[x] A lamp').onclick(); await settle();
         out.push(start().textContent);
         start().onclick(); await settle();
         out.push(posted('answer').map(({ decision, choices }) => [decision, choices]));
     """, *three(), at="#inbox")
-    assert names == ["Start all 3 of these?"] and first == "Start all 3" and body == "Start 2, leave 1"
+    assert names == ["Start all 3 of these?"] and first == "4.Start all 3" and body == "4.Start 2, leave 1"
     assert left == [["t1-q-work-open", ["yes"]], ["t2-q-work-open", ["no"]], ["t3-q-work-open", ["yes"]]]
 
 
@@ -109,7 +109,7 @@ def test_what_they_should_know_before_a_yes_is_there_without_opening_anything():
     works = three()
     works[1]["decisions"][0]["about"]["agreed"] = {**AGREED, "know": "It costs money.", "checks": ""}
     [rows, whole] = seen("""
-        out.push($$('view').querySelectorAll('.rest').map((one) => one.textContent).filter((one) => one.startsWith('Worth knowing')));
+        out.push($$('view').querySelectorAll('.rest div').map((one) => one.textContent).filter((one) => one.startsWith('Worth knowing')));
         out.push($$('view').querySelector('.ask').querySelector('.body').childNodes.map((one) => one.textContent));
     """, *works, at="#inbox")
     assert rows == ["Worth knowing: It costs money."]
@@ -167,9 +167,10 @@ def test_none_starts_while_one_that_is_ticked_has_nobody_to_build_it():
     gone = """answers.tools = () => ({ tools: [{ name: 'claude', label: 'Claude Code', there: true, install: '', not_held: '' },
         { name: 'codex', label: 'Codex', there: false, install: '', not_held: '' }] });"""
     [first] = seen("""
-        const start = $$('view').querySelector('.do').querySelector('button'); out.push([start.textContent, 'disabled' in start.attrs || start.disabled === true]);
+        const start = $$('view').querySelectorAll('.opts button')[3], clock = Date.now; Date.now = () => clock() + 5000;
+        start.onclick(); await settle(); out.push([start.textContent, start.attrs['aria-disabled'], posted('answer').length]);
     """, *three(), at="#inbox", setup=TOLD + gone)
-    assert first == ["Choose who reviews first", True]
+    assert first == ["4.Choose who reviews first", "true", 0]
 
 
 def test_tickets_made_on_their_message_are_no_answer_of_theirs_that_the_lead_replies_to():

@@ -124,6 +124,7 @@ class El {
   get dataset() { const { attrs } = this; return new Proxy({}, { get: (_, name) => attrs[`data-${name}`], set: (_, name, value) => { attrs[`data-${name}`] = value; return true; } }); }
   get classList() { return { toggle() {}, add() {}, remove() {} }; }
   get children() { return this.childNodes.filter((one) => one instanceof El); }
+  get isConnected() { return root.contains(this); }
   get firstChild() { return this.childNodes[0] || null; }
   get firstElementChild() { return this.children[0] || null; }
   beside(by) { const all = this.parent?.childNodes || []; return all[all.indexOf(this) + by] || null; }

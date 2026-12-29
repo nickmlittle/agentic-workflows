@@ -103,7 +103,7 @@ def test_what_a_lead_wrote_is_taken_apart_and_never_html():
         {"words": [{"text": "First "}, {"bold": "bold"}, {"text": " and "}, {"code": "a < b"}, {"text": "."},
                    {"text": " "}, {"text": "Same paragraph."}]},
         {"list": [[{"text": "one"}, {"text": " more"}], [{"text": "two"}]]},
-        {"list": [[{"text": "three"}]]},
+        {"list": [[{"text": "three"}]], "numbers": ["1."]},
         {"words": [{"text": "<b>no</b>"}]},
     ]
     assert js("r.prose('**open and `not closed')") == [{"words": [{"text": "**open and `not closed"}]}]

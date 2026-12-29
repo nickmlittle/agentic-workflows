@@ -312,7 +312,7 @@ def test_a_question_is_answered_beside_the_talk():
     words, posted = seen("""
         await hit(row('t1')); out.push($$('about1').textContent);
         const clock = Date.now; Date.now = () => clock() + 5000;
-        $$('about1').querySelectorAll('button').find((el) => el.textContent.startsWith('Yes')).onclick(); await settle(); out.push(posts.filter(([name]) => name === 'answer'));
+        $$('about1').querySelectorAll('button').find((el) => el.textContent.startsWith('1.Yes')).onclick(); await settle(); out.push(posts.filter(([name]) => name === 'answer'));
     """, one("t1", "A till", {**going(), "decisions": [ask]}))
     assert "May the lead run this?" in words or "May the builder run this?" in words
     assert "make beds" in words and posted[0][1]["choices"] == ["yes"]

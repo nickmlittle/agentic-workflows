@@ -1,0 +1,205 @@
+"""The talk with a lead as Claude Code shows one: what the lead says and does, and a question with its numbered answers.
+
+The page runs in Node with the stand-ins of `test_page_copy`. How it looks can't be seen here: for that, open it with
+`scripts/try_page.py`.
+"""
+
+import pytest
+from test_page_commands import OPEN, play
+from test_page_rules import NODE, RULES, entry, js
+
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+
+SETUP = r"""
+let time = 1e12; Date.now = () => time;
+El.prototype.focus = function () { document.activeElement = this; this.onfocus?.(); };
+$$('scroll').append($$('log')); $$('app').append($$('scroll'));
+const given = [], before_ = globalThis.fetch; let holds = null;
+globalThis.fetch = async (path, how) => { if (path === '/api/answer') { given.push(JSON.parse(how.body).choices); if (holds) await holds; return { ok: false, status: 409, json: async () => ({ error: 'No.' }) }; } return before_(path, how); };
+const talks = async (what) => { hears.then({ ...none(), rev: ++rev, ...what }); await settle(); };
+const comes = async (d, more = {}) => talks({ entries: [{ ...asks_, id: `e${d.id}`, decision: d.id, conversation: 'talk' }], decisions: [d], ...more });
+const rows = () => log.querySelectorAll('.opts button'), on = () => rows().findIndex((one) => one.attrs['aria-current'] === 'true') + 1, late = () => log.querySelectorAll('.late').map((one) => one.textContent);
+const hit = async (name, more) => { const e = event(name, more), at = document.activeElement; const box_ = log.querySelector('.opts'); if (at?.closest?.('.opts')) box_.onkeydown(e); if (at === box) box.onkeydown(e); if (!e.defaultPrevented) heard.keydown(e); if (!e.defaultPrevented && name === 'Enter' && at?.onclick) await at.onclick({ detail: 0 }); await settle(); return e.defaultPrevented; };
+const lines = () => log.querySelectorAll('.row').map((one) => one.textContent);
+"""
+THREE = {**OPEN, "options": [{"id": "yes", "label": "Yes", "detail": ""}, {"id": "later", "label": "Later", "detail": ""}, {"id": "no", "label": "No", "detail": ""}]}
+
+
+def talk(scenario, **given):
+    return play(scenario, setup=SETUP, **{"asks_": entry(9, "question", "lead", decision="d"), "d": THREE, **given})
+
+
+# 2. A question can be answered with the arrows, a number, the mouse or on a phone.
+
+
+def test_a_question_is_answered_with_arrows_and_enter_a_number_or_a_press():
+    """2. "A question can be answered with the arrows, a number, the mouse or on a phone"."""
+    got = talk("""
+        await comes(d); time += 1000; out.push(rows().map((one) => one.textContent), on(), document.activeElement === rows()[0]);
+        await hit('ArrowDown'); out.push(on()); await hit('Enter'); out.push(given.splice(0));
+        time += 1000; rows()[0].focus(); await hit('3'); out.push(given.splice(0));
+        time += 1000; await rows()[1].onclick({ detail: 1 }); await settle(); out.push(given.splice(0));
+        document.activeElement = document.body; time += 1000; await hit('1'); out.push(given);
+    """)
+    assert got == [["1.Yes", "2.Later", "3.No", "4.Something else"], 1, True, 2, [["later"]], [["no"]], [["later"]], [["yes"]]]
+
+
+def test_the_arrows_go_between_the_question_and_the_box():
+    got = talk("""
+        await comes(d); time += 1000; await hit('End'); out.push(on()); await hit('ArrowDown'); out.push(document.activeElement === box);
+        await hit('ArrowUp'); out.push(on()); await hit('Home'); out.push(on(), given);
+    """)
+    assert got == [4, True, 4, 1, []]
+
+
+@pytest.mark.parametrize("more, reaches", [("", True), ("box.value = 'Half a sen';", False), ("$$('tree').querySelector('.lead').focus();", False)])
+def test_a_question_takes_the_keyboard_only_if_nothing_else_has_it(more, reaches):
+    assert talk(f"box.focus(); {more} await comes(d); out.push(rows().includes(document.activeElement), given);") == [reaches, []]
+
+
+def test_a_number_in_the_box_is_text():
+    got = talk("""
+        await comes(d); time += 1000; box.focus(); out.push(await hit('1')); await type('2 of them'); document.activeElement = document.body; await hit('1'); out.push(given, document.activeElement === box);
+    """)
+    assert got == [False, [], True]
+
+
+# A yes by accident
+
+
+def test_nothing_counts_in_the_first_half_second_and_it_says_so():
+    """Each press that didn't count begins that anew, so nobody gets through by pressing on."""
+    got = talk("""
+        await comes(d); time += 400; await rows()[0].onclick({ detail: 1 }); out.push([given.length, late()]);
+        time += 400; await hit('1'); out.push(given.length); time += 400; await hit('Enter'); out.push(given.length);
+        time += 600; await hit('1'); out.push(given, late());
+    """)
+    assert got == [[0, ["That came too soon, so nothing is chosen yet. Press once more."]], 0, 0, [["yes"]], []]
+
+
+def test_a_question_that_changed_or_came_in_place_of_another_is_a_new_one():
+    got = talk("""
+        await comes(d); time += 5000; await comes({ ...d, rev: 20, question: 'Drop it?' }); await hit('1'); out.push(given.length);
+        time += 5000; await comes({ ...d, id: 'other', rev: 30 }); await hit('1'); await rows().at(-1).onclick({ detail: 1 }); out.push(given.length);
+    """)
+    assert got == [0, 0]
+
+
+def test_the_second_of_two_presses_answers_nothing():
+    got = talk("""
+        await comes(d); time += 1000; let done; holds = new Promise((go) => { done = go; });
+        const first = rows()[0].onclick({ detail: 1 }), second = rows()[2].onclick({ detail: 2 }); await settle(); done(); await first; await second; out.push(given);
+    """)
+    assert got == [[["yes"]]]
+
+
+def test_a_key_that_is_held_down_chooses_nothing():
+    got = talk("""
+        await comes(d); time += 1000; rows()[0].focus(); await hit('1', { repeat: true }); document.activeElement = document.body; await hit('1', { repeat: true }); out.push(given);
+    """)
+    assert got == [[]]
+    wired = js("""await (async () => { const heard = [], none = () => ({ setAttribute() {}, append() {} }); globalThis.matchMedia = () => ({}); globalThis.localStorage = { getItem: () => null };
+        globalThis.document = { getElementById: none, addEventListener: (name, run, first) => { if (name === 'keydown') heard.push([run, first]); } };
+        (await import(ASKS)).wire(); const [[run, first]] = heard, went = [];
+        for (const [key, repeat] of [['Enter', true], [' ', true], ['Enter', false], ['ArrowDown', true]]) run({ key, repeat, target: { closest: () => true }, preventDefault() { went.push(key); }, stopPropagation() {} });
+        return [first, went]; })()""".replace("ASKS", repr(RULES.with_name("asks.js").as_uri())))
+    assert wired == [True, ["Enter", " "]]
+
+
+def test_nothing_chooses_what_can_not_all_be_seen():
+    """Such as the lasting yes on a phone, while what it means is still behind the "No"."""
+    got = talk("""
+        await comes(d); time += 1000; rows()[0].focus(); rows()[2].getBoundingClientRect = () => ({ top: 900, bottom: 940 }); $$('scroll').getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+        await hit('3'); time += 1000; await rows()[2].onclick({ detail: 1 }); out.push(given.length, late()); rows()[2].getBoundingClientRect = () => ({ top: 500, bottom: 540 }); rows()[3].getBoundingClientRect = () => ({ top: 545, bottom: 580 }); time += 1000; await hit('3'); out.push(given);
+    """)
+    assert got == [0, ["Not all of this was in view, so nothing is chosen yet. Press once more."], [["no"]]]
+
+
+def test_an_answer_behind_the_last_one_is_not_in_view():
+    got = talk("""
+        await comes(d); time += 1000; $$('scroll').getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+        rows()[1].getBoundingClientRect = () => ({ top: 500, bottom: 590 }); rows()[3].getBoundingClientRect = () => ({ top: 550, bottom: 600 });
+        await rows()[1].onclick({ detail: 1 }); time += 1000; out.push(given.length);
+        rows()[1].getBoundingClientRect = () => ({ top: 450, bottom: 545 }); await rows()[1].onclick({ detail: 1 }); out.push(given);
+    """)
+    assert got == [0, [["later"]]]
+
+
+def test_what_is_ticked_is_what_is_sent():
+    many = {**OPEN, "many": True, "pick": ["yes"], "options": THREE["options"]}
+    got = talk("""
+        await comes(d); time += 1000; rows()[0].focus(); await hit('2'); await hit('3'); await hit('1'); out.push(rows().map((one) => one.textContent), given.length); await hit('4'); out.push(given);
+    """, d=many)
+    assert got == [["1.[ ] Yes", "2.[x] Later", "3.[x] No", "4.Choose these 2", "5.None of them"], 0, [["later", "no"]]]
+
+
+def test_an_open_question_stays_at_the_end_when_more_is_said():
+    got = talk("""
+        await comes(d); await talks({ entries: [{ ...more, conversation: 'talk' }] }); out.push(log.textContent.indexOf('I go on') < log.textContent.indexOf('Build it?'));
+    """, more=entry(12, "message", "lead", "I go on meanwhile."))
+    assert got == [True]
+
+
+# 1. and 4. What the lead does
+
+
+LONG = "\n".join(f"line {n}" for n in range(1, 10))
+STEPS = [entry(1, "message", "owner", "How many?"), entry(2, "activity", "lead", "a.md", what="read"), entry(3, "activity", "lead", "b.md", what="read"),
+         entry(4, "activity", "lead", "cut orders.csv", what="run", output=LONG), entry(5, "activity", "lead", "npm test", state="failed", what="run", output="Error: it stopped with 1\n<i>2</i> failed"),
+         entry(6, "message", "lead", "**Two** fail, and I go on.")]
+
+
+def test_a_long_result_is_cut_to_three_lines_and_shows_all_of_it():
+    """1. "Long results cut to three lines and a "show""."""
+    got = talk("""
+        await talks({ entries: es.map((one) => ({ ...one, conversation: 'talk' })) }); out.push(lines());
+        const show = log.querySelectorAll('.showit').find((one) => one.textContent.includes('+6 lines')); show.onclick(); await settle(); out.push(lines()[1]);
+        log.querySelectorAll('.showit')[0].onclick(); await settle(); out.push(lines()[0]);
+    """, es=STEPS)
+    assert got[0][:2] == ["Read 2 files · show", "Run(cut orders.csv)line 1\nline 2\nline 3… +6 lines · show"]
+    assert LONG in got[1] and got[1].endswith("show less") and got[2] == "Read 2 files · closeRead a.mdRead b.md"
+
+
+def test_a_failed_step_is_in_red_with_its_error_and_the_lead_goes_on_below_it():
+    """4. "A failed step is in red with its error, and the lead goes on below it"."""
+    got = talk("""
+        await talks({ entries: es.map((one) => ({ ...one, conversation: 'talk' })) });
+        const failed = log.querySelectorAll('.result').find((one) => one.className.includes('failed')); out.push(failed.textContent, log.querySelectorAll('.dot').filter((one) => one.className.includes('failed')).length, lines().at(-1), log.querySelectorAll('i').length);
+    """, es=STEPS)
+    assert got == ["Error: it stopped with 1\n<i>2</i> failed", 1, "Two fail, and I go on.", 0]  # what a command printed is text
+
+
+@pytest.mark.parametrize("text, cut", [
+    ("a\nb\nc\nd", {"text": "a\nb\nc\nd", "rest": 0, "more": False}),  # a line more takes no more room than saying so
+    ("\n\na\nb\nc\nd\ne\n", {"text": "a\nb\nc", "rest": 2, "more": True}), ("", {"text": "", "rest": 0, "more": False}),
+    ("x" * 300, {"text": "x" * 240 + "…", "rest": 0, "more": True}),
+])
+def test_how_a_result_is_cut(text, cut):
+    assert js("r.cutShort(t)", t=text) == cut
+
+
+def test_numbered_lists_keep_their_numbers_and_a_table_is_one():
+    assert js("r.prose(t)", t="3. c\n4. d\n\n| a | b |\n|---|:-:|\n| 1 | <b>x</b> |\nAfter") == [
+        {"list": [[{"text": "c"}], [{"text": "d"}]], "numbers": ["3.", "4."]},
+        {"table": [[[{"text": "a"}], [{"text": "b"}]], [[{"text": "1"}], [{"text": "<b>x</b>"}]]]}, {"words": [{"text": "After"}]}]
+
+
+def test_only_a_long_run_without_a_question_says_how_long_it_took():
+    def run(secs, **more):
+        return [{"id": "a", "k": "me", "at": 0}, {"id": "b", "k": "act", "at": 1000}, *([{"id": "q", "k": "ask", "at": 2000, **more}] if more else []), {"id": "c", "k": "lead", "at": secs * 1000}]
+    assert js("runs.map((one) => [...r.took(one)])", runs=[run(26), run(5), run(26, decision={"id": "d"})]) == [[["c", 26]], [], []]
+    assert js("[...r.took(one, true)]", one=run(26)) == []
+
+
+# The line above the box
+
+
+def test_the_lead_is_shown_at_work_while_a_helpers_question_is_open():
+    """A helper's question holds up only the helper: the lead goes on, and can be stopped."""
+    got = talk("""
+        const session = { id: 's', rev: 50, conversation: 'talk', state: 'working', tool: 'claude' }, seen = () => [$$('live').hidden, $$('stop').hidden, $$('lead').textContent.trim()];
+        await comes({ ...d, kind: 'permission', question: 'ls', about: { what: 'run', helper: 'Check the tides' } }, { sessions: [session] }); out.push(seen());
+        await comes({ ...d, rev: 60, kind: 'permission', question: 'ls', about: { what: 'run' } }, { sessions: [{ ...session, rev: 60 }] }); out.push(seen());
+    """)
+    assert got[0][:2] == [False, False] and got[0][2].endswith("lead: waits for you, and at work")
+    assert got[1] == [True, True, "lead: waits for you"]
