@@ -4,6 +4,7 @@ next turn."""
 from outside import commit, programs, ran  # noqa: F401
 from team_tools import chat, office, on, propose  # noqa: F401
 
+from ae.rules import going
 from ae.service.desk import tickets_of
 
 SAID = "Use the old hinge.\nIt's stronger."
@@ -69,3 +70,9 @@ def test_a_long_message_is_one_line_on_the_ticket(office, chat, on, repo, commit
     builder.says("Understood.")
     line = office.until(lambda: next((one for one in on_the_ticket(office).splitlines() if "told the builder" in one), None), "the line")
     assert len(line) < 260 and line.endswith("…”")
+
+
+def test_an_at_sign_in_their_words_notifies_nobody_on_github():
+    line = going.noted_on_ticket("Make it a @dataclass, as @someone did.")
+    assert "@d" not in line and "@s" not in line
+    assert line.replace("\u200b", "") == "The owner told the builder: “Make it a @dataclass, as @someone did.”"

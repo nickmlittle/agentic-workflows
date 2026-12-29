@@ -344,7 +344,8 @@ def _quoted(words: str) -> str:
 
 
 def noted_on_ticket(words: str) -> str:
-    return f"The owner told the builder: {_quoted(words)}"
+    # GitHub would notify whoever an @ names. A space of no width after it, and it's only text.
+    return f"The owner told the builder: {_quoted(words)}".replace("@", "@\u200b")
 
 
 def said_to_builder(words: str, task: Mapping[str, Any]) -> str:

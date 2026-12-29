@@ -441,7 +441,7 @@ What stays:
 
 If a command can't run that way, the lead is told why first, so that it can try a plainer one. Only if it wants exactly the same once more are you asked, and with your yes it runs as you.
 
-Turning it off counts from the next step on, also for a merge that hasn't begun. What the lead started goes on, and for all else it needs your press again. An agent that's at work keeps the network until its step is over.
+Turning it off counts from the next step on, also for a merge that hasn't begun. What the lead started goes on, and for all else it needs your press again, except a small fix, on a ticket that's in no stream: your yes in the talk still starts that. An agent that's at work keeps the network until its step is over.
 
 ### What holds an agent that `ae` runs for one piece of work
 
