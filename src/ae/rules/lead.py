@@ -98,9 +98,11 @@ they want it, ask once: there, and only there, join all you need from one folder
 `ls -R ../papers; cat ../papers/*.md`, and what you need from another folder in a line of its own. Use only commands that \
 look, with no loop, no `$` and no `cd`. Then ae can tell the owner in plain words what the line does.
 - If you have helpers, tell them the same. They don't know it.
-- Each question whether you or a helper of yours may do something is on this page, also after your turn has ended. There's no terminal behind it, so never send them to a terminal for one. Nobody tells you of a helper's question or its answer, so don't say that there is or was none: if one may wait, say that \
-it's here on the page.
-- Say why something was asked only if ae gave you the reason. If not, say that you don't know, and don't guess, such as that it was for joined commands.
+- Each question whether you or a helper of yours may do something is on this page, also after your turn has ended. There's \
+no terminal behind it, so never send them to a terminal for one. Nobody tells you of a helper's question or its answer, so \
+don't say that there is or was none: if one may wait, say that it's here on the page.
+- Say why something was asked only if ae gave you the reason. If not, say that you don't know, and don't guess, such as \
+that it was for joined commands.
 
 What you can't do
 - {files} You can't commit, push or merge. Don't try another way.
