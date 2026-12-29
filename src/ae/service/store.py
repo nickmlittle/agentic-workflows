@@ -2220,10 +2220,24 @@ class Store:
         with self._change():
             return self._put_if_new("task", self._one("task", task), paused=None)
 
+    def stop_all(self, stop: bool = True) -> None:
+        """All work, until it's called with False. Each pause of a piece of work or of a stream stays as it is."""
+        with self._change():
+            if stop:
+                self._db.execute("INSERT OR IGNORE INTO stopped VALUES (1, ?)", (_now(),))
+            else:
+                self._db.execute("DELETE FROM stopped")
+
+    def all_stopped(self) -> bool:
+        with self._reading():
+            return self._db.execute("SELECT 1 FROM stopped").fetchone() is not None
+
     def why_paused(self, task: str) -> str:
         """What a page says of work that's paused, by itself or with its stream. Empty if it isn't."""
         with self._reading():
             its = self._one("task", task)
+            if self.all_stopped():
+                return going.ALL_STOPPED
             if its["paused"]:
                 return going.PAUSED
             return going.STREAM_PAUSED if its["stream"] and self._one("stream", its["stream"])["state"] == streams.PAUSED else ""
@@ -2404,7 +2418,7 @@ class Store:
             state = self.state()
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
-                "decided": self._all("decided"),
+                "decided": self._all("decided"), "stopped": self.all_stopped(),
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},

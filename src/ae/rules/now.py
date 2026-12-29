@@ -50,6 +50,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "waits": _waits(records),
         "done": _done(tasks, since),
         "decided": _decided(records["decided"], since),
+        "stopped": records["stopped"],  # all work, by the owner
     }
 
 
@@ -89,7 +90,7 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         "total": total, "done": len(done), "done_since": len(recent & set(done)),
         "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
-        "left": _left(stream, work, total - len(done), flight, took),
+        "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
     }
 
 
@@ -120,8 +121,8 @@ def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dic
 
 
 def _is_paused(task: Row, records: Mapping[str, Any]) -> bool:
-    """By itself, or with its stream."""
-    return bool(task["paused"]) or any(
+    """By itself, with its stream or with all work."""
+    return records["stopped"] or bool(task["paused"]) or any(
         one["id"] == task["stream"] and one["state"] == streams.PAUSED for one in records["streams"])
 
 

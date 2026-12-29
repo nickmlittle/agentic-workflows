@@ -105,7 +105,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "close_folder": ({"project": TEXT, "folder": TEXT}, {}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
-    "pause": ({}, {"task": TEXT, "stream": TEXT}),
+    "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
@@ -470,8 +470,8 @@ class Requests:
         self.runner.carry_on(task)
         return {}
 
-    def pause(self, task: str = "", stream: str = "") -> dict:
-        self.runner.pause(task, stream)
+    def pause(self, task: str = "", stream: str = "", now: bool = False) -> dict:
+        self.runner.pause(task, stream, now)
         return {}
 
     def resume(self, task: str = "", stream: str = "") -> dict:

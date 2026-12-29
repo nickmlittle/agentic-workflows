@@ -69,6 +69,7 @@ class Lane:
         self.turn: going.Turn | None = None
         self.tests: Row | None = None  # whose checks its own wait for
         self.limited = False
+        self.cut = False  # the owner stopped it at once
         self.paused = ""  # why ae begins nothing new in it just now, if it's paused and would
         self.told: Row | None = None  # what's on record of why it waits
         self.waits: tuple[str, str] | None = None  # what else than the owner it waits for, and that time's id
@@ -170,28 +171,39 @@ class Works:
         with self._instead(task) as lane:
             self._stop_agent(lane, why)
 
-    def pause(self, task: str = "", stream: str = "") -> None:
+    def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
         """Nothing new begins in that piece of work, or in all of that stream's, until the owner's Continue. What's at
-        work finishes its step, and that's kept."""
-        _one_of(task, stream)
+        work finishes its step, and that's kept; with `now` it's cut off instead, and that step is done again later. With
+        neither named it's all work, and that's always cut off."""
+        _one_at_most(task, stream)
         if task:
             self.store.pause(task)
-        else:
-            its = self.store.stream(stream)
-            if its["state"] == streams.PAUSED:
-                return
-            if its["state"] != streams.UNDER_WAY:
+        elif not stream:
+            self.store.stop_all()
+        elif self.store.stream(stream)["state"] != streams.PAUSED:
+            if self.store.stream(stream)["state"] != streams.UNDER_WAY:
                 raise AeError("Only a stream that's under way can be paused.")
             self.store.change_stream(stream, state=streams.PAUSED)
         self.wake()
+        if now or not (task or stream):
+            _at_once(self._cut_off, [one.task for one in self._all_lanes() if self.store.why_paused(one.task)])
+
+    def _cut_off(self, task: str) -> None:
+        with self._instead(task) as lane:
+            lane.cut = True  # so that no checks run either
+            self._stop_agent(lane, self.store.why_paused(task))
 
     def resume(self, task: str = "", stream: str = "") -> None:
-        """Their Continue. It ends only the pause that's named: a piece of work and its stream each have one."""
-        _one_of(task, stream)
+        """Their Continue. It ends only the pause that's named: a piece of work, its stream and all work each have one."""
+        _one_at_most(task, stream)
         if task:
             self.store.resume(task)
+        elif not stream:
+            self.store.stop_all(False)
         elif self.store.stream(stream)["state"] == streams.PAUSED:
             self.store.change_stream(stream, state=streams.UNDER_WAY)
+        for lane in self._all_lanes():
+            lane.cut = lane.cut and bool(self.store.why_paused(lane.task))
         self.wake()
 
     def _must_be_on(self, task: str) -> None:
@@ -481,7 +493,7 @@ class Works:
             lanes = {task: self._lane(task) for task in works}
             for one in self._all_lanes():
                 one.limited = one.task in works and self._at_limit(one, works[one.task])
-                one.paused = self._held_back(works[one.task]) if one.task in works else ""
+                one.paused = self._held_back(one, works[one.task]) if one.task in works else ""
             self._most = _most_at_once()
             agents = {task: one.agent for task, one in lanes.items()}  # once, as each can be gone any moment
             turns = going.turns(
@@ -524,7 +536,7 @@ class Works:
         could_not = work.task["held"] and work.task["held"] == lane.could_not and not work.going
         return lane.limited or bool(could_not) or bool(lane.paused) or self.clock() < lane.review_at
 
-    def _held_back(self, work: workflow.Work) -> str:
+    def _held_back(self, lane: Lane, work: workflow.Work) -> str:
         """Why ae begins nothing in it, as it's paused and would otherwise. Empty if it isn't, or if what's next only
         keeps what a step gave: its report is read and its stage is finished all the same."""
         paused = self.store.why_paused(work.task["id"])
@@ -533,7 +545,8 @@ class Works:
         now = workflow.next_step(work).do
         begins = now in (workflow.PLACE, workflow.START, workflow.ADD_ROUND) or (
             now == workflow.ASK and workflow.approved(work)) or (
-            now == workflow.CHECK and work.stage["plan"]["role"] == workflow.AE)  # the last look before a merge
+            now == workflow.CHECK and (work.stage["plan"]["role"] == workflow.AE  # the last look before a merge
+                                       or lane.cut or paused == going.ALL_STOPPED))
         return paused if begins else ""
 
     def how_they_go(self, tasks: Sequence[str]) -> dict[str, str]:
@@ -1405,8 +1418,8 @@ class Team(Runner):
     def carry_on(self, task: str) -> None:
         self.works.carry_on(task)
 
-    def pause(self, task: str = "", stream: str = "") -> None:
-        self.works.pause(task, stream)
+    def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
+        self.works.pause(task, stream, now)
 
     def resume(self, task: str = "", stream: str = "") -> None:
         self.works.resume(task, stream)
@@ -1479,8 +1492,8 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
                          for one in whose}}
 
 
-def _one_of(task: str, stream: str) -> None:
-    if bool(task) == bool(stream):
+def _one_at_most(task: str, stream: str) -> None:
+    if task and stream:
         raise AeError("Say which one: a piece of work, or a stream.")
 
 

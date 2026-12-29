@@ -1,15 +1,17 @@
 """Pause and Continue, for one piece of work and for a stream: nothing new starts, what runs finishes its step and is
 kept. Something that was stuck keeps its reason."""
 
+import time
+
 import pytest
 from outside import commit, programs, ran  # noqa: F401
 from planning_tools import WINTER, Talk
-from simulated_work import Bench, a_moment_later
+from simulated_work import FINE, Bench, a_moment_later
 
 from ae import tickets
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import now, streams
+from ae.service import checks, now, streams
 
 pytestmark = pytest.mark.usefixtures("asks_first")
 
@@ -29,9 +31,9 @@ def approved(bench, **more):
     return task
 
 
-def building(bench):
+def building(bench, **agreed):
     """A builder is at it, and isn't done."""
-    approved(bench)
+    approved(bench, **agreed)
     bench.tools.does = lambda session, text: None
     session = bench.begins()
     bench.tools.does = bench.does
@@ -191,10 +193,87 @@ def test_only_a_stream_that_is_under_way_can_be_paused_and_twice_is_once(bench):
     assert bench.store.stream(stream)["state"] == "done"
 
 
-@pytest.mark.parametrize("what", [{}, {"task": "a", "stream": "b"}])
-def test_it_is_said_which_of_the_two_to_pause(bench, what):
+def test_a_piece_of_work_and_a_stream_are_not_named_together(bench):
     with pytest.raises(AeError, match="one"):
-        bench.works.pause(**what)
+        bench.works.pause(task="a", stream="b")
+
+
+# Stopped at once, and all work.
+
+
+def test_stopped_at_once_the_agent_is_cut_off_and_after_continue_another_takes_it_up(bench):
+    building(bench)
+    bench.works.pause(task=bench.task, now=True)
+    assert not bench.agent and bench.work.going is None and bench.work.attempts[-1]["state"] == "stopped"
+    bench.goes_on()
+    assert waits(bench) == "Paused." and bench.work.task["held"] == ""  # it isn't stuck
+    assert at(bench) == ["builder"]
+    continues(bench)
+    bench.goes_all_the_way()
+    assert bench.work.task["state"] == "done"
+
+
+@pytest.mark.parametrize("all_of_it", [False, True])
+def test_checks_that_a_stop_at_once_cut_off_do_not_run_again_by_themselves(bench, ran, monkeypatch, all_of_it):
+    def takes_long(command, folder, cache, network=False, stop=None, **more):
+        ran.commands.append((command, folder))
+        stop.wait(20)
+        raise checks.Stopped()
+
+    session = building(bench, checks="true")
+    bench.builds(session, "build")
+    bench.until(lambda: not bench.agent, "the end of the builder")
+    monkeypatch.setattr(checks, "run", takes_long)
+    bench.tools.does = lambda session, text: None
+    reviewer = bench.begins()  # with the checks beside it
+    bench.until(lambda: ran.commands, "the checks")
+    bench.reports(reviewer, {**FINE, "findings": []})
+    bench.until(lambda: not bench.agent, "the end of the reviewer")
+    bench.works.pause(**{} if all_of_it else {"task": bench.task, "now": True})
+    bench.goes_on()
+    assert not bench.beside and len(ran.commands) == 1
+
+
+def test_all_work_is_stopped_at_once_until_they_say_to_go_on(bench):
+    building(bench)
+    bench.works.pause()  # of all work, which is always at once
+    assert not bench.agent and bench.work.going is None
+    bench.goes_on()
+    assert waits(bench) == "All work is stopped."
+    answer = now.answer(bench.store)
+    assert answer["stopped"] and fixes(bench)["flight"][0]["paused"]
+    continues(bench, task=bench.task)  # that ends no stop of all
+    bench.goes_on()
+    assert not bench.agent and waits(bench) == "All work is stopped."
+    bench.works.resume()
+    bench.goes_all_the_way()
+    assert bench.work.task["state"] == "done" and not now.answer(bench.store)["stopped"]
+
+
+def test_nothing_begins_while_all_work_is_stopped_also_after_ae_starts_again(bench):
+    bench.works.pause()
+    approved(bench)
+    bench.again()
+    bench.goes_on()
+    assert not bench.tools.opened and bench.work.task["base"] is None and waits(bench) == "All work is stopped."
+
+
+def test_a_stream_stopped_at_once_cuts_off_its_own_work_and_nothing_else(bench):
+    bench.propose("A first look")  # so that there is a project with work on
+    bench.works.drop(bench.task)
+    stream, inside = in_a_stream(bench)
+    bench.task = None
+    theirs = approved(bench, title="Vans", ticket=inside)
+    bench.tools.does = lambda session, text: None
+    bench.begins()
+    bench.works.pause(stream=stream, now=True)
+    assert not bench.agent and bench.work.going is None
+    bench.goes_on()
+    assert waits(bench) == "Its stream is paused."
+    bench.works.resume(stream=stream)
+    bench.tools.does = bench.does
+    bench.goes_all_the_way()
+    assert bench.store.work(theirs).task["state"] == "done"
 
 
 # What Now says of it, and the plan's yes.
@@ -245,6 +324,6 @@ def test_a_later_yes_to_an_addition_does_not_end_a_pause(talk):
     talk.agrees()
     a_moment_later()
     talk.store.change_stream(talk.stream["id"], state="paused")
-    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    talk.plan(hours=4, tickets=[{"title": "A banner", "text": "On top.", "costs_money": True}])
     talk.agrees()
     assert talk.stream["state"] == "paused"

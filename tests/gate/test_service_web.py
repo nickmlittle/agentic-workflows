@@ -68,8 +68,8 @@ class StandIn(service.Runner):
     def carry_on(self, task):
         self._note("carry_on", task)
 
-    def pause(self, task="", stream=""):
-        self._note("pause", task, stream)
+    def pause(self, task="", stream="", now=False):
+        self._note("pause", task, stream, *(["now"] if now else []))
 
     def resume(self, task="", stream=""):
         self._note("resume", task, stream)
@@ -994,4 +994,6 @@ def test_what_the_owner_wants_with_it_reaches_the_runner(served, chat):
     api(served, "pause", {"task": "t"})
     api(served, "resume", {"stream": "s"})
     assert served.runner.told[-2:] == [("pause", "t", ""), ("resume", "", "s")]
+    api(served, "pause", {"now": True})  # all work, at once
+    assert served.runner.told[-1] == ("pause", "", "", "now")
     assert api(served, "tools")[1]["tools"][0]["name"] == "claude"
