@@ -52,7 +52,7 @@ def asked(
     said += ["", f"The question: {question}", f"What it means: {means}"]
     said += [f"More on it, from whoever asks: {background}"] if background else []
     said += ["", f"The choices{' (the owner can take several)' if many else ''}:"]
-    said += [f"- {one['label']}{f': {one['detail']}' if one.get('detail') else ''}" for one in options]
+    said += [f"- {one['label']}" + (f": {one['detail']}" if one.get("detail") else "") for one in options]
     return "\n".join(said)
 
 
