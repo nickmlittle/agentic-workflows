@@ -1,0 +1,94 @@
+// The one way a question is put and answered, on Now, under a chat and beside it. An answer is only ever sent by the
+// owner's own press on its button, and never by one that was meant for what was there before.
+
+import * as api from '../api.js';
+import { h } from '../kit.js';
+import * as says from './now-rules.js';
+
+const SETTLES = 500; // ms in which a press was meant for what was there before
+const TOLD = 6000; // ms that what was just answered stays
+const born = new Map(), before = new Map(), sending = new Set(), told = new Map();
+
+/** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
+export function fresh() {
+  before.clear();
+  for (const [key, one] of born) before.set(key, one);
+  born.clear();
+}
+/** Call when something else moved under the pointer, such as another screen or a sheet. */
+export function stir() { born.clear(); before.clear(); }
+
+function since(w) {
+  const sig = JSON.stringify([w.question, w.about, w.options, w.pick, w.many]);
+  const had = born.get(w.decision) || before.get(w.decision);
+  const now = had?.sig === sig ? had : { sig, at: Date.now() };
+  born.set(w.decision, now);
+}
+
+function inSight(el) {
+  const box = el.getBoundingClientRect();
+  if (box.top >= 0 && box.bottom <= innerHeight) return true;
+  el.scrollIntoView({ block: 'center' });
+  return false;
+}
+/** A held key mustn't press again. */
+const held = (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
+
+function facts(w) {
+  const { kind, about } = w;
+  const permits = kind === 'permission';
+  return [
+    permits && w.title && h('p', { class: 'muted' }, `For: ${w.title}`),
+    permits && about.helper && h('p', { class: 'muted' }, 'A helper started it for: ', h('code', {}, about.helper)),
+    permits && about.detail && h('p', {}, `Its reason: “${about.detail}”`),
+    permits && about.always && w.options.some((one) => one.id === 'always') && h('p', { class: 'muted' }, `Always here: any command that starts with ${about.always}, in this project only.`),
+    kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'),
+    about.means && h('p', {}, about.means),
+    about.background && h('p', { class: 'muted' }, about.background),
+    permits && about.where && h('p', { class: 'muted' }, `In ${about.where}`),
+    permits && about.note && h('p', { class: 'muted' }, about.note),
+    kind === 'trust' && h('pre', {}, (about.folders || []).join('\n')),
+    kind === 'held' && about.why && h('p', {}, about.why),
+    kind === 'folder' && h('pre', {}, says.fileNames(about).join('\n')),
+  ];
+}
+
+/** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
+ *  `full` says that all of a plan is on the screen beside it. */
+export function card(w, { down, tell, draw, here = '', full = false }) {
+  since(w);
+  const exact = w.kind === 'permission';
+  const answers = says.answersHere(w) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
+  const pick = w.options.find((one) => w.pick.includes(one.id));
+  const answer = (option) => async (e) => {
+    const it = born.get(w.decision);
+    if (down || sending.has(w.decision) || !it || Date.now() - it.at < SETTLES || !inSight(e.currentTarget)) return;
+    sending.add(w.decision);
+    const done = await tell(async () => {
+      await api.post('answer', { decision: w.decision, choices: [option.id] });
+      told.set(w.decision, { wait: w, words: `You chose “${option.label}”: ${w.title || w.question}` });
+    });
+    sending.delete(w.decision);
+    if (done) setTimeout(() => { told.delete(w.decision); draw(); }, TOLD);
+  };
+  return h('div', { class: 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
+    h('div', { class: 'what' },
+      h('h3', {}, exact ? 'May it do this?' : w.question),
+      exact && h('pre', {}, w.question),
+      facts(w),
+      pick && answers && h('p', {}, h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`),
+      answers && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`))),
+    h('div', { class: 'do' },
+      answers
+        ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down, onkeydown: held, onclick: answer(one) }, one.label))
+        : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
+      answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it')));
+}
+
+/** These questions, and what was just answered of those that `here` picks. */
+export function cards(waits, here, ctx) {
+  return [
+    [...told.values()].filter((one) => here(one.wait)).map((one) => h('p', { class: 'answered' }, one.words)),
+    waits.filter((w) => !told.has(w.decision)).map((w) => card(w, ctx)),
+  ];
+}

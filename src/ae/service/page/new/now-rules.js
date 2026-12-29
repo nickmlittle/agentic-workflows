@@ -46,28 +46,10 @@ export function answersHere(wait) {
   return ['question', 'permission', 'trust', 'held', 'skip'].includes(wait.kind);
 }
 
-/** What "Stop all work" pauses: all that Now lists and isn't paused yet. */
-export function toStop({ projects }) {
-  return projects.flatMap((p) => [
-    ...p.streams.filter((s) => s.state !== 'paused').map((s) => ({ stream: s.id })),
-    ...(p.fixes ? [...p.fixes.flight.filter((f) => !f.paused), ...p.fixes.next].map((f) => ({ task: f.task })) : []),
-  ]);
-}
-
-/** Of what that press paused, what's still there to continue. */
-export function toContinue({ projects }, stopped) {
-  const there = new Set(projects.flatMap((p) => [
-    ...p.streams.filter((s) => s.state === 'paused').map((s) => `stream:${s.id}`),
-    ...(p.fixes ? [...p.fixes.flight.filter((f) => f.paused), ...p.fixes.next].map((f) => `task:${f.task}`) : []),
-  ]));
-  return stopped.filter((one) => there.has(one.stream ? `stream:${one.stream}` : `task:${one.task}`));
-}
-
-/** What a press of "Stop all work" would still pause, when an earlier one paused `stopped`. */
-export function stillToStop(now, stopped) {
-  const key = (one) => (one.stream ? `stream:${one.stream}` : `task:${one.task}`);
-  const already = new Set(toContinue(now, stopped).map(key));
-  return toStop(now).filter((one) => !already.has(key(one)));
+/** Which control all work has: `continue` when the owner stopped it, `stop` while there's something listed, or none. */
+export function allWork({ stopped, projects }) {
+  if (stopped) return 'continue';
+  return projects.some((p) => p.streams.length || p.fixes) ? 'stop' : '';
 }
 
 /** What was done since they were last here, by stream. */
@@ -82,10 +64,11 @@ export function doneBy({ projects, done }) {
   return [...found].map(([name, titles]) => ({ name, titles }));
 }
 
-/** Where today's page shows a conversation. The chats get screens of their own in another ticket. */
-export const talk = (conversation) => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
+/** A chat's own screen. */
+export const talk = (conversation) => `#chat/${encodeURIComponent(conversation)}`;
+/** Today's page, for what isn't drawn here yet. */
+export const today = (conversation = '') => `../index.html${conversation ? `#${encodeURIComponent(conversation)}` : ''}`;
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
-/** Where a question is answered in today's page: with its piece of work, if it's about one. */
-export const lookAt = (wait) => (wait.task ? work(wait.task) : talk(wait.conversation));
-export const talkAbout = (wait, byLead) => (byLead || !wait.task ? talk(wait.conversation) : work(wait.task));
+/** Where a question with no shape here is answered: in today's page. */
+export const lookAt = (wait) => (wait.task ? work(wait.task) : today(wait.conversation));

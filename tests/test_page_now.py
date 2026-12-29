@@ -17,10 +17,10 @@ NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(not NODE, reason="needs Node")
 
 
-def js(expression, **given):
+def js(expression, rules=NEW / "now-rules.js", **given):
     """The value of some JavaScript that uses the new page's rules as `r` and what's given by name."""
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in given.items())
-    code = f"import * as r from {json.dumps((NEW / 'now-rules.js').as_uri())};\n{names}" \
+    code = f"import * as r from {json.dumps(rules.as_uri())};\n{names}" \
            f"process.stdout.write(JSON.stringify({expression}) ?? 'null');"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=120)
@@ -113,38 +113,12 @@ def test_the_files_that_a_yes_would_delete_go_by_their_names():
 
 
 @needs_node
-def test_a_link_to_work_opens_that_piece_of_work():
-    # Today's page opens only a lead's talk by its own id. A worker's goes by its piece of work.
-    worker = {**wait("permission"), "conversation": "w1", "task": "t 1"}
-    lead = {**wait(), "conversation": "c1", "task": "t1"}
-    assert js("r.work('t 1')") == "../index.html#work/t%201"
-    assert js("r.lookAt(w)", w=worker) == "../index.html#work/t%201"
-    assert js("r.lookAt(w)", w=wait()) == "../index.html#c1"
-    assert js("r.talkAbout(w, false)", w=worker) == "../index.html#work/t%201"
-    assert js("r.talkAbout(w, true)", w=lead) == "../index.html#c1"
-
-
-@needs_node
-def test_both_stop_controls_show_when_one_thing_was_continued_again():
+def test_all_work_is_stopped_or_continued_by_one_control():
     fixes = {"flight": [], "next": [{"task": "t3", "ticket": "3", "title": "x"}], "done_since": 0}
-    pressed = [{"stream": "s1"}, {"stream": "s2"}, {"task": "t3"}]
-    all_stopped = now([stream("s1", state="paused"), stream("s2", state="paused")], fixes=fixes)
-    assert js("r.stillToStop(a, s)", a=all_stopped, s=pressed) == []
-    one_again = now([stream("s1"), stream("s2", state="paused")], fixes=fixes)
-    assert js("r.stillToStop(a, s)", a=one_again, s=pressed) == [{"stream": "s1"}]
-    assert js("r.toContinue(a, s)", a=one_again, s=pressed) == [{"stream": "s2"}, {"task": "t3"}]
-
-
-@needs_node
-def test_stop_all_pauses_what_is_listed_and_continue_undoes_only_that():
-    fixes = {"flight": [flight("t1"), flight("t2", state="paused", paused=True)],
-             "next": [{"task": "t3", "ticket": "3", "title": "x"}], "done_since": 0}
-    answer = now([stream("s1"), stream("s2", state="paused")], fixes=fixes)
-    assert js("r.toStop(a)", a=answer) == [{"stream": "s1"}, {"task": "t1"}, {"task": "t3"}]
-    stopped = [{"stream": "s1"}, {"stream": "gone"}, {"task": "t1"}]
-    answer = now([stream("s1", state="paused")], fixes={"flight": [flight("t1", paused=True)], "next": [], "done_since": 0})
-    assert js("r.toContinue(a, s)", a=answer, s=stopped) == [{"stream": "s1"}, {"task": "t1"}]
-    assert js("r.toContinue(a, s)", a=now([stream("s1")]), s=stopped) == []
+    assert js("r.allWork(a)", a=now([stream()])) == "stop"
+    assert js("r.allWork(a)", a=now(fixes=fixes)) == "stop"
+    assert js("r.allWork(a)", a=now()) == ""
+    assert js("r.allWork(a)", a={**now(), "stopped": True}) == "continue"
 
 
 @needs_node
@@ -156,8 +130,13 @@ def test_done_since_by_stream():
 
 
 @needs_node
-def test_addresses_in_todays_page():
-    assert js("r.talk('c 1')") == "../index.html#c%201"
+def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
+    assert js("r.talk('c 1')") == "#chat/c%201"
+    assert js("r.today()") == "../index.html"
+    assert js("r.today('c 1')") == "../index.html#c%201"
+    assert js("r.work('t 1')") == "../index.html#work/t%201"
+    assert js("r.lookAt(w)", w=wait()) == "../index.html#c1"
+    assert js("r.lookAt(w)", w={**wait(), "task": "t 1"}) == "../index.html#work/t%201"
 
 
 def test_the_files_hold_to_the_content_policy():
@@ -175,6 +154,32 @@ def test_it_is_served_by_ae():
     from ae.service.web import KINDS, _files
 
     served = _files(PAGE)
-    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "look.css", "tokens.css", "inter.css"):
+    for name in ("index.html", "page.js", "now-rules.js", "stop.js", "ask.js", "chat.js", "chat-rules.js", "plan.js", "look.css", "tokens.css", "inter.css"):
         assert f"/new/{name}" in served, name
     assert ".js" in KINDS
+
+
+def exports(file):
+    """The names a module of the page gives out."""
+    text = file.read_text("utf-8")
+    found = set(re.findall(r"^export (?:async )?(?:function\*?|class|const|let) +([\w$]+)", text, re.M))
+    for line in re.findall(r"^export (?:const|let) .*$", text, re.M):  # several on one line
+        found |= set(re.findall(r", ([\w$]+) = ", line))
+    for names in re.findall(r"^export \{([^}]*)\}", text, re.M):
+        found |= {one.split(" as ")[-1].strip() for one in names.split(",") if one.strip()}
+    return found
+
+
+def test_the_new_page_imports_only_what_is_there():
+    """One name that isn't exported and the browser loads none of the page."""
+    for one in NEW.glob("*.js"):
+        text = one.read_text("utf-8")
+        for names, source in re.findall(r"^import \{([^}]*)\} from '([^']+)';", text, re.M):
+            there = exports((one.parent / source).resolve())
+            for name in (each.split(" as ")[0].strip() for each in names.split(",") if each.strip()):
+                assert name in there, f"{one.name} imports {name} from {source}"
+        for space, source in re.findall(r"^import \* as ([\w$]+) from '([^']+)';", text, re.M):
+            there = exports((one.parent / source).resolve())
+            for name in re.findall(rf"(?<![\w$.'/-]){re.escape(space)}\.([A-Za-z_$][\w$]*)", text):
+                if name != "js":  # a file's name in a comment
+                    assert name in there, f"{one.name} uses {space}.{name}, not in {source}"

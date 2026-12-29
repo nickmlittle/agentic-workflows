@@ -1,0 +1,77 @@
+"""The new chat screens: what goes where, and what may be sent (run with Node where that's installed)."""
+
+from test_page_now import NEW, js as now_js, needs_node, wait
+
+
+def js(expression, **given):
+    return now_js(expression, rules=NEW / "chat-rules.js", **given)
+
+
+def conv(id, made="1", project="p1", stream=None, attempt=None, away=None, title=""):
+    return {"id": id, "project": project, "made": made, "stream": stream, "attempt": attempt, "away": away, "title": title}
+
+
+LEAD, QUICK = conv("c1"), conv("c2", made="2", title="A quick one")
+TALK, SIDE = conv("c3", made="3", stream="s1"), conv("c4", made="4", stream="s1", title="Fees")
+BUILDER = conv("c5", made="5", stream="s1", attempt="a1")
+ALL = [QUICK, LEAD, SIDE, TALK, BUILDER]
+
+
+@needs_node
+def test_the_address_says_which_screen():
+    assert js("r.route(h)", h="#chat/c%201") == {"view": "chat", "id": "c 1"}
+    assert js("r.route(h)", h="#chats") == {"view": "chats", "id": ""}
+    assert js("r.route(h)", h="") == {"view": "now", "id": ""}
+    assert js("r.route(h)", h="#chat/%E0%A4%A") == {"view": "now", "id": ""}
+    assert js("r.talk('c 1')") == "#chat/c%201"
+
+
+@needs_node
+def test_a_streams_chats_are_its_tabs():
+    assert [one["id"] for one in js("r.tabs(c, all)", c=SIDE, all=ALL)] == ["c3", "c4"]
+    assert [one["id"] for one in js("r.tabs(c, all)", c=QUICK, all=ALL)] == ["c2"]
+    assert [one["id"] for one in js("r.tabs(c, all)", c=TALK, all=[TALK, {**SIDE, "away": "x"}])] == ["c3"]
+
+
+@needs_node
+def test_only_a_quick_or_side_chat_can_be_put_away():
+    assert [js("r.canPutAway(c, all)", c=one, all=ALL) for one in (LEAD, QUICK, TALK, SIDE, BUILDER)] == [False, True, False, True, False]
+    # The project's first chat stays the lead's also once it has become a stream's.
+    assert js("r.canPutAway(c, all)", c=QUICK, all=[{**LEAD, "stream": "s9"}, QUICK]) is True
+
+
+@needs_node
+def test_a_streams_questions_are_in_its_first_chat():
+    from_builder = {**wait(), "conversation": "c5", "stream": "s1"}
+    own = {**wait(), "conversation": "c4", "stream": "s1"}
+    assert js("r.waitsHere(w, c, all)", w=[from_builder, own], c=TALK, all=ALL) == [from_builder]
+    assert js("r.waitsHere(w, c, all)", w=[from_builder, own], c=SIDE, all=ALL) == [own]
+    assert js("r.waitsHere(w, c, all)", w=[from_builder, own], c=BUILDER, all=ALL) == [from_builder]
+
+
+@needs_node
+def test_a_typed_yes_is_never_taken_for_an_answer():
+    assert js("r.refusesYes('yes', w)", w=[wait()]) is True
+    assert js("r.refusesYes('yes, but first the harbour', w)", w=[wait()]) is False
+    assert js("r.refusesYes('ok', w)", w=[wait("tickets")]) is False
+    assert js("r.refusesYes('ok', w)", w=[]) is False
+
+
+@needs_node
+def test_the_plan_beside_a_chat_is_its_streams_or_its_own():
+    plans = [{"id": "a", "stream": "s1", "conversation": "c3"}, {"id": "b", "stream": None, "conversation": "c2"}]
+    assert js("r.planFor(c, p)", c=SIDE, p=plans)["id"] == "a"
+    assert js("r.planFor(c, p)", c=QUICK, p=plans)["id"] == "b"
+    assert js("r.planFor(c, p)", c=LEAD, p=plans) is None
+    assert js("r.planFor(c, p)", c=BUILDER, p=plans) is None
+
+
+def test_a_chat_keeps_its_plan_to_open_once_nothing_in_it_waits():
+    plan, building, done = {"id": "a"}, {"state": "under way"}, {"state": "done"}
+    ask = "r.hasPane({ planAsks: [], ...it })"
+    assert js(ask, it={"plan": plan, "stream": building, "shown": building})
+    assert js(ask, it={"plan": plan})
+    assert js(ask, it={"planAsks": [{}]})
+    assert not js(ask, it={})
+    assert not js(ask, it={"plan": plan, "stream": done})
+    assert not js(ask, it={"task": {"id": "t"}, "plan": plan})
