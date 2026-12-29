@@ -83,18 +83,23 @@ class Agent:
     def turn(self, text):
         self.note(text)
         self.opens()
+        self.takes_in(text)
         error = ""
         try:
             word, _, rest = text.partition(" ")
             getattr(self, f"do_{word}", self.do_wonder)(rest)
             while self.added:
-                self.says(f"also: {self.added.pop(0)}")
+                self.takes_in(more := self.added.pop(0))
+                self.says(f"also: {more}")
         except Stopped:
             error = "interrupted"
         except KeyError as asked_for:
             error = asked_for.args[0]
         self.busy.clear()
         self.closes(error)
+
+    def takes_in(self, text):
+        """What it says of it, if it does."""
 
     # What it was told before, so that one that's resumed remembers it
 
@@ -206,7 +211,7 @@ class Agent:
 class Claude(Agent):
     def __init__(self, args, out, folder=None):
         super().__init__(out, folder)
-        self.args, self.left = args, False
+        self.args, self.left, self.ids = args, False, {}
         self.sent, self.own_is_over = threading.Event(), threading.Event()
         self.used = {"input_tokens": 10, "cache_creation_input_tokens": 20,
                      "cache_read_input_tokens": 30, "output_tokens": 4}
@@ -237,6 +242,7 @@ class Claude(Agent):
         if kind == "user":
             self.sent.set()
             text = message["message"]["content"]
+            self.ids[text] = message["uuid"]
             if self.busy.is_set():
                 self.added.append(text)
             else:
@@ -262,6 +268,11 @@ class Claude(Agent):
                 "subtype": "success", "request_id": message["request_id"], "response": response}})
             if asked == "initialize" and self.left:
                 threading.Thread(target=self.own_turn, daemon=True).start()
+
+    def takes_in(self, text):
+        assert "--replay-user-messages" in self.args
+        self.out(json.dumps({"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
+                             "session_id": self.session, "uuid": self.ids[text], "isReplay": True}))
 
     def own_turn(self):
         """When it's resumed it has one first, about what it had left running. The real one doesn't
