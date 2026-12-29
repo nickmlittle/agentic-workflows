@@ -22,6 +22,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; heigh
 'use strict';
 // The newest first. Once handed over, a version is never changed.
 const VERSIONS = [
+  { file: 'v3.html', name: 'Version 3', what: 'Version 2, and a light mode beside the dark one. "Mode" below switches, and so does Settings in the page itself.' },
   { file: 'v2.html', name: 'Version 2', what: 'The talk reads as Claude Code\'s does in a terminal: what the lead says first, what it did below that, and fewer frames. "Talk" switches to version 1.' },
   { file: 'v1.html', name: 'Version 1', what: 'The look of Settings everywhere, the work beside the talk on a big screen, and answers of about five lines.' },
 ];
@@ -37,7 +38,9 @@ function fit() {
   $('scaled').textContent = scale < 1 ? `Shown at ${Math.round(scale * 100)}%` : '';
   frame.contentWindow?.postMessage({ scale }, '*');
 }
-function show(i) { frame.src = VERSIONS[i].file; $('what').textContent = VERSIONS[i].what; press($('versions'), i); }
+/** What's behind a page while it opens has its colour, so that light doesn't begin with a black flash. */
+function behind(file) { let mode = 'dark'; try { mode = file === 'v3.html' && localStorage.getItem('ae-225-v3-mode') || 'dark'; } catch { /* dark, then */ } return mode === 'light' || mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches ? '#fff' : '#000'; }
+function show(i) { frame.style.background = behind(VERSIONS[i].file); frame.src = VERSIONS[i].file; $('what').textContent = VERSIONS[i].what; press($('versions'), i); }
 const button = (words, then) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = words; b.onclick = then; return b; };
 VERSIONS.forEach((one, i) => $('versions').append(button(one.name, () => show(i))));
 SIZES.forEach(([words], i) => $('sizes').append(button(words, () => { size = i; try { localStorage.setItem(KEEP, String(i)); } catch { /* it forgets */ } press($('sizes'), i); fit(); })));
