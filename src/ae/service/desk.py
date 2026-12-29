@@ -69,12 +69,13 @@ def as_row(ticket: tickets.Ticket) -> Row:
 class Desk:
     def __init__(
         self, store: Store, project: Row, conversation: str, works: Any = None, notes: Notes | None = None,
-        make: Callable[[str], Row] | None = None,
+        make: Callable[[str], Row] | None = None, look: Callable[[], None] = lambda: None,
     ) -> None:
         """`works` is what keeps pieces of work moving, if the lead may propose one. `notes` are the project's, as this
-        lead read them. `make` makes the ticket changes of a decision, and comes back once that's done."""
+        lead read them. `make` makes the ticket changes of a decision, and comes back once that's done. `look` has ae look at the
+        project's streams, in the background."""
         self._store, self._project, self._conversation, self._works = store, project, conversation, works
-        self._notes, self._make = notes, make
+        self._notes, self._make, self._look = notes, make, look
 
     def tools(self) -> tuple[Tool, ...]:
         return (
@@ -419,6 +420,7 @@ class Desk:
         if several and given.get("ticket"):
             raise AeError("Give either one piece of work, or all of them in `pieces`.")
         made = self._store.propose_together(self._conversation, [self._piece(one) for one in several or [given]], yes)
+        self._look()
         if yes:
             return self._started([one["id"] for one in made])
         self._works.wake()
@@ -441,7 +443,7 @@ class Desk:
         reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
         second = given.get("second_reviewer")
         first_review, second_review = workflow.REVIEWS
-        return {"ticket": ticket.id, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
+        return {"ticket": ticket.id, "epic": ticket.parent, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
             workflow.BUILDER: builder, first_review: reviewer,
             second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
         }}
@@ -449,11 +451,12 @@ class Desk:
     def _start_designs(self, given: Given) -> str:
         given = {name: value for name, value in given.items() if value is not None}
         id = str(given.get("ticket") or "").strip().lstrip("#")
-        ticket = tickets_of(self._project).show(id).id if id else ""
+        found = tickets_of(self._project).show(id) if id else None
+        ticket = found.id if found else ""
         main = self._repo(str(given.get("repo") or ""))
         repo = self._called(main)
         made = self._store.ask_for_designs(
-            self._conversation, ticket=ticket, title=_line(given.get("name") or ""), agent=self._agent(
+            self._conversation, ticket=ticket, epic=found.parent if found else None, title=_line(given.get("name") or ""), agent=self._agent(
                 given.get("designer"), workflow.DESIGNER, _usual_tool()),
             agreed={
                 "what": str(given.get("what") or "").strip(), "count": given.get("how_many"), "repo": repo,
@@ -461,6 +464,7 @@ class Desk:
             },
         )
         self._works.wake()
+        self._look()
         (stage,) = made["workflow"]
         many = _many(made)
         if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word

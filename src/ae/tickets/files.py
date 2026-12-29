@@ -40,6 +40,12 @@ class Files(tickets.Store):
         found = [self.show(str(number)) for number in self._numbers()]
         return [ticket for ticket in found if ticket.status not in tickets.CLOSED]
 
+    def epics(self) -> list[tickets.Epic]:
+        every = [self.show(str(number)) for number in self._numbers()]
+        found = [tickets.Epic(**vars(one), tickets=[each for each in every if each.parent == one.id])
+                 for one in every if one.type == "epic"]
+        return sorted(found, key=lambda one: one.status in tickets.CLOSED)
+
     def show(self, ticket: str) -> tickets.Ticket:
         path = self._path(ticket)
         return _parse(ticket, _read(path), path)

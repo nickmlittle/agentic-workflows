@@ -375,6 +375,26 @@ class StoreContract:
         assert shown.parent == epic
         assert sorted(shown.blocked_by) == sorted((a, b))
 
+    def test_epics_come_with_the_tickets_beneath_them_also_those_that_are_done(self, store):
+        assert store.epics() == []
+        old, shop, garden = (store.new(tickets.Draft(title, "Why.", "epic")).id for title in ("Old", "Shop", "Garden"))
+        first, second, third = (store.new(tickets.Draft(title, parent=shop)).id for title in ("One", "Two", "Three"))
+        store.new(tickets.Draft("Alone"))
+        store.new(tickets.Draft("Beneath the first", parent=first))
+        store.set_status(first, "done")
+        store.drop(second, "Not needed.")
+        store.set_status(old, "done")
+
+        found = store.epics()
+        assert [(one.id, one.title, one.text, one.status) for one in found] == [
+            (shop, "Shop", "Why.", "idea"), (garden, "Garden", "Why.", "idea"), (old, "Old", "Why.", "done")]
+        assert [(one.id, one.title, one.type, one.status) for one in found[0].tickets] == [
+            (first, "One", "feature", "done"), (second, "Two", "feature", "dropped"), (third, "Three", "feature", "idea")]
+        assert found[1].tickets == []
+
+        store.link(third, parent=garden)
+        assert [[one.id for one in epic.tickets] for epic in store.epics()] == [[first, second], [third], []]
+
     @pytest.fixture
     def written(self, store):
         """A ticket with everything filled in."""

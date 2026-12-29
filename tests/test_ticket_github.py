@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from contracts import StoreContract
@@ -480,3 +481,32 @@ def test_looking_at_the_repo_does_not_wait_for_ever(monkeypatch):
     with pytest.raises(AeError, match="didn't answer"):
         tickets.open_store("shop", CHOSEN).setup_question()
     assert waited == [process.QUICK]
+
+
+# Epics
+
+
+def test_epics_come_in_one_go_and_a_slow_github_is_not_waited_for(store, github, monkeypatch):
+    store.new(tickets.Draft("Shop", type="epic"))
+    github.calls.clear()
+    waited = []
+    run = process.run
+    monkeypatch.setattr(process, "run", lambda *args, timeout=None, **more: waited.append(timeout) or run(*args, timeout=timeout, **more))
+    assert [one.title for one in store.epics()] == ["Shop"]
+    assert len(github.calls) == 1 and 0 < waited[0] <= 4
+    assert store.glance("1").title == "Shop" and len(github.calls) == 2 and 0 < waited[1] <= 4
+
+
+def test_epics_on_many_pages_are_given_up_on_when_the_time_is_over(store, github, monkeypatch):
+    from ae.tickets import github as module
+
+    for title in "One", "Two", "Three":
+        store.new(tickets.Draft(title, type="epic"))
+    github.page = 1
+    assert len(store.epics()) == 3
+    now = iter([0.0, 1.0, 5.0])  # it begins, the first page, and the second
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: next(now)))
+    github.calls.clear()
+    with pytest.raises(AeError, match="too much"):
+        store.epics()
+    assert len(github.calls) == 1

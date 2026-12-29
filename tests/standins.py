@@ -177,6 +177,11 @@ class MemoryStore(tickets.Store):
     def open_tickets(self):
         return [ticket for ticket in self.tickets.values() if ticket.status not in tickets.CLOSED]
 
+    def epics(self):
+        found = [tickets.Epic(**vars(one), tickets=[each for each in self.tickets.values() if each.parent == one.id])
+                 for one in self.tickets.values() if one.type == "epic"]
+        return sorted(found, key=lambda one: one.status in tickets.CLOSED)
+
     def show(self, ticket):
         if ticket not in self.tickets:
             raise AeError(f"There's no ticket {ticket}.")

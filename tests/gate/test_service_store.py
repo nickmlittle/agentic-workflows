@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from contextlib import closing
 
 import patience
 import pytest
@@ -724,10 +725,15 @@ def older(path, monkeypatch):
 def test_one_from_before_a_lead_heard_of_the_work_has_room_for_that(path, monkeypatch):
     now, last = schema.STEPS, next(at for at, step in enumerate(schema.STEPS) if "TABLE news" in step[0])
     monkeypatch.setattr(schema, "STEPS", now[:last])
-    store = Store(path)
-    chat = store.make_project("Garden")["conversation"]["id"]
-    store.say(chat, "Beans?", "1")
-    store.close()
+    chat = "c"
+    with closing(schema.connect(path)) as old:  # as the store of today has columns that weren't there yet
+        for statement in (
+            "INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Garden', '[]', 'then', 1)",
+            "INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', '', 'then', 1)",
+            "INSERT INTO entry (id, conversation, place, kind, by, text, data, state, made, once, rev) "
+            "VALUES ('e', 'c', 1, 'message', 'owner', 'Beans?', '{}', 'waiting', 'then', '1', 2)",
+        ):
+            old.execute(statement)
     monkeypatch.setattr(schema, "STEPS", now)
     store = Store(path)
     assert store.news(chat) == [] and texts(store, chat) == [("owner", "Beans?", "waiting")]
