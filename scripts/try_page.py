@@ -24,6 +24,7 @@ Press Ctrl-C to stop. It's all in one folder, "ae-try-page", which you can delet
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -102,6 +103,7 @@ STATES = {
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
     "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
     "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. Press prototypes at the top of recipe-box",
+    "health": "Tests that have become slower, and what the time of ten pieces of work went to. Press health at the top of recipe-box",
     "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
@@ -728,6 +730,47 @@ def show_from_before(folder: Path) -> None:
     store.new(tickets.Draft("Plan a week of meals", text="As agreed: `docs/drawings/2-week-of-meals/v1a.html`.", status="ready"))
 
 
+def show_health(store, talk: str) -> None:
+    """Two weeks of work, only as far as times go."""
+    from datetime import datetime, timedelta, timezone
+
+    project, day = store.project_of(talk)["id"], datetime.now(timezone.utc) - timedelta(days=14)
+
+    def at(minutes: float) -> str:
+        return f"{day + timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%S}.000Z"
+
+    def add(table: str, **row) -> str:
+        store._db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        return row["id"]
+
+    agreed = json.dumps({"what": "- A recipe, as it says on the ticket.", "right": ["Open it, and look."], "checks": WORK["checks"], "lands": "laptop",
+                         "repo": "recipe-box", "into": "main", "network": False})
+    with store._change():
+        add("span", id="past", kind="ae", what="", began=at(-1), ended=at(20000), how="finished")
+        for number in range(10):
+            begun, slow = number * 1900, number > 7
+            id, checks = f"past-{number}", (1.4 if slow else 0.7) + number % 3 / 12
+            add("task", id=id, project=project, conversation=talk, ticket=str(20 + number), title=f"Recipe {number}", agreed=agreed,
+                workflow="[]", version=1, state="done", held="", why="", made=at(begun), ended=at(begun + 95 + number), rev=1, tidied="yes")
+            add("decision", id=f"{id}-yes", project=project, conversation=talk, task=id, kind="work", question="?", about="{}", options="[]", many=0,
+                pick="[]", pick_why="", state="answered", why="", choices='["yes"]', words="", asked=at(begun), answered=at(begun + 9), told=at(begun + 9), rev=1)
+            for place, (role, name, begin, end) in enumerate((("builder", "build", 10, 38), ("reviewer", "first review", 40, 52), ("builder", "fix", 53, 64), ("reviewer", "second review", 66, 75)), 1):
+                stage = add("stage", id=f"{id}-{place}", task=id, version=1, place=place, name=name, plan=json.dumps({"name": name, "role": role, "given": [], "shows": [], "tries": 3}), state="done",
+                            why="", tried_from=0, began=at(begun + begin), ended=at(begun + end + 2), rev=1)
+                tried = add("attempt", id=f"{stage}-a", task=id, stage=stage, number=1, role=role, tool="claude", model="auto", effort="auto", sha="", state="finished",
+                            how="", why="", said="{}", sessions="[]", began=at(begun + begin), ended=at(begun + end), rev=1)
+                its = add("conversation", id=f"{stage}-c", project=project, title="", made=at(begun + begin), rev=1, attempt=tried)
+                session = add("session", id=f"{stage}-s", conversation=its, tool="claude", state="ended", why="", began=at(begun + begin), ended=at(begun + end), rev=1)
+                add("span", id=f"{stage}-t", kind="turn", what="", project=project, session=session, began=at(begun + begin), ended=at(begun + end), how="finished")
+                if role == "builder" or place == 4:
+                    for again in range(1 + (place == 1 and slow)):
+                        add("span", id=f"{stage}-{again}", kind="checks", what="", project=project, task=id, stage=stage, began=at(begun + end + again * 2),
+                            ended=at(begun + end + again * 2 + checks), how="passed")
+            add("decision", id=f"{id}-merge", project=project, conversation=talk, task=id, kind="merge", question="?", about="{}", options="[]", many=0,
+                pick="[]", pick_why="", state="answered", why="", choices='["yes"]', words="", asked=at(begun + 77), answered=at(begun + 93 + number), told=at(begun + 94), rev=1)
+    store.limit_tests(project, 60)
+
+
 class Drives:
     """Does what the owner would, up to the state that was asked for."""
 
@@ -791,7 +834,9 @@ class Drives:
         if state == "prototypes":
             show_from_before(self.own / "projects" / "recipe-box")
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", "designs")
-        if state in ("none", "off", "prototypes", *SETS):
+        if state == "health":
+            show_health(self.store, self.talk("recipe-box"))
+        if state in ("none", "off", "prototypes", "health", *SETS):
             return self.world.arrived()
         if state in SWITCHES:
             self.says("harbor-shop", "I'd like to have work built in this project.")

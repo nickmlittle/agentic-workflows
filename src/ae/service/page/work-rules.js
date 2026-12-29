@@ -462,7 +462,7 @@ export function whyNotTell(work, stage, question, finished = false) {
 /** What the owner said that nobody has done anything about, as the question tells it. */
 export const unheardIn = (decision) => unheard(decision.question);
 /** Why it doesn't go by itself though they let her rip, as the question tells it: `Works._in_the_way`. */
-const redIn = (question) => /(?:\S+ is broken: |ae can't tell whether \S+ is broken\. )[\s\S]*? ae looks again every \d+ minutes\./.exec(question)?.[0] || '';
+export const redIn = (question) => /(?:\S+ is broken: |ae can't tell whether \S+ is broken\. )[\s\S]*? ae looks again every \d+ minutes\./.exec(question)?.[0] || '';
 const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
 /** What changed up to one commit, and never what changed up to another. */
 export const onlyOf = (told, sha) => (!told || told.problem || told.to === sha ? told : { files: [], problem: `The work isn't at ${short(sha)} any more, so its files can't be shown here. You'll be asked again.` });

@@ -3,6 +3,7 @@
 import pytest
 from outside import on_main
 from simulated_work import MUST
+from test_page_rules import NODE, RULES, js
 
 from ae.rules import decisions, workflow
 from ae.service import merging
@@ -365,6 +366,23 @@ def test_nothing_merges_by_itself_while_main_is_broken_and_it_goes_on_once_that_
     world.goes_on()
     world.is_merged_once(world.work.stages[-1]["sha"])
     assert not merges_asked(world)
+
+
+@pytest.mark.skipif(not NODE, reason="needs Node")
+@pytest.mark.parametrize("how, broke", [("red", True), ("no result", False), ("too many", False), ("no network", False)])
+def test_the_page_knows_the_words_of_the_question_that_ae_really_asks(world, github, how, broke):
+    """The merge question shows them, and the alert that the tests on main broke goes by them."""
+    ready(world, "github")
+    github.main = [[on_main({"red": RED, "no result": GOING}.get(how, FINE))]]
+    github.main_has_more, github.down = how == "too many", "api graphql" if how == "no network" else ""
+    world.answer("work", "yes")
+    world.goes_on()
+    asked = world.question("merge")
+    got = js("await (async () => { const a = await import(alerts), w = await import(work); return [a.mainBroke(one), w.redIn(one.question)]; })()",
+             one={"kind": asked["kind"], "question": asked["question"]}, alerts=RULES.with_name("alert-rules.js").as_uri(),
+             work=RULES.with_name("work-rules.js").as_uri())
+    assert got[0] is broke and got[1].startswith("main is broken: " if broke else "ae can't tell whether main is broken. ")
+    assert asked["question"].endswith(got[1])
 
 
 def test_main_that_breaks_while_github_checks_holds_it_too(world, github):

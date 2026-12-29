@@ -185,6 +185,15 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 - **If a command does more than look,** `ae` can't hold it back once you say yes. The question says so if `ae` can see that it goes there. It can't always, such as with `$HOME` in it. So read the command itself.
 - **The lead still asks** about whatever `ae` can't be sure of: joined commands, git, a command in a worktree and, on Windows, every command. Codex reads with commands, so it asks more often than Claude Code.
 
+**The page can alert you on your desktop** when something changes while you're elsewhere. Press `alerts: off` at the top once, and allow notifications when the browser asks. They come from the page, so keep it open. It can be behind other windows. A press on an alert goes to what it's about.
+
+- **On to begin with:** something needs you, work is ready to merge or has merged, something failed or got stuck, the tests on main broke, and the lead has answered. Each stage that begins or ends is off. Press `alerts: on` to switch each kind, or all of them.
+- **The tests on main** are looked at when `ae` is about to merge something by itself. So that alert comes then, and not at the moment they break.
+- **What happens at once is one alert,** and what you're looking at gives none.
+- **An alert has the project's name, the title of the work and what happened,** and nothing that a file or an agent says. It can show on a locked screen, as your computer's own settings say.
+- **It's kept in the browser.** With the page open in two browsers, each has a switch of its own, and with both on you hear of things twice.
+- **No alerts, though they're on?** Your computer can hold them back: look at the notifications of that browser in its settings, and at its focus or do not disturb.
+
 **Ticket changes come as one set.** You see each with its reason and exactly what would change, and untick what you don't want. `ae` then makes those you approved, and only those. If a ticket has changed since you were asked, that one isn't made, and the page says so.
 
 **Designs to try come in the talk too**, one to three at a time. No agent makes them yet: this is the place for them. Each has a card, and opens in the page: one at a time or side by side, at the size of a phone or a laptop, or in the whole window. No agent has seen them, so you look yourself, and beside the design it says at what first. An older version stays what it was, and can still be opened. If one doesn't open, `ae` says so there and the others go on.
@@ -212,6 +221,12 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 **A project can be only a conversation**, without a folder or git, such as for moving house. `ae` then keeps a folder for it, and the lead may write notes there if you say yes.
 
 **A project has one lead at a time**, on the page or in a terminal, never both. While one is open, the other says so and waits until you close it.
+
+**How a project's tests are doing** is under `health` at the top: the middle and the average of the last 20 runs, a line of how they went, and what the time of the last 10 merged pieces of work went to: building, reviews, tests, waiting for you, other waiting, and all else. It's worked out from what `ae` keeps anyway, so the numbers are those of `ae app --times`.
+
+- **Runs** are those that `ae` did itself and that passed. One that fails can end at once, so it says nothing about how long they take.
+- **It speaks up** only once that's sure, and then the button says `health: slow tests`: each of the last five runs took longer than usual and the middle one half as long again, or the middle one is over a limit that you set there. Or the last 10 pieces of work together, and most of them, took more time for tests than for building. One slow run says nothing. It says so if other tests ran at the same time, or that it can't tell why.
+- **"Have the lead look into it"** asks the lead to find out and to propose a ticket. Nothing else comes of it.
 
 **`ae` keeps how long everything takes**, on this laptop only: each agent's turns and steps, the tests, the parts of a merge, and what waited for you, for a usage limit or for other work. To look at it with another program, such as Excel, run `ae app --times times.csv`. It writes a table and changes nothing else, also while `ae` runs. It never writes over a file that isn't such a table.
 
