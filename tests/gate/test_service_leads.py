@@ -297,7 +297,7 @@ def test_a_limit_in_the_turn_about_what_came_in_between_loses_neither(bench, cha
 
 def test_an_answer_reaches_it_in_the_middle_of_a_turn_too(bench, chat):
     session = at_work(bench, chat)
-    assert session.uses("ask_owner", question="Beans or peas?", options=[{"label": "Beans"}, {"label": "Peas"}])[0]
+    assert session.uses("ask_owner", question="Beans or peas?", means="For bed 1.", options=[{"label": "Beans"}, {"label": "Peas"}])[0]
     bench.answer(bench.question("question"), ["1"])
     bench.until(lambda: len(session.got) == 2, "the answer")
     assert "Beans or peas?”: Beans" in session.got[1] and bench.store.untold(chat)
@@ -836,11 +836,10 @@ def test_an_answer_goes_to_the_lead_when_it_is_ready(bench, chat):
     bench.say(chat, "What first?")
     bench.until(lambda: bench.tool.opened and bench.tool.last.got, "it")
     worked, said = bench.tool.last.uses(
-        "ask_owner", question="Beans or peas?", options=[{"label": "Beans"}, {"label": "Peas"}], pick="Beans",
-        pick_why="They grow fast")
+        "ask_owner", question="Beans or peas?", means="It's what goes in bed 1.", options=[{"label": "Beans"}, {"label": "Peas"}])
     assert worked and "End your turn" in said
     one = bench.question("question")
-    assert (one["pick"], one["pick_why"]) == (["1"], "They grow fast")
+    assert one["about"] == {"means": "It's what goes in bed 1."} and one["pick"] == []  # nobody to recommend one
     bench.answer(one, ["2"], "for soup")
     bench.until(lambda: len(bench.tool.last.got) == 2, "the answer")  # while it's working
     assert bench.store.untold(chat)
@@ -871,8 +870,8 @@ def lead(bench, chat):
 
 @pytest.mark.parametrize("name, given", [
     ("ask_owner", {"question": " "}), ("ask_owner", {"question": "x?", "options": [{}]}),
-    ("ask_owner", {"question": "x?", "options": [{"label": "a"}], "pick": "b"}),
-    ("ask_owner", {"question": "x?", "options": [{"label": "a"}], "replaces": "12345678", "replaces_why": "y"}),
+    ("ask_owner", {"question": "x?", "options": [{"label": "a"}]}),
+    ("ask_owner", {"question": "x?", "means": "z", "options": [{"label": "a"}], "replaces": "12345678", "replaces_why": "y"}),
     ("write_down", {"what": "Peas", "quote": "peas in the first bed"}), ("write_down", {"what": "", "quote": "beans"}),
     ("look_up", {"decision": "1"}), ("tickets", {"ticket": "99"}), ("propose_tickets", {"name": "x", "changes": []}),
     ("propose_tickets", {"name": " ", "changes": [{"kind": "add", "title": "x", "why": "y"}]}),
@@ -1297,7 +1296,7 @@ def test_an_answer_that_met_the_limit_is_told_again(bench, chat):
     bench.say(chat, "Hi")
     bench.hears(chat, "Hi")
     bench.idle()
-    assert bench.tool.last.uses("ask_owner", question="Beans or peas?", options=[
+    assert bench.tool.last.uses("ask_owner", question="Beans or peas?", means="For bed 1.", options=[
         {"label": "Beans"}, {"label": "Peas"}])[0]
     bench.tool.answer = limit(bench)
     bench.answer(bench.question("question"), ["1"])

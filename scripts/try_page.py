@@ -266,7 +266,7 @@ LIST_WORK = {
 LOOSE = [{"what": "For how many people?", "pick": "Four, as the recipes have it."}, {"what": "Where do things go that have no aisle?", "pick": "At the end, under \"Somewhere\"."},
          {"what": "Does the list start empty each week?", "pick": "Yes. What you didn't buy is asked about first."}]
 DIFFERS = ["The rows are a little higher than in the design. A thumb needs 44 pixels.", "The aisles have no icons. The project has none, and the design only had stand-ins."]
-WRONG = {"designs": MIXED["name"], "question": "What's wrong in all three?", "options": [
+WRONG = {"designs": MIXED["name"], "question": "What's wrong in all three?", "means": "It decides what the next three do differently.", "options": [
     {"label": "Too much on the screen"}, {"label": "It isn't how I walk through the shop"}, {"label": "I need something else"}]}
 COMMAND = "npx playwright install chromium"
 # In `several`, besides the plastic one: the project, the title, what it changes, and whether its builder asks something.

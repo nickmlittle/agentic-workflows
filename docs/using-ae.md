@@ -162,6 +162,10 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 **A question has numbered answers.** Take one with the arrows and Enter, with its number, with the mouse or with a finger. A number answers only while the box is empty and the question is in view: in the box it's text. A press in the first half second after a question came or changed doesn't count, and the page says so. A key that's held down never answers. An open question stays above the box until you answer it.
 
+**When the lead has something for you to decide**, the question is a short title, one line on what it means, and the choices with what happens for each. One choice is marked "recommended", with why in a few words. That's from another AI agent, not the lead: it's new to your talk, and judges by your project's direction and by what the work is for. ae waits up to two minutes for it, and asks without one if there's none. It takes a little of your allowance. The whole reason is kept: ask the lead about the question.
+
+To give `ae` your project's direction, put a sentence or two under a heading `## Direction` in the project's notes, `~/.config/ae/projects/<project>.md`. A project that was made on the page has no notes. Questions that are only about approving something, such as ticket changes, a plan, a piece of work or a merge, have no recommendation.
+
 **Each step of the lead has a line**, with the first three lines of what came of it. "show" has the rest. What it only read or looked up is folded into one line. Above the box it says what it's doing and for how long, and Esc stops it.
 
 **The lead tells you by itself how work goes**: when it's merged, when it can't go on, and when it waits for you. `ae` waits a few seconds with that, so that what happens together is one message. Each such message takes a little of your allowance.

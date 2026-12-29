@@ -1013,6 +1013,7 @@ details[open] > summary .shut, details:not([open]) > summary .open {
 .opts button::before { content: ""; }
 .opts .no { color: var(--quiet); font-weight: 400; }
 .opts small { display: block; color: var(--quiet); font: inherit; font-weight: 400; }
+.opts small .why { display: block; } /* why it's recommended, on a line under what the choice does */
 .opts .pick { color: var(--quiet); font-weight: 400; }
 .opts button:hover { background: var(--hover); }
 .opts button.on { color: var(--needs-you); font-weight: 700; }

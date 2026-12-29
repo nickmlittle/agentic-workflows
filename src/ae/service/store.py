@@ -1535,6 +1535,7 @@ class Store:
 
     def change_plan(
         self, conversation: str, given: Mapping[str, Any], *, plan: str = "", epic: str = "", another: bool = False,
+        advice: Row | None = None,
     ) -> Row:
         """What the lead adds to a plan in this talk, or changes. The owner is asked once that takes their yes: what's
         agreed only by their own words, and a change to it only by their answer.
@@ -1561,9 +1562,15 @@ class Store:
                 its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
                                 stream=stream["id"] if stream else None, made=_now())
             if against:
-                self._ask_to_change(its, against)
+                self._ask_to_change(its, against, advice)
             self._ask_to_agree(its)
             return its
+
+    def stream_talked_about(self, conversation: str) -> Row | None:
+        """The stream that this is a chat of, if it's one's."""
+        with self._reading():
+            stream = self._one("conversation", conversation)["stream"]
+            return self._one("stream", stream) if stream else None
 
     def plan_in(self, conversation: str, plan: str = "", epic: str = "") -> Row | None:
         """The one that `change_plan` would change in this talk."""
@@ -1607,18 +1614,25 @@ class Store:
             raise AeError("The owner asked that. A question of theirs decides nothing.", "Answer them, and keep it open until they decide.")
         return given
 
-    def _ask_to_change(self, plan: Row, changes: list[Row]) -> None:
-        """One question for all that would change what's agreed, also what was asked about before and isn't answered."""
+    def would_ask_to_change(self, plan: str, changes: list[Row]) -> list[Row]:
+        """All that the owner would be asked about if these were wanted: those that they haven't answered too."""
+        with self._reading():
+            for one in self._open_about(self._one("plan", plan), decisions.QUESTION):
+                changes = planning.merged(one["about"]["changes"], changes)
+            return changes
+
+    def _ask_to_change(self, plan: Row, changes: list[Row], advice: Row | None = None) -> None:
+        """One question for all that would change what's agreed, also what was asked about before and isn't answered.
+
+        `advice` is what another agent recommends, on the `changes` that it was told of. On others it says nothing."""
         for one in self._open_about(plan, decisions.QUESTION):
-            changes = [*(each for each in one["about"]["changes"] if each["agreed"] not in {new["agreed"] for new in changes}), *changes]
+            changes = planning.merged(one["about"]["changes"], changes)
             self.withdraw(one["id"], "The lead asks about it together with more.")
-        said = [f"“{one['was']}” becomes “{one['to']}”" if one["to"] else f"“{one['was']}” goes" for one in changes]
-        question = (f"You agreed: {changes[0]['was']}. {'Change that?' if changes[0]['to'] else 'Take that out?'}"
-                    if len(changes) == 1 else f"This goes against {len(changes)} things that you agreed. Change them?")
-        self.ask(plan["conversation"], question, about={"plan": plan["id"], "changes": changes}, options=[
-            {"id": decisions.YES, "label": "Change it" if len(changes) == 1 else "Change them", "detail": "; ".join(said)},
-            {"id": decisions.KEEP, "label": "Keep what was agreed", "detail": "; ".join(one["why"] for one in changes)},
-        ])
+        question, means, options = planning.change_asked(changes)
+        about = {"plan": plan["id"], "changes": changes, "means": means}
+        its = advice if advice and advice["changes"] == changes else {}
+        self.ask(plan["conversation"], question, about={**about, **({"reason": its["reason"]} if its else {})},
+                 options=options, pick=its.get("pick", ()), pick_why=its.get("why", ""))
 
     def _change_agreed(self, answered: Row) -> None:
         if answered["choices"] != [decisions.YES]:
@@ -1661,9 +1675,9 @@ class Store:
         stream = plan["stream"] and self._one("stream", plan["stream"])
         if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
             about["elsewhere"] = True  # begun on another laptop, as far as its epic says
-        start = "Agree" if yes else "Agree and start"
-        self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=[
-            {"id": decisions.YES, "label": start}, {"id": decisions.NO, "label": "Not now"}])
+        options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])))
+        start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"
+        self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=options)
 
     def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None) -> Row:
         """What ae has made of it, noted as soon as it's there, so that nothing is made twice."""
@@ -2615,6 +2629,13 @@ class Store:
         return self._db.execute(
             "SELECT MAX(place) FROM entry WHERE conversation = ?", (conversation,)
         ).fetchone()[0] or 0
+
+    def must_be_replaceable(
+        self, conversation: str, id: str, options: Sequence[Mapping[str, str]], many: bool, why: str
+    ) -> None:
+        """Raises if `ask` would, for a question that would replace this decision."""
+        with self._reading():
+            self._can_be_replaced(id, self._one("conversation", conversation)["project"], options, many, why)
 
     def _can_be_replaced(
         self, id: str, project: str, options: Sequence[Mapping[str, str]], many: bool, why: str

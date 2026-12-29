@@ -136,7 +136,7 @@ def test_not_now_makes_nothing_and_asks_again_only_once_the_plan_is_another(talk
     talk.plan(hours=4)
     assert talk.open_questions() == [] and talk.tracker.epics() == []
     talk.plan(hours=6)
-    assert talk.asked()["options"][0]["label"] == "Agree and start"
+    assert talk.asked()["options"][0]["label"] == "Agree and start 1 ticket"
 
 
 def test_after_the_yes_a_new_ticket_is_asked_about_and_what_they_decide_is_not(talk):

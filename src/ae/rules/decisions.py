@@ -31,6 +31,9 @@ PASSING = (PERMISSION, TRUST, READS, RIPS)
 # With these, words alone would leave ae to guess whether it was a yes.
 ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, SWITCH, PLAN, *ABOUT_WORK)
 
+LONGEST_TITLE = 120  # of a question that a lead asks, in letters
+LONGEST_MEANS = 200  # and of the one line on what it means
+
 # A choice that says nothing without words: something else first, before it's merged.
 FIRST = "first"
 
@@ -43,6 +46,17 @@ OFF = "off"  # the owner's own button, and never a choice under a question
 
 # How the one try of a project's checks went, before anything is built there. The owner can take them as they are.
 TRYING, PASSED, FAILED, ANYWAY = "going", "passed", "failed", "anyway"
+
+
+def why_not_asked(title: str, means: str, options: Sequence[Row]) -> str:
+    """Why this isn't a question that the owner can take in at once. Empty if it is."""
+    if not title or len(title) > LONGEST_TITLE:
+        return (f"The question is a short title, of up to {LONGEST_TITLE} characters. The rest goes in `means`, "
+                "the choices and `background`.")
+    if not means or len(means) > LONGEST_MEANS:
+        return f"Say in `means`, in one line of up to {LONGEST_MEANS} characters, what changes and what that means for them."
+    labels = [one["label"] for one in options]
+    return "" if all(labels) and len(set(labels)) == len(labels) else "Each option needs a label of its own."
 
 
 def standing(decisions: Iterable[Row]) -> dict[str, str]:
