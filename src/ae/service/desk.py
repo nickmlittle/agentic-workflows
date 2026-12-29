@@ -11,10 +11,10 @@ from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, designs, going, lead, rip, switch, workflow
+from ae.rules import backlog, decisions, designs, going, lead, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
 from ae.service import designs as drawings
-from ae.service import shut
+from ae.service import planning as service_planning, shut, streams
 from ae.service.known import with_folders
 from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
@@ -26,6 +26,7 @@ Given = Mapping[str, Any]
 LONGEST = 20_000  # letters told at once
 MOST_FOUND = 20
 STATUSES = tuple(one for one in tickets.STATUSES if one != "dropped")  # which has a kind of its own
+ON_THE_PLAN = "On the owner's yes to the plan, this is approved, and they aren't asked:"
 
 TEXT = {"type": "string"}
 FIELDS = {
@@ -46,6 +47,11 @@ FIELDS = {
 YES = {"type": "string", "description": "Only where ae told you that a yes in the conversation counts: the name of the owner's own message "
        "that asks for this or agrees to it, from the line before their words. Then it's done at once. Without it they're asked"}
 
+
+# Of a stream's plan.
+POINT = {"what": {"type": "string", "description": "What's agreed, in one sentence"},
+         "quote": {"type": "string", "description": "The owner's own words for it, exactly. Not a question of theirs"},
+         "decision": {"type": "string", "description": "Or, in place of `quote`, the id of the question they answered"}}
 
 SAID = {"type": "string", "description": "What the owner said for this, since the last version was begun: the name of their message, if it came with "
         "one, or of the question they answered. If it has no name, their own words exactly. ae looks whether they did"}
@@ -121,6 +127,33 @@ class Desk:
                      }, "kind", "why")},
                      "yes": YES,
                  }, "name", "changes"), self._propose, "proposes", "name"),
+            Tool("plan", "The plan of a stream, while you talk it through: the outcome, a rough time, what's agreed, its tickets and what's still open. "
+                 "Give only what's new or changes, and ae keeps the rest. It answers with the whole plan. Once there's an outcome, a time and a ticket, "
+                 "the owner sees it with “Agree and start”. With nothing given, it only shows the plan.",
+                 _object({
+                     "outcome": {"type": "string", "description": "What they'll have, in one sentence"},
+                     "hours": {"type": "number", "description": "Roughly how long all of it takes, in hours"},
+                     "tickets": {"type": "array", "description": "Look in `tickets` first, and take in what fits. A ticket is in one stream at a time",
+                                 "items": _object({
+                                     "ticket": {"type": "string", "description": "The id of one that's there already"},
+                                     "title": TEXT, "text": {"type": "string", "description": "For a new one: the whole text"},
+                                     "type": {"type": "string", "enum": [one for one in tickets.TYPES if one != stream_rules.EPIC]},
+                                     "waits": {"type": "array", "items": TEXT, "description": "The open points that it can't start without"},
+                                 })},
+                     "open": {"type": "array", "items": TEXT, "description": "What isn't decided yet, each in a line"},
+                     "agreed": {"type": "array", "description": "Only what the owner decided", "items": _object(POINT, "what")},
+                     "settled": {"type": "array", "description": "Open points that they decided since",
+                                 "items": _object({"open": {"type": "string", "description": "Its id in the plan"}, **POINT}, "open", "what")},
+                     "drop": {"type": "array", "items": TEXT, "description": "The ids of tickets and open points to take out"},
+                     "change": {"type": "array", "description": "What would go against something agreed. It isn't changed: the owner is asked",
+                                "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
+                                                  "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},
+                                                  "why": {"type": "string", "description": "For the owner, in one sentence"}}, "agreed", "why")},
+                     "stream": {"type": "string", "description": "To plan a stream that's there already: the id of its epic"},
+                     "plan": {"type": "string", "description": "Its id, if it isn't the one you changed last here"},
+                     "another": {"type": "boolean", "description": "Begin a second plan in this talk, for another outcome"},
+                     "again": {"type": "boolean", "description": "Only if ae told you that it couldn't make all of a plan they agreed to: try once more"},
+                 }), self._plan, "proposes", "outcome"),
             *(self._for_work() if self._works else ()),
             *(self._for_notes() if self._notes and self._notes.path else ()),
         )
@@ -337,10 +370,83 @@ class Desk:
         made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
                                about=about, options=options)
         for one in self._store.decisions(self._project["id"]):
-            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"]:
+            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"] and one["conversation"] == self._conversation:
                 self._store.withdraw(one["id"], "A newer set took its place.")
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
+
+    # A stream's plan: `ae.rules.planning`.
+
+    def _plan(self, given: Given) -> str:
+        given = {name: value for name, value in given.items() if value is not None}
+        plan, epic = str(given.pop("plan", "")).strip(), str(given.pop("stream", "")).strip().lstrip("#")
+        another, again = bool(given.pop("another", False)), bool(given.pop("again", False))
+        if epic and not self._store.stream_of(self._project["id"], epic):
+            streams.look(self._store, self._project["id"], tickets_of(self._project))  # it may have been made just now
+        its = None if another else self._store.plan_in(self._conversation, plan, epic)
+        if again:
+            return self._make_again(its)
+        if not given:
+            if not its:
+                return "There's no plan in this talk yet."
+            return self._planned(its)
+        if given.get("tickets"):
+            of = its["content"]["epic"] if its else epic
+            given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
+        agreed = its and its["content"]["agreed"]
+        changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another)
+        told = self._planned(changed)
+        if changed["stream"] and changed["content"]["agreed"] != agreed:
+            try:
+                service_planning.write_agreed(self._store, tickets_of(self._project), changed["id"])
+            except AeError as error:
+                told += f"\nThe epic's text couldn't be brought up to date: {error}"
+        return told
+
+    def _of_the_backlog(self, one: Given, epic: str) -> Row:
+        """A ticket that's there already goes by the title that it has. It has to be free for this stream."""
+        number = str(one.get("ticket") or "").strip().lstrip("#")
+        if not number:
+            kinds = [kind for kind in tickets.TYPES if kind != stream_rules.EPIC]
+            if one.get("type") and one["type"] not in kinds:
+                raise AeError(f"A ticket's type is one of: {', '.join(kinds)}.")
+            return dict(one)
+        store = tickets_of(self._project)
+        ticket = store.show(number)
+        if ticket.status in tickets.CLOSED:
+            raise AeError(f"Ticket {ticket.id} is closed already.")
+        if ticket.type == stream_rules.EPIC:
+            raise AeError(f"{ticket.id} is a stream of its own.", "Plan it with `stream`.")
+        if ticket.parent and ticket.parent != epic:
+            other = store.glance(ticket.parent)
+            if other.type == stream_rules.EPIC and other.status not in stream_rules.OVER:
+                raise AeError(f"Ticket {ticket.id} is in the stream “{other.title}”.", "A ticket is in one stream at a time.")
+        return {**one, "ticket": ticket.id, "title": ticket.title}
+
+    def _planned(self, plan: Row) -> str:
+        content = plan["content"]
+        told = [f"Plan {lead.short(plan['id'])}.", planning.described(content)]
+        asked = [one for one in self._store.decisions(self._project["id"]) if one["state"] == "open" and one["about"].get("plan") == plan["id"]]
+        for one in asked:
+            if one["kind"] == decisions.PLAN:
+                told.append(f"The owner sees it, with “{one['options'][0]['label']}”. It isn't a question to wait for: say in a line or two what's "
+                            "new, and go on with the plan as you talk.")
+            else:
+                told.append(f"They're asked about what goes against what's agreed, as {lead.short(one['id'])}. The answer comes as a message.")
+        if not asked:
+            told.append(planning.why_not_ask(content) or "There's nothing new for the owner to agree to.")
+        if free := self._store.free_tickets(plan["id"]):
+            told.append(f"Free to start, on their yes to the plan: {', '.join(free)}. Propose {'it' if len(free) == 1 else 'them'} with `propose_work`.")
+        return "\n".join(told)
+
+    def _make_again(self, plan: Row | None) -> str:
+        made = [one for one in self._store.decisions(self._project["id"])
+                if plan and one["kind"] == decisions.PLAN and one["about"]["plan"] == plan["id"] and one["choices"] == [decisions.YES]]
+        how = made[-1]["outcome"].get("made", {}) if made else {}
+        if how.get("state") != backlog.FAILED:
+            raise AeError("There's nothing of a plan that failed.")
+        self._store.make_again(made[-1]["id"])
+        return lead.answer_told(self._make(made[-1]["id"]))
 
     def _say_what_for(self, rows: list[Row], changes: list[Given]) -> None:
         """Whether each new ticket is for designs that they tried. That's kept with it, so ae knows later that they belong
@@ -423,11 +529,20 @@ class Desk:
         self._look()
         if yes:
             return self._started([one["id"] for one in made])
+        started, stood = [], []
+        for one in made:  # the owner's yes to a stream's plan is one to its tickets
+            agreed, why = self._store.start_agreed(one["id"])
+            started += [one["id"]] if agreed else []
+            stood += [f"Their yes to the plan doesn't start {lead.short(one['id'])}: {why}"] if why else []
         self._works.wake()
-        if len(made) == 1:
-            return self._proposed(made[0])
-        return "\n".join([*(f"- {self._as_proposed(one)}" for one in made),
-                          "The owner sees them as one question. Nothing has begun. The answers come as messages. End your turn now."])
+        asked = [one for one in made if one["id"] not in started]
+        told = [self._started(started, ON_THE_PLAN)] if started else []
+        if len(asked) == 1:
+            told.append(self._proposed(asked[0]))
+        elif asked:
+            told += [*(f"- {self._as_proposed(one)}" for one in asked),
+                     "The owner sees them as one question. Nothing has begun. The answers come as messages. End your turn now."]
+        return "\n".join([*stood, *told])
 
     def _piece(self, given: Given) -> Row:
         given = {name: value for name, value in given.items() if value is not None}
@@ -437,6 +552,8 @@ class Desk:
         _refuse(switch.why_not_proposed(
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
+        if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
+            streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
         agreed = self._agreed(given, {})
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
         builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
@@ -516,11 +633,11 @@ class Desk:
             raise AeError(f"{main.name} isn't on a branch, so ae can't tell what a designer should look at.", "Ask the owner which one it is.")
         return {"into": into, "lands": workflow.LANDS[0]}
 
-    def _started(self, tasks: list[str]) -> str:
+    def _started(self, tasks: list[str], why: str = "On the owner's message, this is approved:") -> str:
         """Each with whether it begins now or what it waits for, as the owner wants to know that too."""
         how, its = self._works.how_they_go(tasks), [self._store.work(task).task for task in tasks]
         return "\n".join([
-            "On the owner's message, this is approved:", *(f"- {self._as_proposed(one)} {how[one['id']]}" for one in its),
+            why, *(f"- {self._as_proposed(one)} {how[one['id']]}" for one in its),
             *(f"They weren't asked, so tell them this about {lead.short(one['id'])}: {one['agreed']['know']}"
               for one in its if one["agreed"].get("know")),
             "ae does the rest, and tells you what comes of it. Say in a line what you started, and what waits for what."])
@@ -555,6 +672,9 @@ class Desk:
         if yes:
             self._store.start_on(task, yes)
             return self._started([task])
+        if not workflow.approved(self._store.work(task)) and self._store.start_agreed(task)[0]:
+            self._works.wake()
+            return self._started([task], ON_THE_PLAN)
         if made["version"] == before["version"] and self._asked_to_start(task) == asked:
             return "That's how it is already, so nothing changed."
         return self._proposed(made)

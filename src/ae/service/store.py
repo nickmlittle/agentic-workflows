@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+import re
 import threading
 import time
 import uuid
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, going, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, going, planning, prototypes, rip, streams, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -28,7 +29,8 @@ Row = dict[str, Any]
 # What's told of each. The rest is only for the database.
 TOLD = {
     "project": ("id", "name", "folders", "settings", "made", "rev"),
-    "conversation": ("id", "project", "title", "made", "seen", "attempt", "stream", "rev"),
+    "conversation": ("id", "project", "title", "made", "seen", "attempt", "stream", "away", "rev"),
+    "aside": ("id", "entry", "conversation", "task", "noted", "told", "rev"),
     "session": (
         "id", "conversation", "tool", "tool_id", "state", "why", "began", "ended", "rev",
     ),
@@ -46,13 +48,14 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "paused", "rev",
     ),
     "stream": (
         "id", "project", "epic", "title", "outcome", "status", "state", "phases", "phase", "place", "comes_after",
         "made", "began", "ended", "rev",
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
+    "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
         "skipped_by", "tried_from", "began", "ended", "rev",
@@ -78,6 +81,7 @@ LISTS = {
     "tasks": "task",
     "streams": "stream",
     "stream_tickets": "stream_ticket",
+    "plans": "plan",
     "stages": "stage",
     "attempts": "attempt",
     "evidence": "evidence",
@@ -95,7 +99,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after",
+    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -189,13 +193,41 @@ class Store:
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
                 if looking:
                     self._its_design(conversation, looking["set"], looking["key"])
-                return self._add_entry(
+                self._put_if_new("conversation", self._one("conversation", conversation), away=None)
+                made = self._add_entry(
                     conversation, "message", "owner", text, state="waiting", once=once or None,
                     data={"looking": dict(looking)} if looking else None,
                 )
+                its = self._one("attempt", attempt) if attempt else None
+                if its and its["role"] == workflow.BUILDER:
+                    task = self._one("task", its["task"])
+                    self._add("aside", entry=made["id"], conversation=task["conversation"], task=task["id"])
+                return made
             if (before["conversation"], before["text"]) != (conversation, _text(text)):
                 raise AeError("Another message was sent with that id.", "Send it again.")
             return before
+
+    def asides(self, *, task: str = "", conversation: str = "") -> list[Row]:
+        """What the owner said to a builder, and it has: of a piece of work, what isn't on its ticket yet; of a lead's talk,
+        what the lead hasn't heard. Each with their `words`."""
+        where, whose = ("noted IS NULL AND task = ?", task) if task else ("told IS NULL AND conversation = ?", conversation)
+        with self._reading():
+            found = self._all("aside", f"{where} AND entry IN (SELECT id FROM entry WHERE state = 'done')", whose)
+            return [{**one, "words": self._one("entry", one["entry"])["text"]} for one in found]
+
+    def unnoted(self) -> set[str]:
+        """The work that has something for its ticket."""
+        with self._reading():
+            return {one["task"] for one in self._all(
+                "aside", "noted IS NULL AND entry IN (SELECT id FROM entry WHERE state = 'done')")}
+
+    def noted(self, aside: str) -> None:
+        with self._change():
+            self._put("aside", aside, noted=_now())
+
+    def heard_aside(self, aside: str) -> None:
+        with self._change():
+            self._put("aside", aside, told=_now())
 
     def conversation_of(self, entry: str) -> str:
         with self._reading():
@@ -237,7 +269,9 @@ class Store:
                 place = self._last_place(found["conversation"]) + 1 if later else found["place"]
                 self._put("entry", entry, state="done", session=session, place=place)
 
-    def give_back(self, entries: Iterable[str], answers: Iterable[str] = (), news: Iterable[str] = ()) -> None:
+    def give_back(
+        self, entries: Iterable[str], answers: Iterable[str] = (), news: Iterable[str] = (), asides: Iterable[str] = ()
+    ) -> None:
         """No session did anything with these messages, answers and news after all, so they wait again."""
         with self._change():
             for entry in entries:
@@ -247,6 +281,8 @@ class Store:
                 self._put("decision", answer, told=None)
             for one in news:
                 self._put("news", one, told=None)
+            for one in asides:
+                self._put("aside", one, told=None)
 
     def take_back(self, entry: str) -> Row:
         """The owner doesn't want to send it any more."""
@@ -506,6 +542,8 @@ class Store:
             if decisions.replaces(answered):
                 for other in self._all("decision", "state = 'open' AND replaces = ?", asked["replaces"]):
                     self.withdraw(other["id"], "What it would replace has been replaced.")
+            if asked["kind"] == decisions.QUESTION and "changes" in (asked["about"] or {}):
+                self._change_agreed(answered)
             if asked["kind"] == decisions.SWITCH:
                 if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
@@ -655,14 +693,15 @@ class Store:
         """Raises if `start_on` would once the work is changed to that."""
         with self._reading():
             work = self._work(task)
-            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes), agreed)
+            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
+            self._still_counts(work.task["project"], work.task["ticket"], said, agreed)
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
 
     def start_on(self, task: str, yes: str) -> Row:
         """The owner agreed to this in the talk, says the lead. So it's approved exactly as it's proposed now."""
         with self._change():
             work = self._work(task)
-            said = self._yes(work.task["conversation"], yes)
+            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
             self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
             _refuse(workflow.why_not_about(work, decisions.WORK))
@@ -684,7 +723,7 @@ class Store:
             return rip.why_no_yes_for_them(its[0][1])
         if name := self._can_be_a_new_one_for(project, ticket):
             return rip.why_no_yes_yet(name, ticket)
-        if said is None:
+        if said is None or said.get("plan"):  # a press on a plan names its tickets, so it's no vague word
             return ""
         for task in self._all("task", "project = ?", project):
             if workflow.is_design(task) and (why := rip.why_no_yes_before(task, said)):
@@ -716,13 +755,13 @@ class Store:
             asked = self.ask(conversation, name, kind=decisions.TICKETS, many=True, about=about, options=options)
             return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False), replaced
 
-    def _yes(self, conversation: str, message: str) -> Row:
-        """The owner's message that it names, as it's kept with what it starts."""
+    def _yes(self, conversation: str, message: str, small: bool = False) -> Row:
+        """The owner's message that it names, as it's kept with what it starts. `small`: see `rip.why_no_yes`."""
         press = self._ripping(self._one("conversation", conversation)["project"])
         mine = "conversation = ? AND kind = 'message' AND by = 'owner'"
         lead = not self._one("conversation", conversation)["attempt"] and len(message) >= rip.SHORTEST
         found = self._all("entry", f"{mine} AND substr(id, 1, ?) = ?", conversation, len(message), message) if lead else []
-        _refuse(rip.why_no_yes(press, found))
+        _refuse(rip.why_no_yes(press, found, small))
         return {"entry": found[0]["id"], "words": found[0]["text"][:LONGEST_YES], "said": found[0]["made"]}
 
     def _taken_for_yes(self, asked: Row, choices: list[str], said: Row, told: bool = True) -> Row:
@@ -1504,6 +1543,16 @@ class Store:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
 
+    def put_away(self, conversation: str, away: bool) -> Row:
+        """Out of the way, with all that was said kept. Saying something there brings it back."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            if talk["attempt"]:
+                raise AeError("That's the conversation with a worker, and not with a lead.")
+            if bool(talk["away"]) == away:
+                return talk
+            return self._put("conversation", conversation, away=_now() if away else None)
+
     def _stream_for(self, talk: Row, ticket: str, epic: str | None) -> str | None:
         """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
         if not ticket:
@@ -1516,6 +1565,226 @@ class Store:
             return its
         its = self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket)
         return its[0]["stream"] if its else None
+
+    # A stream's plan, while it's made and after: `ae.rules.planning`. The yes to it is a decision.
+
+    def plans(self, project: str) -> list[Row]:
+        """All of a project's, the one that was changed last first."""
+        with self._reading():
+            return self._all("plan", "project = ?", project, order="rev DESC, rowid DESC")
+
+    def plan(self, id: str) -> Row:
+        with self._reading():
+            return self._one("plan", id)
+
+    def change_plan(
+        self, conversation: str, given: Mapping[str, Any], *, plan: str = "", epic: str = "", another: bool = False,
+    ) -> Row:
+        """What the lead adds to a plan in this talk, or changes. The owner is asked once that takes their yes: what's
+        agreed only by their own words, and a change to it only by their answer.
+
+        Which plan it is: the one that's named, the one of the `epic` that's there already, or else the one that was changed
+        in this talk last. With `another`, or if there's none, a new one."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            if talk["attempt"]:
+                raise AeError("A plan is made in the conversation with the lead.")
+            its = None if another else self.plan_in(conversation, plan, epic)
+            stream = self.stream_of(talk["project"], epic) if epic else None
+            if epic and not stream:
+                raise AeError(f"There's no stream with the epic {epic}.", "It's an epic that's open. Look with `tickets`.")
+            content = its["content"] if its else planning.new((stream or {}).get("outcome", ""), epic)
+            given = dict(given)
+            opened = {one["id"]: one["added"] for one in content["open"]}
+            for name in ("agreed", "settled"):
+                given[name] = [self._owners(conversation, one, opened.get(one.get("open"), "")) for one in given.get(name) or ()]
+            content, against = planning.change(content, given, conversation, _now())
+            if its:
+                its = self._put_if_new("plan", its, content=content, conversation=conversation)
+            else:
+                its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
+                                stream=stream["id"] if stream else None, made=_now())
+            if against:
+                self._ask_to_change(its, against)
+            self._ask_to_agree(its)
+            return its
+
+    def plan_in(self, conversation: str, plan: str = "", epic: str = "") -> Row | None:
+        """The one that `change_plan` would change in this talk."""
+        with self._reading():
+            talk = self._one("conversation", conversation)
+            all = self.plans(talk["project"])
+            if plan:
+                found = [one for one in all if len(plan) >= 8 and one["id"].startswith(plan)]
+                if len(found) != 1:
+                    raise AeError(f"There's no plan {plan}.")
+                return found[0]
+            if epic:
+                return next((one for one in all if one["content"]["epic"] == epic), None)
+            return (next((one for one in all if one["conversation"] == talk["id"]), None)
+                    or next((one for one in all if talk["stream"] and one["stream"] == talk["stream"]), None))
+
+    def _owners(self, conversation: str, given: Mapping[str, Any], since: str = "") -> Row:
+        """What's given as agreed, once it's sure that the owner decided it. What settles an open point they wrote `since`
+        it was one."""
+        given = dict(given)
+        if given.get("decision"):
+            project = self._one("conversation", conversation)["project"]
+            made = self._all("decision", "project = ?", project)
+            found = [one for one in made if len(str(given["decision"])) >= 8 and one["id"].startswith(str(given["decision"]))]
+            if (len(found) != 1 or found[0]["kind"] not in (decisions.QUESTION, decisions.SAID)
+                    or decisions.standing(made)[found[0]["id"]] != decisions.COUNTS):
+                raise AeError(f"{given['decision']} isn't a decision of the owner's that counts now.")
+            words = found[0]["words"].strip()
+            if not found[0]["choices"] and (not words or decisions.is_a_question(words, words)):
+                raise AeError("The owner took none of the choices there, or asked something back. That decides nothing.",
+                              "Answer them, and keep it open until they decide.")
+            return {**given, "decision": found[0]["id"]}
+        quote = str(given.get("quote") or "")
+        said = decisions.really_said(quote, self._all(
+            "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done' AND made >= ?", conversation, since,
+            order="place"))
+        if said is None:
+            raise AeError("Only what the owner decided is agreed, and they didn't say that in this conversation, word for word.",
+                          "Quote them exactly, give the id of the question they answered, or keep it open.")
+        if decisions.is_a_question(quote, said["text"]):
+            raise AeError("The owner asked that. A question of theirs decides nothing.", "Answer them, and keep it open until they decide.")
+        return given
+
+    def _ask_to_change(self, plan: Row, changes: list[Row]) -> None:
+        """One question for all that would change what's agreed, also what was asked about before and isn't answered."""
+        for one in self._open_about(plan, decisions.QUESTION):
+            changes = [*(each for each in one["about"]["changes"] if each["agreed"] not in {new["agreed"] for new in changes}), *changes]
+            self.withdraw(one["id"], "The lead asks about it together with more.")
+        said = [f"“{one['was']}” becomes “{one['to']}”" if one["to"] else f"“{one['was']}” goes" for one in changes]
+        question = (f"You agreed: {changes[0]['was']}. {'Change that?' if changes[0]['to'] else 'Take that out?'}"
+                    if len(changes) == 1 else f"This goes against {len(changes)} things that you agreed. Change them?")
+        self.ask(plan["conversation"], question, about={"plan": plan["id"], "changes": changes}, options=[
+            {"id": decisions.YES, "label": "Change it" if len(changes) == 1 else "Change them", "detail": "; ".join(said)},
+            {"id": decisions.KEEP, "label": "Keep what was agreed", "detail": "; ".join(one["why"] for one in changes)},
+        ])
+
+    def _change_agreed(self, answered: Row) -> None:
+        if answered["choices"] != [decisions.YES]:
+            return
+        plan = self._one("plan", answered["about"]["plan"])
+        content = planning.apply(plan["content"], answered["about"]["changes"], answered["conversation"], _now())
+        self._ask_to_agree(self._put_if_new("plan", plan, content=content))
+
+    def _open_about(self, plan: Row, kind: str) -> list[Row]:
+        return [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'open'", plan["project"], kind)
+                if one["about"].get("plan") == plan["id"]]
+
+    def _answered_to(self, plan: Row) -> tuple[Row | None, Row | None]:
+        """What the owner last agreed to, and what they last said not now to, if that was after it."""
+        answered = self._all("decision", "project = ? AND kind = ? AND state = 'answered'", plan["project"], decisions.PLAN,
+                             order="answered, rowid")
+        yes = no = None
+        for one in answered:
+            if one["about"]["plan"] == plan["id"]:
+                yes, no = (one, None) if one["choices"] == [decisions.YES] else (yes, one)
+        return yes, no
+
+    def _ask_to_agree(self, plan: Row) -> None:
+        """So that the question that's open, if one, is about the plan as it is."""
+        content, asked = plan["content"], self._open_about(plan, decisions.PLAN)
+        yes, no = self._answered_to(plan)
+        needed = not planning.why_not_ask(content) and planning.needs_yes(content, yes and yes["about"], no and no["about"])
+        last = (asked[-1:] or [no or yes])[0]
+        about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
+        same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new")
+        if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
+                                   plan["conversation"], asked[-1]["asked"]):
+            still = {one["id"] for name in planning.PARTS for one in about[name]}  # they haven't been back to see those
+            about["new"] = [id for id in dict.fromkeys([*about["new"], *asked[-1]["about"]["new"]]) if id in still]
+        for one in asked:
+            if not same or one is not asked[-1]:
+                self.withdraw(one["id"], "The plan changed since.")
+        if not needed or same:
+            return
+        stream = plan["stream"] and self._one("stream", plan["stream"])
+        if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
+            about["elsewhere"] = True  # begun on another laptop, as far as its epic says
+        start = "Agree" if yes else "Agree and start"
+        self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=[
+            {"id": decisions.YES, "label": start}, {"id": decisions.NO, "label": "Not now"}])
+
+    def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None) -> Row:
+        """What ae has made of it, noted as soon as it's there, so that nothing is made twice."""
+        with self._change():
+            plan = self._one("plan", id)
+            content = {**plan["content"], "epic": epic or plan["content"]["epic"]}
+            content["tickets"] = [{**one, "ticket": tickets[one["id"]]} if one["id"] in (tickets or {}) else one
+                                  for one in content["tickets"]]
+            return self._put_if_new("plan", plan, content=content, **({"stream": stream} if stream else {}))
+
+    def start_agreed(self, task: str) -> tuple[bool, str]:
+        """Start a piece of work on the owner's yes to its stream's plan. Whether that was one for it, and if it was but
+        something else stands in the way, what that is."""
+        with self._change():
+            work = self._work(task)
+            covering = self._covering(work.task["project"], work.task["ticket"])
+            if not covering:
+                return False, ""
+            yes, plan = covering  # the first that had it, so that what they stopped since stays stopped
+            said = {"entry": yes["id"], "words": yes["question"], "said": yes["answered"], "plan": plan}
+            try:
+                self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
+                _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
+                _refuse(workflow.why_not_about(work, decisions.WORK))
+            except AeError as error:
+                return False, str(error)
+            asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
+                          and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
+            self._taken_for_yes(asked, [decisions.YES], said)
+            return True, ""
+
+    def free_tickets(self, plan: str) -> list[str]:
+        """Those that the yes to this plan covers, and that have no work yet."""
+        with self._reading():
+            its = self._one("plan", plan)
+            has = {task["ticket"] for task in self._all("task", "project = ?", its["project"])}
+            tickets = [one["ticket"] for one in its["content"]["tickets"] if one.get("ticket") and one["ticket"] not in has]
+            return [one for one in tickets if (self._covering(its["project"], one) or (None, ""))[1] == plan]
+
+    def _covering(self, project: str, ticket: str) -> tuple[Row, str] | None:
+        for plan in self.plans(project):
+            # A pause only keeps it from beginning, so their yes still counts for it.
+            if not plan["stream"] or self._one("stream", plan["stream"])["state"] not in (streams.UNDER_WAY, streams.PAUSED):
+                continue
+            made = [one for one in self._plan_yeses(plan) if one["outcome"].get("made", {}).get("state") == backlog.MADE]
+            if made and planning.covers(made[-1]["about"], made[-1]["outcome"]["made"]["tickets"], plan["content"], ticket):
+                return next(one for one in made if ticket in one["outcome"]["made"]["tickets"].values()), plan["id"]
+        return None
+
+    def _plan_yeses(self, plan: Row) -> list[Row]:
+        return [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", plan["project"],
+                                         decisions.PLAN, order="answered, rowid")
+                if one["about"]["plan"] == plan["id"] and one["choices"] == [decisions.YES]]
+
+    def plan_yes(self, plan: str) -> Row | None:
+        """The owner's last yes to this plan."""
+        with self._reading():
+            return next(reversed(self._plan_yeses(self._one("plan", plan))), None)
+
+    def plan_wrote(self, plan: str) -> set[str]:
+        """What ae can have written into the epic's text for this plan, also what's since been changed."""
+        with self._reading():
+            its = self._one("plan", plan)
+            wrote = set()
+            for one in self._plan_yeses(its):
+                wrote |= {one["about"]["outcome"], *(each["what"] for each in one["about"]["agreed"])}
+            for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", its["project"], decisions.QUESTION):
+                if (one["about"] or {}).get("plan") == plan and one["choices"] == [decisions.YES]:
+                    wrote |= {each["was"] for each in one["about"]["changes"]}
+            return wrote
+
+    def make_again(self, decision: str) -> Row:
+        """Once more what couldn't be made. Until the lead has heard how it went, the next start goes on with it."""
+        with self._change():
+            one = self._one("decision", decision)
+            how = {**one["outcome"]["made"], "state": backlog.GOING, "why": ""}
+            return self._put("decision", decision, told=None, outcome={**one["outcome"], "made": how})
 
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
@@ -1752,6 +2021,7 @@ class Store:
             if told and told != workflow.code_of(work.task):
                 raise AeError(workflow.CHANGED_JUST_NOW)
             _refuse(workflow.why_not_start(work, sha, carry_on))
+            _refuse(self.why_paused(task))  # it may have been pressed just now
             stage, plan = work.stage, work.stage["plan"]
             before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
             now, said = _now(), {}
@@ -1932,6 +2202,26 @@ class Store:
             self._close_questions(task)
             return on
 
+    def pause(self, task: str) -> Row:
+        """Nothing new begins in it until `resume`. What's at work finishes, and why it's held stays."""
+        with self._change():
+            work = self._work(task)
+            _refuse_if_over(work)
+            return work.task if work.task["paused"] else self._put("task", task, paused=_now())
+
+    def resume(self, task: str) -> Row:
+        """The owner's Continue for this piece of work. A pause of its stream stays."""
+        with self._change():
+            return self._put_if_new("task", self._one("task", task), paused=None)
+
+    def why_paused(self, task: str) -> str:
+        """What a page says of work that's paused, by itself or with its stream. Empty if it isn't."""
+        with self._reading():
+            its = self._one("task", task)
+            if its["paused"]:
+                return going.PAUSED
+            return going.STREAM_PAUSED if its["stream"] and self._one("stream", its["stream"])["state"] == streams.PAUSED else ""
+
     def drop(self, task: str, why: str) -> Row:
         """It won't be done. Its records and its worktree stay."""
         with self._change():
@@ -2093,11 +2383,45 @@ class Store:
                 "tasks": self._all("task"),
                 "streams": self._all("stream", order="place, rowid"),
                 "stream_tickets": self._all("stream_ticket"),
+                "plans": self._all("plan"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
                 "worker_conversations": self._all(
                     "conversation", f"attempt IN (SELECT id FROM attempt WHERE {UNDER_WAY})"),
             }
+
+    def records_of_now(self) -> dict[str, Any]:
+        """What `ae.rules.now` goes by, all from one moment: `state`, and how far each piece of work is."""
+        with self._reading():
+            stages = self._db.execute(
+                "SELECT task, version, place, name, state, "
+                "round((julianday(ended) - julianday(began)) * 86400, 1) AS seconds FROM stage")
+            state = self.state()
+            return {
+                **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
+                # Also of approved work that can't begin, which is held or paused and still counts as proposed.
+                "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
+                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
+            }
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def here(self) -> str:
+        """Up to when the owner has seen what was done. Empty if they never were on Now."""
+        with self._reading():
+            found = self._db.execute("SELECT seen FROM here").fetchone()
+            return found[0] if found else ""
+
+    def was_here(self, at: str) -> str:
+        """The owner saw what there was up to then, the `at` of what Now showed them. It never goes back."""
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", at):
+            raise AeError("That's no time that ae gave.")
+        with self._change():
+            seen = max(self.here(), min(at, _now()))
+            self._db.execute("INSERT OR REPLACE INTO here VALUES (1, ?)", (seen,))
+            return seen
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict[str, Any]:
         """Its last entries, or the last ones before a place, and the decisions among them.

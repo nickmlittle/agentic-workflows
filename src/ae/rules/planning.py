@@ -1,0 +1,271 @@
+"""A stream's plan while the lead and the owner make it, and what the owner's yes to it covers.
+
+A plan is a dictionary: the outcome, a rough time, what's agreed, the tickets and what's still open. Each thing in it has an
+id, and says in which chat it was added and when. The owner is asked about a copy of it, so what they said yes to stays.
+
+What's agreed is only ever the owner's: whoever adds to it has looked that they said it, and it isn't changed or taken out
+here without their answer. An open point that a ticket waits for only goes by their decision too.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import AbstractSet as Set, Any, Mapping
+
+from ae.errors import AeError
+
+Row = dict[str, Any]
+
+PARTS = ("agreed", "tickets", "open")
+MOST = 40  # of each part
+LONGEST_OUTCOME, LONGEST_LINE, LONGEST_TEXT = 300, 300, 4_000  # letters
+MOST_HOURS = 1_000
+LONGEST_TITLE = 250  # of a new ticket: GitHub takes 256
+HEADING = "**Agreed**"  # over what ae writes into an epic's text
+
+
+def new(outcome: str = "", epic: str = "") -> Row:
+    return {"outcome": outcome, "hours": 0, "epic": epic, "agreed": [], "tickets": [], "open": [], "settled": [], "out": {},
+            "last": {part: 0 for part in PARTS}}
+
+
+def _copied(value: Any) -> Any:
+    """A copy of its own, as it'd be read back from the database."""
+    return json.loads(json.dumps(value))
+
+
+def change(before: Mapping[str, Any], given: Mapping[str, Any], chat: str, now: str) -> tuple[Row, list[Row]]:
+    """The plan with what's given, and what of that goes against what's agreed: that's for the owner, and isn't in it.
+
+    `given` has what the lead gives: `outcome`, `hours`, and what to add, settle, drop or change. What's agreed in it was
+    said by the owner: whoever calls has looked."""
+    content = _copied(before)
+    if "outcome" in given:
+        content["outcome"] = _line(given["outcome"], "The outcome", LONGEST_OUTCOME)
+    if "hours" in given:
+        content["hours"] = _hours(given["hours"])
+    for text in given.get("open") or ():
+        _add_open(content, _line(text, "An open point"), chat, now)
+    for one in given.get("settled") or ():
+        _settle(content, one, chat, now)
+    for one in given.get("agreed") or ():
+        _agree(content, one, chat, now)
+    for id in given.get("drop") or ():
+        _drop(content, str(id))
+    for one in given.get("tickets") or ():
+        _add_ticket(content, one, chat, now)
+    against = [_against(content, one) for one in given.get("change") or ()]
+    return content, against
+
+
+def apply(before: Mapping[str, Any], changes: list[Row], chat: str, now: str) -> Row:
+    """With the changes to what's agreed that the owner said yes to."""
+    content = _copied(before)
+    for one in changes:
+        for place, agreed in enumerate(content["agreed"]):
+            if agreed["id"] == one["agreed"]:
+                if one["to"]:
+                    content["agreed"][place] = {**agreed, "what": one["to"], "chat": chat, "added": now}
+                else:
+                    del content["agreed"][place]
+                break
+    return content
+
+
+def waiting(content: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
+    """The open points that this ticket waits for, in words."""
+    return [one["what"] for one in content["open"] if one["id"] in ticket["waits"]]
+
+
+def why_not_ask(content: Mapping[str, Any]) -> str:
+    """Why the owner can't be asked to agree to this yet."""
+    missing = [name for name, there in (("an outcome", content["outcome"]), ("a rough time in hours", content["hours"]),
+                                        ("a ticket", content["tickets"])) if not there]
+    return f"The owner is asked once it has {' and '.join(missing)}." if missing else ""
+
+
+def asked_about(content: Mapping[str, Any], before: Mapping[str, Any] | None) -> Row:
+    """What the owner is asked about, as it is now. `before` is what they were asked about last, so what's new since shows."""
+    seen = {one["id"] for part in PARTS for one in (before or {}).get(part, ())}
+    about = {name: _copied(content[name]) for name in ("outcome", "hours", "epic", *PARTS)}
+    about["new"] = [one["id"] for part in ("agreed", "tickets", "open") for one in content[part] if one["id"] not in seen]
+    return about
+
+
+def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> bool:
+    """Whether the owner is asked, or asked again. `yes` is what they last agreed to, and `no` what they last said not now to,
+    if that was later. After a yes, it takes another outcome, a ticket that wasn't in it, or much more time."""
+    if no and not yes:
+        return any(content[name] != no[name] for name in ("outcome", "hours", *PARTS))
+    if no and all(content[name] == no[name] for name in ("outcome", "hours", "tickets")):
+        return False
+    if not yes:
+        return True
+    ids, numbers = {one["id"] for one in yes["tickets"]}, {one.get("ticket") for one in yes["tickets"]} - {None}
+    return (content["outcome"] != yes["outcome"] or any(one["id"] not in ids and one.get("ticket") not in numbers for one in content["tickets"])
+            or content["hours"] > yes["hours"] * 1.25 and content["hours"] >= yes["hours"] + 1)
+
+
+def covers(yes: Mapping[str, Any], made: Mapping[str, str], content: Mapping[str, Any], ticket: str) -> bool:
+    """Whether the owner's yes is one to starting this ticket. `yes` is what they agreed to, `made` the ticket of each thing
+    in it, and `content` the plan as it is now. It's in both, the outcome is still that one, and all that it ever waited for is
+    decided by them since."""
+    then = next((one for one in yes["tickets"] if made.get(one["id"]) == ticket), None)
+    now = then and next((one for one in content["tickets"] if one["id"] == then["id"] or one.get("ticket") == ticket), None)
+    if then is None or now is None or content["outcome"] != yes["outcome"]:
+        return False
+    return set(then["waits"]) | set(now["waits"]) | set(content["out"].get(ticket, ())) <= set(content["settled"])
+
+
+def epic_text(old: str, content: Mapping[str, Any], wrote: Set[str] = frozenset()) -> str:
+    """The epic's text: the outcome first, then what was there already, then what's agreed. `wrote` is what ae has written
+    there for this plan before. Only that goes: what somebody else wrote there stays."""
+    parts, agreed = [], [one["what"] for one in content["agreed"]]
+    for part in old.strip().split("\n\n"):
+        if part.startswith(HEADING):
+            lines = [line.strip().removeprefix("- ") for line in part.split("\n")[1:] if line.strip()]
+            agreed = [*(line for line in lines if line not in wrote and line not in agreed), *agreed]
+        elif part:
+            parts.append(part)
+    first = " ".join(parts[0].split()) if parts else ""
+    top = content["outcome"]
+    if first == top:
+        top = parts.pop(0)  # as it was written
+    elif first in wrote:
+        parts.pop(0)
+    listed = "\n".join(f"- {one}" for one in agreed)
+    return "\n\n".join(filter(None, [top, *parts, listed and f"{HEADING}\n{listed}"]))
+
+
+def described(content: Mapping[str, Any]) -> str:
+    """The plan for the lead, with the ids that it names things by."""
+    lines = [f"Outcome: {content['outcome'] or 'none yet'}", f"Rough time: {hours(content['hours'])}"]
+    lines += ["Agreed", *([f"- {one['id']} {one['what']}" for one in content["agreed"]] or ["- Nothing."])]
+    lines += ["Tickets", *([_ticket_line(content, one) for one in content["tickets"]] or ["- None."])]
+    lines += ["Still open", *([f"- {one['id']} {one['what']}" for one in content["open"]] or ["- Nothing."])]
+    return "\n".join(lines)
+
+
+def hours(count: float) -> str:
+    return "not said" if not count else f"about {count:g} {'hour' if count == 1 else 'hours'}"
+
+
+def _ticket_line(content: Mapping[str, Any], one: Mapping[str, Any]) -> str:
+    waits = waiting(content, one)
+    named = f"ticket {one['ticket']}" if one.get("ticket") else "new"
+    return f"- {one['id']} {one['title']} ({named}){f', waits for: {chr(59).join(waits)}' if waits else ''}"
+
+
+def _new_id(content: Row, part: str) -> str:
+    content["last"][part] += 1
+    return f"{part[0]}{content['last'][part]}"
+
+
+def _room(content: Row, part: str) -> None:
+    if len(content[part]) >= MOST:
+        raise AeError(f"A plan has up to {MOST} of those. Make this stream smaller, or plan a second one.")
+
+
+def _add_open(content: Row, text: str, chat: str, now: str) -> None:
+    if any(one["what"].casefold() == text.casefold() for one in content["open"]):
+        return
+    _room(content, "open")
+    content["open"].append({"id": _new_id(content, "open"), "what": text, "chat": chat, "added": now})
+
+
+def _agree(content: Row, one: Mapping[str, Any], chat: str, now: str) -> None:
+    text = _line(one.get("what"), "What's agreed")
+    if any(each["what"].casefold() == text.casefold() for each in content["agreed"]):
+        return
+    _room(content, "agreed")
+    content["agreed"].append({"id": _new_id(content, "agreed"), "what": text, "chat": chat, "added": now,
+                              **{name: one[name] for name in ("quote", "decision") if one.get(name)}})
+
+
+def _settle(content: Row, one: Mapping[str, Any], chat: str, now: str) -> None:
+    point = _found(content, "open", one.get("open"))
+    content["open"].remove(point)
+    content["settled"].append(point["id"])
+    _agree(content, one, chat, now)
+
+
+def _drop(content: Row, id: str) -> None:
+    if id.startswith("a"):
+        raise AeError("What's agreed only goes if the owner says so.", "Give it in `change`, with an empty `to`.")
+    if id.startswith("o"):
+        point = _found(content, "open", id)
+        if any(point["id"] in one["waits"] for one in content["tickets"]):
+            raise AeError(f"A ticket waits for it, so only the owner's decision takes {id} off.", "Give it in `settled`.")
+        content["open"].remove(point)
+        return
+    ticket = _found(content, "tickets", id)
+    content["tickets"].remove(ticket)
+    if ticket.get("ticket") and ticket["waits"]:  # what it waited for stays with it, if it comes back
+        content["out"][ticket["ticket"]] = sorted({*content["out"].get(ticket["ticket"], ()), *ticket["waits"]})
+
+
+def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> None:
+    number = str(given.get("ticket") or "").strip().lstrip("#")
+    title = _line(given.get("title"), "A ticket's title")
+    waits = [_point(content, one) for one in given.get("waits") or ()]
+    same = next((one for one in content["tickets"] if (one.get("ticket") == number if number else one["title"].casefold() == title.casefold())), None)
+    row = {"title": title, "waits": list(dict.fromkeys(waits))}
+    if not number and len(title) > LONGEST_TITLE:
+        raise AeError(f"A new ticket's title is up to {LONGEST_TITLE} characters.")
+    if same and same.get("ticket") and "text" in same and "text" in given and _text(given["text"]) != same["text"]:
+        raise AeError(f"Ticket {same['ticket']} is made already, so the plan doesn't have its text any more.", "Change it with `propose_tickets`.")
+    if number:
+        row["ticket"] = number
+    elif same is None or "text" in given:
+        row.update(text=_text(given.get("text")), type=str(given.get("type") or "feature"))
+    if same:
+        same.update({name: value for name, value in row.items() if name != "waits" or "waits" in given})
+        return
+    _room(content, "tickets")
+    if number:
+        row["waits"] = sorted({*row["waits"], *content["out"].pop(number, ())} - set(content["settled"]))
+    content["tickets"].append({"id": _new_id(content, "tickets"), "chat": chat, "added": now, **row})
+
+
+def _point(content: Row, named: Any) -> str:
+    """An open point, by its id or in its words."""
+    wanted = " ".join(str(named).split()).casefold()
+    found = next((one["id"] for one in content["open"] if wanted in (one["id"], one["what"].casefold())), None)
+    if not found:
+        raise AeError(f"There's no open point “{named}”.", "Give it in `open` too.")
+    return found
+
+
+def _against(content: Row, given: Mapping[str, Any]) -> Row:
+    agreed = _found(content, "agreed", given.get("agreed"))
+    to = _line(given["to"], "What it'd be") if str(given.get("to") or "").strip() else ""
+    if to == agreed["what"]:
+        raise AeError(f"That leaves {agreed['id']} as it is.")
+    return {"agreed": agreed["id"], "was": agreed["what"], "to": to, "why": _line(given.get("why"), "Why it should change")}
+
+
+def _found(content: Row, part: str, id: Any) -> Row:
+    found = next((one for one in content[part] if one["id"] == id), None)
+    if not found:
+        raise AeError(f"There's no {id} in the plan.")
+    return found
+
+
+def _line(text: Any, what: str, longest: int = LONGEST_LINE) -> str:
+    line = " ".join(str(text or "").split())
+    if not line or len(line) > longest:
+        raise AeError(f"{what} is one line of up to {longest} characters.")
+    return line
+
+
+def _text(text: Any) -> str:
+    whole = str(text or "").strip()
+    if not whole or len(whole) > LONGEST_TEXT:
+        raise AeError(f"A new ticket needs a text, of up to {LONGEST_TEXT} characters.")
+    return whole
+
+
+def _hours(count: Any) -> float:
+    if isinstance(count, bool) or not isinstance(count, (int, float)) or not 0 < count <= MOST_HOURS:
+        raise AeError("The rough time is a number of hours.")
+    return count

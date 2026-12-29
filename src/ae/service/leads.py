@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import sys
 import threading
 import time
 import traceback
@@ -20,7 +21,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets, worker
-from ae.service import Runner, held, making, opened, pythons, shown, streams
+from ae.service import Runner, held, making, opened, planning, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -56,6 +57,7 @@ class Told(NamedTuple):
     words: list[str]  # of the owner
     answers: list[str]
     news: list[str]  # of the work
+    asides: list[str]  # of what the owner said to a builder
 
 
 class Trouble(AeError):
@@ -78,14 +80,13 @@ class Leads(Runner):
         super().__init__(store)
         self.tool, self.clock, self.works, self.runs = tool, clock, works, runs
         self._leads: dict[str, Lead] = {}
+        self._places: dict[str, tuple[ExitStack, set[Lead]]] = {}  # a project's one place, and which of its chats are in it
+        self._placing = threading.Lock()
         self._lock = threading.Lock()
         self._closed = False
         state = store.state()
         for conversation in state["conversations"]:
-            unfinished = [
-                one["id"] for one in store.untold(conversation["id"])
-                if one["kind"] == decisions.TICKETS and not making.is_finished(one)
-            ]
+            unfinished = [one["id"] for one in store.untold(conversation["id"]) if not _is_finished(one)]
             if (
                 unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"])
                 or store.news(conversation["id"])
@@ -157,6 +158,26 @@ class Leads(Runner):
         for one in leads:
             one.join()
 
+    def take_place(self, name: str, lead: Lead) -> bool:
+        """All the chats of a project are in its one place for a lead together. False if a terminal has it."""
+        with self._placing:
+            if name not in self._places:
+                place = ExitStack()
+                if not place.enter_context(agents.only_lead(name)):
+                    place.close()
+                    return False
+                self._places[name] = (place, set())
+            self._places[name][1].add(lead)
+            return True
+
+    def leave_place(self, lead: Lead) -> None:
+        with self._placing:
+            for name, (place, in_it) in list(self._places.items()):
+                in_it.discard(lead)
+                if not in_it:
+                    del self._places[name]
+                    place.close()
+
     def _of(self, conversation: str) -> Lead:
         if self.store.attempt_of(conversation):  # or a lead would go on in it, and answer for the worker
             raise AeError("That's the conversation with a worker, and not with the lead.")
@@ -187,7 +208,7 @@ class Lead:
         # What it has begun, until its end is heard here. After a turn that's only its helpers. The session itself knows
         # sooner that one is over, and by that alone it would be ended before it could tell what that one found.
         self._going: set[str] = set()
-        self._told = Told([], [], [])  # in this turn
+        self._told = Told([], [], [], [])  # in this turn
         self._passed: dict[str, Told] = {}  # while it was at work, and it hasn't heard it yet
         self._unheard: dict[str, float] = {}  # of those, when the first turn ended without it
         self._gave_back = False  # its last turn came to nothing, by a limit
@@ -207,7 +228,6 @@ class Lead:
         until = self._store.cut_off_until(conversation)
         self._cut_off = until is not None  # by a limit, and it goes on by itself
         self._held_until = until or 0.0
-        self._has_place = ExitStack()
         self._making = threading.Lock()
         self._in_hand: set[str] = set()  # ticket changes that it waits for itself, so it's told with those and not again
         self._threads: list[threading.Thread] = []
@@ -254,7 +274,9 @@ class Lead:
             return self._store.take_back(entry)
 
     def answered(self, one: Row) -> None:
-        if one["kind"] == decisions.TICKETS:
+        if one["kind"] == decisions.QUESTION and "changes" in (one["about"] or {}) and one["choices"] == [decisions.YES]:
+            self._run(lambda: self._write_agreed(one["about"]["plan"]))
+        if one["kind"] == decisions.TICKETS or one["kind"] == decisions.PLAN and one["choices"] == [decisions.YES]:
             return self.make(one["id"])
         if one["kind"] == decisions.TRUST:
             self._store.told(one["id"])
@@ -290,11 +312,24 @@ class Lead:
         def run() -> None:
             with self._making:  # one set after another
                 if not self._closing:
-                    making.make(self._store, tickets_of(self._project()), decision)
+                    self._make(decision)
             self.wake(again=True)
             self.look()
 
         self._run(run)
+
+    def _write_agreed(self, plan: str) -> None:
+        try:
+            planning.write_agreed(self._store, tickets_of(self._project()), plan)
+        except AeError as error:  # the next change writes all of it
+            print(f"ae couldn't write what's agreed into the epic: {error}", file=sys.stderr)
+
+    def _make(self, decision: str) -> Row:
+        """What the owner approved: a set of ticket changes, or a stream's plan."""
+        tracker = tickets_of(self._project())
+        if self._store.decision(decision)["kind"] == decisions.PLAN:
+            return planning.start(self._store, tracker, decision, lambda: self._closing)
+        return making.make(self._store, tracker, decision)
 
     def _make_now(self, decision: str) -> Row:
         """For its own tool, which waits for it. If ae ends in between, the next start makes the rest and tells the lead."""
@@ -304,7 +339,9 @@ class Lead:
             with self._making:
                 if self._closing:
                     raise AeError("ae is stopping.", "What's left is made once it's back, and you're told.")
-                made = making.make(self._store, tickets_of(self._project()), decision)
+                made = self._make(decision)
+                if not _is_finished(made):
+                    raise AeError("ae is stopping.", "What's left is made once it's back, and you're told.")
             with self._lock:
                 self._store.told(decision)
             return made
@@ -333,7 +370,7 @@ class Lead:
     def join(self) -> None:
         for thread in list(self._threads):
             thread.join()
-        self._has_place.close()
+        self._leads.leave_place(self)
         if self._held:
             self._held.close()
 
@@ -462,8 +499,10 @@ class Lead:
                 told += lead.opened(folders) or [lead.NONE_OPEN]
             told_rips = self._told_rips
             told += self._says_rips()
+            asides = self._asides()
+            told += self._in_aside(asides)
             text = lead.together([one["text"] for one in words], names=self._names(words), news=[lead.GO_ON] * self._cut_off + told + self._in_words(work) + self._on_screen(words))
-            self._told, self._spoke, self._busy = _ids(words, news, work), False, True
+            self._told, self._spoke, self._busy = _ids(words, news, work, asides), False, True
             self._goes_on = self._cut_off
             self._cut_off, self._used, self._tell_open = False, True, False
             self._gave_back = False
@@ -483,7 +522,7 @@ class Lead:
             if began:
                 self._has(self._passed.pop(id))
             else:  # it began one by itself, and that isn't heard here yet. So this counts once it has it, as in `_pass_on`
-                self._told = Told([], [], [])
+                self._told = Told([], [], [], [])
 
     def _pass_on(self, news: list[Row]) -> None:
         """It's at work, and takes this in at its next step. Until it says so all of it still waits, on record too. So
@@ -494,9 +533,11 @@ class Lead:
                 return self.wake()  # it was over just now
             if not (words or news or work):
                 return
-            told = [*(lead.answer_told(one) for one in news), *self._says_rips(), *self._in_words(work), *self._on_screen(words)]
+            asides = self._asides()
+            told = [*(lead.answer_told(one) for one in news), *self._says_rips(), *self._in_words(work), *self._in_aside(asides),
+                    *self._on_screen(words)]
             id = sessions.new_id()
-            self._passed[id] = _ids(words, news, work)
+            self._passed[id] = _ids(words, news, work, asides)
             try:
                 self._session.send(lead.together([one["text"] for one in words], told, self._names(words)), id)
             except sessions.Over:
@@ -514,8 +555,8 @@ class Lead:
         return [rip.told(rips, self._holds)]
 
     def _names(self, words: list[Row]) -> list[str]:
-        """What it calls the owner's messages by, while a yes in one of them counts. After `_says_rips`, which explains it."""
-        return [one["id"] for one in words] if self._told_rips else []
+        """What it calls the owner's messages by, wherever a yes in one of them can count: see `lead.SMALL_FIX`."""
+        return [one["id"] for one in words] if self._told_rips or self._leads.works else []
 
     def _wake_works(self) -> None:
         """Building a design can wait for the lead to be done with what the owner wrote about it."""
@@ -529,6 +570,8 @@ class Lead:
             self._store.told(one)
         for one in told.news:
             self._store.heard_news(one)
+        for one in told.asides:
+            self._store.heard_aside(one)
 
     def _words(self) -> list[Row]:
         """What the owner said that it wasn't given yet."""
@@ -547,6 +590,18 @@ class Lead:
                 which = f"design {looking['key']} of version {its['version']}" if len(its["designs"]) > 1 else f"version {its['version']}"
                 found.append((one["text"], name, f"{which} of “{its['name']}”"))
         return lead.looked(found)
+
+    def _asides(self) -> list[Row]:
+        """What the owner said to a builder that it wasn't told yet. It goes along with something else, and wakes nobody."""
+        with self._lock:
+            passed = {id for one in self._passed.values() for id in one.asides}
+            return [one for one in self._store.asides(conversation=self._conversation) if one["id"] not in passed]
+
+    def _in_aside(self, asides: list[Row]) -> list[str]:
+        if not asides:
+            return []
+        tasks = {one["id"]: one for one in self._store.tasks(self._project()["id"])}
+        return [going.said_to_builder(one["words"], tasks[one["task"]]) for one in asides]
 
     def _of_the_work(self, now: bool = False) -> list[Row]:
         """What happened with the work that it wasn't told yet. A little later, so that what happens together is one
@@ -576,7 +631,7 @@ class Lead:
             passed = {id for one in self._passed.values() for id in one.answers}
             return [
                 one for one in self._store.untold(self._conversation)
-                if one["id"] not in passed and one["id"] not in self._in_hand and (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+                if one["id"] not in passed and one["id"] not in self._in_hand and _is_finished(one) and one["ask"] not in self._asks
                 and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
                          and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
             ]
@@ -621,7 +676,7 @@ class Lead:
             return  # and once more
         except Exception as error:
             self._store.record(row["id"], {"kind": "ended"})
-            self._has_place.close()
+            self._leads.leave_place(self)
             if isinstance(error, sessions.SignedOut):
                 raise Trouble(SIGNED_OUT, str(error)) from error
             if isinstance(error, AeError) and tool.find() is None:
@@ -655,7 +710,15 @@ class Lead:
             self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
             in_lines(self._store, project["id"]) if self._leads.works else None,
             (self._store.ripping(project["id"]) or {}).get("answered", ""),
+            self._plans(project),
         )
+
+    def _plans(self, project: Row) -> list[str]:
+        """Each stream's plan in a line, the one changed last first."""
+        states = {one["id"]: one["state"] for one in self._store.streams(project["id"])}
+        return [f"- {lead.short(one['id'])} {one['content']['outcome'] or 'no outcome yet'} "
+                f"({states.get(one['stream'], 'not agreed yet')})" for one in self._store.plans(project["id"])
+                if states.get(one["stream"]) not in ("done", "dropped")]
 
     def _end_session(self) -> None:
         with self._lock:
@@ -668,14 +731,14 @@ class Lead:
     def _take_place(self, project: Row) -> None:
         """A project's lead is here or in a terminal, never in both."""
         name = project["settings"]
-        self._has_place.close()
+        self._leads.leave_place(self)
         if not name:
             return
-        if not self._has_place.enter_context(agents.only_lead(name)):
+        if not self._leads.take_place(name, self):
             raise Trouble(ELSEWHERE, "This project's lead is being opened in a terminal.")
         other = agents.lead_of(name)
         if other and other.status != STOPPED:
-            self._has_place.close()
+            self._leads.leave_place(self)
             raise Trouble(ELSEWHERE, "This project's lead is open in a terminal. Close that one first.")
 
     # Its session.
@@ -698,7 +761,7 @@ class Lead:
             self._session, self._row, self._busy, self._asks, self._asked = None, "", False, set(), {}
             self._passed.clear()
             self._unheard.clear()
-            self._has_place.close()
+            self._leads.leave_place(self)
             self._new.notify_all()
         try:
             self._store.record(row, {"kind": "ended"})
@@ -783,14 +846,14 @@ class Lead:
                     self._held_until = event.until or self._leads.clock() + LIMIT_AGAIN
             elif event.how == sessions.FINISHED:
                 self._store.trouble_over(self._conversation)
-            self._told, self._goes_on = Told([], [], []), False
+            self._told, self._goes_on = Told([], [], [], []), False
             self.wake()
             self._wake_works()
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy, self._asked = None, "", False, {}
             self._passed.clear()  # all of it still waits
             self._unheard.clear()
-            self._has_place.close()
+            self._leads.leave_place(self)
             self.wake()
             self._wake_works()
 
@@ -1045,6 +1108,13 @@ class Lead:
                 options=[{"id": decisions.YES, "label": "Yes, I trust it"},
                          {"id": decisions.NO, "label": "No, don't start a lead here"}],
             )
+
+
+def _is_finished(decision: Row) -> bool:
+    """Whether there's nothing that ae still has to make of the owner's answer, so that the lead can be told of it."""
+    if decision["kind"] == decisions.TICKETS:
+        return making.is_finished(decision)
+    return decision["kind"] != decisions.PLAN or planning.is_finished(decision)
 
 
 def _no(why: str) -> sessions.Answer:

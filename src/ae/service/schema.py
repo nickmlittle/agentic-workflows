@@ -386,6 +386,39 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """ALTER TABLE conversation ADD COLUMN once TEXT""",
         """CREATE UNIQUE INDEX conversation_once ON conversation (once)""",
     ),
+    (
+        # Up to when the owner has seen what was done, as Now showed it. No page is told.
+        """CREATE TABLE here (one INTEGER PRIMARY KEY CHECK (one = 1), seen TEXT NOT NULL)""",
+    ),
+    (
+        # A stream's plan, as it's made and after: `ae.rules.planning`. What the owner was asked about is in that decision.
+        # `conversation` is the one that it was changed in last.
+        """CREATE TABLE plan (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            stream TEXT REFERENCES stream (id),
+            content TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+    ),
+    (
+        # When the owner paused a piece of work: nothing new begins in it. Apart from `held`, which says why it's stuck.
+        """ALTER TABLE task ADD COLUMN paused TEXT""",
+        # When the owner put a chat away. Empty again once something is said there.
+        """ALTER TABLE conversation ADD COLUMN away TEXT""",
+        # What the owner said to a builder: whether it's on the ticket yet, and whether the lead has heard. The words are the entry's.
+        """CREATE TABLE aside (
+            id TEXT PRIMARY KEY,
+            entry TEXT NOT NULL UNIQUE REFERENCES entry (id),
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            task TEXT NOT NULL REFERENCES task (id),
+            noted TEXT,
+            told TEXT,
+            rev INTEGER NOT NULL
+        )""",
+    ),
 )
 
 

@@ -35,6 +35,7 @@ function asks(decision, work, role) {
   if (kind === 'skip') return `May a stage of ${title} be skipped?`;
   if (kind === 'tickets') return `The lead proposes ${many(about.changes.length, 'ticket change')}.`;
   if (kind === 'switch') return 'The lead asks whether work may be built here.';
+  if (kind === 'plan') return 'The lead has a plan for you to agree to.';
   if (kind === 'trust') return 'May the lead work in this folder?';
   return `${who} ${kind === 'permission' ? 'asks whether it may do something' : 'has a question'}${title && `, in ${title}`}.`;
 }
@@ -84,7 +85,7 @@ const stageName = (stage) => { const name = nameOf(stage.name); return name.char
 function answer(entries, session, decisions) {
   if (!session || ['working', 'starting'].includes(session.state)) return null;
   const asked = entries.findLast((one) => one.kind === 'message' && one.by === 'owner' && one.state === 'done');
-  const chose = decisions.filter((one) => one.state === 'answered' && ['question', 'permission', 'tickets'].includes(one.kind) && !one.outcome?.yes).sort((a, b) => a.answered.localeCompare(b.answered)).at(-1);
+  const chose = decisions.filter((one) => one.state === 'answered' && ['question', 'permission', 'tickets', 'plan'].includes(one.kind) && !one.outcome?.yes).sort((a, b) => a.answered.localeCompare(b.answered)).at(-1);
   const later = chose && (!asked || chose.answered > asked.made);
   if (!asked && !chose) return null;
   const since = entries.filter((one) => (later ? one.made > chose.answered : one.place > asked.place)), last = since.findLast((one) => one.by === 'lead' && one.kind === 'message' || one.kind === 'note' && one.session);

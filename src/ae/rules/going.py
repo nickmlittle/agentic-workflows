@@ -39,6 +39,7 @@ LONGEST_REMARK = 600  # letters of what someone didn't check, as another agent g
 MOST = 6  # pieces of work at once over all projects, whatever the owner's settings say
 MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
 PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
+PAUSE = "paused"  # or for their Continue
 WRITE = (worker.BUILDER, worker.DESIGNER)  # those that change something in their folder
 COUNTED = ("no", "one", "two", "three", "four", "five", "six")
 
@@ -333,6 +334,26 @@ def told_by_owner(words: str) -> str:
     return f"The owner says: {words.strip()}"
 
 
+A_LINE = 200  # letters of what they said to a builder, for its ticket and for the lead
+
+
+def _quoted(words: str) -> str:
+    """One line, and nothing in it that could end the quote."""
+    text = " ".join(re.sub("[“”„\"]", "'", words).split())
+    return f"“{text if len(text) <= A_LINE else text[:A_LINE].rstrip() + '…'}”"
+
+
+def noted_on_ticket(words: str) -> str:
+    # GitHub would notify whoever an @ names. A space of no width after it, and it's only text.
+    return f"The owner told the builder: {_quoted(words)}".replace("@", "@\u200b")
+
+
+def said_to_builder(words: str, task: Mapping[str, Any]) -> str:
+    """For the lead of that work, as news."""
+    of = f"ticket {task['ticket']}" if task["ticket"] else "the work"
+    return f"The owner said to the builder of {of} (“{task['title']}”): {_quoted(words)}. The builder has that already."
+
+
 def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
     into = given["agreed"]["into"]
     if work.stage["plan"]["role"] == worker.REVIEWER:
@@ -606,6 +627,7 @@ def _now(work: Work) -> str:
 # What a lead hears of the work without asking.
 
 STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page says it to them
+PAUSED, STREAM_PAUSED = "Paused.", "Its stream is paused."  # what it waits for then, as `store.why_paused` gives it
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"
 IDEA_DROPPED, PICKED_UP = "dropped", "picked"  # by the owner's own press
@@ -763,7 +785,11 @@ def _designs_described(work: Work) -> list[str]:
 
 def _answered(one: Row) -> str:
     said = taken_for_yes(one)
-    return f"They didn't press anything. It was started on their message: “{' '.join(said['words'].split())}”" if said else answer_to(one)
+    if not said:
+        return answer_to(one)
+    how = ("They pressed yes to the plan of its stream, and it was started on that"
+           if said.get("plan") else "They didn't press anything. It was started on their message")
+    return f"{how}: “{' '.join(said['words'].split())}”"
 
 
 def _stage(work: Work, stage: Row) -> str:

@@ -397,8 +397,9 @@ function drawAsk(it, p, its = {}) {
   if (decision.state === 'answered') {
     const no = decision.choices?.[0] === 'no';
     if (kind === 'trust' && no) return marked('-', '', h('div', { class: 'note' }, `You don't trust ${folder}, so there's no lead here. What you write is kept.`, p.trust === decision && button('Ask me again', again)));
-    const line = kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
-    return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, about.opens && decision.choices?.[0] === 'opens' && h('p', { class: 'muted' }, 'The folder: ', h('code', {}, homeless(about.opens))), decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
+    const made = decision.outcome?.made, short = made?.state === 'failed' && ` · ae couldn't make all of it: ${made.why}`;
+    const line = kind === 'plan' ? `${no ? 'Not now' : 'You agreed'}: ${about.outcome}${short || ''}` : kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
+    return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), kind === 'plan' && drawPlan(decision), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, about.opens && decision.choices?.[0] === 'opens' && h('p', { class: 'muted' }, 'The folder: ', h('code', {}, homeless(about.opens))), decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
   const writes = about.what === 'edit', permits = kind === 'permission', looks = permits && !writes;
   const small_ = { always: about.always && `Any command that starts with ${about.always}, in this project only.`, opens: about.opens && ['For good: all that\'s in ', h('code', {}, homeless(about.opens)), ', also what\'s added later. Only this project\'s lead, and only reading. What it reads goes to the company of its AI tool. Files that usually hold sign-ins and keys, by their names, stay shut. You can take it back at the top of this page.'], no: permits && (writes && !its.who ? 'It stays in this conversation.' : 'It carries on without.') };
@@ -411,7 +412,26 @@ function drawAsk(it, p, its = {}) {
   return h('div', { class: `ask asks ${permits ? 'permits' : ''}`, role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, permits ? TO_DO[about.what] || 'Do something' : head), h('div', { class: 'body' },
     about.helper && h('p', { class: 'why' }, `${(its.who || 'the lead').replace(/^t/, 'T')} started it for: `, h('code', {}, about.helper)), looks && about.detail && h('p', { class: 'why' }, 'Its reason: ', h('q', {}, about.detail)),
     exact && h('pre', { class: 'exact' }, exact), writes && about.detail && h('pre', { class: 'lines' }, changedLines(about.detail.split('\n'))),
-    looks && drawPlainly(about, where), looks && about.note && h('p', {}, about.note), elsewhere && h('p', {}, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, !looks && where && h('p', { class: 'why' }, where), permits && h('p', { class: 'may' }, head), list, words)));
+    looks && drawPlainly(about, where), looks && about.note && h('p', {}, about.note), elsewhere && h('p', {}, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'trust' && h('p', {}, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, kind === 'plan' && drawPlan(decision), !looks && where && h('p', { class: 'why' }, where), permits && h('p', { class: 'may' }, head), list, words)));
+}
+/** What the owner is asked to agree to. What wasn't in what they were asked last is marked, and another chat that it came from is named. */
+function drawPlan({ about, conversation }) {
+  const open = new Map(about.open.map((one) => [one.id, one.what]));
+  const some = about.new.length < about.agreed.length + about.tickets.length + about.open.length;
+  const note = (one, more) => {
+    const from = one.chat !== conversation && kept.conversations.get(one.chat)?.title;
+    const words = [...more, some && about.new.includes(one.id) && 'just added', from && `from “${from}”`].filter(Boolean).join(' · ');
+    return words && h('span', { class: 'muted' }, ` · ${words}`);
+  };
+  const part = (title, list, words, more = () => []) => list.length > 0 && h('div', { class: 'prose' }, h('p', {}, h('strong', {}, title)), h('ul', {}, list.map((one) => h('li', {}, h('span', {}, words(one), note(one, more(one)))))));
+  const waits = (one) => one.waits.filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
+  return [
+    part('Agreed', about.agreed, (one) => one.what),
+    part(many(about.tickets.length, 'ticket'), about.tickets, (one) => one.title, (one) => [!one.ticket ? 'new' : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, ...waits(one)]),
+    part('Still open', about.open, (one) => one.what),
+    h('p', {}, `About ${many(about.hours, 'hour')}.`, about.tickets.some((one) => waits(one).length) && ' What waits starts once you\'ve decided it.'),
+    about.elsewhere && h('p', { class: 'why' }, 'Its epic says it\'s in progress, though not from here. Look that nobody else is at it.'),
+  ];
 }
 const TO_DO = { run: 'Run a command', edit: 'Write a file', web: 'Look at an address', read: 'Read a file', search: 'Search' };
 /** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */

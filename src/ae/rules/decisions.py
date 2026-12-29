@@ -22,12 +22,14 @@ SWITCH = "switch"
 READS = "reads"
 # "Let her rip": the owner's own button too, on and off. Nobody can ask for it. See `rip`.
 RIPS = "rips"
+# A stream's plan, for the owner to agree to and start: see `planning`.
+PLAN = "plan"
 # ae asks these by itself, and not for a lead. So no lead waits for the answer.
 AES_OWN = (SKIP, MERGE, HELD, FOLDER)
 # What the owner is asked about one thing the lead wants to do. They say nothing about the project.
 PASSING = (PERMISSION, TRUST, READS, RIPS)
 # With these, words alone would leave ae to guess whether it was a yes.
-ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, SWITCH, *ABOUT_WORK)
+ONLY_CHOICES = (PERMISSION, TRUST, TICKETS, SWITCH, PLAN, *ABOUT_WORK)
 
 # A choice that says nothing without words: something else first, before it's merged.
 FIRST = "first"
@@ -53,6 +55,10 @@ def standing(decisions: Iterable[Row]) -> dict[str, str]:
                  and (one["choices"] == [YES] or [one["id"]] != said)}
     rips = ripping(decisions)
     replaced |= {one["id"] for one in decisions if one["kind"] == RIPS and one["choices"] == [YES] and one != rips}
+    agreed = {one["about"]["plan"]: one["id"] for one in sorted(
+        (one for one in decisions if one["kind"] == PLAN and one["choices"] == [YES]), key=lambda one: one["answered"])}
+    replaced |= {one["id"] for one in decisions
+                 if one["kind"] == PLAN and one["choices"] == [YES] and agreed[one["about"]["plan"]] != one["id"]}
     states = {"open": OPEN, "withdrawn": CLOSED}
     return {
         one["id"]: states.get(one["state"]) or (
@@ -106,7 +112,7 @@ def contradictions(decisions: Iterable[Row]) -> list[tuple[Row, Row]]:
     """
     decisions = list(decisions)
     how = standing(decisions)
-    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS, SWITCH)]
+    counting = [one for one in decisions if how[one["id"]] == COUNTS and one["kind"] not in (*PASSING, TICKETS, SWITCH, PLAN)]
     return [
         (one, other)
         for number, one in enumerate(counting)
@@ -172,6 +178,16 @@ def really_said(quote: str, messages: Sequence[Row]) -> Row | None:
     if len(wanted.split()) < 3:
         return next((one for one in messages[-1:] if wanted == _words(one["text"])), None)
     return next((one for one in reversed(messages) if f" {wanted} " in f" {_words(one['text'])} "), None)
+
+
+def is_a_question(quote: str, message: str) -> bool:
+    """Whether those words in their message were asked, and so decide nothing."""
+    wanted = f" {_words(quote)} "
+    sentences = re.findall(r"[^.!?\n]+[.!?]*", message)
+    having = [one for one in sentences if wanted in f" {_words(one)} "]
+    if not having:  # it goes over more than one
+        having = [one for one in sentences if f" {_words(one)} " in wanted]
+    return quote.strip().endswith("?") or bool(having) and all(one.rstrip().endswith("?") for one in having)
 
 
 def all_of_it(quote: str, message: str) -> bool:

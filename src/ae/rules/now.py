@@ -1,0 +1,205 @@
+"""What Now shows: all of it in one answer, so that the page only draws it.
+
+A row for each stream that's under way or paused, one for each project's small fixes, what waits for the owner, what was
+done since they were last here, and what was decided without them.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, Sequence
+
+from ae.rules import streams, workflow
+from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
+from ae.rules.going import PAUSE, STOPPED_BY_OWNER
+
+Row = Mapping[str, Any]
+
+SHOWN = (streams.UNDER_WAY, streams.PAUSED)
+UNFINISHED = (workflow.PROPOSED, workflow.GOING)
+# The fixed flow. A round that was added comes before the merge, so it counts as the step before that.
+FLOW = {"build": "Build", "first review": "First review", "fix": "Fix", "second review": "Second review",
+        "final fixes": "Final fixes", "done": "Merge"}
+STEPS = len(FLOW)
+MERGE_STAGE = "done"  # its time is mostly the owner's
+ENOUGH = 2  # pieces of finished work, before the time left is told
+
+
+def answer(records: Mapping[str, Any]) -> dict[str, Any]:
+    """`records` is what's on record, all from one moment: see `ae.service.now`."""
+    since = records["since"]
+    stages: dict[str, list[Row]] = {}
+    for one in records["stages"]:
+        stages.setdefault(one["task"], []).append(one)
+    tasks = [one for one in records["tasks"] if not workflow.is_design(one)]
+    going = [one for one in records["tasks"] if _in_flight(one, records)]
+    flights = {one["id"]: _flight(one, stages.get(one["id"], []), records) for one in going}
+    took = {one["id"]: seconds for one in tasks if one["state"] == workflow.DONE and (seconds := _took(stages.get(one["id"], [])))}
+
+    projects = []
+    for project in records["projects"]:
+        its = [one for one in records["tasks"] if one["project"] == project["id"]]
+        rows = [_stream(one, its, records, flights, took) for one in records["streams"]
+                if one["project"] == project["id"] and one["state"] in SHOWN]
+        fixes = _fixes([one for one in its if not one["stream"] and not workflow.is_design(one)], flights, since)
+        if rows or fixes:
+            projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes})
+
+    return {
+        "since": since,
+        "projects": projects,
+        "waits": _waits(records),
+        "done": _done(tasks, since),
+        "decided": [],  # ae doesn't record yet what it decides without the owner
+    }
+
+
+def _in_flight(task: Row, records: Mapping[str, Any]) -> bool:
+    """It has begun, or it was approved and can't: ae keeps it as proposed until its first agent."""
+    if task["state"] == workflow.GOING:
+        return True
+    work = records["works"].get(task["id"])
+    return task["state"] == workflow.PROPOSED and bool(work) and workflow.approved(work)
+
+
+def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], flights: Mapping[str, Row], took: Mapping[str, float]) -> dict[str, Any]:
+    mine = [one for one in tasks if one["stream"] == stream["id"]]
+    work = [one for one in mine if not workflow.is_design(one)]
+    flight = [flights[one["id"]] for one in mine if one["id"] in flights]
+    busy = {one["ticket"] for one in work if one["id"] in flights}
+    finished = {one["ticket"] for one in work if one["state"] == workflow.DONE} - busy
+    proposed = {one["ticket"] for one in work if one["state"] == workflow.PROPOSED and one["id"] not in flights}
+
+    total, done, lined = 0, [], []
+    for one in records["stream_tickets"]:
+        if one["stream"] != stream["id"] or one["status"] == streams.DROPPED:
+            continue
+        total += 1
+        # ae's record of a ticket can be out of date, so work that's done counts too, unless there's more to do
+        if one["ticket"] in busy:
+            continue
+        if one["status"] == streams.DONE or (one["ticket"] in finished and one["ticket"] not in proposed):
+            done.append(one["ticket"])
+        else:
+            lined.append({"ticket": one["ticket"], "title": one["title"]})
+    recent = {one["ticket"] for one in work if _new(one, records["since"])}
+
+    return {
+        "id": stream["id"], "epic": stream["epic"], "title": stream["title"], "outcome": stream["outcome"],
+        "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
+        "total": total, "done": len(done), "done_since": len(recent & set(done)),
+        "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
+        "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
+        "left": _left(stream, work, total - len(done), flight, took),
+    }
+
+
+def _fixes(tasks: Sequence[Row], flights: Mapping[str, Row], since: str) -> dict[str, Any] | None:
+    flight = [flights[one["id"]] for one in tasks if one["id"] in flights]
+    lined = [{"task": one["id"], "ticket": one["ticket"], "title": one["title"]}
+             for one in tasks if one["state"] == workflow.PROPOSED and one["id"] not in flights]
+    done = sum(_new(one, since) for one in tasks)
+    return {"flight": flight, "next": lined, "done_since": done} if flight or lined or done else None
+
+
+def _flight(task: Row, stages: Sequence[Row], records: Mapping[str, Any]) -> dict[str, Any]:
+    now = sorted((one for one in stages if one["version"] == task["version"]), key=lambda one: one["place"])
+    at = next((one for one in now if one["state"] not in (workflow.DONE, workflow.SKIPPED)), now[-1] if now else None)
+    if workflow.is_design(task):
+        step, of, name = 1, 1, "Design"
+    else:
+        of = STEPS
+        stage = at["name"] if at else "done"
+        step = list(FLOW).index(stage) + 1 if stage in FLOW else STEPS - 1
+        name = FLOW.get(stage) or stage.rstrip("0123456789 ").capitalize()
+    paused = _is_paused(task, records)
+    state, why = _how(task, records, paused, name)
+    its = [one["id"] for one in records["attempts"] if one["task"] == task["id"]]
+    chat = next((one["id"] for attempt in reversed(its) for one in records["worker_conversations"] if one["attempt"] == attempt), None)
+    return {"task": task["id"], "ticket": task["ticket"], "title": task["title"], "step": step, "of": of, "name": name,
+            "state": state, "why": why, "chat": chat, "paused": paused}
+
+
+def _is_paused(task: Row, records: Mapping[str, Any]) -> bool:
+    """By itself, or with its stream."""
+    return bool(task["paused"]) or any(
+        one["id"] == task["stream"] and one["state"] == streams.PAUSED for one in records["streams"])
+
+
+def _how(task: Row, records: Mapping[str, Any], paused: bool, step: str) -> tuple[str, str]:
+    """`stuck` with why, `stopped` by the owner, `waits` for their answer to what's asked, `paused`, `queued` behind other
+    work, or `working`. What was stuck keeps its reason while it's paused."""
+    if task["held"] == STOPPED_BY_OWNER:
+        return "stopped", task["held"]
+    work = records["works"].get(task["id"])
+    why = workflow.why_it_waits(work) if work else task["held"]
+    asked = [one for one in records["decisions"] if _task_of(one, records) == task["id"]]
+    held = next((one for one in asked if one["kind"] == HELD), None)
+    if held or why:
+        return "stuck", why or held["question"]
+    if asked:
+        return "waits", asked[0]["question"]
+    turn = task["turn"]
+    if turn:
+        return ("paused" if turn["for"] == PAUSE else "queued"), turn["words"]
+    return "working", f"Finishing {step}, then it pauses." if paused else ""
+
+
+def _task_of(decision: Row, records: Mapping[str, Any]) -> str | None:
+    """A worker's question is in its own conversation, which goes by its attempt."""
+    if decision["task"]:
+        return decision["task"]
+    talk = next((one for one in records["worker_conversations"] if one["id"] == decision["conversation"]), None)
+    attempt = talk and next((one for one in records["attempts"] if one["id"] == talk["attempt"]), None)
+    return attempt["task"] if attempt else None
+
+
+def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each open question, the oldest first, with what it's about."""
+    tasks = {one["id"]: one for one in records["tasks"]}
+    talks = {one["id"]: one for one in (*records["conversations"], *records["worker_conversations"])}
+    by_id = {one["id"]: one for one in records["streams"]}
+    found = []
+    for one in sorted(records["decisions"], key=lambda one: one["asked"]):
+        task = tasks.get(_task_of(one, records) or "")
+        stream = by_id.get((task or talks.get(one["conversation"]) or {}).get("stream") or "")
+        # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan.
+        plan = one["kind"] == PLAN or (not task and bool(stream) and stream["state"] == streams.PLANNED and one["kind"] in (QUESTION, TICKETS))
+        title = task["title"] if task else stream["title"] if stream else (talks.get(one["conversation"]) or {}).get("title", "")
+        found.append({
+            **{name: one[name] for name in ("kind", "project", "conversation", "question", "about", "options", "pick", "pick_why",
+                                            "many", "asked")},
+            "decision": one["id"], "plan": plan, "stream": stream["id"] if stream else None,
+            "task": task["id"] if task else None, "ticket": task["ticket"] if task else "", "title": title,
+        })
+    return found
+
+
+def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
+    """The latest first."""
+    return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
+             "title": one["title"], "ended": one["ended"]}
+            for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
+
+
+def _new(task: Row, since: str) -> bool:
+    """Done after the owner was last here. Nothing is, if they never were."""
+    return task["state"] == workflow.DONE and bool(since) and task["ended"] > since
+
+
+def _took(stages: Sequence[Row]) -> float:
+    return sum(one["seconds"] or 0 for one in stages if one["name"] != MERGE_STAGE)
+
+
+def _left(stream: Row, work: Sequence[Row], open_: int, flight: Sequence[Row], took: Mapping[str, float]) -> int | None:
+    """How long still, in seconds, roughly: as long as finished tickets of this stream took, or else any. None if there's
+    nothing to go by, or nothing goes on."""
+    if stream["state"] != streams.UNDER_WAY or not open_:
+        return None
+    mine = [took[one["id"]] for one in work if one["id"] in took]
+    known = sorted(mine if len(mine) >= ENOUGH else took.values())
+    if len(known) < ENOUGH:
+        return None
+    middle = (known[(len(known) - 1) // 2] + known[len(known) // 2]) / 2
+    behind = sum((one["step"] - 1) / one["of"] for one in flight)  # what those in flight have behind them
+    at_it = sum(one["state"] == "working" for one in flight)  # the others get nowhere meanwhile
+    return round(middle * max(open_ - behind, 0) / max(at_it, 1))

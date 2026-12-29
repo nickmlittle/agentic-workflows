@@ -1,0 +1,378 @@
+"""All that Now shows, in one answer: `ae.rules.now` says what's in it, and `ae.service.now` gathers it."""
+
+import time
+
+import patience
+import pytest
+from outside import commit, programs, ran  # noqa: F401
+from simulated_work import AGREED, BUILT, Bench
+
+from ae import tickets
+from ae.rules import decisions
+from ae.errors import AeError
+from ae.service import now, streams, web
+from ae.service.store import Store
+
+
+@pytest.fixture
+def path(home):
+    return home / "service" / "ae.db"
+
+
+@pytest.fixture
+def bench(path, repo, commit, programs, ran):  # noqa: F811
+    bench = Bench(path, repo, commit)
+    yield bench
+    bench.close()
+
+
+def project_of(bench):
+    return bench.store.project_of(bench.chat)
+
+
+def stream(bench, title, *beneath, state="under way"):
+    """An epic with its tickets, as ae knows it after a look."""
+    bench.chat  # makes the project
+    epic = bench.tickets.new(tickets.Draft(title, "", "epic")).id
+    made = [bench.tickets.new(tickets.Draft(one, parent=epic)).id for one in beneath]
+    look(bench)
+    its = bench.store.stream_of(project_of(bench)["id"], epic)
+    if state != "planned":
+        its = bench.store.change_stream(its["id"], state="under way")
+        if state != "under way":
+            its = bench.store.change_stream(its["id"], state=state)
+    return its, made
+
+
+def look(bench):
+    assert streams.look(bench.store, project_of(bench)["id"], bench.tickets) == ""
+
+
+def on_now(bench):
+    return now.answer(bench.store)
+
+
+def row(bench):
+    (project,) = on_now(bench)["projects"]
+    (one,) = project["streams"]
+    return one
+
+
+# A row for each stream.
+
+
+@pytest.mark.git
+def test_a_stream_says_its_phase_what_is_done_what_is_in_flight_and_what_is_lined_up(bench):
+    its, (gate, fence, path_) = stream(bench, "The garden", "The gate", "The fence", "The path")
+    bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()
+    look(bench)
+    second = bench.propose("The fence", ticket=fence)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(second, "work")["id"], ["yes"]))
+    bench.begins()
+    found = row(bench)
+    assert (found["id"], found["title"], found["state"], found["phase"]) == (its["id"], "The garden", "under way", "plan")
+    assert (found["done"], found["total"], found["done_since"]) == (1, 3, 0)
+    (flight,) = found["flight"]
+    assert (flight["task"], flight["ticket"], flight["title"]) == (second, fence, "The fence")
+    assert (flight["step"], flight["of"], flight["name"], flight["state"], flight["why"]) == (1, 6, "Build", "working", "")
+    assert found["next"] == [{"ticket": path_, "title": "The path"}]
+    assert found["held_off"] == []
+
+
+def test_only_streams_under_way_or_paused_have_a_row(bench):
+    stream(bench, "Planned", state="planned")
+    paused, _ = stream(bench, "Paused", "A", state="paused")
+    stream(bench, "Over", state="done")
+    assert [one["title"] for one in on_now(bench)["projects"][0]["streams"]] == ["Paused"]
+    assert row(bench)["state"] == "paused" and row(bench)["left"] is None
+
+
+def test_streams_are_in_their_order(bench):
+    one, _ = stream(bench, "One")
+    two, _ = stream(bench, "Two")
+    bench.store.order_streams(project_of(bench)["id"], [two["id"]])
+    assert [each["title"] for each in on_now(bench)["projects"][0]["streams"]] == ["Two", "One"]
+
+
+def test_a_dropped_ticket_is_not_counted_and_one_that_is_done_by_hand_is(bench):
+    _, (a, b, c) = stream(bench, "The garden", "A", "B", "C")
+    bench.tickets.set_status(a, "done")
+    bench.tickets.drop(b, "Not needed.")
+    look(bench)
+    found = row(bench)
+    assert (found["done"], found["total"], [one["ticket"] for one in found["next"]]) == (1, 2, [c])
+
+
+@pytest.mark.git
+def test_a_ticket_whose_work_is_done_counts_as_done_before_ae_has_looked_again(bench):
+    _, (gate, _fence) = stream(bench, "The garden", "The gate", "The fence")
+    bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()  # and no look since, so the record of the ticket is out of date
+    assert bench.store.tickets_of(row(bench)["id"])
+    assert (row(bench)["done"], row(bench)["total"]) == (1, 2)
+
+
+@pytest.mark.git
+def test_work_that_is_stuck_says_why(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    bench.tools.does = lambda session, text: bench.reports(session, {**BUILT, "finished": False, "left": ["The hinge is missing."]})
+    bench.propose("The gate", ticket=gate)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    (flight,) = row(bench)["flight"]
+    assert bench.question("held")
+    assert flight["state"] == "stuck" and "The hinge is missing" in flight["why"]
+
+
+@pytest.mark.git
+def test_work_that_the_owner_stopped_is_not_stuck(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    bench.propose("The gate", ticket=gate)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(bench.task, "work")["id"], ["yes"]))
+    bench.begins()
+    bench.works.hold(bench.task)
+    (flight,) = row(bench)["flight"]
+    assert (flight["state"], flight["why"]) == ("stopped", "You stopped it.")
+
+
+def test_work_that_is_only_proposed_is_lined_up_and_not_in_flight(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    bench.propose("The gate", ticket=gate)
+    found = row(bench)
+    assert found["flight"] == [] and [one["ticket"] for one in found["next"]] == [gate]
+
+
+# Small fixes.
+
+
+@pytest.mark.git
+def test_work_without_a_stream_is_in_the_row_of_small_fixes(bench):
+    bench.propose("A typo")
+    typo = bench.task
+    bench.works.answered(bench.store.answer(bench.store.ask_about(typo, "work")["id"], ["yes"]))
+    bench.begins()
+    bench.propose("Another")
+    (project,) = on_now(bench)["projects"]
+    assert project["streams"] == []
+    fixes = project["fixes"]
+    assert [one["task"] for one in fixes["flight"]] == [typo]
+    assert [one["title"] for one in fixes["next"]] == ["Another"]
+    assert project["name"] == "Shop"
+
+
+def test_a_project_with_nothing_going_on_is_left_out(bench):
+    bench.chat
+    assert on_now(bench)["projects"] == []
+
+
+# What waits for the owner.
+
+
+def test_what_waits_for_the_owner_is_oldest_first_and_says_what_it_is_about(bench):
+    its, _ = stream(bench, "The garden", state="planned")
+    plan_chat = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
+    first = bench.store.ask(bench.chat, "Which paint?", options=[{"id": "a", "label": "Green"}], pick=["a"])
+    second = bench.store.ask(plan_chat, "Start with the gate?")
+    found = on_now(bench)["waits"]
+    assert [one["decision"] for one in found] == [first["id"], second["id"]]
+    assert (found[0]["kind"], found[0]["plan"], found[0]["stream"]) == ("question", False, None)
+    assert found[0]["question"] == "Which paint?" and found[0]["options"] == first["options"] and found[0]["pick"] == ["a"]
+    assert (found[1]["plan"], found[1]["stream"], found[1]["title"]) == (True, its["id"], "The garden")
+
+
+def test_a_question_about_work_goes_with_its_stream(bench):
+    its, (gate,) = stream(bench, "The garden", "The gate")
+    bench.propose("The gate", ticket=gate)
+    bench.store.ask_about(bench.task, "work")
+    (one,) = on_now(bench)["waits"]
+    assert (one["kind"], one["task"], one["ticket"], one["stream"], one["title"]) == ("work", bench.task, gate, its["id"], "The gate")
+
+
+# What was done since they were here.
+
+
+@pytest.mark.git
+def test_what_was_done_since_they_were_last_here(bench):
+    _, (gate, fence) = stream(bench, "The garden", "The gate", "The fence")
+    bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()
+    assert on_now(bench)["done"] == []  # they were never here, so nothing is new to them
+    bench.store.was_here(on_now(bench)["at"])
+    time.sleep(0.01)
+    second = bench.propose("The fence", ticket=fence)
+    bench.goes_all_the_way()
+    assert bench.store.work(second).task["state"] == "done"
+    (done,) = on_now(bench)["done"]
+    assert (done["task"], done["ticket"], done["title"]) == (second, fence, "The fence")
+    assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
+
+
+def test_when_they_were_here_never_goes_back_and_is_never_in_the_future(path):
+    store = Store(path)
+    assert store.here() == ""
+    store.was_here("2020-01-02T00:00:00.000Z")
+    store.was_here("2020-01-01T00:00:00.000Z")
+    assert store.here() == "2020-01-02T00:00:00.000Z"
+    store.was_here("2999-01-01T00:00:00.000Z")
+    assert store.here() < "2999"
+    with pytest.raises(AeError):
+        store.was_here("yesterday")
+    store.close()
+    again = Store(path)
+    assert again.here().startswith("20")
+    again.close()
+
+
+# The time left.
+
+
+def a_finished_piece(store, project, chat, stream, ticket, minutes):
+    """On record only, with each stage but the merge taking this long together."""
+    with store._change():
+        task = store._add(
+            "task", project=project, conversation=chat, ticket=ticket, title=f"Ticket {ticket}", agreed=AGREED, workflow=[],
+            version=1, state="done", held="", why="", made="2020-01-01T00:00:00.000Z", ended="2020-01-01T09:00:00.000Z",
+            once=None, stream=stream,
+        )
+        for place, (name, began, ended) in enumerate((
+            ("build", "2020-01-01T00:00:00.000Z", f"2020-01-01T00:{minutes:02}:00.000Z"),
+            ("done", "2020-01-01T01:00:00.000Z", "2020-01-01T09:00:00.000Z"),  # that's the owner's time
+        )):
+            store._add("stage", task=task["id"], version=1, place=place, name=name, plan={}, state="done", why="",
+                       tried_from=0, began=began, ended=ended)
+
+
+def test_a_plan_to_agree_to_says_that_it_is_one_also_before_there_is_a_stream(bench):
+    content = {"outcome": "Beds all year.", "hours": 2, "tickets": [{"title": "Kale"}]}
+    bench.store.ask(bench.chat, "Agree and start: Beds all year.", kind=decisions.PLAN, about={**content, "plan": "p"},
+                    options=[{"id": "yes", "label": "Agree and start"}])
+    (found,) = [one for one in on_now(bench)["waits"] if one["kind"] == decisions.PLAN]
+    assert (found["plan"], found["stream"], found["about"]["outcome"]) == (True, None, "Beds all year.")
+
+
+def test_the_time_left_is_told_from_how_long_finished_work_took_without_the_wait_at_the_merge(bench):
+    its, (a, b, c, d) = stream(bench, "The garden", "A", "B", "C", "D")
+    assert row(bench)["left"] is None
+    for ticket in a, b:
+        a_finished_piece(bench.store, project_of(bench)["id"], bench.chat, its["id"], ticket, 30)
+    assert row(bench)["left"] == 2 * 30 * 60
+
+
+def test_it_stays_quick_with_eight_streams_and_a_few_hundred_finished_pieces_of_work(bench):
+    all_ = [stream(bench, f"Stream {number}", *(f"T{number}.{each}" for each in range(5))) for number in range(8)]
+    for number in range(400):
+        its, made = all_[number % 8]
+        a_finished_piece(bench.store, project_of(bench)["id"], bench.chat, its["id"], f"old-{number}", 10)
+    began = time.monotonic()
+    found = on_now(bench)
+    assert time.monotonic() - began < 1
+    assert len(found["projects"][0]["streams"]) == 8
+
+
+# Through the page's requests.
+
+
+def test_the_page_asks_for_now_and_says_when_it_was_there(bench):
+    stream(bench, "The garden", "A")
+    requests = web.Requests(bench.store, bench.works)
+    found = requests.now()
+    assert found["rev"] == bench.store.state()["rev"] and found["projects"][0]["streams"]
+    assert requests.here(found["at"]) == {"at": found["at"]}
+    assert bench.store.here() == found["at"]
+
+
+def test_opening_now_looks_at_the_epics_in_the_background(bench):
+    bench.chat
+    epic = bench.tickets.new(tickets.Draft("The garden", "", "epic")).id
+    requests = web.Requests(bench.store, bench.works)
+    requests.now()
+    project = project_of(bench)["id"]
+    patience.until(lambda: bench.store.stream_of(project, epic), lambda: bench.store.state()["rev"],
+                   lambda: bench.store.state()["streams"], "the look")
+    requests.wait_for_looks()
+
+
+# What the review found.
+
+
+@pytest.mark.git
+def test_approved_work_that_is_stuck_before_its_first_agent_is_in_flight(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    task = bench.propose("The gate", ticket=gate)
+    bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"])
+    bench.store.hold(task, "The worktree couldn't be made.")
+    found = row(bench)
+    (flight,) = found["flight"]
+    assert (flight["step"], flight["state"], flight["why"]) == (1, "stuck", "The worktree couldn't be made.")
+    assert found["next"] == []
+
+
+@pytest.mark.git
+def test_work_in_flight_is_not_done_though_its_ticket_says_so(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    task = bench.propose("The gate", ticket=gate)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"]))
+    bench.begins()
+    bench.tickets.set_status(gate, "done")
+    look(bench)
+    found = row(bench)
+    assert (found["done"], found["total"], len(found["flight"])) == (0, 1, 1)
+
+
+def test_a_question_brings_all_that_it_asks_about(bench):
+    about = {"changes": [{"do": "new", "title": "A bench"}]}
+    bench.store.ask(bench.chat, "Make these?", kind="tickets", about=about, many=True, options=[{"id": "1", "label": "A bench"}])
+    (one,) = on_now(bench)["waits"]
+    assert one["about"] == about
+
+
+@pytest.mark.git
+def test_work_that_waits_for_an_answer_says_what_is_asked(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    bench.propose("The gate", ticket=gate)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    (flight,) = row(bench)["flight"]
+    assert (flight["state"], flight["why"]) == ("waits", bench.question("merge")["question"])
+
+
+@pytest.mark.git
+def test_stopped_work_does_not_make_the_time_left_shorter(bench):
+    its, (a, b, c, d) = stream(bench, "The garden", "A", "B", "C", "D")
+    project = project_of(bench)["id"]
+    for ticket in "old-1", "old-2":
+        a_finished_piece(bench.store, project, bench.chat, its["id"], ticket, 30)
+    alone = row(bench)["left"]
+    for ticket in c, d:
+        task = bench.propose(ticket, ticket=ticket)
+        bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"])
+        bench.store.hold(task, "You stopped it.")
+    assert row(bench)["left"] == alone == 4 * 30 * 60
+
+
+@pytest.mark.git
+def test_the_chats_that_a_row_opens_come_with_it(bench):
+    its, (gate,) = stream(bench, "The garden", "The gate")
+    plan = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
+    task = bench.propose("The gate", ticket=gate)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"]))
+    bench.begins()
+    found = row(bench)
+    assert found["chats"] == [plan]
+    (talk,) = bench.store.state()["worker_conversations"]
+    assert found["flight"][0]["chat"] == talk["id"]
+
+
+def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):
+    bench.chat
+    requests = web.Requests(bench.store, bench.works)
+    asked = []
+    monkeypatch.setattr(streams, "look", lambda store, project, tracker, stopping=None: asked.append(stopping))
+    requests.now()
+    requests.wait_for_looks()
+    assert not asked[0]()
+    requests.stop_looking()
+    assert asked[0]()
