@@ -49,7 +49,7 @@ jobs:
     name: Tests (macOS, Python ${{ matrix.python }})
     if: inputs.thorough
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 40 # only for a test that hangs: all of them take about 20 here, and nobody waits for the night
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +124,9 @@ jobs:
       - name: Get what the tests need
         run: uv sync
       - name: Tests
+        env: # on the quick disk, as in checks.yml: on C: the tests take half as long again
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: uv run --no-sync pytest --durations=15 ${{ matrix.files }}
       - name: Press keys in the control panel
         if: matrix.part == 'control panel'
