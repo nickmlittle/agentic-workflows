@@ -24,7 +24,7 @@ Run only what you need:
 | It touches installing | The real installer on Windows too, and an update and going back with it |
 | Each night, unless that commit had one in which every test ran | `Everything`: every test on Linux, Windows and Macs, on the oldest and the newest Python, the tests marked `timing` five times over, the installers and the real VS Code |
 | A tag such as `v1.2` | `Everything` on exactly that commit, and an upgrade from the release before |
-| By hand | `gh workflow run everything.yml --ref <branch>`, for a change that needs more than the set |
+| By hand | `gh workflow run everything.yml --ref <branch>`, only if the ticket asks for more than the set |
 
 Main asks for one check on GitHub, `Ready to merge`. It passes once the set did, and the installer where `scripts/checks/needs.py` says so. It says which kind of red it is. **A regression:** fix it. **GitHub's trouble:** nothing is known to be wrong, so run the job it names again. If it can't tell, it says a regression. **Over budget** is only ever a warning: see "Staying quick". A pull request into another branch gets `Ready, but not for main` instead. Once it goes to main, push to it, or close and reopen it, to have it checked for main.
 

@@ -88,6 +88,10 @@ def test_only_these_wait_for_the_night_on_windows():
     } | {"test_update_loses_nothing.py::test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed"}
 
 
+def test_on_windows_the_tests_have_their_folders_on_the_quick_disk():
+    assert '\n          export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"' in dict(steps(CHECKS["windows"]))["Tests"]
+
+
 def test_node_is_started_on_windows_before_the_tests_keep_the_disk_busy():
     names = [name for name, _ in steps(CHECKS["windows"])]
     assert names.index("Start Node once") == names.index("Tests") - 1

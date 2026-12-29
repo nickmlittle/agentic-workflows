@@ -776,7 +776,7 @@ elif args[:2] == ["tool", "install"]:
 """
 
 
-@pytest.mark.night_on_windows  # it takes most of a minute there, and Install does it for real if installing changed
+@pytest.mark.night_on_windows  # most of a minute there. If the scripts change, Install runs them for real
 def test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed(home, tmp_path, git, monkeypatch, capsys):
     folder, code, parts = tmp_path / "allowed tools", tmp_path / "code", tmp_path / "uv parts"
     github = tmp_path / "github.git"
