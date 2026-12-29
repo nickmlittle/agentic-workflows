@@ -34,7 +34,9 @@ FIELDS = {
     "priority": {"type": "string", "enum": list(tickets.PRIORITIES)},
     "status": {"type": "string", "enum": list(STATUSES),
                "description": "done is only for what has really been delivered. To drop one, use drop"},
-    "touches": {"type": "string", "description": "What part of the project, on one line"},
+    "touches": {"type": "string", "description": "The files or screens that it changes, as exactly as you know them, on one "
+                "line. Never what it doesn't change, and no word that fits half the project, such as backend or tests: two tickets that "
+                "name the same wait for each other"},
     "parent": {"type": "string", "description": "The epic it's part of. Empty for none"},
     "blocked_by": {"type": "array", "items": TEXT, "description": "All the tickets it waits for"},
 }
