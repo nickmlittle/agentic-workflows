@@ -293,6 +293,13 @@ def test_the_page_knows_each_way_in_which_ae_refuses_something():
     assert {one for one in known if not any(one in words for words in refusals())} == set()
 
 
+def test_says_who_goes_online_where_its_tool_judges_what_it_runs():
+    tools = [{"name": "claude", "label": "Claude Code", "goes_online": True}, {"name": "codex", "label": "Codex", "goes_online": False}]
+    for builder, reviewer, said in (("claude", "codex", "Claude Code"), ("codex", "claude", "")):
+        plan = [{"name": "build", "tool": builder, "model": "auto"}, {"name": "first review", "tool": reviewer, "model": "auto"}]
+        assert r("w.goesOnline(plan, tools)", plan=plan, tools=tools) == said
+
+
 def acts(*steps):
     """What the page shows for a builder that did these, each as (what, about, out, state)."""
     began = "2026-03-01T10:0{}:00Z"

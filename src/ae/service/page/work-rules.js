@@ -207,6 +207,9 @@ export function log(work, stage, entriesOf, decisions, down = false) {
 }
 const TOOL = { claude: 'Claude Code', codex: 'Codex' };
 
+/** The AI tool that a builder may go online with on this laptop, without the work saying so. Empty if there's none. */
+export const goesOnline = (plan, tools) => tools.find((one) => one.goes_online && whoDoes(plan).some((row) => row.role === 'builder' && row.tool === one.name))?.label ?? '';
+
 /* What ae refuses an agent, in ae's own words as `sessions/claude.py` and `sessions/never.py` say them, and why, for the
    owner. A test fails if there's one that isn't here. */
 export const REFUSED = {
