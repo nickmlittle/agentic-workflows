@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 Row = dict[str, Any]
 
@@ -16,6 +16,17 @@ BIGGEST = 5_000_000  # bytes of one design's file
 WORDS = 300  # letters of what's kept about one that doesn't open
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 TAG = re.compile(r"<[a-zA-Z]")
+
+
+def files(count: int) -> tuple[str, ...]:
+    """What a designer calls its files: one, or one for each of several. They're the first version, and never change."""
+    return ("v1.html",) if count == 1 else tuple(f"v1{key.lower()}.html" for key in KEYS[:count])
+
+
+def of_report(made: Sequence[Mapping[str, Any]], folder: str) -> list[Row]:
+    """A designer's designs as `why_not` wants them. Their keys and files are up to ae."""
+    return [{"key": key, "file": f"{folder}/{file}", **{name: one[name] for name in FIELDS if name not in ("key", "file")}}
+            for key, file, one in zip(KEYS, files(len(made)), made)]
 
 
 def why_not(name: Any, version: Any, commit: Any, designs: Any, pick: Any, says: Any) -> str:

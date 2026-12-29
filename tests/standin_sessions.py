@@ -447,8 +447,9 @@ class Claude(Agent):
     def allowed(self, id, command):
         """Its rules that refuse come first, then the sandbox, then a question."""
         if self.settings().get("sandbox", {}).get("enabled"):
-            denied = [rule[5:-1] for rule in self.settings()["permissions"]["deny"] if rule.startswith("Bash(")]
-            if not any(fnmatchcase(command, rule) or fnmatchcase(f"{command} ", rule) for rule in denied):
+            shut = self.settings()["permissions"]["deny"]
+            denied = [rule[5:-1] for rule in shut if rule.startswith("Bash(")]
+            if "Bash" not in shut and not any(fnmatchcase(command, rule) or fnmatchcase(f"{command} ", rule) for rule in denied):
                 return True
             self.used_it(id, "Permission denied", bad=True)
             return False

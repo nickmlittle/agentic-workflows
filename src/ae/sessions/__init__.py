@@ -125,6 +125,9 @@ class Limits:
     """
 
     edits: bool = True  # without, it gets no tool that changes files. A command still could
+    # Without, it gets no commands and no helpers, and only with a `sandbox`. Codex can't do without them: there the
+    # sandbox holds them to what it says.
+    runs: bool = True
     never: Sequence[str] = ()
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
     writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time

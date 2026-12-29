@@ -166,7 +166,7 @@ class Works:
             self._stop_agent(lane, why)
 
     def _must_be_on(self, task: str) -> None:
-        if not self.store.work(task).switch:
+        if workflow.is_off(self.store.work(task)):
             raise AeError(workflow.OFF_HERE)
 
     def carry_on(self, task: str) -> None:
@@ -210,6 +210,8 @@ class Works:
     ) -> Row:
         """Propose it anew. What goes on in it is stopped, and the owner is asked again."""
         self._must_be_on(task)
+        if workflow.is_design(self.store.work(task).task):
+            raise AeError(workflow.DESIGNS_STAY)
         with self._instead(task) as lane:
             self._must_be_on(task)
             self._stop_agent(lane, "What was approved changed.")
@@ -347,7 +349,8 @@ class Works:
     def _to_see_to(self) -> list[str]:
         """All that isn't over, or has something left to do after that."""
         return [one["id"] for one in self.store.tasks() if one["state"] != workflow.DROPPED and (
-            one["state"] != workflow.DONE or one["tidied"] not in workflow.TIDIED or one["ticket_is"] != going.DONE)]
+            one["state"] != workflow.DONE or one["tidied"] not in workflow.TIDIED
+            or one["ticket_is"] != going.DONE and not workflow.is_design(one))]
 
     def _send(self, lane: Lane) -> None:
         with self._new:
@@ -505,8 +508,8 @@ class Works:
                 lane.waits = None
             if what and not lane.waits:
                 # ae may have been busy when they said yes. It didn't wait yet when ae last looked.
-                yes = [one for one in works[lane.task].decisions if one["kind"] == decisions.WORK][-1]
-                began = max(self._looked, yes["answered"]) if its_turn else ""
+                yes = [one["answered"] for one in works[lane.task].decisions if one["kind"] == decisions.WORK]
+                began = max(self._looked, (yes or [works[lane.task].task["made"]])[-1]) if its_turn else ""
                 lane.waits = what, self.store.begins("wait", what, task=lane.task, began=began)
 
     def _know_touches(self, lane: Lane, work: workflow.Work) -> None:
@@ -518,6 +521,9 @@ class Works:
             other = self._lane(one["id"])
             if one["project"] == work.task["project"] and one["state"] not in (workflow.DONE, workflow.DROPPED) and (
                     other.touches is None and workflow.approved(self.store.work(one["id"]))):
+                if workflow.is_design(one):  # it changes nothing that others do
+                    other.touches = ""
+                    continue
                 try:
                     project = self.store.project_of(one["conversation"])
                     other.touches = tickets_of(project).show(one["ticket"]).touches
@@ -575,6 +581,8 @@ class Works:
     def _proposed(self, work: workflow.Work) -> bool:
         """The owner is asked, also if ae was killed just before. After a no, it's over."""
         task = work.task["id"]
+        if workflow.is_design(work.task):
+            return False
         if workflow.next_step(work).do == workflow.ASK:
             self._ask_for_a_yes(work)
             return True
@@ -692,12 +700,14 @@ class Works:
             if tool.find() is not None:
                 usual = usual_choice(name, role)
                 found.append({"tool": name, "model": usual.model, "effort": usual.effort,
-                              "not_held": workers.not_held(tool)})
+                              "not_held": "" if role == workflow.DESIGNER else workers.not_held(tool)})  # it runs nothing there
         return found
 
     def _read(self, work: workflow.Work) -> Any:
         """What the agent reported, as findings or as answers to them. If it's no use, that's on record."""
         last, report = work.last, work.last["said"]
+        if last["role"] == workflow.DESIGNER:
+            return self.merging.take(work.task["id"])
         report = report if isinstance(report, Mapping) else {}
         kind = workflow.REVIEW if last["role"] == workflow.REVIEWER else workflow.ANSWERS
         try:
@@ -770,7 +780,7 @@ class Works:
         self.store.carry_on(task)
         work = self.store.work(task)
         if not work.task["base"]:
-            return self._ask_to_start(task)
+            return None if workflow.is_design(work.task) else self._ask_to_start(task)
         if workflow.next_step(work).do != workflow.OWNER or not workflow.why_it_waits(work):
             return
         kind = workflow.to_ask_again(work)
@@ -830,15 +840,16 @@ class Works:
         copy = merging.copy(task) if stage["plan"]["role"] == workflow.REVIEWER else None
         if copy:
             more = [going.about_copy(copy.tests_run), *more]
+        makes = merging.room(task) if stage["plan"]["role"] == workflow.DESIGNER else ()
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         attempt = self.store.start(task, work.sha, before)
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent
-        agent.begin(self._job(work, attempt, asked, copy))
+        agent.begin(self._job(work, attempt, asked, copy, makes))
         return True
 
-    def _job(self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None) -> workers.Job:
+    def _job(self, work: workflow.Work, attempt: Row, asked: str, copy: copies.Copy | None, makes: Sequence[Path] = ()) -> workers.Job:
         agreed, plan = work.task["agreed"], work.stage["plan"]
         project = self.store.project_of(work.task["conversation"])
         standing = decisions.standing_yeses(self.store.decisions(project["id"]))
@@ -849,7 +860,7 @@ class Works:
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
             effort=plan["effort"], network=workflow.may_use_network(self.store.work(work.task["id"])),
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
-            standing=[*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"],
+            standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
         )
 
@@ -944,13 +955,13 @@ class Works:
         self.store.after(task, ticket_is=wanted)
 
     def _after(self, lane: Lane) -> bool:
-        """What's left once it's merged. Nothing waits for it."""
+        """What's left once it's merged, or its designs are in the talk. Nothing waits for it."""
         task = lane.task
         with suppress(AeError):
             self._ticket(lane, self.store.work(task))
         work = self.store.work(task)
         chose = workflow.what_of_folder(work)
-        once = [one["id"] for one in work.decisions if one["state"] == "answered"][-1]  # again after each answer
+        once = [task, *(one["id"] for one in work.decisions if one["state"] == "answered")][-1]  # again after each answer
         if once in self._tidied or work.task["tidied"] in workflow.TIDIED:
             return False
         self._tidied.add(once)
@@ -972,7 +983,7 @@ class Works:
                 traceback.print_exc()
             how = f"{error} {getattr(error, 'next_step', '') or ''}".strip()
         self.store.after(task, tidied=how)
-        if how not in workflow.TIDIED:
+        if how not in workflow.TIDIED and not workflow.is_design(work.task):
             self._ask_about_folder(task)
         return False
 
@@ -1238,6 +1249,9 @@ class Team(Runner):
     def building(self, project: str) -> Row:
         return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project)}
 
+    def unopened(self, conversation: str) -> None:
+        self._happened(conversation)
+
     def anyway(self, decision: str) -> None:
         self.store.anyway(decision)
         self.works.wake()
@@ -1307,6 +1321,8 @@ def _offered(name: str) -> Row:
 def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort: str = "") -> dict[str, Row]:
     """The agents of this work, with another AI tool for the builder, for one review or for both. As the
     owner's settings have it, if not said."""
+    if workflow.is_design(work.task):
+        raise AeError(workflow.DESIGNS_STAY)
     agents = workflow.agents_now(work)
     whose = workflow.REVIEWS if role == workflow.REVIEWER else (role,)
     if not set(whose) <= set(agents) or tool not in workflow.TOOLS:

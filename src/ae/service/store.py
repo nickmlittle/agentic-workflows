@@ -37,7 +37,7 @@ TOLD = {
         "decision", "design_set", "made", "rev",
     ),
     "design_set": (
-        "id", "conversation", "name", "version", "repo", "sha", "designs", "pick", "says", "failed", "made", "rev",
+        "id", "conversation", "name", "version", "repo", "sha", "designs", "pick", "says", "failed", "made", "task", "rev",
     ),
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
@@ -530,6 +530,9 @@ class Store:
             on = self._switched(project)
             for one in on.values():
                 self._nobody_waits_for(one)
+            for one in self._all("task", "project = ? AND state NOT IN (?, ?)", project, workflow.DONE, workflow.DROPPED) if on else ():
+                if workflow.is_design(one):  # that doesn't go by the switch, so without this it would go on
+                    self.hold(one["id"], going.STOPPED_BY_OWNER)
             if on:
                 now = _now()
                 self._add(
@@ -743,8 +746,10 @@ class Store:
 
     def keep_designs(
         self, conversation: str, name: str, version: int, *, repo: str, sha: str, designs: Sequence[Row], pick: str, says: str,
+        task: str | None = None,
     ) -> Row:
-        """The next version of a set, and its place in the talk. The one that's there already, if it's given again."""
+        """The next version of a set, and its place in the talk. The one that's there already, if it's given again.
+        `task` is the designer's work, if one made it."""
         with self._change():
             if self._one("conversation", conversation)["attempt"]:
                 raise AeError("Designs are shown in the conversation with the lead.")
@@ -758,7 +763,7 @@ class Store:
             if version != len(before) + 1:
                 raise AeError(f"The next version of {name} is {len(before) + 1}, not {version}.")
             made = self._add("design_set", conversation=conversation, name=name, version=version, repo=repo, sha=sha,
-                             designs=list(designs), pick=pick, says=says, failed={}, made=_now())
+                             designs=list(designs), pick=pick, says=says, failed={}, made=_now(), task=task)
             self._add_entry(conversation, "note", "lead", "", design_set=made["id"])
             return made
 
@@ -767,8 +772,10 @@ class Store:
         with self._reading():
             return self._one("design_set", id)
 
-    def design_opened(self, id: str, key: str, opened: bool, words: str = "") -> None:
-        """What the page saw of it, and what the design says of itself. That can be a lie, so it's only kept."""
+    def design_opened(self, id: str, key: str, opened: bool, words: str = "") -> str:
+        """What the page saw of it, and what the design says of itself. That can be a lie, so it's only kept.
+
+        Its lead hears once of each design that a designer made and that doesn't open. This gives the conversation then."""
         with self._change():
             found = self._one("design_set", id)
             if key not in [one["key"] for one in found["designs"]]:
@@ -778,6 +785,17 @@ class Store:
                 failed[key] = words[:designs.WORDS]
             if failed != found["failed"]:
                 self._put("design_set", id, failed=failed)
+            what = f"{going.UNOPENED} {key}"
+            if opened or not found["task"] or self._all("news", "task = ? AND what = ?", found["task"], what):
+                return ""
+            self._is_news(self._one("task", found["task"]), what)
+            return found["conversation"]
+
+    def unopened(self, task: str) -> list[tuple[str, str]]:
+        """The designs of this work that don't open, each by its name with what it says of that."""
+        with self._reading():
+            return [(one["name"], found["failed"][one["key"]]) for found in self._all("design_set", "task = ?", task)
+                    for one in found["designs"] if one["key"] in found["failed"]]
 
     def designs_of(self, project: str) -> list[Row]:
         """Every version of every set in the project, in the order they came."""
@@ -840,6 +858,35 @@ class Store:
                 raise AeError("Work is proposed in the conversation with the lead.")
             if agreed["repo"] not in self._switched(found["project"]):
                 raise AeError(workflow.OFF_HERE)
+            return self._new_task(found, ticket, title, agreed, stages, once)
+
+    def ask_for_designs(self, conversation: str, *, ticket: str, title: str, agreed: Row, agent: Mapping[str, str], once: str = "") -> Row:
+        """Designs to try, for a ticket or for only a thought. It takes no yes, as nothing is built. So its stages come
+        from here alone, and none of them can merge.
+
+        Their name is the title. A set of that name that's there, or being made, stays the only one."""
+        stages = workflow.design_plan(agent)
+        _must_have_a_title(title)
+        _refuse(len(title) > designs.LONGEST["name"] and f"Give the designs a name of up to {designs.LONGEST['name']} letters.")
+        _refuse(workflow.why_not_designed(agreed))
+        with self._change():
+            found = self._one("conversation", conversation)
+            if found["attempt"]:
+                raise AeError("Designs are asked for in the conversation with the lead.")
+            before = self._said_once("task", once) or next((
+                one for one in self._all("task", "conversation = ?", conversation)
+                if one["title"] == title and workflow.is_design(one) and one["state"] != workflow.DROPPED), None)
+            if before and (before["ticket"], before["title"], before["workflow"]) == (ticket, title, stages) and all(
+                    before["agreed"].get(name) == value for name, value in agreed.items()):
+                return before  # asked again, such as after a call that seemed to fail
+            if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
+                raise AeError(f"There are designs called {title} already, and what's there never changes.", "Give these another name.")
+            return self._new_task(found, ticket, title, agreed, stages, once)
+
+    def _new_task(self, found: Row, ticket: str, title: str, agreed: Row, stages: list[Row], once: str) -> Row:
+        """Inside a change. `found` is the conversation."""
+        with self._change():
+            conversation = found["id"]
             before = self._said_once("task", once)
             if before:
                 same = (before["conversation"], before["ticket"]) == (conversation, ticket)
@@ -868,6 +915,7 @@ class Store:
         with self._change():
             work = self._work(task)
             before = work.task
+            _refuse(workflow.is_design(before) and workflow.DESIGNS_STAY)
             title = before["title"] if title is None else title
             # The network may have been opened since. A new yes is for how it really is.
             open_now = {**before["agreed"], "network": True} if workflow.may_use_network(work) else before["agreed"]
@@ -943,11 +991,14 @@ class Store:
                 self._is_news(work.task, kind, asked["id"])
             return asked
 
-    def placed(self, task: str, worktree: str, branch: str, base: str) -> Row:
-        """Where it's done, and the commit it began from. That's settled once."""
+    def placed(self, task: str, worktree: str, branch: str, base: str, folder: str = "") -> Row:
+        """Where it's done, and the commit it began from. That's settled once. `folder` is where in there a designer's
+        files go."""
         with self._change():
             work = self._work(task)
-            place = {"worktree": worktree, "branch": branch, "base": base}
+            place: Row = {"worktree": worktree, "branch": branch, "base": base}
+            if folder:
+                place["agreed"] = {**work.task["agreed"], "folder": folder}
             if work.task["base"]:
                 if any(work.task[name] != value for name, value in place.items()):
                     raise AeError("That work has a worktree already.")
@@ -1059,6 +1110,14 @@ class Store:
                     )
             return seen
 
+    def took(self, attempt: str, made: str) -> Row:
+        """That ae took a designer's designs, as this set. They're in the talk by then."""
+        with self._change():
+            work = self._work(self._one("attempt", attempt)["task"])
+            if self._one("design_set", made)["task"] != work.task["id"]:
+                raise AeError("Those are the designs of other work.")
+            return self._answer_of(attempt, workflow.ANSWERS, work.sha or "", {"designs": made})[0]
+
     def finish(self, task: str, stage: str, sha: str) -> Row:
         """The stage is over, if ae saw everything it has to show for this commit."""
         with self._change():
@@ -1070,7 +1129,7 @@ class Store:
             done = self._put("stage", work.stage["id"], state=workflow.DONE, sha=sha, ended=_now())
             if done["id"] == work.stages[-1]["id"]:
                 self._put("task", task, state=workflow.DONE, held="", ended=_now())
-                self._is_news(work.task, going.MERGED)
+                self._is_news(work.task, going.DESIGNED if workflow.is_design(work.task) else going.MERGED)
             self._close_questions(task)
             return done
 
@@ -1642,9 +1701,13 @@ def _refuse_if_over(work: workflow.Work) -> None:
 def _must_describe(ticket: str, title: str, agreed: Row) -> None:
     if not ticket.strip():
         raise AeError("Say which ticket the work is for.")
+    _must_have_a_title(title)
+    _refuse(workflow.why_not_agreed(agreed))
+
+
+def _must_have_a_title(title: str) -> None:
     if not title.strip() or not title.isprintable():
         raise AeError("A piece of work needs a title of one line.")
-    _refuse(workflow.why_not_agreed(agreed))
 
 
 def _must_be_a_folder(folder: str) -> None:

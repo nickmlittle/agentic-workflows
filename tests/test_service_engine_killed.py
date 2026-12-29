@@ -382,9 +382,9 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
 
     monkeypatch.setattr(sqlite3, "connect", lambda *args, **more: connect(*args, **{"factory": Watched, **more}))
 
-    def executed(args, *rest):
+    def executed(args, *rest, **more):
         moments(" ".join(args[:4]))
-        return execute(args, *rest)
+        return execute(args, *rest, **more)
 
     monkeypatch.setattr(process, "_execute", executed)
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself

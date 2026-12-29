@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, going, lead, switch, workflow
+from ae.rules import backlog, decisions, designs, going, lead, switch, workflow
 from ae.sessions import Tool
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -145,6 +145,20 @@ class Desk:
                      "work": {"type": "string", "description": "To change a piece of work: its id, and what changes. "
                               "An agent that's at it is stopped, and the owner is asked again"},
                  }), self._propose_work, "proposes", "title"),
+            Tool("start_designs", "Have a designer make one design, or three to choose from, that the owner can try in this talk. "
+                 "It begins at once and needs no yes, as nothing is built: a designer writes only its drawings.",
+                 _object({
+                     "name": {"type": "string", "description": "What the designs are called, in a few words, such as: The list of "
+                              f"recipes. Up to {designs.LONGEST['name']} letters, and no other designs in this talk have it"},
+                     "what": {"type": "string", "description": "All that the designer has to know, as it gets nothing else: what the "
+                              "owner wants from it in their own words, what they answered, what you found and where in the project it "
+                              "is, what you assumed, and which states it can be in. No real names or figures"},
+                     "how_many": {"type": "integer", "enum": list(workflow.COUNTS), "description": "1, or 3 if there's a real choice "
+                                  "in how it looks or works, or the owner asks for more than one"},
+                     "ticket": {"type": "string", "description": "The id of the ticket it's for, if there is one"},
+                     "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
+                     "designer": {**agent, "description": "The AI tool that designs, if the owner wants another than usual"},
+                 }, "name", "what", "how_many"), self._start_designs, "starts", "name"),
         )
 
     def _look_up(self, given: Given) -> str:
@@ -269,7 +283,7 @@ class Desk:
             self._store.switched(self._project["id"]), self._called(self._repo(str(given.get("repo") or "")))))
         ticket = tickets_of(self._project).show(id)
         for one in self._store.tasks(self._project["id"]):
-            if one["ticket"] == ticket.id and one["state"] in (workflow.PROPOSED, workflow.GOING):
+            if one["ticket"] == ticket.id and one["state"] in (workflow.PROPOSED, workflow.GOING) and not workflow.is_design(one):
                 raise AeError(f"Ticket {ticket.id} has work already: {lead.short(one['id'])}.",
                               "To change that, give its id as `work`.")
         agreed = self._agreed(given, {})
@@ -288,8 +302,42 @@ class Desk:
         self._works.wake()
         return self._proposed(made)
 
+    def _start_designs(self, given: Given) -> str:
+        given = {name: value for name, value in given.items() if value is not None}
+        id = str(given.get("ticket") or "").strip().lstrip("#")
+        ticket = tickets_of(self._project).show(id).id if id else ""
+        main = self._repo(str(given.get("repo") or ""))
+        repo = self._called(main)
+        made = self._store.ask_for_designs(
+            self._conversation, ticket=ticket, title=_line(given.get("name") or ""), agent=self._agent(
+                given.get("designer"), workflow.DESIGNER, _usual_tool()),
+            agreed={
+                "what": str(given.get("what") or "").strip(), "count": given.get("how_many"), "repo": repo,
+                **self._begins_from(main, repo), "right": [], "setup": "", "checks": "",
+            },
+        )
+        self._works.wake()
+        (stage,) = made["workflow"]
+        many = "one design" if made["agreed"]["count"] == 1 else "three designs"
+        return (f"A designer makes {many} as {lead.short(made['id'])}, with {workflow.TOOLS[stage['tool']]} ({stage['model']}, "
+                f"{stage['effort']}). It counts as one of the pieces of work at once, so it can have to wait for its turn. The owner "
+                "sees it above this talk, and can stop it. ae tells you once they can try it. Say that in a line, and end your turn.")
+
+    def _begins_from(self, main: Path, repo: str) -> Row:
+        """The branch that a designer looks at: what work here goes into, or the one that's open in the main folder."""
+        yes = self._store.switched(self._project["id"]).get(repo)
+        if yes:
+            return {name: yes["about"][name] for name in ("into", "lands")}
+        chosen = settings.load_project(main.name)
+        into = chosen.local_main if chosen and chosen.local_main else worktrees._branch(main)
+        if not into:
+            raise AeError(f"{main.name} isn't on a branch, so ae can't tell what a designer should look at.", "Ask the owner which one it is.")
+        return {"into": into, "lands": workflow.LANDS[0]}
+
     def _change_work(self, task: str, given: Given) -> str:
         work = self._store.work(task)
+        if workflow.is_design(work.task):
+            raise AeError(workflow.DESIGNS_STAY, "For that, use `start_designs` with another name.")
         before = {**work.task, "agreed": {**work.task["agreed"], "network": workflow.may_use_network(work)}}
         now, reviewer = workflow.agents_now(work), given.get("reviewer")
         first_review, second_review = workflow.REVIEWS

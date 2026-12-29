@@ -43,13 +43,13 @@ class Programs(list):
 def programs(monkeypatch):
     calls, really_run = Programs(), process._execute
 
-    def execute(args, *rest):
+    def execute(args, *rest, **more):
         calls.append(args)
         for word in [word for word in calls.before if word in args]:
             calls.before.pop(word)()
         if calls.kill == ("before", len(calls)):
             raise Killed
-        done = (calls.github.run(args[1:], rest[1]) if args[0] == "gh" else really_run(args, *rest))
+        done = (calls.github.run(args[1:], rest[1]) if args[0] == "gh" else really_run(args, *rest, **more))
         if calls.kill == ("after", len(calls)):
             raise Killed
         return done

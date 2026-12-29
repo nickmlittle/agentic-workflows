@@ -327,6 +327,13 @@ STEPS: tuple[tuple[str, ...], ...] = (
             seconds INTEGER NOT NULL CHECK (seconds > 0)
         )""",
     ),
+    (
+        # Which designer made a set. A set from before there were any has none.
+        """ALTER TABLE design_set ADD COLUMN task TEXT REFERENCES task (id)""",
+        """CREATE TRIGGER design_set_is_whose
+            BEFORE UPDATE OF task ON design_set
+            BEGIN SELECT RAISE(ABORT, 'A version of a design never changes.'); END""",
+    ),
 )
 
 

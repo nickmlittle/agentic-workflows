@@ -278,7 +278,9 @@ class Requests:
 
     def design_opened(self, set: str, key: str, opened: bool, words: str = "") -> dict:
         """What the page saw of a design, with the design's own words, which can be anything."""
-        self.store.design_opened(set, key, opened, words)
+        lead = self.store.design_opened(set, key, opened, words)
+        if lead:
+            self._tell(self.runner.unopened, lead)
         return {}
 
     def page_of(self, design: Shown) -> bytes:

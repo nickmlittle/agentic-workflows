@@ -1,19 +1,20 @@
-"""A worker: an agent that does one stage. What it may do, what it's told, and what it has to report."""
+"""A worker: an agent that does one stage, or makes designs. What it may do, what it's told, and what it has to report."""
 
 from __future__ import annotations
 
 import re
 from typing import Any, Callable, Mapping, Sequence
 
-from ae.rules import commands, lead
+from ae.rules import commands, designs, lead
 
-BUILDER, REVIEWER = "builder", "reviewer"
-ROLES = (BUILDER, REVIEWER)
+BUILDER, REVIEWER, DESIGNER = "builder", "reviewer", "designer"
+ROLES = (BUILDER, REVIEWER, DESIGNER)
 
 # A sandbox holds a worker to its worktree. These say no sooner, and they're all there is without one.
 NEVER = {
     BUILDER: (*commands.MERGING, *commands.ANY_MERGE, *commands.ANY_PUSH, "git send-pack *", *lead.BY_HAND),
     REVIEWER: lead.NEVER,
+    DESIGNER: lead.NEVER,  # it doesn't commit either: ae takes exactly the files that it was asked for
 }
 MERGES_HERE = ("git merge *", "git -* merge *")  # into the branch it's on
 # What sets up an AI tool in a project. It can make one run something, and not in a sandbox.
@@ -108,8 +109,29 @@ REPORTS = {
                 "text": {"type": "string", "description": "What's wrong, and when it goes wrong"},
                 "fix": {"type": "string", "description": "What you'd do about it"}}}},
     },
+    DESIGNER: {
+        "summary": {"type": "string", "description": "What you made and what it's based on, in a few sentences"},
+        "finished": {"type": "boolean", "description": "Whether each design is there, and does what was asked"},
+        "designs": {"type": "array", "description": "One for each file you were asked for, in that order", "items": {
+            "type": "object", "required": ["name", "line", "good", "bad", "look"], "properties": {
+                "name": {"type": "string", "description": f"What it's called, in a few words. Up to {designs.LONGEST['name']} letters"},
+                "line": {"type": "string", "description": f"What it is, in one line. Up to {designs.LONGEST['line']} letters"},
+                "good": {"type": "string", "description": f"What's good about it, in one line. Up to {designs.LONGEST['good']} letters"},
+                "bad": {"type": "string", "description": f"What's not so good about it, in one line. Up to {designs.LONGEST['bad']} letters"},
+                "look": {"type": "array", "items": TEXT, "description":
+                         f"What the owner should try or look at first, as one to {designs.MOST_TO_LOOK_AT} short lines. No agent "
+                         f"has seen it, so start with what you're least sure of. Up to {designs.LONGEST['look']} letters each"}}}},
+        "pick": {"type": "string", "enum": ["", *designs.KEYS], "description":
+                 "If there's more than one: which of them you'd take, A for the first. Leave it out if there's one"},
+        "why": {"type": "string", "description":
+                "Why that one, or what this one is for, in a few sentences. The owner reads it as what the lead says, so say "
+                f"“I'd take the first” and nothing about yourself. Up to {designs.LONGEST['says']} letters"},
+        "unchecked": UNCHECKED,
+        "left": {"type": "array", "items": TEXT, "description": "What isn't done, or what someone should know"},
+    },
 }
-NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked")}
+NEEDED = {BUILDER: ("summary", "finished", "unchecked"), REVIEWER: ("summary", "findings", "unchecked"),
+          DESIGNER: ("summary", "finished", "designs", "why", "unchecked")}
 
 BOTH = """\
 You do one piece of work, started by a program called ae. Nobody watches while you work, and nobody \
@@ -131,6 +153,7 @@ OFFLINE = (
     "There's no network. What the project needs is there already: run its tests as they are, and "
     "install nothing."
 )
+NO_NETWORK = "There's no network, and nobody can open it for you."
 ONLINE = "There's network for what the work needs, such as packages. You're not signed in anywhere."
 ROLE = {
     BUILDER: """\
@@ -155,6 +178,35 @@ something, loses something or isn't what was asked. Don't make up findings to ha
 run a single test, to be sure of something. One that fails here proves nothing by itself, as you can't write here \
 and not everything may be there: report it only if the code shows why.
 - You can't fix, commit, push, or answer for the owner.""",
+    DESIGNER: """\
+You make designs that the owner tries before anything is built. A design is one HTML page that works by itself. You \
+build nothing: you're in a copy of the project, to read what's there.
+
+- Write only the files you're asked for, in the folder you're told, with your edit tool. Everything else is shut: you can't \
+change the project, and anything more in that folder means that none of it is taken. Notes and tries go in your temporary folder.
+- Don't commit. ae looks at your files and commits them itself. You can't push, merge or change a ticket either.
+- The owner decides by using it, not by reading about it. So whatever it shows has to work: buttons do what they say, \
+what's typed ends up where it should, and a list can be added to and emptied. If something can't work in it, don't show it, or say \
+on the page that it's only drawn.
+- Show each state it can be in: empty, busy, done, only part of it done, and gone wrong. Put a small row of buttons beside \
+the design, set apart from it, to go to each.
+- It has to look like the product it's for. Read its styles and pages first, and use its colours, type, spacing and words. \
+A new kind of control needs a reason.
+- It has to fit where it's used, and always a phone too: 360 pixels wide, with nothing cut off and no scrolling sideways.
+- Plain words, and names and figures that you made up. Nothing of a real person, company or account, also if the project has some.
+- If there's more than one, they differ in how it looks or works, and not only in colour. Each is one that you'd stand behind.
+
+A design is shut in a frame where the browser holds it, so:
+- Everything is in that one file, up to 5 MB: its styles, scripts, pictures (as `data:`) and type. It can load nothing, from \
+nowhere, and it asks nobody for anything.
+- No `eval`, no page within it, no worker, no module from elsewhere, no storage or cookies, no `alert`, `confirm` or `prompt`, no \
+form that's really sent, no going back and no loading itself again. What's typed is gone once it's closed.
+- A link only goes to a place in it (`#there`). Any other closes it.
+- Don't call `focus()` as it opens, or it's stopped in the talk. `autofocus` on a field is fine, and so is `focus()` after a press.
+- If a script throws an error as it opens, it counts as one that doesn't open. ae tells the lead so.
+
+You can't see it: you have no browser here. So read it once more as a browser would, line by line, and say in `unchecked` what \
+only someone who looks at it can tell.""",
 }
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
 MERGING = (
@@ -179,7 +231,7 @@ def told(role: str, network: bool, merges: bool = False) -> str:
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
-    return f"{own}\n\n{BOTH.format(network=ONLINE if network else OFFLINE)}"
+    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}"
 
 
 def is_a_key(name: str, value: str) -> bool:
@@ -287,13 +339,29 @@ def form(role: str) -> dict[str, Any]:
     return {"type": "object", "properties": REPORTS[role], "required": list(NEEDED[role])}
 
 
-def read(role: str, given: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """The report, and what's wrong with it. It's the agent's word, which proves nothing."""
+def read(role: str, given: Mapping[str, Any], count: int = 0) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """The report, and what's wrong with it. It's the agent's word, which proves nothing. `count` is how many designs
+    a designer was asked for."""
     wrong: list[str] = []
     found = _read(form(role), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
+    if not wrong and role == DESIGNER and found["finished"]:
+        wrong += [one for one in [_why_not_these(found, count)] if one]
     return (found if not wrong else {}), tuple(wrong)
+
+
+def _why_not_these(report: Mapping[str, Any], count: int) -> str:
+    """What ae wouldn't take of these designs, so that it's put right before it's reported."""
+    made = report["designs"]
+    if len(made) != count:
+        return f"designs has {len(made)}, and {count} {'was' if count == 1 else 'were'} asked for"
+    if count > 1 and not report["pick"]:
+        return "pick is missing: say which of them you'd take"
+    if not report["why"]:
+        return "why is empty"
+    why = designs.why_not("x", 1, "0" * 40, designs.of_report(made, "x"), report["pick"], report["why"])
+    return why[:1].lower() + why[1:]
 
 
 def _read(form: Mapping[str, Any], given: Any, name: str, wrong: list[str]) -> Any:

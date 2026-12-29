@@ -498,7 +498,8 @@ class Lead:
         happened = {one["task"]: one["what"] for one in news}  # the last of each, as that's how it is now
         works = {one["id"]: self._store.work(one["id"]) for one in self._store.tasks(self._project()["id"])}
         return [going.news([(works[task], what) for task, what in happened.items()],
-                           [one for task, one in works.items() if task not in happened])]
+                           [one for task, one in works.items() if task not in happened],
+                           {task: self._store.unopened(task) for task in happened})]
 
     def _news(self) -> list[Row]:
         """The answers it doesn't have yet. Not those that its session still waits for itself."""

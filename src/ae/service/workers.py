@@ -72,6 +72,7 @@ class Job:
     copy_of: Path | None = None  # the worktree, for a reviewer whose folder is a copy: see `copies`
     python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
+    makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
 
 
 @dataclass(frozen=True)
@@ -276,7 +277,7 @@ class Worker:
             self._end(FAILED, event.why or "It didn't say why.")
 
     def _reports(self, given: Mapping[str, Any]) -> str:
-        found, wrong = worker.read(self.job.role, given)
+        found, wrong = worker.read(self.job.role, given, len(self.job.makes))
         if wrong:
             raise AeError(f"ae can't read this report: {'; '.join(wrong)}.", "Put that right, and call it again.")
         with self._lock:
@@ -336,10 +337,13 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
     shared = [_git(one, "--git-common-dir") for one in folders]
     # Codex's sandbox on Windows runs programs from Codex's own folder, and nobody could try it without those.
     remembers = () if WINDOWS and job.tool == "codex" else worker.REMEMBERS
+    if job.role == worker.DESIGNER:
+        writes, keeps = (*_drawn(job, folder), temporary), [folder / ".git", *shared]
     box = sessions.Sandbox(
-        writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else (temporary,),
-        # What a tool lets everyone write in, such as the folder it's in, has to be shut by name.
-        keeps=keeps if job.role == worker.BUILDER else (*folders, *shared),
+        writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else writes or (temporary,),
+        # What a tool lets everyone write in, such as the folder it's in, has to be shut by name. A designer that would
+        # get more than its files that way has no commands at all.
+        keeps=keeps or (*folders, *shared),
         hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
                # By its own place the tools also keep the folders it's in where they are. By its name alone it could
                # be read once one of those was moved to where the names aren't shut.
@@ -362,12 +366,24 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
         permissions="ask",  # whatever the owner's settings say
         instructions=worker.told(job.role, job.network, job.merges), tools=(report,),
         limits=sessions.Limits(
-            edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
+            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
+            runs=job.role != worker.DESIGNER),
         env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
              **_found_first(job.python_path)},
         without=[name for name in back if not worker.is_a_proxy(name)],
         not_for_commands=[name for name in back if worker.is_a_proxy(name)],
     )
+
+
+def _drawn(job: Job, folder: Path) -> list[Path]:
+    """What a designer writes: the files it was asked for. Codex reads and writes with commands, and its sandbox only takes
+    a file that's there. So it gets the folder that's for these files, and ae refuses anything more in it afterwards."""
+    files = [one.parent.resolve() / one.name for one in job.makes]
+    places = {one.parent for one in files}
+    # A link would open what it leads to.
+    if job.network or len(places) != 1 or folder not in next(iter(places)).parents or any(one.is_symlink() for one in files):
+        raise AeError("A designer gets a folder in its worktree for its drawings, and no network.")
+    return list(places) if job.tool == "codex" else files
 
 
 def _found_first(places: Sequence[Path]) -> dict[str, str]:
