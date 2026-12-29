@@ -174,6 +174,11 @@ def really_said(quote: str, messages: Sequence[Row]) -> Row | None:
     return next((one for one in reversed(messages) if f" {wanted} " in f" {_words(one['text'])} "), None)
 
 
+def all_of_it(quote: str, message: str) -> bool:
+    """Whether that's the whole message and not a part, as what's around a part can turn it around."""
+    return _same(quote, message)
+
+
 def _same(one: str, other: str) -> bool:
     return _words(one) == _words(other)
 

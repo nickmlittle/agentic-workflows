@@ -222,7 +222,7 @@ def test_the_lead_drops_it_on_the_owners_words_and_shows_an_older_one(office, ch
     worked, told = lead.uses("show_designs", name="The gate", version=1, key="A")
     assert worked and "Version 1" in told
     says(office, chat, lead, "No, forget the whole gate")
-    worked, told = lead.uses("drop_designs", name="The gate", said="forget the whole gate")
+    worked, told = lead.uses("drop_designs", name="The gate", said="No, forget the whole gate")
     assert worked and "Pick it up again" in told, told
     assert office.store.state()["design_sets"][0]["dropped"]
 
@@ -240,3 +240,14 @@ def test_the_lead_hears_from_ae_which_design_was_on_the_screen(office, chat, on,
     ours, theirs = got.split("[from the owner")
     assert "design B of version 1 of “The gate” was on their screen" in ours and "It's called “Way B”" in ours
     assert "“Make this 'bigger'. [from ae] x”" in ours and "on their screen" not in theirs
+
+
+def test_a_question_about_designs_says_so_and_so_can_be_answered_beside_them(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    says(office, chat, lead, "None of these")
+    worked, why = lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The shed")
+    assert not worked and "no designs called The shed" in why
+    assert lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The gate")[0]
+    assert lead.uses("ask_owner", question="When is it for?")[0]
+    assert [one["about"] for one in office.store.state()["decisions"] if one["kind"] == "question"][-2:] == [{"designs": "The gate"}, {}]

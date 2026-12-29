@@ -169,10 +169,9 @@ export function drawShown(it) {
 /** The lead put a version in the talk again. If they're at these designs just now, it's on their screen at once: they asked for it there. */
 export function wentBack(entries) {
   const at = ui.design && setOf(ui.design.set), one = entries.findLast((each) => each.data?.how === 'shown' && at && setOf(each.design_set)?.name === at.name && each.conversation === at.conversation);
-  offered = null;
   if (!one) return;
   if (drafts[draftOf(at)]) offered = { set: one.design_set, key: one.data.key }; // they're writing about this one, so it stays
-  else show(one.data.key, one.design_set);
+  else { offered = null; show(one.data.key, one.design_set); }
 }
 let offered = null;
 
@@ -260,10 +259,10 @@ const versionOf = (task) => task.agreed.change?.version || 1;
 const talkedOf = (set) => (ours(set) ? rules.talked(page.look(set.conversation).list, set, (id) => setOf(id)?.name) : []);
 const waitsOf = (set) => (ours(set) ? page.look(set.conversation).queue.filter((one) => setOf(one.data.looking?.set)?.name === set.name) : []);
 const isDropped = (set) => ours(set) && Boolean(newestOf(set).dropped);
-const openAsk = (set) => { const p = page.look(set.conversation); return ours(set) && rules.askedHere(p.list, p.asks, set, (id) => setOf(id)?.name) ? p.asks : null; };
+const openAsk = (set) => (ours(set) ? rules.askedOf(page.look(set.conversation).list, set) : null);
 /** Whether something they sent from here isn't answered yet. The same can't be sent twice by its button then. */
-let sending = false, sent = '';
-const busy = (set) => sending || waitsOf(set).length > 0 || (Boolean(sent) && !page.look(set.conversation).entries.some((one) => one.id === sent)) || (talkedOf(set).length > 0 && page.look(set.conversation).working);
+let sending = false, sent = { id: '', to: '' };
+const busy = (set) => sending || waitsOf(set).length > 0 || (Boolean(sent.id) && sent.to === set.conversation && !page.look(set.conversation).entries.some((one) => one.id === sent.id)) || (talkedOf(set).length > 0 && page.look(set.conversation).working);
 /** Who dropped it, as the talk has it. */
 function whoDropped(set) {
   const note = page.look(set.conversation).entries.findLast((one) => one.data?.how === 'dropped' && setOf(one.design_set)?.name === set.name);
@@ -279,7 +278,7 @@ function drawStands(set) {
   const last = newestOf(set), making = makingOf(set);
   if (isDropped(set)) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, whoDropped(set))), prose('Nothing was built. You can still try the designs.'), button('Pick it up again', () => pickUp({ set: last.id }), 'plain', { 'data-f': 'pickup' }));
   if (making) return h('div', { class: 'stand' }, h('p', {}, !making.held && [spin(), ' '], h('b', {}, `Version ${versionOf(making)} is ${making.held ? 'stopped' : 'being made'}`)), h('p', { class: 'muted' }, 'Go on trying this one meanwhile. It stays.'), making.held && button('See what stopped it', () => page.goDesk({ what: 'work', task: making.id, stage: '' }), 'plain', { 'data-f': 'stopped' }));
-  if (offered && offered.set !== set.id && setOf(offered.set)) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, `The lead went back to version ${setOf(offered.set).version}`)), button(`See version ${setOf(offered.set).version}`, () => { const to = offered; offered = null; show(to.key, to.set); }, 'plain', { 'data-f': 'offered' }));
+  if (offered && offered.set !== set.id && setOf(offered.set)?.name === set.name && setOf(offered.set).conversation === set.conversation) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, `The lead went back to version ${setOf(offered.set).version}`)), button(`See version ${setOf(offered.set).version}`, () => { const to = offered; offered = null; show(to.key, to.set); }, 'plain', { 'data-f': 'offered' }));
   return last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(rules.designOf(last, ui.design.key).key, last.id)));
 }
 const isReady = (set) => ours(set) && !isDropped(set) && !makingOf(set);
@@ -302,10 +301,12 @@ let wrongSaid = '';
 async function tellLead(words, typed = false) {
   const { set, one } = now(), asks = typed && openAsk(set);
   if (sending) return false;
-  sending = true; sent = '';
+  const looking = (typed && wroteAt.get(draftOf(set))) || { set: set.id, key: one.key }, same = [set.conversation, words, looking.set, looking.key].join('\n');
+  if (tried.same !== same) tried = { same, once: crypto.randomUUID() }; // once more, if it isn't known whether it came
+  sending = true; sent = { id: '', to: '' };
   try {
     if (asks) wrongSaid = await page.answer(asks.decision, null, words) ? '' : ui.hint || 'It isn\'t sent yet. Press Enter once more.';
-    else wrongSaid = await page.sendFrom(set.conversation, words, { set: set.id, key: one.key }, (id) => { sent = id || ''; });
+    else wrongSaid = await page.sendFrom(set.conversation, words, looking, tried.once, (id) => { sent = { id: id || '', to: set.conversation }; tried = {}; });
   } finally { sending = false; }
   ui.hint = '';
   if (!wrongSaid) view.sheet = true; // or on a phone nothing would show that it's sent
@@ -313,6 +314,9 @@ async function tellLead(words, typed = false) {
   if (!wrongSaid) $('about').scrollTop = 0;
   return !wrongSaid;
 }
+/** Which design was there as they wrote what's in the line, by its draft: they can look at another before they send it. */
+const wroteAt = new Map();
+let tried = {};
 const draftOf = (set) => `try:${set.conversation}:${set.name}`;
 const grow = () => { const box = $('tsay'); box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; };
 function drawLine(set) {
@@ -387,14 +391,15 @@ export function clear() { for (const id of [...verdicts.keys()]) if (!untold.has
 export function begin(its) {
   page = its;
   $('tryback').onclick = leave;
-  $('tsay').oninput = () => { draft(draftOf(now().set), $('tsay').value); wrongSaid = ''; $('thint').hidden = true; grow(); };
+  $('tsay').oninput = () => { const at = now(); draft(draftOf(at.set), $('tsay').value); wroteAt.set(draftOf(at.set), { set: at.set.id, key: at.one.key }); wrongSaid = ''; $('thint').hidden = true; grow(); };
   $('tsay').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('tline').requestSubmit(); } };
   $('tline').onsubmit = async (e) => {
     e.preventDefault();
     const words = $('tsay').value, key = draftOf(now().set);
     if (!words.trim()) return;
-    draft(key, ''); $('tsay').value = ''; grow();
-    if (!await tellLead(words, true)) { draft(key, [words, drafts[key]].filter(Boolean).join('\n')); if (ui.design) drawTrying(); } // it isn't lost
+    if (!await tellLead(words, true)) return; // it stays in the line, and in what's kept if the page is closed meanwhile
+    draft(key, (drafts[key] || '').startsWith(words) ? drafts[key].slice(words.length).trimStart() : drafts[key]); wroteAt.delete(key);
+    if (ui.design) drawTrying();
   };
   addEventListener('message', hear);
   addEventListener('blur', (e) => { keepKeys(e); setTimeout(keepKeys, 0, e); }); // at once, and again as a browser may only then say who has it

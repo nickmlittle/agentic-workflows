@@ -138,13 +138,13 @@ async function send(words) {
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
 const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind)); // an answer to the question that's open
-/** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent: `then` gets its id. */
-async function sendFrom(id, words, { set, key }, then) {
+/** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent: `then` gets its id. With the same `once` it's the same message, however often it's sent. */
+async function sendFrom(id, words, { set, key }, once, then) {
   const p = look(id), typed = words.trim();
   if (typed.startsWith('/')) return 'Commands go in the talk itself.';
   if (!canSend(p)) return `It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`;
   if (soundsLikeOne(p, typed)) return 'A question is open in the talk, and that sounds like an answer to it. Answer it there, so that a yes can\'t land on something else.';
-  const done = await tell('say', { conversation: id, text: words, once: crypto.randomUUID(), set, key });
+  const done = await tell('say', { conversation: id, text: words, once, set, key });
   if (!done) return ui.hint || 'ae isn\'t running.';
   if (then) then(done.entry?.id);
   return '';

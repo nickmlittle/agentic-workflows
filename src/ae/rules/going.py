@@ -223,7 +223,7 @@ def _asked_to_design(work: Work, given: Mapping[str, Any]) -> list[str]:
         "Nothing else in the folder is added or changed: the earlier versions stay just as they are, or nothing is taken.")
     return [
         f"What it's about: {work.task['title']}{f', for ticket {ticket}' if ticket else ''}.\n\n{asked['what'].strip()}",
-        *([_listed("The owner added, and it counts as much:", given["words"])] if given["words"] else []),
+        *([_listed("The owner added, and it counts as much:", [*given["words"], *asked.get("told", ())])] if given["words"] or asked.get("told") else []),
         *(_asked_to_change(change) if change else []),
         f"Make one design, in the file `{files[0]}`. {nothing_else}" if len(files) == 1 else
         f"Make {COUNTED[len(files)]} designs that really differ, each in a file of its own. {nothing_else}\n"

@@ -251,7 +251,7 @@ MIXED = {"name": "The shopping list", "how_many": 1, "what": "B, By meal, with t
          "unsure": "Lemons are in two meals. They're on the list once, with both beside them."}
 OTHERS = {**MIXED, "how_many": 3, "what": "Three other ways, with less on the screen.", "changes": "Three other ways, with less on the screen.",
           "stays": "The groceries, so that you can compare.", "unsure": ""}
-WRONG = {"question": "What's wrong in all three?", "options": [
+WRONG = {"designs": MIXED["name"], "question": "What's wrong in all three?", "options": [
     {"label": "Too much on the screen"}, {"label": "It isn't how I walk through the shop"}, {"label": "I need something else"}]}
 COMMAND = "npx playwright install chromium"
 # In `several`, besides the plastic one: the project, the title, what it changes, and whether its builder asks something.

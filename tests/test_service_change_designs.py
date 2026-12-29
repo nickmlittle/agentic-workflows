@@ -38,7 +38,8 @@ def notes(bench):
 
 def test_b_but_with_as_list_gives_a_version_2_while_a_b_and_c_are_still_there(three):
     """Example 1 of the sign-off: you type "B, but with A's list" and get a version 2 with exactly that mix, while A, B
-    and C are still there."""
+    and C are still there. That it's that mix is up to the designer, who isn't a real one here: what's tested is that they're
+    asked for exactly it, and that nothing before it changes."""
     (first,), before = three.sets, pages(three, three.sets[0])
     three.wants_changed(three.owner_says(MIX), changes="The list is A's: by aisle.", stays="B's way to choose the meals.", unsure="Onions are in three meals.")
     three.goes_on()
@@ -115,6 +116,11 @@ def test_an_answer_to_a_question_counts_as_what_they_said(three):
     asked = three.store.ask(three.chat, "What's wrong in all three?", options=[{"id": "much", "label": "Too much on the screen", "detail": ""}])
     three.store.answer(asked["id"], ["much"], "")
     a_moment_later()
+    with pytest.raises(AeError, match="didn't write that"):  # the lead hasn't got it yet
+        three.wants_changed(asked["id"], count=3)
+    three.store.told(asked["id"])
+    with pytest.raises(AeError, match="didn't write that"):  # those are the lead's own words
+        three.wants_changed("Too much on the screen", count=3)
     three.wants_changed(asked["id"], count=3)
     three.goes_on()
     assert [len(one["designs"]) for one in three.sets] == [3, 3]
@@ -251,6 +257,61 @@ def test_a_change_before_there_is_anything_says_that_it_is_still_being_made(benc
         bench.wants_changed(bench.owner_says(MIX))
 
 
+# About these, and all of what they said
+
+
+@pytest.fixture
+def two(three):
+    """And others to try, called The shed."""
+    three.wants_designs(1, title="The shed")
+    three.goes_on()
+    a_moment_later()
+    return three
+
+
+def said_beside(bench, words, name):
+    made = next(one for one in bench.sets if one["name"] == name)
+    a_moment_later()
+    id = bench.store.say(bench.chat, words, "", {"set": made["id"], "key": "A"})["id"]
+    bench.store.given(id, bench._session())
+    return id
+
+
+def test_what_they_said_beside_other_designs_changes_and_drops_nothing_here(two):
+    said = said_beside(two, "Forget it, I don't want this", "The shed")
+    for does in (lambda: two.wants_changed(said), lambda: two.works.drop_named(two.chat, "The gate", said)):
+        with pytest.raises(AeError, match="about “The shed”, and not about “The gate”"):
+            does()
+    two.works.drop_named(two.chat, "The shed", said)
+    assert [(one["name"], bool(one["dropped"])) for one in two.sets] == [("The gate", False), ("The shed", True)]
+
+
+def test_nor_does_an_answer_about_other_designs(two):
+    asked = two.store.ask(two.chat, "What's wrong?", about={"designs": "The shed"}, options=[{"id": "much", "label": "Too much", "detail": ""}])
+    two.store.answer(asked["id"], ["much"], "")
+    two.store.told(asked["id"])
+    with pytest.raises(AeError, match="not about “The gate”"):
+        two.wants_changed(asked["id"])
+
+
+def test_a_part_of_what_they_wrote_is_not_enough(three):
+    """“Forget the whole gate” is in it, and they said the opposite."""
+    three.owner_says("Don't forget the whole gate needs a latch")
+    with pytest.raises(AeError, match="only a part"):
+        three.works.drop_named(three.chat, "The gate", "forget the whole gate")
+    assert not three.sets[0]["dropped"]
+
+
+def test_a_yes_beside_a_design_starts_no_other_work(three):
+    """Also while the owner lets her rip, when a yes in the talk itself does."""
+    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
+    a_moment_later()
+    beside, plain = said_beside(three, "yes", "The gate"), three.owner_says("yes")
+    with pytest.raises(AeError, match="beside a design"):
+        three.store._yes(three.chat, beside)
+    assert three.store._yes(three.chat, plain)["entry"] == plain
+
+
 # Dropping the idea
 
 
@@ -307,6 +368,59 @@ def test_the_version_that_was_being_made_is_begun_again_with_the_idea(three, by)
     assert [(one["version"], one["dropped"]) for one in three.sets] == [(1, None), (2, None)] and len(three.store.tasks()) == 3
     made = three.store.tasks()[-1]
     assert made["agreed"]["change"] == was["agreed"]["change"] and made["state"] == "done"
+
+
+def test_if_ae_ends_before_it_is_dropped_the_designer_goes_on(three, monkeypatch):
+    """Nothing stays behind that's stopped and that nobody is asked about."""
+    three.tools.does = lambda session, text: three.asked.append(text)
+    three.wants_changed(three.owner_says(MIX))
+    three.begins()
+    monkeypatch.setattr(three.store, "drop_idea", lambda *its: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        three.works.drop_designs(three.sets[0]["id"])
+    assert not three.agent and not three.work.task["held"]
+    three.tools.does = three.does
+    three.goes_on()
+    assert [(one["version"], one["dropped"]) for one in three.sets] == [(1, None), (2, None)]
+
+
+def test_a_version_that_is_in_the_talk_already_is_not_made_once_more(three, monkeypatch):
+    """The idea is dropped between the moment that version 2 is in the talk and the one that its work is done."""
+    really = three.store.took_designs
+    monkeypatch.setattr(three.store, "took_designs", lambda *its: three.store.drop_idea(three.chat, "The gate") or really(*its))
+    three.wants_changed(three.owner_says(MIX))
+    three.goes_on()
+    assert three.sets[1]["dropped"] and three.work.task["state"] == "done" and "task" not in notes(three)[-1]
+    three.works.take_up(three.sets[1]["id"])
+    three.goes_on()
+    assert [one["version"] for one in three.sets] == [1, 2] and len(three.store.tasks()) == 2
+
+
+def test_what_they_told_the_designer_is_told_to_the_one_that_begins_again(three):
+    three.tools.does = lambda session, text: three.asked.append(text)
+    three.wants_changed(three.owner_says(MIX))
+    agent = three.begins()
+    talk = three.store.talk_of(three.work.last["id"])["id"]
+    three.store.say(talk, "Keep the keyboard shortcuts", "1")
+    for _ in range(2):  # and also the second time
+        three.works.drop_designs(three.sets[0]["id"])
+        three.works.take_up(three.sets[0]["id"])
+        three.task = three.store.tasks()[-1]["id"]
+        again = three.begins()
+        assert again is not agent and str(again.got).count("Keep the keyboard shortcuts") == 1
+
+
+def test_dropped_again_just_as_it_is_put_back_in_play_it_stays_in_the_archive(three):
+    known, project = prototypes.Prototypes(three.store), three.store.state()["projects"][0]["id"]
+    three.works.drop_designs(three.sets[0]["id"])
+    id = known.of(project)["prototypes"][0]["id"]
+
+    def and_dropped_again(set):
+        three.works.take_up(set)
+        three.works.drop_designs(set)
+
+    known.move(project, id, False, and_dropped_again)
+    assert known.of(project)["prototypes"][0]["archived"]
 
 
 def test_the_idea_can_be_dropped_just_as_the_designer_is_done(three, monkeypatch):

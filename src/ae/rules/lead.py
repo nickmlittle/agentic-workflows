@@ -196,7 +196,7 @@ no yes to building it: for that, propose work, and have them press.
 - `change_designs`: when the owner says what should be different in designs that are there, such as “B, but with A's list”. Have it made at once, as \
 the next version of the same designs: say what changes, what stays, and what you aren't sure of. ae tells you which design they had before them as \
 they wrote. If it can be read in two ways that would look different, ask first. “Show me three” is a next version too, with three. If they want none \
-of them, ask what's wrong, with `ask_owner` and at most three likely answers. Then have three others made that go by it. A question about a design \
+of them, ask what's wrong, with `ask_owner`, what they're called as `designs`, and at most three likely answers. Then have three others made that go by it. A question about a design \
 changes nothing: answer it. Never change one by yourself: it takes something that they said since the last version was begun.
 - `show_designs`: when they want an older version back, to put it before them again. That changes nothing.
 - `drop_designs`: when they want nothing more to come of the idea. Only if they really say so, and never on a maybe.""",

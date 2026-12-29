@@ -196,13 +196,8 @@ class Works:
         task = self.store.designer_at(conversation, name)
         if task is None:
             return self.store.drop_idea(conversation, name, said)
-        try:
-            self.hold(task)
-        except AeError:
-            if self.store.designer_at(conversation, name) == task:
-                raise
-            return self.store.drop_idea(conversation, name, said)  # they came just now
-        with self._instead(task):
+        with self._instead(task) as lane:  # nothing of it begins meanwhile, and if ae ends in here, it goes on afterwards
+            self._stop_agent(lane, "The idea was dropped.")
             self.store.drop_idea(conversation, name, said)
         return None
 

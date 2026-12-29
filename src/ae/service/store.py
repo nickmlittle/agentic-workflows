@@ -904,7 +904,7 @@ class Store:
             if begins is None:
                 raise AeError(f"There's no version {start} of {name}. The newest is {newest['version']}.")
             _refuse(designs.why_not_changed(changes, stays, unsure))
-            words = self._owners_words(conversation, said)
+            words = self._owners_words(conversation, said, name)
             stages = workflow.design_plan(agent or last["workflow"][0])
             change = {
                 "version": newest["version"] + 1, "from": start, "changes": changes.strip(), "stays": stays.strip(), "unsure": unsure.strip(),
@@ -957,6 +957,8 @@ class Store:
         with self._change():
             words = "" if said is None else self._words_for_drop(conversation, name, said)
             sets, at_it = self._versions(conversation, name), self._at_it(conversation, name)
+            if at_it and sets and sets[-1]["task"] == at_it["id"]:
+                at_it = None  # what it made is in the talk already, and all that's left is ae's own
             if not sets and not at_it:
                 raise self._no_such_designs(conversation, name)
             if at_it:
@@ -995,6 +997,10 @@ class Store:
     def _begin_again(self, its: Row) -> None:
         """The same designs, by a designer that begins from the start: what the stopped one had wasn't kept."""
         agreed = {name: value for name, value in its["agreed"].items() if name != "folder"}
+        told = [*agreed.get("told", ()), *workflow.added(self._work(its["id"])), *(one["text"] for one in self._all(
+            "entry", "by = 'owner' AND kind = 'message' AND state IN ('done', 'waiting') AND conversation IN "
+            "(SELECT id FROM conversation WHERE attempt IN (SELECT id FROM attempt WHERE task = ?))", its["id"]))]
+        agreed.update({"told": told} if told else {})
         self._new_task(self._one("conversation", its["conversation"]), its["ticket"], its["title"], agreed, its["workflow"], "")
 
     def take_up(self, id: str) -> None:
@@ -1018,6 +1024,12 @@ class Store:
         """`again` is the version that's begun again with it, if one is."""
         self._put("design_set", its["id"], dropped=None)
         self._add_entry(its["conversation"], "note", "owner", "", design_set=its["id"], data={"how": designs.PICKED_UP, **({"version": again} if again else {})})
+
+    def must_be_designs(self, conversation: str, name: str) -> None:
+        """Raises if there are none of that name to ask about."""
+        with self._reading():
+            if not self._versions(conversation, name):
+                raise self._no_such_designs(conversation, name)
 
     def designer_at(self, conversation: str, name: str) -> str | None:
         """The work of the designer that's making these, if one is."""
@@ -1060,22 +1072,33 @@ class Store:
             sum(one["state"] not in (workflow.DONE, workflow.DROPPED) for one in made),
             0 if by_owner else sum(one["conversation"] == conversation and one["made"] > word for one in made))
 
-    def _owners_words(self, conversation: str, said: str) -> Row:
+    def _owners_words(self, conversation: str, said: str, name: str) -> Row:
         """What the owner said, by the name it came to the lead with, or word for word: a message, or an answer to a question.
-        Only what the lead has read counts."""
-        rows = [{"id": one["id"], "text": one["text"], "made": one["made"]} for one in self._all(
+        Only what the lead has read counts, and nothing that they said beside designs of another name than `name`. The words
+        of a choice are the lead's own, so an answer that's only that goes by its name."""
+        rows = [{"id": one["id"], "text": one["text"], "quote": one["text"], "made": one["made"], "of": self._name_of((one["data"].get("looking") or {}).get("set"))} for one in self._all(
             "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done'", conversation)]
-        for one in self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", conversation, decisions.QUESTION):
+        for one in self._all("decision", "conversation = ? AND kind = ? AND state = 'answered' AND told IS NOT NULL", conversation, decisions.QUESTION):
             chosen = [each["label"] for each in one["options"] if each["id"] in (one["choices"] or ())]
-            rows.append({"id": one["id"], "text": "\n".join(filter(None, [*chosen, one["words"]])), "made": one["answered"]})
+            rows.append({"id": one["id"], "text": "\n".join(filter(None, [*chosen, one["words"]])), "quote": one["words"], "made": one["answered"],
+                         "of": one["about"].get("designs", "")})
         rows.sort(key=lambda one: one["made"])
-        name = said.strip().strip("[]").removeprefix("message").strip()
-        named = [one for one in rows if len(name) >= rip.SHORTEST and one["id"].startswith(name)]
-        found = named[0] if len(named) == 1 else decisions.really_said(said, rows)
+        id = said.strip().strip("[]").removeprefix("message").strip()
+        named = [one for one in rows if len(id) >= rip.SHORTEST and one["id"].startswith(id)]
+        found = named[0] if len(named) == 1 else decisions.really_said(said, [{**one, "text": one["quote"], "whole": one} for one in rows])
+        if found and "whole" in found:
+            _refuse("" if decisions.all_of_it(said, found["quote"]) else "That's only a part of what the owner wrote, and what's around it can turn it "
+                    "around. Give the name of that message, if it came with one, or quote all of it.")
+            found = found["whole"]
         if found is None:
             raise AeError("The owner didn't write that in this conversation.", "Give the name of their message, if it came with one. If not, quote "
                           "them word for word, or ask them.")
+        if found["of"] and found["of"] != name:
+            raise AeError(f"The owner said that about “{found['of']}”, and not about “{name}”.", "Ask them.")
         return found
+
+    def _name_of(self, set: str | None) -> str:
+        return self._one("design_set", set)["name"] if set else ""
 
     def _why_not_on(self, words: Row, sets: Sequence[Row], last: Row) -> str:
         picked = [one["made"] for each in sets for one in self._all("entry", "design_set = ?", each["id"]) if one["data"].get("how") == designs.PICKED_UP]
@@ -1086,7 +1109,7 @@ class Store:
         sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
         if not tasks:
             raise self._no_such_designs(conversation, name)
-        words = self._owners_words(conversation, said)
+        words = self._owners_words(conversation, said, name)
         _refuse(self._why_not_on(words, sets, tasks[-1]))
         return words["text"][:LONGEST_YES]
 
@@ -1116,6 +1139,9 @@ class Store:
         """No page is told: whoever shows them asks again."""
         with self._change():
             self._one("project", project)
+            newest = {prototypes.id_of(one["conversation"], one["name"]): one for one in self.designs_of(project)}.get(prototype)
+            if place == prototypes.PLAY and newest and newest["dropped"]:
+                return  # dropped again, just now
             self._db.execute("DELETE FROM shelf WHERE project = ? AND prototype = ?", (project, prototype))
             self._db.execute("INSERT INTO shelf VALUES (?, ?, ?, ?)", (project, prototype, place, _now()))
 

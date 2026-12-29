@@ -658,6 +658,12 @@ def _said_at_the_merge(work: Work) -> list[str]:
     ]
 
 
+def added(work: Work) -> list[str]:
+    """What the owner added as they had an agent try again."""
+    return [one["words"] for one in work.decisions if one["kind"] == HELD and one["state"] == "answered" and _says(one["words"])
+            and one["choices"][0].startswith((AGAIN, NETWORK, USE))]
+
+
 def what_of_folder(work: Work) -> str:
     """What the owner chose for the folder of merged work, with exactly these files in it."""
     return _chose(work, FOLDER)

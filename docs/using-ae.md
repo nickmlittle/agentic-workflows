@@ -220,6 +220,8 @@ Each design has a card, and opens in the page: one at a time or side by side, at
 - **One version at a time.** What you write while one is being made is for the version after it. The lead can only have one made on something you said since the last one was begun, so it never goes on changing by itself.
 - **Drop the idea** with the button beside the design, or tell the lead. A designer that's at it is stopped, and the designs stay, in the archive. The talk says that it's dropped, and if the lead did it, on which words of yours, with "Pick it up again" beside it. If a version was being made then, it's begun again too.
 
+What you write beside a design is only about that one. It's no yes to any other work, also while you let her rip.
+
 These are for designs that a designer in the app made. Those from before can only be looked at.
 
 **All prototypes of a project are in one list:** press `prototypes` at the top. What's in play comes first, and the archive is below. Press one to use it, in the same place as those from the talk. It also has the ones from before: `ae` looks in `docs/drawings` and `drawings`, in the last commit of the project and of the 100 branches on this laptop that changed last. There, `v1.html` and `v2.html` are versions, and `v1a.html` and `v1b.html` two designs of one.

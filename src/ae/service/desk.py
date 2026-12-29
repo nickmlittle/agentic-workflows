@@ -85,6 +85,8 @@ class Desk:
                      "replaces": {"type": "string", "description": "The id of a decision that counts now, which this "
                                   "would replace. The owner can also keep that one"},
                      "replaces_why": {"type": "string", "description": "Why it should be replaced"},
+                     "designs": {"type": "string", "description": "Only if it's about designs to try: what those are called, exactly. Then the owner can "
+                                 "answer it in the line beside them"},
                  }, "question"), self._ask, "asks", "question"),
             Tool("write_down", "Keep something that the owner agreed to in this conversation, without being asked. "
                  "It can't answer an open question or replace a decision: use ask_owner for that.", _object({
@@ -268,8 +270,11 @@ class Desk:
         replaces = None
         if given.get("replaces"):
             replaces = self._found(given["replaces"], self._store.decisions(self._project["id"]))["id"]
+        of = _line(given.get("designs") or "")
+        if of:
+            self._store.must_be_designs(self._conversation, of)
         made = self._store.ask(
-            self._conversation, str(given.get("question") or ""), options=options, many=bool(given.get("many")),
+            self._conversation, str(given.get("question") or ""), about={"designs": of} if of else None, options=options, many=bool(given.get("many")),
             pick=pick, pick_why=str(given.get("pick_why") or ""), replaces=replaces,
             replaces_why=str(given.get("replaces_why") or ""),
         )

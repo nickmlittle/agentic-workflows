@@ -22,12 +22,8 @@ export function canPickUp(note, set, tasks) {
   const its = [...tasks].find((one) => one.id === note.task), all = [...tasks].filter((one) => its && one.conversation === its.conversation && one.title === its.title && isDesigner(one));
   return Boolean(its) && note.version === (set?.version || 0) + 1 && !all.some((one) => one.made > its.made);
 }
-/** Whether a question is about these: the owner's last words before it were written beside them. What's written there then answers it. */
-export function askedHere(list, ask, set, nameOf) {
-  const at = ask ? list.findIndex((one) => one.k === 'ask' && one.decision.id === ask.decision.id) : -1;
-  const before = at > 0 && ask.decision.kind === 'question' && !ask.decision.replaces && list.slice(0, at).findLast((one) => one.k === 'me');
-  return Boolean(before && before.looking && nameOf(before.looking.set) === set.name);
-}
+/** The open question that the lead asked about these, by what they're called. What's written beside them answers it. */
+export const askedOf = (list, set) => list.findLast((one) => one.k === 'ask' && one.decision.state === 'open' && one.decision.kind === 'question' && !one.decision.replaces && one.decision.about?.designs === set.name);
 /** What was said about these designs from beside them, since the last version came: the owner's last words there, and what the lead answered. */
 export function talked(list, set, nameOf) {
   const mine = list.findLastIndex((one) => one.k === 'me' && one.looking && nameOf(one.looking.set) === set.name), came = list.findLastIndex((one) => one.k === 'designs' && nameOf(one.set) === set.name);

@@ -88,6 +88,8 @@ def why_no_yes(press: Row | None, found: Sequence[Row]) -> str:
     if said["made"] <= press["answered"]:
         return ("The owner wrote that before they turned on “let her rip”, when a yes in the conversation started nothing. Leave "
                 "`yes` out, and they're asked.")
+    if said["data"].get("looking"):
+        return "The owner wrote that beside a design that they were trying, so it's no yes to anything else. Leave `yes` out, and they're asked."
     return ""
 
 

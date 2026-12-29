@@ -67,7 +67,7 @@ def test_none_of_these_and_show_me_three_are_said_to_the_lead():
     assert posted == [["None of these", "s1", "B"], ["Show me three others", "s1", "B"]]
 
 
-ASKED = {"id": "d1", "rev": 1, "project": "p", "conversation": "talk", "kind": "question", "state": "open", "question": "What's wrong in all three?", "about": {},
+ASKED = {"id": "d1", "rev": 1, "project": "p", "conversation": "talk", "kind": "question", "state": "open", "question": "What's wrong in all three?", "about": {"designs": "The list"},
          "options": [{"id": "much", "label": "Too much on the screen", "detail": ""}], "pick": [], "pick_why": "", "choices": None, "words": "", "asked": "x",
          "answered": None, "why": "", "outcome": {}, "many": False, "replaces": None}
 # The lead's question comes, and time goes by, as a press right after something came is meant for what was there before
@@ -96,11 +96,13 @@ def test_the_question_stays_beside_it_whatever_else_was_said_there():
     assert about.count("What's wrong in all three?") == 1
 
 
-def test_what_is_written_beside_a_design_answers_no_question_about_something_else():
+@pytest.mark.parametrize("before", [{"text": "What else is ready?"}, {"text": "Make B bigger", "data": {"looking": {"set": "s1", "key": "B"}}}],
+                         ids=["asked in the talk", "asked after words about a design"])
+def test_what_is_written_beside_a_design_answers_no_question_about_something_else(before):
     about, posted, hint, line, dock, later = played_with(ASKS + """
         out.push(el('about').textContent); await writes('yes'); out.push(went(), el('thint').textContent, el('tsay').value); await writes('Bigger words, please'); out.push(el('sdo').textContent, went());
-    """, [FIRST], [work()], [{"text": "What else is ready?"}], asked=ASKED)
-    assert "What's wrong" not in about and posted == [] and "Answer it there" in hint and line == "yes"
+    """, [FIRST], [work()], [before], asked={**ASKED, "about": {}})
+    assert "Or write it below." not in about and posted == [] and "Answer it there" in hint and line == "yes"
     assert dock == "None of these" and [(path, given["text"]) for path, given in later] == [("/api/say", "Bigger words, please")]
 
 
@@ -114,6 +116,36 @@ def test_none_of_these_can_not_be_sent_twice():
         out.push(el('sdo').textContent);
     """, [FIRST], [work()])
     assert posted == 1 and "None of these" not in waits and "Show me three" not in waits and "None of these" not in working
+
+
+def test_what_they_wrote_is_told_with_the_design_that_was_there_as_they_wrote():
+    posted, line = played_with(OPEN + """
+        el('tsay').value = 'Make this bigger'; el('tsay').oninput();
+        await click('C Way C', el('tools')); el('tline').onsubmit({ preventDefault() {} }); await settle();
+        out.push(posts.filter(([path]) => path.endsWith('/say')).map(([, given]) => [given.text, given.key]), el('tsay').value);
+    """, [FIRST], [work()])
+    assert posted == [["Make this bigger", "B"]] and line == ""
+
+
+def test_it_is_kept_until_it_is_sent_and_never_sent_twice():
+    """The answer of ae is lost, and they press Enter again. What they add meanwhile stays."""
+    kept_, same, line = played_with(OPEN + """
+        let lose = true, go; answers.say = () => { if (lose) throw new Error('gone'); return new Promise((then) => { go = () => then({ entry: { id: 'new' } }); }); };
+        const enter = async () => { el('tline').onsubmit({ preventDefault() {} }); await settle(); };
+        el('tsay').value = mix; el('tsay').oninput(); await enter(); out.push(Object.values(JSON.parse(localStorage.getItem('ae-drafts'))));
+        lose = false; await comes({}); await enter(); await enter(); el('tsay').value = `${mix} And more`; el('tsay').oninput(); go(); await settle();
+        const said = posts.filter(([path]) => path.endsWith('/say')); out.push([said.length, new Set(said.map(([, given]) => given.once)).size], el('tsay').value);
+    """, [FIRST], [work()], mix=MIX)
+    assert kept_ == [MIX] and same == [2, 1] and line == "And more"
+
+
+def test_what_was_sent_in_one_talk_hides_nothing_beside_the_designs_of_another():
+    dock = played_with(OPEN + """
+        answers.say = () => ({ entry: { id: 'never' } }); await click('None of these', el('sdo')); out.push(el('sdo').textContent);
+        await comes({ conversations: [{ id: 'other', rev: 9, project: 'p', seen: 99 }], design_sets: [{ ...sets[0], id: 's9', rev: 9, conversation: 'other', name: 'Another', task: 't9' }], tasks: [{ ...works[0].task, id: 't9', rev: 9, conversation: 'other', title: 'Another' }] });
+        location.hash = '#designs/s9/A'; for (const run of heard.popstate) run(); await settle(); out.push(el('sdo').textContent, el('tryname').textContent);
+    """, [FIRST], [work()])
+    assert dock[0] == "" and dock[1:] == ["None of these", "Another"]
 
 
 def test_what_could_not_be_sent_stays_in_the_line():
@@ -199,6 +231,7 @@ def test_but_not_while_they_write_about_the_one_that_is_there():
     before, after = played_with("""
         await click('Way A', log); el('tsay').value = 'Bigger'; el('tsay').oninput();
         await comes({ entries: [{ ...entries.at(-1), id: 'q1', place: 61, kind: 'note', by: 'lead', design_set: 's1', data: { how: 'shown', key: 'C' } }] });
+        await comes({ entries: [{ ...entries.at(-1), id: 'q2', place: 62, kind: 'message', by: 'lead', text: 'Hm', design_set: null, data: {} }] }); // and it stays offered
         out.push(el('about').textContent); await click('See version 1', el('about')); out.push(el('about').textContent);
     """, [FIRST, SECOND], [work(), work("t2", change=CHANGE)])
     assert "C. Way C" not in before and "The lead went back to version 1" in before
