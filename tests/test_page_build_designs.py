@@ -116,6 +116,18 @@ def test_no_yes_goes_out_while_what_they_wrote_about_it_is_not_in_it():
     assert (typed, cleared, sent, over, posted) == ([True, True], False, [True, True], False, [])
 
 
+def test_each_of_two_questions_about_one_design_is_the_one_they_came_to_look_at():
+    """One for each ticket. A yes for the other ticket would be for other words."""
+    other = build(id="b2", ticket="30")
+    scenario = """
+        const second = { ...ask2, rev: 60 }; await comesAsk(second); later += 1000;
+        const open = async (task) => { const one = root.querySelectorAll('button').find((each) => each.attrs['data-f'] === `${task}look`); one.onclick(); await settle(); later += 1000; };
+        for (const task of ['b1', 'b2']) { await at(`#inbox/work-${task}`); await open(task); out.push([el('about').textContent.includes(task === 'b1' ? 'ticket 31 ·' : 'ticket 30 ·'), el('about').textContent.includes('asked about version 2 for ticket')]); }
+        await click('Build version 2', el('sdo')); out.push(went('/answer').map((one) => one.decision));"""
+    first, second, posted = signing(scenario, works=[work(), work("t2", change=CHANGE), build(), other], ask2=ask(other, id="d2"))
+    assert first == second == [True, True] and posted == ["d2"]
+
+
 def test_it_says_that_the_same_design_is_being_built_for_another_ticket():
     other = build(id="b2", state="going", base="f" * 40, ticket="30")
     about = signing("out.push(el('about').textContent);", works=[work(), work("t2", change=CHANGE), other, build()])[0]

@@ -42,7 +42,8 @@ const canStand = (set) => !signing() && wide.matches && set.designs.length > 1 &
 const beside = (set) => view.side && canStand(set);
 
 /** The open question whether to build one of these, and that it's exactly the one on the screen. */
-const askedOf = (set) => (ours(set) ? rules.askedToBuild(page.kept.decisions.values(), set, setOf) : null);
+const asksOf = (set) => rules.asksToBuild(page.kept.decisions.values(), set, setOf);
+const askedOf = (set) => (ours(set) ? rules.askedToBuild(asksOf(set), ui.design) : null);
 const designIn = (decision) => decision.about.agreed.design;
 const signing = () => { if (!ui.design) return null; const { set, one } = now(), asked = askedOf(set); return asked && rules.isThis(designIn(asked), set, one.key) ? asked : null; };
 const workOf = (set, begun) => (ours(set) ? rules.builtFrom(page.kept.tasks.values(), set, setOf, begun) : null);
@@ -276,7 +277,7 @@ function drawStands(set) {
   if (isDropped(set)) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, whoDropped(set))), prose('Nothing was built. You can still try the designs.'), button('Pick it up again', () => pickUp({ set: last.id }), 'plain', { 'data-f': 'pickup' }));
   if (making) return h('div', { class: 'stand' }, h('p', {}, !making.held && [spin(), ' '], h('b', {}, `Version ${versionOf(making)} is ${making.held ? 'stopped' : 'being made'}`)), h('p', { class: 'muted' }, 'Go on trying this one meanwhile. It stays.'), making.held && button('See what stopped it', () => page.goDesk({ what: 'work', task: making.id, stage: '' }), 'plain', { 'data-f': 'stopped' }));
   const asked = askedOf(set), building = isBuilding(set), work = building || workOf(set, true), waits = workOf(set, false), its = asked && designIn(asked), see = (one) => button('See the work', () => seeWork(one.id), 'plain', { 'data-f': 'seework' });
-  if (asked) return !signing() && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `You're asked about ${which(its)}`), '. Nothing is built before you say so there.'), button(`See ${which(its)}`, () => { view.tab = 'read'; show(its.key, its.set); }, 'solid', { 'data-f': 'asked' }));
+  if (asked) return !signing() && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `You're asked about ${which(its)}`), '. Nothing is built before you say so there.'), button(`See ${which(its)}`, () => { view.tab = 'read'; page.goDesign({ set: its.set, key: its.key, decision: asked.id }); }, 'solid', { 'data-f': 'asked' }));
   if (building) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, `${which(building.agreed.design).replace(/^v/, 'V')} is ${building.held ? 'stopped' : 'being built'}`)), h('p', { class: 'muted' }, `The builder has exactly that one beside it and builds from it. The reviewers compare with it too.${last.id === building.agreed.design.set ? '' : ' What came after it changes nothing for that.'}`), see(building));
   if (waits && waits.agreed.design.set !== last.id && isOut(waits)) { const old = waits.agreed.design; return h('div', { class: 'stand' }, h('p', {}, h('b', {}, `${which(old).replace(/^v/, 'V')} isn't built`), `. Version ${last.version} came after you were asked about it, so a yes to it doesn't count any more.`), h('p', { class: 'muted' }, 'Take the one you want, and you\'re asked about exactly that.'), last !== set && button(`See version ${last.version}`, () => show(rules.designOf(last, ui.design.key).key, last.id), 'plain', { 'data-f': 'newest' })); }
   if (work && rules.isThis(work.agreed.design, set, ui.design.key)) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, 'This one is built'), '. The design stays as it was.'), see(work));
@@ -300,6 +301,7 @@ function drawSign(set, one, asked) {
   const its = designIn(asked), loose = its.loose.filter((each) => !each.said).length, name = which(its), twice = [...page.kept.tasks.values()].find((each) => each.id !== asked.task && each.base && each.state !== 'dropped' && rules.isThis(each.agreed.design, set, one.key));
   return [h('p', { class: 'muted from' }, `${projectOf(set)}, ticket ${asked.about.ticket} · asked by the lead at ${when(Date.parse(asked.asked))}`),
     marked('●', 'you', h('h3', { class: 'head' }, `Build ${name}?`), h('p', { class: 'muted' }, 'Exactly this design, with what\'s said here: ', h('code', {}, asked.about.code), '. If either changes, you\'re asked again.')),
+    asksOf(set).filter((each) => each !== asked).map((each) => h('p', { class: 'prose' }, `You're asked about ${which(designIn(each))} for ticket ${each.about.ticket} too. `, button('See that question', () => page.goDesign({ set: designIn(each).set, key: designIn(each).key, decision: each.id }), 'plain', { 'data-f': `other${each.id}` }))),
     twice && h('p', { class: 'prose' }, h('b', {}, `This one is ${twice.state === 'done' ? 'built' : 'being built'} already`), `, for ticket ${twice.ticket}. A yes builds it for ticket ${asked.about.ticket} too. `, button('See that work', () => seeWork(twice.id), 'plain', { 'data-f': 'twice' })),
     drawTalked(set),
     its.loose.length > 0 && h('section', { class: 'sec', id: 'loose' }, h('h4', {}, loose ? `Still loose: ${loose}` : 'Nothing loose any more'), looseOf(its), loose > 0 && h('p', { class: 'muted' }, 'Say nothing, and it goes by the lead\'s picks. To have one another way, write it below.')),
@@ -415,7 +417,7 @@ function drawTrying() {
   signed = asked?.id || '';
   for (const [name, value] of Object.entries({ way: two ? '2' : '1', whole: String(view.whole && !small.matches), sheet: String(view.sheet), st: asked ? 'sign' : '', tab: view.tab })) el.dataset[name] = value;
   $('tryrips').hidden = !page.rips(page.kept.conversations.get(set.conversation)?.project); $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = stateOf(set);
-  const wrongs = set.designs.map((each) => wrongWith(set, each.key)), making = makingOf(set), sig = [set.id, one.key, wrongs, newestOf(set).id, isDropped(set), making && [making.id, making.held], view, wide.matches, small.matches, offered, ours(set) && busy(set), isDropped(set) && whoDropped(set), askedOf(set)?.id, asked && [sigOfAsk(asked), ticksOf(rules.idOf(set, one.key))], [true, false].map((begun) => { const its = workOf(set, begun); return its && [its.id, its.state, its.held, its.agreed.design.set, its.agreed.design.key]; })], p = ours(set) && page.look(set.conversation);
+  const wrongs = set.designs.map((each) => wrongWith(set, each.key)), making = makingOf(set), sig = [set.id, one.key, wrongs, newestOf(set).id, isDropped(set), making && [making.id, making.held], view, wide.matches, small.matches, offered, ours(set) && busy(set), isDropped(set) && whoDropped(set), askedOf(set)?.id, ours(set) && asksOf(set).map((each) => each.id), asked && [sigOfAsk(asked), ticksOf(rules.idOf(set, one.key))], [true, false].map((begun) => { const its = workOf(set, begun); return its && [its.id, its.state, its.held, its.agreed.design.set, its.agreed.design.key]; })], p = ours(set) && page.look(set.conversation);
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);
   drawWrong(set);

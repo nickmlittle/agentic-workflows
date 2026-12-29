@@ -66,7 +66,7 @@ def test_every_agent_gets_exactly_that_design_and_its_words(three):
     assert [stage for stage, *_ in three.beside_them] == ["build", "first review", "fix", "second review"]
     assert {page for _, page, _ in three.beside_them} == {was} and b"v1b.html" in was
     for _, _, text in three.beside_them:
-        for words in ("B of version 1 of “The gate”, called “Way B”", "What B is.", "Quick.", "Small.", "Which latch?", "The iron one."):
+        for words in ("B of version 1 of “The gate”, called “Way B”", "What B is.", "Quick.", "Small.", "Which latch?", "The iron one.", "to look at first, as nobody else can: Press it"):
             assert words in text, words
     assert not Path(ITS_FILE.search(three.beside_them[0][2])[1]).exists()  # each copy goes with whoever had it
 
@@ -180,6 +180,18 @@ def test_an_idea_that_is_picked_up_again_is_asked_about_again_by_ae_itself(three
     three.goes_on()
     assert not three.beside_them and "B of version 1" in three.question("work")["question"]
     three.goes_all_the_way()
+    assert three.beside_them
+
+
+def test_the_engine_goes_on_by_itself_once_the_lead_has_read_what_they_wrote_after_the_yes(three):
+    three.takes("B")
+    three.goes_on()
+    three.answer("work", "yes")
+    said = three.store.say(three.chat, "In green, please", "", looking={"set": three.sets[0]["id"], "key": "B"})["id"]
+    three.goes_on()
+    assert not three.beside_them and not three.work.task["held"]
+    three.store.given(said, three._session())
+    three.goes_on()
     assert three.beside_them
 
 

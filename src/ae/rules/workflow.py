@@ -310,6 +310,10 @@ class Work:
     idea_dropped: bool = False  # of designs that are there: nothing comes of them
     idea: designs.Idea | None = None  # behind the design that it's built from, as it is now
     drawn: Sequence[str] = ()  # designs for its ticket that it says nothing about, by their names. Only until it begins
+    # These are only looked at while a yes to it is still to come, or just came.
+    tied: bool = False  # ae knows by now that its ticket is for designs, so no words start it, whenever they were taken for a yes
+    unread: bool = False  # the owner wrote something about its design that no lead has yet
+    broken: bool = False  # its design didn't open the last time that the owner's page tried
 
     @property
     def stage(self) -> Row | None:
@@ -679,6 +683,8 @@ def _asked(work: Work, kind: str) -> Row | None:
     if kind == WORK and why_not_this_design(work):
         return None
     last = next((one for one in reversed(work.decisions) if one["kind"] == kind), None)
+    if kind == WORK and work.tied and last and decisions.taken_for_yes(last):
+        return None
     return last if last and last["about"] == about(work, kind) else None
 
 
@@ -736,6 +742,8 @@ def why_not_this_design(work: Work) -> str:
         return "Its design isn't on record."
     if work.idea.dropped:
         return f"You dropped the idea behind “{design['name']}”, so it isn't built. Pick it up again first."
+    if work.broken:
+        return f"{designs.which(design)[0].upper()}{designs.which(design)[1:]} didn't open on your page, so it isn't built. Open it once more, or tell the lead."
     if work.idea.happened == task["agreed"].get(AS_OF):
         return ""
     if work.idea.newest != design["version"]:
@@ -744,6 +752,7 @@ def why_not_this_design(work: Work) -> str:
     return ASKED_ANEW
 
 
+UNREAD = "You wrote something about this design that the lead hasn't read yet. After that it goes on, or you're asked with it."
 CHANGED_JUST_NOW = "What was agreed changed just as someone was about to begin on it."  # they begin on what's agreed now
 ASKED_ANEW = "Something happened with its design since this was asked, so you're asked again."
 
@@ -810,6 +819,8 @@ def _why_not_now(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if work.unread:
+        return UNREAD
     if why_not_here(work):
         return why_not_here(work)
     if not work.task["base"]:
@@ -842,6 +853,8 @@ def why_not_place(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if work.unread:
+        return UNREAD
     if why_not_here(work):
         return why_not_here(work)
     if work.task["held"]:
@@ -1349,6 +1362,8 @@ def next_step(work: Work) -> Step:
     if not approved(work):
         waits = why_not_this_design(work)
         return Step(OWNER, None, waits) if waits and not is_asked_anew(work) else _ask(work, WORK, None)
+    if work.unread:
+        return Step(OWNER, None, UNREAD)
     if not task["base"]:
         if task["held"]:
             return Step(OWNER, None, task["held"])

@@ -164,6 +164,10 @@ def test_what_is_wrong_with_building_a_design_is_said_to_the_lead(office, chat, 
     worked, told = lead.uses("propose_work", **GATE, **this)
     assert worked and "built from version 1 of “The gate”" in told and "with a button for exactly that version" in told and "Mind that" not in told
     task = next(one["id"] for one in office.store.tasks() if not workflow.is_design(one))
+    with monkeypatch.context() as elsewhere:  # as if the work was changed to another repo, with no word of the design
+        elsewhere.setattr(designs_shown, "same", lambda one, other: False)
+        worked, told = lead.uses("propose_work", work=task[:8], what="The gate shuts.")
+    assert not worked and "Give the `repo` that it's in" in told
     says(office, chat, lead, "The latch bigger")
     worked, told = lead.uses("change_designs", name="The gate", from_version=1, said="The latch bigger", what="The gate.", how_many=1, changes="Bigger.", stays="The rest.", unsure="")
     assert worked, told

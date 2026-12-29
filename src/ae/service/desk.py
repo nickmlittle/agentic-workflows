@@ -617,6 +617,8 @@ class Desk:
         """With the design that it's built from, if one is given now. The lead only names it: all else comes from ae's records."""
         chosen, none = given.get("design"), given.get("designs")
         if chosen is None and none is None:
+            if agreed.get("design"):
+                self._must_be_in(main, agreed["design"])
             return agreed
         agreed = {name: value for name, value in agreed.items() if name not in ("design", "designs", workflow.AS_OF)}
         if chosen is None:
@@ -628,13 +630,16 @@ class Desk:
         version = chosen.get("version")
         its = self._store.to_build(
             self._conversation, _line(chosen.get("name") or ""), version if type(version) is int else 0, str(chosen.get("key") or ""), chosen.get("loose") or ())
-        there = self._store.repo_of_designs(its["design"]["set"])
-        if not drawings.same(Path(there), shut.main_of(main) or main):
-            raise AeError(f"That design is in {Path(there).name}, and this work is in {main.name}.", "Give the `repo` that it's in.")
+        self._must_be_in(main, its["design"])
         problem = drawings.problem(self._store, its["design"]["set"], its["design"]["key"])
         if problem:
             raise AeError(f"That design can't be shown any more, so it can't be built. {problem}")
         return {**agreed, **its}
+
+    def _must_be_in(self, main: Path, design: Row) -> None:
+        there = self._store.repo_of_designs(design["set"])
+        if not drawings.same(Path(there), shut.main_of(main) or main):
+            raise AeError(f"That design is in {Path(there).name}, and this work is in {main.name}.", "Give the `repo` that it's in.")
 
     def _called(self, main: Path) -> str:
         """Its name, or its whole path if the project has another of that name."""

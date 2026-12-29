@@ -243,7 +243,7 @@ export function drawAgreed(decision) {
 function drawToDesign(decision) {
   const { set, key } = rules.fromDesign(decision);
   return [h('p', { class: 'prose' }, `For "${decision.about.title}". You say yes beside the design, to exactly that one and all that's said there. Nothing is built before that.`),
-    h('div', { class: 'do' }, button('Look at it', () => page.goDesign({ set, key }), 'solid', { 'data-f': `${decision.task}look` }), button('Not yet', () => page.answer(decision, [work.START.no.id]), 'solid', { disabled: Boolean(ui.down) }))];
+    h('div', { class: 'do' }, button('Look at it', () => page.goDesign({ set, key, decision: decision.id }), 'solid', { 'data-f': `${decision.task}look` }), button('Not yet', () => page.answer(decision, [work.START.no.id]), 'solid', { disabled: Boolean(ui.down) }))];
 }
 function drawPropose(decision) {
   if (rules.fromDesign(decision)) return drawToDesign(decision);
@@ -348,7 +348,7 @@ export function drawStrip(conversation) {
   if (!fresher('strip', all.map(({ one, line, more }) => [one.task.id, one.task.title, line.words, line.how, line.stage.name, more.question?.id]))) return;
   redraw(strip, all.map(({ one, line, more }) => {
     const asks = line.how === 'asks', { mark, cls } = markOf(work.MARKS[line.how]);
-    const press = () => (asks && rules.fromDesign(more.question) ? page.goDesign({ set: rules.fromDesign(more.question).set, key: rules.fromDesign(more.question).key }) : asks && more.question.kind === 'work' ? page.goDesk({ what: 'inbox', item: work.keyOf(more.question) }) : page.goDesk({ what: 'work', task: one.task.id, stage: '' }));
+    const press = () => (asks && rules.fromDesign(more.question) ? page.goDesign({ set: rules.fromDesign(more.question).set, key: rules.fromDesign(more.question).key, decision: more.question.id }) : asks && more.question.kind === 'work' ? page.goDesk({ what: 'inbox', item: work.keyOf(more.question) }) : page.goDesk({ what: 'work', task: one.task.id, stage: '' }));
     return h('button', { type: 'button', class: `strip ${asks ? 'you' : ''}`, 'data-f': `strip${one.task.id}`, onclick: press }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('b', {}, one.task.title), h('span', { class: 'words' }, line.words), h('span', { class: 'more' }, asks ? 'Answer' : 'Look in'));
   }));
 }

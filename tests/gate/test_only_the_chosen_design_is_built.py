@@ -389,6 +389,133 @@ def test_nor_once_its_ticket_was_built_without_it(talk):
     assert talk.store.unbuilt_designs(talk.chat) == []
 
 
+@pytest.mark.parametrize("placed", [False, True])
+def test_words_that_were_taken_for_a_yes_count_no_more_once_the_ticket_is_for_designs(drawn, placed):
+    """Its ticket had one for the designs joined into it, after those words and before anyone began."""
+    drawn.rips()
+    tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for the list"))
+    (made,) = drawn.starts(drawn.piece("3", agreed=NOT_FOR_THEM), yes=drawn.says("And do 3"))
+    task = made["id"]
+    assert drawn.may_begin(task)
+    if placed:
+        drawn.store.placed(task, "/made/up", "list", "a" * 40)
+    changed_tickets(drawn, {"kind": "join", "of": "7", "into": "3", "steps": []})
+    with pytest.raises(AeError, match="haven't approved"):
+        drawn.store.start(task, "a" * 40)
+    assert workflow.next_step(drawn.store.work(task)).do == workflow.ASK  # ae asks by itself, with the button
+    drawn.store.answer(drawn.store.ask_about(task, "work")["id"], ["yes"])
+    assert workflow.approved(drawn.store.work(task))
+
+
+def test_nor_with_its_folder_made_once_designs_are_asked_for(talk):
+    talk.rips()
+    (made,) = talk.starts(talk.piece("5"), yes=talk.says("Do 5"))
+    talk.store.placed(made["id"], "/made/up", "list", "a" * 40)
+    talk.asks(ticket="5")
+    with pytest.raises(AeError, match="haven't approved"):
+        talk.store.start(made["id"], "a" * 40)
+
+
+def test_an_idea_that_was_dropped_before_there_was_anything_to_try_keeps_its_ticket_from_starting_on_words(talk):
+    talk.rips()
+    talk.asks(ticket="5")
+    talk.store.drop_idea(talk.chat, NAME)
+    a_moment_later()
+    no_words_start(talk, "5")
+
+
+def test_while_an_older_one_is_built_the_newer_one_is_still_to_be_built(drawn):
+    drawn.rips()
+    drawn.draws(2)
+    task = drawn.proposes(1)
+    drawn.presses(task)
+    drawn.begins(task)
+    assert drawn.store.unbuilt_designs(drawn.chat) == [NAME]
+    with pytest.raises(AeError, match="“The list”"):
+        drawn.starts(drawn.piece("3"), yes=drawn.says("And build version 2 for ticket 3"))
+
+
+def writes(drawn, words, heard=True):
+    said = drawn.store.say(drawn.chat, words, "", looking={"set": drawn.store.state()["design_sets"][0]["id"], "key": "A"})
+    if heard:
+        drawn.store.given(said["id"], drawn.session)
+    return said["id"]
+
+
+def test_no_yes_is_taken_while_the_lead_has_not_read_what_they_wrote_about_it(drawn):
+    """From another window, that doesn't show it yet."""
+    task = drawn.proposes()
+    asked = drawn.question(task)
+    said = writes(drawn, "For six people", heard=False)
+    with pytest.raises(AeError, match="hasn't read yet"):
+        drawn.presses(task)
+    assert drawn.question(task)["id"] == asked["id"]  # it stays, and so does "Not yet"
+    drawn.store.given(said, drawn.session)
+    drawn.presses(task)
+    assert drawn.may_begin(task)
+
+
+@pytest.mark.parametrize("then", ["the lead has it", "they take it back", "the lead changes the work"])
+def test_and_what_they_wrote_right_after_the_yes_is_read_before_anyone_begins(drawn, then):
+    task = drawn.proposes()
+    drawn.presses(task)
+    drawn.store.placed(task, "/made/up", "list", "a" * 40)
+    said = writes(drawn, "For six people", heard=False)
+    with pytest.raises(AeError, match="hasn't read yet"):
+        drawn.store.start(task, "a" * 40)
+    now = workflow.next_step(drawn.store.work(task))
+    assert now.do == workflow.OWNER and "hasn't read yet" in now.why
+    if then == "they take it back":
+        drawn.store.take_back(said)
+    else:
+        drawn.store.given(said, drawn.session)
+    if then == "the lead changes the work":
+        drawn.store.change(task, agreed=drawn.of(loose=[{"what": "For how many?", "pick": "Six.", "said": said}]))
+        with pytest.raises(AeError, match="haven't approved"):
+            drawn.store.start(task, "a" * 40)
+    else:
+        assert drawn.store.start(task, "a" * 40)
+
+
+def test_what_they_write_elsewhere_or_once_it_has_begun_holds_nobody_up(drawn):
+    task = drawn.proposes()
+    drawn.says("And the shed?", heard=False)
+    drawn.presses(task)
+    drawn.begins(task)
+    writes(drawn, "For six people", heard=False)
+    assert workflow.next_step(drawn.store.work(task)).do == workflow.RUNNING
+
+
+def test_a_join_that_changed_nothing_ties_nothing(drawn):
+    drawn.rips()
+    tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for the list"))
+    row = {"kind": "join", "of": "7", "into": "3", "steps": []}
+    one = drawn.store.ask(drawn.chat, "Changes", kind="tickets", many=True, pick=[], about={"name": "Changes", "changes": [{"id": "0", **row}]}, options=[{"id": "0", "label": "This"}])
+    drawn.store.answer(one["id"], ["0"])
+    drawn.store.outcome(one["id"], "0", {"state": "failed", "step": 1, "made": [], "why": "It stopped halfway."})  # that can have
+    no_words_start(drawn, "3")
+    drawn.store.outcome(one["id"], "0", {"state": "failed", "why": "Ticket 3 has changed since you were asked: its text. Nothing was changed."})
+    assert drawn.starts(drawn.piece("3", agreed=NOT_FOR_THEM), yes=drawn.says("Do 3"))
+
+
+def test_one_that_stops_opening_before_it_begins_is_not_built_until_it_opens(drawn):
+    task, its = drawn.proposes(), drawn.store.state()["design_sets"][0]["id"]
+    drawn.store.design_opened(its, "A", False, "x is not defined")
+    with pytest.raises(AeError, match="didn't open on your page"):
+        drawn.presses(task)
+    drawn.store.design_opened(its, "A", True)
+    drawn.presses(task)
+    drawn.store.placed(task, "/made/up", "list", "a" * 40)
+    drawn.store.design_opened(its, "A", False, "x is not defined")
+    with pytest.raises(AeError):
+        drawn.store.start(task, "a" * 40)
+    assert "didn't open on your page" in workflow.next_step(drawn.store.work(task)).why
+    drawn.store.design_opened(its, "A", True)
+    assert drawn.store.start(task, "a" * 40)
+    drawn.store.design_opened(its, "A", False, "x is not defined")
+    assert workflow.next_step(drawn.store.work(task)).do == workflow.RUNNING
+
+
 def test_a_question_that_was_asked_while_a_version_was_being_made_goes_as_that_comes(drawn):
     """Or they could press it, and ae would take that and then not go by it."""
     asked = drawn.asks_for_change(2)

@@ -98,6 +98,7 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
+IDEA_DROPPED = "The idea was dropped."  # why a designer's work is over. It's another thing than only stopping the designer
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
 
@@ -488,6 +489,9 @@ class Store:
             if asked["state"] == "withdrawn":
                 raise AeError(f"That question is closed. {asked['why']}")
             _must_fit(asked, choices, words)
+            if asked["kind"] == decisions.WORK and asked["about"]["agreed"].get("design") and choices == [decisions.YES]:
+                work = self._work(asked["task"])  # another window can have an older page, without what came just now
+                _refuse(workflow.why_not_this_design(work) or (workflow.UNREAD if work.unread else ""))
             before = self._switched(asked["project"]) if asked["kind"] == decisions.SWITCH else {}
             answered = self._put(
                 "decision", decision, state="answered", choices=choices, words=words,
@@ -981,7 +985,7 @@ class Store:
                 if asked["about"].get("designs") == name:
                     self.withdraw(asked["id"], "You dropped the idea that it was about." if said is None else "The idea that it was about was dropped.")
             if at_it:
-                self._drop(at_it["id"], "The idea was dropped.")
+                self._drop(at_it["id"], IDEA_DROPPED)
             if not sets:
                 self._note_dropped(at_it, words)
             elif not sets[-1]["dropped"]:
@@ -1138,7 +1142,8 @@ class Store:
             more = {row["of"] for row, made, _ in changes if row.get("of") and (row["into"] in its if row["kind"] == backlog.JOIN else its & set(made))} - its
             its |= more
         tasks = self._all("task", "project = ?", project)
-        drawn = [(one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and one["ticket"] in its and one["state"] != workflow.DROPPED]
+        drawn = [(one["conversation"], one["title"]) for one in tasks if workflow.is_design(one) and one["ticket"] in its
+                 and (one["state"] != workflow.DROPPED or one["why"] == IDEA_DROPPED)]
         drawn += [(talk, row["designs"]) for row, made, talk in changes if its & set(made) and row.get("designs") not in (None, designs.NONE)]
         for one in tasks:
             if one["ticket"] in its:
@@ -1157,12 +1162,12 @@ class Store:
                 if not self._idea(*one).dropped]
 
     def _is_built(self, project: str, idea: tuple[str, str]) -> bool:
-        """Whether work from it has begun, and nothing happened with it since that was agreed. Then nobody waits for it. Nor if its
-        ticket was built without it, as the owner agreed to."""
-        happened, tasks = self._idea(*idea).happened, [one for one in self._all("task", "project = ?", project) if one["state"] in (workflow.GOING, workflow.DONE)]
+        """Whether work from its newest version has begun, and nothing happened with it since that was agreed. Then nobody waits for
+        it. Nor if its ticket was built without it, as the owner agreed to."""
+        now, tasks = self._idea(*idea), [one for one in self._all("task", "project = ?", project) if one["state"] in (workflow.GOING, workflow.DONE)]
         newest = max((one["made"] for one in self._versions(*idea)), default="")
         return any(
-            self._idea_of(its) == idea and one["agreed"].get(workflow.AS_OF) == happened if (its := one["agreed"].get("design")) else
+            self._idea_of(its) == idea and its["version"] == now.newest and one["agreed"].get(workflow.AS_OF) == now.happened if (its := one["agreed"].get("design")) else
             one["state"] == workflow.DONE and one["agreed"].get("designs") == designs.NONE and newest < (one["ended"] or "") and idea in self._drawn_for(project, one["ticket"])
             for one in tasks)
 
@@ -1170,10 +1175,11 @@ class Store:
         return [one[1] for one in self._ideas(project) if not self._is_built(project, one)]
 
     def _ticket_changes(self, project: str) -> list[tuple[Row, list[str], str]]:
-        """Each change to the tickets that was made or begun, with the new ones that came of it and the talk that it was in."""
+        """Each change to the tickets that was made or begun, with the new ones that came of it and the talk that it was in. One
+        that failed before its first step changed nothing."""
         return [(row, one["outcome"][row["id"]].get("made") or [], one["conversation"])
                 for one in self._all("decision", "project = ? AND kind = ?", project, decisions.TICKETS)
-                for row in one["about"].get("changes", ()) if row["id"] in (one["outcome"] or {})]
+                for row in one["about"].get("changes", ()) if (how := (one["outcome"] or {}).get(row["id"])) and ("step" in how or how["state"] != backlog.FAILED)]
 
     def _said_to_be_for_none(self, project: str, ticket: str) -> bool:
         """The lead said so as the ticket was made, of all designs that weren't built by then."""
@@ -2023,7 +2029,9 @@ class Store:
     def _work(self, task: str) -> workflow.Work:
         found = self._one("task", task)
         chosen = found["agreed"].get("design")
-        new = found["state"] == workflow.PROPOSED and not found["base"] and not workflow.is_design(found)
+        new = found["state"] == workflow.PROPOSED and not workflow.is_design(found)
+        attempts = self._all("attempt", "task = ?", task)
+        its = self._one("design_set", chosen["set"]) if chosen else None
         return workflow.Work(
             task=found,
             stages=self._all("stage", "task = ? AND version = ?", task, found["version"], order="place"),
@@ -2034,9 +2042,12 @@ class Store:
             switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
             rips=self._ripping(found["project"]),
             idea_dropped=workflow.is_design(found) and any(one["dropped"] for one in self._versions(found["conversation"], found["title"])[-1:]),
-            idea=self._idea(self._one("design_set", chosen["set"])["conversation"], chosen["name"]) if chosen else None,
+            idea=self._idea(its["conversation"], chosen["name"]) if its else None,
             drawn=[name for _, name in self._drawn_for(found["project"], found["ticket"], open=True)]
-            if new and not chosen and found["agreed"].get("designs") != designs.NONE else (),
+            if new and not attempts and not chosen and found["agreed"].get("designs") != designs.NONE else (),
+            tied=new and not chosen and bool(self._drawn_for(found["project"], found["ticket"])),
+            unread=bool(new and its and any(self._name_of((one["data"].get("looking") or {}).get("set")) == chosen["name"] for one in self.waiting(its["conversation"]))),
+            broken=bool(new and its and chosen["key"] in its["failed"]),
         )
 
     def _lay_out(self, task: Row) -> None:

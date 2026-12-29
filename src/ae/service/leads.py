@@ -491,6 +491,8 @@ class Lead:
     def _has(self, told: Told) -> None:
         for one in told.words:
             self._store.given(one, self._row)
+        if told.words and self._leads.works:
+            self._run(self._leads.works.wake)  # building a design can wait for the lead to have what they wrote about it
         for one in told.answers:
             self._store.told(one)
         for one in told.news:

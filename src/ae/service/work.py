@@ -667,8 +667,8 @@ class Works:
             # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
             elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED, workflow.CHANGED_JUST_NOW) or not workflow.may_go_on(self.store.work(task)):
                 return True
-            elif workflow.why_not_this_design(self.store.work(task)):
-                return True  # its design was dropped or changed just before it began, so the yes was for something else
+            elif workflow.why_not_this_design(self.store.work(task)) or self.store.work(task).unread:
+                return True  # its design was dropped or changed just before it began, so the yes was for something else, or can be
             self._cannot(lane, f"{error} {error.next_step or ''}".strip())
         finally:
             lane.doing = ""
@@ -1297,7 +1297,10 @@ class Team(Runner):
 
     def take_back(self, entry: str) -> Row:
         whose = self.works if self._is_a_workers(self.store.conversation_of(entry)) else self.leads
-        return whose.take_back(entry)
+        try:
+            return whose.take_back(entry)
+        finally:
+            self.works.wake()  # it can have waited for the lead to read that
 
     def _tried(self, yes: Row) -> None:
         """The lead gets the owner's yes only now, with what came of the checks."""
@@ -1315,6 +1318,9 @@ class Team(Runner):
 
     def building(self, project: str) -> Row:
         return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project)}
+
+    def tried_design(self, set: str) -> None:
+        self.works.wake()
 
     def unopened(self, conversation: str) -> None:
         self._happened(conversation)
