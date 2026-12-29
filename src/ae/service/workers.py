@@ -343,10 +343,12 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool) -> sessions.Start:
     shared = [_git(one, "--git-common-dir") for one in folders]
     # Codex's sandbox on Windows runs programs from Codex's own folder, and nobody could try it without those.
     remembers = () if WINDOWS and job.tool == "codex" else worker.REMEMBERS
-    if job.role == worker.DESIGNER:
-        writes, keeps = (*_drawn(job, folder), temporary), [folder / ".git", *shared]
+    drawings = _drawn(job, folder) if job.role == worker.DESIGNER else []
+    if drawings:
+        writes, keeps = (*drawings, temporary), [folder / ".git", *shared]
     box = sessions.Sandbox(
         writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else writes or (temporary,),
+        only_files=drawings if job.tool != "codex" else (),
         # What a tool lets everyone write in, such as the folder it's in, has to be shut by name. A designer that would
         # get more than its files that way has no commands at all.
         keeps=keeps or (*folders, *shared),

@@ -137,6 +137,8 @@ def test_a_designer_writes_only_its_drawings(start, tree, tool):
                  tree.parent / "shop" / DRAWS / "v1a.html", common / "objects/ab/cd", common / "refs/heads/task/one",
                  common / "worktrees/shop-1/index", common / "worktrees/shop-1/ae-cache/uv/x", common / "config", common / "hooks/pre-push"):
         assert not limits.may_change(tree, str(path)), path
+    # A file isn't a folder that more can go in, such as a repo of its own.
+    assert limits.may_change(tree, f"{DRAWS}/v1a.html/.git/config") == (tool == "codex")
     # Codex's sandbox only takes a file that's there, so it gets the folder. ae takes nothing if there's more in it.
     assert limits.may_change(tree, f"{DRAWS}/more.js") == (tool == "codex")
     assert not limits.sandbox.localhost and not limits.sandbox.network and not limits.runs

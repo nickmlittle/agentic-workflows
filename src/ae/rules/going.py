@@ -575,9 +575,14 @@ def _happened(what: str, unopened: Sequence[tuple[str, str]]) -> str:
         return ASKED[kind]
     if not unopened:  # it can have opened since
         return ASKED[DESIGNED]
-    each = [f"{_in_one_line(name)}{f' (it says: {_in_one_line(words)})' if words.strip() else ''}" for name, words in unopened]
+    each = [f"{_in_one_line(name)}{f' (it says: “{_as_its_word(words)}”)' if words.strip() else ''}" for name, words in unopened]
     return (f"{ASKED[DESIGNED]} {'This one doesn' if len(each) == 1 else 'These don'}'t open on the owner's page: {'; '.join(each)}. "
-            "The owner sees that too. If they still want it, have it made anew, by another name.")
+            "The owner sees that too. Ask the owner whether they want it made anew. If so, it gets another name.")
+
+
+def _as_its_word(text: str) -> str:
+    """In quotation marks. What's in there can't end them, or the brackets around them."""
+    return _in_one_line(re.sub(r"[()\[\]]", " ", re.sub("[“”„\"]", "'", text)))
 
 
 def _in_one_line(text: str) -> str:

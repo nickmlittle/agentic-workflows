@@ -2,6 +2,7 @@
 
 import pytest
 
+from ae.rules import workflow
 from ae.service.merging import LONGEST_NAME, _name
 from ae.worktrees import can_be_named
 
@@ -18,5 +19,14 @@ from ae.worktrees import can_be_named
     ("!?", "14"),
 ])
 def test_whatever_a_ticket_is_called_its_work_can_have_a_branch_and_a_folder(title, name):
-    assert _name({"ticket": "14", "title": title}) == name
+    assert _name({"ticket": "14", "title": title, "workflow": []}) == name
+    assert len(name) <= LONGEST_NAME and can_be_named(name)
+
+
+@pytest.mark.parametrize("ticket, title, name", [
+    ("14", "The list", "14-the-list-design"), ("", "The list", "design-the-list"), ("", "修理", "design-修理"),
+    ("", "../../main", "design-main"), ("", "!?", "design"), ("", "CON", "design-con"), ("14", "x" * 300, "14-design"),
+])
+def test_a_designers_has_another_one_than_what_is_built_for_that_ticket(ticket, title, name):
+    assert _name({"ticket": ticket, "title": title, "workflow": [{"role": workflow.DESIGNER}]}) == name
     assert len(name) <= LONGEST_NAME and can_be_named(name)

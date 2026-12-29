@@ -10,6 +10,7 @@ import threading
 import patience
 import pytest
 from session_contract import soon
+from simulated_work import drew
 from test_worker_limits import ended, heard, name, role, run  # noqa: F401
 
 from ae import sessions
@@ -18,7 +19,8 @@ from ae.service import workers
 
 BUILT = {"summary": "Beans count once", "finished": True, "unchecked": []}
 REVIEWED = {"summary": "Fine", "findings": [], "unchecked": []}
-WHOLE = {"builder": {**BUILT, "seen": "", "left": [], "answers": []}, "reviewer": {**REVIEWED, "seen": "", "together": []}}
+REPORTS = {"builder": BUILT, "reviewer": REVIEWED, "designer": drew(3)}
+WHOLE = {"builder": {**BUILT, "seen": "", "left": [], "answers": []}, "reviewer": {**REVIEWED, "seen": "", "together": []}, "designer": drew(3)}
 
 
 def report(given):
@@ -29,7 +31,7 @@ def report(given):
 
 
 def test_does_its_stage_and_reports(run, role):
-    one = run(report(BUILT if role == "builder" else REVIEWED), role)
+    one = run(report(REPORTS[role]), role)
     outcome = ended(one)
     assert (outcome.how, outcome.report, outcome.why) == ("reported", WHOLE[role], "")
     assert one.heard[0] == sessions.Began(outcome.session)

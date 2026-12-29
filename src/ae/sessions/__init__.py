@@ -87,6 +87,7 @@ class Sandbox:
 
     # Folders and files, and nowhere else. What's named here can't be moved or deleted itself.
     writes: Sequence[Path] = ()
+    only_files: Sequence[Path] = ()  # which of those are a file, so it can't make a folder of that and write in there
     keeps: Sequence[Path] = ()  # what stays as it is in there, also if it isn't there yet
     hides: Sequence[Path] = ()  # what it can't read
     hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything
@@ -97,7 +98,8 @@ class Sandbox:
     def may_change(self, path: Path) -> bool:
         place = _real(path)
         return any(_is_in(place, _real(one)) for one in self.writes) and not any(
-            _is_in(place, _real(one)) for one in self.keeps)
+            _is_in(place, _real(one)) for one in self.keeps) and not any(
+            _is_in(place.parent, _real(one)) for one in self.only_files)
 
     def may_read(self, path: Path) -> bool:
         place = _real(path)

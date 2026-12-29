@@ -188,6 +188,19 @@ def test_its_folder_is_never_one_that_the_project_has(place):
     assert drawn.folder_for(place.main, place.head, "14-The-Gate-design") == "docs/drawings/14-The-Gate-design-2"
 
 
+@pytest.mark.parametrize("has, folder", [
+    ("Docs/a.md", "Docs/drawings/7-x"), ("docs/Drawings/a.html", "docs/Drawings/7-x"), ("DOCS/DRAWINGS/7-X/v1.html", "DOCS/DRAWINGS/7-x-2"),
+])
+def test_it_goes_where_the_project_has_its_drawings_however_that_is_written(place, has, folder):
+    """On a Mac and Windows these are one folder, and in git they'd be two."""
+    (place.main / has).parent.mkdir(parents=True)
+    (place.main / has).write_text("x", encoding="utf-8")
+    for words in (("add", "."), ("commit", "-qm", "Docs")):
+        subprocess.run(["git", *words], cwd=place.main, check=True)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=place.main, check=True, capture_output=True, text=True).stdout.strip()
+    assert drawn.folder_for(place.main, base, "7-x") == folder
+
+
 def test_a_file_in_the_way_is_no_place_for_drawings(place):
     (place.tree / "docs").write_text("a file")
     with pytest.raises(AeError, match="no place for designs"):

@@ -281,7 +281,7 @@ def refusals():
     words = set()
     for name in ("claude.py", "never.py"):
         text = (Path(sessions.__file__).parent / name).read_text(encoding="utf-8")
-        words |= set(re.findall(r'"((?:You can\'t|You only read|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
+        words |= set(re.findall(r'"((?:You can\'t|You only read|You run nothing|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
     return words
 
 

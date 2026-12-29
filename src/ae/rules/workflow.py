@@ -61,6 +61,7 @@ LANDS = ("laptop", "github")
 OFF_HERE = "Work is switched off in this project."
 STAYS_BY_NOW = ("Work in this project stays on this laptop by now, and this was agreed for GitHub. "
                 "Have the lead propose it again.")
+MOST_DESIGNS = 3
 DESIGNS_STAY = "What a designer was asked for doesn't change. Stop it, and have other designs made."
 BEING_TRIED = "The project's checks are being tried once, before anyone begins."
 TRIES = 3
@@ -242,6 +243,16 @@ def why_not_agreed(agreed: Row) -> str:
         return "Say what isn't part of it as a list."
     if agreed.get("lands") not in LANDS:
         return f"Say where it lands: {' or '.join(LANDS)}."
+    return ""
+
+
+def why_not_more_designs(unfinished: int, since: int) -> str:
+    """Why a lead can't start another designer. It needs no yes for that, so this is what keeps it from going on by itself:
+    how many in the project aren't over, and how many it started since the owner last said something."""
+    if unfinished >= MOST_DESIGNS:
+        return "There are three designers in this project already that aren't done. Wait for one, or ask the owner which can be dropped."
+    if since >= MOST_DESIGNS:
+        return "You've started three designers since the owner last said something. Ask them whether they want more."
     return ""
 
 

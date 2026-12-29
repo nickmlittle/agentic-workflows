@@ -62,7 +62,7 @@ def test_the_lead_hears_at_once_of_one_that_does_not_open(office, chat):  # noqa
     lead.says("They're there.")
     talk = office.store.design_opened(made["id"], "C", False, "x is not defined")
     office.team.unopened(talk)
-    assert "Way C (it says: x is not defined)" in hears(office, lead, "doesn't open")
+    assert "Way C (it says: “x is not defined”)" in hears(office, lead, "doesn't open")
 
 
 @pytest.mark.parametrize("given, says", [

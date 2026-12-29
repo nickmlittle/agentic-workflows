@@ -530,7 +530,7 @@ class Store:
             on = self._switched(project)
             for one in on.values():
                 self._nobody_waits_for(one)
-            for one in self._all("task", "project = ? AND state NOT IN (?, ?)", project, workflow.DONE, workflow.DROPPED) if on else ():
+            for one in self._all("task", "project = ? AND state NOT IN (?, ?)", project, workflow.DONE, workflow.DROPPED):
                 if workflow.is_design(one):  # that doesn't go by the switch, so without this it would go on
                     self.hold(one["id"], going.STOPPED_BY_OWNER)
             if on:
@@ -881,7 +881,18 @@ class Store:
                 return before  # asked again, such as after a call that seemed to fail
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
                 raise AeError(f"There are designs called {title} already, and what's there never changes.", "Give these another name.")
+            made = [one for one in self._all("task", "project = ?", found["project"]) if workflow.is_design(one)]
+            word = self._owners_last_word(conversation)
+            _refuse(workflow.why_not_more_designs(
+                sum(one["state"] not in (workflow.DONE, workflow.DROPPED) for one in made),
+                sum(one["conversation"] == conversation and one["made"] > word for one in made)))
             return self._new_task(found, ticket, title, agreed, stages, once)
+
+    def _owners_last_word(self, conversation: str) -> str:
+        """When they last wrote something there, or answered what they were asked."""
+        said = self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message'", conversation)
+        answered = self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", conversation, decisions.QUESTION)
+        return max([one["made"] for one in said] + [one["answered"] for one in answered], default="")
 
     def _new_task(self, found: Row, ticket: str, title: str, agreed: Row, stages: list[Row], once: str) -> Row:
         """Inside a change. `found` is the conversation."""

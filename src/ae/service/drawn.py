@@ -27,11 +27,20 @@ NAMED = 10  # files, in what's said
 
 
 def folder_for(main: Path, base: str, branch: str) -> str:
-    """Where a designer's files go: a folder of `docs/drawings` that isn't in the commit it begins from."""
-    taken = {one.rpartition("/")[2].casefold() for one in said(main, "ls-tree", "-z", "--full-tree", "--name-only", base, "--", f"{DRAWINGS}/").split("\0")}
+    """Where a designer's files go: a folder of `docs/drawings` that isn't in the commit it begins from. If the project
+    writes `Docs`, so does this: on a Mac and Windows it's one folder."""
+    def there(folder: str, *only: str) -> list[str]:
+        found = said(main, "ls-tree", "-z", "--full-tree", "--name-only", *only, base, "--", *([f"{folder}/"] if folder else []))
+        return [one.rpartition("/")[2] for one in found.split("\0") if one]
+
+    place = ""
+    for part in DRAWINGS.split("/"):
+        its = [one for one in there(place, "-d") if one.casefold() == part]
+        place = f"{place}/{part if part in its or not its else its[0]}".lstrip("/")
+    taken = {one.casefold() for one in there(place)}
     name = unicodedata.normalize("NFC", branch)
     names = chain((name,), (f"{name}-{number}" for number in counted(2)))
-    return next(f"{DRAWINGS}/{one}" for one in names if one.casefold() not in taken)
+    return next(f"{place}/{one}" for one in names if one.casefold() not in taken)
 
 
 def make_room(tree: Path, folder: str, count: int) -> list[Path]:
