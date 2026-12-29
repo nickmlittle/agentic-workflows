@@ -11,7 +11,7 @@ import os
 import shutil
 import tempfile
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -61,9 +61,16 @@ class Notes:
             self._read = _mark(after)
 
     def _keep(self, before: bytes) -> None:
+        """Named by the time, or the next one free: on Windows the clock can stand still between two changes."""
         self._older.mkdir(parents=True, exist_ok=True, mode=0o700)
-        now = datetime.now(timezone.utc)
-        with (self._older / f"{now:%Y-%m-%d %H%M%S}.{now.microsecond:06}.md").open("xb") as file:
+        when = datetime.now(timezone.utc)
+        while True:
+            try:
+                file = (self._older / f"{when:%Y-%m-%d %H%M%S}.{when.microsecond:06}.md").open("xb")
+                break
+            except FileExistsError:
+                when += timedelta(microseconds=1)
+        with file:
             file.write(before)
 
     def _write(self, before: bytes | None, after: bytes) -> None:

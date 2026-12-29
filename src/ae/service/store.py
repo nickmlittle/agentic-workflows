@@ -1510,8 +1510,11 @@ class Store:
                     self._put("finding", one["id"], state=workflow.LEFT, came=why)
                 self._lay_out(after)
             else:
+                back = workflow.comes_back(work, agreed)
                 for one in work.stages:
-                    plan, over = one["plan"], one["state"] in (workflow.DONE, workflow.SKIPPED)
+                    if one["id"] in back:
+                        self._put("stage", one["id"], state=workflow.WAITING, why="", sha=None, ended=None)
+                    plan, over = one["plan"], one["state"] in (workflow.DONE, workflow.SKIPPED) and one["id"] not in back
                     tried = [each["number"] for each in work.attempts if each["stage"] == one["id"]]
                     self._put(
                         "stage", one["id"], version=version, tried_from=max(tried, default=0),
@@ -1715,17 +1718,17 @@ class Store:
             return done
 
     def skip(self, task: str, stage: str) -> Row:
-        """Only a fix with nothing to fix, or what the owner said yes to."""
+        """Only a fix with nothing to fix, a second review that isn't needed then, or what the owner said yes to."""
         with self._change():
             work = self._work(task)
             _refuse(workflow.why_not_skip(work, stage))
-            nothing = workflow.nothing_to_fix(work)
-            asked = None if nothing else self._last_asked(work, decisions.SKIP)
+            why = workflow.why_skipped(work)
+            asked = None if why else self._last_asked(work, decisions.SKIP)
             for one in work.only_said:
                 self._put("finding", one["id"], state=workflow.OPEN, came="", settled_by=None)
             skipped = self._put(
                 "stage", work.stage["id"], state=workflow.SKIPPED, sha=work.sha, ended=_now(), skipped_by=asked,
-                why="Nothing had to be fixed." if nothing else "You said that it can be skipped.",
+                why=why or "You said that it can be skipped.",
             )
             self._close_questions(task)
             return skipped
