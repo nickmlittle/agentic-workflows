@@ -10,6 +10,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import standin_sessions
@@ -461,7 +462,8 @@ def without(monkeypatch, run, name):
 
 @pytest.mark.parametrize("command, how", [
     ("git status", "runs"), ("git commit -m x", "runs"), ("npm test", "runs"), ("npm install", "asks"), ("cat .env", "asks"),
-    ("git push", "refused")])
+    ("git push", "refused"), ("sed -n 1,3p till.py", "runs"), ("sed -n 1,3p .env", "asks"), ("sed -i 1,3p till.py", "asks"),
+    ('find . -name "*.py"', "runs"), ("find . -name '*.py' -delete", "asks"), ("cd deep && ls", "asks")])
 def test_without_a_sandbox_a_builder_asks_for_the_rest(without, command, how):
     one = without(f"run {command}", standing=("npm test",))
     assert soon(lambda: heard(one, "asks") or heard(one, "did"))
@@ -476,6 +478,42 @@ def test_without_a_sandbox_a_reviewer_only_looks_and_never_asks(without, command
     one = without(f"run {command}", "reviewer", standing=("npm test",))
     assert soon(lambda: heard(one, "did"))
     assert heard(one, "did")[0].worked == runs and not heard(one, "asks")
+
+
+@pytest.mark.parametrize("role", ["builder", "reviewer"])
+def test_without_a_sandbox_it_is_told_what_goes_by_itself_and_reads_its_design(monkeypatch, tree, role):
+    """228: the owner was asked about the page that ae itself had handed over."""
+    began, heard = [], []
+
+    class Tool(claude.Claude):
+        def no_sandbox(self):
+            return "None here."
+
+        def start(self, start):
+            began.append(start)
+            raise AeError("Enough")
+
+    job = workers.Job(role, "shop-1-build", tree, "x", "claude", design=b"<p>The list")
+    one = workers.Worker(job, heard.append, lambda name: Tool())
+    ended(SimpleNamespace(wait=one.wait, heard=heard))
+    (start,) = began
+    (its,) = start.limits.may_read
+    assert worker.UNHELD_STARTS in start.instructions
+    for path in {str(its), its.as_posix()}:
+        assert start.limits.unasked(f'cat "{path}"') and start.limits.unasked(f'sed -n 1,30p "{path}"')
+    assert not start.limits.unasked(f'cat "{its.parent / "other.html"}"')
+
+
+@pytest.mark.parametrize("role", ["builder", "reviewer"])
+def test_a_shut_file_stays_shut_in_each_way_to_read(start, tree, role):
+    (tree / "deep").mkdir(exist_ok=True)
+    (tree / "deep" / "credentials.json").write_text("made up")
+    (tree / ".env").write_text("made up")
+    unasked = start(role).limits.unasked
+    for file in (".env", "deep/credentials.json", "deep/.env", "./deep/../.env"):
+        for command in (f"cat {file}", f"sed -n 1,3p {file}", f'grep -n "a\\|b" {file}', f"find {file}", f"sed -n 1,3p till.py {file}"):
+            assert not unasked(command), command
+    assert unasked("sed -n 1,3p till.py deep/a.py")
 
 
 def test_says_what_is_not_held(monkeypatch):

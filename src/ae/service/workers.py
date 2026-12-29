@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -216,11 +216,10 @@ class Worker:
             gets.append(sessions.Tool(
                 "tick", "Say that you're done with one of the findings you were given, right after you are. Then go on.",
                 worker.TICK, job.ticks, "ticks", "finding"))
-        start = _start(job, temporary, *gets)
+        start = _start(job, temporary, *gets, held=not tool.no_sandbox())
         if job.design:
-            its = temporary.resolve() / DESIGN  # each try has a copy of its own, so no agent before it can have changed this one
+            (its,) = start.limits.may_read  # each try has a copy of its own, so no agent before it can have changed this one
             its.write_bytes(job.design)
-            start = replace(start, limits=replace(start.limits, may_read=(*start.limits.may_read, its)))
             self._first = f"{job.asked}\n\n{going.where_design_is(str(its))}"
         with self._lock:
             if self._ending:
@@ -343,7 +342,8 @@ class Worker:
 # What it starts with.
 
 
-def _start(job: Job, temporary: Path, *gets: sessions.Tool) -> sessions.Start:
+def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -> sessions.Start:
+    """`held` is whether the tool has a sandbox on this system."""
     folder = job.folder.resolve()
     writes, keeps = _places(folder) if job.role == worker.BUILDER else ((), ())
     # Its folder, and for a reviewer in a copy also the worktree, where links in the copy lead.
@@ -372,18 +372,22 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool) -> sessions.Start:
         localhost=job.role == worker.BUILDER,  # as a project's tests can start a server and talk to it
     )
 
+    handed = (temporary.resolve() / DESIGN,) if job.design else ()
+    # It can write such a path with either slash. Both are the same to Windows, and there's one kind elsewhere.
+    called = [name for one in handed for name in (str(one), one.as_posix())]
+
     def unasked(command: str) -> bool:
-        return worker.needs_no_yes(job.role, command, job.standing, lambda place: box.may_read(folder / place))
+        return worker.needs_no_yes(job.role, command, job.standing, lambda place: box.may_read(folder / place), called)
 
     never = worker.never(job.role, job.merges)
     back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges), tools=gets,
+        instructions=worker.told(job.role, job.network, job.merges, held), tools=gets,
         limits=sessions.Limits(
             edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
-            runs=job.role != worker.DESIGNER),
+            runs=job.role != worker.DESIGNER, may_read=handed),
         env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
              **_found_first(job.python_path)},
         without=[name for name in back if not worker.is_a_proxy(name)],
