@@ -245,6 +245,8 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 
 **Type "/" to see the commands**, each with what it does.
 
+**The lead answers in about five lines.** "/more", or just "more", gives the rest of its last answer. Something that's wrong, or that only you can decide, is in the short answer too.
+
 **Nothing is built in a project until you switch work on there**, each by itself. [Your first piece of work](first-work.md) goes through it from the start. The lead looks up how a fresh copy is got ready and checked, and asks you. Before your yes you see those commands, what the checks leave out, whether work leaves this laptop, what holds an agent, and who may still be open in a terminal. A yes that you write in the talk doesn't count, only the button does. "work: on" beside the project's name shows it again, and switches it off.
 
 **`ae` tries those commands once, before anyone builds.** It does so on your main branch, in a folder beside the project that goes away afterwards, and with the same sandbox as later. Until that has passed no new work begins, unless you say to use them as they are. They're kept with the project, so no piece of work can bring others. To change them, ask the lead: you're asked again, and work that has begun keeps what you approved for it. Only if work is to stay on this laptop from then on, what was agreed for GitHub waits until the lead proposes it again.

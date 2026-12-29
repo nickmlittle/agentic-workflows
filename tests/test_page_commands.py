@@ -35,7 +35,7 @@ const picked = () => list.querySelectorAll('li').filter((el) => el.attrs['aria-s
 const open = () => (list.hidden ? null : options().length ? [options().join(' '), picked()] : list.textContent);
 const hinted = () => $$('keys').querySelector('#hint').textContent;
 """
-ALL = "/where /refine /fresh"
+ALL = "/where /more /refine /fresh"
 
 
 def play(scenario, setup="", **given):
@@ -70,21 +70,21 @@ def test_each_says_what_it_does_and_fresh_says_what_is_kept():
     assert list(listed) == ALL.split() and all(words.endswith(".") for words in listed.values())
     for kept in ("Everything said so far stays", "your decisions", "the open tickets", "the last messages", "look up the rest"):
         assert kept in listed["/fresh"]
-    assert below == ["/where where things stand", "/refine go through the backlog", "/fresh start a new lead"]
+    assert below == ["/where things stand", "/more of the answer", "/refine the backlog", "/fresh lead"]
 
 
 def test_up_and_down_choose_and_go_round():
     got = play("""
         await type('/');
-        for (const name of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) out.push([await key(name), picked()]);
+        for (const name of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) out.push([await key(name), picked()]);
         await type('/r'); out.push(picked());
     """)
-    assert got == [[True, "/refine"], [True, "/fresh"], [True, "/where"], [True, "/fresh"], "/refine"]
+    assert got == [[True, "/more"], [True, "/refine"], [True, "/fresh"], [True, "/where"], [True, "/fresh"], "/refine"]
 
 
 @pytest.mark.parametrize("name", ["Enter", "Tab"])
 def test_enter_and_tab_take_the_marked_one_at_once(name):
-    assert play(f"await type('/'); await key('ArrowDown'); out.push(await key({name!r}), posts, box.value, open());") == [
+    assert play(f"await type('/r'); out.push(await key({name!r}), posts, box.value, open());") == [
         True, ["say: Let's refine the backlog."], "", None]
 
 
@@ -92,11 +92,19 @@ def test_a_press_takes_that_one_and_so_does_the_pages_own_enter():
     """The keyboard stays in the box, or the list would be gone before the press counts."""
     got = play("""
         await type('/'); const e = event(''); $$('line').onmousedown({ ...e, target: list, preventDefault() { out.push('stays'); } });
-        list.querySelectorAll('li')[2].onclick(); await settle(); out.push([...posts], box.value, open());
+        list.querySelectorAll('li')[3].onclick(); await settle(); out.push([...posts], box.value, open());
         await type('/w'); $$('line').onmousedown({ target: $$('send'), preventDefault() { out.push('stays'); } });
         $$('line').requestSubmit(); await settle(); out.push(posts, box.value);
     """)
     assert got == ["stays", ["fresh"], "", None, "stays", ["fresh", "say: Where do things stand?"], ""]
+
+
+def test_more_asks_for_the_rest_of_the_answer_from_the_row_and_the_box():
+    got = play("""
+        $$('keys').querySelectorAll('button')[1].onclick(); await settle();
+        await type('/more'); await key('Enter'); out.push(posts, box.value);
+    """)
+    assert got == [["say: Give me the rest of your last answer."] * 2, ""]
 
 
 ASKED = """
@@ -142,13 +150,13 @@ def test_escape_closes_it_and_leaves_what_is_written():
         await key('Escape'); $$('back').onclick(); location.hash = '#talk'; $$('tree').querySelector('.lead').onclick(); await settle(); await type('/w'); out.push(open());
     """)
     assert got == [True, None, "/f", [], None, False, False, False,
-                   "There's no /fr. There's /where, /refine, /fresh.", "/fr", [ALL, "/where"], ["/where", "/where"]]
+                   "There's no /fr. There's /where, /more, /refine, /fresh.", "/fr", [ALL, "/where"], ["/where", "/where"]]
 
 
 def test_with_nothing_found_enter_does_what_it_did():
     got = play("await type('/x'); out.push(await key('ArrowDown'), await key('Tab')); await key('Enter'); "
                "out.push(open(), hinted(), box.value, posts);")
-    assert got == [False, False, None, "There's no /x. There's /where, /refine, /fresh.", "/x", []]
+    assert got == [False, False, None, "There's no /x. There's /where, /more, /refine, /fresh.", "/x", []]
 
 
 def test_keys_that_mean_something_else_are_left_alone():
@@ -254,14 +262,14 @@ def test_a_screen_reader_is_told_of_the_list_and_of_the_marked_one():
         await key('ArrowDown'); out.push(at());
         await type('/f'); out.push(at()); await type('/fx'); out.push(at()); await type(''); out.push(at());
     """)
-    several = "3 commands. Up and down choose, Enter takes one."
-    assert got == [["commandlist", "/where", several], "listbox", ["option"] * 3, ["commandlist", "/refine", several],
+    several = "4 commands. Up and down choose, Enter takes one."
+    assert got == [["commandlist", "/where", several], "listbox", ["option"] * 4, ["commandlist", "/more", several],
                    ["commandlist", "/fresh", "1 command. Enter takes it."],
                    ["", "", "No command begins with /fx."], ["", "", ""]]
 
 
 def test_a_draft_stays_when_a_command_below_the_box_is_pressed():
-    got = play("await type('Mind the email'); $$('keys').querySelectorAll('button')[2].onclick(); await settle(); "
+    got = play("await type('Mind the email'); $$('keys').querySelectorAll('button')[3].onclick(); await settle(); "
                "out.push(posts, box.value);")
     assert got == [["fresh"], "Mind the email"]
 
