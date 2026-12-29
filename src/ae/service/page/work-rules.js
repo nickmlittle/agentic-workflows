@@ -332,10 +332,13 @@ function testsOf(work) {
   if (!commandOf(work)) return [];
   const { stages } = work, now = current(work), mains = [];
   const built = stages.filter(builds).map((after) => ({ id: `tests after ${after.name}`, after, runs: [], now: false }));
+  // Work that was there already is tested as it came, while the first reviewer reads it.
+  const came = stages[0].name !== 'build' && work.task.agreed.branch ? { id: 'tests as it came', came: true, after: null, runs: [], now: false, besideNext: stages[0] } : null;
   // One that was skipped halfway may have made something too.
   const whose = ({ stage, sha, at, made }) => {
     const from = stages.findIndex((one) => one.id === at), its = built.findLast((one) => (one.after.state !== 'skipped' || triesOf(work, one.after).length) && stages.indexOf(one.after) <= from);
     if (its && !(stageOf(work, stage)?.plan.role === 'ae' && its.after.sha !== sha)) return its;
+    if (!its && came && (stageOf(work, stage)?.plan.role !== 'ae' || sha === work.task.agreed.branch.sha)) return came;
     let main = mains.find((one) => one.sha === sha);
     if (!main) mains.push(main = { id: `tests with main ${mains.length + 1}`, after: null, sha, before: stages.find((one, i) => one.state !== 'skipped' && (i > from || !one.began || Date.parse(one.began) >= Date.parse(made))) || stages.at(-1), runs: [], now: false });
     return main;
@@ -345,10 +348,10 @@ function testsOf(work) {
     const last = work.attempts.at(-1), at = stageOf(work, last?.stage)?.id || now.id, there = work.evidence.findLast((one) => one.kind === 'look' || one.kind === 'main' && one.passed);
     Object.assign(whose({ stage: now.id, sha: there?.sha, at }), { now: true, at, on: there?.sha });
   }
-  return [...built, ...mains];
+  return [...(came ? [came] : []), ...built, ...mains];
 }
 function testsStep(work, its, down) {
-  const { after, runs } = its, last = runs.at(-1), step = { id: its.id, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed && !one.data.cut).length, why: '', sha: its.on || last?.sha || '' };
+  const { after, runs, came } = its, last = runs.at(-1), step = { id: its.id, came, kind: 'tests', name: 'Tests', after, runs, last, fails: runs.filter((one) => !one.passed && !one.data.cut).length, why: '', sha: its.on || last?.sha || '' };
   if (its.now) return { ...step, how: down ? 'cut' : work.checking ? 'going' : 'turn', why: work.checking ? '' : waitsIn(work, true) };
   if (last && !(after?.state === 'done' && after.sha !== last.sha)) return { ...step, how: last.passed ? 'done' : last.data.cut ? 'halfway' : 'failed' };
   const before = after && work.stages.slice(0, work.stages.indexOf(after)).findLast((one) => builds(one) && one.state === 'done');
@@ -389,7 +392,7 @@ export function stepNow(work, columns) {
 }
 export const besideOf = (columns, step) => columns.find((one) => one.some((each) => each.id === step.id))?.find((each) => each.id !== step.id);
 /** What a step is called where it stands by itself. */
-export const called = (step) => (step.kind !== 'tests' ? step.name : step.after ? `Tests, after ${theStage(step.after)}` : 'Tests, with what\'s new on main');
+export const called = (step) => (step.kind !== 'tests' ? step.name : step.after ? `Tests, after ${theStage(step.after)}` : step.came ? 'Tests, as it came' : 'Tests, with what\'s new on main');
 const theStage = (stage) => (stage.name === 'final fixes' ? 'the final fixes' : /^fixes /.test(stage.name) ? 'those fixes' : /^changes /.test(stage.name) ? 'what you wanted' : `the ${small(nameOf(stage.name))}`);
 /** How long whoever did a stage was at it, without the time in between. */
 export const spent = (work, stage) => triesOf(work, stage).reduce((sum, one) => sum + (one.ended && one.state !== 'going' ? secsOf(one.began, one.ended) : 0), 0);
@@ -474,10 +477,15 @@ export const quiet = (decision, work) => decision.kind === 'folder' || decision.
 /** Who asks. A worker's question comes in its own conversation. */
 export const whoAsks = (decision, attempt) => (attempt ? `the ${attempt.role}` : ['merge', 'held', 'skip', 'folder'].includes(decision.kind) ? 'ae' : 'the lead');
 
+/** The branch that's taken up, if the work is there already. */
+const takesUp = ({ agreed, workflow }) => (agreed?.branch && workflow?.[0].name !== 'build' ? agreed.branch : null);
+const MOVED = /^The branch .+ has changed: /; // since they approved it, as `workflow.why_not_take` says it
+const commitsOf = ({ name, sha, commits }) => `${name}, as it is in commit ${short(sha)}, with its ${many(commits, 'commit')}`;
+
 /** The question in one line. */
 export function headOf(decision, work, tools) {
   const { kind, about } = decision;
-  if (kind === 'work') return fromDesign(decision) ? `Build ${which(fromDesign(decision))} of "${fromDesign(decision).name}"?` : `Build "${about.title}"?`;
+  if (kind === 'work') return fromDesign(decision) ? `Build ${which(fromDesign(decision))} of "${fromDesign(decision).name}"?` : takesUp(about) ? `Take up the branch ${takesUp(about).name} for "${about.title}"?` : `Build "${about.title}"?`;
   if (kind === 'merge') return about.fits ? `Merge "${work?.task.title ?? ''}"?` : `"${work?.task.title ?? ''}" can't be merged as it is`;
   if (kind === 'folder') return 'Its folder is still there';
   if (kind === 'held' && work) return heldHead(decision, work, tools);
@@ -487,6 +495,7 @@ export function headOf(decision, work, tools) {
 function heldHead(decision, work, tools) {
   const stage = current(work), name = isDesign(work) ? 'designer' : small(nameOf(stage.name)), tool = TOOL[stage.plan.tool], why = whyHeld(decision, work, tools), times = NUMBERS[Number(/^It failed (\d+)/.exec(decision.about.why)?.[1])] || 'several';
   if (isDesign(work) && !['signed out', 'missing'].includes(why)) return 'The designer couldn\'t finish';
+  if (MOVED.test(decision.about.why)) return `The branch for "${work.task.title}" has changed. What now?`;
   return {
     'signed out': `${tool} is signed out, so the ${name} can't ${triesOf(work, stage).length > 1 ? 'go on' : 'start'}`, missing: `${tool} isn't on this laptop, so the ${name} can't start`,
     failed: failures(work, stage).length ? `The tests failed ${times} times. What now?` : `The ${name} failed ${times} times. What now?`,
@@ -514,7 +523,7 @@ export function heldAsks(decision, work, tools = []) {
     why, options, head: heldHead(decision, work, tools), exact: why === 'failed' && bad.length ? bad.at(-1).out : '', broken: why === 'failed' && bad.length ? brokenIn({ data: { said: bad.at(-1).out } }) : [],
     text: why === 'signed out' ? `Type \`${sign}\` in a terminal and sign in there. ae never sees your password.` : why === 'missing' ? tool.install : why === 'failed' && bad.length ? (role === 'builder' ? 'The builder said each time that it was done. ae\'s own run says it isn\'t.' : 'ae ran them itself.') : about,
     note: ['signed out', 'missing'].includes(why) ? `${before ? `The ${small(nameOf(before.name))} is finished${roleOf(before) === 'builder' && sawFor(work, before.sha)?.passed ? ' and checked' : ''}. ` : ''}Nothing is lost while it waits.` : '',
-    own: role && decision.options.some((one) => one.id === 'again') && ['failed', 'unfinished', 'other'].includes(why) ? { id: 'again', name: `Tell the ${role} something`, label: 'What it should know. It then tries once more', go: 'Send it, and try again' } : null,
+    own: role && !MOVED.test(about) && decision.options.some((one) => one.id === 'again') && ['failed', 'unfinished', 'other'].includes(why) ? { id: 'again', name: `Tell the ${role} something`, label: 'What it should know. It then tries once more', go: 'Send it, and try again' } : null,
   };
 }
 
@@ -642,20 +651,25 @@ const isUnused = (decision, work) => work.decisions.slice(work.decisions.findInd
 
 /** What an agreement says about who does what: a row for the builder and one for each review. */
 export function whoDoes(workflow) {
-  const plan = (name) => workflow.find((one) => one.name === name);
-  return [['build', 'builder', 'Build and fix', 'In a folder of its own.'], ['first review', 'first review', 'First review', 'Only reads. Another kind of AI than the builder.'], ['second review', 'second review', 'Second review', 'Another new one. Only reads.']]
-    .filter(([name]) => plan(name)).map(([name, role, label, words]) => ({ role, label, tool: plan(name).tool, model: plan(name).model, words: name !== 'build' && plan(name).tool === plan('build')?.tool ? 'New to the work, but the same kind of AI as the builder. It may miss the same things.' : words }));
+  const plan = (name) => workflow.find((one) => one.name === name), makes = plan('build') ? 'build' : 'fix';
+  return [[makes, 'builder', makes === 'build' ? 'Build and fix' : 'Fix what they find', 'In a folder of its own.'], ['first review', 'first review', 'First review', 'Only reads. Another kind of AI than the builder.'], ['second review', 'second review', 'Second review', 'Another new one. Only reads.']]
+    .filter(([name]) => plan(name)).map(([name, role, label, words]) => ({ role, label, tool: plan(name).tool, model: plan(name).model, words: name !== makes && plan(name).tool === plan(makes)?.tool ? 'New to the work, but the same kind of AI as the builder. It may miss the same things.' : words }));
 }
 export const labelOf = ({ tool, model }) => `${TOOL[tool] || tool}, ${!model || model === 'auto' ? 'its usual model' : first(model)}`;
 export const toolName = (tool) => TOOL[tool] || tool;
 /** How many reviews there are, and why. The lead's word decides it, so the owner sees that before their yes. */
 const SENSITIVE = 'money, data, security, sign-in or a live system';
-export function reviewsOf({ sensitive }) {
+export function reviewsOf({ sensitive, branch }) {
+  if (branch) return `It goes on from the branch ${commitsOf(branch)}. ae works on a branch of its own that begins there, and leaves that one alone. ${reviewsOf({ sensitive })}`;
   if (sensitive === false) return `One review if it finds nothing to fix, as the lead says that this doesn't touch ${SENSITIVE}. If it does, tell the lead: then there are always two.`;
   return `Always two reviews, as the lead ${sensitive ? `says that this touches ${SENSITIVE}, or may` : `didn't say whether this touches ${SENSITIVE}`}.`;
 }
 /** The same for several in one question, in one line. Empty if each always has two. */
 export function reviewsOfAll(abouts) {
+  const there = abouts.filter(takesUp).map(({ title, agreed }) => `"${title}" is there already: the branch ${commitsOf(agreed.branch)}.`).join(' ');
+  return [there, onlyOne(abouts)].filter(Boolean).join(' ');
+}
+function onlyOne(abouts) {
   const some = abouts.filter((one) => one.agreed.sensitive === false), one = some.length === 1;
   if (!some.length) return '';
   const all = some.length === abouts.length, whose = all ? 'Each has' : `${and(some.map(({ title }) => `"${title}"`))} ${one ? 'has' : 'have'}`;
@@ -663,6 +677,7 @@ export function reviewsOfAll(abouts) {
 }
 export function whoLine(workflow, { sensitive } = {}) {
   const [build, one, two] = whoDoes(workflow).map(({ tool }) => toolName(tool));
+  if (!workflow.some(({ name }) => name === 'build')) return `Nobody builds it, as it's there already. ${sensitive === false ? `${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.` : one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`} ${build} fixes what they find.`;
   if (sensitive === false) return `${build} builds it. ${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.`;
   return `${build} builds it. ${one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`}`;
 }

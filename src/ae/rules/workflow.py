@@ -49,6 +49,8 @@ AS_OF = "as_of"  # how much had happened with a design as it was proposed to bui
 SENSITIVE = "sensitive"
 LEFT_OUT = ("The first review found nothing to fix, and the lead says that this doesn't touch money, data, security, sign-in or "
             "a live system.")
+# A branch that was there already, with work that ae takes up: its name, its last commit, and how many commits it has that main hadn't.
+BRANCH = "branch"
 DRAWN = "drawn"  # designs that this was to be built from before, each by its talk and its name. The store adds that
 REPAIRS = 2  # in a row, before the owner is asked
 LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
@@ -97,16 +99,17 @@ def _fix(name: str) -> dict[str, Any]:
     return _stage(name, BUILDER, ["agreed", "findings"], ["clean", "checks", "answered"])
 
 
-def plan(agents: Mapping[str, Mapping[str, str]]) -> list[dict[str, Any]]:
+def plan(agents: Mapping[str, Mapping[str, str]], there: bool = False) -> list[dict[str, Any]]:
     """The stages, with the AI tool, model and effort of the builder, and of the reviewer or each review.
 
-    That's all there is to choose. So nobody, a lead included, can propose work without a review.
+    That's all there is to choose. So nobody, a lead included, can propose work without a review. What's `there` already,
+    on a branch that ae takes up, isn't built first.
     """
     if BUILDER not in agents or set(agents) - {BUILDER} not in ({REVIEWER}, set(REVIEWS)):
         raise AeError(f"Say which AI tool and model it is for each of these: {', '.join(AGENTS)}.")
     first, second = REVIEWS
     stages = [
-        _build("build"), _review(first), _fix(FIX), _review(second), _fix("final fixes"),
+        *(() if there else [_build("build")]), _review(first), _fix(FIX), _review(second), _fix("final fixes"),
         _stage("done", AE, ["approval"], ["merged"]),
     ]
     return [_with_agent(one, agents) for one in stages]
@@ -253,7 +256,52 @@ def why_not_agreed(agreed: Row) -> str:
         return "Say with true or false whether it touches money, data, security, sign-in or a live system. If you aren't sure, it's true."
     if agreed.get("lands") not in LANDS:
         return f"Say where it lands: {' or '.join(LANDS)}."
+    if BRANCH in agreed:
+        return _why_not_taken_up(agreed[BRANCH], agreed)
     return ""
+
+
+def _why_not_taken_up(its: Any, agreed: Row) -> str:
+    known = isinstance(its, Mapping) and _says(its.get("name")) and is_commit(its.get("sha")) and type(its.get("commits")) is int
+    if not known or its["commits"] < 1:
+        return "Say which branch is taken up, with its last commit and how many it has that aren't there yet."
+    return "Work is taken up from a branch or built from a design, and not both." if agreed.get("design") else ""
+
+
+def is_there(task: Row) -> bool:
+    """Whether what's proposed is built already, on a branch that ae takes up. Once that has begun, what's agreed anew is
+    built like any other work."""
+    return BRANCH in task["agreed"] and not task["base"]
+
+
+def branch_told(its: Row) -> str:
+    """The branch that's taken up, by all that the yes is for."""
+    count = its["commits"]
+    return f"the branch {its['name']}, as it is in commit {its['sha'][:12]}, with its {'one commit' if count == 1 else f'{count} commits'}"
+
+
+def why_not_take(work: Work, now: str, newer: int) -> str:
+    """Why ae doesn't begin at the commit that was agreed: the branch isn't there any more. `now` is its last commit, if there
+    is one, and `newer` how many came on top. What's newer is never taken without a yes. Once the owner had it carry on, knowing
+    this, it begins at what they had approved."""
+    its = work.task["agreed"][BRANCH]
+    if now == its["sha"]:
+        return ""
+    where = "isn't there any more" if not now else f"is at commit {now[:12]} now, " + (
+        "without that one" if not newer else "one commit further" if newer == 1 else f"{newer} commits further")
+    why = f"{_moved(its)}: you approved it as it was in commit {its['sha'][:12]}, and it {where}."
+    knew = any(
+        one["kind"] == HELD and one["choices"] == [AGAIN] and one["about"]["version"] == work.task["version"] and why in one["about"]["why"]
+        for one in work.decisions)
+    return "" if knew else why
+
+
+def _moved(its: Row) -> str:
+    return f"The branch {its['name']} has changed"
+
+
+def _has_moved(work: Work) -> bool:
+    return is_there(work.task) and work.task["held"].startswith(_moved(work.task["agreed"][BRANCH]))
 
 
 def why_not_more_designs(unfinished: int, since: int) -> str:
@@ -555,6 +603,8 @@ def question(work: Work, kind: str) -> str:
     title = work.task["title"]
     if kind == WORK and (design := work.task["agreed"].get("design")):
         return f"Build {designs.which(design)}, for {title}?"
+    if kind == WORK and is_there(work.task):
+        return f"Take up {branch_told(work.task['agreed'][BRANCH])}, for {title}?"
     if kind == WORK:
         return f"Start this work: {title}?"
     if kind == SKIP:
@@ -575,6 +625,8 @@ def question(work: Work, kind: str) -> str:
         clashed = f"{', '.join(one['files'])} clashed with it" if one["files"] else "the checks failed with it"
         said.append(f"Main had moved on, and {clashed}. An agent repaired that.")
     said = [*_told_of_secrets(now.get("secrets", ())), *said]
+    if BRANCH in work.task["agreed"]:
+        said.append(f"It was taken up from {branch_told(work.task['agreed'][BRANCH])}.")
     if not now["checked"]:
         said.append("The project has no checks, so ae checked nothing.")
     if not _reviewed(work)[1]:
@@ -605,7 +657,7 @@ def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, A
     if kind == WORK and (design := work.task["agreed"].get("design")):
         return [{"id": YES, "label": f"Build version {design['version']}"}, {"id": CHANGE, "label": "Change something first"}, {"id": NO, "label": "Not yet"}]
     if kind == WORK:
-        return [{"id": YES, "label": "Yes, start it"}, {"id": CHANGE, "label": "Change something first"}, no]
+        return [{"id": YES, "label": "Yes, take it up" if is_there(work.task) else "Yes, start it"}, {"id": CHANGE, "label": "Change something first"}, no]
     if kind == SKIP:
         return [{"id": YES, "label": "Yes, skip it"}, no]
     if kind == HELD:
@@ -633,6 +685,10 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = [{"id": AGAIN, "label": on}]
     if plan["role"] == AE and next_step(work).do != FINISH and _said_yes(work):
         found[0]["detail"] = "It's merged then, as you said yes to that. If you write anything, you're asked again first."
+    if _has_moved(work):
+        found[0]["detail"] = f"It begins at commit {work.task['agreed'][BRANCH]['sha'][:12]}, as you approved. What came after that isn't in it."
+    if is_there(work.task):  # it hasn't begun, so another tool would change nothing about that
+        ways = ()
     if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
         found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
                       "The whole piece of work, from now on. The agent goes on where it was."})
@@ -1332,6 +1388,8 @@ def _not_committed(work: Work) -> str:
     with what it left, as ae commits that itself."""
     if is_design(work.task):
         return work.look["data"].get("why") or "ae couldn't take what's there."
+    if work.look["data"].get("rewritten"):
+        return work.look["data"]["why"]
     where = f" in {work.task['worktree']}" if work.task["worktree"] else ""
     return f"There are changes that aren't committed{where}. {work.look['data'].get('why') or ''}".strip()
 

@@ -155,10 +155,13 @@ def why_not_as_it_is(work: workflow.Work) -> str:
 
 
 def why_a_press(agreed: Row, switch: Row) -> str:
-    """Why work takes the owner's own press all the same: it's built from a design, or it would go somewhere that they
-    haven't switched work on for."""
+    """Why work takes the owner's own press all the same: it's built from a design, it takes up a branch, or it would
+    go somewhere that they haven't switched work on for."""
     if agreed.get("design"):
         return ("Building a design always takes the owner's press, on the page that has that version and all its words. Leave `yes` out, and "
+                "they're asked.")
+    if workflow.BRANCH in agreed:  # it can have commits by now that they hadn't heard of as they wrote
+        return ("Taking up a branch always takes the owner's press, as that names its last commit and how many come with it. Leave `yes` out, and "
                 "they're asked.")
     on = switch["about"]
     if agreed["into"] == on["into"] and agreed["lands"] in ("laptop", on["lands"]):

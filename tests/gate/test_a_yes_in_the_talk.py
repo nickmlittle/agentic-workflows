@@ -202,6 +202,20 @@ def test_what_leaves_the_laptop_or_goes_elsewhere_still_takes_a_press(talk, home
     assert workflow.approved(talk.works[0])
 
 
+def test_a_branch_takes_a_press_as_it_can_have_more_commits_than_they_knew_of(talk):
+    talk.rips()
+    said = talk.says("Take up my branch, those three commits")
+    its = {**AGREED, "branch": {"name": "old-gate", "sha": "a" * 40, "commits": 4}}
+    refused(talk, said, talk.piece(agreed=its), why="Taking up a branch always takes the owner's press")
+    (task,) = talk.store.propose_together(talk.chat, [talk.piece(agreed=its)])
+    with pytest.raises(AeError, match="press"):
+        talk.store.start_on(task["id"], talk.says("Yes"))
+    (asked,) = [one for one in talk.store.state()["decisions"] if one["state"] == "open"]
+    assert "commit aaaaaaaaaaaa, with its 4 commits" in asked["question"]
+    talk.store.answer(asked["id"], ["yes"])
+    assert workflow.approved(talk.works[0])
+
+
 def test_a_yes_to_work_that_is_asked_about_answers_exactly_that(talk):
     talk.rips()
     (task,) = talk.store.propose_together(talk.chat, [talk.piece()])
