@@ -1262,18 +1262,36 @@ select:hover { border-color: var(--ink); }
 @media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
 
 /* Whether work can be built in a project: its button beside the name, and the panel above the box */
-#switch, #reads { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-#switch:hover, #reads:hover { color: var(--ink); }
+#switch, #reads, #protos { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#switch:hover, #reads:hover, #protos:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#building, #folders { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
-#building .stagehead, #folders .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
-#building .stagehead h3, #folders .stagehead h3 { font: 700 16px/24px var(--ui); }
+#building, #folders, #prototypes { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
+#building .stagehead, #folders .stagehead, #prototypes .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#building .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3 { font: 700 16px/24px var(--ui); }
 #building .sec { margin-top: 14px; }
 #building .do { margin-top: 14px; }
 #folders .opened { margin: 10px 0; }
 #folders .opened li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 2ch; padding: 6px 0; }
 #folders .opened code { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 699px) { #reads span { display: none; } #switch, #reads { min-height: 44px; font-size: 13px; } }
+@media (max-width: 699px) { #reads span { display: none; } #switch, #reads, #protos { min-height: 44px; font-size: 13px; } }
+
+/* The prototypes of a project */
+#prototypes h4 { margin: 12px 0 0; font: 700 14px/22px var(--ui); }
+#prototypes details { margin-top: 12px; }
+.protos li { display: flex; align-items: center; justify-content: space-between; gap: 0 2ch; border-bottom: 1px solid var(--fill); }
+.protos .plain { flex: none; color: var(--quiet); font-size: 14px; }
+.proto { flex: 1; display: grid; gap: 1px; min-width: 0; min-height: 44px; padding: 7px 0; overflow-wrap: anywhere; }
+.proto b { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.proto:hover:not(:disabled) b { text-decoration-color: var(--ink); text-decoration-thickness: 2px; }
+.proto small { color: var(--quiet); font: var(--small); }
+@media (max-width: 699px) {
+  .protos .plain { min-height: 44px; } #protos { min-height: 44px; font-size: 13px; }
+  /* There's no room for these beside the name, so they get a line of their own */
+  #head:has(#protos:not([hidden])) { flex-wrap: wrap; }
+  #head:has(#protos:not([hidden]))::after { content: ""; order: 1; flex-basis: 100%; }
+  #head:has(#protos:not([hidden])) h2 { flex: 1; }
+  #head:has(#protos:not([hidden])) :is(#switch, #protos, #reads) { order: 2; margin-top: -8px; }
+}
 
 /* Designs in the talk */
 .tag { margin-inline-start: 1.2ch; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--quiet); font: 400 13px/18px var(--ui); white-space: nowrap; }

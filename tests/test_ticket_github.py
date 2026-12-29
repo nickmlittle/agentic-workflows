@@ -41,6 +41,24 @@ class TestGitHubInSmallPages(StoreContract):
 # Reading
 
 
+def test_every_open_ticket_comes_with_its_comments_in_one_go(store, github):
+    first, second, done = (store.new(tickets.Draft(title)).id for title in ("One", "Two", "Three"))
+    store.comment(first, "Said")
+    store.comment(done, "Built")
+    store.set_status(done, "done")
+    github.calls.clear()
+    found = {one.id: [said.text for said in one.comments] for one in store.open_with_comments()}
+    assert found == {first: ["Said"], second: []} and len(github.calls) == 1
+
+
+def test_a_ticket_with_more_comments_than_come_in_one_go_has_them_all(store, github):
+    ticket = store.new(tickets.Draft("One")).id
+    for number in range(102):  # GitHub gives 100 at most
+        store.comment(ticket, f"Comment {number}")
+    one, = store.open_with_comments()
+    assert [said.text for said in one.comments] == [f"Comment {number}" for number in range(102)]
+
+
 def test_an_issue_written_by_hand_can_be_read(store, github):
     issue = github.add(
         "By hand",
