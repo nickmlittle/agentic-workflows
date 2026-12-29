@@ -169,6 +169,18 @@ class TestClaude(SessionContract):
         assert "“in/server.pem”" in agent.one("power ls | cat", "asks").note
         assert not [event for event in agent.turn("look ls | cat") if event.kind == "asks"]
 
+    def test_a_question_says_which_folder_a_command_begins_in(self, open, folder):
+        """A `cd` before it can last. Without the hook nobody says so."""
+        (folder / "in").mkdir()
+        (folder / ".env").write_text("KEY=made-up", encoding="utf-8")
+        agent = open(limits=sessions.Limits(edits=False, secrets_in=(folder,)))
+        assert agent.one("look grep -r KEY .", "asks").begins == str(folder.resolve())
+        agent.turn("go in")
+        asks = agent.one("look grep -r KEY ..", "asks")
+        assert (asks.begins, asks.where, asks.usual) == (str((folder / "in").resolve()), "", True)
+        agent.session.stop()
+        assert open(limits=sessions.Limits(edits=False)).one("run ls", "asks").begins == ""
+
     def test_its_rules_name_each_shut_file_as_it_is_and_what_is_in_a_shut_folder(self, open, folder):
         there = folder / "a [b] c"
         (there / "secrets").mkdir(parents=True)
