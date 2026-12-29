@@ -733,6 +733,7 @@ def why_not_this_design(work: Work) -> str:
     return ASKED_ANEW
 
 
+CHANGED_JUST_NOW = "What was agreed changed just as someone was about to begin on it."  # they begin on what's agreed now
 ASKED_ANEW = "Something happened with its design since this was asked, so you're asked again."
 
 

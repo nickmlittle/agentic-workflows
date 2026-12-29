@@ -665,7 +665,7 @@ class Works:
                 traceback.print_exc()
                 error = AeError(f"Something went wrong in ae: {error}")
             # Switched off in the middle of it. That's nothing wrong with the work, which goes on once it's on again.
-            elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED) or not workflow.may_go_on(self.store.work(task)):
+            elif str(error) in (workflow.OFF_HERE, workflow.BEING_TRIED, workflow.CHANGED_JUST_NOW) or not workflow.may_go_on(self.store.work(task)):
                 return True
             elif workflow.why_not_this_design(self.store.work(task)):
                 return True  # its design was dropped or changed just before it began, so the yes was for something else
@@ -889,7 +889,7 @@ class Works:
         asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         chosen = work.task["agreed"].get("design")
         design = designs.read(self.store, chosen["set"], chosen["key"]) if chosen else b""  # or nobody begins
-        attempt = self.store.start(task, work.sha, before)
+        attempt = self.store.start(task, work.sha, before, told=workflow.code_of(work.task))
         agent = Agent(self, work, attempt, asked, [one["id"] for one in waiting], [one["id"] for one in answers])
         with self._new:
             lane.agent = agent

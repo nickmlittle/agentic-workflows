@@ -73,6 +73,47 @@ def test_three_small_things_in_one_message_are_three_tickets_and_three_agents_wi
     assert not [text for text in lead.got if "made your ticket changes" in text]
 
 
+def test_do_them_all_with_designs_of_a_thought_open_takes_one_word_more_from_the_lead_and_no_press(office, chat, lead):
+    """The designs have nothing to do with the three. ae can't know that, so it says exactly what to add, and the second
+    try starts all of them."""
+    rips(office)
+    a_thought(office, chat)
+    yes = says(office, chat, lead, "Here are three small things, do them all")
+    given = three_tickets(yes)
+    worked, told = lead.uses("propose_tickets", **given)
+    assert not worked and "“The fence”" in told and '`"designs": "none"` in each new ticket' in told and "Nothing was done" in told, told
+    assert not [one for one in office.store.state()["decisions"] if one["kind"] == "tickets"]
+    worked, told = lead.uses("propose_tickets", **{**given, "changes": [{**one, "designs": "none"} for one in given["changes"]]})
+    assert worked and all(f"made as {number}" in told for number in (2, 3, 4)), told
+    worked, told = lead.uses("propose_work", yes=yes, pieces=pieces("2", "3", "4"))  # said once is enough
+    assert worked and told.count("It begins now.") + told.count("It waits its turn.") == 3, told  # a designer has one of the places
+    assert not [one for one in office.store.state()["decisions"] if one["state"] == "open"]
+
+
+def test_do_them_all_for_tickets_from_before_the_designs_works_at_the_second_try_too(office, chat, lead):
+    rips(office)
+    yes = says(office, chat, lead, "Make tickets of these three")
+    assert lead.uses("propose_tickets", **three_tickets(yes))[0]
+    a_thought(office, chat)
+    yes = says(office, chat, lead, "Do them all")
+    worked, told = lead.uses("propose_work", yes=yes, pieces=pieces("2", "3", "4"))
+    assert not worked and '`"designs": "none"` beside its `ticket`' in told and not begun_builds(office), told
+    worked, told = lead.uses("propose_work", yes=yes, pieces=[{**one, "designs": "none"} for one in pieces("2", "3", "4")])
+    assert worked and told.count("It begins now.") + told.count("It waits its turn.") == 3, told
+    assert not [one for one in office.store.state()["decisions"] if one["state"] == "open"]
+
+
+def a_thought(office, chat):
+    """A designer is at something that has nothing to do with the rest, and that has no ticket."""
+    office.store.ask_for_designs(chat, ticket="", title="The fence", agent={"tool": "claude", "model": "big", "effort": "high"}, agreed={
+        "what": "How it looks.", "count": 1, "right": [], "checks": "", "setup": "", "repo": "shop", "into": "main", "lands": "laptop"})
+    a_moment_later()
+
+
+def begun_builds(office):
+    return [one for one in begun(office) if not workflow.is_design(one)]
+
+
 def test_what_touches_the_same_waits_and_it_is_told_for_what(office, chat, lead):
     rips(office)
     yes = says(office, chat, lead, "Do them all")

@@ -1472,16 +1472,19 @@ class Store:
                 raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
             return self._put("task", task, **place)
 
-    def start(self, task: str, sha: str, carry_on: str | None = None, ours: Row | None = None) -> Row:
+    def start(self, task: str, sha: str, carry_on: str | None = None, ours: Row | None = None, told: str = "") -> Row:
         """An attempt at the next stage, from the commit that's there. Say so here before it begins.
 
         For the last stage that's the merge. An agent's attempt has a conversation of its own.
         `carry_on` is an earlier attempt, whose conversation with the AI tool this one goes on with.
         `ours` is what ae has to say of a merge that goes by itself. Then it's kept as that, with the owner's press that lets
         it, and never as a yes of theirs to this.
+        `told` is `workflow.code_of` what the agent is about to be told. If that isn't what's agreed any more, nobody begins.
         """
         with self._change():
             work = self._work(task)
+            if told and told != workflow.code_of(work.task):
+                raise AeError(workflow.CHANGED_JUST_NOW)
             _refuse(workflow.why_not_start(work, sha, carry_on))
             stage, plan = work.stage, work.stage["plan"]
             before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
