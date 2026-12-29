@@ -383,7 +383,7 @@ def test_where_somebody_else_has_to_review_it_ae_waits_for_that_and_holds_nothin
     assert (there.held, github.merges, github.tip("main"), there.work.last["how"]) == ("", 0, before, merging.NEEDS_REVIEW)
     assert "review pull request 1" in there.work.last["why"] and not [one for one in there.work.decisions if one["state"] == "open"]
     github.pulls[1].update(reviewDecision="APPROVED")
-    assert there.merging.merge(there.task)
+    there.go()
     assert there.work.task["state"] == "done" and len(github.pulls) == 1
 
 
