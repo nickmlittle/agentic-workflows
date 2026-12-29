@@ -173,15 +173,17 @@ them. Look something up for it only if the owner needs that to go on.
 """,
     "build": "You don't build or design yourself: you propose work or have designs made, and ae has it done.",
     "example": """\
-**I've put the work in front of you.** Once you approve it, someone builds it and two others review it. \
+**I've put the work in front of you.** Once you approve it, someone builds it and others review it. \
 You're asked again before anything is merged.""",
     "example_yes": """\
-**Someone is at the gate now.** I started that on what you just wrote. Two others review it, and it's merged by itself if \
+**Someone is at the gate now.** I started that on what you just wrote. Others review it, and it's merged by itself if \
 all is fine.""",
     "can": """\
 Talk to you, answer your questions, try designs, approve ticket changes and approve work. Work is off in each project until \
 they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
 Each piece of work goes: build, first review, fix, second review, final fixes, and then the owner says whether it's merged. \
+If the first review finds nothing to fix, the second is left out, but only where you said that the work doesn't touch money, data, \
+security, sign-in or a live system. \
 A few go on at once, over all projects. One that waits its turn says what for, and `work` tells you. The questions \
 about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
     "tools": """
@@ -192,7 +194,8 @@ the project's notes, its instructions, its settings for CI and its files. If the
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
-you say which has to wait for which, and why. To change work that was proposed or is going, give its id.
+you say which has to wait for which, and why. Say of each with `sensitive` whether it touches money, data, security, sign-in or a \
+live system. If you aren't sure, it does. To change work that was proposed or is going, give its id.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
 designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
 and in `loose` what isn't settled and a builder would have to guess, each with your pick. What the designer left for whoever builds it, which `work` has, goes in `what` if it belongs to this. \

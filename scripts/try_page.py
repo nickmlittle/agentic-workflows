@@ -101,7 +101,7 @@ STATES = {
     "found": "What the first review found, while the fix is going on",
     "fixed": "The fix is done",
     "repair": "The work itself changed after your yes, and the builder repairs it",
-    "fine": "Nothing to fix, so steps are skipped",
+    "fine": "Nothing to fix, so steps are skipped, the second review too",
     "long": "A long line: you wanted something else first",
     "designer": "A designer makes three designs, and then they're there. Open recipe-box. With --still it stays at it",
     "designed": "The same, once they're there. One of them goes wrong once it runs",
@@ -200,7 +200,7 @@ FOUND = [
 SERIOUS = [{"weight": "must fix", "place": "src/packing/split.js:27", "text": "An order in two boxes says it on the first box only. The second packing "
             "list is made somewhere else, and that place doesn't know about the choice.", "fix": "Let both read it from the order."}]
 WORK = {
-    "ticket": "1", "title": "No plastic, please", "checks": "python3 check.py" if os.name != "nt" else "python check.py", "lands": "laptop",
+    "ticket": "1", "title": "No plastic, please", "checks": "python3 check.py" if os.name != "nt" else "python check.py", "lands": "laptop", "sensitive": False,
     "what": "- A tick box at the checkout, \"No plastic, please\". It's off at first.\n- The packing list says **NO PLASTIC** at the top, so that whoever "
             "packs can't miss it.\n- The order email repeats it, so that the buyer knows it was seen.",
     "right": ["Order with it ticked: the packing list says so at the top.", "Order without it: nothing is different anywhere.",
@@ -897,7 +897,7 @@ def show_from_before(folder: Path) -> None:
 
 def small_piece(title: str, id: str) -> dict:
     return {"ticket": id, "title": title, "what": f"- {title}, on every page that has it.\n- Nothing else looks different.",
-            "right": ["Open the shop, and look."]}
+            "right": ["Open the shop, and look."], "sensitive": False}
 
 
 def show_health(store, talk: str) -> None:
@@ -1115,7 +1115,7 @@ class Drives:
                 shop = tickets.open_store("harbor-shop", settings.ProjectSettings(local_main="main"))
                 self.store.propose_together(talk, [{
                     "ticket": one.id, "title": one.title, "agents": AGENTS, "agreed": {
-                        **{name: value for name, value in small_piece(one.title, "").items() if name in ("what", "right")},
+                        **{name: value for name, value in small_piece(one.title, "").items() if name in ("what", "right", "sensitive")},
                         "checks": WORK["checks"], "leaves_out": "", "lands": "laptop", "repo": "harbor-shop", "into": "main"}}
                     for one in [shop.new(tickets.Draft(title, touches=touches)) for title, touches in SMALL]])
                 self.until(lambda: len(self.open("work")) == 3, "the question")
