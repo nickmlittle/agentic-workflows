@@ -1,5 +1,7 @@
 """What a worker may do, and what it has to report."""
 
+import re
+
 import pytest
 
 from ae.rules import commands, designs, worker
@@ -191,6 +193,88 @@ def test_what_cannot_be_read_is_asked_about():
     for command in ("cat .env", 'cat ".env"', "head -5 deep/.env", "git diff -- .env", "ls; cat .env"):
         assert not worker.needs_no_yes("builder", command, may_read=may_read)
     assert worker.needs_no_yes("builder", "cat till.py", may_read=may_read)
+
+
+# 228: on Windows the owner was asked about each of these.
+@pytest.mark.parametrize("command", [
+    "sed -n 1,30p model.js", "sed -n '1,30p' model.js", "sed -n 7p model.js", 'grep -n -e "runs\\|today" model.js', 'sed -n "1,5p;9p" a.js src/b.js', "cat a.md | sed -n 1,30p",
+    'grep -n "runs\\|today" model.js', "grep -n 'runs\\|to do' model.js src/a.js | head", 'git grep -n "runs\\|today"', 'git grep -n "a\\|b" -- src',
+    'find docs -name "*.md"', "find . -maxdepth 2 -type f -iname 'read*.md'", "find src docs -type d", "find docs -mindepth 1 -name a.md", "find . -name '*test*'",
+    'ls docs; cat a.md | head -20', "ls docs && wc -l a.md", 'grep -n "runs" model.js | head', 'git grep -n "star"',
+    'sed -n 1,30p model.js && find docs -name "*.md" && grep -n "a\\|b" model.js',
+])
+def test_what_an_agent_reads_with_needs_no_yes(command):
+    for role in (worker.BUILDER, worker.REVIEWER):
+        assert worker.needs_no_yes(role, command), command
+
+
+@pytest.mark.parametrize("command", [
+    # It writes, or runs something.
+    "sed -i 1,3p a", "sed -n -i 1,3p a", "sed -n 1,3p -i a", "sed -n 1,3p a -i", "sed -n 1,3p a --in-place", "sed -ni 1,3p a", "sed -n 1,3p -- a",
+    "sed -n 'w b' a", "sed -n '1,3w b' a", "sed -n '1,3p;w b' a", "sed -n '1,3p\nw b' a", "sed -n 1e a", "sed -n '1e rm a' a", "sed -n 's/a/b/e' a",
+    "sed -n -f a b", "sed -n 1,3p -e 'w b' a", "sed -n '1r .env' a", "sed 1,3p a", "sed -n", "sed -n a.js", "sed -n 1,3p a > b", "sed -n 1,3p @a",
+    "find . -exec rm a", "find . -delete", "find docs -name '*.md' -delete", "find docs -name '*.md' -exec cat {} +", "find . -ok rm a", "find . -fprint a",
+    "find . -fls a", "find . -name -delete", "find . -name '*' ", "find . -name '*e'", "find . -name '*.md' -print0", "find -L . -name a", "find . -name",
+    "find . -maxdepth a", "find . -type f,d", "find . -name '*.md' docs", "find . -newer a", "find @a -name b", "find . -name @a", "find 'a b' -name c",
+    "find . -name 'a b'", "find . -name *.md", "find '' -name a", "find",
+    # Elsewhere.
+    "sed -n 1,3p ../a", "sed -n 1,3p a/../../b", "sed -n 1,3p /etc/hosts", "sed -n 1,3p ~/a", "sed -n 1,3p C:/a", "find .. -name a", "find a/../.. -name b",
+    "find / -name a", "find ~ -name a", "find C:/ -name a", "find . -name ../a", "cd docs && ls", "cd docs", 'grep -n "a\\|b" ../a',
+    # All in a folder, also what's shut.
+    'grep -rn "star" .', 'grep -rn "a\\|b" src', "grep -n --include=*.py star .", "grep -R a .", 'grep -n "--include=*.py" star .',
+    # A backslash that isn't only a letter of what's looked for, and one that shells differ on.
+    'echo "a\\" "; rm b #"', "grep a\\|sh b", "cat a \\| sh", 'grep "a\\" b', 'grep "a\\\\|b" c', 'grep "a\\"; rm b; "c" d', 'grep "a\\$|b" c', 'cat "a\\|b"', 'grep a "b\\|c"',
+    'grep -e a "b\\|c"', 'cat "docs\\a.md"', "ls 1,3p", "cat a 1,3p", "sed -n 1,3p 4,5p", "sed -n a,3p b",
+])
+def test_what_looks_like_reading_and_is_more_does(command):
+    for role in worker.ROLES:
+        assert not worker.needs_no_yes(role, command), command
+
+
+def test_a_file_that_stays_shut_is_asked_about_in_each_of_these_ways():
+    def may_read(place):
+        return not place.endswith(".env")
+
+    for command in ("sed -n 1,3p .env", "sed -n 1,3p a deep/.env", 'grep -n "a\\|b" .env', 'grep -n "a\\|b" a deep/.env', 'git grep "a\\|b" -- .env',
+                    "find .env", "find . -name .env", "ls; sed -n 1p .env", "cat a | sed -n 1p .env"):
+        assert not worker.needs_no_yes("builder", command, may_read=may_read), command
+
+
+def test_a_backslash_never_gets_to_a_command_of_the_owners():
+    """`npm` is a script of `cmd` on Windows, which would take what's after the `|` for a command."""
+    assert not worker.needs_no_yes("builder", 'npm test "a\\|b"', ("npm test",))
+
+
+@pytest.mark.parametrize("file", ["C:\\Temp\\Me You\\ae-worker-x1\\design.html", "/tmp/ae-worker-x1/design.html"])
+def test_a_file_that_ae_handed_over_is_read_by_its_whole_path(file):
+    for command in (f'cat "{file}"', f"head -20 '{file}'", f'sed -n 1,30p "{file}"', f'grep -n "a\\|b" "{file}"', f'wc -l "{file}" && ls'):
+        for role in (worker.BUILDER, worker.REVIEWER):
+            assert worker.needs_no_yes(role, command, handed=(file,)), command
+            assert not worker.needs_no_yes(role, command), command
+            assert not worker.needs_no_yes(role, command, handed=(file,), may_read=lambda place: place != file), command
+    beside = file[:-len("design.html")]
+    for command in (f'cat "{beside}other.html"', f'cat "{beside}"', f'ls "{beside}"', f'sed -i 1p "{file}"', f'cat a > "{file}"', f'sh "{file}"',
+                    f'git diff "{file}" a', f'find "{file}"', f'cat "{file}/../a"', f'"{file}"'):
+        assert not worker.needs_no_yes("builder", command, handed=(file,)), command
+
+
+def test_one_with_slashes_needs_no_quotes_on_windows():
+    file = "C:\\Temp\\design.html"
+    assert worker.needs_no_yes("builder", "cat C:/Temp/design.html", handed=(file, "C:/Temp/design.html"))
+    assert not worker.needs_no_yes("builder", "cat C:\\Temp\\design.html", handed=(file, "C:/Temp/design.html"))  # bash drops them
+
+
+@pytest.mark.parametrize("role", [worker.BUILDER, worker.REVIEWER])
+def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
+    told = worker.told(role, False, held=False)
+    said = re.findall(r"`([^`]+)`", told.split(worker.UNHELD_STARTS)[1])
+    goes = [one for one in said if " " in one and worker.needs_no_yes(role, one)]
+    stops = [one for one in said if " " in one and not worker.needs_no_yes(role, one)]
+    assert {"sed -n '1,30p' model.js", 'grep -n "runs\\|today" model.js', 'find docs -name "*.md"', 'git grep -n "star"'} <= set(goes)
+    assert stops == ['grep -n "load(" model.js', 'grep -nE "runs|today" model.js', 'git grep -n "a.*b"', 'grep -C 3 "runs" model.js',
+                     "git log --since=yesterday", "cd docs && ls", 'grep -rn "star" .']  # so nothing is named as fine that isn't
+    assert ("stops the owner" in told) == (role == worker.BUILDER)
+    assert worker.UNHELD_STARTS not in worker.told(role, False)
 
 
 def test_a_standing_yes_counts_for_a_builder():

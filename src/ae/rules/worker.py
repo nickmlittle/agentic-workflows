@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatchcase
 from typing import Any, Callable, Mapping, Sequence
 
 from ae.rules import commands, designs, lead
@@ -56,6 +57,19 @@ COMMIT_OPTIONS = frozenset("-m -a -am -A -u -q --message --all --amend --no-edit
 NUMBERED = re.compile(r"(-[nUL]?|--unified=|--max-count=)\d+")
 LOOK_OPTION = re.compile(r"-[\dabcehilnoqstvwxAEFS]+")  # not all that's in a folder, as `.env` is in there too
 SIMPLE = re.compile(r"[\w@%+=:./~ -]+")  # nothing in it means more to a shell. A comma makes two of it in PowerShell
+# All that `sed -n` may be given: which lines to show. PowerShell makes two words of `1,30p`, and `sed` then only complains.
+LINES = r"\d+(?:,\d+)?p"
+SOME_LINES = re.compile(rf"{LINES}(?:;{LINES})*")
+# `find` with nothing but these shows names, and nothing of what's in a file.
+FIND_TAKES = {
+    "-name": re.compile(r"[\w.*?+=-]+"), "-iname": re.compile(r"[\w.*?+=-]+"), "-type": re.compile(r"[dfl]"),
+    "-maxdepth": re.compile(r"\d+"), "-mindepth": re.compile(r"\d+"),
+}
+# From PowerShell, Git's own `find` puts the files here in the place of a `*`, and one can be called like these. They write or run.
+FIND_DOES = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf")
+# Where `find` and `sed` may look. PowerShell's own `find` is another, and takes a word with a space for what to look for in files.
+# And Git's programs take `@a` from PowerShell for what's written in `a`.
+PLAIN_PLACE = re.compile(r"[\w.][\w@%+=./-]*")
 # One piece of a command. What's quoted is a whole word, without other quotes in it. Two kinds of quotes,
 # or a comment right after one, are where shells begin to differ.
 PIECE = re.compile(r"""
@@ -63,10 +77,11 @@ PIECE = re.compile(r"""
     | (?P<ends>&&|\|\||[;|\n])
     | (?P<nothing>2>(?:&1|/dev/null))(?=[ \t\n;|]|$)
     | (?P<quoted>"[^"']*(?:'[^"']*)*"|'[^"']*')(?=[ \t\n;|&]|$)
-    | (?P<word>(?:[\w@%+=:./~-]|\$\?)+)
+    | (?P<word>\d+,\d+p(?=[ \t\n;|]|$)|(?:[\w@%+=:./~-]|\$\?)+)  # `1,30p` for `sed`
 """, re.VERBOSE)
 # Quotes that only PowerShell knows, what a shell works out, and what only some take for a space or a new line.
-ODD = re.compile(r"[`\\“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
+# A backslash counts too, but in quotes: see `_parts`.
+ODD = re.compile(r"[`“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
 
 MUST, SHOULD, NOTE = "must fix", "should fix", "note"
 FIXED, LEFT, OPEN = "fixed", "left", "open"
@@ -221,6 +236,27 @@ MERGING = (
     "that. Run it by itself, with nothing before or after it. You can't push, merge anything elsewhere or change a "
     "ticket: ae does that once the owner has agreed."
 )
+# For a tool without a sandbox on this system. A test runs each command in it through `needs_no_yes`.
+UNHELD_STARTS = "No sandbox holds what you run here"
+UNHELD = UNHELD_STARTS + """, so ae goes by how a command is written:
+
+- {otherwise}
+- To read a file or to search, use your own tools for that: they're never asked about.
+- These go by themselves, on files in this folder that you name from here on: `cat`, `head`, `tail`, `wc`, `ls` and `grep`, such as \
+`grep -n "runs\\|today" model.js`; `sed -n '1,30p' model.js`, with line numbers alone; `find docs -name "*.md"`, with only `-name`, \
+`-iname`, `-type`, `-maxdepth` and `-mindepth`; and git's `status`, `log`, `show`, `diff`, `blame` and `grep`, such as `git grep -n "star"`.{more}
+- What you look for with `grep` or `git grep` can have letters, digits, spaces, `.`, `-`, `_` and `=` in it, and `\\|` between two of them. \
+With anything else, such as in `grep -n "load(" model.js`, `grep -nE "runs|today" model.js` or `git grep -n "a.*b"`, use your own search. The \
+same goes for rarer options, such as in `grep -C 3 "runs" model.js` or `git log --since=yesterday`.
+- Joining them with `|`, `&&` or `;` is fine. But if one part doesn't go by itself, the whole line doesn't.
+- These don't: `cd docs && ls`, so name the path instead, as in `ls docs`. `grep -rn "star" .` or `--include`, as that opens every file: \
+use your own search or `git grep`. Nor does a `*` without quotes, `$(...)`, `>`, or a path that begins elsewhere. Only a file that ae \
+gave you can be read by its whole path: write that just as you got it, in quotes."""
+UNHELD_FOR = {
+    BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
+              "more": " So do `git add` and `git commit` with `-m`, and a command that the owner always allows."},
+    REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
+}
 REMINDER = (
     "Your turn ended without a report, so nobody knows how it went. If you're done, or can't go on, call "
     "`report` now. If not, go on, and call it at the end."
@@ -233,12 +269,13 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False) -> str:
-    """Its instructions, for the whole conversation."""
+def told(role: str, network: bool, merges: bool = False, held: bool = True) -> str:
+    """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
-    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}"
+    more = f"\n\n{UNHELD.format(**UNHELD_FOR[role])}" if not held and role in UNHELD_FOR else ""  # a designer runs nothing
+    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}"
 
 
 def is_a_key(name: str, value: str) -> bool:
@@ -260,20 +297,26 @@ def is_kept_back(name: str, value: str, network: bool) -> bool:
 
 
 def needs_no_yes(
-    role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True
+    role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
+    handed: Sequence[str] = (),
 ) -> bool:
     """Where no sandbox holds it: whether a worker may run this unasked.
 
     Each part of it only looks, or for a builder it commits, or the owner has a standing yes for it.
     All else is asked about, which does no harm. It goes by how a command is written, so it's no wall.
+    `handed` are the files outside the project that ae gave it to read, by their whole paths.
     """
-    parts = _parts(command)
+    parts = _parts(command, handed)
     return bool(parts) and all(
-        _looks(part, may_read) or role == BUILDER and (_is_commit(part) or _stands(part, standing)) for part in parts)
+        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing)) for part in parts)
 
 
-def _parts(command: str) -> list[list[str]]:
-    """The words of each command in it. Nothing if it has more than bash and PowerShell read the same way."""
+def _parts(command: str, handed: Sequence[str] = ()) -> list[list[str]]:
+    """The words of each command in it. Nothing if it has more than bash and PowerShell read the same way.
+
+    In quotes both take `\\|` as it is, and the path of a file that ae handed over. Any other backslash could be one that
+    only bash reads as more than a letter.
+    """
     command = command.replace("\r\n", "\n")
     if ODD.search(command):
         return []
@@ -288,7 +331,10 @@ def _parts(command: str) -> list[list[str]]:
         if found["ends"]:
             parts.append([])
         elif found["quoted"]:
-            parts[-1].append(found["quoted"][1:-1])
+            word = found["quoted"][1:-1]
+            if "\\" in word.replace("\\|", "") and word not in handed:
+                return []
+            parts[-1].append(word)
         elif found["word"] == "--%":  # PowerShell doesn't read what comes after it
             return []
         elif found["word"]:
@@ -301,14 +347,27 @@ def _stands(words: Sequence[str], standing: Sequence[str]) -> bool:
     return not any(" " in word for word in words) and commands.stands(" ".join(words), standing)
 
 
-def _looks(words: Sequence[str], may_read: Callable[[str], bool]) -> bool:
+def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequence[str] = ()) -> bool:
     program, rest = words[0], list(words[1:])
     if program == "echo":
         return True
+    if program == "find":
+        return _finds(rest, may_read)
+    if program == "sed":
+        return len(rest) > 1 and rest[0] == "-n" and bool(SOME_LINES.fullmatch(rest[1])) and all(
+            may_read(word) and (word in handed or _is_a_place(word)) for word in rest[2:])
     if program == "git":  # `HEAD:till.py` is a file as it was, and `C:/till.py` isn't
         rest = [re.sub(r"^([\w@~.-]{2,}):(?=[\w.])", r"\1/", word) for word in rest]
     options = [word for word in rest if word.startswith("-")]
     others = [word for word in rest if word not in options]
+    # What's looked for comes first. There `\|` is only "or".
+    first = 1 if program == "git" and rest[:1] == ["grep"] else 0
+    if (first or program == "grep") and len(others) > first:
+        others[first] = others[first].replace("\\|", "_")
+    if program.lower() in LOOKS:
+        if not all(may_read(word) for word in others if word in handed):
+            return False
+        others = [word for word in others if word not in handed]
     if not all(SIMPLE.fullmatch(word) and _is_here(word) and may_read(word) for word in others):
         return False
     if program.lower() in LOOKS:
@@ -318,6 +377,28 @@ def _looks(words: Sequence[str], may_read: Callable[[str], bool]) -> bool:
     if program != "git" or not rest or rest[0] not in GIT_LOOKS:
         return False
     return all(option in GIT_OPTIONS or NUMBERED.fullmatch(option) for option in options)
+
+
+def _finds(words: list[str], may_read: Callable[[str], bool]) -> bool:
+    """Whether `find` with this only shows names. First where it looks, then pairs of an option and what it's given."""
+    if not words:
+        return False
+    while words and not words[0].startswith("-"):
+        place = words.pop(0)
+        if not _is_a_place(place) or not may_read(place):
+            return False
+    if len(words) % 2:
+        return False
+    for option, value in zip(words[::2], words[1::2]):
+        if option not in FIND_TAKES or not FIND_TAKES[option].fullmatch(value) or value.startswith("-"):
+            return False
+        if any(fnmatchcase(one, value) for one in FIND_DOES) or value[0] not in "*?" and not may_read(value):
+            return False
+    return True
+
+
+def _is_a_place(word: str) -> bool:
+    return bool(PLAIN_PLACE.fullmatch(word)) and _is_here(word)
 
 
 def _is_commit(words: Sequence[str]) -> bool:
