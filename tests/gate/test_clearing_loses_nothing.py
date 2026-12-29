@@ -114,16 +114,17 @@ def test_it_stays_if_main_no_longer_has_its_work(merged_then_not, store, git, sh
 
 def test_an_env_file_that_is_not_the_same_in_the_main_folder_keeps_it_and_only_its_name_is_told(shop, merged):
     repo, page = shop
-    (repo / ".env").write_text("KEY=main-1234\n", encoding="utf-8")
-    (merged / ".env").write_text("KEY=mine-5678\n", encoding="utf-8")
+    # Long words that no number, hash or random id on the page can hold by chance.
+    (repo / ".env").write_text("GREETING=kingfisher\n", encoding="utf-8")
+    (merged / ".env").write_text("GREETING=nightingale\n", encoding="utf-8")
     page.look()
     assert page["shop-fix"]["why"].startswith(".env: not the same") and not page["shop-fix"]["ticked"]
-    assert "1234" not in str(page.shown) and "5678" not in str(page.shown) and "KEY" not in str(page.shown)
+    assert not [word for word in ("GREETING", "kingfisher", "nightingale") if word in str(page.shown)]
     assert page.clear("shop-fix")["gone"] == [] and merged.exists()
-    (merged / ".env").write_text("KEY=main-1234\n", encoding="utf-8")
+    (merged / ".env").write_text("GREETING=kingfisher\n", encoding="utf-8")
     page.look()
     assert page["shop-fix"]["ticked"]
-    (repo / ".env").write_text("KEY=main-9\n", encoding="utf-8")  # in the main folder, after it was shown
+    (repo / ".env").write_text("GREETING=woodpecker\n", encoding="utf-8")  # in the main folder, after it was shown
     assert page.clear("shop-fix")["gone"] == [] and merged.exists()
 
 
