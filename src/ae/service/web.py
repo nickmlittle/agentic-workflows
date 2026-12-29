@@ -79,6 +79,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "design": ({"set": TEXT, "key": TEXT}, {}),
     "prototypes": ({"project": TEXT}, {}),
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
+    "health": ({"project": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -100,6 +101,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
     "shelve": ({"project": TEXT, "id": TEXT, "archived": SWITCH}, {}),
+    "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
 }
 # Without the key.
@@ -284,6 +286,20 @@ class Requests:
 
     def shelve(self, project: str, id: str, archived: bool) -> dict:
         self._prototypes.move(project, id, archived)
+        return {}
+
+    # How long a project's tests take, and what the time of its work goes to.
+
+    def health(self, project: str) -> dict:
+        from ae.service import health  # it needs what's in this package, and that needs this
+
+        return health.of(self.store, project)
+
+    def test_limit(self, project: str, seconds: int) -> dict:
+        """How long the owner wants its tests to take at most. 0 is no limit."""
+        from ae.service import health
+
+        health.set_limit(self.store, project, seconds)
         return {}
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
