@@ -63,6 +63,7 @@ KEY = re.compile(r"([\w-]+)\s*:((?:(?![\w-]+\s*:).)*)", re.DOTALL)
 FINE = ("SUCCESS", "NEUTRAL", "SKIPPED")
 # How a merge ended that didn't go wrong
 MOVED, NO_MACHINE = "main moved on", "no machine"
+LOOK_AT_MAIN = "look at main"  # how its times are kept
 
 UNFINISHED = {
     "MERGE_HEAD": "a merge", "rebase-merge": "a rebase", "rebase-apply": "a rebase",
@@ -130,6 +131,8 @@ class Merging:
         # With `waits` set, it hears for whose checks a piece of work waits, by their titles, and of none once it doesn't.
         self.waits: Callable[[str, Sequence[str]], None] = lambda task, others: None
         self._locks, self._tests = Locks(), Tests()
+        # Of each merge that waits for GitHub: how many checks passed, and how many there are. Only while it waits.
+        self.github: dict[str, tuple[int, int]] = {}
 
     def for_one(self, tell: Callable[[str], None], stop: threading.Event) -> Merging:
         """The same one, for a piece of work that's told of and stopped by itself. They share all else."""
@@ -263,6 +266,7 @@ class Merging:
         seen = self.store.saw(task, workflow.CHECKS, sha, not why, {
             **told, "code": ran.code, "said": ran.said, "seconds": round(ran.seconds, 1), "why": why,
             "held": not checks.not_held(), "left": left if after == sha else "",
+            **({"tests": list(ran.tests)} if ran.tests and not why else {}),
         }, last)
         _begun(task).unlink(missing_ok=True)
         if (after != sha or left) and not beside:
@@ -288,8 +292,13 @@ class Merging:
         main = self._main(work.task)
         if _stays_here(work.task):
             return MainNow()
-        base = self._base(work.task, main)
-        return _how_main_is(_repo_of(main), main, base)
+        return self._look_at_main(task, _repo_of(main), main, self._base(work.task, main))
+
+    def _look_at_main(self, task: str, repo: str, main: Path, base: Base) -> MainNow:
+        with timed(self.store, LOOK_AT_MAIN, task=task) as took:
+            now = _how_main_is(repo, main, base)
+            took.how = "failed" if now.broken else took.how
+            return now
 
     def merge(self, task: str, red: Sequence[str] = ()) -> bool:
         """Merge the commit that the owner approved, or that merges by itself. Whether main has it now. `red` is what's
@@ -643,7 +652,7 @@ class Merging:
             with timed(self.store, "pull request", task=task["id"]):
                 pull = self._open(repo, task, main)
         with timed(self.store, "github", task=task["id"]):
-            self._wait_for_checks(repo, pull["number"], base.main, sha, main)
+            self._wait_for_checks(task["id"], repo, pull["number"], base.main, sha, main)
         # The wait can be long. GitHub itself only makes sure of the commit that's merged.
         now = self._base(task, main)
         if not _contains(main, sha, now.main_ref):
@@ -651,7 +660,7 @@ class Merging:
         address, about = _address(main), _about(task)
         if _by_itself(self.store.work(task["id"])):
             try:
-                why = _how_main_is(repo, main, now).broken
+                why = self._look_at_main(task["id"], repo, main, now).broken
             except AeError as error:
                 why = f"ae can't tell whether {base.main} is broken. {error}"
             if why:
@@ -677,8 +686,14 @@ class Merging:
                 raise AeError(f"The pull request couldn't be opened. {_why(done)}")
             self._pause()
 
-    def _wait_for_checks(self, repo: str, number: int, into: str, sha: str, main: Path) -> None:
+    def _wait_for_checks(self, task: str, repo: str, number: int, into: str, sha: str, main: Path) -> None:
         """Until GitHub would merge it. It never waits without an end."""
+        try:
+            self._wait_until_ready(task, repo, number, into, sha, main)
+        finally:
+            self.github.pop(task, None)
+
+    def _wait_until_ready(self, task: str, repo: str, number: int, into: str, sha: str, main: Path) -> None:
         self.tell(f"Waiting for GitHub's checks of pull request {number}.")
         shows_within, must_show = _checks_to_expect(main, sha, into)
         began = changed = self._clock()
@@ -694,6 +709,8 @@ class Merging:
                 self._pause()
                 continue
             now = self._clock()
+            runs = _last_runs(pull["statusCheckRollup"] or []) if pull["headRefOid"] == sha else {}
+            self.github[task] = list(runs.values()).count("fine"), len(runs)
             if pull != before:
                 before, changed = pull, now
             if _may_merge(pull, into, sha, now - began, now - changed):

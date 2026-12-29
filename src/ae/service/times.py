@@ -35,7 +35,7 @@ IN_BACKGROUND = (  # as Claude Code says it
     "Command was manually backgrounded by user with ID:", "Async agent launched",
 )
 MOVED = re.compile(r"\ACommand did not complete within .{0,40} timeout and was moved to the background\b")
-IN_THE_MERGE = ("fetch", "push", "pull request", "github", "merge")  # during ae's own try at the last stage
+IN_THE_MERGE = ("fetch", "push", "pull request", "github", "look at main", "merge")  # during ae's own try at the last stage
 # `inside` is the id of what it's a part of. So what's inside of one another can't be added up.
 COLUMNS = (
     "kind", "what", "project", "ticket", "stage", "try", "agent", "tool", "model", "effort", "began", "ended", "seconds",

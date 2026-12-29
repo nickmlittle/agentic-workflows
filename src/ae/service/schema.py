@@ -327,6 +327,13 @@ STEPS: tuple[tuple[str, ...], ...] = (
             seconds INTEGER NOT NULL CHECK (seconds > 0)
         )""",
     ),
+    (
+        # What a builder says of a finding while it's still at it: fixed or left, and which try said so. It settles
+        # nothing. The report does, once ae has read it.
+        """ALTER TABLE finding ADD COLUMN ticked TEXT""",
+        # The page asks for what a merge is doing every two seconds.
+        """CREATE INDEX span_task ON span (task)""",
+    ),
 )
 
 

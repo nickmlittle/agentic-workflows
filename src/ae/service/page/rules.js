@@ -107,7 +107,7 @@ export function tried({ about, outcome }) {
 }
 
 export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', offers: 'Writing a question', work: 'Looking at the work', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', work: 'Work', other: 'Used' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', work: 'Work', ticks: 'Ticked', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(all) {

@@ -164,10 +164,12 @@ function drawFinding(one, f, key) {
     h('p', { class: 'came' }, came.head && h('b', {}, `${came.head}. `), came.text),
     (rest || f.fix) ? opens(`${key}${f.id}`, h('code', {}, f.place), 'Why it matters', why(f, rest)) : h('p', {}, h('code', {}, f.place))));
 }
-/** While they're being fixed there's nothing to say about each yet. So it's a line each, with room for what goes on. */
-function drawToDo(list, key) {
+/** How many the builder says it's done with. It's only its word, and ae checks after its report. */
+function toldDone(one, list) { const all = list.filter((f) => f.weight !== 'note'), done = all.filter((f) => work.tickOf(one, f)).length; return `What it has to fix${done ? `: the builder says that ${done} of ${all.length} ${done === 1 ? 'is' : 'are'} done` : ''}`; }
+/** While they're being fixed it's a line each, with what the builder says of it as it goes on. */
+function drawToDo(one, list, key) {
   const notes = list.filter((f) => f.weight === 'note').length;
-  return [h('ul', { class: 'findings todo' }, list.filter((f) => f.weight !== 'note').map((f) => { const [head, rest] = work.halves(f.text); return h('li', { class: 'finding' }, drawWeight(f, false), opens(`${key}${f.id}`, h('b', {}, head), 'Show', h('div', {}, why(f, rest), h('p', { class: 'muted' }, h('code', {}, f.place))))); })),
+  return [h('ul', { class: 'findings todo' }, list.filter((f) => f.weight !== 'note').map((f) => { const [head, rest] = work.halves(f.text), tick = work.tickOf(one, f); return h('li', { class: 'finding' }, drawWeight(f, false), opens(`${key}${f.id}`, h('span', {}, h('span', { class: 'box', 'aria-hidden': 'true' }, !tick ? '[ ]' : tick.state === 'fixed' ? '[x]' : '[-]'), ' ', h('b', {}, head)), 'Show', h('div', {}, why(f, rest), h('p', { class: 'muted' }, h('code', {}, f.place)))), tick && h('p', { class: 'came muted' }, tick.state === 'fixed' ? 'The builder says it\'s fixed.' : 'The builder says it leaves this as it is.', tick.came && ` ${tick.came}`)); })),
     notes > 0 && h('p', { class: 'muted' }, notes === 1 ? 'The observation isn\'t for fixing. It\'s at the review.' : `The ${notes} observations aren't for fixing. They're at the review.`)];
 }
 const drawFindings = (one, list, key) => h('ul', { class: 'findings' }, list.map((f) => drawFinding(one, f, key)));
@@ -334,9 +336,11 @@ function keepUp(one, columns) {
 /* The line of steps */
 const stepMark = (how) => (how === 'going' ? { mark: ring(), cls: '' } : markOf(work.MARKS[how]));
 const STANDS = { waiting: 'not started', turn: 'not started', done: 'done', unsure: 'done, and nothing checked it', skipped: 'not needed', failed: 'failed', halfway: 'stopped halfway', going: 'going on now', cut: 'stopped' };
-const given = (one) => ({ ...around(one), at: Date.now() });
+const given = (one, step) => ({ ...around(one), at: Date.now(), tests: step?.stage && work.roleOf(step.stage) ? testsBy(one, step.stage) : 0 });
+/** Since when whoever is at that stage runs tests of its own, or 0. */
+const testsBy = (one, stage) => { const last = work.triesOf(one, stage).at(-1); return last ? work.ownTests(last, entriesOf(one, last)) : 0; };
 function drawStep(one, step, on, beside) {
-  const { mark, cls } = stepMark(step.how), [words, how = ''] = work.under(one, step, given(one)), bar = step.kind === 'tests' && step.how === 'going' && work.far(one).part !== null;
+  const { mark, cls } = stepMark(step.how), [words, how = ''] = work.under(one, step, given(one, step)), bar = step.kind === 'tests' && step.how === 'going' && work.far(one).part !== null;
   const after = step.kind === 'tests' ? work.called(step).replace('Tests', '') : '';
   return h('button', { type: 'button', class: `step ${step.how === 'waiting' ? 'later' : step.how === 'skipped' ? 'off' : ''}`, 'data-f': `step-${step.id}`, 'data-step': step.id, 'aria-current': step.id === on && 'true', onclick: () => choose(step.id) },
     h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('b', {}, step.name, beside && step.kind === 'tests' && h('small', {}, 'meanwhile'), h('span', { class: 'unseen' }, `${after}${STANDS[step.how] ? `: ${STANDS[step.how]}` : ''}`)),
@@ -364,12 +368,15 @@ function tick() {
   const one = deskWork();
   if (!one || document.hidden || ui.down) return;
   const all = columnsOf(one).flat(), put = (el, words) => { if (el.textContent !== words) el.textContent = words; };
-  for (const el of $('steps').querySelectorAll('.under')) { const step = all.find((each) => each.id === el.dataset.under); if (step?.how === 'going') put(el, work.under(one, step, given(one))[0]); }
+  for (const el of $('steps').querySelectorAll('.under')) { const step = all.find((each) => each.id === el.dataset.under); if (step?.how === 'going') put(el, work.under(one, step, given(one, step))[0]); }
+  for (const el of $('view').querySelectorAll('.lasts')) { const step = work.landingOf(one).find((each) => each.id === el.dataset.lasts); if (step) put(el, work.lasted(one, step, Date.now())); }
+  for (const el of $('view').querySelectorAll('.own')) { const since = stageOn() && testsBy(one, stageOn()); if (since) put(el, ownFor(since)); }
   if (!one.checking) return;
   const far = work.far(one, Date.now());
   for (const place of [$('steps'), $('view')]) for (const el of place.querySelectorAll('.bar i')) el.style.width = `${(far.part || 0) * 100}%`;
   for (const [cls, words] of [['long', far.long], ['by', ` ${far.by}`], ['tail', tailOf(one)]]) for (const el of $('view').querySelectorAll(`.${cls}`)) put(el, words);
 }
+const ownFor = (since) => `for ${work.long((Date.now() - since) / 1000)}`;
 const tailOf = (one) => one.checking.said.split('\n').slice(-6).join('\n') || 'Nothing yet.';
 /** What goes on now, while another step is on screen. */
 function drawMeanwhile(one, columns, now) {
@@ -445,6 +452,9 @@ function stageParts(one, step, columns) {
   if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
   if (how === 'turn') part('turn', [ui.ending], () => h('div', { class: 'do' }, endButton(one)));
   if (!role) { const list = work.landed(one); if (list.length) part('merge', [list, task.tidied, more.question], () => [sec('ae did this itself', drawChecks(list, stage.id)), !['', 'yes', 'kept'].includes(task.tidied) && drawUntidy(one, more.question?.kind === 'folder' ? more.question : null)]); }
+  const steps = role || question?.kind === 'merge' ? [] : work.landingOf(one, { down: Boolean(ui.down) }), ends = step.how !== 'done' || !task.tidied;
+  if (ends && steps.some((each) => each.how !== 'waiting')) part('landing', [steps.map((each) => ({ ...each, secs: each.how === 'going' || each.secs })), one.next.do === 'owner'], () => sec('ae does this itself', h('ul', { class: 'facts landing' }, steps.map((each) => drawLanding(one, each)))));
+  if (going && role) { const since = testsBy(one, stage); if (since) part('owntests', [since], () => h('p', { class: 'far' }, spin(), h('b', {}, ` The ${role} runs tests itself, `), h('b', { class: 'own' }, ownFor(since)), h('span', { class: 'muted' }, '. ae can\'t see how far those are.'))); }
   // The tests that go on while someone reads: how far they are, and what it means if they fail.
   if (beside && !ui.down && beside.how === 'going' && ['going', 'done'].includes(how)) part('beside', [how], () => h('div', { class: 'beside' }, h('p', {}, how === 'done' ? 'The review is done. ae\'s tests are still running, and it goes on after them. ' : 'ae runs all the tests at the same time. ', see(beside)), howFar(one)));
   if (beside && beside.how === 'failed' && how === 'going') part('beside', [beside.last.id], () => h('div', { class: 'beside' }, h('p', {}, h('b', { class: 'bad' }, `✗ ${work.counts(beside.last)?.failed ? `${work.counts(beside.last).failed} of ae's tests failed` : 'ae\'s tests failed'}. `), 'The reviewer reads on. The fix then gets both: what the reviewer finds, and what failed. ', see(beside))));
@@ -453,7 +463,7 @@ function stageParts(one, step, columns) {
     mended && work.brokenIn(broken).length ? facts(work.brokenIn(broken).map((name) => fact('-', '', name, h('span', { class: 'muted' }, ' ae ran it again afterwards.')))) : drawBroken(broken, `got${stage.id}`)));
   const sigFound = [found, one.stages.map((each) => each.state), found.map((f) => work.cameOf(one, f))];
   if (found.length && isReview) part('found', sigFound, () => sec(`What it found: ${work.sumOf(found)}`, drawFindings(one, found, stage.id)));
-  if (found.length && !isReview && last) part('found', [sigFound, live], () => (live && found.some((f) => f.weight !== 'note' && !work.cameOf(one, f).over) ? sec('What it has to fix', drawToDo(found, stage.id)) : sec('What came of each finding', drawFindings(one, found, stage.id))));
+  if (found.length && !isReview && last) part('found', [sigFound, live], () => (live && found.some((f) => f.weight !== 'note' && !work.cameOf(one, f).over) ? sec(toldDone(one, found), drawToDo(one, found, stage.id)) : sec('What came of each finding', drawFindings(one, found, stage.id))));
   const checks = role && done ? work.checked(one, stage) : [], unsure = role === 'builder' && !work.commandOf(one);
   if (checks.length) part('checks', [checks], () => sec(unsure ? 'ae checked nothing about how it works' : 'ae checked', drawChecks(checks, stage.id), unsure && h('p', { class: 'muted' }, 'This project has no checks.')));
   const edits = role === 'builder' && going ? entriesOf(one, last).filter((each) => each.kind === 'activity' && each.state !== 'going').length : 0;
@@ -466,9 +476,14 @@ function stageParts(one, step, columns) {
   if (items.length) part('doing', [live], () => h('h4', { class: 'doing' }, live ? `What the ${role} is doing` : `Everything the ${role} did`));
   if (earlier) part('earlier', [page.talks.get(earlier.id).earlier], () => h('div', { class: 'note' }, 'There\'s more before this.', button('Show more', () => page.earlierOf(earlier.id))));
   parts.push(...items.map((it) => ({ id: it.id, sig: JSON.stringify([it, how]), it })));
-  if (mine && !question && !going && !ui.down && one.doing && !one.checking) part('checking', [one.doing], () => sec('ae does this itself', facts(fact(spin(), '', prose(one.doing)))));
+  if (mine && !question && !going && !ui.down && one.doing && !one.checking && !steps.length) part('checking', [one.doing], () => sec('ae does this itself', facts(fact(spin(), '', prose(one.doing)))));
   if (how === 'stopped' && mine) part('carry', [ui.ending], () => h('div', { class: 'do' }, button('Carry on', () => page.tell('carry_on', { task: task.id }), 'solid'), endButton(one)));
   return parts;
+}
+/** One step of the merge: how it stands, and for how long it has been going. */
+function drawLanding(one, step) {
+  const { mark, cls } = stepMark(step.how);
+  return fact(mark, cls, step.how === 'going' ? h('b', {}, step.name) : step.how === 'waiting' ? h('span', { class: 'muted' }, step.name) : step.name, h('span', { class: 'unseen' }, `: ${STANDS[step.how]}`), step.words && h('span', { class: step.how === 'going' ? '' : 'muted' }, `, ${step.words}`), step.how === 'halfway' && h('span', { class: 'muted' }, ', cut off'), step.secs !== null && h('span', { class: 'muted' }, work.lasted(one, step, Date.now()) && ', ', h('span', { class: 'lasts', 'data-lasts': step.id }, work.lasted(one, step, Date.now()))));
 }
 /** One line of what a worker did. */
 function drawIt(it) {
@@ -664,7 +679,7 @@ export function wire() {
   };
   small.addEventListener('change', () => { forget(); page.changed(true); });
   // What ae itself is doing isn't kept, so nothing tells of it.
-  setInterval(() => { const one = deskWork(); if (one && !document.hidden && !ui.down && !work.over(one) && (!['owner', 'running'].includes(one.next.do) || work.testsBeside(one))) fetchWork(one.task.id).then(() => page.changed()).catch(() => {}); }, 2000);
+  setInterval(() => { const one = deskWork(); if (one && !document.hidden && !ui.down && (work.landingNow(one) || !work.over(one) && (!['owner', 'running'].includes(one.next.do) || work.testsBeside(one)))) fetchWork(one.task.id).then(() => page.changed()).catch(() => {}); }, 2000);
   setInterval(tick, 1000);
 }
 export function deskKey(e) {
