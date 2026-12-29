@@ -327,7 +327,7 @@ def test_the_lead_hears_of_the_owners_own_press(three):
     three.works.drop_designs(three.sets[0]["id"])
     assert "dropped this idea themselves" in news(three)
     three.works.pick_up(entries(three)[-1]["id"])
-    assert "picked this idea up again" in news(three)
+    assert "picked it up again" in news(three)
 
 
 def test_a_dropped_note_hides_no_trouble(bench):  # noqa: F811
