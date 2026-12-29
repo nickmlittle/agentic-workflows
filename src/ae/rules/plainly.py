@@ -171,8 +171,14 @@ def command(text: str, folder: str, places: Places, reads: list[Read] | None = N
 
 
 def reads_what_it_is_handed(text: str) -> bool:
-    """Whether PowerShell could take what comes through a pipe for files to look in: `ls keys | cat` shows what's in them."""
-    return any(joined == "|" and words[0].text in ("cat", "ls") for joined, words in _parts(text) or ())
+    """Whether PowerShell takes what comes through a pipe for files to look in: `ls keys | cat` shows what's in them."""
+    listed = False
+    for joined, words in _parts(text) or ():
+        listed = listed and joined == "|"
+        if joined == "|" and (words[0].text == "ls" or words[0].text == "cat" and listed):
+            return True
+        listed = listed or words[0].text == "ls"
+    return False
 
 
 def reading(path: str, folder: str, places: Places) -> Row:
@@ -388,7 +394,7 @@ def _git(rest: Sequence[Word]) -> tuple[Line, list[str]]:
     # What it's given is mostly the name of a commit or a branch.
     # But `diff` compares two files as they are, if one of them is outside.
     read = [word.text for word in others if ELSEWHERE.match(word.text) or ".." in re.split(r"[/\\]", word.text)
-            or does == "diff" and ":" not in word.text]
+            or does == "diff" and ":" not in word.text and not GLOB.search(word.text)]
     if elsewhere:  # from there on, and that's outside anyway if it is
         read = [one if ELSEWHERE.match(one) else f"{elsewhere[0].text}/{one}" for one in read]
     if does == "grep":

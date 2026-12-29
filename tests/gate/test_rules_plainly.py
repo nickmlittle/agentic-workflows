@@ -148,11 +148,17 @@ def test_a_backslash_without_quotes_is_never_clear(command):
 
 
 @pytest.mark.parametrize("command, handed", [
-    ("ls C:/keys | cat", True), ("echo C:/keys/a | cat -n", True), ("echo C:/keys | ls", True), ("cat a | grep x | cat", True),
+    ("ls C:/keys | cat", True), ("ls C:/keys | sort | cat -n", True), ("echo C:/keys | ls", True), ("git log --oneline | cat", False), ("ls; git log | cat", False),
     ("ls C:/keys | grep a", False), ("cat a | head -5", False), ("ls; cat a", False), ("ls && cat a", False),
 ])
 def test_what_powershell_hands_on_through_a_pipe(command, handed):
     assert plainly.reads_what_it_is_handed(command) is handed
+
+
+def test_a_pattern_of_gits_own_is_no_place():
+    for command in ('git diff main -- "*.py"', 'git diff -- "docs/many*.md"'):  # `many` is more than ae looks through
+        reads = []
+        assert plainly.command(command, "/ours/tides", Places(), reads)["looks"] and not [one for one in reads if "*" in one.word]
 
 
 def test_what_is_looked_for_is_not_taken_for_a_place():
