@@ -1,7 +1,7 @@
 // The page: draws what ae keeps, and passes on what the owner says and chooses.
 
 import * as api from './api.js';
-import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, say, shortDay, small, spin, turned, ui } from './kit.js';
+import { $, after, askKey, button, clock, day, draft, drafts, forget, fresher, h, homeless, marked, opens, ownWords, patch, prose, redraw, narrow, say, small, spin, turned, ui } from './kit.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, headOf, keyOf } from './work-rules.js';
@@ -14,6 +14,8 @@ import * as alerts from './alerts.js';
 import * as health from './health.js';
 import * as settings from './settings.js';
 import * as work from './work.js';
+import * as bar from './bar.js';
+import * as beside from './beside.js';
 
 const FIRST = 100; // entries of each conversation
 const JUST_SHOWN = 400; // ms, in which a click was meant for what was there before
@@ -42,10 +44,7 @@ function look(id) {
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
-  const its = work.standing(id);
-  p.s = rules.standing({ entries, list, session: ui.down ? null : session, seen: chat.seen, here: ui.view === id, folder, work: its });
-  // What was said last, unless only the work has something to say, and then a line for each piece of work.
-  p.lines = [(!its || p.asks || (p.s !== its && !p.s.you)) && p.s.about, ...(its?.lines || [])].filter(Boolean);
+  p.fresh = ui.view === id ? 0 : rules.unread(entries, chat.seen);
   return p;
 }
 
@@ -59,7 +58,7 @@ function merge(changes) {
     talks.get(one.conversation).entries.set(one.id, one);
   }
   // What a worker says is only kept once someone looks at it. Then all of it is fetched.
-  for (const one of changes.worker_entries || []) talks.get(one.conversation)?.entries.set(one.id, one);
+  for (const one of changes.worker_entries || []) { work.hears(one.conversation); talks.get(one.conversation)?.entries.set(one.id, one); }
 }
 
 async function load() {
@@ -77,7 +76,7 @@ async function fetchPart(id, before) {
   const part = await api.get('conversation', { id, most: FIRST, ...(before && { before }) }).catch((error) => { if (!talk.entries.size) talks.delete(id); throw error; });
   for (const one of part.entries) if (!talk.entries.has(one.id)) talk.entries.set(one.id, one);
   for (const one of part.decisions) keep('decisions', one);
-  talks.set(id, Object.assign(talk, { earlier: part.earlier, more: part.more }));
+  talks.set(id, Object.assign(talk, { earlier: part.earlier, more: part.more, there: true }));
 }
 
 /** Hears of every change, for as long as the page is open. */
@@ -86,7 +85,7 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design && !ui.settings) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design && !ui.settings) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.beside && !beside.opened()) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); health.follow(changes); designs.wentBack(changes.entries || []); changed(); alerts.notice(); }
@@ -159,7 +158,7 @@ async function answer(decision, choices, words = '') {
   work.letGo(); // they're done here, so the page goes on with the work
   if (work.taskOf(decision)) await work.fetchWork(work.taskOf(decision)).catch(() => {});
   changed();
-  if (ui.desk) $('view').focus({ preventScroll: true }); else toBox();
+  if (ui.desk) $('view').focus({ preventScroll: true }); else if (ui.beside && work.taskOf(decision) === ui.beside) $('aname').focus({ preventScroll: true }); else toBox();
   return true;
 }
 async function again() {
@@ -194,7 +193,7 @@ async function findFolders() { try { ui.folders = (await api.get('folders')).fol
 
 /* ---- going to a project, to its work or to what waits ---- */
 const parts = () => location.hash.slice(1).split('/').map((one) => { try { return decodeURIComponent(one); } catch { return ''; } });
-const addressOf = () => (ui.settings ? ['settings', ui.settings.tab, ui.settings.project] : ui.design ? ['designs', ui.design.set, ui.design.key] : ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
+const addressOf = () => (ui.settings ? ['settings', ui.settings.tab, ui.settings.project] : ui.design ? ['designs', ui.design.set, ui.design.key] : ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view, ui.beside]).filter(Boolean).map(encodeURIComponent).join('/');
 async function toAddress() {
   const [what, one, stage] = parts();
   if (what === 'settings') return settings.goTo(one, stage);
@@ -206,7 +205,9 @@ async function toAddress() {
   }
   if (what === 'designs') { const at = location.hash, away = await prototypes.find(one); if (away || location.hash !== at) return null; } // it's tried again once ae is back, or they went elsewhere meanwhile
   if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
-  return go(kept.conversations.has(what) ? what : '', true);
+  if (!kept.conversations.has(what)) return go('', true);
+  if (one && !work.loaded().has(one) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
+  return one && work.loaded().get(one)?.task.conversation === what ? goBeside(one, true) : go(what, true, { stays: ui.view === what });
 }
 const noteAddress = (stay) => { if (location.hash.slice(1) !== addressOf()) history[stay ? 'replaceState' : 'pushState'](null, '', addressOf() ? `#${addressOf()}` : location.pathname); };
 /** Opens the work or the inbox. */
@@ -214,7 +215,7 @@ function goDesk(desk, stay) {
   shut(); menu.left = false;
   const same = ui.desk?.what === desk.what && ui.desk.task === desk.task;
   if (!same || desk.what !== 'inbox') ui.visit.clear();
-  ui.view = ''; ui.design = null; ui.settings = null; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
+  ui.view = ui.beside = ''; ui.design = null; ui.settings = null; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
   work.settle(ui.desk);
   if (!same) ui.opened = new Set();
   changed(true);
@@ -227,26 +228,31 @@ function goDesk(desk, stay) {
 function goDesign(design) {
   const was = ui.design;
   shut(); menu.left = false; ui.visit.clear();
-  ui.view = ''; ui.desk = null; ui.settings = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
+  ui.view = ui.beside = ''; ui.desk = null; ui.settings = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
   changed();
   noteAddress(Boolean(was));
   if (!was) $('tryname').focus({ preventScroll: true });
 }
 /** Opens the settings. They lead back to where the owner came from. */
 function goSettings(part) {
-  const was = ui.settings, from = was?.from || { view: ui.view, desk: ui.desk };
+  const was = ui.settings, from = was?.from || { view: ui.view, beside: ui.beside, desk: ui.desk };
   shut(); menu.left = false; ui.visit.clear();
-  ui.view = ''; ui.desk = null; ui.design = null; ui.settings = { ...part, from }; ui.hint = ''; ui.ending = false;
+  ui.view = ui.beside = ''; ui.desk = null; ui.design = null; ui.settings = { ...part, from }; ui.hint = ''; ui.ending = false;
   changed();
   noteAddress(Boolean(was));
   if (!was) $('setname').focus({ preventScroll: true });
 }
 function leaveSettings() {
-  const { view, desk } = ui.settings.from;
-  if (desk && work.fits(desk)) goDesk(desk); else go(kept.conversations.has(view) ? view : '');
+  const { view, desk, beside: its } = ui.settings.from;
+  if (desk && work.fits(desk)) goDesk(desk); else if (its && work.loaded().has(its)) goBeside(its); else go(kept.conversations.has(view) ? view : '');
   if (!ui.view && !ui.desk) $('prefs').focus({ preventScroll: true });
 }
-function go(id, stay) {
+/** Opens a talk. With `stays` it's there already, and only whoever is beside it changes: what's typed, the place in it and the
+ *  keyboard stay as they are. */
+function go(id, stay, { task = '', stays = false } = {}) {
+  const same = stays && ui.view === id;
+  ui.beside = task;
+  if (same) { changed(); noteAddress(stay); if (!task) (small.matches ? $('name') : $('say')).focus({ preventScroll: true }); return; }
   shut(); menu.left = false;
   ui.desk = null; ui.design = null; ui.settings = null; ui.visit.clear();
   ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = '';
@@ -259,7 +265,25 @@ function go(id, stay) {
   changed(true);
   if (!id) return;
   $('say').value = drafts[id] || ''; grow();
-  (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
+  if (!task) (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
+}
+/** Opens a piece of work beside the talk with its lead, or in the place of that if there's no room for both. */
+function goBeside(task, stay) {
+  const one = work.loaded().get(task), lead = one?.task.conversation;
+  if (!lead) return;
+  const other = ui.beside !== task, here = document.activeElement;
+  go(lead, stay, { task, stays: true });
+  if (other) say(`${one.task.title} is open.`);
+  if (narrow.matches || !here || here === document.body || !here.isConnected) $('aname').focus({ preventScroll: true });
+}
+/** From its row in the bar. Whoever is open there stays open beside its own lead, unless that takes the place of the talk. */
+const goLead = (id) => go(id, false, { stays: ui.view === id, task: ui.view === id && !narrow.matches ? ui.beside : '' });
+/** Puts words into the box for a lead, and goes there. They aren't sent. */
+function toLead(id, words) {
+  draft(id, [drafts[id], words].filter(Boolean).join('\n'));
+  if (ui.view !== id || narrow.matches) go(id, false, { stays: ui.view === id });
+  $('say').value = drafts[id]; grow(); changed();
+  $('say').focus({ preventScroll: true });
 }
 addEventListener('popstate', async () => {
   if (location.hash.slice(1) === addressOf()) return;
@@ -390,22 +414,24 @@ function wrong(how) {
   return h('section', { class: 'wrong' }, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, cls ? '!' : '-'), h('div', {}, h('h3', {}, head), h('p', {}, words), button(ui.trying ? 'Trying...' : press, again, 'solid', { disabled: Boolean(ui.trying), 'data-f': 'again' })));
 }
 
+/** The top, and what the first page has besides the bar: what's in the way, and adding a project. */
 function drawPlaces(all) {
-  const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view || (one.one && one.decision.kind !== 'work')).length;
+  const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view).length, home = !ui.view && !ui.desk && !ui.design && !ui.settings;
   document.title = you ? `ae (${you})` : 'ae';
-  const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how));
-  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose(), rip.inWords(all)])) return;
+  bar.draw();
+  const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how)), slim = current && bar.summary(current.id);
+  if (fresher('slim', [slim, ui.view])) { $('slim').hidden = !slim; if (slim) $('slim').replaceChildren(h('span', {}, slim[0], slim[1] > 0 && [', ', h('b', {}, `● ${slim[1]} need${slim[1] === 1 ? 's' : ''} you`)]), h('u', {}, 'See them')); }
+  if (!fresher('places', [all.length, home, others, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, you, ui.desk?.what, rip.inWords(all)])) return;
   $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet', rip.inWords(all));
-  $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you'; $('tray').setAttribute('aria-current', ui.desk?.what === 'inbox' ? 'page' : 'false');
-  $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< Projects';
+  $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you';
+  $('every').hidden = you < 2 || ui.desk?.what === 'inbox';
+  $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< All';
   $('back').classList.toggle('you', others > 0);
-  const state = (p) => { const { s } = p; return h('span', { class: `state ${s.you ? 'you' : s.fresh ? 'fresh' : ''}` }, s.work && [spin(), ' '], s.you && '● ', s.you ? 'Needs you' : s.work || (s.fresh ? `${s.fresh} new` : s.still ? s.still : s.at ? shortDay(s.at) : 'Nothing said yet'), drafts[p.id] && p.id !== ui.view && ' · draft'); };
-  redraw($('places').firstElementChild, banner(), how && wrong(how), problem && h('p', { class: 'muted' }, problem),
-    you > 0 && h('section', { id: 'waiting' }, h('h2', {}, 'Needs you'), h('ul', {}, waits.map((one) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': `w${one.key}`, onclick: () => goDesk({ what: 'inbox', item: one.key }) }, h('span', { class: 'n you', 'aria-hidden': 'true' }, '●'), h('span', { class: 'name' }, work.headOf(one)), h('span', { class: 'state' }, work.whoseIs(one), work.hasDraft(one) && ' · draft'), h('span', { class: 'last' }, work.aboutOf(one))))))),
-    all.length > 0 && h('h2', {}, 'Talk to a lead'),
-    h('ul', {}, all.map((p, i) => h('li', {}, h('button', { type: 'button', class: 'place', 'data-f': p.id, 'aria-current': p.id === (ui.view || work.whose()) && 'page', onclick: () => go(p.id) }, h('span', { class: 'n', 'aria-hidden': 'true' }, i < 9 ? i + 1 : ''), h('span', { class: 'name' }, p.name, !p.project.folders.some((one) => one.repository) && h('small', {}, 'no repository')), state(p), p.lines.map((words) => h('span', { class: 'last' }, words)))))),
-    ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
+  $('tree').hidden = !all.length;
+  redraw($('downs'), !all.length && banner(), home && how && wrong(how), problem && h('p', { class: 'muted' }, problem));
+  redraw($('adds'), home && ui.ready && h('div', { id: 'add' }, ui.adding || !all.length ? drawAdd(all.length) : button('Add a project', async () => { await findFolders(); ui.adding = true; changed(); $('places').querySelector('.choices button')?.focus(); })));
 }
+const ALT = /mac/i.test(navigator.platform || '') ? 'Option' : 'Alt';
 function drawAdd(some) {
   const turn = (to) => () => { ui.other = ui.other === to ? '' : to; ui.typed = ''; changed(); $('places').querySelector('.field input')?.focus(); };
   const wrongAdd = h('p', { class: 'muted', role: 'alert' });
@@ -505,9 +531,10 @@ async function earlier(whole) {
 }
 
 const STATES = { down: 'not running', locked: 'not running', missing: 'can\'t start', 'signed out': 'signed out', 'no folder': 'can\'t start', elsewhere: 'open elsewhere', "can't start": 'can\'t start' };
+const inWay = (how) => STATES[how.how] || (until(how) ? `waits until ${until(how)}` : 'waits');
 function drawDock(p) {
   const how = ui.down ? { how: ui.down } : p.trouble, limit = how?.how === 'limit', asks = Boolean(p.asks);
-  const state = how ? STATES[how.how] || (until(how) ? `waits until ${until(how)}` : 'waits') : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'working' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
+  const state = how ? inWay(how) : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'thinking' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
   if (fresher('head', [p.id, p.name, state, p.folder])) {
     $('name').textContent = p.name;
     const last = p.folder.search(/[\\/][^\\/]*$/); // what's before it gives way when there's no room
@@ -525,19 +552,22 @@ function drawDock(p) {
   $('stop').hidden = !p.working || Boolean(ui.down);
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything, or type /' : `Say anything to ${p.name}'s lead`;
-  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : 'Shift+Enter for a new line'));
+  if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : `${ALT}+↓ opens the next agent`));
 }
 function hint(words) { ui.hint = words; }
 
+let talksNow = []; // all about each conversation, as last drawn
 function changed(all) {
   const every = chats().map((one) => look(one.id));
   current = every.find((p) => p.id === ui.view) || null;
-  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : ui.design ? 'trying' : ui.settings ? 'settings' : 'home';
-  $('talk').hidden = !current; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design; $('settings').hidden = !ui.settings;
+  $('app').dataset.view = current ? (ui.beside ? 'beside' : 'talk') : ui.desk ? ui.desk.what : ui.design ? 'trying' : ui.settings ? 'settings' : 'home';
+  $('talk').hidden = !current; $('agent').hidden = !current || !ui.beside; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design; $('settings').hidden = !ui.settings;
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
+  talksNow = every;
+  work.listenToAll();
   drawPlaces(every); alerts.draw(); settings.draw();
   if (ui.desk) work.drawDesk(all);
-  if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
 }
 
@@ -604,7 +634,16 @@ box.onkeydown = (e) => {
   if (some && plain && e.key === 'Tab') { e.preventDefault(); $('line').requestSubmit(); return; }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('line').requestSubmit(); } else if (e.key === 'ArrowUp' && !box.value && choices().length) { e.preventDefault(); choices().at(-1).focus(); }
 };
+/** From the bar to the talk, to whoever is beside it, and around. */
+function around(by) {
+  const at = document.activeElement, all = [[$('places'), bar.focus], [$('talk'), () => box.focus({ preventScroll: true })], [$('agent'), beside.focusBox]].filter(([el]) => !el.hidden && el.offsetParent !== null), i = all.findIndex(([el]) => el.contains(at));
+  all[(i + by + all.length) % all.length]?.[1]();
+}
 document.addEventListener('keydown', (e) => {
+  if (!e.defaultPrevented && !e.isComposing && !ui.settings && !ui.design && !e.metaKey && !e.ctrlKey) {
+    if (e.altKey && !e.shiftKey && ['ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); bar.step(e.key === 'ArrowDown' ? 1 : -1); return; }
+    if (e.key === 'F6' && !e.altKey) { e.preventDefault(); around(e.shiftKey ? -1 : 1); return; }
+  }
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
   if (ui.settings) { settings.key(e); return; }
   if (ui.design) { designs.key(e); return; }
@@ -612,18 +651,21 @@ document.addEventListener('keydown', (e) => {
   const el = document.activeElement, inBox = /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!current) {
     if (inBox) { if (e.key === 'Escape') { ui.other = ''; changed(); } return; }
-    const list = [...$('places').querySelectorAll('button:not(:disabled)')], nth = /^[1-9]$/.test(e.key) && chats()[e.key - 1];
+    const list = [...$('places').querySelectorAll('#tree [tabindex="0"], button:not(:disabled)')], nth = /^[1-9]$/.test(e.key) && chats()[e.key - 1];
     if (nth) { e.preventDefault(); go(nth.id); } else if (move) { e.preventDefault(); list[(list.indexOf(el) + (list.includes(el) ? move : move > 0 ? 1 : 0) + list.length) % list.length]?.focus(); }
     return;
   }
-  if (e.key === 'Escape') { if (current.working) stop(); toBox(); return; }
+  if (e.key === 'Escape') { bar.hideTip(); if (ui.beside) go(ui.view, false, { stays: true }); else { if (current.working) stop(); toBox(); } return; }
+  const its = el.closest('#agent .choices');
+  if (move && its) { const all = [...its.querySelectorAll('button')]; e.preventDefault(); all[all.indexOf(el) + move]?.focus(); return; }
   const list = choices(), i = list.indexOf(el);
   if (move && i >= 0) { e.preventDefault(); (list[i + move] || (move > 0 ? box : el)).focus(); return; }
-  if (e.key.length === 1 && e.key !== ' ' && !inBox) box.focus({ preventScroll: true }); // typing always lands in the box
+  if (e.key.length === 1 && e.key !== ' ' && !inBox && box.offsetParent !== null) box.focus({ preventScroll: true }); // typing always lands in the box
 });
 $('home').onclick = () => go('');
 $('back').onclick = () => go('');
-small.addEventListener('change', () => { forget(); changed(); });
+$('slim').onclick = () => { const { id } = current.project; go(''); bar.showProject(id); };
+$('tray').onclick = () => bar.nextThatNeeds();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) changed(); });
 new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scroll);
 
@@ -638,8 +680,11 @@ settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, n
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
-work.begin({ goDesign, rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
-work.wire();
+bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goLead, goBeside, goDesk, goDesign, changed });
+beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
+work.begin({ goBeside, goDesign, rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.wire(); bar.wire(); beside.wire();
+setInterval(() => { if (!document.hidden && ui.ready) { bar.draw(); if (ui.beside) beside.tick(); } }, 1000); // the minutes go on by themselves
 api.onKey(() => { ui.ready = false; listen(); });
 changed();
 api.unlock().catch(() => {}).then(listen);

@@ -225,21 +225,11 @@ function inline(text) {
 export const inOneLine = (text) => text.replace(/\s+/g, ' ').trim();
 export const oneLine = (text) => text.replace(/[*`#]/g, '').replace(/\s+/g, ' ').trim();
 
-/** Where one project stands, in a few words: what needs the owner first. */
-export function standing({ entries, list, session, seen, here, folder, work }) {
-  const ask = open(list);
-  const asks = ask && (ask.k === 'set' ? `${ask.decision.about.name}: ${many(ask.decision.about.changes.length, 'ticket change')} to approve` : heading(ask.decision) + (ask.decision.kind === 'permission' ? ` ${inOneLine(ask.decision.question)}` : ''));
-  const said = list.findLast((it) => it.k === 'lead' || it.k === 'me'), about = said ? (said.k === 'me' ? 'You: ' : '') + oneLine(said.k === 'lead' ? said.text.replace(/^\s*(`{3,}|~{3,})[^`\n]*$/gm, '') : said.text) : '';
-  if (ask || work?.you) return { you: true, about: about || asks || folder || '' };
-  if (session?.state === 'working') return { work: 'Working', about };
-  if (session?.state === 'starting') return { work: 'Starting', about };
-  const fresh = entries.filter((one) => one.place > seen && isNews(one)).length;
-  if (fresh && !here) return { fresh, about };
-  if (work) return work;
-  return { at: said?.at || 0, about: about || folder || 'Say hello to its lead' };
-}
 /** Something the owner may not have seen: not their own, and not what they were asked, which shows by itself. */
 export const isNews = (one) => one.by !== 'owner' && ((one.kind === 'message' && one.state !== 'going') || (one.kind === 'note' && !one.data.over && one.data.how !== 'fresh'));
+
+/** How many of these the owner may not have seen. */
+export const unread = (entries, seen) => entries.filter((one) => one.place > seen && isNews(one)).length;
 
 /** A question's own words. A permission says who wants it. */
 export function heading(decision, who = 'the lead') {

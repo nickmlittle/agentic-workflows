@@ -140,23 +140,22 @@ def test_one_alert_for_the_one_question():
     assert found == [["Build 3 things? They need your yes.", "work-t1"]]
 
 
-def test_work_that_was_stopped_before_it_began_still_has_a_line_and_can_carry_on():
+def test_work_that_was_stopped_before_it_began_still_has_a_row_and_can_carry_on():
     stopped = asked("t1", "A bell", "answered", ["yes"], YES)
     stopped["task"].update(state="proposed", base="", held="You stopped it.")
     stopped.update(attempts=[], next={"do": "owner", "stage": None, "why": "You stopped it."})
     [line, carries] = seen("""
-        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle(); out.push(strips());
-        $$('strip').querySelector('.strip').onclick(); await settle();
-        buttons('Carry on')[0].onclick(); await settle(); out.push(posted('carry_on'));
+        out.push(said()); jobs()[0].onclick(); await settle();
+        $$('astop').onclick(); await settle(); out.push(posted('carry_on'));
     """, stopped)
-    assert line[0][:2] == ["A bell", "Build, stopped by you"] and carries == [{"task": "t1"}]
+    assert line[0] == ["A bell", "Build, stopped by you"] and carries == [{"task": "t1"}]
 
 
 def test_stop_is_in_the_talk_too_where_the_lead_started_it():
     begun = asked("t1", "A bell", "answered", ["yes"], YES)
     [words, held] = seen("""
         await says({ ...line, conversation: 'lead' });
-        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle();
+        $$('tree').querySelector('.lead').onclick(); await settle();
         const stop = () => log.querySelectorAll('button').filter((one) => one.textContent === 'Stop it');
         out.push(log.textContent); stop()[0].onclick(); await settle(); out.push(posted('hold'));
     """, begun, setup=TOLD + f"const line = {json.dumps(entry(1, 'question', decision=begun['decisions'][0]['id']))};")

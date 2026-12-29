@@ -1,7 +1,7 @@
 // The browser's own alerts, for what changes while the owner is elsewhere. They come from this page, so it has to be open.
 // What they say is in `alert-rules.js`. The choices are kept in the browser, as its permission is too.
 
-import { $, button, fresher, h, redraw, remember, remembered, ui } from './kit.js';
+import { $, button, fresher, h, narrow, redraw, remember, remembered, ui } from './kit.js';
 import * as rules from './alert-rules.js';
 import * as work from './work.js';
 
@@ -24,7 +24,7 @@ const isOn = () => chosen.on && allowed() === 'granted';
 /* ---- what happened ---- */
 let known = null, since = 0, from = 0, gathered = [], timer = null; // what this page knows of, since when and since which change, and what's to be told
 const now = () => rules.happened({ ...page.kept, works: work.loaded(), entriesOf: page.entriesOf, taskOf: work.taskOf, roleOf: work.roleOf });
-const looking = (one) => rules.looking(one, { focused: !document.hidden && document.hasFocus(), view: ui.view, desk: ui.desk });
+const looking = (one) => rules.looking(one, { focused: !document.hidden && document.hasFocus(), view: ui.beside && narrow.matches ? '' : ui.view, beside: ui.beside, desk: ui.desk });
 
 /** After each change. What was there when the page was opened is nothing new, and neither is what's only fetched later. */
 export function notice() {

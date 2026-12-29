@@ -84,7 +84,7 @@ def test_a_designer_that_could_not_finish():
 
 def seen(this, does="", **given):
     return page("""
-        await has(this_); await hit($$('strip').querySelector('button'));
+        await has(this_); await hit($$('tree').querySelector('.job')); await hit($$('awhole'));
         """ + does + """
         out.push({ view: $$('view').textContent, head: $$('deskof').textContent + '|' + $$('deskstate').textContent, agreed: $$('agreed').textContent });
     """, setup=SETUP, on=True, kinds={}, permission="granted", says_="granted", this_=this, **given)[0]

@@ -99,12 +99,6 @@ def test_every_way_of_coming_in_gives_the_same_blocks_once_closed():
     assert closed == whole
 
 
-def test_the_list_of_projects_leaves_out_the_fences():
-    about = js("r.standing({ entries: [], list: [{ k: 'lead', text: t }], session: null, seen: 0 })",
-               t="**Run** this:\n```sh\nnpm test\n```\nThen `ls`.")["about"]
-    assert about == "Run this: npm test Then ls."
-
-
 # The page itself
 
 BROWSER = r"""
@@ -122,6 +116,7 @@ const passes = async (ms) => {
 class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.attrs = {}; this.childNodes = []; this.parent = null; this.style = {}; this.own = ''; this.value = ''; this.scrollHeight = this.scrollTop = this.clientHeight = this.offsetTop = this.offsetHeight = 0; }
   setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return this.attrs[name] ?? null; }
   removeAttribute(name) { delete this.attrs[name]; }
   get className() { return this.attrs.class || ''; } set className(value) { this.attrs.class = value; }
   get id() { return this.attrs.id; }
@@ -159,7 +154,6 @@ class El {
 const root = new El('html');
 globalThis.document = { body: new El('body'), hidden: false, createElement: (tag) => new El(tag), addEventListener() {}, querySelector: (what) => root.querySelector(what), getElementById(id) { let el = root.querySelector(`#${id}`); if (!el) { el = new El('div'); el.setAttribute('id', id); root.append(el); } return el; } };
 document.activeElement = document.body;
-document.getElementById('places').append(new El('div'));
 const kept = {};
 globalThis.localStorage = globalThis.sessionStorage = { getItem: (one) => kept[one] ?? null, setItem: (one, text) => { kept[one] = text; } };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });

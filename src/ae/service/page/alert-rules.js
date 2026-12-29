@@ -98,10 +98,10 @@ function answer(entries, session, decisions) {
 export const wanted = (one, chosen) => isOn(chosen, one.kind) && !(one.asks && isOn(chosen, 'you'));
 
 /** Whether they have that very thing in front of them. `focused` is whether they're on this page at all. */
-export function looking(one, { focused, view, desk }) {
+export function looking(one, { focused, view, beside, desk }) {
   if (!focused) return false;
   if (desk) return desk.what === 'work' ? Boolean(one.task) && desk.task === one.task : Boolean(one.key) && desk.item === one.key;
-  return !one.task && view === one.talk;
+  return one.task ? one.task === beside : view === one.talk;
 }
 
 const MOST = 4; // lines

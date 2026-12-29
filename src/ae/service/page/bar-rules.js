@@ -77,7 +77,7 @@ export function stageOf(one, more) {
   if (how === 'done') return ['yes', 'kept'].includes(one.task.tidied) ? 'Merged' : 'Merged, not tidied up';
   if (how === 'asks') return 'Needs you';
   if (how === 'turn') { const [, first] = /until (".+") is /.exec(turn?.words || '') || []; return first ? `Waits for ${first}` : one.next.do === 'trying' ? 'Waits for the checks' : work.waitsIn(one, true) ? 'Tests, wait their turn' : 'Waits its turn'; }
-  if (how === 'quiet') return `Nothing heard for ${Math.floor(secs(more.heard, more.at) / 60)} min`;
+  if (how === 'quiet') return `Nothing heard for ${work.about(secs(more.heard, more.at))}`;
   if (how === 'refused') return 'You said no';
   const after = { stopped: 'stopped by you', cut: 'stopped', limit: more.until ? `waits until ${more.until}` : 'waits for the limit', off: 'as work is off', ended: 'ended' }[how];
   if (after) return `${name}, ${after}`;
@@ -145,7 +145,7 @@ export function short(hows) {
   const count = (...some) => hows.filter((how) => some.includes(how)).length;
   return [[count('going'), 'at work'], [count('quiet'), 'not heard'], [count('stopped', 'limit', 'refused', 'cut', 'off'), 'stopped'], [count('turn'), 'waiting']].filter(([n]) => n).slice(0, 2).map(([n, words]) => `${n} ${words}`).join(', ');
 }
-/** The word beside a lead: [words, cls]. `s` is how its talk is, as `rules.standing` has it, and `hows` its work. */
+/** The word beside a lead: [words, cls]. `hows` is how each piece of its work is, and `trouble` what's in the way of its talk. */
 export function leadIs({ asks, working, starting, trouble, fresh, draft, down, folded, hows }) {
   const need = hows.filter((how) => how === 'asks').length;
   if (asks) return ['● Needs you', 'you'];

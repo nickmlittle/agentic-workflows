@@ -165,11 +165,11 @@ function drawFile(key, f) {
   const what = f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.') : f.text ? [h('pre', { class: 'exact' }, diffLines(f.text)), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')] : h('p', { class: 'muted' }, f.how === 'renamed' ? 'Only its name is different.' : 'Nothing in it is different.');
   return h('li', {}, opens(`${key}${f.path}`, h('span', {}, h('code', {}, f.before ? `${f.before} > ${f.path}` : f.path), f.how === 'deleted' ? ' deleted' : f.binary ? '' : ` +${f.added} −${f.removed}`), 'Changes', h('div', {}, what)));
 }
-export function drawFiles(key, told, head) {
+export function drawFiles(key, told, head, words = 'Show') {
   if (!told) return h('p', { class: 'muted' }, 'Looking at what changed.');
   if (told.problem) return h('p', { class: 'muted' }, told.problem);
   if (!told.files.length) return h('p', { class: 'muted' }, 'No file is different.');
-  return opens(key, head || work.sum(told), 'Show', h('ul', { class: 'files' }, told.files.map((f) => drawFile(key, f)), told.more > 0 && h('li', { class: 'muted' }, `And ${many(told.more, 'more file', 'more files')}, too many to show here.`)));
+  return opens(key, head || work.sum(told), words, h('ul', { class: 'files' }, told.files.map((f) => drawFile(key, f)), told.more > 0 && h('li', { class: 'muted' }, `And ${many(told.more, 'more file', 'more files')}, too many to show here.`)));
 }
 
 /** How serious it is always comes first, in a place of its own. Once something came of it the label is quiet. */
@@ -514,6 +514,8 @@ export function changedBy(one) {
 }
 /** When a builder's files have to be looked at again: after each step that it did. */
 const sigOfFiles = (one, stage) => { const tries = work.triesOf(one, stage), last = tries.at(-1); return `${tries.length} ${last.state} ${one.evidence.length} ${last.state === 'going' ? entriesOf(one, last).filter((each) => each.kind === 'activity' && each.state !== 'going').length : 0}`; };
+/** What the owner looks at themselves once it was merged by itself. */
+export const lookPart = (one) => (work.toLookAt(one).length ? { id: 'look', sig: JSON.stringify([ticksOf(lookId(one)), ui.down]), make: () => [drawLookNow(one, work.toLookAt(one), 'It\'s merged by itself, so look at these now:'), drawDiffers(one.task.agreed.design, work.differsIn(one), work.differsIn(one, true))] } : null);
 /** One stage: first what came of it, then all that was said and done. Kept apart: what ae checked, and what an agent only says. */
 function stageParts(one, step, columns) {
   const { stage, how } = step, parts = [], more = around(one), role = work.roleOf(stage), tries = work.triesOf(one, stage), last = tries.at(-1), mine = stage === work.current(one) && !work.over(one), done = how === 'done' || how === 'unsure';
@@ -535,7 +537,8 @@ function stageParts(one, step, columns) {
   if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
   if (how === 'turn') part('turn', [ui.ending], () => h('div', { class: 'do' }, endButton(one)));
   if (role === 'designer' && done) part('there', [], () => h('div', { class: 'do' }, button('To the designs', () => page.go(task.conversation), 'solid', { 'data-f': 'designs' })));
-  if (!role && work.toLookAt(one).length) part('look', [ticksOf(lookId(one))], () => [drawLookNow(one, work.toLookAt(one), 'It\'s merged by itself, so look at these now:'), drawDiffers(one.task.agreed.design, work.differsIn(one), work.differsIn(one, true))]);
+  const looks = !role && lookPart(one);
+  if (looks) parts.push(looks);
   if (!role) { const list = work.landed(one); if (list.length) part('merge', [list, task.tidied, more.question], () => [sec('ae did this itself', drawChecks(list, stage.id)), !['', 'yes', 'kept'].includes(task.tidied) && drawUntidy(one, more.question?.kind === 'folder' ? more.question : null)]); }
   const steps = role || question?.kind === 'merge' ? [] : work.landingOf(one, { down: Boolean(ui.down) }), ends = step.how !== 'done' || !task.tidied;
   if (ends && steps.some((each) => each.how !== 'waiting')) part('landing', [steps.map((each) => ({ ...each, secs: each.how === 'going' || each.secs })), one.next.do === 'owner'], () => sec('ae does this itself', h('ul', { class: 'facts landing' }, steps.map((each) => drawLanding(one, each)))));

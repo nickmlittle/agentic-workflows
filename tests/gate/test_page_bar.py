@@ -4,8 +4,6 @@ The rules run in Node, and so does the real page, with the stand-ins of `test_pa
 owner signed off have their number and words at their test. For how it looks: `scripts/try_page.py several`.
 """
 
-import json
-
 import pytest
 from test_page_copy import page
 from test_page_rules import NODE, RULES, js
@@ -178,10 +176,12 @@ def test_designs_that_are_made_say_how_many():
 
 SETUP = r"""
 if (at) location.hash = at;
+for (const one of [...ones, ...then]) for (const each of one.attempts) if (each.state === 'going') each.began = new Date(Date.now() - 120000).toISOString();
 const bare = (one) => ({ ...one.task, project: one.project, rev }), names = ['p', 'o'], posts = [];
 answers.state = () => ({ ...none(), rev, problem: '', projects: names.map((id, i) => ({ id, rev: 1, name: ['shop', 'garden'][i], folders: [], settings: '' })), conversations: names.map((id) => ({ id: `lead-${id}`, rev: 1, project: id, seen: 99 })), tasks: ones.map(bare), decisions: ones.flatMap((one) => one.decisions).concat(asked) });
 answers.conversation = () => ({ entries: [], decisions: [], earlier: 0, more: false });
 answers.work = (path) => { const { task, stages, attempts, evidence, findings, decisions, next, waits, project, ...rest } = ones.find((one) => path.includes(`id=${one.task.id}`)); return { work: { task: { ...task, project, rev }, stages, attempts, evidence, findings, decisions, next, waits }, worker_conversations: [], ...rest }; };
+answers.answer = () => ({ decision: { ...ones[0].decisions[0], state: 'answered', choices: ['yes'] } });
 answers.files = () => ({ files: [], problem: '', more: 0 });
 const got = globalThis.fetch; globalThis.fetch = async (path, given) => { if (given?.method === 'POST') posts.push([path.replace('/api/', ''), JSON.parse(given.body)]); return got(path); };
 const $$ = (id) => document.getElementById(id), view = () => $$('app').dataset.view;
@@ -197,11 +197,16 @@ def one(id, title, this=None, project="p"):
     this["task"] = {**this["task"], "id": id, "title": title, "conversation": f"lead-{project}", "made": f"2026-03-01T10:0{id[-1]}:00Z"}
     this["decisions"] = [{**each, "id": f"{id}-{each['id']}", "task": id, "project": project, "pick": [], "outcome": {},
                           "conversation": f"lead-{project}"} for each in this["decisions"]]
-    return {**this, "project": project}
+    this["stages"] = [{**each, "id": f"{id}-{each['id']}"} for each in this["stages"]]
+    for kind in ("attempts", "evidence", "findings"):
+        this[kind] = [{**each, "stage": f"{id}-{each['stage']}"} for each in this[kind]]
+    talks = [{"id": f"{id}-{each['id']}-talk", "attempt": each["id"]} for each in this["attempts"]]
+    return {"worker_conversations": talks, **this, "project": project}
 
 
-def seen(scenario, *works, at="", asked=(), setup=""):
-    return page(scenario, setup="let ones = all;\n" + SETUP + setup, all=list(works), at=at, asked=list(asked))
+def seen(scenario, *works, at="", asked=(), then=()):
+    """`then` is what a piece of work becomes, for `change(then[0])`."""
+    return page(scenario, setup="let ones = all;\n" + SETUP, all=list(works), at=at, asked=list(asked), then=list(then))
 
 
 THREE = [one("t1", "A till"), one("t2", "A bell", reviewing(checking=counted())), one("t3", "A lamp", fixing(), "o")]
@@ -214,8 +219,8 @@ def test_with_three_developers_going():
     ends = one("t1", "A till", STOPPED)
     first, kinds, after, last = seen("""
         const parts = () => ['t1', 't2', 't3'].map((id) => row(id).children[1].children.map((el) => el.className.trim().split(' ')[0]));
-        out.push(rows(), parts()); await change(ends); out.push(parts(), rows()[1]);
-    """, *THREE, setup=f"const ends = {json.dumps(ends)};")
+        out.push(rows(), parts()); await change(then[0]); out.push(parts(), rows()[1]);
+    """, *THREE, then=[ends])
     assert [each[1:] for each in first] == [["shop", "ready"], ["A till", "Build"], ["A bell", "First review + tests"],
                                             ["garden", "ready"], ["A lamp", "Fix"]]
     assert kinds == after == [["title", "step1", "tiny"]] * 3
@@ -246,19 +251,19 @@ def test_what_is_begun_for_a_developer_stays_with_it():
 
 def test_words_for_one_that_is_done_are_kept_and_go_nowhere_by_themselves():
     text, names, lead = seen("""
-        await hit(row('t1')); types('asay', 'Use the new'); await change(next);
+        await hit(row('t1')); types('asay', 'Use the new'); await change(then[0]);
         out.push($$('akeys').textContent, [$$('asay').value, $$('asend').disabled]);
         await hit($$('akeys').querySelectorAll('button').find((el) => el.textContent === 'Tell the lead')); out.push([$$('say').value, $$('asay').value]);
-    """, THREE[0], setup=f"const next = {json.dumps(one('t1', 'A till', reviewing()))};")
+    """, THREE[0], then=[one('t1', 'A till', reviewing())])
     assert text.startswith("The builder has gone. What you wrote is kept, and not sent.") and "Tell the reviewer" in text
     assert names == ["Use the new", True] and lead == ["Use the new", ""]
 
 
 def test_it_draws_only_the_rows_that_changed():
     same, other = seen("""
-        await hit(row('p')); const was = ['t1', 't2'].map((id) => row(id).children[1]); await change(next);
+        await hit(row('p')); const was = ['t1', 't2'].map((id) => row(id).children[1]); await change(then[0]);
         out.push(...['t1', 't2'].map((id, i) => row(id).children[1] === was[i]));
-    """, *THREE, setup=f"const next = {json.dumps(one('t1', 'A till', reviewing()))};")
+    """, *THREE, then=[one('t1', 'A till', reviewing())])
     assert (same, other) == (False, True)
 
 
@@ -266,8 +271,8 @@ def test_a_folded_project_says_what_goes_on_in_it():
     asks = one("t4", "A door", {**going(), "decisions": [question("permission", what="run")]})
     folded, again, needs = seen("""
         const fold = async () => { const el = row('p').querySelector('.fold'); row('p').onclick({ target: el }); await settle(); };
-        await fold(); out.push(rows()); out.push(JSON.parse(kept['ae-folded'])); await change(four); out.push(rows()[0]);
-    """, *THREE[:2], setup=f"const four = {json.dumps(asks)};")
+        await fold(); out.push(rows()); out.push(JSON.parse(kept['ae-folded'])); await change(then[0]); out.push(rows()[0]);
+    """, *THREE[:2], then=[asks])
     assert folded == [["p", "shop", "2 at work"], ["o", "garden", "ready"]] and again == ["p"]
     assert needs == ["p", "shop", "● 1 needs you"]
 
@@ -306,9 +311,9 @@ def test_a_question_is_answered_beside_the_talk():
 
 def test_stop_and_carry_on_are_for_the_one_that_is_open():
     out = seen("""
-        await hit(row('t1')); $$('astop').onclick(); await settle(); await change(ends); await settle(); out.push($$('astop').textContent); $$('astop').onclick(); await settle();
+        await hit(row('t1')); $$('astop').onclick(); await settle(); await change(then[0]); await settle(); out.push($$('astop').textContent); $$('astop').onclick(); await settle();
         out.push(posts.filter(([name]) => ['hold', 'carry_on'].includes(name)));
-    """, *THREE[:2], setup=f"const ends = {json.dumps(one('t1', 'A till', STOPPED))};")
+    """, *THREE[:2], then=[one('t1', 'A till', STOPPED)])
     assert out == ["Carry on", [["hold", {"task": "t1"}], ["carry_on", {"task": "t1"}]]]
 
 
