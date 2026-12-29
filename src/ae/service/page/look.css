@@ -1275,6 +1275,20 @@ select:hover { border-color: var(--ink); }
 #folders .opened code { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 699px) { #reads span { display: none; } #switch, #reads, #protos, #health { min-height: 44px; font-size: 13px; } }
 
+/* The browser's alerts: the button at the top right, and its panel under it */
+#top { position: relative; }
+#alerts { min-height: 36px; margin-inline-start: auto; padding: 0 4px; color: var(--quiet); font-size: 14px; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#alerts:hover { color: var(--ink); }
+#alerts.bad { color: var(--bad); }
+#alerting { position: absolute; z-index: 5; inset: calc(100% + 6px) var(--gutter) auto auto; width: min(520px, 100vw - 2 * var(--gutter)); max-height: calc(100vh - 80px); padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; background: var(--page); }
+#alerting .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#alerting .stagehead h3 { font: 700 16px/24px var(--ui); }
+#alerting p { margin: 6px 0; white-space: normal; }
+#alerting .changes { margin: 12px 0; }
+#alerting .do { margin-top: 12px; }
+#alerting .what small { display: block; color: var(--quiet); font: var(--small); }
+@media (max-width: 699px) { #alerts { min-height: 44px; } }
+
 /* The prototypes of a project */
 #prototypes h4 { margin: 12px 0 0; font: 700 14px/22px var(--ui); }
 #prototypes details { margin-top: 12px; }
