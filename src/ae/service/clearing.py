@@ -38,7 +38,7 @@ class Clearing:
     def __init__(self, store: Store, runner: Any) -> None:
         self._store, self._runner = store, runner
         self._lock = threading.Lock()  # one after the other, such as for a second press
-        self._shown: dict[str, dict[str, tidying.Listed]] = {}  # by the project and the word, from the last look
+        self._shown: dict[str, dict[str, tuple[tidying.Listed, str]]] = {}  # by the project and the word, and why it can't go
 
     def of(self, project: str) -> Row:
         """Each of them, those that can go first. And what couldn't be looked at, with why."""
@@ -63,7 +63,7 @@ class Clearing:
                 problems.append({"name": one.found.tree.folder.name, "why": str(error)})
                 continue
             word = secrets.token_urlsafe(16)
-            shown[word] = one
+            shown[word] = one, why
             rows.append({
                 "id": word, "name": one.found.tree.folder.name, "branch": one.found.state.branch, "changed": one.found.state.changed,
                 "size": size, "whole": whole, "kind": one.found.kind, "pull": one.found.pull.number if one.found.pull else None, "why": why,
@@ -83,10 +83,10 @@ class Clearing:
                 raise AeError("This list is an older one, so nothing was cleared.", "Look at the new one.")
             gone, stuck, notes = [], [], []
             for id in dict.fromkeys(ids):
-                one = shown.pop(id)  # it was looked at for this once
+                one, why = shown.pop(id)  # it was looked at for this once
                 name = one.found.tree.folder.name
                 try:
-                    done = self._clear(one)
+                    done = self._clear(one, why)
                 except (AeError, OSError, Stopped) as error:
                     why = f"{error} {getattr(error, 'next_step', '') or ''}".strip()
                     stuck.append({"name": name, "why": why or "ae is stopping."})
@@ -96,10 +96,13 @@ class Clearing:
                 notes += done.notes
             return {"gone": gone, "stuck": stuck, "notes": notes}
 
-    def _clear(self, one: tidying.Listed) -> tidying.Deleted:
+    def _clear(self, one: tidying.Listed, was: str) -> tidying.Deleted:
+        """`was` is why it couldn't go when it was shown. Then it doesn't go now either: they saw that it stays."""
         with self._runner.alone_in(one.found.tree.main):
             _is_safe_to_look_at(one.found.tree)
-            why = self._why_not(replace(one, agents=tidying._doing_in(one.found)), self._homes())
+            # Also for `delete`: with an agent at work in what it's given, it takes the owner to know of that, and forces it.
+            one = replace(one, agents=tidying._doing_in(one.found))
+            why = self._why_not(one, self._homes()) or was
             if why:
                 raise AeError(why)
             return tidying.delete([one], lambda line: None)
@@ -114,8 +117,9 @@ class Clearing:
         return [main for main in (worktrees._repos_here()[0] if folders else ()) if any(_same(main, folder) for folder in folders)]
 
     def _homes(self) -> list[Path]:
-        """Each project's own folders. One can be a worktree of another's repo."""
-        return [Path(one["path"]) for project in with_folders(self._store.state()["projects"])[0] for one in project["folders"]]
+        """Each project's own folders, and where they really are. One can be a worktree of another's repo, or in one."""
+        paths = [one["path"] for project in with_folders(self._store.state()["projects"])[0] for one in project["folders"]]
+        return [Path(path) for one in paths for path in dict.fromkeys((one, os.path.realpath(one)))]
 
     def _why_not(self, one: tidying.Listed, homes: list[Path]) -> str:
         """Why it can't be cleared here. Empty if it can."""

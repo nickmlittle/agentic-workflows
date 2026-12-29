@@ -186,3 +186,13 @@ def test_what_they_unticked_stays_unticked_in_a_newer_list():
 ])
 def test_what_goes_with_one_is_said(more, words):
     assert words in shows_trees("await show(); out.push(panel().textContent);", {"worktrees": [tree("fix", **more)], "problems": []})[0]
+
+
+def test_the_keyboard_is_not_lost_after_clearing_and_a_box_says_what_goes():
+    got = shows_trees("""
+        const on_ = (words) => panel().querySelectorAll('button').find((each) => each.textContent.startsWith(words)), at = () => document.activeElement.textContent;
+        await show(); const box = boxes()[0]; out.push(panel().querySelectorAll('p').find((one) => (one.attrs.id || one.id) === box.attrs['aria-describedby']).textContent);
+        on_('Clear the 1').focus(); await click('Clear the 1', panel()); out.push(at());
+        const elsewhere = top_(); on_('Look again').focus(); const asked = click('Look again', panel()); elsewhere.focus(); await asked; out.push(document.activeElement === elsewhere);
+    """)
+    assert got == ["Merged, with #7. Its branch goes too, here and on GitHub.", "Look again", True]

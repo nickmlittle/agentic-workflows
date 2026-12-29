@@ -193,6 +193,37 @@ def test_an_agent_at_work_there_keeps_it_also_if_it_began_after_they_looked(shop
     assert page.look()["shop-fix"]["why"] == "An agent is at work there."
 
 
+def test_what_an_agent_left_uncommitted_stays_if_it_was_at_work_when_they_looked(shop, merged, agent):
+    """The page has no box for such a one. But by hand it can be asked for, once the agent is done."""
+    _, page = shop
+    hear(agent, "asked")
+    assert page.look()["shop-fix"]["why"] == "An agent is at work there."
+    (merged / "only-here.txt").write_text("x", encoding="utf-8")
+    hear(agent, "finished")
+    assert page.clear("shop-fix")["gone"] == [] and (merged / "only-here.txt").exists()
+
+
+def test_what_the_list_said_cannot_go_stays_also_if_it_could_by_now(shop, merged, agent):
+    _, page = shop
+    hear(agent, "asked")
+    page.look()
+    hear(agent, "finished")
+    done = page.clear("shop-fix")
+    assert done == {"gone": [], "stuck": [{"name": "shop-fix", "why": "An agent is at work there."}], "notes": []} and merged.exists()
+    assert page.look().clear("shop-fix")["gone"]
+
+
+def test_no_agent_that_was_at_work_is_passed_on_as_one_that_they_know_of(shop, merged, agent, monkeypatch):
+    """`delete` would force it then."""
+    _, page = shop
+    hear(agent, "asked")
+    page.look()
+    page.clearing._shown[page.id] = {word: (one, "") for word, (one, _) in page.clearing._shown[page.id].items()}  # as if nothing had been in the way
+    (merged / "only-here.txt").write_text("x", encoding="utf-8")
+    hear(agent, "finished")
+    assert page.clear("shop-fix")["gone"] == [] and (merged / "only-here.txt").exists()
+
+
 def test_only_what_was_shown_last_can_be_cleared_and_only_once(shop, merged):
     _, page = shop
     old = page.look()["shop-fix"]["id"]
@@ -283,13 +314,19 @@ def test_a_projects_own_folder_is_never_cleared(shop, merged, store):
     assert "the folder of a project" in page.look()["shop-fix"]["why"]
 
 
-def test_a_folder_with_a_projects_folder_in_it_is_never_cleared(shop, new_tree, github, git, store):  # noqa: F811
+@pytest.mark.parametrize("linked_to", [False, True])
+def test_a_folder_with_a_projects_folder_in_it_is_never_cleared(shop, new_tree, github, git, store, home, linked_to):  # noqa: F811
     repo, page = shop
     tree = new_tree(repo, "later", commits=0)
     inside = tree / "node_modules" / "web"
     inside.mkdir(parents=True)
     page.look()
-    store.make_project("Web", [str(inside)])
+    if linked_to:
+        try:
+            (home / "web").symlink_to(inside, target_is_directory=True)
+        except OSError:
+            pytest.skip("Windows makes no links here")
+    store.make_project("Web", [str(home / "web" if linked_to else inside)])
     assert page.clear("shop-later")["gone"] == [] and inside.exists()
 
 

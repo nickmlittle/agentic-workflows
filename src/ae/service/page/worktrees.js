@@ -2,7 +2,7 @@
 // see `ae.service.clearing`. It looks at each again before it clears one, so what's shown here can be old.
 
 import * as api from './api.js';
-import { button, h, spin, ui } from './kit.js';
+import { $, button, h, spin, ui } from './kit.js';
 import { many } from './rules.js';
 import { sec } from './work.js';
 
@@ -26,6 +26,11 @@ function ask(project) {
   });
   asking.set(project, mine);
   return mine;
+}
+/** After a press on a button that isn't there while ae looks. Whoever went somewhere else meanwhile stays there. */
+async function askAgain(project) {
+  const asked = ask(project); page.changed(); await asked;
+  if (document.activeElement === document.body) $('healthy').querySelector('[data-f="treesagain"]')?.focus({ preventScroll: true });
 }
 /** For each time that the panel is opened. */
 export function look(project) { if (busy.has(project)) return; came.delete(project); ask(project); }
@@ -57,13 +62,13 @@ async function clearThem(project, ids) {
     came.set(project, [done.gone.length > 0 && `Cleared ${done.gone.map((one) => one.name).join(', ')}.`, ...done.stuck.map((one) => `${one.name} is still there. ${one.why}`), ...done.notes].filter(Boolean));
     page.say(came.get(project).join(' '));
   }
-  await ask(project); // also after it was refused, as then the list is an old one
+  await askAgain(project); // also after it was refused, as then the list is an old one
 }
 
 function drawRow(one, on, off, kept) {
-  const facts = h('div', { class: 'rest' }, h('p', { class: 'muted' }, `Last changed ${ago(one.changed)} · ${sizeOf(one.size, one.whole)}${one.branch && !one.name.endsWith(one.branch.replaceAll('/', '-')) ? ` · on ${one.branch}` : ''}`), h('p', {}, one.why || about(one)));
+  const facts = h('div', { class: 'rest' }, h('p', { class: 'muted' }, `Last changed ${ago(one.changed)} · ${sizeOf(one.size, one.whole)}${one.branch && !one.name.endsWith(one.branch.replaceAll('/', '-')) ? ` · on ${one.branch}` : ''}`), h('p', { id: `about-${one.id}` }, one.why || about(one)));
   if (one.why) return h('li', { class: 'stays' }, h('b', {}, one.name), facts);
-  const box = h('input', { type: 'checkbox', checked: on.has(one.id), disabled: off, 'data-f': `tree${one.id}`, onchange: () => { if (box.checked) { on.add(one.id); kept.delete(one.name); } else { on.delete(one.id); kept.add(one.name); } page.changed(); } });
+  const box = h('input', { type: 'checkbox', checked: on.has(one.id), disabled: off, 'data-f': `tree${one.id}`, 'aria-describedby': `about-${one.id}`, onchange: () => { if (box.checked) { on.add(one.id); kept.delete(one.name); } else { on.delete(one.id); kept.add(one.name); } page.changed(); } });
   return h('li', { class: on.has(one.id) ? '' : 'off' }, h('label', {}, box, h('span', { class: 'box', 'aria-hidden': 'true' }, on.has(one.id) ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, one.name))), facts);
 }
 
@@ -72,12 +77,12 @@ export function draw(project) {
   const lines = result && h('ul', { class: 'came' }, result.map((line) => h('li', {}, line)));
   if (waits) return sec('Worktrees', h('p', { class: 'muted' }, spin(), ` Clearing ${many(waits, 'worktree')}. ae looks at each again first.`));
   if (!all) return sec('Worktrees', lines, h('p', { class: 'muted' }, spin(), ' Looking at each, and asking GitHub what\'s merged. That can take a minute.'));
-  if (all.wrong) return sec('Worktrees', lines, h('p', { class: 'prose' }, `They couldn't be looked at. ${all.wrong}`), button('Look again', () => { ask(project); page.changed(); }, 'solid', { disabled: off, 'data-f': 'treesagain' }));
+  if (all.wrong) return sec('Worktrees', lines, h('p', { class: 'prose' }, `They couldn't be looked at. ${all.wrong}`), button('Look again', () => askAgain(project), 'solid', { disabled: off, 'data-f': 'treesagain' }));
   const { worktrees, problems } = all, can = worktrees.filter((one) => !one.why), stay = worktrees.filter((one) => one.why), on = ticked.get(project);
   if (!left.has(project)) left.set(project, new Set());
   const kept = left.get(project);
   const size = worktrees.reduce((sum, one) => sum + one.size, 0), whole = worktrees.every((one) => one.whole);
-  const again = asking.has(project) ? h('p', { class: 'muted' }, spin(), ' Looking again.') : button('Look again', () => { ask(project); page.changed(); }, 'plain', { disabled: off, 'data-f': 'treesagain' });
+  const again = asking.has(project) ? h('p', { class: 'muted' }, spin(), ' Looking again.') : button('Look again', () => askAgain(project), 'plain', { disabled: off, 'data-f': 'treesagain' });
   return sec('Worktrees', lines,
     h('p', { class: 'prose' }, worktrees.length ? [h('b', {}, many(worktrees.length, 'worktree')), `, ${sizeOf(size, whole)}${whole || size >= 1e6 ? ' together' : ''}. ${can.length ? `${can.length} can go.` : 'None can go now.'}`] : problems.length ? 'ae could look at none of them.' : 'There are none of this project in your projects folder.'), again,
     can.length > 0 && [h('ul', { class: 'changes trees' }, can.map((one) => drawRow(one, on, off, kept))),
