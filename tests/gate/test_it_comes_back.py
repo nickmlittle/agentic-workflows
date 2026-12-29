@@ -9,6 +9,8 @@ import pytest
 
 from ae.rules import workflow
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 
 def all_the_way(world):
     """The owner says yes to whatever is asked. Nothing else than the usual two may be."""

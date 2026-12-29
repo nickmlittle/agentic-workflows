@@ -287,7 +287,7 @@ def test_what_it_proposes_goes_to_github_with_the_right_commands(script, checkou
         agreed = lead._agreed({"what": "A button", "right": ["It copies"]}, {})
     finally:
         store.close()
-    assert (agreed["lands"], agreed["into"], agreed["network"]) == ("github", "main", False)
+    assert (agreed["lands"], agreed["into"]) == ("github", "main")
     assert (agreed["setup"], agreed["checks"]) == (script.SETUP, script.CHECKS)
 
 

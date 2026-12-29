@@ -97,10 +97,6 @@ class Runner:
         """Nobody else changes the branches and worktrees of the repo with this main checkout meanwhile."""
         return nullcontext()
 
-    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
-        """Let everything through in this project, or not any more. Only for the owner's own press."""
-        self.store.let_rip(project, on, seen)
-
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
     def hold(self, task: str) -> None:
@@ -110,8 +106,9 @@ class Runner:
     def carry_on(self, task: str) -> None:
         raise AeError("No agent works here.")
 
-    def pause(self, task: str = "", stream: str = "") -> None:
-        """Nothing new begins in a piece of work, or in a stream's, until `resume`. What's at work finishes its step."""
+    def pause(self, task: str = "", stream: str = "", now: bool = False) -> None:
+        """Nothing new begins in a piece of work, in a stream's, or with neither in any, until `resume`. What's at work
+        finishes its step, or with `now` is cut off."""
         raise AeError("No agent works here.")
 
     def resume(self, task: str = "", stream: str = "") -> None:
@@ -124,10 +121,6 @@ class Runner:
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> None:
         """Another AI tool or model for the `builder`, the `reviewer`, or the `first review` or `second
         review` alone. The owner is asked to approve it again."""
-        raise AeError("No agent works here.")
-
-    def network(self, task: str, on: bool) -> None:
-        """Whether work that hasn't begun may use the network. The owner is asked to approve it again."""
         raise AeError("No agent works here.")
 
     def tools(self) -> list[dict[str, Any]]:

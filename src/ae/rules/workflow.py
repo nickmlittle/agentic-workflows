@@ -64,6 +64,7 @@ OPEN, FIXED, LEFT = "open", "fixed", "left"
 # What the owner can choose, besides yes and no
 CHANGE, UNREVIEWED, ROUND = "change", "unreviewed", "round"
 # And when it can't go on. `USE` comes before the name of an AI tool.
+# `NETWORK` is only in answers from when a piece of work could be without the network.
 AGAIN, NETWORK, USE, DROP = "again", "network", "use ", "drop"
 TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 
@@ -362,7 +363,6 @@ class Work:
     findings: Sequence[Row]
     decisions: Sequence[Row]
     switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
-    rips: Row | None = None  # the owner's press that lets everything through there: see `rip`
     idea_dropped: bool = False  # of designs that are there: nothing comes of them
     idea: designs.Idea | None = None  # behind the design that it's built from, as it is now
     drawn: Sequence[str] = ()  # designs for its ticket that it says nothing about, by their names. Only until it begins
@@ -692,9 +692,6 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
         found[0]["detail"] = f"It begins at commit {work.task['agreed'][BRANCH]['sha'][:12]}, as you approved. What came after that isn't in it."
     if is_there(work.task):  # it hasn't begun, so another tool would change nothing about that
         ways = ()
-    if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
-        found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
-                      "The whole piece of work, from now on. The agent goes on where it was."})
     if plan["role"] != AE and approved(work):
         found += [_another(work, one) for one in ways if one["tool"] != plan["tool"]]
     if not why_not_about(work, SKIP):
@@ -717,26 +714,6 @@ def _another(work: Work, way: Row) -> dict[str, Any]:
         "detail": f"{label} ({way['model']}, {way['effort']}) {what}. Nothing else changes. {way['not_held']}".strip(),
         "agent": {name: way[name] for name in ("tool", "model", "effort")},
     }
-
-
-def _went_wrong(work: Work) -> bool:
-    """The last try at this stage, or the checks after it. It could be for want of the network."""
-    last, ran = work.last, work.seen(CHECKS, sha=work.sha)
-    failed = last and last["state"] == FAILED and last["how"] not in NOT_ITS_FAULT
-    return bool(failed or (last and ran and not ran["passed"]))
-
-
-def may_use_network(work: Work) -> bool:
-    """Whether the owner let this work use it: when they approved it, or later when it was needed. What
-    is proposed after that says so itself. While they let her rip, all building there may. A designer never may, as
-    nobody said yes to it."""
-    if is_design(work.task):
-        return False
-    agreed = work.task["agreed"]
-    return bool(work.rips) or agreed.get("network") is True or any(
-        one["kind"] == HELD and one["choices"] == [NETWORK] and one["about"]["version"] == work.task["version"]
-        for one in work.decisions
-    )
 
 
 def _merges(work: Work) -> dict[str, str]:
@@ -936,8 +913,6 @@ def why_not_place(work: Work) -> str:
     yes, agreed = work.switch["about"], work.task["agreed"]
     if any(yes[name] != (agreed.get(name) or "").strip() for name in ("setup", "checks", "leaves_out")):
         return "This project is got ready or checked another way by now. Have the lead propose the work again."
-    if yes["network"] and not may_use_network(work):
-        return "This project's checks need the network, and this work may not use it. Have the lead propose the work again."
     return ""
 
 
@@ -1003,7 +978,7 @@ def _said_yes(work: Work) -> bool:
 
 
 def goes_by_itself(work: Work) -> bool:
-    """Whether what would let it merge now is that the owner lets her rip, and not a yes of theirs to this."""
+    """Whether what would let it merge now is that all of it is surely fine, and not a yes of the owner's to this."""
     return not _said_yes(work) and not why_not_by_itself(work)
 
 
@@ -1014,15 +989,13 @@ def merged_by_itself(work: Work) -> bool:
 
 
 def why_not_by_itself(work: Work) -> str:
-    """Why the owner is asked before this merges, though they let her rip. That main isn't broken, and that no word of theirs is
+    """Why the owner is asked before this merges, as it can't go by itself. That main isn't broken, and that no word of theirs is
     unheard, isn't on record here: `ae.service.work` looks at those."""
     return _why_ask(work) or ("" if _reviewed(work)[1] else "Nobody reviewed the last changes.")
 
 
 def _why_ask(work: Work) -> str:
     """The same, but for last changes that a reviewer can still look at."""
-    if not work.rips:
-        return "“Let her rip” is off in this project."
     if not approved(work):
         return "You haven't approved this work."
     if _is_open(work, MERGE):
@@ -1064,9 +1037,9 @@ def why_not_look(work: Work) -> str:
 def needs_no_answer(work: Work) -> str:
     """The open question about merging this, if it would go on without one by now. Empty if not.
 
-    What was asked before they let her rip still waits for them.
+    One from before ae merged by itself still waits for them. It's marked so: see `ae.service.schema`.
     """
-    if not work.rips or not _is_open(work, MERGE) or _asked(work, MERGE)["rev"] < work.rips["rev"]:
+    if not _is_open(work, MERGE) or (_asked(work, MERGE)["outcome"] or {}).get("waits"):
         return ""
     rest = [one for one in work.decisions if one["kind"] != MERGE or one["state"] != "open"]
     return _asked(work, MERGE)["id"] if next_step(replace(work, decisions=rest)).do in (START, ADD_ROUND) else ""

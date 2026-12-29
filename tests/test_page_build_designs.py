@@ -63,7 +63,7 @@ def test_the_page_to_say_yes_to_has_exactly_that_design_and_every_word():
     for words in ("Build version 2?", "Exactly this design, with what's said here: 1a2b3c4d. If either changes, you're asked again.", "ticket 31 · asked by the lead",
                   "Still loose: 1", "How many people?The lead's pick: Four, as on the box", 'Which day first?You said: "Sunday, please"', "No agent has seen this", "Is it readable?",
                   "What A is.", "Quick.", "Small.", CHANGE["changes"], CHANGE["stays"], CHANGE["unsure"], WORDS["what"], "Onions are there once.", "Sharing the list.",
-                  WORDS["know"], "Merging is asked separately."):
+                  WORDS["know"], "merged by itself if all is fine"):
         assert words in about, words
     assert "Build version 2" in dock and "Not yet" in dock and "No agent has seen this. 2 things to look at" in dock and state == "Build version 2?"
 
@@ -86,11 +86,11 @@ def test_a_typed_yes_starts_nothing_and_says_which_button_does(typed, told):
     assert posts == [] and told in hint and line == typed
 
 
-def test_a_typed_yes_in_the_talk_is_no_answer_either_also_while_they_let_her_rip():
+def test_a_typed_yes_in_the_talk_is_no_answer_either():
     posts, hint = signing("""
         el('say').value = 'yes'; document.getElementById('line').onsubmit({ preventDefault() {} }); await settle();
         out.push([...went('/answer'), ...went('/say')], el('hint').textContent);""", at="#talk",
-                          works=[work(), work("t2", change=CHANGE), build()], rips=True)
+                          works=[work(), work("t2", change=CHANGE), build()])
     assert posts == [] and "doesn't answer the question above" in hint
 
 

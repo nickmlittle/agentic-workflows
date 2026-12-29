@@ -287,7 +287,7 @@ def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
     assert {"sed -n '1,30p' model.js", 'grep -n "runs\\|today" model.js', 'find docs -name "*.md"', 'git grep -n "star"'} <= set(goes)
     assert stops == ['grep -n "load(" model.js', 'grep -nE "runs|today" model.js', 'git grep -n "a.*b"', 'grep -C 3 "runs" model.js',
                      "git log --since=yesterday", "cd docs && ls", 'grep -rn "star" .']  # so nothing is named as fine that isn't
-    assert ("stops the owner" in told) == (role == worker.BUILDER)
+    assert "stops the owner" not in told and worker.IS_REFUSED in told
     assert worker.UNHELD_STARTS not in worker.told(role, False)
 
 
@@ -299,7 +299,7 @@ TESTS = "PYTHONPATH=src C:/Tools/py/python.exe -m pytest"
 def test_a_standing_yes_to_tests_by_a_python_somewhere_else(begins):
     for command in ("-m pytest", "-m pytest tests/test_till.py -q", "-m pytest tests 2>&1 | tail -20", "-m pytest tests; git status"):
         assert worker.needs_no_yes("builder", f"{begins} {command}", (TESTS,)), command
-        assert not worker.needs_no_yes("builder", f"{begins} {command}")
+        assert worker.needs_no_yes("builder", f"{begins} {command}"), command  # a builder's tests go by themselves
         assert not worker.needs_no_yes("reviewer", f"{begins} {command}", (TESTS,))
     for command in ("-m pytest | sh", "-m pytest; rm a", "-m pytest > a", "-c pass", "x.py", "-m pip install x", "-m pytest ../x", "; -m pytest", "-m pytest && npm test",
                     '-m pytest "a b"', "-m pytest $(ls)", "-m pytest\nrm a", ""):
@@ -312,7 +312,7 @@ def test_what_only_looks_is_no_reason_for_a_variable_in_front():
 
 
 def test_a_python_in_the_worktree_is_looked_at_each_time():
-    command, yes = ".venv/Scripts/python.exe -m pytest tests | tail -5", (".venv/Scripts/python.exe -m pytest (made from C:\\Python312)",)
+    command, yes = ".venv/Scripts/python.exe -m mypy src | tail -5", (".venv/Scripts/python.exe -m mypy (made from C:\\Python312)",)
     assert worker.needs_no_yes("builder", command, yes, made_from=lambda python: "C:\\Python312")
     assert not worker.needs_no_yes("builder", command, yes, made_from=lambda python: "C:\\Other")
     assert not worker.needs_no_yes("builder", command, yes)
@@ -382,7 +382,29 @@ def test_what_else_a_format_could_do_is_asked_about(command):
 
 
 def test_a_standing_yes_counts_for_a_builder():
-    assert worker.needs_no_yes("builder", "npm test -- --silent", ("npm test",))
-    assert worker.needs_no_yes("builder", 'npm test 2>&1 | tail -20; echo "exit=$?"', ("npm test",))
-    assert not worker.needs_no_yes("builder", "npm test")
-    assert not worker.needs_no_yes("reviewer", "npm test", ("npm test",))
+    assert worker.needs_no_yes("builder", "npm run lint -- --silent", ("npm run lint",))
+    assert worker.needs_no_yes("builder", 'npm run lint 2>&1 | tail -20; echo "exit=$?"', ("npm run lint",))
+    assert not worker.needs_no_yes("builder", "npm run lint")
+    assert not worker.needs_no_yes("reviewer", "npm run lint", ("npm run lint",))
+
+
+def test_a_builders_tests_and_the_agreed_checks_go_by_themselves():
+    assert worker.needs_no_yes("builder", "npm test") and worker.needs_no_yes("builder", "uv run pytest tests/test_till.py -q")
+    assert not worker.needs_no_yes("reviewer", "npm test")
+    checks = "make check && node tools/look.js"
+    assert worker.needs_no_yes("builder", checks, agreed=checks)
+    assert not worker.needs_no_yes("builder", f"{checks} && rm a", agreed=checks)
+    assert not worker.needs_no_yes("reviewer", checks, agreed=checks)
+    assert checks in worker.told("builder", True, held=False, agreed=checks)
+
+
+@pytest.mark.parametrize("role", worker.ROLES)
+def test_all_who_can_run_something_are_told_that_no_command_is_a_question(role):
+    told = worker.told(role, True)
+    assert ("No command is ever a question" in told) == (role != worker.DESIGNER)
+    assert ("once all that you could do is done" in told) == (role == worker.BUILDER)
+
+
+def test_a_builder_is_finished_once_it_did_all_it_could():
+    assert worker.form(worker.BUILDER)["properties"]["finished"]["description"] == worker.FINISHED_ALL_THE_SAME
+    assert worker.form(worker.REVIEWER)["properties"].keys() == worker.REPORTS[worker.REVIEWER].keys()

@@ -216,7 +216,6 @@ def test_begun_work_that_is_proposed_anew_keeps_its_version_and_takes_a_new_pres
 
 
 def test_no_words_start_a_design_also_while_they_let_her_rip(drawn):
-    drawn.rips()
     yes = drawn.says("Yes, build version 1 now, I approve")
     with pytest.raises(AeError, match="always takes the owner's press"):
         drawn.starts(drawn.piece(agreed=drawn.of()), yes=yes)
@@ -244,7 +243,6 @@ def tickets(talk, **given):
 
 
 def test_a_ticket_for_designs_of_only_a_thought_is_known_to_be_theirs(drawn):
-    drawn.rips()
     yes = drawn.says("Yes, make a ticket for it and build it")
     tickets(drawn, designs=NAME, yes=yes)
     for agreed, why in ((AGREED, "as `design`"), ({**AGREED, "designs": "none"}, "is for the designs “The list”")):  # whatever the lead says of it now
@@ -257,7 +255,6 @@ def test_a_ticket_for_designs_of_only_a_thought_is_known_to_be_theirs(drawn):
 
 def test_do_them_all_with_other_designs_open_works_at_the_second_try_without_a_press(drawn):
     """204: things that have nothing to do with the designs wait for nobody. The refusal says exactly what to add."""
-    drawn.rips()
     yes = drawn.says("Here are three small things, do them all")
     three = [{"kind": "add", "title": one, "why": "They want it."} for one in ("A bell", "A lamp", "A mat")]
     with pytest.raises(AeError) as why:
@@ -270,7 +267,6 @@ def test_do_them_all_with_other_designs_open_works_at_the_second_try_without_a_p
 
 
 def test_a_ticket_that_was_there_already_starts_at_the_second_try_too(drawn):
-    drawn.rips()
     yes = drawn.says("And do ticket 3 meanwhile")
     with pytest.raises(AeError) as why:
         drawn.starts(drawn.piece("3"), yes=yes)
@@ -280,7 +276,6 @@ def test_a_ticket_that_was_there_already_starts_at_the_second_try_too(drawn):
 
 
 def test_what_was_said_of_a_new_ticket_is_only_about_the_designs_there_were(drawn):
-    drawn.rips()
     tickets(drawn, designs="none", yes=drawn.says("Make a ticket for a bell"))
     drawn.draws(name="The bell")
     with pytest.raises(AeError, match="“The bell”"):
@@ -299,7 +294,6 @@ def no_words_start(drawn, *given, match="is for the designs “The list”"):
 
 
 def test_saying_first_that_it_is_for_none_and_then_yes_starts_nothing(drawn):
-    drawn.rips()
     task = drawn.proposes(ticket="3")
     drawn.store.change(task, agreed=NOT_FOR_THEM)
     with pytest.raises(AeError, match="is for the designs “The list”"):
@@ -312,7 +306,6 @@ def test_saying_first_that_it_is_for_none_and_then_yes_starts_nothing(drawn):
 
 
 def test_nor_once_it_has_begun_from_a_design(drawn):
-    drawn.rips()
     task = drawn.proposes(ticket="3")
     drawn.presses(task)
     tried = drawn.begins(task)["id"]
@@ -332,7 +325,6 @@ def changed_tickets(drawn, row, made=(), how=None, yes=True):
 
 
 def test_a_part_that_is_split_off_and_what_it_is_joined_into_are_for_them_too(drawn):
-    drawn.rips()
     tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for it"))
     changed_tickets(drawn, {"kind": "split", "of": "7", "steps": []}, made=["20"])
     changed_tickets(drawn, {"kind": "join", "of": "20", "into": "3", "steps": []})
@@ -342,7 +334,6 @@ def test_a_part_that_is_split_off_and_what_it_is_joined_into_are_for_them_too(dr
 
 
 def test_a_second_ticket_can_be_for_the_same_designs_and_has_to_say_so(drawn):
-    drawn.rips()
     tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for it"))
     with pytest.raises(AeError, match="in each new ticket"):
         tickets(drawn, title="The list, for real", yes=drawn.says("And one more"))
@@ -352,7 +343,6 @@ def test_a_second_ticket_can_be_for_the_same_designs_and_has_to_say_so(drawn):
 
 def test_so_does_a_new_one_when_the_designs_had_a_ticket_from_the_beginning(talk):
     talk.draws(ticket="5")
-    talk.rips()
     with pytest.raises(AeError, match="“The list”"):
         tickets(talk, title="Build it", yes=talk.says("Yes, build it"))
     with pytest.raises(AeError, match="“The list”"):
@@ -460,7 +450,6 @@ LATER = {
 @pytest.mark.parametrize("later", LATER)
 @pytest.mark.parametrize("link", [*LINKS, *NEW])
 def test_no_words_after_it_start_a_ticket_that_ever_had_designs(talk, link, later):
-    talk.rips()
     ticket = "3"
     if link in NEW:
         ticket = NEW[link](talk)
@@ -488,7 +477,6 @@ def test_no_words_after_it_start_a_ticket_that_ever_had_designs(talk, link, late
 @pytest.mark.parametrize("link", LINKS)
 def test_nor_do_words_from_before_it_once_it_has_them(talk, link, later, placed):
     """They were a yes, and nobody had begun."""
-    talk.rips()
     before, makes = LINKS[link]
     if before:
         before(talk)
@@ -520,7 +508,6 @@ NO_LINK = {
 @pytest.mark.parametrize("when", ["before the words", "after the words"])
 @pytest.mark.parametrize("what", NO_LINK)
 def test_and_what_has_nothing_to_do_with_designs_starts_without_a_press(talk, what, when):
-    talk.rips()
     if when == "before the words":
         NO_LINK[what](talk)
         a_moment_later()
@@ -576,7 +563,6 @@ FOR_DESIGNS = {"named": {"kind": "add", "designs": NAME}, "split from one that h
 @pytest.mark.parametrize("row", FOR_DESIGNS)
 def test_a_new_ticket_for_designs_that_failed_right_after_it_was_made_is_known_to_be_for_them(talk, row):
     talk.draws(ticket="5")
-    talk.rips()
     tracker = Tracker("after it was made")
     made = new_one(talk, tracker, **FOR_DESIGNS[row])
     no_words_start(talk, "7")
@@ -592,7 +578,6 @@ def test_a_new_ticket_for_designs_that_failed_right_after_it_was_made_is_known_t
 @pytest.mark.parametrize("row", FOR_DESIGNS)
 def test_while_its_number_is_not_known_no_words_start_any_ticket_that_can_be_it(talk, row):
     talk.draws(ticket="5")
-    talk.rips()
     tracker = Tracker("without a word")
     made = new_one(talk, tracker, **FOR_DESIGNS[row])
     no_words_start(talk, "7", match="doesn't know its number")
@@ -609,7 +594,6 @@ def test_while_its_number_is_not_known_no_words_start_any_ticket_that_can_be_it(
 
 def test_nor_in_the_moment_in_which_it_is_made(talk):
     talk.draws(ticket="5")
-    talk.rips()
     tracker, really = Tracker(), Tracker.new
 
     def new(draft):
@@ -625,7 +609,6 @@ def test_nor_in_the_moment_in_which_it_is_made(talk):
 @pytest.mark.parametrize("again", [False, True])
 def test_a_join_that_failed_while_it_was_read_is_none(talk, again):
     talk.asks("5")
-    talk.rips()
     tracker = Tracker("reading")
     made = changes_for_real(talk, tracker, {**JOIN, "of": "5", "into": "3", "saw": {"3": {"title": "Another"}}, "steps": [{"do": "comment", "ticket": "5", "text": "Joined."}]})
     assert talk.store.decision(made)["outcome"]["0"]["state"] == "failed"
@@ -644,7 +627,6 @@ def test_with_some_that_were_called_that_before_no_words_start_what_can_be_for_t
     with monkeypatch.context() as before:
         before.setattr(designs, "NONE", "")
         talk.draws(name="none")
-    talk.rips()
     tickets(talk, designs="none", yes=talk.says("Make a ticket for it"))
     no_words_start(talk, "7", match="called “none” themselves")
     assert talk.starts(talk.piece("7", agreed=NOT_FOR_THEM), yes="")
@@ -653,7 +635,6 @@ def test_with_some_that_were_called_that_before_no_words_start_what_can_be_for_t
 @pytest.mark.parametrize("then", ["a design", "none"])
 def test_the_lead_hears_what_to_say_when_work_that_was_agreed_gets_designs(talk, then):
     """ae can't ask that again by itself, as it doesn't know whether it's built from one."""
-    talk.rips()
     (made,) = talk.starts(talk.piece("3"), yes=talk.says("Do 3"))
     task = made["id"]
     asked = talk.asks("3")
@@ -669,7 +650,6 @@ def test_the_lead_hears_what_to_say_when_work_that_was_agreed_gets_designs(talk,
 
 
 def test_while_an_older_one_is_built_the_newer_one_is_still_to_be_built(drawn):
-    drawn.rips()
     drawn.draws(2)
     task = drawn.proposes(1)
     drawn.presses(task)
@@ -788,7 +768,6 @@ def test_what_they_said_of_a_loose_one_is_there_whole_or_not_at_all(drawn):
 
 
 def test_words_that_started_a_ticket_count_no_more_once_there_are_designs_for_it(talk):
-    talk.rips()
     (made,) = talk.starts(talk.piece("5"), yes=talk.says("Do 5"))
     assert talk.may_begin(made["id"])
     talk.asks(ticket="5")

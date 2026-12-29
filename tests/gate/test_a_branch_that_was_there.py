@@ -8,6 +8,8 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import merging
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 NAME = "old-gate"
 
 

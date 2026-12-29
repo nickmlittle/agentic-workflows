@@ -175,7 +175,7 @@ class Trials:
         with merging._git_of(main):
             tree = self._make(main, sha)
         try:
-            for step, command, network in (("setup", about["setup"], True), ("checks", about["checks"], about["network"])):
+            for step, command, network in (("setup", about["setup"], True), ("checks", about["checks"], True)):
                 if not command:
                     continue
                 if stop.is_set():

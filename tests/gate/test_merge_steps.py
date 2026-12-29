@@ -2,13 +2,12 @@
 
 import pytest
 from outside import on_main
-from test_merges_by_itself import rips
 from test_page_rules import NODE
 from test_service_progress import steps
 
 from ae.service import checks
 
-pytestmark = [pytest.mark.skipif(not NODE, reason="needs Node"), pytest.mark.night_on_windows]
+pytestmark = [pytest.mark.skipif(not NODE, reason="needs Node"), pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 
 
 def test_ae_killed_while_github_checks_shows_what_was_cut_off_and_then_goes_on(world):
@@ -23,9 +22,9 @@ def test_ae_killed_while_github_checks_shows_what_was_cut_off_and_then_goes_on(w
     world.is_merged_once(world.work.stages[-1]["sha"])
 
 
-def test_one_that_merges_by_itself_looks_at_main_first_and_never_says_that_it_asks(world, github):
+def test_one_that_merges_by_itself_looks_at_main_first_and_never_says_that_it_asks(world, github, asks_first):
+    asks_first.clear()
     world.at("agreed", "github")
-    rips(world)
     seen = []
     github.each_look = [lambda: seen.append(steps(world))]
     github.rollup = [on_main("SUCCESS")]
@@ -74,7 +73,7 @@ def test_a_second_try_begins_with_steps_of_its_own_and_asks_again_after_main_mov
     if how == "failed":
         world.works.carry_on(world.task)
     world.goes_on()
-    assert seen == [{"main": ("going", ""), "yes": ("waiting", "")}]
+    assert seen and seen[0]["main"] == ("going", "") and "yes" not in seen[0]  # it isn't promised that they're asked
     assert world.question("merge")
 
 

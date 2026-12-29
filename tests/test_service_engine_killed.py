@@ -31,7 +31,7 @@ from ae.rules import designs, workflow
 from ae.service import designs as designs_shown
 from ae.service import merging, times
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 EVERY = 1 if os.environ.get("AE_EVERY_MOMENT") else 40
 PARTS = 4 if EVERY == 1 else 2  # side by side
@@ -155,13 +155,10 @@ class Killable(Bench):
         assert kinds[0] == "work" and set(kinds[1:]) == {"merge"} and len(kinds) <= 3
 
 
-class Ripping(Killable):
-    """The owner lets her rip. They only say yes to the work, and main moves on during the last review."""
+class ByItself(Killable):
+    """It merges by itself. The owner only says yes to the work, and main moves on during the last review."""
 
     def goes_all_the_way(self):
-        (project,) = [one["id"] for one in self.store.state()["projects"]]
-        if not self.store.ripping(project):
-            self.store.let_rip(project, True)
         for _ in range(3):
             self.goes_on()
             for one in self.open_questions():
@@ -450,7 +447,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    kind = Drawing if lands == "designs" else FromDesign if lands == "from a design" else Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
+    kind = Drawing if lands == "designs" else FromDesign if lands == "from a design" else ByItself if lands.startswith("by itself") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
     bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
@@ -496,8 +493,10 @@ def tried(killable, github, number_of, part, begins=lambda: None, at_least=200):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("part", range(PARTS))
-@pytest.mark.parametrize("lands", ["laptop", "github", "eventful", "ripping", "ripping on github"])
-def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request):  # noqa: F811
+@pytest.mark.parametrize("lands", ["laptop", "github", "eventful", "by itself", "by itself on github"])
+def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github, request, asks_first):  # noqa: F811
+    if lands.startswith("by itself"):
+        asks_first.clear()
     killable.begin("github" if "github" in lands else lands, github if "github" in lands else None)
     tried(killable, github, EVERY, part,
           lambda: killable.propose(lands="github" if "github" in lands else "laptop"))

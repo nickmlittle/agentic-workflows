@@ -83,7 +83,7 @@ def test_a_tick_is_only_for_what_ae_checked_itself():
     assert stands(this, "first review") == ("going", "Going on now")
     assert stands(this, "fix") == ("waiting", "Only if there's something to fix")
     assert stands(this, "second review") == ("waiting", "After fix")
-    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
     failed = {**this, "evidence": [saw("checks", "first review", passed=False, said="2 failed, 212 passed")]}
     assert stands(failed, "build") == ("unsure", "ae ran the checks: 2 failed, 212 passed")
     without = work("first review", [attempt("build")], agreed={**AGREED, "checks": ""})
@@ -579,7 +579,7 @@ def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
     ended = [attempt("build"), attempt("second review"), attempt("done", said={"by_itself": "press", "red": ["Last night / Everything"]})]
     this = work("", ended, [saw("merged", "done"), saw("checks", "done", command="make check", said="218 passed")], state="done", tidied="yes")
     said = r("w.landed(one)", one=this)
-    assert (said[0]["text"], said[0]["words"]) == ("You weren't asked", "you let her rip in this project")
+    assert (said[0]["text"], said[0]["words"]) == ("You weren't asked", "all of it was fine, so ae merged it by itself")
     assert not any("approved" in one["text"] for one in said)
     assert any(one["text"] == "Last night / Everything had failed on main" for one in said)
     assert stands(this, "done") == ("done", "Merged by itself and tidied up")
@@ -592,7 +592,7 @@ def test_a_merge_by_itself_is_never_called_what_the_owner_approved():
 
 def test_the_merge_says_before_it_whether_the_owner_is_asked():
     this = work("build", [attempt("build", state="going")])
-    assert stands(this, "done") == ("waiting", "Asks you before it merges")
+    assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
     this["rips"] = RIPS
     assert stands(this, "done") == ("waiting", "Merges by itself if all is fine")
 

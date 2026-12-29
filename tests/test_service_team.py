@@ -19,7 +19,7 @@ from ae.rules import workflow
 from ae.service import merging
 from ae.settings import ProjectSettings, Settings, save_project, save_settings
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 
 # The switch.
@@ -87,7 +87,7 @@ def test_a_proposal_is_filled_in_from_the_owners_yes_and_asked_as_a_question(off
     assert asked["question"] == "Start this work: The gate squeaks?"
     assert asked["about"]["agreed"] == {
         "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
-        "setup": "", "network": False, "repo": "shop", "into": "main", "lands": "laptop"}
+        "setup": "", "repo": "shop", "into": "main", "lands": "laptop"}
     by = {one["role"]: one["tool"] for one in asked["about"]["workflow"]}
     assert by == {"builder": "claude", "reviewer": "codex", "ae": "ae"}
     assert "built by Claude Code" in said and "reviewed by Codex" in said and "stays on this laptop" in said
@@ -167,7 +167,7 @@ def test_what_is_offered_comes_from_the_settings_and_is_never_made_up(office, ch
     (repo / "package-lock.json").write_text("{}")
     assert lead.uses("offer_work")[0]
     about = office.question("switch")["about"]
-    assert about == {"repo": "shop", "setup": "npm ci", "checks": "make check", "leaves_out": "", "network": False,
+    assert about == {"repo": "shop", "setup": "npm ci", "checks": "make check", "leaves_out": "",
                      "into": "main", "lands": "laptop"}
 
 
@@ -212,9 +212,9 @@ def test_the_tools_there_are(office):
 
 def test_without_checks_there_is_nothing_that_they_leave_out_or_need(office, chat):
     lead = office.lead(chat)
-    assert lead.uses("offer_work", checks=" ", setup="", network=True, leaves_out="Those in a browser.", lands="laptop")[0]
+    assert lead.uses("offer_work", checks=" ", setup="", leaves_out="Those in a browser.", lands="laptop")[0]
     about = office.question("switch")["about"]
-    assert (about["checks"], about["leaves_out"], about["network"]) == ("", "", False)
+    assert (about["checks"], about["leaves_out"]) == ("", "")
 
 
 def test_what_the_terminal_ae_left_is_not_in_the_way(office, chat, on, repo, git, commit):  # noqa: F811

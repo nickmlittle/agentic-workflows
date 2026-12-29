@@ -116,13 +116,6 @@ export function opened(decisions, project) {
   const on = new Map(all.filter((one) => one.kind === 'permission' && one.choices[0] === 'opens' && one.about.opens && !over.has(one.id)).map((one) => [one.about.opens, one]));
   return [...on.values()].sort((a, b) => a.about.opens.localeCompare(b.about.opens));
 }
-/** The press that lets everything through in this project, if that counts now. The same as `ripping` in ae's own rules. */
-export function ripping(decisions, project) {
-  const pressed = [...decisions].filter((one) => one.project === project && one.kind === 'rips' && one.state === 'answered'), over = new Set(pressed.filter((one) => one.choices[0] === 'off').flatMap((one) => one.about.ends));
-  return pressed.findLast((one) => one.choices[0] === 'yes' && !over.has(one.id)) || null;
-}
-/** The last press, on or off. ae gets it with the next one, so that one that comes late undoes nothing. */
-export const lastPress = (decisions, project) => [...decisions].filter((one) => one.project === project && one.kind === 'rips').sort((a, b) => a.rev - b.rev).at(-1)?.id || '';
 /** What ae kept shut at this step, by its name, in a folder that the owner opened. */
 export const keptShut = (step) => (step.state === 'failed' && step.kept) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */

@@ -63,7 +63,7 @@ KEY = re.compile(r"([\w-]+)\s*:((?:(?![\w-]+\s*:).)*)", re.DOTALL)
 
 FINE = ("SUCCESS", "NEUTRAL", "SKIPPED")
 # How a merge ended that didn't go wrong
-MOVED, NO_MACHINE = "main moved on", "no machine"
+MOVED, NO_MACHINE, NEEDS_REVIEW = "main moved on", "no machine", "needs a review"
 LOOK_AT_MAIN = "look at main"  # how its times are kept
 
 UNFINISHED = {
@@ -81,6 +81,13 @@ class Moved(AeError):
 
 class NoMachine(AeError):
     """GitHub's checks wait for a machine that doesn't come."""
+
+
+class NeedsReview(AeError):
+    """The project's own rules want somebody else to review it first. Nothing went wrong, so ae waits for that."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__(f"It waits for someone to review pull request {number} on GitHub.")
 
 
 @dataclass(frozen=True)
@@ -300,7 +307,7 @@ class Merging:
         try:
             with timed(self.store, "checks", task=task) as took:
                 ran = checks.run(
-                    command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
+                    command, tree.folder, workers.cache_of(tree.folder), network=True,
                     stop=stop,
                 )
                 took.how = "passed" if ran.passed else "failed"
@@ -691,6 +698,8 @@ class Merging:
         except NoMachine as error:
             self.store.ended(attempt, workflow.STOPPED, NO_MACHINE, str(error))
             return error
+        except NeedsReview as error:
+            self.store.ended(attempt, workflow.STOPPED, NEEDS_REVIEW, str(error))
         except AeError as error:
             self.store.ended(attempt, workflow.FAILED, why=str(error))
             return error
@@ -703,8 +712,10 @@ class Merging:
         return None
 
     def _must_be_on(self, task: str) -> None:
-        """Right before what can't be taken back, as the owner can have switched work off since it began, or let her rip no
-        longer."""
+        """Right before what can't be taken back, as the owner can have stopped it or switched work off since it began, or
+        what made it fine to merge by itself can have changed."""
+        if self.stop.is_set():
+            raise checks.Stopped
         work = self.store.work(task)
         why = workflow.why_not_here(work) or (work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
         if why:
@@ -791,7 +802,7 @@ class Merging:
             self.github[task] = list(runs.values()).count("fine"), len(runs)
             if pull != before:
                 before, changed = pull, now
-            if _may_merge(pull, into, sha, now - began, now - changed):
+            if _may_merge(pull, number, into, sha, now - began, now - changed):
                 if pull["statusCheckRollup"] or pull["state"] == "MERGED":
                     return
                 if now - began >= shows_within:
@@ -1250,7 +1261,7 @@ def _view(repo: str, number: int, main: Path) -> Row:
                  "state,headRefOid,baseRefName,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup")
 
 
-def _may_merge(pull: Row, into: str, sha: str, waited: float, steady: float) -> bool:
+def _may_merge(pull: Row, number: int, into: str, sha: str, waited: float, steady: float) -> bool:
     """Whether GitHub is done with it. Raises if it won't get any further by itself.
 
     `waited` is since ae began to look, and `steady` since anything last changed.
@@ -1278,8 +1289,10 @@ def _may_merge(pull: Row, into: str, sha: str, waited: float, steady: float) -> 
                 f"GitHub has had no machine for {MACHINE_WITHIN / 60:g} minutes for: {_listed(waiting)}. "
                 "Nothing is known to be wrong with the work.", "Try again later.")
         return False
-    if pull["reviewDecision"] in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"):
-        _never("GitHub wants someone to review the pull request first.")
+    if pull["reviewDecision"] == "CHANGES_REQUESTED":
+        _never("Someone who reviewed the pull request on GitHub asked for changes.")
+    if pull["reviewDecision"] == "REVIEW_REQUIRED":
+        raise NeedsReview(number)
     if pull["mergeStateStatus"] in ("BEHIND", "DIRTY"):
         raise Moved(into)
     if pull["mergeStateStatus"] not in ("CLEAN", "UNSTABLE", "HAS_HOOKS"):

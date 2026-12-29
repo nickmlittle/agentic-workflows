@@ -274,6 +274,11 @@ def runs_tests(command: str, agreed: str = "") -> bool:
     return start == may_stand(agreed, lambda python: "") or start.split()[-1].split(":")[0] in TESTS
 
 
+def is_a_test(command: str, made_from: Callable[[str], str | None] = _where_it_is) -> bool:
+    """Whether it's surely a project's tests by how it's written, whichever way the project agreed on."""
+    return bool(may_stand(command, made_from)) and runs_tests(command)
+
+
 def _checking(words: Sequence[str]) -> int:
     """How many words say that it only checks. 0 if they don't."""
     if tuple(words[:2]) in RUNS_ANOTHER:

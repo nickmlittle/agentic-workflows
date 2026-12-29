@@ -14,7 +14,7 @@ from ae.errors import AeError
 from ae.rules import going, workflow
 from ae.service import designs
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 ITS_FILE = re.compile(r"The design that this is built from is in `(.+?)`\.")
 
 
@@ -248,8 +248,8 @@ def test_what_the_builder_said_differs_stays_said_when_the_reviewers_name_nothin
     assert "1 thing did before the last review, which may have been put right since" in asked["question"] and "nothing differs" not in asked["question"]
 
 
-def test_an_agent_that_claims_to_have_looked_takes_nothing_from_what_the_owner_should_look_at(three):
-    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
+def test_an_agent_that_claims_to_have_looked_takes_nothing_from_what_the_owner_should_look_at(three, asks_first):
+    asks_first.clear()  # it merges by itself
     three.takes("B")
     really = three.reports
     three.reports = lambda session, report: really(session, {**report, "seen": "I read the HTML and pictured it."})
@@ -259,8 +259,8 @@ def test_an_agent_that_claims_to_have_looked_takes_nothing_from_what_the_owner_s
     assert workflow.merged_by_itself(three.work) and "An agent says that it saw how it looks, and ae can't tell. Look at this first: Press it." in told
 
 
-def test_while_they_let_her_rip_it_still_takes_the_press_and_then_they_hear_what_to_look_at(three):
-    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
+def test_it_still_takes_the_press_and_then_they_hear_what_to_look_at(three, asks_first):
+    asks_first.clear()  # it merges by itself
     three.takes("B")
     three.goes_on()
     assert not three.beside_them and three.question("work")

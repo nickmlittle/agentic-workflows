@@ -62,7 +62,7 @@ def test_a_review_and_the_tests_at_once_stand_together_and_the_rest_one_after_th
     assert how["build"] == ("done", "14 min")
     assert how["first review"] == ("going", "5 min") and how["tests after build"] == ("going", "0:42 of ~2:50")
     assert how["fix"] == ("waiting", "if needed") and how["tests after fix"] == ("waiting", "")
-    assert how["done"] == ("waiting", "asks you first")
+    assert how["done"] == ("waiting", "by itself")
     assert at(this) == "first review"  # somebody can be talked to there
 
 
@@ -291,13 +291,6 @@ def test_the_page_knows_each_way_in_which_ae_refuses_something():
     assert len(refusals()) >= 7
     assert {words for words in refusals() if not any(one in words for one in known)} == set()
     assert {one for one in known if not any(one in words for words in refusals())} == set()
-
-
-def test_says_who_goes_online_where_its_tool_judges_what_it_runs():
-    tools = [{"name": "claude", "label": "Claude Code", "goes_online": True}, {"name": "codex", "label": "Codex", "goes_online": False}]
-    for builder, reviewer, said in (("claude", "codex", "Claude Code"), ("codex", "claude", "")):
-        plan = [{"name": "build", "tool": builder, "model": "auto"}, {"name": "first review", "tool": reviewer, "model": "auto"}]
-        assert r("w.goesOnline(plan, tools)", plan=plan, tools=tools) == said
 
 
 def acts(*steps):

@@ -103,15 +103,13 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "anyway": ({"decision": TEXT}, {}),
     "switch_off": ({"project": TEXT}, {}),
     "close_folder": ({"project": TEXT, "folder": TEXT}, {}),
-    "let_rip": ({"project": TEXT, "on": SWITCH}, {"seen": TEXT}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
-    "pause": ({}, {"task": TEXT, "stream": TEXT}),
+    "pause": ({}, {"task": TEXT, "stream": TEXT, "now": SWITCH}),
     "resume": ({}, {"task": TEXT, "stream": TEXT}),
     "new_chat": ({"project": TEXT, "once": TEXT}, {"title": TEXT}),
     "put_away": ({"conversation": TEXT, "away": SWITCH}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
-    "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
     "shelve": ({"project": TEXT, "id": TEXT, "archived": SWITCH}, {}),
     "clear": ({"project": TEXT, "ids": TEXTS}, {}),
@@ -319,11 +317,6 @@ class Requests:
         self.store.close_folder(project, folder)
         return {}
 
-    def let_rip(self, project: str, on: bool, seen: str = "") -> dict:
-        """The owner's press at the top of the page. Nothing else in ae turns this on."""
-        self.runner.let_rip(project, on, seen)
-        return {}
-
     # Designs to try. The page can't add one, or change one: see `ae.service.designs.take`.
 
     def design(self, set: str, key: str) -> dict:
@@ -429,7 +422,7 @@ class Requests:
         return {
             "work": asdict(work), "worker_conversations": self.store.talks(id),
             "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
-            "doing": doing, "network": workflow.may_use_network(work), **self._checks(work.task),
+            "doing": doing, **self._checks(work.task),
             "landing": self._landing(work),
         }
 
@@ -477,8 +470,8 @@ class Requests:
         self.runner.carry_on(task)
         return {}
 
-    def pause(self, task: str = "", stream: str = "") -> dict:
-        self.runner.pause(task, stream)
+    def pause(self, task: str = "", stream: str = "", now: bool = False) -> dict:
+        self.runner.pause(task, stream, now)
         return {}
 
     def resume(self, task: str = "", stream: str = "") -> dict:
@@ -493,10 +486,6 @@ class Requests:
 
     def drop(self, task: str, why: str = "") -> dict:
         self.runner.drop(task, why)
-        return {}
-
-    def network(self, task: str, on: bool) -> dict:
-        self.runner.network(task, on)
         return {}
 
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> dict:

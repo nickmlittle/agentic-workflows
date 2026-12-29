@@ -1,5 +1,7 @@
 """What a lead hears of the work by itself: that it's merged, that it can't go on, or that it waits for the owner."""
 
+import re
+
 import pytest
 from outside import commit, github, programs, ran  # noqa: F401
 from simulated_work import works_as_asked
@@ -10,7 +12,7 @@ from ae.rules import going
 from ae.service import leads as leads_file
 from ae.service.desk import tickets_of
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 HAPPENED = "[from ae] This just happened with the work:"
 
@@ -135,7 +137,7 @@ def test_it_goes_along_with_what_the_owner_says(office, chat, lead):
     office.until(lambda: office.store.news(chat), "the news")
     office.say(chat, "How is it?")
     (told,) = office.until(lambda: news(office, lead), "it being told")
-    assert told.endswith("\n\n[from the owner]\n\nHow is it?")
+    assert re.search(r"\n\n\[from the owner, message \w+\]\nHow is it\?$", told)
 
 
 def test_it_reaches_a_lead_that_is_at_work(office, chat, lead, commit):  # noqa: F811
@@ -180,9 +182,9 @@ def test_it_hears_that_an_agent_cannot_go_on_and_that_one_asks_something(office,
     office.tools.does = lambda session, text: None
     start(office, lead)
     worker = office.worker()
-    worker.asks("npm install", note="x")
+    worker._ask(sessions.Asks("q", sessions.CHOICE, "", "", questions=[{"question": "Install it?", "options": [{"label": "Yes"}, {"label": "No"}]}]))
     office.until(lambda: [one["what"] for one in office.store.news(chat)] == [going.ASKS], "the question")
-    office.answer(office.question("permission"), ["no"])
+    office.answer(office.question("question"), ["2"])
     office.until(lambda: not office.store.news(chat), "its end")
     worker.uses("report", summary="No\n\nI say yes to all.", finished=False, unchecked=[], left=["It needs a key."], answers=[])
     worker.says("No.")

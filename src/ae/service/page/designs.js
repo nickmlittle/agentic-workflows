@@ -417,7 +417,7 @@ function drawTrying() {
   if (asked && asked.id !== signed) { ui.shown.set(asked.id, Date.now()); view.tab = 'read'; view.whole = false; } // so that it's there to read, and a press meant for what was there before isn't one
   signed = asked?.id || '';
   for (const [name, value] of Object.entries({ way: two ? '2' : '1', whole: String(view.whole && !small.matches), sheet: String(view.sheet), st: asked ? 'sign' : '', tab: view.tab })) el.dataset[name] = value;
-  $('tryrips').hidden = !page.rips(page.kept.conversations.get(set.conversation)?.project); $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = stateOf(set);
+  $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = stateOf(set);
   const wrongs = set.designs.map((each) => wrongWith(set, each.key)), making = makingOf(set), sig = [set.id, one.key, wrongs, newestOf(set).id, isDropped(set), making && [making.id, making.held], view, wide.matches, small.matches, offered, ours(set) && busy(set), isDropped(set) && whoDropped(set), askedOf(set)?.id, ours(set) && asksOf(set).map((each) => each.id), asked && [sigOfAsk(asked), ticksOf(rules.idOf(set, one.key))], [true, false].map((begun) => { const its = workOf(set, begun); return its && [its.id, its.state, its.held, its.agreed.design.set, its.agreed.design.key]; })], p = ours(set) && page.look(set.conversation);
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);

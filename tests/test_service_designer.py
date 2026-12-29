@@ -217,14 +217,12 @@ def test_a_lead_can_not_go_on_with_it_by_itself(bench):
     assert bench.wants_designs(title="Gate 4")
 
 
-def test_it_never_has_the_network_also_if_the_owner_lets_her_rip(bench):
+def test_it_never_has_the_network(bench):
     bench.propose()
-    bench.store.let_rip(bench.store.state()["projects"][0]["id"], True)
     bench.wants_designs()
     bench.goes_on()
     limits = bench.asked[-1][0].start.limits
     assert not limits.sandbox.network and not limits.runs
-    assert not workflow.may_use_network(bench.work)
 
 
 def test_a_limit_of_the_ai_tool_is_waited_for(bench):

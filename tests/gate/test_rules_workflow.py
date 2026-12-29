@@ -8,6 +8,8 @@ import pytest
 from ae.errors import AeError
 from ae.rules import workflow as rules
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 AGREED = {
     "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
     "repo": "garden", "into": "main", "lands": "laptop",
@@ -876,11 +878,13 @@ def test_one_that_was_begun_already_is_not_left_out():
     assert made.next == ("start", "second review")
 
 
-def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out():
+def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out(asks_first):
+    asks_first.clear()
+
     def ready(made):
         for _ in range(2):
             made.over(state=rules.SKIPPED)
-        return dataclasses.replace(made.work, rips={"id": "rip", "rev": 1})
+        return made.work
     assert rules.why_not_by_itself(ready(one_read())) == ""
     refused(rules.why_not_by_itself(ready(one_read(True))), "both reviews")
     refused(rules.why_not_by_itself(ready(one_read(None))), "both reviews")
@@ -888,6 +892,14 @@ def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out
     made.stages[3]["skipped_by"] = "d9"
     refused(rules.why_not_by_itself(ready(made)), "skipped")
     assert not rules.is_left_out(made.work) and rules.LEFT_OUT not in rules.question(made.work, "merge")
+
+
+def test_work_that_is_surely_fine_merges_without_a_question(asks_first):
+    asks_first.clear()
+    made = one_read()
+    for _ in range(2):  # the second review and its fixes are left out
+        made.over(state=rules.SKIPPED)
+    assert made.next == ("start", "done")
 
 
 # Asking the owner.

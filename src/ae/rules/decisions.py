@@ -20,7 +20,7 @@ ABOUT_WORK = (WORK, SKIP, MERGE, HELD, FOLDER)
 SWITCH = "switch"
 # The owner takes back a folder that they opened for the lead to read in. ae writes it down, and nobody asks it.
 READS = "reads"
-# "Let her rip": the owner's own button too, on and off. Nobody can ask for it. See `rip`.
+# Only on record from when "let her rip" was a button of the owner's. Nothing goes by it any more.
 RIPS = "rips"
 # A stream's plan, for the owner to agree to and start: see `planning`.
 PLAN = "plan"
@@ -67,8 +67,6 @@ def standing(decisions: Iterable[Row]) -> dict[str, str]:
     said = [one["id"] for one in decisions if one["kind"] == SWITCH and one["state"] == "answered"][-1:]
     replaced |= {one["id"] for one in decisions if one["kind"] == SWITCH and one["id"] not in on
                  and (one["choices"] == [YES] or [one["id"]] != said)}
-    rips = ripping(decisions)
-    replaced |= {one["id"] for one in decisions if one["kind"] == RIPS and one["choices"] == [YES] and one != rips}
     agreed = {one["about"]["plan"]: one["id"] for one in sorted(
         (one for one in decisions if one["kind"] == PLAN and one["choices"] == [YES]), key=lambda one: one["answered"])}
     replaced |= {one["id"] for one in decisions
@@ -90,16 +88,6 @@ def switched(decisions: Iterable[Row]) -> dict[str, Row]:
     answered = [one for one in decisions if one["kind"] == SWITCH and one["state"] == "answered"]
     over = {id for one in answered if one["choices"] == [OFF] for id in one["about"]["ends"]}
     return {one["about"]["repo"]: one for one in answered if one["choices"] == [YES] and one["id"] not in over}
-
-
-def ripping(decisions: Iterable[Row]) -> Row | None:
-    """The owner's press that lets everything through in this project, if that counts now. All of ae goes by this.
-
-    Turning it off names each press that it ends, as in `switched`.
-    """
-    pressed = [one for one in decisions if one["kind"] == RIPS and one["state"] == "answered"]
-    over = {id for one in pressed if one["choices"] == [OFF] for id in one["about"]["ends"]}
-    return next((one for one in reversed(pressed) if one["choices"] == [YES] and one["id"] not in over), None)
 
 
 def tried(yes: Row) -> str:

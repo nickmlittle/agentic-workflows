@@ -8,7 +8,7 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import checks, merging
 
-pytestmark = pytest.mark.night_on_windows
+pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 
 
 def test_never_picks_up_a_branch_or_worktree_that_is_there(here, git, repo, commit):
@@ -46,11 +46,10 @@ def test_sees_what_no_commit_has(how, here, git):
     assert not seen["passed"] and seen["data"]["why"]
 
 
-@pytest.mark.parametrize("agreed", [True, False])
-def test_the_checks_have_the_network_only_if_that_was_agreed(engine, ran, agreed):
-    engine.propose(network=agreed)
+def test_the_checks_have_the_network(engine, ran):
+    engine.propose()
     engine.go("start second review")
-    assert ran.networks == [agreed]
+    assert ran.networks == [True]
 
 
 def test_checks_that_leave_something_behind_fail_and_say_what(here, ran, git):
@@ -361,7 +360,7 @@ def test_tidying_up_runs_nothing_of_a_repo_that_was_planted(here, git, home):
     (lambda github: github.pulls[1].update(state="CLOSED"), "closed"),
     (lambda github: github.pulls[1].update(baseRefName="other"), "goes into other"),
     (lambda github: github.pulls[1].update(isDraft=True), "draft"),
-    (lambda github: github.pulls[1].update(reviewDecision="REVIEW_REQUIRED"), "review"),
+    (lambda github: github.pulls[1].update(reviewDecision="CHANGES_REQUESTED"), "asked for changes"),
     (lambda github: setattr(github, "state", "BLOCKED"), "doesn't let"),
     (lambda github: setattr(github, "down", "pr view"), "no network"),
 ])
@@ -372,6 +371,19 @@ def test_says_why_github_would_not_merge_it(how, says, there, github):
     assert there.merging.merge(there.task) is False
     assert says in there.held and github.tip("main") == before
     assert workflow.next_step(there.work).do == "owner"
+
+
+def test_where_somebody_else_has_to_review_it_ae_waits_for_that_and_holds_nothing(there, github):
+    """The project's own rules ask for it, so it's no failure and no question."""
+    there.approved()
+    github.each_look = [lambda: github.pulls[1].update(reviewDecision="REVIEW_REQUIRED")]
+    before = github.tip("main")
+    assert there.merging.merge(there.task) is False
+    assert (there.held, github.merges, github.tip("main"), there.work.last["how"]) == ("", 0, before, merging.NEEDS_REVIEW)
+    assert "review pull request 1" in there.work.last["why"] and not [one for one in there.work.decisions if one["state"] == "open"]
+    github.pulls[1].update(reviewDecision="APPROVED")
+    there.go()
+    assert there.work.task["state"] == "done" and len(github.pulls) == 1
 
 
 def test_main_that_moves_while_the_checks_run_is_asked_about_again(there, github, colleague, git, commit):

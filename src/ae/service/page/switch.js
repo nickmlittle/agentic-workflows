@@ -30,7 +30,6 @@ function how(about) {
   return [about.setup && command('Gets a fresh copy ready:', about.setup), about.checks && command('Checks it:', about.checks), facts(
     !about.checks && fact('?', 'unsure', h('b', {}, 'It has no checks. '), 'Only the reviewers can see that something broke, and ae can\'t. You\'re told so again before each merge.'),
     about.leaves_out && fact('?', 'unsure', h('b', {}, 'The checks leave something out. '), about.leaves_out, h('span', { class: 'muted' }, ' It stands under "Nobody checked" before each merge.')),
-    about.network && fact('!', 'unsure', h('b', {}, 'The checks need the network. '), 'So the agents get it too, and what they read can be sent out.'),
     about.lands === 'laptop' ? fact('-', '', h('b', {}, 'It stays on this laptop. '), `Work goes into ${about.into} here, and ae pushes nothing.`)
       : fact('-', '', h('b', {}, 'It goes to GitHub. '), `ae pushes each piece of work as you, and opens a pull request for ${about.into}.`))];
 }
@@ -68,7 +67,7 @@ export function draw(it) {
     const on = rules.switched(page.kept.decisions.values(), decision.project).some((one) => one.about.repo === about.repo);
     const begun = begunIn(decision.project), waits = about.lands === 'laptop' && begun.includes('github');
     return h('div', { class: 'ask asks', role: 'group', 'aria-label': decision.question }, marked('●', 'you', h('h3', {}, decision.question), h('div', { class: 'body' },
-      h('p', { class: 'prose' }, on ? 'It\'s for what\'s proposed from now on. Work that has begun keeps what you approved.' : 'Agents then build here what you approve, a few at once over all your projects. Nothing is merged without your yes to that exact commit, unless you let her rip here.'),
+      h('p', { class: 'prose' }, on ? 'It\'s for what\'s proposed from now on. Work that has begun keeps what you approved.' : 'Agents then build here what you approve, a few at once over all your projects. It\'s merged by itself once its reviews are done, nothing that must be fixed is open and the checks pass. Otherwise you\'re asked.'),
       sec('How it\'s done here', how(about)), !on && holds(told), more.length > 0 && sec('In this project now', facts(more)),
       h('p', { class: 'prose' }, about.setup || about.checks ? 'After a yes, ae tries this once in a folder of its own. Nothing new is begun before it has passed.' : 'There\'s nothing to try first.', !on && begun.length > 0 && ' Work that had begun here goes on at once, as you approved it. If you had said yes to a merge, that happens too.', waits && ' What you agreed for GitHub waits, until the lead proposes it again for this laptop.'),
       asks.answers(decision.id, decision.options.map((one) => ({ id: one.id, words: one.label, detail: one.detail, off, then: () => page.answer(decision, [one.id]) })), { about: [about, on], box: Boolean(ui.view) }),

@@ -254,7 +254,7 @@ def test_the_button_says_so_if_nothing_can_start_yet(talk):
 def test_after_a_yes_not_now_says_that_the_rest_goes_on(talk):
     talk.plan(**WINTER)
     talk.agrees()
-    talk.plan(tickets=[{"title": "One more", "text": "Also."}])
+    talk.plan(hours=4, tickets=[{"title": "One more", "text": "Also.", "costs_money": True}])
     assert labels(talk)[1] == ("Not now", "What you agreed goes on. This isn't added.")
 
 

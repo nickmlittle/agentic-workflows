@@ -21,7 +21,7 @@ from ae import sessions, settings
 from ae.errors import AeError
 from ae.rules import workflow
 
-pytestmark = pytest.mark.git
+pytestmark = [pytest.mark.git, pytest.mark.usefixtures("asks_first")]
 
 SEEDS = int(os.environ.get("AE_SEEDS", "4"))
 PARTS = 8 if SEEDS > 16 else 4  # side by side

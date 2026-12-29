@@ -12,6 +12,8 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.settings import ProjectSettings, save_project
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 LOGIN = "fix-login"
 
 

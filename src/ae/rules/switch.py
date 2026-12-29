@@ -14,7 +14,7 @@ from ae.rules import decisions, workflow
 Row = Mapping[str, Any]
 
 COMMANDS = ("setup", "checks", "leaves_out")
-SAME = ("repo", *COMMANDS, "network", "into", "lands")  # the rest is what ae saw as it was asked
+SAME = ("repo", *COMMANDS, "into", "lands")  # the rest is what ae saw as it was asked
 OFF_AGAIN = "You switched work off in this project."
 LONGEST = 2_000  # letters of what a try said, for the lead
 
@@ -27,8 +27,6 @@ def why_not_offered(about: Row) -> str:
         return "The setup and the checks are each one line, so that the owner sees all that runs."
     if about["leaves_out"].strip() and not about["checks"].strip():
         return "There are no checks, so they leave nothing out."
-    if type(about.get("network")) is not bool:
-        return "Say whether the checks need the network with true or false."
     if about.get("lands") not in workflow.LANDS:
         return f"Say where it lands: {' or '.join(workflow.LANDS)}."
     return "" if about.get("repo") and about.get("into") else "Say which repo it's in, and which branch work goes into."

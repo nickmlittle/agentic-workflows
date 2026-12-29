@@ -6,7 +6,6 @@ import { $, after, askKey, button, changedLines, clock, day, draft, drafts, fold
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import { ABOUT_WORK, keyOf, long } from './work-rules.js';
-import * as rip from './rip.js';
 import * as switches from './switch.js';
 import * as folders from './folders.js';
 import * as designs from './designs.js';
@@ -57,7 +56,7 @@ const keep = (name, one) => { const had = kept[name].get(one.id); if (!had || !(
 function merge(changes) {
   rev = changes.rev;
   for (const name of Object.keys(kept)) for (const one of changes[name] || []) keep(name, one);
-  for (const one of [...changes.switches || [], ...changes.opened || [], ...changes.rips || []]) keep('decisions', one);
+  for (const one of [...changes.switches || [], ...changes.opened || []]) keep('decisions', one);
   for (const one of changes.entries || []) {
     if (!talks.has(one.conversation)) talks.set(one.conversation, { entries: new Map(), earlier: 0, more: false });
     talks.get(one.conversation).entries.set(one.id, one);
@@ -142,7 +141,7 @@ async function send(words) {
   ui.stuck = true; ui.news = 0;
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
-const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind) && !rules.fromDesign(p.asks.decision)); // an answer to the question that's open
+const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(['work', 'tickets'].includes(p.asks.decision.kind) && !rules.fromDesign(p.asks.decision)); // an answer to the question that's open
 /** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent: `then` gets its id. With the same `once` it's the same message, however often it's sent. */
 async function sendFrom(id, words, { set, key }, once, then) {
   const p = look(id), typed = words.trim();
@@ -383,13 +382,13 @@ const drawStep = (step, p) => folds(step.id, (open, flip) => {
 });
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
 
-/** `its` says whose question it is, if it's not the lead's: { who, folder, offline }. */
+/** `its` says whose question it is, if it's not the lead's: { who, folder }. */
 function drawAsk(it, p, its = {}) {
   if (it.decision.kind === 'switch') return switches.draw(it);
   const { decision } = it, { kind, about } = decision, head = rules.heading(decision, its.who), folder = kind === 'trust' ? about.folders.map(homeless).join(', ') : its.folder ?? p?.folder ?? '';
   if (!ui.shown.has(decision.id)) ui.shown.set(decision.id, Date.now());
   const elsewhere = kind === 'permission' && about.what === 'run' && about.where;
-  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? `It writes in ${folder}` : elsewhere ? 'It runs there' : `It runs in ${folder}`}, as you.${its.offline && about.what !== 'edit' ? ' The network is off for this work.' : ''}` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : rules.sure({ ...about, where: elsewhere }, folder || `the folder ae keeps for ${p.name}`);
+  const where = kind === 'trust' ? 'Say yes if you know where everything in it came from. You\'re asked once for each folder.' : kind !== 'permission' ? '' : its.who ? `${about.what === 'edit' ? `It writes in ${folder}` : elsewhere ? 'It runs there' : `It runs in ${folder}`}, as you.` : its.worker ? '' : about.what === 'edit' ? `In the folder ae keeps for ${p.name}. Nothing else changes.` : rules.sure({ ...about, where: elsewhere }, folder || `the folder ae keeps for ${p.name}`);
   const exact = kind === 'trust' ? folder : kind === 'permission' ? (about.what === 'edit' ? rules.inPlace(decision.question) : decision.question) : '';
   const replaced = decision.replaces && kept.decisions.get(decision.replaces);
   const before = decision.replaces && h('p', { class: 'muted' }, replaced ? `Now it's: ${replaced.question} ${rules.answered(replaced)}. ` : 'This would change something you decided before. ', `Why change it: ${decision.replaces_why}`);
@@ -496,8 +495,8 @@ function drawPlaces(all) {
   bar.draw();
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how)), slim = current && bar.summary(current.id);
   if (fresher('slim', [slim, ui.view])) { $('slim').hidden = !slim; if (slim) $('slim').replaceChildren(h('span', {}, slim[0], slim[1] > 0 && [', ', h('b', {}, `● ${slim[1]} need${slim[1] === 1 ? 's' : ''} you`)]), h('u', {}, 'See them')); }
-  if (!fresher('places', [all.length, home, others, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, you, ui.desk?.what, rip.inWords(all)])) return;
-  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet', rip.inWords(all));
+  if (!fresher('places', [all.length, home, others, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, you, ui.desk?.what])) return;
+  $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet');
   $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you';
   $('every').hidden = you < 2 || ui.desk?.what === 'inbox';
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< All';
@@ -678,7 +677,7 @@ function changed(all) {
   work.listenToAll();
   drawPlaces(every); alerts.draw(); settings.draw(); board.draw(every, all);
   if (ui.desk) work.drawDesk(all);
-  if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
+  if (current) { drawDock(current); if (ui.beside) beside.draw(all); else beside.forgetIt(); switches.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
   stay(); toQuestion();
   asks.settle(were, seenNow());
@@ -804,19 +803,16 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesk, goDesign, tell, answer, changed, look, sendFrom, draw: (it, p) => DRAW[it.k](it, p), backTo: prototypes.backTo, rips: (project) => rips(project) });
+designs.begin({ kept, go, goDesk, goDesign, tell, answer, changed, look, sendFrom, draw: (it, p) => DRAW[it.k](it, p), backTo: prototypes.backTo });
 prototypes.begin({ kept, tell, changed, goDesign, say });
-rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
-settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, noteAddress, say });
+settings.begin({ kept, changed, goSettings, leaveSettings, noteAddress, say });
 health.begin({ kept, tell, send, changed, say });
-/** Whether she rips there, or without a project whether she does anywhere. */
-const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
 bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
 board.begin({ goBeside });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
-work.begin({ goBeside, goDesign, rips, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.begin({ goBeside, goDesign, tickRow, ticks, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire(); bar.wire(); beside.wire();
 setInterval(() => { if (!document.hidden && ui.ready) { const were = asks.places(), stay = keepKeyboard(); bar.draw(); if (ui.beside) beside.tick(); board.draw(talksNow); drawLive(); stay(); asks.settle(were, seenNow()); } }, 1000); // the minutes go on by themselves
 api.onKey(() => { ui.ready = false; listen(); });

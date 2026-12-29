@@ -5,6 +5,9 @@ id, and says in which chat it was added and when. The owner is asked about a cop
 
 What's agreed is only ever the owner's: whoever adds to it has looked that they said it, and it isn't changed or taken out
 here without their answer. An open point that a ticket waits for only goes by their decision too.
+
+After their yes they're asked again only when much changes: another outcome, a quarter more time and at least an hour, or a
+ticket that costs money or can't be undone. Any other new ticket ae adds to the stream by itself.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ LONGEST_OUTCOME, LONGEST_LINE, LONGEST_TEXT = 300, 300, 4_000  # letters
 MOST_HOURS = 1_000
 LONGEST_TITLE = 250  # of a new ticket: GitHub takes 256
 HEADING = "**Agreed**"  # over what ae writes into an epic's text
+MARKS = {"costs_money": "costs money", "cant_be_undone": "can't be undone"}  # what makes a ticket one that they're asked about
 
 
 def new(outcome: str = "", epic: str = "") -> Row:
@@ -78,6 +82,12 @@ def apply(before: Mapping[str, Any], changes: list[Row], chat: str, now: str) ->
     return content
 
 
+def decided(one: Mapping[str, Any]) -> Row:
+    """Something that was decided without the owner, as it goes on record."""
+    return {"what": _line(one.get("what"), "What was decided"), "why": _line(one.get("why"), "Why"),
+            "back": _line(one.get("back"), "How to undo it")}
+
+
 def waiting(content: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
     """The open points that this ticket waits for, in words."""
     return [one["what"] for one in content["open"] if one["id"] in ticket["waits"]]
@@ -100,22 +110,51 @@ def asked_about(content: Mapping[str, Any], before: Mapping[str, Any] | None) ->
 
 def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> bool:
     """Whether the owner is asked, or asked again. `yes` is what they last agreed to, and `no` what they last said not now to,
-    if that was later. After a yes, it takes another outcome, a ticket that wasn't in it, or much more time."""
+    if that was later. After a yes, it takes another outcome, much more time, or a ticket that costs money or can't be undone."""
     if no and not yes:
         return any(content[name] != no[name] for name in ("outcome", "hours", *PARTS))
     if no and all(content[name] == no[name] for name in ("outcome", "hours", "tickets")):
         return False
     if not yes:
         return True
-    ids, numbers = {one["id"] for one in yes["tickets"]}, {one.get("ticket") for one in yes["tickets"]} - {None}
-    return (content["outcome"] != yes["outcome"] or any(one["id"] not in ids and one.get("ticket") not in numbers for one in content["tickets"])
+    asked = [*yes["tickets"], *(no["tickets"] if no else ())]  # what they said not now to isn't asked about again
+    return (content["outcome"] != yes["outcome"] or bool(_marked(content["tickets"], asked))
             or content["hours"] > yes["hours"] * 1.25 and content["hours"] >= yes["hours"] + 1)
+
+
+def adds(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> list[Row]:
+    """The tickets that are ae's to add to the stream without asking: new since their yes, and not in what they said not now
+    to. None while something takes another yes."""
+    if not yes or why_not_ask(content) or needs_yes(content, yes, no):
+        return []
+    had = [*yes["tickets"], *declined(content, yes, no)]
+    return [one for one in content["tickets"] if not _in(one, had) and not (one["id"] in content.get("own", ()) and one.get("ticket"))]
+
+
+def declined(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> list[Row]:
+    """The tickets in the plan that they said not now to after their yes, also one that was taken out and put in again."""
+    if not yes or not no:
+        return []
+    then = [one for one in no["tickets"] if not _in(one, yes["tickets"])]
+    titles = {one["title"].casefold() for one in then if not one.get("ticket")}
+    return [one for one in content["tickets"] if (_in(one, then) or one["title"].casefold() in titles)
+            and not (one["id"] in content.get("own", ()) and one.get("ticket"))]
+
+
+def _in(ticket: Mapping[str, Any], others: list[Row]) -> bool:
+    return any(ticket["id"] == one["id"] or ticket.get("ticket") and ticket.get("ticket") == one.get("ticket") for one in others)
+
+
+def _marked(tickets: list[Row], agreed: list[Row]) -> list[tuple[Row, str]]:
+    """Each ticket that costs money or can't be undone, and they haven't agreed to it as that."""
+    return [(one, said) for one in tickets for name, said in MARKS.items()
+            if one.get(name) and not _in(one, [then for then in agreed if then.get(name)])]
 
 
 def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool, paused: bool = False) -> list[Row]:
     """What the owner can press under a plan. The first says what really starts with it. `yes` is what they agreed to before,
     `on` whether work can be built in the project, and `paused` whether its stream is."""
-    seen = {one["id"] for one in (yes or {}).get("tickets", ())}
+    seen = {one["id"] for one in (yes or {}).get("tickets", ())} | set(content.get("own", ()))
     fresh = [one for one in content["tickets"] if one["id"] not in seen]
     held = sum(bool(waiting(content, one)) for one in fresh)
     starts = len(fresh) - held
@@ -128,7 +167,8 @@ def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on:
     elif yes:
         more = f"{_tickets(starts, 'new ')} {'starts' if starts == 1 else 'start'} too." if starts else ""
         again = "The agreed tickets go on, with the new outcome." if moved else ""
-        label, detail = "Agree", " ".join(filter(None, [again, more, wait]))
+        why = [f"“{one['title']}” {said}." for one, said in _marked(content["tickets"], yes["tickets"])]
+        label, detail = "Agree", " ".join(filter(None, [*why, again, more, wait]))
     else:
         label = "Agree and start" if not content["open"] else (
             f"Agree and start {_tickets(starts)}" if starts else "Agree, nothing starts yet")
@@ -162,9 +202,11 @@ def merged(open_: list[Row], changes: list[Row]) -> list[Row]:
 
 def covers(yes: Mapping[str, Any], made: Mapping[str, str], content: Mapping[str, Any], ticket: str) -> bool:
     """Whether the owner's yes is one to starting this ticket. `yes` is what they agreed to, `made` the ticket of each thing
-    in it, and `content` the plan as it is now. It's in both, the outcome is still that one, and all that it ever waited for is
-    decided by them since."""
+    in it, and `content` the plan as it is now. It's in both, or ae added it since, the outcome is still that one, and all that
+    it ever waited for is decided by them since."""
     then = next((one for one in yes["tickets"] if made.get(one["id"]) == ticket), None)
+    if then is None:  # one that ae added to the stream since
+        then = next((one for one in content["tickets"] if one["id"] in content.get("own", ()) and one.get("ticket") == ticket), None)
     now = then and next((one for one in content["tickets"] if one["id"] == then["id"] or one.get("ticket") == ticket), None)
     if then is None or now is None or content["outcome"] != yes["outcome"]:
         return False
@@ -268,6 +310,9 @@ def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> 
     waits = [_point(content, one) for one in given.get("waits") or ()]
     same = next((one for one in content["tickets"] if (one.get("ticket") == number if number else one["title"].casefold() == title.casefold())), None)
     row = {"title": title, "waits": list(dict.fromkeys(waits))}
+    row.update((name, True) for name in MARKS if given.get(name))
+    if given.get("why"):
+        row["why"] = _line(given["why"], "Why it's added")
     if not number and len(title) > LONGEST_TITLE:
         raise AeError(f"A new ticket's title is up to {LONGEST_TITLE} characters.")
     if same and same.get("ticket") and "text" in same and "text" in given and _text(given["text"]) != same["text"]:
