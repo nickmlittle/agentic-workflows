@@ -626,11 +626,11 @@ def news(
 
 
 def _look_at_it(work: Work, what: str) -> str:
-    """What was merged from a design, and nobody saw. By itself, the owner wasn't asked before it, so they have to hear it now."""
+    """What was merged from a design, and the owner didn't see. By itself, the owner wasn't asked before it, so they have to hear it now."""
     design = work.task["agreed"].get("design")
-    if what != MERGED or not design or workflow.seen_on_screen(work):
+    if what != MERGED or not design:
         return ""
-    return f" It was built from {designs.which(design)}. Tell the owner to look at it now, with these words: {_in_one_line(workflow.look_first(design))}"
+    return f" It was built from {designs.which(design)}. Tell the owner to look at it now, with these words: {_in_one_line(workflow.look_first(design, workflow.seen_on_screen(work)))}"
 
 
 def _happened(what: str, unopened: Sequence[tuple[str, str]]) -> str:
@@ -682,7 +682,7 @@ def described(work: Work) -> str:
     seen = [f"{one['stage']}: {one['text']}" for one in workflow.seen_on_screen(work)]
     if seen:
         parts.append(_listed("What the agents say they looked at on a screen:", seen))
-    other = [f"{one['stage']}: {one['text']}" for one in workflow.differs(work)] if agreed.get("design") else []
+    other = [f"{one['stage']}{', before the last review' if one.get('earlier') else ''}: {one['text']}" for one in workflow.differs(work)] if agreed.get("design") else []
     if other:
         parts.append(_listed("What the agents say differs from the design:", other))
     said = [(one["role"], one["said"]) for one in work.attempts if isinstance(one["said"], Mapping) and one["said"]]

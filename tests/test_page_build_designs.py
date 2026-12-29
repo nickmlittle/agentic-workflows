@@ -103,6 +103,25 @@ def test_a_press_for_what_was_there_a_moment_before_does_not_count():
     assert first == 0 and then == ["d2"]
 
 
+def test_no_yes_goes_out_while_what_they_wrote_about_it_is_not_in_it():
+    """They're told to write there how a loose one should be. A yes right after it would build the lead's pick."""
+    typed, cleared, sent, over, posted = signing("""
+        const dock = () => el('sdo').textContent, off = () => 'disabled' in el('sdo').querySelectorAll('button').find((one) => one.textContent === 'Build version 2').attrs;
+        el('tsay').value = 'For six people'; el('tsay').oninput(); out.push([off(), dock().includes("isn't in it yet")]);
+        el('tsay').value = ''; el('tsay').oninput(); out.push(off());
+        await comes({ entries: [{ ...entries[0], id: 'mine', place: 99, kind: 'message', by: 'owner', state: 'waiting', text: 'For six people', made: '2026-03-01T12:05:00Z', design_set: null, decision: null, data: { looking: { set: 's2', key: 'A' } } }] });
+        out.push([off(), dock().includes('has to read what you said')]);
+        await comes({ entries: [{ ...entries[0], id: 'mine', place: 99, kind: 'message', by: 'owner', state: 'done', text: 'For six people', made: '2026-03-01T12:05:00Z', design_set: null, decision: null, data: { looking: { set: 's2', key: 'A' } } }] });
+        out.push(off()); out.push(went('/answer'));""")
+    assert (typed, cleared, sent, over, posted) == ([True, True], False, [True, True], False, [])
+
+
+def test_it_says_that_the_same_design_is_being_built_for_another_ticket():
+    other = build(id="b2", state="going", base="f" * 40, ticket="30")
+    about = signing("out.push(el('about').textContent);", works=[work(), work("t2", change=CHANGE), other, build()])[0]
+    assert "This one is being built already, for ticket 30. A yes builds it for ticket 31 too." in about
+
+
 def test_what_is_said_there_instead_goes_to_the_lead_with_that_version():
     said = signing("""
         el('tsay').value = 'For six people'; el('tsay').oninput(); el('tline').onsubmit({ preventDefault() {} }); await settle();
@@ -215,22 +234,23 @@ def merged(design=True, by_itself=True, seen=""):
     return its
 
 
-@pytest.mark.parametrize("given, count", [({}, 2), ({"by_itself": False}, 0), ({"design": False}, 0), ({"seen": "The list, at both sizes."}, 0), ({"seen": " "}, 2)])
+@pytest.mark.parametrize("given, count", [({}, 2), ({"by_itself": False}, 0), ({"design": False}, 0), ({"seen": "The list, at both sizes."}, 2)])
 def test_what_merged_by_itself_says_what_to_look_at_now(given, count):
-    """They weren't asked before the merge. If they were, they had it there."""
+    """They weren't asked before the merge. If they were, they had it there. Also if an agent claims that it looked."""
     its = merged(**given)
     assert len(r("w.toLookAt(this_)", this_=its)) == count
     line = r("w.line(this_, { clock: () => '' }).words", this_=its)
     assert ("Look at it yourself" in line) == bool(count)
 
 
-def test_it_says_there_too_what_differs_as_the_last_review_has_it():
+def test_it_says_there_too_what_differs_and_apart_what_was_said_before_the_last_review():
     """The same as `workflow.differs`, which is for the question before a merge."""
     its = merged()
     review = [one for one in its["stages"] if "review" in one["plan"]["shows"]][-1]
     its["attempts"][0]["said"]["differs"] = ["The rows are blue."]
     its["attempts"].insert(1, {"id": "a9", "stage": review["id"], "state": "finished", "role": "reviewer", "said": {"differs": ["The rows are green. It has no blue."]}})
     assert r("w.differsIn(this_).map((one) => [one.head, one.text])", this_=its) == [["The rows are green.", "It has no blue."]]
+    assert r("w.differsIn(this_, true).map((one) => [one.text, one.by])", this_=its) == [["The rows are blue.", "the builder"]]
 
 
 def test_the_merge_says_what_differs_and_what_to_look_at_before_it():

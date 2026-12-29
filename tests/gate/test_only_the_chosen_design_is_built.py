@@ -15,9 +15,11 @@ NAME = "The list"
 class Drawn(Talk):
     """With designs to try, as a designer made them. Nothing here has git."""
 
-    def draws(self, version=1, keys="A", ticket="", name=NAME, change=None):
+    def draws(self, version=1, keys="A", ticket="", name=NAME, asked=None):
         """One comes, whether it was asked for as a first one or as a change."""
-        if version == 1:
+        if asked:
+            pass
+        elif version == 1:
             asked = self.asks(ticket, name)
         else:
             asked = self.asks_for_change(version, name)
@@ -243,7 +245,6 @@ def test_a_ticket_for_designs_of_only_a_thought_is_known_to_be_theirs(drawn):
     drawn.rips()
     yes = drawn.says("Yes, make a ticket for it and build it")
     tickets(drawn, designs=NAME, yes=yes)
-    assert drawn.store.loose_designs(drawn.chat) == []
     for agreed, why in ((AGREED, "as `design`"), ({**AGREED, "designs": "none"}, "is for the designs “The list”")):  # whatever the lead says of it now
         with pytest.raises(AeError, match=why):
             drawn.starts(drawn.piece("7", agreed=agreed), yes=drawn.says("Yes, build it"))
@@ -282,6 +283,131 @@ def test_what_was_said_of_a_new_ticket_is_only_about_the_designs_there_were(draw
     drawn.draws(name="The bell")
     with pytest.raises(AeError, match="“The bell”"):
         drawn.starts(drawn.piece("7"), yes=drawn.says("Now build it"))
+
+
+# The link between a ticket and its designs stays, whatever comes of either
+
+
+NOT_FOR_THEM = {**AGREED, "designs": "none"}
+
+
+def no_words_start(drawn, *given, match="is for the designs “The list”"):
+    with pytest.raises(AeError, match=match):
+        drawn.starts(drawn.piece(*given[:1], agreed=NOT_FOR_THEM), yes=drawn.says("Yes, build it"))
+
+
+def test_saying_first_that_it_is_for_none_and_then_yes_starts_nothing(drawn):
+    drawn.rips()
+    task = drawn.proposes(ticket="3")
+    drawn.store.change(task, agreed=NOT_FOR_THEM)
+    with pytest.raises(AeError, match="is for the designs “The list”"):
+        drawn.store.start_on(task, drawn.says("Yes, build it"))
+    drawn.store.change(task, title="Another name")  # and that isn't lost at the next change either
+    with pytest.raises(AeError, match="is for the designs “The list”"):
+        drawn.store.start_on(task, drawn.says("Yes, build it"))
+    drawn.store.answer(drawn.store.ask_about(task, "work")["id"], ["yes"])  # it's the owner's to have it built without them
+    assert drawn.may_begin(task)
+
+
+def test_nor_once_it_has_begun_from_a_design(drawn):
+    drawn.rips()
+    task = drawn.proposes(ticket="3")
+    drawn.presses(task)
+    tried = drawn.begins(task)["id"]
+    drawn.store.ended(tried, "stopped", "", "It stopped.", {})
+    drawn.store.saw(task, "look", "a" * 40, True, {}, tried)
+    drawn.store.change(task, agreed=NOT_FOR_THEM)
+    with pytest.raises(AeError, match="is for the designs “The list”"):
+        drawn.store.start_on(task, drawn.says("Yes, go on without it"))
+
+
+def changed_tickets(drawn, row, made=()):
+    """As the lead's own tool keeps it: `test_lead_designs.py` has that with real tickets."""
+    one = drawn.store.ask(drawn.chat, "Changes", kind="tickets", many=True, pick=[], about={"name": "Changes", "changes": [{"id": "0", **row}]}, options=[{"id": "0", "label": "This"}])
+    drawn.store.answer(one["id"], ["0"])
+    drawn.store.outcome(one["id"], "0", {"state": "made", "made": list(made)})
+
+
+def test_a_part_that_is_split_off_and_what_it_is_joined_into_are_for_them_too(drawn):
+    drawn.rips()
+    tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for it"))
+    changed_tickets(drawn, {"kind": "split", "of": "7", "steps": []}, made=["20"])
+    changed_tickets(drawn, {"kind": "join", "of": "20", "into": "3", "steps": []})
+    for ticket in ("7", "20", "3"):
+        no_words_start(drawn, ticket)
+    drawn.starts(drawn.piece("4", agreed=NOT_FOR_THEM), yes=drawn.says("And do 4"))  # and nothing else is
+
+
+def test_a_second_ticket_can_be_for_the_same_designs_and_has_to_say_so(drawn):
+    drawn.rips()
+    tickets(drawn, designs=NAME, yes=drawn.says("Make a ticket for it"))
+    with pytest.raises(AeError, match="in each new ticket"):
+        tickets(drawn, title="The list, for real", yes=drawn.says("And one more"))
+    tickets(drawn, title="The list, for real", designs=NAME, yes=drawn.says("And one more"))
+    no_words_start(drawn, "8")
+
+
+def test_so_does_a_new_one_when_the_designs_had_a_ticket_from_the_beginning(talk):
+    talk.draws(ticket="5")
+    talk.rips()
+    with pytest.raises(AeError, match="“The list”"):
+        tickets(talk, title="Build it", yes=talk.says("Yes, build it"))
+    with pytest.raises(AeError, match="“The list”"):
+        talk.starts(talk.piece("6"), yes=talk.says("Yes, build it"))
+
+
+def test_the_owner_is_never_asked_a_plain_question_where_they_may_think_of_a_design(drawn):
+    """They'd say yes to a design, and get something that nobody drew."""
+    with pytest.raises(AeError) as why:
+        drawn.starts(drawn.piece("3"), yes="")
+    assert '`"designs": "none"` beside its `ticket`' in str(why.value) and "as `design`" in str(why.value) and "“The list”" in str(why.value)
+    assert drawn.starts(drawn.piece("3", agreed=NOT_FOR_THEM), yes="")
+
+
+def test_once_it_is_built_nobody_is_asked_about_it_any_more_until_something_happens_with_it(drawn):
+    task = drawn.proposes(ticket="3")
+    assert drawn.store.unbuilt_designs(drawn.chat) == [NAME]
+    drawn.presses(task)
+    drawn.begins(task)
+    assert drawn.store.unbuilt_designs(drawn.chat) == []
+    assert drawn.starts(drawn.piece("4"), yes="")
+    drawn.ends(task, "done")
+    assert drawn.starts(drawn.piece("3"), yes="")  # something else for the same ticket
+    drawn.draws(2)
+    assert drawn.store.unbuilt_designs(drawn.chat) == [NAME]
+
+
+def test_nor_once_its_ticket_was_built_without_it(talk):
+    talk.draws(ticket="5")
+    (made,) = talk.starts(talk.piece("5", agreed=NOT_FOR_THEM), yes="")
+    talk.presses(made["id"])
+    talk.begins(made["id"])
+    assert talk.store.unbuilt_designs(talk.chat) == [NAME]
+    talk.ends(made["id"], "done")
+    with talk.store._change():
+        talk.store._put("task", made["id"], ended="2999-01-01T00:00:00Z")
+    assert talk.store.unbuilt_designs(talk.chat) == []
+
+
+def test_a_question_that_was_asked_while_a_version_was_being_made_goes_as_that_comes(drawn):
+    """Or they could press it, and ae would take that and then not go by it."""
+    asked = drawn.asks_for_change(2)
+    task = drawn.proposes(1)
+    assert drawn.question(task)
+    drawn.draws(2, asked=asked)
+    assert not drawn.question(task) and not drawn.may_begin(task)
+
+
+def test_one_that_does_not_open_is_not_proposed(drawn):
+    drawn.store.design_opened(drawn.store.state()["design_sets"][0]["id"], "A", False, "x is not defined")
+    with pytest.raises(AeError, match="doesn't open on the owner's page"):
+        drawn.of()
+
+
+def test_what_they_said_of_a_loose_one_is_there_whole_or_not_at_all(drawn):
+    said = drawn.says("Red. " + "x" * 2_000 + " and NEVER in red")
+    with pytest.raises(AeError, match="can't stand here whole"):
+        drawn.of(loose=[{"what": "The colour", "pick": "Red.", "said": said}])
 
 
 def test_words_that_started_a_ticket_count_no_more_once_there_are_designs_for_it(talk):

@@ -43,6 +43,7 @@ NAMED = 5  # files, in a question
 TIDIED = ("yes", "kept")  # nothing more to do about its worktree
 TOLD = ("know", "changed")  # what a proposal tells the owner. Nothing is built from it.
 AS_OF = "as_of"  # how much had happened with a design as it was proposed to build it: see `designs.Idea`
+DRAWN = "drawn"  # designs that this was to be built from before, each by its talk and its name. The store adds that
 REPAIRS = 2  # in a row, before the owner is asked
 LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
 
@@ -270,7 +271,7 @@ def why_not_designed(asked: Row) -> str:
 
 def same_work(one: Row, other: Row, but: Sequence[str] = ()) -> bool:
     """Whether the same is built, whatever the owner is told with it."""
-    left_out = (*TOLD, AS_OF, *but)
+    left_out = (*TOLD, AS_OF, DRAWN, *but)
     return all(one.get(name) == other.get(name) for name in {*one, *other} if name not in left_out)
 
 
@@ -420,21 +421,34 @@ def about(work: Work, kind: str) -> dict[str, Any]:
 
 def code_of(task: Row) -> str:
     """What stands for the design that this is built from, with all the words."""
-    return designs.code(task["ticket"], task["title"], task["agreed"], (*TOLD, AS_OF))
+    return designs.code(task["ticket"], task["title"], task["agreed"], (*TOLD, AS_OF, DRAWN))
 
 
-def differs(work: Work) -> list[dict[str, str]]:
-    """What the agents say is other than in the design that it's built from. The last review has seen all from before it,
-    so it counts from there on."""
+def differs(work: Work) -> list[dict[str, Any]]:
+    """What the agents say is other than in the design that it's built from. What was said before the last review can have been
+    put right since, or that reviewer can have missed it. ae can't tell, so it stays, marked as `earlier`."""
     said = [(stage, report) for stage, report in _reports(work) if stage["version"] == work.task["version"] and report]
     reviews = [place for place, (stage, _) in enumerate(said) if "review" in stage["plan"]["shows"]]
-    return [{"stage": stage["name"], "text": text} for stage, report in said[reviews[-1] if reviews else 0:]
-            for text in report.get("differs") or ()]
+    last = reviews[-1] if reviews else 0
+    now = [{"stage": stage["name"], "text": text} for stage, report in said[last:] for text in report.get("differs") or ()]
+    named = {one["text"] for one in now}
+    return now + [{"stage": stage["name"], "text": text, "earlier": True} for stage, report in said[:last]
+                  for text in report.get("differs") or () if text not in named]
 
 
-def look_first(design: Row) -> str:
-    """What the owner should look at themselves, as no agent can tell."""
-    return f"No agent has seen how it looks. Look at this first: {'; '.join(one.rstrip('.') for one in design['look'])}."
+def _how_many_differ(found: Sequence[Row]) -> str:
+    now, earlier = (sum(bool(one.get("earlier")) is before for one in found) for before in (False, True))
+    if not found:
+        return "nothing differs from it."
+    things = lambda count: "1 thing" if count == 1 else f"{count} things"  # noqa: E731
+    before = f"{things(earlier)} did before the last review, which may have been put right since."
+    return before if not now else f"{things(now)} {'differs' if now == 1 else 'differ'} from it" + (f", and that {before}" if earlier else ".")
+
+
+def look_first(design: Row, claimed: Sequence[Row] = ()) -> str:
+    """What the owner should look at themselves. An agent can say that it looked, but ae can't tell, so they look all the same."""
+    how = "An agent says that it saw how it looks, and ae can't tell" if claimed else "No agent has seen how it looks"
+    return f"{how}. Look at this first: {'; '.join(one.rstrip('.') for one in design['look'])}."
 
 
 def _secrets(work: Work) -> list[Row]:
@@ -566,10 +580,7 @@ def question(work: Work, kind: str) -> str:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
     if "design" in now:
-        count = len(now["differs"])
-        said.append(f"It's built from {designs.which(now['design'])}. The agents say that " + (
-            "nothing differs from it." if not count else f"{'1 thing differs' if count == 1 else f'{count} things differ'} from it."))
-        said += [] if now["seen"] else [look_first(now["design"])]
+        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], now["seen"])]
     return " ".join(said)
 
 

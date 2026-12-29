@@ -145,12 +145,15 @@ export function checked(work, stage) {
   if (there?.passed && done) add('✓', `Everything is in commit ${short(stage.sha)}`);
   return list;
 }
-/** What the owner should look at now that it's merged. They weren't asked before it, and no agent has seen it. */
-export const toLookAt = (work) => { const its = work.task.agreed.design; return its && work.task.state === 'done' && byItself(work) && !work.stages.some((one) => one.version === work.task.version && reportOf(work, one).seen?.trim()) ? its.look : []; };
-/** What the agents say differs from the design: from the last review on, as that one saw all from before it. As `workflow.differs`. */
-export function differsIn(work) {
+/** What the owner should look at now that it's merged, as they weren't asked before it. An agent can say that it looked, but ae can't tell. */
+export const toLookAt = (work) => { const its = work.task.agreed.design; return its && work.task.state === 'done' && byItself(work) ? its.look : []; };
+/** Whether an agent says that it saw it on a screen. */
+export const isClaimed = (work) => work.stages.some((one) => one.version === work.task.version && reportOf(work, one).seen?.trim());
+/** What the agents say differs from the design: from the last review on, and with `earlier` what was said before that. As `workflow.differs`. */
+export function differsIn(work, earlier = false) {
   const all = work.stages.filter((one) => one.version === work.task.version), last = all.findLastIndex(reviews);
-  return together(work, all.slice(Math.max(last, 0)).flatMap((stage) => (reportOf(work, stage).differs || []).map((text) => ({ stage: stage.name, text }))), false);
+  const said = (from) => from.flatMap((stage) => (reportOf(work, stage).differs || []).map((text) => ({ stage: stage.name, text }))), now = said(all.slice(Math.max(last, 0)));
+  return together(work, earlier ? said(all.slice(0, Math.max(last, 0))).filter((one) => !now.some((each) => each.text === one.text)) : now, false);
 }
 /** The same for the last stage, once it was approved. */
 export function landed(work) {
@@ -578,7 +581,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    design: about.design || null, look: about.design && !about.seen?.length ? about.design.look : [], differs: together(work, about.differs || [], false),
+    design: about.design || null, look: about.design ? about.design.look : [], differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
     sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),

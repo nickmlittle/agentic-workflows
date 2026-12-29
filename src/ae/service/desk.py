@@ -48,7 +48,7 @@ SAID = {"type": "string", "description": "What the owner said for this, since th
         "one, or of the question they answered. If it has no name, their own words exactly. ae looks whether they did"}
 
 
-FOR_NONE = {"type": "string", "enum": [designs.NONE], "description": "Only while there are designs to try that have no ticket, or some for this one: that this isn't "
+FOR_NONE = {"type": "string", "enum": [designs.NONE], "description": "Only while there are designs to try that aren't built yet: that this isn't "
             "built from any of those"}
 
 
@@ -111,7 +111,7 @@ class Desk:
                          "why": {"type": "string", "description": "For the owner, in one sentence"},
                          "ticket": TEXT, "into": TEXT, "comment": {"type": "string", "description": "For edit"},
                          "parts": {"type": "array", "items": _object(FIELDS, "title")},
-                         "designs": {"type": "string", "description": "For add, while there are designs to try that have no ticket: what the ones are called that this "
+                         "designs": {"type": "string", "description": "For add, while there are designs to try that aren't built yet: what the ones are called that this "
                                      f"ticket is for, exactly, or {designs.NONE} if it's for something else"},
                          **FIELDS,
                      }, "kind", "why")},
@@ -332,21 +332,21 @@ class Desk:
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
 
     def _say_what_for(self, rows: list[Row], changes: list[Given]) -> None:
-        """Whether each new ticket is for designs of only a thought. That's kept with it, so ae knows later that they belong
+        """Whether each new ticket is for designs that they tried. That's kept with it, so ae knows later that they belong
         together, and that no words in the talk start it. If it isn't said, the lead hears exactly what to add."""
-        loose = self._store.loose_designs(self._conversation)
+        unbuilt, there = self._store.unbuilt_designs(self._conversation), self._store.names_of_designs(self._conversation)
         for row, one in zip(rows, changes):
             name = _line(one.get("designs") or "")
-            if row["kind"] != backlog.ADD or not (loose or name):
+            if row["kind"] != backlog.ADD or not (unbuilt or name):
                 continue
-            if name in loose:
+            if name in there:
                 row.update(designs=name, then=f"{row['then']}\nFor the designs “{name}”.")
             elif name.casefold() == designs.NONE:
-                row.update(designs=designs.NONE, beside=loose)
+                row.update(designs=designs.NONE, beside=unbuilt)
             elif name:
-                raise AeError(f"There are no designs called {name} without a ticket.", f"There are: {', '.join(loose)}." if loose else "Leave `designs` out.")
+                raise AeError(f"There are no designs called {name} that the owner could want.", f"There are: {', '.join(there)}." if there else "Leave `designs` out.")
             else:
-                raise AeError(f"{rip.why_name_them(loose, 'in each new ticket')}give what they're called there.")
+                raise AeError(f"{rip.why_name_them(unbuilt, 'in each new ticket')}give what they're called there.")
 
     # The notes
 
@@ -557,7 +557,14 @@ class Desk:
     def _proposed(self, made: Row) -> str:
         return (f"The owner is asked to approve it as {self._as_proposed(made)} Nothing has begun. The answer comes as a message. "
                 + ("They're asked beside the design, with a button for exactly that version and these words. A yes in the talk isn't one, so say that in a line. "
-                   if made["agreed"].get("design") else "") + "End your turn now.")
+                   + self._built_twice(made) if made["agreed"].get("design") else "") + "End your turn now.")
+
+    def _built_twice(self, made: Row) -> str:
+        its = made["agreed"]["design"]
+        others = self._store.built_from(its["set"], its["key"], but=made["id"])
+        return "" if not others else (
+            f"Mind that {designs.which(its)} is the design of other work too: " + ", ".join(f"{lead.short(one['id'])} for ticket {one['ticket']}" for one in others)
+            + ". If this isn't meant to be another part of it, tell the owner so. ")
 
     def _as_proposed(self, made: Row) -> str:
         agreed = made["agreed"]

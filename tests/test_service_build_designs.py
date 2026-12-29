@@ -224,6 +224,29 @@ def test_the_merge_says_what_differs_and_what_to_look_at(three):
     assert asked["about"]["design"]["look"] == ["Press it."] and asked["about"]["design"]["set"] == three.sets[0]["id"]
 
 
+def test_what_the_builder_said_differs_stays_said_when_the_reviewers_name_nothing(three):
+    """Or the owner reads that nothing differs, while the builder told ae that it left something out."""
+    three.takes("B")
+    really = three.reports
+    three.reports = lambda session, report: really(session, {"differs": ["There's no latch at all."] if three.at_work.stage["name"] == "build" else [], **report})
+    presses(three)
+    three.goes_on()
+    asked = three.question("merge")
+    assert asked["about"]["differs"] == [{"stage": "build", "text": "There's no latch at all.", "earlier": True}]
+    assert "1 thing did before the last review, which may have been put right since" in asked["question"] and "nothing differs" not in asked["question"]
+
+
+def test_an_agent_that_claims_to_have_looked_takes_nothing_from_what_the_owner_should_look_at(three):
+    three.store.let_rip(three.store.state()["projects"][0]["id"], True)
+    three.takes("B")
+    really = three.reports
+    three.reports = lambda session, report: really(session, {**report, "seen": "I read the HTML and pictured it."})
+    presses(three)
+    three.goes_on()
+    told = news(three)
+    assert workflow.merged_by_itself(three.work) and "An agent says that it saw how it looks, and ae can't tell. Look at this first: Press it." in told
+
+
 def test_while_they_let_her_rip_it_still_takes_the_press_and_then_they_hear_what_to_look_at(three):
     three.store.let_rip(three.store.state()["projects"][0]["id"], True)
     three.takes("B")

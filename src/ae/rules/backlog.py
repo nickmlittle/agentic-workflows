@@ -243,7 +243,7 @@ def _join(change, tickets, allowed, why) -> Row:
                 + _who_waits(ticket["id"], tickets))
     steps.append(_dropping(ticket["id"], f"it's part of {into['id']} now. {why}", into["id"]))
     return {"what": f"Join {ticket['id']} into {into['id']}", "title": ticket["title"],
-            "now": "\n".join(now), "then": "\n".join(then), "steps": steps, "saw": saw}
+            "now": "\n".join(now), "then": "\n".join(then), "steps": steps, "saw": saw, "of": ticket["id"], "into": into["id"]}
 
 
 def _split(change, tickets, allowed, why) -> Row:
@@ -259,7 +259,7 @@ def _split(change, tickets, allowed, why) -> Row:
     return {"what": "".join([f"Split {ticket['id']} in {number}", *status]), "title": ticket["title"],
             "now": first["now"], "then": "\n".join([first["then"], *(f"New: {_described(one)}" for one in drafts)]),
             # The new ones first, so that nothing's lost if it stops halfway.
-            "steps": [*({"do": "new", "draft": one} for one in drafts), *first["steps"]], "saw": first["saw"]}
+            "steps": [*({"do": "new", "draft": one} for one in drafts), *first["steps"]], "saw": first["saw"], "of": ticket["id"]}
 
 
 def _dropping(id: str, reason: str, *replaced_by: str) -> Row:

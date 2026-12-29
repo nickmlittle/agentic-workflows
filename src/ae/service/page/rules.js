@@ -73,7 +73,7 @@ const short = (text, most) => { const all = [...inOneLine(text)]; return all.len
 
 /** Whether two proposals are for the same work, whoever does it. */
 export function sameProposal(one, other) {
-  const said = ({ about: { title, agreed } }) => JSON.stringify([title, Object.entries(agreed).filter(([name]) => !['network', 'changed', 'as_of'].includes(name)).sort()]);
+  const said = ({ about: { title, agreed } }) => JSON.stringify([title, Object.entries(agreed).filter(([name]) => !['network', 'changed', 'as_of', 'drawn'].includes(name)).sort()]);
   return said(one) === said(other);
 }
 

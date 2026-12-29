@@ -124,14 +124,14 @@ def why_no_yes_with(designs: Row, ticket: str, said: Row) -> str:
         "it without `yes`, and they're asked.")
 
 
-def why_name_them(loose: Sequence[str], where: str) -> str:
-    """Why it takes one word more, while there are designs of only a thought: ae can't tell by itself whether a ticket is for
-    those. It says exactly what to add, so that work that has nothing to do with them starts at the second call. Empty if there
+def why_name_them(open_ones: Sequence[str], where: str) -> str:
+    """Why it takes one word more, while there are designs that nothing was built from yet: ae can't tell by itself whether a
+    ticket is for those. It says exactly what to add, so that work that has nothing to do with them starts at the second call. Empty if there
     are none."""
-    if not loose:
+    if not open_ones:
         return ""
-    names = ", ".join(f"“{one}”" for one in loose)
-    return (f"There are designs to try that have no ticket yet: {names}. ae has to know whether this is for them. Nothing was done. If it isn't, send exactly "
+    names = ", ".join(f"“{one}”" for one in open_ones)
+    return (f"There are designs to try that aren't built yet: {names}. ae has to know whether this is for them. Nothing was done. If it isn't, send exactly "
             f"the same again, with `\"designs\": \"none\"` {where}. If it is, ")
 
 
@@ -189,7 +189,7 @@ leave it until ae tells you that the other is merged. Then start it by yourself,
 - These still take the owner's press, so say so when it comes to one: switching work on, or how it's set up and checked, letting work leave this laptop, a \
 folder to be opened, a skipped review, a merge that ae asks about, going on with work that was stopped, and building one of the designs they tried: that they like \
 it, or say to build it, is no yes to that. So propose it without `yes`, with `design`.
-- While there are designs without a ticket, ae wants to know of each new ticket whether it's for them, with `designs`. Say it at once, and ask the owner nothing for it.
+- While there are designs that aren't built yet, ae wants to know of each new ticket, and of work, whether it's for them, with `designs`. Say it at once, and ask the owner nothing for it.
 - Designs are nothing that's built, so `start_designs` takes no `yes`, here or anywhere. A yes to having something designed is none to building it. \
 For `change_designs` and `drop_designs`, the name of the message goes in `said`.
 - If you have `change_notes`, keep the project's notes up to date with it, without asking: what was decided, what comes in which order, how they want things done. \

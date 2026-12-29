@@ -297,9 +297,10 @@ function drawTake(set, one) {
 }
 /** What they say yes or no to: this design, with everything that's said about it. */
 function drawSign(set, one, asked) {
-  const its = designIn(asked), loose = its.loose.filter((each) => !each.said).length, name = which(its);
+  const its = designIn(asked), loose = its.loose.filter((each) => !each.said).length, name = which(its), twice = [...page.kept.tasks.values()].find((each) => each.id !== asked.task && each.base && each.state !== 'dropped' && rules.isThis(each.agreed.design, set, one.key));
   return [h('p', { class: 'muted from' }, `${projectOf(set)}, ticket ${asked.about.ticket} · asked by the lead at ${when(Date.parse(asked.asked))}`),
     marked('●', 'you', h('h3', { class: 'head' }, `Build ${name}?`), h('p', { class: 'muted' }, 'Exactly this design, with what\'s said here: ', h('code', {}, asked.about.code), '. If either changes, you\'re asked again.')),
+    twice && h('p', { class: 'prose' }, h('b', {}, `This one is ${twice.state === 'done' ? 'built' : 'being built'} already`), `, for ticket ${twice.ticket}. A yes builds it for ticket ${asked.about.ticket} too. `, button('See that work', () => seeWork(twice.id), 'plain', { 'data-f': 'twice' })),
     drawTalked(set),
     its.loose.length > 0 && h('section', { class: 'sec', id: 'loose' }, h('h4', {}, loose ? `Still loose: ${loose}` : 'Nothing loose any more'), looseOf(its), loose > 0 && h('p', { class: 'muted' }, 'Say nothing, and it goes by the lead\'s picks. To have one another way, write it below.')),
     drawNobody(set, one, verdicts.get(rules.idOf(set, one.key))),
@@ -365,12 +366,20 @@ function drawLine(set) {
   if (box.value !== kept) { box.value = kept; grow(); }
 }
 const projectOf = (set) => { const chat = page.kept.conversations.get(set.conversation); return page.kept.projects.get(chat?.project)?.name || 'The project'; };
+/** Why the yes has to wait: what they said since they were asked isn't in it yet, or they haven't even sent it. The lead can
+    ask them anew with it, or say why not. Once it's done with that, the button is there again. */
+function unheardIn(set, asked) {
+  if (drafts[draftOf(set)]?.trim() && !likeAnAnswer(drafts[draftOf(set)])) return 'What you wrote below isn\'t in it yet. Send it or clear it first.';
+  const p = page.look(set.conversation), since = p.entries.some((one) => one.by === 'owner' && one.made > asked.asked && setOf(one.data?.looking?.set)?.name === set.name)
+    || [...page.kept.decisions.values()].some((one) => one.about?.designs === set.name && one.answered > asked.asked);
+  return sending || waitsOf(set).length || (sent.id && sent.to === set.conversation && !p.entries.some((one) => one.id === sent.id)) || (since && p.working) ? 'The lead has to read what you said first. Then you\'re asked with it, or this button is back.' : '';
+}
 /** The only place where a yes to a design can be given: beside it, and with all that it's for. */
 function drawSignDock(set, one, asked) {
-  const missing = whoIsMissing(asked), wrong = wrongWith(set, one.key), left = one.look.length - ticksOf(rules.idOf(set, one.key)).length;
+  const missing = whoIsMissing(asked), wrong = wrongWith(set, one.key), left = one.look.length - ticksOf(rules.idOf(set, one.key)).length, unheard = unheardIn(set, asked);
   const say_ = (choice) => async () => { if (await page.answer(asked, [choice]) && ui.design) $('about').focus({ preventScroll: true }); };
-  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })),
-    h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' }))];
+  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })), unheard && h('p', {}, unheard),
+    h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || unheard || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' }))];
 }
 function drawDock(set, one) {
   const asked = signing();
@@ -411,7 +420,7 @@ function drawTrying() {
   drawStage(set, one);
   drawWrong(set);
   if (fresher('about', [sig, ticksOf(rules.idOf(set, one.key)), verdicts.get(rules.idOf(set, one.key)), projectOf(set), p && [talkedOf(set), waitsOf(set), p.working, p.asks?.id, ui.own, p.asks && [...ui.ticked.get(p.asks.decision?.id) || []]]])) redraw($('about'), drawAbout(set, one));
-  if (fresher('sdock', [sig, p && p.asks?.id])) { const dock = drawDock(set, one); redraw($('sdo'), dock); $('sdo').hidden = !dock; $('sdock').hidden = !dock && !(ours(set) && !isDropped(set)); }
+  if (fresher('sdock', [sig, p && p.asks?.id, asked && unheardIn(set, asked)])) { const dock = drawDock(set, one); redraw($('sdo'), dock); $('sdo').hidden = !dock; $('sdock').hidden = !dock && !(ours(set) && !isDropped(set)); }
   for (const each of set.designs) { const { el: { children } } = cells.get(rules.idOf(set, each.key)), take = two && drawTake(set, each); if (fresher(`take${each.key}`, [set.id, two, take && take.textContent, sig])) redraw(children[2], take); children[2].hidden = !take; }
   drawLine(set);
   fit();
@@ -445,7 +454,7 @@ export function clear() { for (const id of [...verdicts.keys()]) if (!untold.has
 export function begin(its) {
   page = its;
   $('tryback').onclick = leave;
-  $('tsay').oninput = () => { const at = now(); draft(draftOf(at.set), $('tsay').value); wroteAt.set(draftOf(at.set), { set: at.set.id, key: at.one.key }); wrongSaid = ''; $('thint').hidden = true; grow(); };
+  $('tsay').oninput = () => { const at = now(); draft(draftOf(at.set), $('tsay').value); wroteAt.set(draftOf(at.set), { set: at.set.id, key: at.one.key }); wrongSaid = ''; $('thint').hidden = true; grow(); if (signing()) drawTrying(); };
   $('tsay').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('tline').requestSubmit(); } };
   $('tline').onsubmit = async (e) => {
     e.preventDefault();
