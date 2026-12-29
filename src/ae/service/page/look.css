@@ -943,6 +943,9 @@ details[open] > summary .shut, details:not([open]) > summary .open {
   #say {
     font-size: 16px;
   }
+  #line {
+    padding-inline: 11px;
+  }
   #line button {
     min-height: 44px;
     margin-block: -10px;
@@ -1113,7 +1116,7 @@ select:hover { border-color: var(--ink); }
 #flow li.begun::before { border-top: 1px solid var(--edge); }
 #flow .both { padding: 0; box-shadow: inset 0 0 0 1px var(--line); }
 #flow .both.now { box-shadow: inset 0 0 0 1px var(--edge); }
-.step { display: grid; grid-template-columns: 1.2ch auto; gap: 0 1ch; align-content: start; width: 100%; min-height: 44px; padding: 4px 10px 3px; font: var(--small); white-space: nowrap; }
+.step { display: grid; grid-template-columns: 1.2ch auto; gap: 0 1ch; align-content: start; width: 100%; min-height: 44px; padding: 4px 8px 3px; font: var(--small); white-space: nowrap; }
 .step:hover { background: var(--hover); }
 .step[aria-current] { box-shadow: inset 0 0 0 1px var(--ink); }
 .step:focus-visible { outline-offset: -2px; }
@@ -1133,7 +1136,7 @@ select:hover { border-color: var(--ink); }
 .bar { display: block; height: 3px; margin-top: 1px; overflow: hidden; background: var(--line); }
 .bar i { display: block; height: 100%; background: var(--ink); }
 .step { position: relative; }
-.step .bar { position: absolute; inset: auto 10px 1px calc(2.2ch + 10px); margin: 0; }
+.step .bar { position: absolute; inset: auto 8px 1px calc(2.2ch + 8px); margin: 0; }
 #flow.left ol { mask-image: linear-gradient(90deg, transparent, black 36px); }
 #flow.right ol { mask-image: linear-gradient(270deg, transparent, black 36px); }
 #flow.left.right ol { mask-image: linear-gradient(90deg, transparent, black 36px calc(100% - 36px), transparent); }
@@ -1195,7 +1198,6 @@ select:hover { border-color: var(--ink); }
   .todo summary { min-height: 0; padding-block: 0 6px; }
   #flow ol { padding-inline: 4px; scroll-padding-inline: 40px; }
   #flow li:not(:first-child)::before { flex-basis: 14px; }
-  .step { padding-inline: 9px; }
   #deskhead .plain { margin-inline-start: auto; }
   #meanwhile { justify-content: space-between; min-height: 48px; }
   #meanwhile .plain { min-height: 44px; }
@@ -1623,7 +1625,8 @@ svg.bar .of { fill: var(--line); }
   #slim u { flex: none; color: var(--quiet); text-underline-offset: 4px; }
   #agent { border: 0; --gutter: 14px; }
   #ahead { grid-template-columns: auto minmax(0, 1fr) auto auto; min-height: 56px; }
-  #ahead h2 { white-space: normal; } /* there's room for a word or two beside the links */
+  #ahead { padding-block: 6px; }
+  #ahead h2 { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } /* there's room for a word or two beside the links */
   #ahead button { min-height: 44px; }
   #aclose { display: block; }
   #about1 details > summary { min-height: 44px; padding-block: 9px; }
