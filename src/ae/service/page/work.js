@@ -3,6 +3,7 @@
 
 import * as api from './api.js';
 import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, narrow, small, spin, turned, ui, when } from './kit.js';
+import { drawLooks, ticksOf } from './looked.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
 import * as work from './work-rules.js';
@@ -211,7 +212,12 @@ function whoDoes(decision, open) {
   return h('ul', { class: 'who' }, rows.map((row) => pickTool(decision, row, open, row.role !== 'builder' && row.tool === rows[0].tool)));
 }
 const NO_CHECKS = 'This project has no checks, so ae can\'t check the work itself. Only the reviewers look at it.';
-const whatWas = ({ agreed }) => [agreed.changed && h('p', { class: 'prose' }, h('b', {}, 'Changed: '), agreed.changed), sec('What you\'ll have', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS)];
+const whatWas = ({ agreed, code }) => [agreed.changed && h('p', { class: 'prose' }, h('b', {}, 'Changed: '), agreed.changed), drawFrom({ code, agreed }), sec('What you\'ll have', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS)];
+/** What wasn't settled in a design, each with what it goes by. */
+export const looseOf = (design) => h('ul', { class: 'facts loose' }, design.loose.map((one) => h('li', { 'data-open': String(!one.said) }, h('span', { class: `mark ${one.said ? '' : 'unsure'}`, 'aria-hidden': 'true' }, one.said ? '✓' : '?'), h('div', {}, h('b', {}, one.what), h('small', {}, one.said ? `You said: "${one.said}"` : `The lead's pick: ${one.pick}`)))));
+/** Which design it's built from, or that the lead says it's for none. */
+const drawFrom = ({ code, agreed: { design, designs } }) => (design ? sec('The design it\'s built from', h('p', { class: 'prose' }, `${rules.which(design).replace(/^v/, 'V')} of "${design.name}": ${design.called}.`, code && [' With all that\'s said of it: ', h('code', {}, code), '.'], ' ', button('See it', () => page.goDesign({ set: design.set, key: design.key }), 'plain', { 'data-f': `see${design.set}${design.key}` })), design.loose.length > 0 && looseOf(design))
+  : designs === 'none' && h('p', { class: 'muted' }, 'Built without a design. The lead says that it isn\'t for any of those there are.'));
 const theRest = (key, { agreed }, branch) => opens(`${key}rest`, agreed.not?.length ? 'What\'s left out, and where it goes' : 'Where it goes, and what ae checks', 'Show', h('div', { class: 'brief' }, agreed.not?.length > 0 && h('section', {}, h('h3', {}, 'Not in it'), bullets(agreed.not)),
   h('section', {}, h('h3', {}, 'Where it goes'), h('p', {}, 'Built on a branch of its own', branch && [', ', h('code', {}, branch)], `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`)),
   agreed.setup && h('section', {}, h('h3', {}, 'What gets a fresh copy ready'), h('p', {}, h('code', {}, agreed.setup))),
@@ -231,7 +237,23 @@ function limits(decision, open, on = Boolean(decision.about.agreed.network)) {
   return [rips ? h('p', { class: 'muted' }, 'They may use the network, as you let her rip here.') : open ? h('div', { class: 'changes net' }, h('label', {}, h('input', { type: 'checkbox', checked: on, 'data-f': `${decision.task}net`, onchange: flip }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, 'They may use the network'), h('span', { class: 'muted' }, on ? ' · on, for everyone who works on this' : ' · off, as nothing here needs it')))) : h('p', { class: 'muted' }, on ? 'They may use the network.' : 'They can\'t use the network.'),
     drawFree(freeIn([decision]))];
 }
+/** An AI tool that isn't here, of those that would do it. */
+export const whoIsMissing = (decision) => work.whoDoes(decision.about.workflow).find((row) => gone(row.tool));
+/** All that's agreed, for beside the design. What's left out isn't folded, as the yes there is for every word. */
+export function drawAgreed(decision) {
+  const { agreed } = decision.about, missing = whoIsMissing(decision);
+  return [agreed.changed && sec('Changed since you were last asked', prose(agreed.changed)), sec('What it does', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), agreed.not?.length > 0 && sec('Not in it', bullets(agreed.not)),
+    !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, { agreed: { ...agreed, not: [] } }),
+    h('p', { class: 'muted' }, page.rips(decision.project) ? 'You let her rip here, so once it\'s built it\'s merged by itself if all is fine. Then ae tells you what to look at.' : 'Merging is asked separately.')];
+}
+/** The same question where the design isn't beside it. The yes is only there. */
+function drawToDesign(decision) {
+  const { set, key } = rules.fromDesign(decision);
+  return [h('p', { class: 'prose' }, `For "${decision.about.title}". You say yes beside the design, to exactly that one and all that's said there. Nothing is built before that.`),
+    h('div', { class: 'do' }, button('Look at it', () => page.goDesign({ set, key, decision: decision.id }), 'solid', { 'data-f': `${decision.task}look` }), button('Not yet', () => page.answer(decision, [work.START.no.id]), 'solid', { disabled: Boolean(ui.down) }))];
+}
 function drawPropose(decision) {
+  if (rules.fromDesign(decision)) return drawToDesign(decision);
   const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
   const last = work.unheardIn(decision), merging = page.rips(decision.project) ? 'You let her rip here, so it\'s merged by itself if all is fine.' : 'Merging is asked separately.';
   return [last && h('p', { class: 'prose' }, last), whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, decision.about),
@@ -264,6 +286,13 @@ const stopButton = (one, where) => button('Stop it', async () => { if (await pag
 /** What several said about the same thing is one point. Their own words can be opened. */
 const drawNobody = (it, key) => fact('?', 'unsure', !it.said ? [it.head && h('b', {}, `${it.head} `), it.text, it.by && h('span', { class: 'muted' }, ` ${it.by.includes(' and ') ? 'Say' : 'Says'} ${it.by}.`)]
   : opens(key, h('span', {}, h('b', {}, `${it.head} `), it.text), it.said.length === 1 ? 'One said so' : `${it.said.length} said so`, h('ul', { class: 'words' }, it.said.map((one) => h('li', {}, h('b', {}, `${[one.by.replace(/^t/, 'T'), one.at].filter(Boolean).join(', ')}: `), `"${one.text}"`)))));
+const lookId = (one) => `built/${one.task.id}`;
+/** As no agent can see a screen. */
+const drawLookNow = (one, look, words) => h('section', { class: 'beside nobody' }, h('h4', {}, work.isClaimed(one) ? 'An agent says that it saw how it looks' : 'No agent has seen how it looks'), h('p', { class: 'muted' }, `${work.isClaimed(one) ? 'ae can\'t tell whether it did, so look yourself.' : 'On this laptop you look yourself.'} ${words}`), drawLooks(lookId(one), look, () => page.changed()));
+const drawDiffer = (list) => facts(list.map((it) => fact('-', '', it.head && h('b', {}, `${it.head} `), it.text, h('span', { class: 'muted' }, ` ${it.by.includes(' and ') ? 'Say' : 'Says'} ${it.by}.`))));
+const drawDiffers = (design, list, earlier) => sec('Different from what you chose', list.length ? drawDiffer(list) : h('p', { class: 'prose' }, earlier.length ? 'The last reviewer names nothing.' : 'Nothing, as far as the agents say.'),
+  earlier.length > 0 && [h('p', { class: 'muted' }, 'Said before the last review, so it may have been put right since:'), drawDiffer(earlier)],
+  h('p', { class: 'muted' }, 'The agents compared the code of both. Nobody has seen them side by side, so there may be more. ', button(`See ${rules.which(design)}`, () => page.goDesign({ set: design.set, key: design.key }), 'plain', { 'data-f': `${design.set}differs` })));
 function drawMerge(decision, one) {
   const { about } = decision, asks = work.mergeAsks(decision, one), all = filesAt(one, about.sha), since = asks.changedSince ? filesAt(one, about.sha, { since: asks.changedSince }) : null, added = approvalOf(one)?.words.trim(), { agreed } = one.task;
   const what = work.firstLines(agreed.what), found = one.findings, count = (list) => list.length, fixed = found.filter((f) => f.state === 'fixed'), left = found.filter((f) => f.state !== 'fixed' && f.weight !== 'note'), notes = found.filter((f) => f.state !== 'fixed' && f.weight === 'note');
@@ -272,6 +301,8 @@ function drawMerge(decision, one) {
   return [asks.secret.length > 0 && facts(asks.secret.map((it) => fact('!', 'bad', h('b', {}, `${it.names.slice(0, 20).join(', ')}${it.names.length > 20 ? ` and ${it.names.length - 20} more` : ''}. `), it.text))),
     h('pre', { class: 'exact' }, `${asks.sha}  into  ${agreed.into}`), asks.broken && h('p', { class: 'prose' }, h('b', {}, asks.broken)), asks.unheard && asks.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
     asks.since && h('section', { class: 'sec' }, h('h4', {}, asks.head), h('p', { class: 'prose' }, asks.since), asks.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(asks.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
+    asks.look.length > 0 && drawLookNow(one, asks.look, 'Look at these before you merge:'),
+    asks.design && drawDiffers(asks.design, asks.differs, asks.differed),
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, rules.onYour(approvalOf(one)) ? `Started ${rules.onYour(approvalOf(one))}` : 'As you approved it.'),
       opens(`${decision.id}files`, 'What\'s different in it', all && !all.problem ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
@@ -305,12 +336,12 @@ export function drawProposed(it) {
   const { decision } = it, one = works.get(decision.task), its = decision.state === 'answered' && decision.choices[0] === 'yes', { title } = decision.about;
   if (decision.state === 'open') return drawAskW(decision, it.all);
   const mine = rules.onYour(decision, rules.IN_THE_TALK);
-  const line = decision.state === 'withdrawn' ? `${title}: ${/switched off/.test(decision.why) ? 'not asked any more, as you switched work off' : 'the lead changed it, see below'}` : its ? `${mine ? 'Started' : 'You approved'}: ${title}` : decision.choices[0] === 'change' ? `${title}: you wanted something changed first` : `${title}: not now. Nothing was started`;
+  const line = decision.state === 'withdrawn' ? `${title}: ${/switched off/.test(decision.why) ? 'not asked any more, as you switched work off' : rules.fromDesign(decision) ? `not asked any more. ${decision.why}` : 'the lead changed it, see below'}` : its ? `${mine ? 'Started' : 'You approved'}: ${title}` : decision.choices[0] === 'change' ? `${title}: you wanted something changed first` : `${title}: not now. Nothing was started`;
   const how = !one ? '' : one.task.state === 'done' ? `Merged at ${when(Date.parse(one.task.ended))}.` : one.task.state === 'dropped' ? 'You ended the work. Nothing was merged.' : one.task.held ? 'It\'s stopped, and its files are kept.' : mine ? '' : 'It has a line of its own in the bar.';
   return marked(its ? '>' : '-', '', opens(it.id, line, 'Show', h('div', { class: 'brief' }, whatWas(decision.about), decision.words && h('p', {}, `You added: "${decision.words}"`), sec('Who does it', whoDoes(decision)))), its && h('div', { class: 'note' }, mine && `${mine.charAt(0).toUpperCase()}${mine.slice(1)} `, how, mine && canStop(one) && stopButton(one, it.id), button('See the work', () => seeWork(decision.task), 'plain', { 'data-f': `${it.id}see` })));
 }
 /** Whatever a drawing of that decision depends on. */
-export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision), all = togetherWith(decision); return [all, [...(ui.ticked.get(decision.outcome?.together) || [])], one?.task.held, page.rips(decision.project), one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, told && (told.problem || `${told.to} ${work.sum(told)}`)])]; };
+export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision), all = togetherWith(decision); return [all, [...(ui.ticked.get(decision.outcome?.together) || [])], one && ticksOf(lookId(one)), one?.task.held, page.rips(decision.project), one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, told && (told.problem || `${told.to} ${work.sum(told)}`)])]; };
 export async function seeWork(task, stage = '') {
   if (!works.has(task)) { try { await fetchWork(task); } catch { return; } }
   page.goDesk({ what: 'work', task, stage });
@@ -422,6 +453,8 @@ function drawMeanwhile(one, columns, now) {
 function drawRows(items) {
   return h('ul', {}, items.map((one) => h('li', {}, h('button', { type: 'button', class: 'pickrow', 'data-f': one.key, 'aria-current': one.key === ui.desk.item && 'true', onclick: () => page.goDesk({ what: 'inbox', item: one.key }) }, h('span', { class: `mark ${one.open ? 'you' : ''}`, 'aria-hidden': 'true' }, one.open ? '●' : '-'), h('span', { class: 'name' }, headOf(one)), h('span', { class: 'under' }, `${whoseIs(one)} · ${one.open ? `${when(one.at)}${byDraft(one.key) ? ' · draft' : ''}` : one.decision.state === 'withdrawn' ? 'no longer asked' : 'answered'}`)))));
 }
+/** What the owner was asked last about building this, however that went. */
+export const lastAsked = (task) => works.get(task)?.decisions.findLast((one) => one.kind === 'work');
 const approvalOf = (one) => one.decisions.findLast((each) => each.kind === 'work' && each.state === 'answered' && each.choices?.[0] === 'yes');
 
 const see = (step) => button(step.kind === 'tests' ? 'See them' : 'See it', () => choose(step.id), 'plain', { 'data-f': `see-${step.id}` });
@@ -502,6 +535,7 @@ function stageParts(one, step, columns) {
   if (how === 'off') part('off', [ui.ending], () => [h('p', { class: 'prose' }, 'You switched work off in this project. Everything is kept, and it can go on once that\'s on again.'), h('div', { class: 'do' }, endButton(one))]);
   if (how === 'turn') part('turn', [ui.ending], () => h('div', { class: 'do' }, endButton(one)));
   if (role === 'designer' && done) part('there', [], () => h('div', { class: 'do' }, button('To the designs', () => page.go(task.conversation), 'solid', { 'data-f': 'designs' })));
+  if (!role && work.toLookAt(one).length) part('look', [ticksOf(lookId(one))], () => [drawLookNow(one, work.toLookAt(one), 'It\'s merged by itself, so look at these now:'), drawDiffers(one.task.agreed.design, work.differsIn(one), work.differsIn(one, true))]);
   if (!role) { const list = work.landed(one); if (list.length) part('merge', [list, task.tidied, more.question], () => [sec('ae did this itself', drawChecks(list, stage.id)), !['', 'yes', 'kept'].includes(task.tidied) && drawUntidy(one, more.question?.kind === 'folder' ? more.question : null)]); }
   const steps = role || question?.kind === 'merge' ? [] : work.landingOf(one, { down: Boolean(ui.down) }), ends = step.how !== 'done' || !task.tidied;
   if (ends && steps.some((each) => each.how !== 'waiting')) part('landing', [steps.map((each) => ({ ...each, secs: each.how === 'going' || each.secs })), one.next.do === 'owner'], () => sec('ae does this itself', h('ul', { class: 'facts landing' }, steps.map((each) => drawLanding(one, each)))));

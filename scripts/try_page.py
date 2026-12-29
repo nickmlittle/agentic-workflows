@@ -109,6 +109,11 @@ STATES = {
     "changing": "You wrote \"B, but with A's list\", and version 2 is being made. With --still it stays at it",
     "changed": "The same, once version 2 is there. Open it, and write below it: \"None of these\", \"Show me three\", \"Go back to version 1\" or \"Forget it\"",
     "dropped": "The same, and then you dropped the idea",
+    "sign": "The same, and you want version 2: \"Build version 2?\", beside it. Write \"for six\" there, or \"yes\"",
+    "outdated": "The same, but version 3 came after you were asked, so that isn't asked any more",
+    "building": "You said yes to version 2, and it's being built. With --still it stays at it",
+    "built": "It's built, and ae asks whether to merge it: what differs from the design, and what to look at",
+    "landed": "The same with \"let her rip\" on: it merged by itself, and says what to look at now",
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
@@ -251,6 +256,15 @@ MIXED = {"name": "The shopping list", "how_many": 1, "what": "B, By meal, with t
          "unsure": "Lemons are in two meals. They're on the list once, with both beside them."}
 OTHERS = {**MIXED, "how_many": 3, "what": "Three other ways, with less on the screen.", "changes": "Three other ways, with less on the screen.",
           "stays": "The groceries, so that you can compare.", "unsure": ""}
+# What's built from version 2, and what isn't settled in it.
+CHOSEN = ("sign", "outdated", "building", "built", "landed")
+LIST_WORK = {
+    "title": "A shopping list by aisle", "what": "- The meals of the week at the top. Leave one out, and its things go too.\n- Below them one list, in the order you walk through the shop.\n"
+    "- Tick a thing, and it goes to the end.", "right": ["Leave out the soup: the onions stay, as the stew needs them too.", "Tick the milk: it's at the end, and still there after you close it."],
+    "not": ["Sharing the list with someone.", "Prices."], "know": "The aisles are those of one shop. For another you'd put them in order once."}
+LOOSE = [{"what": "For how many people?", "pick": "Four, as the recipes have it."}, {"what": "Where do things go that have no aisle?", "pick": "At the end, under \"Somewhere\"."},
+         {"what": "Does the list start empty each week?", "pick": "Yes. What you didn't buy is asked about first."}]
+DIFFERS = ["The rows are a little higher than in the design. A thumb needs 44 pixels.", "The aisles have no icons. The project has none, and the design only had stand-ins."]
 WRONG = {"designs": MIXED["name"], "question": "What's wrong in all three?", "options": [
     {"label": "Too much on the screen"}, {"label": "It isn't how I walk through the shop"}, {"label": "I need something else"}]}
 COMMAND = "npx playwright install chromium"
@@ -338,6 +352,8 @@ class World:
             return [reads("src/list.js"), reads("README.md"), ("say", "The list is in the order things were added. I'll try three other ways to walk it."),
                     *drawn, ("report", {"summary": "Three ways to walk the list, each with the same made-up groceries.", "designs": made,
                                         "pick": "A", "why": "I'd take the first. It's closest to how you shop.", "unchecked": ["Nobody has seen them on a screen."]})]
+        if how["work"].task["agreed"].get("design"):
+            return self._of_a_design(stage)
         ran = 'node --test tests/plastic.test.js'  # only what goes with it: ae runs all of them
         if stage == "build":
             return [
@@ -384,6 +400,16 @@ class World:
             ("report", {"summary": "I read everything that changed, and where it's used. " + ("What I found is on the list." if found else
                         "It does what was agreed, and I found nothing to fix."), "findings": found, **out}),
         ]
+
+    def _of_a_design(self, stage: str) -> list[tuple]:
+        """Building the list, or reading what was built, with the one version beside it that you said yes to."""
+        if stage == "build":
+            return [reads("design.html"), reads("src/list.js"), ("say", "I have the design beside me. The list first, then the meals above it."),
+                    ("write", "src/list.js", "export const byAisle = (things) => [...things].sort((a, b) => a.aisle - b.aisle);\n"),
+                    ("write", "tests/list.test.js", "test('by aisle');\ntest('once');\n"), reads("node --test", "run", "2 passed, 0 failed"), ("commit", "A list by aisle"),
+                    ("report", {"summary": "The list and the meals are there, as in version 2.", "unchecked": ["A phone with large text."], "differs": DIFFERS})]
+        return [reads("design.html"), reads("git diff main...HEAD", "run"), ("say", "I'm comparing it with the design, state by state."), reads("src/list.js"),
+                ("report", {"summary": "It does what the design does.", "findings": [], "differs": DIFFERS, "unchecked": []})]
 
     def answer(self, session: SimulatedSession, text: str) -> None:
         if session.turning:
@@ -433,7 +459,7 @@ class World:
 
     def _where(self, session: SimulatedSession, stage: str, number: int) -> None:
         """Whether this is the moment that was asked for."""
-        want = {"designer": ("design", 5), "changing": ("next design", 3), "talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
+        want = {"building": ("build", 5), "designer": ("design", 5), "changing": ("next design", 3), "talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 5), "fails": ("fix", 2), "limit": ("fix", 5),
                 "serious": ("final fixes", 3), "rip": ("look 3", 3), "refused": ("build", 9), "found": ("fix", 5), "fixed": ("second review", 4),
                 "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
@@ -636,6 +662,10 @@ class World:
         asked = next((one["id"] for one in reversed(talk["decisions"]) if one["question"] == WRONG["question"]), "")
         answered = bool(asked) and any(one["label"].lower() in said for one in WRONG["options"])
         wrote = theirs["said"].lower()  # and not what ae says beside it
+        last = [one for one in talk["entries"] if one["kind"] == "message" and one["by"] == "owner"][-1]["id"]
+        if last in self.once and not answered:  # ae tells it something else since
+            return ""
+        self.once.add(last)
         if answered:
             theirs["said"] = asked
         self.over.wait(0.3)  # until ae has noted that it's read. A real one is never that quick
@@ -649,6 +679,8 @@ class World:
         if "show me three" in wrote or answered:
             worked, told = session.uses("change_designs", **{**OTHERS, **theirs, "from_version": ours[-1]["version"]})
             return "**Three others are being made,** with less on the screen." if worked else told
+        if "take" in wrote or "make it version 3" in wrote or "for six" in wrote:
+            return self._takes(session, ours[-1], wrote, theirs["said"])
         if "version 1" in wrote:
             worked, told = session.uses("show_designs", name=MIXED["name"], version=1, key="B")
             return "**That's version 1 again.** The later ones are still there too." if worked else told
@@ -656,6 +688,21 @@ class World:
             worked, told = session.uses("drop_designs", **theirs)
             return "**I dropped it.** If that's not what you meant, press \"Pick it up again\"." if worked else told
         return ""
+
+    def _takes(self, session: SimulatedSession, newest: dict, wrote: str, said: str) -> str:
+        """You want one of them, or said how something loose in it should be. Only your button beside it builds it."""
+        if "version 3" in wrote:
+            worked, told = session.uses("change_designs", **{**MIXED, "said": said, "from_version": 2, "changes": "The buttons are larger.", "stays": "All else.", "unsure": ""})
+            return "**Version 3 is being made.** Nothing is built from version 2 meanwhile." if worked else told
+        shop = tickets.open_store("recipe-box", settings.ProjectSettings(local_main="main"))
+        open_ = [one for one in self.store.tasks() if one["state"] == "proposed"]
+        ticket = open_[-1]["ticket"] if open_ else shop.new(tickets.Draft(LIST_WORK["title"])).id
+        loose = [{**one, **({"said": said} if number == 0 and "for six" in wrote else {})} for number, one in enumerate(LOOSE)]
+        version = re.search(r"version (\d)", wrote)
+        its = {"name": MIXED["name"], "version": int(version[1]) if version else newest["version"], "loose": loose}
+        its |= {} if its["version"] == 2 else {"key": key[1].upper() if (key := re.search(r"take ([abc])\b", wrote)) else "B"}
+        worked, told = session.uses("propose_work", **({"work": open_[-1]["id"], "changed": "It's for six people."} if open_ else {"ticket": ticket}), **LIST_WORK, design=its)
+        return "**You're asked beside the design.** Three things in it are still loose, each with my pick." if worked else told
 
     def _does_and_says(self, session: SimulatedSession, step: tuple, text: str) -> None:
         if self._does(session, step) is not False:
@@ -709,7 +756,8 @@ def make_projects(own: Path, state: str) -> None:
 
     save_settings(Settings(tool="claude", projects_folder=str(own / "projects"), tools={
         "claude": ToolSettings(everyday=Choice("opus", "auto"), reviews=Choice("opus", "auto"))}))
-    for name, files in (("harbor-shop", SHOP), ("tide-tables", {"README.md": "# Tide tables\n"}), ("recipe-box", {"README.md": "# Recipes\n"})):
+    for name, files in (("harbor-shop", SHOP), ("tide-tables", {"README.md": "# Tide tables\n"}), ("recipe-box", {
+            "README.md": "# Recipes\n", **({"check.py": 'print("41 passed, 0 failed")\n', "src/list.js": "export const list = [];\n"} if state in CHOSEN else {})})):
         folder = own / "projects" / name
         if state in PACES and "check.py" in files:
             at, seconds, _, counts, _ = PACES[state]
@@ -795,7 +843,7 @@ def make_talks(store, state_of: str) -> None:
             store.given(entry["id"], row)
             for event in ({"kind": "began", "session": f"before-{talk}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
                 store.record(row, event)
-        if project["name"] == "harbor-shop" and state_of not in SWITCHES or state_of == "several" and project["settings"]:
+        if project["name"] == "harbor-shop" and state_of not in SWITCHES or state_of == "several" and project["settings"] or state_of in CHOSEN and project["name"] == "recipe-box":
             switch_on(store, talk, state_of, project["settings"])
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
     if state_of == "settings":
@@ -984,6 +1032,32 @@ class Drives:
         if state == "dropped":
             self.runner.drop_designs(self.store.state()["design_sets"][-1]["id"])
 
+    def _takes_it(self, state: str) -> None:
+        """You want version 2, and what comes after that."""
+        talk = self.talk("recipe-box")
+        if state == "landed":
+            self.runner.let_rip(next(one["id"] for one in self.store.state()["projects"] if one["name"] == "recipe-box"), True)
+        made = self.store.state()["design_sets"][-1]["id"]
+
+        def says(text: str) -> None:
+            time.sleep(0.01)
+            self.store.say(talk, text, f"{time.time()}", {"set": made, "key": "A"})
+            self.runner.said(talk)
+
+        says("Take version 2")
+        self.question("work")
+        if state == "outdated":
+            says("Larger buttons. Make it version 3")
+            self.until(lambda: len(self.store.state()["design_sets"]) == 3 and self.tasks()[-1]["tidied"], "version 3")
+        elif state != "sign":
+            self.answer("work", "yes")
+        if state == "building" and not self.world.held.wait(PATIENCE):
+            raise SystemExit("It never got there.")
+        if state == "built":
+            self.question("merge")
+        if state == "landed":
+            self.until(lambda: next(one for one in self.tasks() if one["agreed"].get("design"))["tidied"], "it's merged and tidied up")
+
     def tests_go(self, state: str) -> bool:
         from ae.service import checks
 
@@ -995,7 +1069,7 @@ class Drives:
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
-        if state in ("designer", "designed", "nodesign", "changing", "changed", "dropped"):
+        if state in ("designer", "designed", "nodesign", "changing", "changed", "dropped", *CHOSEN):
             self.store.ask_for_designs(self.talk("recipe-box"), ticket="", title="The shopping list", agent=AGENTS["builder"], agreed={
                 "what": "The shopping list, in an order that you can walk through the shop with. You said: \"I keep walking back for the milk.\"\n\n"
                         "Show it with ten things on it, with some ticked, and once with none.", "count": 3,
@@ -1007,8 +1081,10 @@ class Drives:
                 self.until(lambda: self.tasks()[0]["tidied"], "the designs")
             if state == "nodesign":
                 self.question("held")
-            if state in ("changing", "changed", "dropped"):
+            if state in ("changing", "changed", "dropped", *CHOSEN):
                 self._changes_the_list(state)
+            if state in CHOSEN:
+                self._takes_it(state)
             return self.world.arrived()
         if state in SETS:
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", state)

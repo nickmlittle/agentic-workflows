@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
 
-from ae.rules import commands, decisions, switch
+from ae.rules import commands, decisions, designs, switch
 from ae.rules.decisions import COUNTS, OPEN, PASSING, REPLACED, SAID, TICKETS
 
 Row = Mapping[str, Any]
@@ -185,6 +185,11 @@ the project's notes, its instructions, its settings for CI and its files. If the
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
 you say which has to wait for which, and why. To change work that was proposed or is going, give its id.
+- To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
+designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
+and in `loose` what isn't settled and a builder would have to guess, each with your pick. The owner reads all of that beside the design, and only the \
+button there starts it, whatever they write. If they say how one of those should be, propose it again with their words in it. ae asks them again by itself, or tells you, \
+if a design changes meanwhile. A new ticket or work that's for something else than the designs there are takes `designs` as `none`.
 - `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
 you talk. Only what ae told you just now needs no look. Say apart what ae checked itself, what an agent only says, and what nobody checked.
 - `start_designs`: have a designer make something that the owner can try, before anything is built. For a thought about how \
@@ -192,7 +197,7 @@ something looks or works, this is quicker than questions about it. It needs no y
 at how it is in the project now, and ask at most what would change the design most and only they can answer. One design is usual. Make it \
 three when there's a real choice in how it looks or works, or when they ask for more. Not for what can't be seen, such as a sum: show \
 that here as an example. That they like one is \
-no yes to building it: for that, propose work, and have them press.
+no yes to building it: for that, propose work with that `design`, and have them press.
 - `change_designs`: when the owner says what should be different in designs that are there, such as “B, but with A's list”. Have it made at once, as \
 the next version of the same designs: say what changes, what stays, and what you aren't sure of. ae tells you which design they had before them as \
 they wrote. If it can be read in two ways that would look different, ask first. “Show me three” is a next version too, with three. If they want none \
@@ -367,6 +372,9 @@ def _set_told(one: Row) -> str:
         made = f" as {', '.join(how['made'])}" if how.get("made") else ""
         why = f": {how['why']}" if how.get("why") else ""
         lines.append(f"- {row['what']}, {row['title']}: {state}{made}{why}")
+        if made and row.get("designs", designs.NONE) != designs.NONE:
+            lines.append(f"  It's for the designs “{row['designs']}”. If the owner said which of those they want, use `propose_work` with `design` right now, "
+                         "without asking first: that is the question, and nothing is built before they press.")
     words = f"\nThe owner added: {one['words'].strip()}" if one["words"].strip() else ""
     if decisions.taken_for_yes(one):
         return f"On the owner's message, ae made your ticket changes “{one['about']['name']}”.\n" + "\n".join(lines)

@@ -109,19 +109,40 @@ def why_not_again(task: Row, about: Sequence[Row], said: Row) -> str:
     return ""
 
 
-def why_no_yes_with(designs: Row, ticket: str, said: Row) -> str:
-    """Why building this ticket takes the owner's press, as they had these designs made. ae can't tell whether “B is nice”
-    is a yes to building B, so for a ticket with designs no message is one. Designs of only a thought have no ticket, so
-    there it's what they wrote before a designer began on it: that can have been for this."""
-    if designs["state"] == workflow.DROPPED:
-        return ""
-    if designs["ticket"]:
-        return "" if designs["ticket"] != ticket else (
-            f"There are designs to try for ticket {ticket}, or a designer makes them, so building it takes the owner's press. Propose it "
-            "without `yes`, and they're asked.")
-    return "" if designs["made"] < said["said"] else (
+def why_no_yes_before(designs: Row, said: Row) -> str:
+    """Why these words start nothing: they wrote them before a designer began on this thought of theirs, which has no ticket.
+    So they can have been for that."""
+    return "" if designs["ticket"] or designs["made"] < said["said"] else (
         f"The owner wrote that before a designer began on “{designs['title']}”, so it can have been for that and starts no building. Propose "
         "it without `yes`, and they're asked.")
+
+
+def why_name_them(open_ones: Sequence[str], where: str) -> str:
+    """Why it takes one word more, while there are designs that nothing was built from yet: ae can't tell by itself whether a
+    ticket is for those. It says exactly what to add, so that work that has nothing to do with them starts at the second call. Empty if there
+    are none."""
+    if not open_ones:
+        return ""
+    names = ", ".join(f"“{one}”" for one in open_ones)
+    return (f"There are designs to try that aren't built yet: {names}. ae has to know whether this is for them. Nothing was done. If it isn't, send exactly "
+            f"the same again, with `\"designs\": \"none\"` {where}. If it is, ")
+
+
+def why_no_yes_for_them(name: str) -> str:
+    """Why this ticket takes the owner's press, as ae has on record that these designs were for it. ae can't tell whether “B is
+    nice” is a yes to building B, so no message is one."""
+    return (f"This ticket is for the designs “{name}”, or was once, so building it takes the owner's press: no words in the conversation start that. Propose it "
+            "without `yes`: with `design` for the version that they want, or with `\"designs\": \"none\"` if they want it without.")
+
+
+def why_no_yes_yet(name: str, ticket: str) -> str:
+    """The same while ae doesn't know which number a new ticket for these designs got."""
+    return (f"A ticket for the designs “{name}” was being made, and ae doesn't know its number, so it can't tell whether it's {ticket}. Building {ticket} "
+            "takes the owner's press for now: propose it without `yes`. It's settled once that ticket change is tried again and made.")
+
+
+ALSO_CALLED_NONE = ("There are designs in this project that are called “none” themselves, so ae can't tell whether this is for them. It takes the owner's "
+                    "press: propose it without `yes`.")
 
 
 def why_not_as_it_is(work: workflow.Work) -> str:
@@ -134,7 +155,11 @@ def why_not_as_it_is(work: workflow.Work) -> str:
 
 
 def why_a_press(agreed: Row, switch: Row) -> str:
-    """Why work takes the owner's own press all the same: it would go somewhere that they haven't switched work on for."""
+    """Why work takes the owner's own press all the same: it's built from a design, or it would go somewhere that they
+    haven't switched work on for."""
+    if agreed.get("design"):
+        return ("Building a design always takes the owner's press, on the page that has that version and all its words. Leave `yes` out, and "
+                "they're asked.")
     on = switch["about"]
     if agreed["into"] == on["into"] and agreed["lands"] in ("laptop", on["lands"]):
         return ""
@@ -167,7 +192,8 @@ leave it until ae tells you that the other is merged. Then start it by yourself,
 - One message starts a ticket once. If ae says that it did already, or that they decided something later, don't look for another message or another way: ask them.
 - These still take the owner's press, so say so when it comes to one: switching work on, or how it's set up and checked, letting work leave this laptop, a \
 folder to be opened, a skipped review, a merge that ae asks about, going on with work that was stopped, and building one of the designs they tried: that they like \
-it is no yes to that, so propose it without `yes`.
+it, or say to build it, is no yes to that. So propose it without `yes`, with `design`.
+- While there are designs that aren't built yet, ae wants to know of each new ticket, and of work, whether it's for them, with `designs`. Say it at once, and ask the owner nothing for it.
 - Designs are nothing that's built, so `start_designs` takes no `yes`, here or anywhere. A yes to having something designed is none to building it. \
 For `change_designs` and `drop_designs`, the name of the message goes in `said`.
 - If you have `change_notes`, keep the project's notes up to date with it, without asking: what was decided, what comes in which order, how they want things done. \

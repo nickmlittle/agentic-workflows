@@ -489,6 +489,11 @@ class Lead:
         """What it calls the owner's messages by, while a yes in one of them counts. After `_says_rips`, which explains it."""
         return [one["id"] for one in words] if self._told_rips else []
 
+    def _wake_works(self) -> None:
+        """Building a design can wait for the lead to be done with what the owner wrote about it."""
+        if self._leads.works:
+            self._run(self._leads.works.wake)
+
     def _has(self, told: Told) -> None:
         for one in told.words:
             self._store.given(one, self._row)
@@ -743,12 +748,14 @@ class Lead:
                 self._store.trouble_over(self._conversation)
             self._told, self._goes_on = Told([], [], []), False
             self.wake()
+            self._wake_works()
         elif isinstance(event, sessions.Ended):
             self._session, self._row, self._busy, self._asked = None, "", False, {}
             self._passed.clear()  # all of it still waits
             self._unheard.clear()
             self._has_place.close()
             self.wake()
+            self._wake_works()
 
     def _stands(self, asks: sessions.Asks) -> bool:
         """The owner said yes to this one for good, in this project."""

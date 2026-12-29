@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 Row = dict[str, Any]
 
 KEYS = ("A", "B", "C")
 LONGEST = {"name": 80, "line": 200, "good": 300, "bad": 300, "look": 160, "says": 1_000, "file": 300,
-           "changes": 300, "stays": 300, "unsure": 300}  # letters
+           "changes": 300, "stays": 300, "unsure": 300, "loose": 200, "pick": 300}  # letters
 MOST_TO_LOOK_AT = 5
+MOST_LOOSE = 8
 NEWEST = 9_999  # versions
 FIELDS = ("key", "name", "line", "good", "bad", "look", "file")
 BIGGEST = 5_000_000  # bytes of one design's file
@@ -19,6 +23,7 @@ WORDS = 300  # letters of what's kept about one that doesn't open
 # that it was picked up again. They say nothing of what's in the way of the lead.
 SHOWN, DROPPED, PICKED_UP = "shown", "dropped", "picked up"
 NOTED = (SHOWN, DROPPED, PICKED_UP)
+NONE = "none"  # what a lead says of a ticket or of work that isn't for the designs there are
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 TAG = re.compile(r"<[a-zA-Z]")
 
@@ -130,3 +135,52 @@ def _why_not_a_file(file: Any, key: str) -> str:
     if "\\" in file or file != file.strip() or any(part in ("", ".", "..") for part in file.split("/")):
         return f"Give the file of {key} by its path in the repo, such as designs/a.html."
     return "" if file.lower().endswith(".html") else f"The file of {key} isn't an HTML file."
+
+
+# Building one of them.
+
+
+@dataclass(frozen=True)
+class Idea:
+    """How it is now with the designs of one name. Each thing that happens with them is counted: a version that's asked
+    for or that comes, and that they're dropped or picked up again. So it never goes back to what it was."""
+
+    name: str
+    newest: int  # version, also one that a designer is still at
+    happened: int
+    dropped: bool = False
+
+
+def to_build(found: Row, key: str, change: Mapping[str, Any] | None, loose: Sequence[Row]) -> Row:
+    """One design of this version with all its words, as the owner is asked about it and as it's built. `change` is what
+    its designer was asked to change, if it's no first version."""
+    its = next(one for one in found["designs"] if one["key"] == key)
+    return {
+        "set": found["id"], "name": found["name"], "version": found["version"], "key": key, "one_of": len(found["designs"]),
+        "called": its["name"], **{part: its[part] for part in ("line", "good", "bad", "file")}, "look": list(its["look"]), "sha": found["sha"],
+        "change": {part: change[part] for part in ("from", "changes", "stays", "unsure")} if change else None, "loose": list(loose)}
+
+
+def why_not_loose(loose: Any) -> str:
+    """What's wrong with what a lead says is still open in a design, each with what it goes by if the owner says nothing."""
+    if not isinstance(loose, (list, tuple)) or len(loose) > MOST_LOOSE:
+        return f"What's still loose is a list of up to {MOST_LOOSE}."
+    for one in loose:
+        if not isinstance(one, Mapping):
+            return "Each thing that's still loose has a `what` and a `pick`."
+        wrong = (_why_not_a_line(one.get("what"), "What's still loose", LONGEST["loose"])
+                 or _why_not_a_line(one.get("pick"), "Your pick for what's still loose", LONGEST["pick"]))
+        if wrong:
+            return wrong
+    return ""
+
+
+def which(design: Mapping[str, Any]) -> str:
+    """Such as: version 2 of “The list”. With its letter, if there are others beside it."""
+    return f"{design['key'] + ' of ' if design['one_of'] > 1 else ''}version {design['version']} of “{design['name']}”"
+
+
+def code(ticket: str, title: str, agreed: Mapping[str, Any], but: Sequence[str] = ()) -> str:
+    """Stands for exactly this design and all that's agreed with it. With anything else in it, it's another one."""
+    held = {"ticket": ticket, "title": title, "agreed": {name: value for name, value in agreed.items() if name not in but}}
+    return hashlib.sha256(json.dumps(held, sort_keys=True).encode("utf-8")).hexdigest()[:8]

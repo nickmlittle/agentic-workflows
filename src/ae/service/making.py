@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ae import tickets
-from ae.errors import AeError
+from ae.errors import AeError, MadeInPart
 from ae.rules import backlog, decisions
 from ae.service.desk import as_row, known_tickets
 from ae.service.store import Store
@@ -45,10 +45,12 @@ def again(store: Store, decision: str, part: str) -> None:
 
 def _make(store: Store, tracker: tickets.Store, decision: str, row: Row, before: Row) -> None:
     at, made = before.get("step", 0), list(before.get("made", ()))
-    tried = "step" in before  # so this step may have been taken
+    tried = began = "step" in before  # so this step may have been taken
+    there_before = before.get("there")
 
     def note(state: str, why: str = "") -> None:
-        store.outcome(decision, row["id"], {"state": state, "step": at, "made": made, "why": why})
+        how = {"state": state, "step": at, "made": made, "why": why} if began else {"state": state, "why": why}
+        store.outcome(decision, row["id"], {**how, **({"there": there_before} if there_before is not None and state != backlog.MADE else {})})
 
     try:
         if not tried:
@@ -58,14 +60,21 @@ def _make(store: Store, tracker: tickets.Store, decision: str, row: Row, before:
                 return
         for at in range(at, len(row["steps"])):
             step = row["steps"][at]
+            if there_before is None and not tried and step["do"] == "new" and backlog.may_be_for_designs(row):
+                # The tracker has the new one before ae has its number. Until then, any that isn't one of these can be it.
+                there_before = [one.id for one in tracker.open_tickets()]
+            began = True
             note(backlog.GOING)
-            there = _is_there(tracker, step) if tried else ""
+            has = sum(one["do"] == "new" for one in row["steps"][:at])
+            there = made[has] if step["do"] == "new" and len(made) > has else _is_there(tracker, step) if tried else ""
             tried = False
             new = there or _take(tracker, step)
-            if step["do"] == "new":
+            if step["do"] == "new" and len(made) == has:
                 made.append(new)
         note(backlog.MADE)
     except AeError as error:
+        if isinstance(error, MadeInPart) and error.made not in made:
+            made.append(error.made)
         note(backlog.FAILED, f"{error} {error.next_step}".strip())
     except Exception as error:  # the others can still be made
         note(backlog.FAILED, f"Something went wrong in ae: {error}")

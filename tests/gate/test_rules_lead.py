@@ -171,6 +171,14 @@ def test_what_came_of_a_set_for_the_lead():
         "- c, t: not made yet", "- d, t: not approved", "The owner added: Not d"]
 
 
+def test_once_the_ticket_for_designs_is_there_the_lead_goes_on_to_the_question_with_the_button():
+    changes = [{"id": "0", "what": "Add", "title": "t", "designs": "The gate"}, {"id": "1", "what": "Add", "title": "u", "designs": "none"}, {"id": "2", "what": "Add", "title": "v"}]
+    one = row("b2", "Gate", ["0", "1", "2"], kind="tickets", about={"name": "Gate", "changes": changes}, words="", outcome={n: {"state": "made", "made": [n]} for n in "012"})
+    told = lead.answer_told(one)
+    assert told.count("use `propose_work` with `design` right now, without asking first") == 1 and "for the designs “The gate”" in told
+    assert "right now" not in lead.answer_told({**one, "outcome": {}})  # there's no ticket yet
+
+
 def test_what_ae_says_comes_first_and_is_marked():
     assert lead.together(["Hi", "There"], ["Made."]) == "[from ae] Made.\n\n[from the owner]\n\nHi\n\nThere"
     assert lead.together(["Hi"], []) == "Hi" and lead.together([], ["Made."]) == "[from ae] Made."

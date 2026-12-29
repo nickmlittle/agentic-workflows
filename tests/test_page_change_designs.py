@@ -103,7 +103,7 @@ def test_what_is_written_beside_a_design_answers_no_question_about_something_els
         out.push(el('about').textContent); await writes('yes'); out.push(went(), el('thint').textContent, el('tsay').value); await writes('Bigger words, please'); out.push(el('sdo').textContent, went());
     """, [FIRST], [work()], [before], asked={**ASKED, "about": {}})
     assert "Or write it below." not in about and posted == [] and "Answer it there" in hint and line == "yes"
-    assert dock == "None of these" and [(path, given["text"]) for path, given in later] == [("/api/say", "Bigger words, please")]
+    assert "None of these" in dock and [(path, given["text"]) for path, given in later] == [("/api/say", "Bigger words, please")]
 
 
 def test_none_of_these_can_not_be_sent_twice():
@@ -145,7 +145,7 @@ def test_what_was_sent_in_one_talk_hides_nothing_beside_the_designs_of_another()
         await comes({ conversations: [{ id: 'other', rev: 9, project: 'p', seen: 99 }], design_sets: [{ ...sets[0], id: 's9', rev: 9, conversation: 'other', name: 'Another', task: 't9' }], tasks: [{ ...works[0].task, id: 't9', rev: 9, conversation: 'other', title: 'Another' }] });
         location.hash = '#designs/s9/A'; for (const run of heard.popstate) run(); await settle(); out.push(el('sdo').textContent, el('tryname').textContent);
     """, [FIRST], [work()])
-    assert dock[0] == "" and dock[1:] == ["None of these", "Another"]
+    assert dock[0] == "" and "None of these" in dock[1] and dock[2] == "Another"
 
 
 def test_what_could_not_be_sent_stays_in_the_line():
