@@ -206,3 +206,76 @@ def test_a_reload_asks_first_only_while_something_is_not_saved():
         let asked = 0; const leaves = () => heard.beforeunload.forEach((run) => run({ preventDefault() { asked += 1; } }));
         leaves(); out.push(asked); await types('laptopagents_at_once', '5'); leaves(); out.push(asked); await click('Put it back', bar()); out.push(document.activeElement.id); leaves(); out.push(asked);
     """) == [0, 1, "setname", 1]
+
+
+BOTH = "await types('laptopagents_at_once', '5'); await tab('Projects'); await types('pcheck_command', 'make test'); "
+
+
+@pytest.mark.parametrize("comes, says", [
+    ("{ wrong: { check_command: 'Give it on one line.' } }", "Not saved. Put right"),
+    ("{ elsewhere: 'Changed elsewhere.' }", "shop: Changed elsewhere."),
+    ("{ why_not: 'It is gone.' }", "Not saved. shop: It is gone."),
+    ("{ asks: ['May it?'] }", "shop: May it?"),
+])
+def test_when_one_of_two_is_saved_it_says_so_of_each_and_keeps_the_other(comes, says):
+    got = shows(BOTH + f"""
+        const usual = answers.save_project; answers.save_project = () => ({comes}); await save();
+        out.push(bar().textContent, String(at('pcheck_command').value), el('prefs').textContent, laptop.values.agents_at_once);
+        if (bar().textContent.includes('May it?')) {{ answers.save_project = usual; await click('Yes, and save', bar()); out.push(bar().textContent, saves().at(-1)[1].agreed, saves().length); }}
+    """)
+    assert says in got[0] and got[1:4] == ["make test", "settings: not saved", "5"]
+    if "May it?" in says:
+        assert "Agents at once: 3 > 5" in got[4] and "make > make test" in got[4] and got[5:] == [["May it?"], 3]
+    else:
+        assert "Saved." in got[0] and "Agents at once: 3 > 5" in got[0] and "Not saved yet:" in got[0] and "make > make test" in got[0]
+
+
+def test_it_says_of_each_when_it_counts():
+    got = shows("""
+        await types('laptopagents_at_once', '5'); await save(); out.push(bar().textContent);
+        await types('laptopagents_at_once', '4'); await tab('AI tools'); await takes('laptopclaude.permissionsauto'); await save(); out.push(bar().textContent);
+        await tab('Projects'); await takes('pticketsgithub'); out.push(String(at('ptickets_repo').value)); await save(); out.push(bar().textContent, saves().at(-1)[1].changed);
+    """)
+    assert "This counts at once, also for what's open: Agents at once." in got[0] and "from now on" not in got[0]
+    assert "at once, also for what's open: Agents at once. The rest counts for what starts from now on." in got[1]
+    assert got[2] == "someone/shop" and "at once, also for what's open: shop: Its tickets; shop: The repo for its tickets." in got[3] and "from now on" not in got[3]
+    assert got[4] == {"tickets": "github", "tickets_repo": "someone/shop"}
+
+
+def test_choosing_files_again_leaves_no_repo_behind():
+    assert "Nothing changed." in shows("await tab('Projects'); await takes('pticketsgithub'); await takes('pticketsfiles'); out.push(bar().textContent);")[0]
+
+
+def test_the_keyboard_keeps_its_place_after_a_save_and_after_a_no():
+    got = shows("""
+        const place = () => document.activeElement.id || document.activeElement.attrs['data-f'];
+        await types('laptopagents_at_once', '5'); await save(); out.push(place());
+        await tab('Projects'); await types('pcheck_command', 'x'); const usual = answers.save_project; answers.save_project = () => ({ asks: ['May it?'] });
+        await save(); await click('No, go back', bar()); out.push(place());
+        answers.save_project = () => ({ elsewhere: 'Changed elsewhere.' }); await save(); out.push(place());
+    """)
+    assert got == ["setname", "savesettings", "setname"]
+
+
+def test_a_project_that_is_gone_when_it_is_read_again_says_so_and_loses_nothing():
+    got = shows("""
+        await tab('Projects'); await types('pcheck_command', 'x'); answers.save_project = () => ({ elsewhere: 'Changed elsewhere.' }); await save();
+        const was = shop; shop = { why_not: 'It is gone.' }; await click('Read them again', bar()); out.push(bar().textContent, view().textContent);
+        shop = was; await tab('General'); await click('Put it back', bar()); await tab('Projects'); out.push(bar().textContent, String(at('pcheck_command').value));
+    """)
+    assert "shop: It is gone." in got[0] and "Changed elsewhere" not in got[0] and "> x" in got[0] and "It is gone." in got[1]
+    assert "Nothing changed." in got[2] and got[3] == "make"
+
+
+def test_what_ae_tidied_to_what_it_was_is_said_as_no_difference():
+    got = shows("await types('laptopagents_at_once', '03'); answers.save_settings = () => ({ saved: true, now: laptop }); await save(); out.push(bar().textContent);")[0]
+    assert "nothing was different" in got and "answers as they are" not in got and "counts" not in got
+
+
+def test_an_error_goes_as_soon_as_its_field_is_changed():
+    got = shows("""
+        await types('laptopagents_at_once', '0'); answers.save_settings = () => ({ wrong: { agents_at_once: 'Give a whole number.' } }); await save();
+        const box = at('laptopagents_at_once'); out.push(view().textContent.includes('Give a whole number.')); await types('laptopagents_at_once', '4');
+        out.push(view().textContent.includes('Give a whole number.'), box.attrs['aria-invalid'] || '', at('laptopagents_at_once') === box);
+    """)
+    assert got == [True, False, "", True]

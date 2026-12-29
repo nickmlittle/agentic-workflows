@@ -280,3 +280,59 @@ def test_what_setup_saves_while_the_page_is_saving_is_not_overwritten(served, mo
     monkeypatch.setattr(preferences, "_changed", meanwhile)
     assert "elsewhere" in save(served, {"agents_at_once": "6"})[1]
     assert settings.load_settings() == Settings(tool="claude", terminal="cmux")
+
+
+# Where tickets are kept, while something goes by them.
+
+
+@pytest.fixture
+def github(gh):
+    fake = FakeGitHub()
+    gh.when("api", answer=lambda args, text: fake.run(args, text).stdout)
+    return fake
+
+
+def going_there(shop, how):
+    """Something in a store of its own that goes by the project's tickets, as `how` says."""
+    task = {"id": "w", "title": "The gate", "ticket_is": "in progress", "state": how}
+    change = {"kind": "tickets", "choices": ["1"], "outcome": {}, "about": {"changes": [{"id": "1"}]}, "state": how.partition(" ")[2]}
+    if how == "done, but not its ticket":
+        return [{**task, "state": "done"}], []
+    if how == "done":
+        return [{**task, "ticket_is": "done"}], [{**change, "state": "answered", "outcome": {"1": {"state": "made"}}}, {**change, "state": "withdrawn"}]
+    return ([], [change]) if how.startswith("changes ") else ([task], [])
+
+
+@pytest.mark.parametrize("how, may", [("proposed", False), ("going", False), ("done, but not its ticket", False), ("changes open", False),
+                                      ("changes answered", False), ("done", True), ("dropped", True)])
+def test_tickets_are_not_kept_elsewhere_while_something_goes_by_their_numbers(served, shop, github, monkeypatch, how, may):
+    from ae.service.store import Store
+
+    works, asked = going_there(shop, how)
+    monkeypatch.setattr(Store, "tasks", lambda self, project=None: works if project == shop else [])
+    monkeypatch.setattr(Store, "decisions", lambda self, project: asked if project == shop else [])
+    before, wants = kept(), {"tickets": "github", "tickets_repo": REPO}
+    told = save_project(served, shop, wants)[1]
+    assert list(told) == (["asks"] if may else ["wrong"]) and kept() == before
+    if not may:
+        assert list(told["wrong"]) == ["tickets"] and "Change this once" in told["wrong"]["tickets"]
+        assert save_project(served, shop, wants, ["whatever"])[1] == told
+    assert save_project(served, shop, {"check_command": "make new"})[1]["saved"] is True  # the rest can be
+
+
+def test_work_that_began_while_github_was_asked_counts_too(served, shop, github, monkeypatch):
+    from ae.service.store import Store
+
+    wants = {"tickets": "github", "tickets_repo": REPO}
+    asks, before = save_project(served, shop, wants)[1]["asks"], kept()
+    looks = iter([[], [], *[[{"id": "w", "title": "The gate", "ticket_is": "", "state": "proposed"}]] * 5])
+    monkeypatch.setattr(Store, "tasks", lambda self, project=None: next(looks))
+    next(looks)
+    assert "tickets" in save_project(served, shop, wants, asks)[1]["wrong"] and kept() == before
+
+
+def test_a_tool_that_the_page_shows_as_chosen_is_saved_with_the_rest(served):
+    settings.save_settings(Settings(terminal="cmux"))
+    assert laptop(served)["values"]["tool"] == "claude"
+    assert save(served, {"agents_at_once": "4"})[1]["saved"] is True
+    assert settings.load_settings().tool == "claude"

@@ -196,8 +196,10 @@ Type `ae app` in a terminal of your own, and keep that window open: `ae` runs un
 
 <a id="the-settings-on-the-page"></a>**`settings` at the top has all that `ae setup` asks**, but for the terminal programs: your projects folder, how many agents work at once, the AI tools with their models, and each project's answers. It changes the same files as `ae setup`.
 
-- **Nothing counts before you press Save.** It then says what changed. What starts from then on goes by it. A lead that's open keeps the tool and model it began with, until you type `/fresh` there, and work you approved keeps what you approved.
+- **Nothing counts before you press Save.** It then says what changed, and when that counts. Most of it is for what starts from then on. A lead that's open keeps the tool and model it began with, until you type `/fresh` there, and work you approved keeps what you approved.
 - **Where work is on, your yes from then goes on counting**: whether it leaves this laptop, its main branch, its checks and how it's got ready. The page shows what that is. What you change about those counts once you switch work off and on again, at the top of the project. Only "stays on this laptop" counts at once: `ae` then pushes nothing.
+- **Your projects folder, agents at once and where tickets are kept count at once,** also for what's open. `ae` moves no repos and no tickets.
+- **Where a project keeps its tickets can't be changed on the page while work or ticket changes go by them.** Work knows its ticket by the number, and that's another ticket in the new place. `ae setup` doesn't look for that, so change it there only when nothing is going.
 - **A command that checks a project is only kept.** Saving never runs it.
 - **It asks first** before a project's work may leave this laptop, and before agents use GitHub Issues.
 - **If the file was changed elsewhere meanwhile,** such as with `ae setup`, nothing is saved. It says so, and you can read it again.

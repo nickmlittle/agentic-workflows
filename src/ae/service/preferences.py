@@ -19,7 +19,7 @@ from typing import Any, Callable
 from ae import checks, projects, sessions, setup, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.projects import Answers, Repo
-from ae.rules import going
+from ae.rules import decisions, going, workflow
 from ae.service.store import Store
 from ae.settings import (
     ALLOWED,
@@ -71,6 +71,8 @@ class Preferences:
                 "folder_note": setup.folder_note(now.projects_folder)}
 
     def save_laptop(self, changed: Given, mark: str) -> dict[str, Any]:
+        from ae.service.leads import USUAL
+
         with self._saving:
             offered = {one["name"]: one for one in self._offers()}
             now, wrong = load_settings(), {}
@@ -83,6 +85,8 @@ class Preferences:
                     wrong[field] = str(error)
             if wrong:
                 return {"wrong": wrong}
+            if not now.tool and USUAL in offered:  # the page shows it as chosen, and Setup writes it too
+                now = _changed(now, "tool", USUAL, offered)
             if _mark(settings_path()) != mark:  # once more, as `ae setup` may have saved meanwhile
                 return {"elsewhere": ELSEWHERE}
             save_settings(now)
@@ -117,6 +121,9 @@ class Preferences:
             if _mark(project_path(name)) != mark:
                 return {"elsewhere": ELSEWHERE}
             now, wrong = _answered(name, repo, before, has_gh, changed)
+            moves = _place(now.others) != _place(before or ProjectSettings())
+            if moves and self._needs_its_tickets(id):
+                wrong.setdefault("tickets", self._needs_its_tickets(id))
             if wrong:
                 return {"wrong": wrong}
             asks = []
@@ -130,6 +137,8 @@ class Preferences:
                 asks.append(about_tickets)
             if not set(asks) <= set(agreed):
                 return {"asks": asks}
+            if moves and self._needs_its_tickets(id):  # once more, as asking GitHub takes a while
+                return {"wrong": {"tickets": self._needs_its_tickets(id)}}
             try:
                 projects.change(name, before, replace(now, agreed=about_tickets))
             except AeError:
@@ -137,6 +146,25 @@ class Preferences:
                     return {"elsewhere": ELSEWHERE}
                 raise
         return {"saved": True, "now": self.project(id)}
+
+    def _needs_its_tickets(self, id: str) -> str:
+        """Why its tickets can't be kept elsewhere now. Work and ticket changes know a ticket only by its number, and
+        that number is another ticket in the new place: ae would then change or close that one."""
+        from ae.service.making import is_finished  # as with `USUAL`
+
+        works = [one["title"] for one in self._store.tasks(id) if one["state"] in (workflow.PROPOSED, workflow.GOING)
+                 or (one["state"] == workflow.DONE and one["ticket_is"] != going.DONE)]
+        if works:
+            return f"There's work that goes by its tickets: {', '.join(works[:3])}. Change this once that's done or dropped."
+        if any(one["kind"] == decisions.TICKETS and (one["state"] == "open" or (one["state"] == "answered" and not is_finished(one)))
+               for one in self._store.decisions(id)):
+            return "There are ticket changes that you were asked about or that ae is making. Change this once that's done."
+        return ""
+
+
+def _place(now: ProjectSettings) -> tuple[str, str]:
+    """Where its tickets are."""
+    return now.tickets, now.tickets_repo if now.tickets == "github" else ""
 
 
 def _mark(path: Path) -> str:
