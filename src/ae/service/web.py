@@ -82,6 +82,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "health": ({"project": TEXT}, {}),
     "settings": ({}, {}),
     "project_settings": ({"project": TEXT}, {}),
+    "worktrees": ({"project": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -104,6 +105,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
     "shelve": ({"project": TEXT, "id": TEXT, "archived": SWITCH}, {}),
+    "clear": ({"project": TEXT, "ids": TEXTS}, {}),
     "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
@@ -172,6 +174,7 @@ class Requests:
         self.store, self.runner, self.addresses = store, runner, Addresses()
         self._prototypes = prototypes.Prototypes(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
+        self._clears, self._making = None, threading.Lock()
 
     def state(self) -> dict:
         problems = []
@@ -326,6 +329,22 @@ class Requests:
 
     def save_project(self, project: str, changed: dict[str, str], agreed: list[str], mark: str = "") -> dict:
         return self._preferences.save_project(project, changed, agreed, mark)
+
+    # The project's worktrees. The page names one by what the last look gave it: see `ae.service.clearing`.
+
+    def worktrees(self, project: str) -> dict:
+        return self._clearing().of(project)
+
+    def clear(self, project: str, ids: list[str]) -> dict:
+        """The owner's press on what they ticked. Nothing else in ae clears one from here."""
+        return self._clearing().clear(project, ids)
+
+    def _clearing(self) -> Any:
+        from ae.service.clearing import Clearing  # it needs what's in this package, and that needs this
+
+        with self._making:
+            self._clears = self._clears or Clearing(self.store, self.runner)
+            return self._clears
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
 

@@ -103,7 +103,7 @@ STATES = {
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
     "unopened": "Three designs. One goes wrong once it runs, and one's file isn't there",
     "prototypes": "Prototypes in play and in the archive, most of them from before ae kept any. Press prototypes at the top of recipe-box",
-    "health": "Tests that have become slower, and what the time of ten pieces of work went to. Press health at the top of recipe-box",
+    "health": "Tests that have become slower, what the time of ten pieces of work went to, and worktrees to clear. Press health at the top of recipe-box",
     "settings": "The settings: press settings at the top. One project goes to GitHub, one has no answers yet and one has no folder",
     "hostile": "A design that tries each way out, and shows for each whether it got out. Only WebRTC may",
 }
@@ -776,6 +776,33 @@ def show_health(store, talk: str) -> None:
     store.limit_tests(project, 60)
 
 
+def show_worktrees(main: Path) -> None:
+    """One of each kind that health tells apart. It has no GitHub, so what's merged is on main here."""
+    (main / ".env").write_text("SCALE=made-up\n", encoding="utf-8")
+    with (main / ".git" / "info" / "exclude").open("a", encoding="utf-8") as ignored:
+        ignored.write(".env\nnode_modules/\n")
+
+    def tree(name: str, commits: int = 1, merged: bool = False) -> Path:
+        folder = main.with_name(f"{main.name}-{name}")
+        git(main, "worktree", "add", "-q", "-b", name, str(folder))
+        for number in range(commits):
+            (folder / f"{name}-{number}.md").write_text("Beans\n", encoding="utf-8")
+            git(folder, "add", "-A")
+            git(folder, "commit", "-qm", f"{name}, part {number + 1}")
+        if merged:
+            git(main, "merge", "-q", "--no-ff", "-m", f"Merge {name}", name)
+        return folder
+
+    installed = tree("21-shopping-list", merged=True) / "node_modules"
+    installed.mkdir()
+    (installed / "big.bin").write_bytes(bytes(45_000_000))
+    tree("24-round-the-grams", 2, merged=True)
+    (tree("22-photos", merged=True) / ".env").write_text("SCALE=another\n", encoding="utf-8")
+    (tree("25-print", merged=True) / "notes.md").write_text("Two columns?\n", encoding="utf-8")
+    tree("27-week-of-meals", 3)
+    tree("28-next", 0)
+
+
 class Drives:
     """Does what the owner would, up to the state that was asked for."""
 
@@ -841,6 +868,7 @@ class Drives:
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", "designs")
         if state == "health":
             show_health(self.store, self.talk("recipe-box"))
+            show_worktrees(self.own / "projects" / "recipe-box")
         if state in ("none", "off", "prototypes", "health", "settings", *SETS):
             return self.world.arrived()
         if state in SWITCHES:
