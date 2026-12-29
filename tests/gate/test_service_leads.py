@@ -71,6 +71,13 @@ class Bench:
         self.until(lambda: self.store.state()["sessions"][-1]["state"] == "ready"
                    and not any(one._busy for one in self.leads._leads.values()), "the end of the turn")
 
+    def steps(self, chat):
+        """Has the lead look at what there is to do, in its own thread, and waits until it has."""
+        its = self.leads._of(chat)
+        for _ in range(2):  # it takes up the second one only when it's done with the first
+            its.wake()
+            self.until(lambda: not its._woken, "a look")
+
     def restart(self):
         self.leads.close()
         self.store.close()
@@ -677,9 +684,9 @@ def test_a_helpers_question_stays_open_while_the_owner_talks_on(bench, helped):
 def test_a_lead_is_not_ended_for_being_idle_while_a_helper_is_at_work(bench, helped):
     session = bench.tool.last
     bench.now += leads_file.IDLE * 5
-    bench.leads._of(helped)._step()
+    bench.steps(helped)
     answers_its_helper(bench)
-    bench.leads._of(helped)._step()  # it goes on with what it was allowed
+    bench.steps(helped)  # it goes on with what it was allowed
     assert not session._over.is_set()
     session.over()
     bench.until(lambda: helps(bench, helped) == ["done"], "the helper's end")
@@ -721,14 +728,14 @@ def test_a_folder_opened_on_a_helpers_question_ends_neither_the_helper_nor_its_r
     bench.idle()
     session = bench.tool.last
     bench.answer(bench.question("permission"), ["opens"])
-    bench.leads._of(chat)._step()
+    bench.steps(chat)
     bench.say(chat, "Go on")
     bench.hears(chat, "Go on")
     bench.idle()
     assert [yes for _, yes, _ in session.answered] == [True] and len(bench.tool.opened) == 1
     session.over()
     bench.until(lambda: helps(bench, chat) == ["done"], "the helper's end")
-    bench.leads._of(chat)._step()  # the lead's own turn about it only begins a moment later
+    bench.steps(chat)  # the lead's own turn about it only begins a moment later
     assert not session._over.is_set()
     if reports:
         session._turn_begins()
@@ -741,6 +748,26 @@ def test_a_folder_opened_on_a_helpers_question_ends_neither_the_helper_nor_its_r
     bench.say(chat, "And now?")
     bench.hears(chat, "And now?")
     assert len(bench.tool.opened) == 2 and "opened these folders" in bench.tool.last.got[-1]
+
+
+def test_a_helper_counts_as_at_work_until_the_lead_has_heard_its_end_and_may_tell_of_it(bench, helped, monkeypatch):
+    its, record, just_recorded = bench.leads._of(helped), bench.store.record, []
+
+    def would_end_it():
+        return its._other_folders(["another one"])
+
+    def recorded(row, told):
+        record(row, told)
+        just_recorded.append(would_end_it())
+
+    monkeypatch.setattr(bench.store, "record", recorded)
+    with its._lock:  # so the lead can't hear it yet
+        bench.tool.last.over()
+        assert not bench.tool.last.has_helpers() and not would_end_it()
+    bench.until(lambda: just_recorded, "the helper's end")
+    assert just_recorded == [False]
+    bench.now += leads_file.REPORTS
+    assert would_end_it()
 
 
 def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, shop):
