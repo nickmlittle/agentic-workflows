@@ -186,7 +186,7 @@ async function toAddress() {
     if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
     if (work.fits(desk)) return goDesk(desk, true);
   }
-  if (what === 'designs') { const at = location.hash; await prototypes.find(one); if (location.hash !== at) return null; } // they went elsewhere meanwhile
+  if (what === 'designs') { const at = location.hash, away = await prototypes.find(one); if (away || location.hash !== at) return null; } // it's tried again once ae is back, or they went elsewhere meanwhile
   if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
   return go(kept.conversations.has(what) ? what : '', true);
 }
@@ -209,7 +209,7 @@ function goDesk(desk, stay) {
 function goDesign(design) {
   const was = ui.design;
   shut(); menu.left = false; ui.visit.clear();
-  ui.view = ''; ui.desk = null; ui.design = { ...design }; ui.hint = ''; ui.ending = false;
+  ui.view = ''; ui.desk = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
   changed();
   noteAddress(Boolean(was));
   if (!was) $('tryname').focus({ preventScroll: true });
@@ -231,9 +231,9 @@ function go(id, stay) {
 }
 addEventListener('popstate', async () => {
   if (location.hash.slice(1) === addressOf()) return;
-  const left = ui.design && designs.setOf(ui.design.set);
+  const left = ui.design && designs.setOf(ui.design.set), list = ui.design?.list;
   await toAddress();
-  if (left && ui.view === left.conversation) prototypes.backTo(left)?.focus();
+  if (left && ui.view === left.conversation) prototypes.backTo(left, list)?.focus();
 });
 
 /** What's really on the screen has been seen. ae keeps how far. */

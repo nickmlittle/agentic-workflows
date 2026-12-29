@@ -53,7 +53,7 @@ OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }""" % ISSUE
-OPEN_WITH_COMMENTS = OPEN_ISSUES.replace(ISSUE, ISSUE + "    comments(last: 100) { nodes { body createdAt } }\n")
+OPEN_WITH_COMMENTS = OPEN_ISSUES.replace(ISSUE, ISSUE + "    comments(last: 100) { totalCount nodes { body createdAt } }\n")
 ONE_ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) { %s } }
 }""" % ISSUE
@@ -185,7 +185,12 @@ class GitHubIssues(tickets.Store):
 
     def open_with_comments(self) -> list[tickets.Ticket]:
         issues = self._every(OPEN_WITH_COMMENTS, lambda repository: repository["issues"])
-        return [replace(_ticket(issue), comments=_comments(issue["comments"]["nodes"])) for issue in issues]
+        found = []
+        for issue in issues:
+            ticket, comments = _ticket(issue), issue["comments"]
+            more = comments["totalCount"] > len(comments["nodes"])
+            found.append(self.show(ticket.id) if more else replace(ticket, comments=_comments(comments["nodes"])))
+        return found
 
     def show(self, ticket: str) -> tickets.Ticket:
         found = _ticket(self._find(ticket))

@@ -196,7 +196,7 @@ EVERY_REQUEST = [
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
     ("GET", "design?set={set}&key=A", None),
     ("GET", "prototypes?project={project}", None),
-    ("GET", "prototype?project={project}&id=x&version=1&key=A&sha=0", None),
+    ("GET", "prototype?project={project}&place=x", None),
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
     ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
 ]

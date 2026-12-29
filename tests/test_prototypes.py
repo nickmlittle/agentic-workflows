@@ -158,7 +158,7 @@ def opened(shelf, project, one, version=1, key="A"):
     """What the page gets when it opens one out of this list."""
     its = next(each for each in one["sets"] if each["version"] == version)
     design = next(each for each in its["designs"] if each["key"] == key)
-    return prototypes.read(shelf.place(project, one["id"], version, key, design["sha"]))
+    return prototypes.read(shelf.place(project, design["place"]))
 
 
 def by_name(told):
@@ -228,7 +228,7 @@ def test_opening_one_shows_what_the_commit_has_and_changes_nothing(store, projec
     one, = asks.prototypes(project)["prototypes"]
     was = everything_in(repo), store.state(), store.shelved(project)
     assert one["version"] == 1
-    told = asks.prototype(project, one["id"], 1, "A", one["sets"][0]["designs"][0]["sha"])
+    told = asks.prototype(project, one["sets"][0]["designs"][0]["place"])
     assert told["problem"] == "" and b"committed" in asks.page_of(asks.addresses.design(told["address"]))
     assert (everything_in(repo), store.state(), store.shelved(project)) == was
 
@@ -247,19 +247,29 @@ def test_one_opens_as_the_list_has_it_also_after_it_was_changed(shelf, store, pr
         opened(again, project, old)
 
 
-@pytest.mark.parametrize("id, version, key, sha", [
-    ("{id}", 2, "A", "{sha}"), ("{id}", 1, "B", "{sha}"), ("{id}/../../..", 1, "A", "{sha}"), ("{place}/docs", 1, "A", "{sha}"),
-    ("{place}/secret", 1, "A", "{sha}"), ("other/docs/drawings/12-refund", 1, "A", "{sha}"), ("", 1, "A", "{sha}"), ("--help", 1, "A", "{sha}"),
-    ("{id}", 1, "A", "HEAD"), ("{id}", 1, "A", ""), ("{id}", 1, "A", "--help"), ("{id}", 1, "A", "{older}"),
-])
-def test_only_what_ae_lists_itself_can_be_opened(shelf, project, draws, tracker, id, version, key, sha):
-    older = draws({"docs/drawings/12-refund/v1.html": "an older one"})
-    draws({"docs/drawings/12-refund/v1.html": "one", "secret/v1.html": "no drawing", "docs/v1.html": "neither"})
-    one, = shelf.of(project)["prototypes"]
-    known = {"id": one["id"], "place": one["id"].split("/")[0], "sha": one["sets"][0]["designs"][0]["sha"], "older": older}
-    assert shelf.place(project, one["id"], 1, "A", known["sha"])
-    with pytest.raises(AeError):
-        shelf.place(project, id.format(**known), version, key, sha.format(**known))
+def test_only_what_ae_lists_itself_can_be_opened(shelf, store, project, draws, tracker, repo):
+    file = "docs/drawings/12-refund/v1.html"
+    older = draws({file: "an older one"})
+    sha = draws({file: "one", "secret/v1.html": "no drawing", "docs/v1.html": "neither", "docs/drawings/12-refund/notes.txt": "no page"})
+    main = shelf._from_before(store.project(project))[0].files["v1.html"].repo
+    assert shelf.place(project, prototypes.Place(main, sha, file).word(project))
+    for at, path in ((sha, "secret/v1.html"), (sha, "docs/v1.html"), (sha, "docs/drawings/12-refund/notes.txt"), (older, file), ("HEAD", file)):
+        with pytest.raises(AeError):
+            shelf.place(project, prototypes.Place(main, at, path).word(project))
+    for word in ("", "x", file, sha, "--help", "../../secret/v1.html"):
+        with pytest.raises(AeError):
+            shelf.place(project, word)
+
+
+def test_a_row_opens_its_own_file_also_after_another_came_before_it(shelf, project, draws, tracker, repo, git):
+    """Without letters of their own they go by the alphabet, and one on a branch moves the others up."""
+    draws({"docs/drawings/12-refund/b.html": "this is b", "docs/drawings/12-refund/c.html": "this is c"})
+    old, = shelf.of(project)["prototypes"]
+    git("checkout", "-qb", "more", cwd=repo)
+    draws({"docs/drawings/12-refund/a.html": "this is a"})
+    git("checkout", "-q", "-", cwd=repo)
+    new, = shelf.of(project)["prototypes"]
+    assert b"this is c" in opened(shelf, project, old, 1, "B") and b"this is b" in opened(shelf, project, new, 1, "B")
 
 
 def test_a_link_is_not_listed_and_what_is_no_page_is_not_opened(shelf, project, draws, tracker, repo, tmp_path):
@@ -355,6 +365,16 @@ def test_a_set_in_a_ticket_s_folder_goes_by_that_ticket_and_is_there_once(shelf,
     assert set(by_name(shelf.of(project))) == {"Refunds", "12-refund"}
 
 
+def test_a_set_is_in_play_while_an_open_ticket_goes_by_any_version_of_it(shelf, store, project, draws, tracker, repo):
+    chat = store.state()["conversations"][0]["id"]
+    for version in (1, 2):
+        file = f"docs/drawings/12-refund/v{version}.html"
+        designs.take(store, chat, name="Refunds", version=version, folder=repo, commit=draws({file: "x"}), designs=[a_design(file=file)])
+    tracker.add("12", "done"), tracker.add("20", "ready", "As in docs/drawings/12-refund/v1.html")
+    one, = shelf.of(project)["prototypes"]
+    assert not one["archived"]
+
+
 def test_another_project_s_are_not_in_it(shelf, store, project, draws, tracker, repo, tmp_path):
     other = store.make_project("Garden")
     designs.take(store, store.state()["conversations"][0]["id"], name="The list", version=1, folder=repo, commit=draws({"a.html": "x"}), designs=[a_design()])
@@ -413,6 +433,26 @@ def test_one_that_is_moved_while_the_list_is_made_stays_where_it_was_put(store, 
     shelf.of(project)
     monkeypatch.setattr(store, "shelved", read)
     assert not shelf.of(project)["prototypes"][0]["archived"]
+
+
+def test_a_slow_list_does_not_undo_a_move_that_came_later(store, project, draws, tracker, monkeypatch):
+    """It read the tickets while one was open that goes by it. By the time it's done that one is closed, and the owner put it back."""
+    draws({"docs/drawings/12-refund/v1.html": "one"})
+    tracker.add("12", "done"), tracker.add("20", "ready", "docs/drawings/12-refund/v1.html")
+    shelf, look = prototypes.Prototypes(store), tracker.open_with_comments
+    id = shelf.of(project)["prototypes"][0]["id"]
+
+    def slowly():
+        found = look()
+        tracker.add("20", "done")
+        shelf.move(project, id, False)
+        return found
+
+    monkeypatch.setattr(tracker, "open_with_comments", slowly)
+    shelf.of(project)
+    monkeypatch.setattr(tracker, "open_with_comments", look)
+    one, = shelf.of(project)["prototypes"]
+    assert (one["archived"], one["by_hand"]) == (False, True)
 
 
 def test_only_one_that_is_there_can_be_moved(shelf, store, project, tracker):

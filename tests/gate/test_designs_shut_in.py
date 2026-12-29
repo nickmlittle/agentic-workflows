@@ -103,17 +103,13 @@ def test_one_from_before_is_as_shut_in_and_only_what_ae_lists_can_be_opened(serv
         return json.loads(ask(served, f"/api/{what}?{urlencode({'project': project, **given})}", X_AE_Key=key_of(served))[2])
 
     one, = asks("prototypes")["prototypes"]
-    sha, there = one["sets"][0]["designs"][0]["sha"], one["id"].split("/")[0]
-    its = asks("prototype", id=one["id"], version=1, key="A", sha=sha)
+    its = asks("prototype", place=one["sets"][0]["designs"][0]["place"])
     status, headers, body = ask(served, its["address"], **FRAMED)
     assert (its["problem"], status) == ("", 200) and design_in(body).endswith(f"</script>{PAGE}")
     assert headers["Content-Security-Policy"] == shut_in.policy(served.url.split("/#")[0])
     assert ask(served, its["address"])[0] == 403  # in a tab of its own
-    for id, version, key, at in (
-        (f"{there}/secret", 1, "A", sha), (f"{one['id']}/../../../secret", 1, "A", sha), (f"{one['id']}/notes.html", 1, "A", sha), (there, 1, "A", sha),
-        (one["id"], 2, "A", sha), (one["id"], 1, "B", sha), (one["id"], 1, "A", "HEAD"), (one["id"], 1, "A", sha[:7]), (one["id"], 1, "A", "--help"),
-    ):
-        told = asks("prototype", id=id, version=version, key=key, sha=at)
+    for place in ("secret/v1.html", "docs/drawings/12-refund/v1.html", "docs/drawings/12-refund/notes.html", one["sets"][0]["designs"][0]["sha"], "HEAD"):
+        told = asks("prototype", place=place)
         assert told["address"] == "" and "isn't in the list" in told["problem"]
 
 

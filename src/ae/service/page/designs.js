@@ -52,7 +52,7 @@ async function mount(holder, set, one, thumb) {
   verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' });
   follow();
   let told;
-  try { told = await (set.before ? api.get('prototype', { project: set.project, id: set.before, version: set.version, key: one.key, sha: one.sha }) : api.get('design', { set: set.id, key: one.key })); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
+  try { told = await (set.before ? api.get('prototype', { project: set.project, place: one.place }) : api.get('design', { set: set.id, key: one.key })); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
   if (lives.get(holder) !== live) return; // it was closed or opened anew meanwhile
   if (told.problem) { became(live, 'gone', told.problem); return; }
   // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
@@ -284,7 +284,7 @@ export function follow(all) {
   if (all && !ui.down) for (const { holder, set, one, thumb, how } of [...lives.values()]) if (how === 'down') mount(holder, set, one, thumb);
 }
 
-const leave = () => { const { set } = now(), id = `d${set.id}`, { key } = ui.design; view.whole = false; page.go(set.conversation); (page.backTo(set) || document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
+const leave = () => { const { set } = now(), id = `d${set.id}`, { key, list } = ui.design; view.whole = false; page.go(set.conversation); (page.backTo(set, list) || document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
 /** Escape: out of the whole window first, and then back to the talk. A design has the keys while it's used. */
 export function key(e) {
   if (e.key !== 'Escape' || document.activeElement?.tagName === 'SELECT') return;

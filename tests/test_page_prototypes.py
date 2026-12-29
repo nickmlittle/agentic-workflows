@@ -16,7 +16,7 @@ def before(id="shop/docs/drawings/12-refund", name="Refunds", versions=(1,), arc
             "why": why, "by_hand": by_hand, "sets": [
                 {"id": f"before:p:{number}:{id}", "before": id, "project": "p", "name": name, "version": number, "pick": "", "says": "", "failed": {},
                  "designs": [{"key": key, "name": name if len(keys) == 1 else "", "line": "", "good": "", "bad": "", "look": [],
-                              "file": f"docs/drawings/12-refund/v{number}.html", "sha": "abcdef0123"} for key in keys]} for number in versions]}
+                              "file": f"docs/drawings/12-refund/v{number}.html", "sha": "abcdef0123", "place": f"v{number}{key}"} for key in keys]} for number in versions]}
 
 
 def kept(archived=False, ids=("s1",), **more):
@@ -27,7 +27,7 @@ def kept(archived=False, ids=("s1",), **more):
 LIST = """
 let told_ = { prototypes: all, problem: '' }; const opened = [], looks = [];
 answers.prototypes = (path) => { looks.push(path); return told_; };
-answers.prototype = (path) => { const q = Object.fromEntries(new URL(path, 'http://ae').searchParams); opened.push(q); return { problem: '', address: `/design/old-${q.key}-word` }; };
+answers.prototype = (path) => { const q = Object.fromEntries(new URL(path, 'http://ae').searchParams); opened.push(q); return { problem: '', address: `/design/old-${q.place.slice(-1)}-word` }; };
 answers.shelve = () => ({});
 const list = () => el('prototypes'), rows = () => list().querySelectorAll('.proto').map((one) => one.textContent);
 const show = async () => { el('protos').onclick(); await settle(); };
@@ -72,14 +72,13 @@ def test_one_from_before_opens_at_its_newest_version_and_says_what_is_known_of_i
         out.push(opened.at(-1), el('about').textContent.includes('This is version 1. Version 2 is ready.'));
         await pressed('Escape'); out.push(list().hidden, document.activeElement.textContent.startsWith('Refunds'));
     """, [], [before(versions=(1, 2))])
-    where = {"project": "p", "id": "shop/docs/drawings/12-refund", "key": "A", "sha": "abcdef0123"}
-    assert got[0] == [{**where, "version": "2"}] and got[1] == "allow-scripts" and got[2] == "Refunds"
+    assert got[0] == [{"project": "p", "place": "v2A"}] and got[1] == "allow-scripts" and got[2] == "Refunds"
     for words in ("Ticket 12 is ready", "docs/drawings/12-refund/v2.html", "abcdef0", "changes nothing"):
         assert words in got[3], words
     for words in ("Good", "Bad", "Look at these first", "No agent has seen", "undefined", "null"):
         assert words not in got[3], words
     assert got[5:7] == [1, []]  # how it went isn't kept: nothing of ae's changes
-    assert got[7:] == [{**where, "version": "1"}, True, False, True]
+    assert got[7:] == [{"project": "p", "place": "v1A"}, True, False, True]
 
 
 def test_two_designs_of_one_version_from_before_are_told_apart():
@@ -137,7 +136,7 @@ def test_a_new_list_leaves_the_one_that_is_open_as_it_is():
         told_ = { prototypes: all.slice(0, 1), problem: '' }; await show(); let come; answers.prototypes = () => new Promise((then) => { come = then; });
         await click('Close', list()); await show(); await click('Refunds', list());
         come({ prototypes: all.slice(1), problem: '' }); await settle(); out.push(el('trying').hidden, names(), el('tools').querySelectorAll('button').some((one) => one.textContent.startsWith('B')));
-        await pressed('Escape'); answers.prototypes = () => ({ prototypes: all.slice(1), problem: '' }); el('protos').onclick(); await show(); await click('Refunds', list()); out.push(el('about').textContent.includes('Design A'));
+        await pressed('Escape'); await click('Refunds', list()); out.push(el('about').textContent.includes('Design A'));
     """, [], [before(), before(keys="AB")])
     assert got == [False, ["A"], False, True]
 
@@ -179,3 +178,20 @@ def test_one_that_was_opened_by_its_address_leads_back_to_the_list_as_it_is_only
                  "location.hash = `#designs/${encodeURIComponent(all[0].sets[0].id)}/A`; for (const run of heard.popstate) run(); await settle();"
                  "await pressed('Escape'); out.push(el('trying').hidden, el('prototypes').hidden, document.activeElement.textContent.startsWith('Refunds'));", [], all=[before()])
     assert got == [True, False, True]
+
+
+def test_one_opened_in_the_talk_leads_back_to_the_talk_also_with_the_list_open():
+    got = shows("""
+        await show(); await click('Way A', el('log')); out.push(el('trying').hidden);
+        await pressed('Escape'); out.push(el('trying').hidden, document.activeElement.textContent.includes('Try'), 'open' in list().querySelector('details').attrs);
+    """.replace("Way A", "A."), [a_set()], [kept(archived=True)])
+    assert got == [False, True, True, False]
+
+
+def test_an_address_is_tried_again_if_ae_was_away_just_then():
+    got = played("answers.prototype = () => ({ problem: '', address: '/design/old-A-word' }); answers.prototypes = () => { throw new TypeError('gone'); };"
+                 "let there = `#designs/${encodeURIComponent(all[0].sets[0].id)}/A`; const was = there;"
+                 "Object.defineProperty(location, 'hash', { get: () => there, set: (to) => { there = to; }, configurable: true }); const left = history.replaceState; const moved = []; history.replaceState = history.pushState = (_, __, to) => { moved.push(to); };"
+                 "el('back').onclick(); await settle(); moved.length = 0; there = was; for (const run of heard.popstate) run(); await settle(); out.push(el('trying').hidden, moved.length);"
+                 "answers.prototypes = () => ({ prototypes: all, problem: '' }); await stops(); await passes(1600); await settle(); out.push(el('trying').hidden);", [], all=[before()])
+    assert got == [True, 0, False]

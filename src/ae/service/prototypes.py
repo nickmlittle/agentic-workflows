@@ -45,6 +45,10 @@ class Place:
     sha: str
     file: str
 
+    def word(self, project: str) -> str:
+        """What the page calls it. It stands for exactly this file in this commit, whatever else comes into the folder."""
+        return hashlib.sha256("\0".join((project, str(self.repo), self.sha, self.file)).encode("utf-8", "surrogateescape")).hexdigest()
+
 
 @dataclass(frozen=True)
 class Folder:
@@ -71,11 +75,12 @@ class Prototypes:
     def __init__(self, store: Store) -> None:
         self.store = store
         self._closed: dict[tuple[str, str], Row] = {}  # tickets that aren't open. One that is again is in that list
-        self._told: dict[tuple[str, str, int, str, str], Place] = {}  # each one from before that was in a list, until ae stops
+        self._told: dict[str, Place] = {}  # each one from before that was in a list, by its word, until ae stops
 
     def of(self, project: str) -> Row:
         """All of them, and what's wrong if the tickets can't be read."""
         about = self.store.project(project)
+        hand = self.store.shelved(project)  # before the tickets, or what they said earlier could undo a newer move
         with ThreadPoolExecutor(AT_ONCE) as pool:
             asked = pool.submit(self._open_tickets, about)
             kept = self.store.designs_of(project)
@@ -89,7 +94,6 @@ class Prototypes:
             known = self._tickets(pool, about, numbers - {""}, opened)
         found = [self._kept(key, all_, known, opened) for key, all_ in reversed(sets.items())]
         found += [self._before(project, one, title, known, opened) for one, title in zip(folders, titles)]
-        hand = self.store.shelved(project)
         for one in found:
             place, made = hand.get(one["id"], (None, ""))
             sure = opened is not None and (not one["ticket"] or one["ticket"] in known)  # or its ticket may say something else
@@ -99,9 +103,8 @@ class Prototypes:
             one.update(archived=archived, by_hand=bool(place) and not (forget and sure))
         return {"prototypes": found, "problem": problem}
 
-    def place(self, project: str, id: str, version: int, key: str, sha: str) -> Place:
-        """Where one from before is, in the commit that the page shows. Refuses any that isn't in the list."""
-        asked = (project, id, version, key, sha)
+    def place(self, project: str, asked: str) -> Place:
+        """Where one from before is, by its word. Refuses any that isn't in the list."""
         if asked not in self._told:  # ae has been stopped since
             about = self.store.project(project)
             self._remember(project, self._not_kept(about, self.store.designs_of(project)))
@@ -127,9 +130,8 @@ class Prototypes:
 
     def _remember(self, project: str, folders: Iterable[Folder]) -> None:
         for one in folders:
-            for number, files in one.versions.items():
-                for key, file in files:
-                    self._told[(project, one.id, number, key, one.files[file].sha)] = one.files[file]
+            for name in one.shown:
+                self._told[one.files[name].word(project)] = one.files[name]
 
     def _from_before(self, project: Row) -> list[Folder]:
         """The newest ticket first. All are looked for each time, as a commit can bring one at any moment."""
@@ -188,7 +190,7 @@ class Prototypes:
 
     def _kept(self, key: tuple[str, str], sets: list[Row], known: dict[str, Row | None], opened: dict[str, Row] | None) -> Row:
         last = sets[-1]
-        files = [one["file"] for one in last["designs"]]
+        files = [one["file"] for each in (last, *sets[:-1]) for one in each["designs"]]  # a ticket can go by an earlier version
         return {"id": _id_of(*key), "name": last["name"], "version": last["version"], "kept": [one["id"] for one in sets], "sets": [],
                 "where": "", **self._stands(files[0], [file.rpartition("/")[2] for file in files], known, opened)}
 
@@ -199,7 +201,7 @@ class Prototypes:
         sets = [{
             "id": f"{BEFORE}:{project}:{number}:{one.id}", "before": one.id, "project": project, "name": name, "version": number,
             "designs": [{"key": key, "name": name if len(files) < 2 else "" if rules.VERSION.fullmatch(file) else file[:-len(".html")],
-                         "line": "", "good": "", "bad": "", "look": [], "file": one.files[file].file, "sha": one.files[file].sha}
+                         "line": "", "good": "", "bad": "", "look": [], "file": one.files[file].file, "sha": one.files[file].sha, "place": one.files[file].word(project)}
                         for key, file in files],
             "pick": "", "says": "", "failed": {},
         } for number, files in versions.items()]

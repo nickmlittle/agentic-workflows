@@ -78,7 +78,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "building": ({"project": TEXT}, {}),
     "design": ({"set": TEXT, "key": TEXT}, {}),
     "prototypes": ({"project": TEXT}, {}),
-    "prototype": ({"project": TEXT, "id": TEXT, "version": NUMBER, "key": TEXT, "sha": TEXT}, {}),
+    "prototype": ({"project": TEXT, "place": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -273,14 +273,14 @@ class Requests:
     def prototypes(self, project: str) -> dict:
         return self._prototypes.of(project)
 
-    def prototype(self, project: str, id: str, version: int, key: str, sha: str) -> dict:
+    def prototype(self, project: str, place: str) -> dict:
         """Where to show one from before, or why it can't be shown."""
         try:
-            place = self._prototypes.place(project, id, version, key, sha)
-            problem = prototypes.problem(place)
+            found = self._prototypes.place(project, place)
+            problem = prototypes.problem(found)
         except AeError as error:
             return {"problem": str(error), "address": ""}
-        return {"problem": problem, "address": "" if problem else self.addresses.of(place)}
+        return {"problem": problem, "address": "" if problem else self.addresses.of(found)}
 
     def shelve(self, project: str, id: str, archived: bool) -> dict:
         self._prototypes.move(project, id, archived)

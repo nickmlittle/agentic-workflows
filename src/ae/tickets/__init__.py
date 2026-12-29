@@ -105,7 +105,7 @@ class Store(ABC):
         """Every ticket that isn't done or dropped. Comments may be left out."""
 
     def open_with_comments(self) -> list[Ticket]:
-        """The same, each with its comments, or the last 100 of them."""
+        """The same, each with its comments."""
         return self.open_tickets()
 
     @abstractmethod
