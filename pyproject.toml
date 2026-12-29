@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ae = "ae.cli:main"
+ae = "ae.entry:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3.6"]

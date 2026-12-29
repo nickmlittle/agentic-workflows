@@ -1,6 +1,7 @@
 """What each agent is doing, and when a message may be typed."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -426,6 +427,52 @@ def test_a_hook_whose_files_have_gone_still_succeeds_quietly(tmp_path):
     done = subprocess.run(gone, input=b"{}", capture_output=True)
 
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+
+
+def test_a_hook_that_ae_is_started_for_is_as_quiet(home, tmp_path):
+    """Claude Code runs it at every step, so it goes without the commands, which take a while to load."""
+    code = "import sys; from ae.entry import main; main(); print('typer' in sys.modules)"
+    env = {**os.environ, "AE_AGENT": "nobody"}
+    for args in (["hook", "started"], ["hook"], ["hook", "--odd", "things"]):
+        done = subprocess.run([sys.executable, "-c", code, *args], input=b"{}", capture_output=True, env=env)
+        assert (done.returncode, done.stdout.split(), done.stderr) == (0, [b"False"], b""), args
+
+
+def test_what_a_project_sets_for_python_does_not_stop_a_hook(home, tmp_path):
+    """Such as a file in the agent's folder that's called as one of Python's own."""
+    (tmp_path / "json.py").write_text("raise SystemExit('Not that one')")
+    code = "import sys; from ae.entry import main; main(); print('ae.hook' in sys.modules)"
+    for theirs in (str(tmp_path), "."):
+        done = subprocess.run([sys.executable, "-c", code, "hook", "started"], input=b"{}", capture_output=True,
+                              env={**os.environ, "PYTHONPATH": theirs, "PYTHONSAFEPATH": "1"}, cwd=tmp_path)
+        assert (done.stdout.split(), done.stderr) == ([b"True"], b""), theirs
+
+
+def test_an_agent_that_ae_cannot_hear_any_more_has_to_be_opened_again(ae, launch, monkeypatch, tmp_path):
+    there = tmp_path / "ae"
+    there.touch()
+    monkeypatch.setattr(agents.installed, "called", lambda: there)
+    for name in ("shop-login", "shop-menu", "shop-old", "shop-closed"):
+        launch(name)
+    agents.close("shop-closed")
+    assert "open it again" not in ae("list").stdout
+
+    with agents.changing("shop-old") as agent:
+        agent.hooks = ""  # as in the records from before ae noted it
+    listed = ae("list").stdout
+    assert "open it again" in listed and listed.count("shop-old") == 2 and listed.count("shop-login") == 1
+
+    there.unlink()  # the ae that opened them was removed
+    assert [agent.name for agent in agents.cut_off()] == ["shop-login", "shop-menu", "shop-old"]
+    # What it can't hear, it can't wait for either.
+    assert "open it again" in ae("send", "shop-login", "hello").stdout
+    waited = ae("wait", "shop-login", "--timeout", "1", "--json")
+    assert "open it again" in waited.stderr and "open it again" not in waited.stdout
+
+    there.touch()
+    agents.close("shop-old")
+    launch("shop-old")
+    assert "open it again" not in ae("list").stdout
 
 
 def test_events_at_the_same_moment_are_all_kept(launch, standin_terminal, monkeypatch):

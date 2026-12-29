@@ -285,7 +285,10 @@ say "Installing ae with $uv"
 "$bin/ae" --help >/dev/null ||
   stop "ae was installed, but this laptop wouldn't run $bin/ae."
 
-if [ -n "$updating" ]; then exit 0; fi # update.sh does the rest, and what's remembered stays as it is
+if [ -n "$updating" ]; then # update.sh does the rest, and what's remembered stays as it is
+  "$UV_TOOL_DIR/agentic-workflows/bin/python" -I -B "$repo/scripts/cut_off.py" || true
+  exit 0
+fi
 
 # Beside it first, so there's never half a file.
 {

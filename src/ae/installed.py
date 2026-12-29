@@ -7,6 +7,7 @@ from __future__ import annotations
 import filecmp
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -36,6 +37,19 @@ def is_in_use(program: Path, bin: Path) -> bool:
     if not there.is_file():
         return False
     return filecmp.cmp(own, there, shallow=False) if WINDOWS else os.path.samefile(own, there)
+
+
+def called() -> Path:
+    """What the hooks of an agent call to report. It may stay open for longer than the ae that opened it is there.
+
+    So that's `ae` on the PATH, if it starts this ae: each update puts the new one in its place. Otherwise, such as in
+    a worktree, it's the file for it in this one."""
+    program = Path(sys.prefix)
+    for found in (shutil.which("ae"), sys.argv[0]):
+        bin = Path(os.path.abspath(found or "")).parent
+        if is_in_use(program, bin) and _spelled(bin) != _spelled(starter(program).parent):
+            return bin / starter(program).name
+    return Path(__file__).resolve().with_name("hook.py")
 
 
 def state_path() -> Path:

@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Iterator, Sequence
 
-from ae import files, owner, settings, terminals, tickets, tools, worktrees
+from ae import files, installed, owner, settings, terminals, tickets, tools, worktrees
 from ae.clock import tick
 from ae.errors import AeError
 from ae.status import DONE, NEEDS_YOU, READY, STARTING, STOPPED, UNKNOWN, WORKING
@@ -89,6 +89,8 @@ class Agent:
     run: str = ""  # a new one each time it's opened
     session: str = ""  # the AI tool's own id for the conversation
     reports: bool = True  # whether its tool can say what it's doing
+    # What its tool runs to report. Empty in records from before ae noted it.
+    hooks: str = ""
     # Whether the message it was opened with is still on its way in. The tool clears what it
     # finds typed as that goes in, so a message typed before then would be lost.
     expects_first: bool = False
@@ -142,6 +144,13 @@ class Agent:
     @property
     def is_missing_first(self) -> bool:
         return self.expects_first and self.status == READY
+
+    @property
+    def may_be_cut_off(self) -> bool:
+        """Whether it was opened by an ae that was removed since, or will be. ae hears it no more then, and it has
+        to be opened again: a tool that's open doesn't take in new hooks."""
+        opened = self.status != STOPPED and self.reports
+        return opened and not (self.hooks and Path(self.hooks).exists())
 
     @property
     def why_not_type(self) -> str:
@@ -212,6 +221,7 @@ def launch(
         session=session,
         said=before.said if before and resume else "",
         reports=tool.reports_status(start.folder),
+        hooks=str(installed.called()),
         expects_first=bool(start.message),
         since=clock(),
         needs_you_after=clock() + STARTS_WITHIN,
@@ -727,6 +737,16 @@ def close_unless(name: str, refuse: Callable[[Agent], None]) -> Agent:
         with changing(name) as agent:
             agent.waits_for_owner = before
     return agent
+
+
+def cut_off() -> list[Agent]:
+    """Those that are open and may have to be opened again. This only looks."""
+    return [agent for agent in everyone() if agent.may_be_cut_off and _is_open(agent) is not False]
+
+
+def must_open_again(names: Sequence[str]) -> str:
+    return ("Opened before ae was updated, so ae may not hear what they do any more. "
+            f"Close each with `ae close <name>`, then open it again: {', '.join(names)}")
 
 
 def everyone() -> list[Agent]:

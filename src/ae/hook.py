@@ -3,8 +3,8 @@
 The agent waits for this, so it is quick. It never fails and never prints: some tools
 take a failure as "stop", and read out loud what is printed.
 
-Tools run this file directly, with `command`. That works whatever is on the PATH, and
-never picks up Python files from the agent's own folder.
+Tools run what `command` gives: `ae` by its whole path, which every update replaces. An ae that isn't the
+one in use, such as in a worktree, has them run this file directly.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from ae import agents, tools
+from ae import agents, installed, tools
 
 DELIVER = "--deliver"
 
@@ -38,7 +38,12 @@ except BaseException: pass"""
 
 
 def command(event: str) -> list[str]:
-    """The program and arguments that report an event."""
+    """The program and arguments that report an event, also after ae was updated."""
+    called = installed.called()
+    return _with_this_ae(event) if called.name == Path(__file__).name else [str(called), "hook", event]
+
+
+def _with_this_ae(event: str) -> list[str]:
     return [sys.executable, "-I", "-c", QUIETLY, str(Path(__file__).resolve()), event]
 
 
@@ -66,7 +71,7 @@ def deliver_later(name: str) -> None:
     else:
         apart = {"start_new_session": True}
     subprocess.Popen(
-        [*command(DELIVER), name],
+        [*_with_this_ae(DELIVER), name],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

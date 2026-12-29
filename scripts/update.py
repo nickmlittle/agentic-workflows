@@ -32,6 +32,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,7 @@ INSTALL = "install.ps1" if WINDOWS else "./install.sh"
 NAME = "agentic-workflows"  # what uv calls ae
 PATIENCE = 1.0  # seconds, for an app that's just closing
 STARTS_WITHIN = 120  # seconds, on a slow laptop that looks through each new program first
+HOOKS_END_WITHIN = 15  # seconds. They wait up to 10 for someone else to finish with an agent
 DATABASE = "ae.db"
 # In the folder with the app's data, but only about an app that runs.
 NOT_DATA = {"lock", "address", "leads"}
@@ -426,11 +428,22 @@ def switch(program: Path, bin: Path) -> None:
     else:
         fresh.symlink_to(own)
     try:
-        swap(fresh, there)
+        once_no_hook_runs(lambda: swap(fresh, there))
     except OSError as error:
         with suppress(OSError):
             gone(fresh)
         raise AeError(f"Couldn't replace {there}: {error}") from error
+
+
+def once_no_hook_runs(action: Callable[[], None]) -> None:
+    """Agents that are open start `ae` at each of their steps, and Windows doesn't replace a program that runs."""
+    until = time.monotonic() + HOOKS_END_WITHIN
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not WINDOWS or time.monotonic() > until:
+                raise
 
 
 def its_id(program: Path) -> str:

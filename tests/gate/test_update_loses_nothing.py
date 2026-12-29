@@ -534,6 +534,28 @@ def test_only_the_programs_that_may_still_be_needed_stay(laptop):
     assert laptop.back() == 0 and laptop.which == "newer"
 
 
+def test_waits_for_a_hook_that_runs(laptop, monkeypatch):
+    """Agents may stay open during an update. Windows refuses to replace `ae` for as long as one of them runs it."""
+    left = [1, 2, 3]
+
+    def refused():
+        if left:
+            left.pop()
+            raise PermissionError("It runs")
+
+    monkeypatch.setattr(laptop.script, "WINDOWS", True)
+    laptop.script.once_no_hook_runs(refused)
+    assert not left
+
+    monkeypatch.setattr(laptop.script, "HOOKS_END_WITHIN", 0)
+
+    def always():
+        raise PermissionError("It runs")
+
+    with pytest.raises(PermissionError):
+        laptop.script.once_no_hook_runs(always)
+
+
 def test_nothing_else_beside_them_is_ever_removed(laptop):
     """The owner may keep the app's data in the folder that they gave the installer, or something of their own."""
     place = laptop.script.versions(laptop.tools)

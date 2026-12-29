@@ -30,6 +30,18 @@ with service.start(Path(service.__file__).with_name("page"), port=0) as running:
     print("open", flush=True)
     sys.stdin.read()
 """
+# An agent of Claude Code, but for Claude Code itself: its settings and its record, as `ae open` makes them.
+AGENT = """
+import json
+from pathlib import Path
+from ae import agents, installed, tools
+folder = Path.home()
+agents.folder().mkdir(parents=True)
+opened = tools.get("claude").start(tools.Start("garden-lead", folder)).command
+agents._save(agents.Agent("garden-lead", str(folder), str(folder), "claude", "vscode", run="1", hooks=str(installed.called())))
+settings = json.loads(Path(opened[opened.index("--settings") + 1]).read_text(encoding="utf-8"))
+print(json.dumps({event: [one["hooks"][0]["command"], *one["hooks"][0]["args"]] for event, [one] in settings["hooks"].items()}))
+"""
 
 
 class Trip:
@@ -89,6 +101,21 @@ class Trip:
         expect(app.stdout.readline().strip() == "open", f"the ae that's installed opens, to say {words!r}")
         return app
 
+    def opens_an_agent(self):
+        """It reads its hooks now, and never again."""
+        self.opened_by = self.program()
+        python = self.opened_by / ("Scripts/python.exe" if WINDOWS else "bin/python")
+        done = subprocess.run([str(python), "-I", "-c", AGENT], env=self.env, stdout=subprocess.PIPE, text=True, check=True)
+        self.hooks = json.loads(done.stdout)
+
+    def hears_the_agent(self, when):
+        for event, status in (("UserPromptSubmit", "working"), ("Stop", "done")):
+            done = subprocess.run(self.hooks[event], env={**self.env, "AE_AGENT": "garden-lead", "AE_RUN": "1"},
+                                  cwd=self.home, input="{}", capture_output=True, text=True)
+            record = json.loads((self.service.parent / "agents" / "garden-lead.json").read_text(encoding="utf-8"))
+            expect((done.returncode, done.stdout, done.stderr, record["status"]) == (0, "", "", status),
+                   f"an agent that stayed open is heard {when}: {event}")
+
     def program(self):
         """The one that `ae` on the PATH starts."""
         done = subprocess.run([shutil.which("ae", path=str(self.bin)), "--help"], env=self.env, stdout=subprocess.DEVNULL)
@@ -142,6 +169,8 @@ def main(place):
     expect(code == 0 and "Updated." in said, "it's updated")
     expect(trip.program() != trip.tools / "agentic-workflows", "in a folder of its own")
     expect(trip.data() == (old, ["before", "still"]), "the data is as it was")
+    trip.opens_an_agent()
+    trip.hears_the_agent("at first")
     trip.closes(trip.opens("after"))
     expect(trip.data() == (old + 1, ["before", "still", "after"]), "the new one changed the form of the data")
 
@@ -153,14 +182,25 @@ def main(place):
     (kept,) = [one for one in (trip.service.parent / "updates").glob("*/data/ae.db")
                if "after" in sqlite3.connect(one).execute("SELECT group_concat(text) FROM entry").fetchone()[0]]
     expect(kept.exists(), "the newer data is kept")
+    expect(not trip.opened_by.exists(), "the ae that opened the agent is gone")
+    trip.hears_the_agent("after going back")
     trip.closes(trip.opens("again"))
     state = json.loads((trip.service.parent / "updates" / "state.json").read_text(encoding="utf-8"))
     expect((state["last"], state["doing"]) == (None, None), "and nothing is left to do")
 
     # The installer by itself still works once ae was updated, when `ae` isn't the one that uv has a record of.
-    expect(trip.run("update")[0] == 0, "it's updated once more")
+    # Another one, opened before ae noted what its hooks call.
+    records = trip.service.parent / "agents"
+    older = {name: value for name, value in json.loads((records / "garden-lead.json").read_text(encoding="utf-8")).items()
+             if name != "hooks"}
+    (records / "garden-7.json").write_text(json.dumps({**older, "name": "garden-7"}), encoding="utf-8")
+    code, said = trip.run("update")
+    expect(code == 0, "it's updated once more")
+    expect("then open it again: garden-7\n" in said, "it names the agent that has to be opened again, and no other")
+    trip.hears_the_agent("after an update")
     expect(trip.run("install", "Yes" if WINDOWS else "yes")[0] == 0, "and installed by hand after that")
     expect(trip.program() == trip.tools / "agentic-workflows", "which is the one in use then")
+    trip.hears_the_agent("after installing by hand")
 
 
 if __name__ == "__main__":

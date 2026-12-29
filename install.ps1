@@ -274,7 +274,11 @@ function Install-Ae {
         Stop-Install "ae was installed, but this laptop wouldn't run it from $bin."
     }
 
-    if ($updating) { exit 0 } # update.ps1 does the rest, and what's remembered stays as it is
+    if ($updating) { # update.ps1 does the rest, and what's remembered stays as it is
+        $itsPython = Join-Path $env:UV_TOOL_DIR 'agentic-workflows\Scripts\python.exe'
+        $null = Test-Run $itsPython '-I', '-B', (Join-Path $PSScriptRoot 'scripts\cut_off.py')
+        exit 0
+    }
 
     try {
         New-Item -ItemType Directory -Force $settings | Out-Null
