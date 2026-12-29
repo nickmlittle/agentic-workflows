@@ -524,10 +524,11 @@ class World:
 
     def _leads(self, session: SimulatedSession, text: str) -> None:
         if "This just happened with the work:" in text:  # and after it, what you wrote
-            merged = "It's merged." in text
+            merged, drawn = "It's merged." in text, "shown in the talk" in text
             text = text.partition("comes next.")[2].strip()
             if not text:
                 return self._says(session, "**That's merged.** You can go on with what's next." if merged else
+                                  "**They're there to try.** I'd begin with the first." if drawn else
                                   "**One piece of work needs you.** The line at the top says what for.")
         said, project = text.lower(), session.start.folder.name
         if self.state == "limit" and project == "harbor-shop" and "limit" in self.once and "ready" not in said:

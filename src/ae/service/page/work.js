@@ -632,7 +632,7 @@ function drawBox(one, step) {
   $('wstop').hidden = !going || Boolean(ui.down); $('wsend').disabled = !can;
   if (fresher('wkeys', [key, ui.whint, role, step.how, can, going, queue.map((each) => each.id), small.matches])) redraw($('wkeys'), queue.map((each) => h('p', { class: 'loud' }, `> ${each.text} · goes ${going ? 'after what it\'s doing now' : 'when it goes on'}`)), ui.whint && h('p', { class: 'loud', role: 'status' }, ui.whint),
     !can && !ui.down && button('Put it in the box for the lead', () => { const to = one.task.conversation; draft(to, [drafts[to], said.value].filter(Boolean).join('\n')); draft(key, ''); said.value = ''; page.go(to); }, ''),
-    !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead and the ${role === 'builder' ? 'reviewers' : 'builder'} can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
+    !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead${{ builder: ' and the reviewers', reviewer: ' and the builder' }[role] || ''} can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
 }
 /** Whether it was sent. If not, it stays in the box. */
 async function tellWorker(words) {

@@ -2,7 +2,7 @@
 
 import pytest
 
-from ae.rules import commands, worker
+from ae.rules import commands, designs, worker
 
 FINDING = {"weight": "must fix", "place": "till.py:3", "text": "It counts twice", "fix": "Count once"}
 
@@ -37,6 +37,36 @@ def test_a_whole_report_is_read():
         {"summary": "Fine", "unchecked": [], "together": [], "seen": "", "findings": [FINDING, FINDING]}, ())
     without = {key: FINDING[key] for key in ("weight", "place", "text")}
     assert worker.read("reviewer", {"summary": "Fine", "unchecked": [], "findings": [without]})[0]["findings"] == [{**without, "fix": ""}]
+
+
+def drawn(count=3, change=lambda one: None, **more):
+    designs = [{"name": f"{key}: By aisle", "line": "In the order of the shop.", "good": "Quick.", "bad": "Long.", "look": ["Tick one."]}
+               for key in "ABC"[:count]]
+    change(designs)
+    return {"summary": "Drawn.", "finished": True, "designs": designs, "pick": "A", "why": "I'd take the first.", "unchecked": [], **more}
+
+
+@pytest.mark.parametrize("given, count, wrong", [
+    (drawn(), 3, ""), (drawn(1, pick=""), 1, ""),
+    (drawn(finished=False, designs=[], pick="", why=""), 3, ""),  # it says what's in the way instead
+    (drawn(1), 3, "designs has 1, and 3 were asked for"), (drawn(), 1, "designs has 3, and 1 was asked for"),
+    (drawn(pick=""), 3, "pick is missing: say which of them you'd take"), (drawn(why=""), 3, "why is empty"),
+    (drawn(1, pick="C"), 1, "the pick isn't one of these designs."),
+    (drawn(change=lambda all: all[1].update(name="x" * 81)), 3, "what B has as `name` is one line of up to 80 letters."),
+    (drawn(change=lambda all: all[1].update(good="Two\nlines")), 3, "what B has as `good` is one line of up to 300 letters."),
+    (drawn(change=lambda all: all[2].update(look=[])), 3, "give one to 5 things to look at first in C."),
+])
+def test_what_a_designer_hands_over_is_whole_or_it_hears_what_is_missing(given, count, wrong):
+    found, said = worker.read("designer", given, count)
+    assert said == ((wrong,) if wrong else ()) and bool(found) is not bool(wrong)
+
+
+def test_the_file_and_the_letter_of_a_design_are_up_to_ae():
+    made = drawn(change=lambda all: all[2].update(file="../../x.html", key="A", name="Clear"))["designs"]
+    kept = designs.of_report(made, "docs/drawings/7-list")
+    assert [(one["key"], one["name"], one["file"]) for one in kept] == [
+        ("A", "By aisle", "docs/drawings/7-list/v1a.html"), ("B", "By aisle", "docs/drawings/7-list/v1b.html"),
+        ("C", "Clear", "docs/drawings/7-list/v1c.html")]
 
 
 @pytest.mark.parametrize("role, given, wrong", [

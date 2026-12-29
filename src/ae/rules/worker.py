@@ -114,7 +114,7 @@ REPORTS = {
         "finished": {"type": "boolean", "description": "Whether each design is there, and does what was asked"},
         "designs": {"type": "array", "description": "One for each file you were asked for, in that order", "items": {
             "type": "object", "required": ["name", "line", "good", "bad", "look"], "properties": {
-                "name": {"type": "string", "description": f"What it's called, in a few words. Up to {designs.LONGEST['name']} letters"},
+                "name": {"type": "string", "description": f"What it's called, in a few words and without its letter. Up to {designs.LONGEST['name']} letters"},
                 "line": {"type": "string", "description": f"What it is, in one line. Up to {designs.LONGEST['line']} letters"},
                 "good": {"type": "string", "description": f"What's good about it, in one line. Up to {designs.LONGEST['good']} letters"},
                 "bad": {"type": "string", "description": f"What's not so good about it, in one line. Up to {designs.LONGEST['bad']} letters"},

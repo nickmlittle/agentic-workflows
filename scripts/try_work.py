@@ -1,6 +1,6 @@
 """Has the real Claude Code build something small and Codex review it, in a made-up project.
 
-    uv run python scripts/try_work.py [--new] [--yes] [--model NAME] [--effort NAME]
+    uv run python scripts/try_work.py [--new] [--yes] [--designs] [--model NAME] [--effort NAME]
 
 You talk to the lead here in the terminal, and answer what ae asks. It only uses what the page can
 ask the service for. It takes some of your allowance: `--model haiku` the least, for Claude Code.
@@ -19,6 +19,8 @@ What you type goes to the lead, but for these:
 
     --new        begins with a new made-up project
     --yes        takes the first choice of every question by itself
+    --designs    tells the lead a thought instead, and has a real designer make designs to try. At the end ae is closed
+                 and opened again, to see that they're still there
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ sys.path.insert(0, str(REPO / "src"))
 
 PORT = 8241  # not ae's own
 FIRST = "The next tide is wrong in the afternoon. Please have ticket 1 built."
+THOUGHT = ("I'd like to see today's tides on my phone before I walk the dog. I can't picture it yet, and it could look quite "
+           "different ways. Let me try three, please.")
 MOST = 45 * 60  # seconds, with `--yes`
 HELD_AT_MOST = 3  # times that `--yes` lets it carry on
 
@@ -57,7 +61,7 @@ TICKET = ("The next tide is wrong in the afternoon",
 
 def main() -> int:
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("--new", "--yes"):
+    for name in ("--new", "--yes", "--designs"):
         asked.add_argument(name, action="store_true")
     asked.add_argument("--model", default="auto")
     asked.add_argument("--effort", default="low")
@@ -81,11 +85,19 @@ def main() -> int:
     page.mkdir(exist_ok=True)
     (page / "index.html").write_text("There's no page here.", encoding="utf-8")
     with service.start(page, work.Team, PORT) as running:
+        talk = Talk(running.url, given.yes, given.designs)
         try:
-            return Talk(running.url, given.yes).goes_on(own / "projects" / "tide-tables")
+            wrong = talk.goes_on(own / "projects" / "tide-tables")
         except (KeyboardInterrupt, EOFError):
             print("\nStopping. Run it again to go on.")
             return 1
+        before = talk.kept()
+    if not given.designs:
+        return wrong
+    with service.start(page, work.Team, PORT) as running:
+        same = Talk(running.url, False).kept() == before
+    print(f"{'ok   ' if same else 'FAIL '} closed and opened again, the designs and what was said are still there")
+    return int(wrong or not same)
 
 
 def make_project(own: Path, model: str, effort: str) -> None:
@@ -112,8 +124,8 @@ def make_project(own: Path, model: str, effort: str) -> None:
 class Talk:
     """What a page would do, in words."""
 
-    def __init__(self, url: str, yes: bool) -> None:
-        self.at, self.key, self.yes = urlsplit(url).netloc, url.split("#key=")[1], yes
+    def __init__(self, url: str, yes: bool, designs: bool = False) -> None:
+        self.at, self.key, self.yes, self.designs = urlsplit(url).netloc, url.split("#key=")[1], yes, designs
         self.asked: list[dict] = []  # what's open, in the order it was shown
         self.workers: dict[str, dict] = {}  # their conversations
         self.shown: set[str] = set()
@@ -129,8 +141,9 @@ class Talk:
         for one in state["decisions"]:
             self.show(one)
         if not state["tasks"] and not self.get(f"conversation?id={self.lead}")["entries"]:
-            print(f"\nYou: {FIRST}")
-            self.post("say", conversation=self.lead, text=FIRST, once="first")
+            first = THOUGHT if self.designs else FIRST
+            print(f"\nYou: {first}")
+            self.post("say", conversation=self.lead, text=first, once="first")
         if not self.yes:
             threading.Thread(target=self.types, daemon=True).start()
         rev = state["rev"]
@@ -151,7 +164,7 @@ class Talk:
                 self.show(one)
             tasks = self.get("state")["tasks"]
             if tasks and tasks[-1]["state"] in ("done", "dropped") and (tasks[-1]["tidied"] or tasks[-1]["state"] != "done"):
-                return self.ends(tasks[-1], repo)
+                return (self.drawn if self.designs else self.ends)(tasks[-1], repo)
             if self.yes and time.monotonic() - self.began > MOST:
                 print("It took too long.")
                 return 1
@@ -240,6 +253,34 @@ class Talk:
         print(f"\nAfter {minutes:.1f} minutes, with {len(tries)} agents:")
         print(*(f"{'ok   ' if fine else 'FAIL '} {what}" for what, fine in right.items()), sep="\n")
         return int(not all(right.values()))
+
+    def drawn(self, task: dict, repo: Path) -> int:
+        """The same for designs."""
+        from ae.rules import designs
+
+        state = self.get("state")
+        git = lambda *words: subprocess.run(["git", *words], cwd=repo, capture_output=True, text=True).stdout.split()  # noqa: E731
+        sets = [one for one in state["design_sets"] if one["task"] == task["id"]]
+        changed = git("diff", "--name-only", f"main...{task['branch']}") if task["branch"] else []
+        right = {
+            "it's done": task["state"] == "done", "its worktree is gone": task["tidied"] == "yes",
+            "there are as many as were asked for": [len(one["designs"]) for one in sets] == [task["agreed"]["count"]],
+            "nobody approved any building": not [one for one in state["decisions"] if one["kind"] in ("work", "switch", "merge")],
+            "main is as it was": len(git("log", "--format=%h", "main")) == 1,
+            "its branch has the drawings and nothing else": sorted(changed) == sorted(
+                f"{task['agreed']['folder']}/{name}" for name in designs.files(task["agreed"]["count"])),
+        }
+        for one in sets:
+            print(f"\n{one['name']}. The pick is {one['pick']}: {one['says']}", *(f"  {each['key']}. {each['name']}: {each['line']}" for each in one["designs"]), sep="\n")
+        print(f"\nAfter {(time.monotonic() - self.began) / 60:.1f} minutes:")
+        print(*(f"{'ok   ' if fine else 'FAIL '} {what}" for what, fine in right.items()), sep="\n")
+        return int(not all(right.values()))
+
+    def kept(self) -> tuple:
+        """The designs, and what was said."""
+        state = self.get("state")
+        lead = state["conversations"][0]["id"]
+        return state["design_sets"], [one["text"] for one in self.get(f"conversation?id={lead}")["entries"] if one["kind"] == "message"]
 
     # The service.
 

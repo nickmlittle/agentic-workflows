@@ -25,8 +25,13 @@ def files(count: int) -> tuple[str, ...]:
 
 def of_report(made: Sequence[Mapping[str, Any]], folder: str) -> list[Row]:
     """A designer's designs as `why_not` wants them. Their keys and files are up to ae."""
-    return [{"key": key, "file": f"{folder}/{file}", **{name: one[name] for name in FIELDS if name not in ("key", "file")}}
-            for key, file, one in zip(KEYS, files(len(made)), made)]
+    return [{**{name: one[name] for name in FIELDS if name not in ("key", "file")}, "key": key, "file": f"{folder}/{file}",
+             "name": _without_key(one["name"], key)} for key, file, one in zip(KEYS, files(len(made)), made)]
+
+
+def _without_key(name: Any, key: str) -> Any:
+    """The page has the letter before the name already, and agents like to write it too: "A: By aisle"."""
+    return re.sub(rf"^\s*{key}\s*[:.)]\s+(?=\S)", "", name) if isinstance(name, str) else name
 
 
 def why_not(name: Any, version: Any, commit: Any, designs: Any, pick: Any, says: Any) -> str:
