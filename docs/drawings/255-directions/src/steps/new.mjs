@@ -1,0 +1,26 @@
+// The controls the changes of ticket 267 added, pressed one by one.
+import { chrome } from './cdp.mjs';
+const F = new URL('../../backlog2a.html', import.meta.url).href;
+const c = await chrome(), p = await c.page(); let bad = 0; const ok = (n, v) => { if (!v) bad++; console.log(`${v ? 'ok' : 'FAIL'} ${n}`); };
+const go = async (look, w = 1366, h = 650) => { await p.size(w, h, w < 500); await p.go(F + '#' + look, 700); await p.js(`look('${look}'); 0`); await p.sleep(400); };
+const click = async (s, ms = 600) => { const had = await p.js(`(()=>{const e=document.querySelector(${JSON.stringify(s)}); if(e) e.click(); return !!e})()`); await p.sleep(ms); return had; };
+const has = (s) => p.js(`!!document.querySelector(${JSON.stringify(s)})`), text = (s) => p.js(`document.querySelector(${JSON.stringify(s)})?.textContent ?? ''`), body = () => p.js('document.body.innerText');
+await go('streams'); ok('since shut', !(await has('.landed'))); await click('[data-do="open:since"]'); ok('since opens', await has('.landed'));
+await p.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await p.sleep(400); ok('Escape shuts it', !(await has('.landed')));
+await click('[data-do="open:since"]'); await click('[data-do="open:since"]'); ok('and the words shut it', !(await has('.landed')));
+await go('downnow'); ok('stop all stays while out of reach', await click('[data-do="stopAll"]')); ok('says it stays stopped', (await body()).includes('stays stopped')); ok('continue is there', await click('.down .btn')); ok('and goes on', !(await body()).includes('All work is stopped'));
+await go('clash', 1366, 560); ok('fewer tickets when low', (await text('.more-tickets')).includes('more tickets')); await click('.more-tickets'); ok('the rest open', await p.js("[...document.querySelectorAll('.steps li')].every(x=>!x.hidden)"));
+await go('clash'); await p.size(1366, 560); await p.sleep(600); ok('hides on resize', (await text('.more-tickets')).includes('more')); await p.size(1366, 650); await p.sleep(600); ok('all back on resize', await p.js("[...document.querySelectorAll('.steps li')].every(x=>!x.hidden)"));
+await go('updating'); ok('send waits', await p.js("[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Send to')).disabled")); ok('says why', (await body()).includes('Updating draft'));
+await go('analyst'); await p.js("document.querySelector('form').requestSubmit(); 0"); await p.sleep(500);
+const off = () => p.js("!![...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Send to'))?.disabled");
+ok('send waits after a message', await off()); await p.sleep(9000); ok('send is back', !(await off()));
+await go('bmany'); console.log(await p.js("(()=>{const e=document.querySelector('.behind'); return e ? e.outerHTML + ' hidden=' + e.hidden + ' shown=' + (e.offsetParent!==null) : 'none'})()")); ok('no way back at the start', await p.js("!document.querySelector('.behind')?.offsetParent")); await click('.ahead:not(.behind)', 1200); ok('a way back', await has('.behind'));
+ok('lines that leave are named', (await p.js("document.querySelectorAll('.ends .end').length")) > 0);
+const s0 = await p.js("document.querySelector('.map').scrollLeft"); await click('.ends .end', 1200); ok('a name goes there', (await p.js("document.querySelector('.map').scrollLeft")) !== s0);
+await click('.behind', 1500); ok('back goes back', (await p.js("document.querySelector('.map').scrollLeft")) < s0 + 1);
+await go('bmap'); await click('[data-k="r-gifts"] .line', 900); ok('approve design', (await body()).includes('Approve design')); ok('says the build follows', (await body()).includes('built by itself'));
+await go('plan', 360, 740); ok('question stands in the talk', await has('.asked.beside')); await click('.asked.beside button', 900); ok('answered there', !(await has('.asked.beside')) || !(await body()).includes('in the basket too?'));
+await go('page', 360, 740); await click('[data-do="go:guest"]'); await click('[data-do="pane:about"]'); await click('.about [data-do="go:track"]'); ok('only a picture', (await body()).includes('only a picture of the big screen'));
+ok('look large', await click('[data-do="open:large-track"]')); ok('large open', await has('.over-all')); await click('.over-all button'); ok('large shuts', !(await has('.over-all')));
+console.log(bad ? `${bad} failed` : 'all new behaviours ok'); console.log(c.errors.join('\n') || 'no script errors'); await c.close();
