@@ -7,7 +7,7 @@ from team_tools import chat, office, on  # noqa: F401  # fixtures too
 
 from ae import tickets
 from ae.errors import AeError, MadeInPart
-from ae.rules import decisions
+from ae.rules import decisions, streams
 from ae.service import planning
 from ae.service.desk import tickets_of
 
@@ -368,3 +368,17 @@ def test_an_open_plan_says_what_is_so_once_work_is_switched_off_or_on(talk):
     assert off["question"].startswith("Agree: ")
     switched_on(talk.store, talk.chat, AGREED)
     assert talk.asked()["options"] == before["options"]
+
+
+def test_in_a_paused_stream_a_yes_does_not_say_that_anything_starts(talk):
+    talk.plan(**WINTER)
+    talk.agrees()
+    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    before = talk.asked()["options"]
+    assert "starts too" in before[0]["detail"]
+    talk.store.change_stream(talk.its["stream"], state=streams.PAUSED)  # their Pause, with the question already open
+    yes, no = talk.asked()["options"]
+    assert (yes["label"], yes["detail"]) == ("Agree", "The stream is paused, so nothing starts until you continue it.")
+    assert no["detail"] == "What you agreed stays paused. This isn't added."
+    talk.store.change_stream(talk.its["stream"], state=streams.UNDER_WAY)
+    assert talk.asked()["options"] == before

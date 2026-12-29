@@ -798,9 +798,13 @@ class Store:
     def _look_at_questions(self, project: str) -> None:
         for task in self._all("task", "project = ? AND state NOT IN ('done', 'dropped')", project):
             self._close_questions(task["id"])
+        self._ask_to_agree_anew(project)
+
+    def _ask_to_agree_anew(self, project: str) -> None:
+        """Where a plan is asked about. Its buttons say whether anything would start."""
         for plan in self._all("plan", "project = ?", project):
             if self._open_about(plan, decisions.PLAN):
-                self._ask_to_agree(plan)  # its buttons say whether anything can be built
+                self._ask_to_agree(plan)
 
     def agreed(self, conversation: str, what: str, quote: str) -> Row:
         """Something the owner said without being asked, in their own words. It replaces nothing."""
@@ -1506,12 +1510,16 @@ class Store:
             return self._set_stream(its, state, phases=phases, phase=phase, comes_after=after)
 
     def _set_stream(self, its: Row, state: str, **values: Any) -> Row:
+        paused = streams.PAUSED in (state, its["state"]) and state != its["state"]
         if state != its["state"]:
             over = state in streams.OVER
             values.update(state=state, ended=_now() if over else None)
             if state == streams.UNDER_WAY and not its["began"]:
                 values["began"] = _now()
-        return self._put_if_new("stream", its, **values)
+        made = self._put_if_new("stream", its, **values)
+        if paused:
+            self._ask_to_agree_anew(its["project"])
+        return made
 
     def order_streams(self, project: str, first: Sequence[str]) -> list[Row]:
         """These go first, in this order. The others stay as they are, behind them."""
@@ -1709,7 +1717,9 @@ class Store:
         needed = not planning.why_not_ask(content) and planning.needs_yes(content, yes and yes["about"], no and no["about"])
         last = (asked[-1:] or [no or yes])[0]
         about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
-        options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])))
+        stream = plan["stream"] and self._one("stream", plan["stream"])
+        options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])),
+                                         bool(stream) and stream["state"] == streams.PAUSED)
         same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new") and [
             (one["label"], one["detail"]) for one in asked[-1]["options"]] == [(one["label"], one["detail"]) for one in options]
         if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
@@ -1721,7 +1731,6 @@ class Store:
                 self.withdraw(one["id"], "The plan changed since.")
         if not needed or same:
             return
-        stream = plan["stream"] and self._one("stream", plan["stream"])
         if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
             about["elsewhere"] = True  # begun on another laptop, as far as its epic says
         start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"

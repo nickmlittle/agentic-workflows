@@ -112,16 +112,18 @@ def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Map
             or content["hours"] > yes["hours"] * 1.25 and content["hours"] >= yes["hours"] + 1)
 
 
-def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool) -> list[Row]:
+def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool, paused: bool = False) -> list[Row]:
     """What the owner can press under a plan. The first says what really starts with it. `yes` is what they agreed to before,
-    and `on` whether work can be built in the project."""
+    `on` whether work can be built in the project, and `paused` whether its stream is."""
     seen = {one["id"] for one in (yes or {}).get("tickets", ())}
     fresh = [one for one in content["tickets"] if one["id"] not in seen]
     held = sum(bool(waiting(content, one)) for one in fresh)
     starts = len(fresh) - held
     wait = f"{_tickets(held)} {'waits' if held == 1 else 'wait'} for what's still open." if held else ""
     moved = bool(yes) and content["outcome"] != yes["outcome"]  # their yes goes by the outcome, so it starts nothing now
-    if not on:
+    if paused:
+        label, detail = "Agree", "The stream is paused, so nothing starts until you continue it."
+    elif not on:
         label, detail = "Agree", "Work is switched off here, so nothing is built until you switch it on."
     elif yes:
         more = f"{_tickets(starts, 'new ')} {'starts' if starts == 1 else 'start'} too." if starts else ""
@@ -134,6 +136,8 @@ def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on:
     no = "What you agreed goes on. This isn't added." if yes else "Nothing starts. The talk goes on, and the plan stays."
     if moved:
         no = "Work that has begun goes on. The rest no longer starts on your earlier yes, as the plan has a new outcome."
+    if paused and yes and not moved:
+        no = "What you agreed stays paused. This isn't added."
     return [{"id": YES, "label": label, "detail": detail}, {"id": NO, "label": "Not now", "detail": no}]
 
 
