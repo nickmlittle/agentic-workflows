@@ -39,6 +39,7 @@ HERE = "127.0.0.1"
 WAIT = 20  # seconds, for something to change
 BIGGEST = 1_000_000  # bytes in a request
 LINGER = 1.0  # seconds, for one that's refused to stop sending
+LOOK_AGAIN = 60  # seconds, before opening Now looks at a project's epics once more
 # What a merge consists of, as its times are kept
 MERGE_PARTS = ("fetch", "setup", "main", "look at main", "push", "pull request", "github", "merge", "tidy")
 
@@ -71,6 +72,7 @@ TEXT, TEXTS, NUMBER, SWITCH, NAMED = "text", "a list of texts", "a number", "tru
 # What each request must have, and what it may have. Its name is the method's in `Requests`.
 GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "state": ({}, {}),
+    "now": ({}, {}),
     "conversation": ({"id": TEXT}, {"before": NUMBER, "most": NUMBER}),
     "changes": ({"after": NUMBER}, {}),
     "folders": ({}, {}),
@@ -91,6 +93,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {"set": TEXT, "key": TEXT}),
     "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT}),
     "stop": ({"conversation": TEXT}, {}),
+    "here": ({"at": TEXT}, {}),
     "take_back": ({"entry": TEXT}, {}),
     "seen": ({"conversation": TEXT, "place": NUMBER}, {}),
     "opened": ({"conversation": TEXT}, {}),
@@ -179,6 +182,9 @@ class Requests:
         self._prototypes = prototypes.Prototypes(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
         self._clears, self._making = None, threading.Lock()
+        self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
+        self._looks: list[threading.Thread] = []
+        self._stopping = threading.Event()
 
     def state(self) -> dict:
         problems = []
@@ -189,6 +195,47 @@ class Requests:
         state = self.store.state()
         state["projects"], problem = known.with_folders(state["projects"])
         return {**state, "problem": " ".join(filter(None, [*problems, problem]))}
+
+    def now(self) -> dict:
+        """All that Now shows. The page asks again when `changes` says something moved."""
+        from ae.service import now  # as `checks` below
+
+        answer = now.answer(self.store)
+        self._look_at_the_epics()
+        return answer
+
+    def here(self, at: str) -> dict:
+        return {"at": self.store.was_here(at)}
+
+    def _look_at_the_epics(self) -> None:
+        """In the background, as GitHub can be slow. What changed comes with `changes`, and a failed look is made up for
+        by a later one."""
+        from ae.service import streams
+        from ae.service.desk import tickets_of
+
+        def look(project: dict) -> None:
+            try:
+                streams.look(self.store, project["id"], tickets_of(project), self._stopping.is_set)
+            except Exception:
+                if not self.store.closed:
+                    traceback.print_exc()
+
+        with self._making:
+            self._looks = [one for one in self._looks if one.is_alive()]
+            for project in self.store.state()["projects"]:
+                due = self._looked.get(project["id"])
+                if due is None or time.monotonic() >= due + LOOK_AGAIN:
+                    self._looked[project["id"]] = time.monotonic()
+                    self._looks.append(threading.Thread(target=look, args=(project,), daemon=True))
+                    self._looks[-1].start()
+
+    def stop_looking(self) -> None:
+        """ae is ending: a look that's going asks no more, so that nobody behind it waits long."""
+        self._stopping.set()
+
+    def wait_for_looks(self) -> None:
+        for one in list(self._looks):
+            one.join()
 
     def conversation(self, id: str, before: int | None = None, most: int = 100) -> dict:
         return self.store.conversation(id, before, most)
@@ -660,6 +707,7 @@ class Server(ThreadingHTTPServer):
         with the store.
         """
         self.closed = True
+        self.requests.stop_looking()
         if self._thread.ident:
             self.shutdown()
             self._thread.join()

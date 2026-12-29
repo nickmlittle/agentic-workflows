@@ -386,6 +386,10 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """ALTER TABLE conversation ADD COLUMN once TEXT""",
         """CREATE UNIQUE INDEX conversation_once ON conversation (once)""",
     ),
+    (
+        # Up to when the owner has seen what was done, as Now showed it. No page is told.
+        """CREATE TABLE here (one INTEGER PRIMARY KEY CHECK (one = 1), seen TEXT NOT NULL)""",
+    ),
 )
 
 
