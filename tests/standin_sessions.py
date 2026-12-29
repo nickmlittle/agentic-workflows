@@ -428,6 +428,13 @@ class Claude(Agent):
         wanted = self.args[self.args.index("--permission-mode") + 1]
         return "default" if wanted == "auto" and (Path.home() / "no-auto").exists() else wanted
 
+    def do_web(self, address):
+        id, given = self.new("action"), {"url": address, "prompt": "x"}
+        self.uses(id, "WebFetch", given)
+        self.hooked("WebFetch", given, id)
+        answer = self.may("WebFetch", given, id, decision_reason="3 consecutive actions were blocked.")
+        self.used_it(id, answer.get("message", ""), bad=answer["behavior"] == "deny")
+
     in_a_row = 0  # blocked by its own judge
 
     def judged(self, id, command):

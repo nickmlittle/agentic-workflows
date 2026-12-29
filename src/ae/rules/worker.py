@@ -24,7 +24,7 @@ MOVES_A_BRANCH = (
 )
 # How a command goes to another folder, or has git work there.
 GOES_TO = re.compile(r"""
-    (?:(?<![\w./-])(?i:cd|pushd|chdir|sl|set-location(?:[ \t]+-(?:literal)?path)?)[ \t]+ | (?<!\S)(?:-C[ \t]+|(?:--git-dir|--work-tree)(?:=|[ \t]+)))
+    (?:(?<![\w./-])(?i:cd|pushd|chdir|sl|(?:set|push)-location(?:[ \t]+-(?:literal)?path)?)[ \t]+ | (?<!\S)(?:-C[ \t]+|(?:--git-dir|--work-tree)(?:=|[ \t]+)))
     (?:"([^"\n]+)" | '([^'\n]+)' | ([^\s;&|"'()]+))
 """, re.VERBOSE)
 MERGES_HERE = ("git merge *", "git -* merge *")  # into the branch it's on
@@ -298,7 +298,7 @@ If ae ever says that auto mode isn't on here, this counts from then on:
 NOT_JUDGED = (
     "You can't run that as it is, as Claude Code's auto mode isn't on here. Nothing was run. From now on ae goes by how a command is written, "
     "as your instructions say for that. So write it in a way that goes by itself, if there's one. If you need exactly this one, run it once "
-    "more, and the owner is asked.")
+    "more, and the owner is asked. Pages on the web are only there if the work was given the network.")
 NOT_MAIN = (
     "You can't do that yourself. It would change main or another branch, and ae does that once the owner has agreed. Nothing was run. Commit "
     "on the branch you're on, in your own folder.")

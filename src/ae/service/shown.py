@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import unicodedata
 from contextlib import suppress
 from fnmatch import fnmatchcase
@@ -74,7 +75,17 @@ def command(text: str, at: str, folders: Sequence[Path], powershell: bool = Fals
 def surely(text: str, at: str, folders: Sequence[Path], powershell: bool = False) -> str:
     """What a command would surely show, for one that's told no. Empty if there's nothing, or ae can't be sure."""
     found = shows.command(text, at, _Files(folders), powershell)
-    return _some(found.names) if found.names and found.sure else ""
+    names = found.names if found.plainly else [one for one in found.names if not _left_out(text, one)]
+    return _some(names) if names and found.sure else ""
+
+
+def _left_out(search: str, name: str) -> bool:
+    """Whether a search through folders doesn't open this one: `rg` leaves out what begins with a dot, and `grep` all but what it includes."""
+    last = name.rsplit("/", 1)[-1]
+    if re.match(r"\s*(?:cd [^;&|]+(?:&&|;)\s*)?rg\b", search):
+        return last.startswith(".") and not re.search(r"(?<!\S)(?:-\w*[u.]|--hidden|--no-ignore|--unrestricted|-g|--i?glob)", search)
+    includes = re.findall(r"--include[= ][\"']?([^\s\"']+)", search)
+    return bool(includes) and len(re.findall(r"\bgrep\b", search)) == 1 and not any(fnmatchcase(last, one) for one in includes)
 
 
 def reading(path: str, at: str, folders: Sequence[Path]) -> Held:

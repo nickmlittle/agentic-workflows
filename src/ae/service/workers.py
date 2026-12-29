@@ -28,6 +28,7 @@ from ae.settings import AUTO
 
 HOUR = 60 * 60
 DESIGN = "design.html"  # in its temporary folder
+DRIVE = re.compile(r"(?<![^\s\"'=;&|(<])/([A-Za-z])(?:/|(?![^\s\"';&|)]))")  # as Git Bash writes one at the beginning of a place: `/c/`
 REMINDERS = 2  # for one that ends its turn without a report
 
 # How it went. `sessions` has the ones for a limit and being signed out.
@@ -404,10 +405,12 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
 
     def refused(command: str, powershell: bool = False, begins: str = "") -> str:
         at = Path(begins or folder)
-        if worker.changes_main(command, lambda *places: _is_in_main(at, places, folder, shared[0])):
+        # Its places as this system has them, only for this look.
+        written = command.replace("\\", "/") if powershell else DRIVE.sub(r"\1:/", command) if WINDOWS else command
+        if worker.changes_main(written, lambda *places: _is_in_main(at, places, folder, shared[0])):
             return worker.NOT_MAIN
         # Not those in the home folder: the tool's own rules have them.
-        found = shown.surely(command, str(at), [*folders, *(one.parent for one in shared if one.name == ".git")], powershell)
+        found = shown.surely(written, str(at), [*folders, *(one.parent for one in shared if one.name == ".git")], powershell)
         return worker.stays_shut(found) if found else ""
 
     never = worker.never(job.role, job.merges)
@@ -430,8 +433,7 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True, j
 def _is_in_main(at: Path, places: Sequence[str], folder: Path, common: Path) -> bool:
     """Whether a shell in `at` that goes to these, one after another, is then in the project's main folder."""
     for place in places:
-        drive = re.match(r"/([A-Za-z])(?=/|$)", place) if WINDOWS else None  # as Git Bash writes it
-        at = at / (f"{drive[1]}:/{place[3:]}" if drive else place)
+        at = at / place
     at = at.resolve()
     return common.name == ".git" and folder not in (at, *at.parents) and common.parent in (at, *at.parents)
 
