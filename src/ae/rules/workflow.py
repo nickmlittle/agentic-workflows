@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import decisions
+from ae.rules import decisions, designs
 from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKIP, WORK, YES
 
 Row = Mapping[str, Any]
@@ -42,6 +42,8 @@ LOOK, MAIN, CHECKS, REVIEW, ANSWERS, MERGED = "look", "main", "checks", "review"
 NAMED = 5  # files, in a question
 TIDIED = ("yes", "kept")  # nothing more to do about its worktree
 TOLD = ("know", "changed")  # what a proposal tells the owner. Nothing is built from it.
+AS_OF = "as_of"  # how much had happened with a design as it was proposed to build it: see `designs.Idea`
+DRAWN = "drawn"  # designs that this was to be built from before, each by its talk and its name. The store adds that
 REPAIRS = 2  # in a row, before the owner is asked
 LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
 
@@ -269,7 +271,7 @@ def why_not_designed(asked: Row) -> str:
 
 def same_work(one: Row, other: Row, but: Sequence[str] = ()) -> bool:
     """Whether the same is built, whatever the owner is told with it."""
-    left_out = (*TOLD, *but)
+    left_out = (*TOLD, AS_OF, DRAWN, *but)
     return all(one.get(name) == other.get(name) for name in {*one, *other} if name not in left_out)
 
 
@@ -306,6 +308,12 @@ class Work:
     switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
     rips: Row | None = None  # the owner's press that lets everything through there: see `rip`
     idea_dropped: bool = False  # of designs that are there: nothing comes of them
+    idea: designs.Idea | None = None  # behind the design that it's built from, as it is now
+    drawn: Sequence[str] = ()  # designs for its ticket that it says nothing about, by their names. Only until it begins
+    # These are only looked at while a yes to it is still to come, or just came.
+    no_words: str = ""  # why no words of the owner's start it, whenever they were taken for a yes: see `Store._why_no_words`
+    unread: bool = False  # the owner wrote something about its design that the lead isn't done with
+    broken: bool = False  # its design didn't open the last time that the owner's page tried
 
     @property
     def stage(self) -> Row | None:
@@ -377,7 +385,8 @@ def about(work: Work, kind: str) -> dict[str, Any]:
     task = work.task
     this = {"task": task["id"], "version": task["version"]}
     if kind == WORK:
-        return {**this, **{name: task[name] for name in ("ticket", "title", "agreed", "workflow")}}
+        code = {"code": code_of(task)} if task["agreed"].get("design") else {}
+        return {**this, **{name: task[name] for name in ("ticket", "title", "agreed", "workflow")}, **code}
     if kind == SKIP:
         return {**this, "stage": work.stage["name"] if work.stage else None, "sha": work.sha}
     if kind == HELD:
@@ -409,7 +418,41 @@ def about(work: Work, kind: str) -> dict[str, Any]:
         "repaired": [{name: one[name] for name in ("main", "why", "files")} for one in _repaired(work)],
         # Files that may hold a secret, by their names.
         **({"secrets": secret} if (secret := _secrets(work)) else {}),
+        **({"design": {**{name: design[name] for name in ("set", "key", "name", "version", "one_of", "called", "look")}, "code": code_of(task)},
+            "differs": differs(work)} if (design := task["agreed"].get("design")) else {}),
     }
+
+
+def code_of(task: Row) -> str:
+    """What stands for the design that this is built from, with all the words."""
+    return designs.code(task["ticket"], task["title"], task["agreed"], (*TOLD, AS_OF, DRAWN))
+
+
+def differs(work: Work) -> list[dict[str, Any]]:
+    """What the agents say is other than in the design that it's built from. What was said before the last review can have been
+    put right since, or that reviewer can have missed it. ae can't tell, so it stays, marked as `earlier`."""
+    said = [(stage, report) for stage, report in _reports(work) if stage["version"] == work.task["version"] and report]
+    reviews = [place for place, (stage, _) in enumerate(said) if "review" in stage["plan"]["shows"]]
+    last = reviews[-1] if reviews else 0
+    now = [{"stage": stage["name"], "text": text} for stage, report in said[last:] for text in report.get("differs") or ()]
+    named = {one["text"] for one in now}
+    return now + [{"stage": stage["name"], "text": text, "earlier": True} for stage, report in said[:last]
+                  for text in report.get("differs") or () if text not in named]
+
+
+def _how_many_differ(found: Sequence[Row]) -> str:
+    now, earlier = (sum(bool(one.get("earlier")) is before for one in found) for before in (False, True))
+    if not found:
+        return "nothing differs from it."
+    things = lambda count: "1 thing" if count == 1 else f"{count} things"  # noqa: E731
+    before = f"{things(earlier)} did before the last review, which may have been put right since."
+    return before if not now else f"{things(now)} {'differs' if now == 1 else 'differ'} from it" + (f", and that {before}" if earlier else ".")
+
+
+def look_first(design: Row, claimed: Sequence[Row] = ()) -> str:
+    """What the owner should look at themselves. An agent can say that it looked, but ae can't tell, so they look all the same."""
+    how = "An agent says that it saw how it looks, and ae can't tell" if claimed else "No agent has seen how it looks"
+    return f"{how}. Look at this first: {'; '.join(one.rstrip('.') for one in design['look'])}."
 
 
 def _secrets(work: Work) -> list[Row]:
@@ -502,6 +545,8 @@ def _reviewed(work: Work) -> tuple[str | None, bool, list[str]]:
 
 def question(work: Work, kind: str) -> str:
     title = work.task["title"]
+    if kind == WORK and (design := work.task["agreed"].get("design")):
+        return f"Build {designs.which(design)}, for {title}?"
     if kind == WORK:
         return f"Start this work: {title}?"
     if kind == SKIP:
@@ -538,6 +583,8 @@ def question(work: Work, kind: str) -> str:
     if now["unchecked"]:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
+    if "design" in now:
+        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], now["seen"])]
     return " ".join(said)
 
 
@@ -545,6 +592,8 @@ def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, A
     """`ways` are the AI tools there are on this laptop: each with its model and effort, and what
     doesn't hold it."""
     no = {"id": NO, "label": "No"}
+    if kind == WORK and (design := work.task["agreed"].get("design")):
+        return [{"id": YES, "label": f"Build version {design['version']}"}, {"id": CHANGE, "label": "Change something first"}, {"id": NO, "label": "Not yet"}]
     if kind == WORK:
         return [{"id": YES, "label": "Yes, start it"}, {"id": CHANGE, "label": "Change something first"}, no]
     if kind == SKIP:
@@ -629,8 +678,13 @@ def _merges(work: Work) -> dict[str, str]:
 
 
 def _asked(work: Work, kind: str) -> Row | None:
-    """The last question of a kind, if it's about what the records say now."""
+    """The last question of a kind, if it's about what the records say now. What came of its design since is no part of
+    what was asked, and an answer from before that doesn't count either."""
+    if kind == WORK and why_not_this_design(work):
+        return None
     last = next((one for one in reversed(work.decisions) if one["kind"] == kind), None)
+    if kind == WORK and work.no_words and last and decisions.taken_for_yes(last):
+        return None
     return last if last and last["about"] == about(work, kind) else None
 
 
@@ -674,6 +728,40 @@ def approved(work: Work) -> bool:
     return is_design(work.task) or _chose(work, WORK) == YES
 
 
+def why_not_this_design(work: Work) -> str:
+    """Why no yes to this work counts, as something happened with its design since that was asked. It's only so until
+    building begins: what comes of the design later changes nothing for that."""
+    task, design = work.task, work.task["agreed"].get("design")
+    if is_design(task) or task["state"] != PROPOSED:
+        return ""
+    if not design:
+        return "" if not work.drawn else (
+            f"There are designs for this ticket: {', '.join(f'“{one}”' for one in work.drawn)}. Say in the talk which one you want, or that it's "
+            "built without them. You're asked about exactly that.")
+    if work.idea is None:
+        return "Its design isn't on record."
+    if work.idea.dropped:
+        return f"You dropped the idea behind “{design['name']}”, so it isn't built. Pick it up again first."
+    if work.broken:
+        return f"{designs.which(design)[0].upper()}{designs.which(design)[1:]} didn't open on your page, so it isn't built. Open it once more, or tell the lead."
+    if work.idea.happened == task["agreed"].get(AS_OF):
+        return ""
+    if work.idea.newest != design["version"]:
+        return (f"There's a version {work.idea.newest} of “{design['name']}” since this was asked, or a designer is at it. Take the one that you want, "
+                "and you're asked about exactly that.")
+    return ASKED_ANEW
+
+
+UNREAD = "The lead isn't done yet with what you wrote about this design. After that it goes on, or you're asked with it."
+CHANGED_JUST_NOW = "What was agreed changed just as someone was about to begin on it."  # they begin on what's agreed now
+ASKED_ANEW = "Something happened with its design since this was asked, so you're asked again."
+
+
+def is_asked_anew(work: Work) -> bool:
+    """Whether ae asks about the same design again by itself: it's the newest, and nobody is at another."""
+    return why_not_this_design(work) == ASKED_ANEW
+
+
 def why_not_ask(work: Work, kind: str) -> str:
     """Why the owner can't be asked this now. A question that's open and can't be, is withdrawn."""
     asked = _asked(work, kind)
@@ -688,6 +776,9 @@ def why_not_about(work: Work, kind: str) -> str:
     if kind == WORK:
         if work.task["state"] != PROPOSED:
             return "It has begun, or is over."
+        why = why_not_this_design(work)
+        if why and not is_asked_anew(work):
+            return why
         return "It was approved already." if approved(work) else ""
     if kind not in decisions.AES_OWN:
         return f"There's no such question: {kind}."
@@ -728,6 +819,8 @@ def _why_not_now(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if work.unread:
+        return UNREAD
     if why_not_here(work):
         return why_not_here(work)
     if not work.task["base"]:
@@ -760,6 +853,8 @@ def why_not_place(work: Work) -> str:
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
+    if work.unread:
+        return UNREAD
     if why_not_here(work):
         return why_not_here(work)
     if work.task["held"]:
@@ -1265,7 +1360,10 @@ def next_step(work: Work) -> Step:
         landing = last and last["role"] == AE and _unknown(work) == LOOK_AT_IT
         return Step(LOOK_AT_IT, name) if landing else Step(OWNER, name if task["base"] else None, OFF_HERE)
     if not approved(work):
-        return _ask(work, WORK, None)
+        waits = why_not_this_design(work)
+        return Step(OWNER, None, waits) if waits and not is_asked_anew(work) else _ask(work, WORK, None)
+    if work.unread:
+        return Step(OWNER, None, UNREAD)
     if not task["base"]:
         if task["held"]:
             return Step(OWNER, None, task["held"])
@@ -1320,6 +1418,8 @@ def _why_it_waits(work: Work) -> str:
         return held  # ae tried, and couldn't
     if at_limit(work) and now.do == START:
         return work.last["why"] or LIMIT_REACHED
+    if why_not_this_design(work):
+        return held
     if now.do != OWNER or not (work.task["base"] or held):  # one that's only proposed is the lead's to change
         return ""
     return now.why

@@ -15,10 +15,12 @@ each day.
 import copy
 import datetime
 import os
+import re
 import shutil
 import stat
 import sqlite3
 import threading
+from pathlib import Path
 
 import pytest
 from simulated_work import BUILT, FINE, PAGE, Bench, Several, drew
@@ -297,6 +299,26 @@ class Drawing(Killable):
         assert [one["what"] for one in self.store.news(self.chat)] == ["designs"]
 
 
+class FromDesign(Killable):
+    """It's built from a design. Every agent has exactly that one beside it, also once ae is there again."""
+
+    def begin(self, lands, github):  # noqa: F811
+        super().begin(lands, github)
+        self.wants_designs(3, title="Latches")
+        self.goes_on()
+        for one in self.store.news(self.chat):
+            self.store.heard_news(one["id"])
+        self.takes("B", name="Latches", title="The gate")
+
+    def does(self, session, text):
+        if self.at_work.going["role"] == "designer":
+            return super().does(session, text)
+        beside = Path(re.search(r"The design that this is built from is in `(.+?)`\.", text)[1])
+        assert beside.read_bytes() == designs_shown.read(self.store, self.sets[0]["id"], "B") and b"v1b.html" in beside.read_bytes()
+        assert "B of version 1 of “Latches”" in text or text.startswith("You were stopped in the middle")  # that one has it from before
+        super().does(session, text)
+
+
 class Three(Several, Killable):
     """Two in one project and one in another. The owner says yes to all that's asked, at once."""
 
@@ -428,7 +450,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    kind = Drawing if lands == "designs" else Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
+    kind = Drawing if lands == "designs" else FromDesign if lands == "from a design" else Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
     bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
@@ -488,6 +510,14 @@ def test_killed_at_any_moment_a_designers_work_is_there_once(lands, part, killab
     """There's less in it, so more of it is tried each day."""
     killable.begin(lands, None)
     tried(killable, github, min(EVERY, 8), part, lambda: killable.wants_designs(3), at_least=40)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("lands", ["from a design"])
+def test_killed_at_any_moment_exactly_the_chosen_design_is_built(lands, part, killable, github):  # noqa: F811
+    killable.begin(lands, None)
+    tried(killable, github, EVERY, part)
 
 
 @pytest.mark.slow

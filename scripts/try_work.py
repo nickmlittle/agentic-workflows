@@ -1,6 +1,6 @@
 """Has the real Claude Code build something small and Codex review it, in a made-up project.
 
-    uv run python scripts/try_work.py [--new] [--yes] [--designs] [--model NAME] [--effort NAME]
+    uv run python scripts/try_work.py [--new] [--yes] [--designs [--build]] [--model NAME] [--effort NAME]
 
 You talk to the lead here in the terminal, and answer what ae asks. It only uses what the page can
 ask the service for. It takes some of your allowance: `--model haiku` the least, for Claude Code.
@@ -22,6 +22,7 @@ What you type goes to the lead, but for these:
     --designs    tells the lead a thought instead, and has a real designer make designs to try. With --yes it
                  then has them changed, "B, but with how A shows the times", and drops the idea. At the end ae is closed and
                  opened again, to see that all of it is still there
+    --build      with --designs and --yes: you take the changed one instead of dropping it, and it's built and merged
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ FIRST = "The next tide is wrong in the afternoon. Please have ticket 1 built."
 THOUGHT = ("I'd like to see today's tides on my phone before I walk the dog. I can't picture it yet, and it could look quite "
            "different ways. Let me try three, please.")
 MIX = "B, but with how A shows the times."
+TAKE = "Take version 2"
 ENOUGH = "Let's forget the whole idea. I don't need it any more."
 MOST = 45 * 60  # seconds, with `--yes`
 HELD_AT_MOST = 3  # times that `--yes` lets it carry on
@@ -64,7 +66,7 @@ TICKET = ("The next tide is wrong in the afternoon",
 
 def main() -> int:
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("--new", "--yes", "--designs"):
+    for name in ("--new", "--yes", "--designs", "--build"):
         asked.add_argument(name, action="store_true")
     asked.add_argument("--model", default="auto")
     asked.add_argument("--effort", default="low")
@@ -88,7 +90,7 @@ def main() -> int:
     page.mkdir(exist_ok=True)
     (page / "index.html").write_text("There's no page here.", encoding="utf-8")
     with service.start(page, work.Team, PORT) as running:
-        talk = Talk(running.url, given.yes, given.designs)
+        talk = Talk(running.url, given.yes, given.designs, given.build)
         try:
             wrong = talk.goes_on(own / "projects" / "tide-tables")
         except (KeyboardInterrupt, EOFError):
@@ -127,12 +129,13 @@ def make_project(own: Path, model: str, effort: str) -> None:
 class Talk:
     """What a page would do, in words."""
 
-    def __init__(self, url: str, yes: bool, designs: bool = False) -> None:
+    def __init__(self, url: str, yes: bool, designs: bool = False, build: bool = False) -> None:
         self.at, self.key, self.yes, self.designs = urlsplit(url).netloc, url.split("#key=")[1], yes, designs
         self.asked: list[dict] = []  # what's open, in the order it was shown
         self.workers: dict[str, dict] = {}  # their conversations
         self.shown: set[str] = set()
         self.doing, self.held, self.began = "", 0, time.monotonic()
+        self.build = build
         self.looked, self.spoke, self.enough, self.wrong = [], 0.0, 0.0, 0  # with `--designs`
 
     def goes_on(self, repo: Path) -> int:
@@ -175,6 +178,14 @@ class Talk:
                     print("FAIL  the lead didn't drop the idea")
                     return 1
                 continue
+            chosen = next((one for one in tasks if one["agreed"].get("design")), None)
+            if chosen:
+                if chosen["state"] in ("done", "dropped") and (chosen["tidied"] or chosen["state"] != "done"):
+                    return self.wrong | self.built(chosen, repo)
+                if self.yes and time.monotonic() - self.began > MOST:
+                    print("It took too long.")
+                    return 1
+                continue
             if tasks and tasks[-1]["state"] in ("done", "dropped") and (tasks[-1]["tidied"] or tasks[-1]["state"] != "done"):
                 if not self.designs:
                     return self.ends(tasks[-1], repo)
@@ -195,7 +206,7 @@ class Talk:
         if not sets or not self.yes:
             return False
         key = "B" if len(sets[-1]["designs"]) > 1 else "A"
-        words = MIX if len(tasks) == 1 else ENOUGH
+        words = MIX if len(tasks) == 1 else TAKE if self.build else ENOUGH
         print(f"\nYou, with design {key} on the screen: {words}", flush=True)
         self.post("say", conversation=self.lead, text=words, once=words, set=sets[-1]["id"], key=key)
         self.spoke = time.monotonic()
@@ -203,9 +214,9 @@ class Talk:
         return True
 
     def asks_within(self) -> bool:
-        if time.monotonic() - self.spoke < 180:
+        if time.monotonic() - self.spoke < (600 if self.build else 180):  # it can propose a ticket first, and have work switched on
             return True
-        print("FAIL  the lead had nothing changed")
+        print("FAIL  the lead did nothing with that")
         return False
 
     def once(self, id: str, text: str) -> None:
@@ -290,6 +301,28 @@ class Talk:
         }
         minutes = (time.monotonic() - self.began) / 60
         print(f"\nAfter {minutes:.1f} minutes, with {len(tries)} agents:")
+        print(*(f"{'ok   ' if fine else 'FAIL '} {what}" for what, fine in right.items()), sep="\n")
+        return int(not all(right.values()))
+
+    def built(self, task: dict, repo: Path) -> int:
+        """Whether exactly the one that you said yes to was built."""
+        told, state = self.get(f"work?id={task['id']}"), self.get("state")
+        work, newest, its = told["work"], state["design_sets"][-1], task["agreed"]["design"]
+        yes = [one for one in work["decisions"] if one["kind"] == "work" and one["state"] == "answered"]
+        tries = [one for one in work["attempts"] if one["role"] != "ae"]
+        entries = {talk["attempt"]: self.get(f"conversation?id={talk['id']}")["entries"] for talk in self.workers.values()}
+        opened = [any("design.html" in one["text"] for one in entries.get(each["id"], ()) if one["kind"] == "activity") for each in tries]
+        merge = [one for one in work["decisions"] if one["kind"] == "merge"]
+        right = {
+            "it's built and merged": task["state"] == "done" and task["tidied"] == "yes",
+            "from version 2, as you wrote": (its["set"], its["version"]) == (newest["id"], 2),
+            "on your press for that one": bool(yes) and yes[-1]["about"]["agreed"]["design"] == its and not yes[-1]["outcome"].get("yes"),
+            "every agent opened the design": bool(opened) and all(opened),
+            "each said what differs": all(isinstance((one["said"] or {}).get("differs"), list) for one in tries if one["state"] == "finished"),
+            "you were told what to look at": bool(merge) and "No agent has seen how it looks." in merge[-1]["question"],
+        }
+        print("\nStill loose:", *(f"  {one['what']} {one['pick']}" for one in its["loose"]), "Differs:", *(f"  {one['text']}" for one in merge[-1]["about"]["differs"] if merge), sep="\n")
+        print(f"\nAfter {(time.monotonic() - self.began) / 60:.1f} minutes, with {len(tries)} agents:")
         print(*(f"{'ok   ' if fine else 'FAIL '} {what}" for what, fine in right.items()), sep="\n")
         return int(not all(right.values()))
 

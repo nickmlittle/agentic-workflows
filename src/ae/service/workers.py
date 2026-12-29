@@ -13,19 +13,20 @@ import threading
 import time
 import traceback
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from ae import process, sessions, settings
 from ae.errors import AeError
-from ae.rules import secrets, worker
+from ae.rules import going, secrets, worker
 from ae.service import shut
 from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
 
 HOUR = 60 * 60
+DESIGN = "design.html"  # in its temporary folder
 REMINDERS = 2  # for one that ends its turn without a report
 
 # How it went. `sessions` has the ones for a limit and being signed out.
@@ -74,6 +75,7 @@ class Job:
     ticks: Callable[[Mapping[str, Any]], str] | None = None  # hears of each finding that a builder is done with
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
+    design: bytes = b""  # the page that the work is built from, exactly as the owner said yes to it. It gets a copy to read
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class Worker:
         self._new = threading.Condition(self._lock)
         self._session: sessions.Session | None = None
         self._id = job.session
+        self._first = job.asked  # what it's told as it begins
         self._report: dict[str, Any] = {}
         self._reminded = 0
         self._listens = True  # to its session
@@ -207,13 +210,18 @@ class Worker:
     def _run(self, temporary: Path) -> Outcome:
         job, tool = self.job, self._tool(self.job.tool)
         gets = [sessions.Tool(
-            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role),
+            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design)),
             self._reports, "report", "summary")]
         if job.ticks:
             gets.append(sessions.Tool(
                 "tick", "Say that you're done with one of the findings you were given, right after you are. Then go on.",
                 worker.TICK, job.ticks, "ticks", "finding"))
         start = _start(job, temporary, *gets)
+        if job.design:
+            its = temporary.resolve() / DESIGN  # each try has a copy of its own, so no agent before it can have changed this one
+            its.write_bytes(job.design)
+            start = replace(start, limits=replace(start.limits, may_read=(*start.limits.may_read, its)))
+            self._first = f"{job.asked}\n\n{going.where_design_is(str(its))}"
         with self._lock:
             if self._ending:
                 return Outcome(self._ending, self._why, session=self._id)
@@ -246,7 +254,7 @@ class Worker:
                 # Not before, so that whoever keeps this knows the conversation first.
                 sent = True
                 with suppress(sessions.Over):  # it was stopped just now
-                    session.send(self.job.asked)
+                    session.send(self._first)
             if isinstance(event, sessions.TurnEnded):
                 self._turn_ended(session, event)
             elif isinstance(event, sessions.Ended):
@@ -283,7 +291,7 @@ class Worker:
             self._end(FAILED, event.why or "It didn't say why.")
 
     def _reports(self, given: Mapping[str, Any]) -> str:
-        found, wrong = worker.read(self.job.role, given, len(self.job.makes))
+        found, wrong = worker.read(self.job.role, given, len(self.job.makes), bool(self.job.design))
         if wrong:
             raise AeError(f"ae can't read this report: {'; '.join(wrong)}.", "Put that right, and call it again.")
         with self._lock:

@@ -1,6 +1,8 @@
 // What the page makes of the sets of designs that ae keeps, and of the one word it takes from a design. It touches
 // nothing: no page, no network and no clock.
 
+import { fromDesign } from './rules.js';
+
 const NUM = ['None', 'One', 'Two', 'Three'];
 const num = (n) => NUM[n] || String(n); // there can be more from before
 const WORDS = 300; // letters
@@ -31,6 +33,17 @@ export function talked(list, set, nameOf) {
   const after = list.slice(mine + 1), end = after.findIndex((one) => one.k === 'me');
   return [list[mine], ...(end < 0 ? after : after.slice(0, end)).filter((one) => ['lead', 'ask'].includes(one.k))];
 }
+
+/** The open questions whether to build a design of this idea, whichever version they're about. There can be one for each ticket. */
+export const asksToBuild = (decisions, set, setOf) => [...decisions].filter((one) => { const its = one.state === 'open' && fromDesign(one); return its && its.name === set.name && setOf(its.set)?.conversation === set.conversation; });
+/** The one that they came to look at, or else one about the design `at` which they are, or else the last one. */
+export const askedToBuild = (asks, at) => asks.find((one) => one.id === at?.decision) || asks.findLast((one) => at && isThis(fromDesign(one), { id: at.set }, at.key)) || asks.at(-1) || null;
+/** The work that's built from a design of this idea, the last one of them. `begun` says whether it's one that has begun, or one that nobody began yet. */
+export const builtFrom = (tasks, set, setOf, begun) => [...tasks].findLast((one) => { const its = one.agreed.design; return its && one.state !== 'dropped' && begun === Boolean(one.base) && its.name === set.name && setOf(its.set)?.conversation === set.conversation; }) || null;
+/** Whether it's exactly this one. */
+export const isThis = (design, set, key) => Boolean(design) && design.set === set.id && design.key === key;
+/** What the button says that tells the lead which one they want. It builds nothing. */
+export const taking = (set, key, last) => `Take ${set.designs.length > 1 ? key : `version ${set.version}`}${set === last ? '' : set.designs.length > 1 ? ` of version ${set.version} after all` : ' after all'}`;
 
 /** What a set comes down to: how many there are to try. `bad` is how many don't open. */
 export function toTry(set, bad = 0) {

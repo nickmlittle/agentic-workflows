@@ -252,7 +252,19 @@ class Bench:
         number = sum(one["kind"] == "review" and one["passed"] for one in self.at_work.evidence)
         self.reports(session, {**FINE, "findings": self.finds[number] if number < len(self.finds) else []})
 
+    def takes(self, key="A", version=1, name="The gate", ticket=None, loose=(), title="", **more):
+        """The owner wants that one, and the lead puts it to them. Nothing is built before they press."""
+        agreed = {**AGREED, **more}
+        switched_on(self.store, self.chat, agreed)
+        ticket = ticket or self.tickets.new(tickets.Draft(title or name)).id
+        agreed |= self.store.to_build(self.chat, name, version, key, loose)
+        self.task = self.store.propose(self.chat, ticket=ticket, title=title or name, agreed=agreed, agents=AGENTS)["id"]
+        return self.task
+
     def reports(self, session, report):
+        form = next(one for one in session.start.tools if one.name == "report").takes["properties"]
+        if "differs" in form:  # it's built from a design
+            report = {"differs": ["The latch is grey. The project has no blue."], **report}
         worked, told = session.uses("report", **report)
         assert worked, told
         session.says(report["summary"])

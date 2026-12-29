@@ -1391,6 +1391,10 @@ svg.bar .of { fill: var(--fill); }
 #sdo p { flex: 1 1 14ch; }
 #sdo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; font: var(--small); }
 #sdock .solid { min-height: 40px; }
+#sdock .do { margin: 0; }
+#sdo .next_ { flex-basis: 100%; color: var(--quiet); }
+#below { margin: 0 0 9px; font: var(--small); }
+#below .plain { min-height: 24px; font: inherit; }
 #sdo:not([hidden]) + #tline { margin-top: 9px; }
 #tline { display: flex; align-items: flex-end; gap: 1ch; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--deep); }
 #tline[hidden] { display: none; }
@@ -1410,7 +1414,9 @@ svg.bar .of { fill: var(--fill); }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
 .vers select { width: auto; min-height: 36px; font-size: 14px; }
-.col { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.col { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.takes { grid-row: 3; margin-top: 8px; text-align: center; }
+.takes .solid { min-height: 40px; }
 .colhead { min-height: 46px; margin-bottom: 8px; overflow-wrap: anywhere; }
 .colhead small { display: block; color: var(--quiet); font: var(--small); }
 .cell { grid-row: 2; display: grid; place-items: start center; min-width: 0; min-height: 0; }
@@ -1426,6 +1432,14 @@ svg.bar .of { fill: var(--fill); }
 .shutdown .solid { font-size: 14px; }
 .mat:has(> .screen > .shutdown:not([hidden])) { background: var(--fill); color: var(--ink); }
 .mat:has(> .screen > .shutdown:not([hidden])) figcaption :focus-visible { outline-color: var(--ink); }
+/* What they say yes to: more to read, so it's wider */
+#trying[data-st="sign"] { grid-template-columns: minmax(0, 1fr) 452px; }
+#trying[data-st="sign"] #sdo > p { flex-basis: 100%; }
+#trying[data-st="sign"] .from { margin: 0 0 12px; }
+#trying[data-st="sign"] .talked { margin-top: 14px; }
+.loose b { font-weight: 700; }
+.loose small { display: block; color: var(--quiet); font: var(--small); }
+.loose + .muted { margin-top: 6px; }
 #trying[data-whole="true"] { grid-template-columns: minmax(0, 1fr); }
 #trying[data-whole="true"] #side { display: none; }
 /* Side by side needs the width, so what's said about them goes below */
@@ -1433,19 +1447,23 @@ svg.bar .of { fill: var(--fill); }
 #trying[data-way="2"] #side { grid-column: 1; grid-row: 4; max-height: 38dvh; border: 0; border-top: 1px solid var(--fill); }
 #trying[data-way="2"][data-sheet="false"] #about { display: none; }
 #trying[data-way="2"] #sdock { padding-inline: var(--gutter); }
-@media (max-width: 1099px) { #trying { grid-template-columns: minmax(0, 1fr) 320px; } #tools .long, #tryof { display: none; } }
+@media (max-width: 1099px) { #trying { grid-template-columns: minmax(0, 1fr) 320px; } #trying[data-st="sign"] { grid-template-columns: minmax(0, 1fr) 380px; } #tools .long, #tryof { display: none; } }
 @media (max-width: 699px) {
   .trio, .trio.n1 { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .card, .trio.n1 .card { grid-template-columns: 104px minmax(0, 1fr); gap: 12px; }
   .thumb { height: 116px; border-width: 4px; }
   .thumb iframe, .trio.n1 .thumb iframe { height: 450px; transform: scale(.247); }
-  #trying { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  #trying, #trying[data-st="sign"] { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   #tryhead { gap: 0 1ch; min-height: 48px; } #tryback { min-height: 44px; } #tryname { font-size: 15px; } #trystate { display: none; }
   #tools { flex-wrap: nowrap; gap: 6px 8px; min-height: 50px; padding-inline: 8px; overflow-x: auto; scrollbar-width: none; } #tools > * { flex: none; }
   .seg button { min-height: 38px; padding: 0 9px; } .wholebtn { display: none; } .vers select { min-height: 44px; font-size: 16px; padding: 0 4px; }
   #stage { padding: 0 6px 6px; } .mat { padding: 0 5px 5px; border-radius: 9px; } .mat figcaption { min-height: 44px; } .mat figcaption button { min-height: 44px; }
   #side { grid-column: 1; grid-row: 4; border: 0; border-top: 1px solid var(--line); } #about { max-height: 40dvh; padding: 13px 14px 16px; } #sdock { padding: 9px 10px 10px; } #sdock .solid { min-height: 44px; }
-  #trying[data-sheet="false"] #about { display: none; }
+  #trying[data-sheet="false"]:not([data-st="sign"]) #about, #trying[data-st="sign"][data-tab="design"] #about { display: none; }
+  /* One thing at a time: what it says, or the design */
+  #trying[data-st="sign"] #sdo .do { flex: 1 1 100%; } #trying[data-st="sign"] #sdo .do .solid { flex: 1 1 auto; } #sdo p .plain { min-height: 44px; margin-block: -10px; }
+  #trying[data-st="sign"][data-tab="read"] #stage { display: none; } #trying[data-st="sign"][data-tab="read"] #side { grid-row: 3 / 5; } #trying[data-st="sign"][data-tab="read"] #about { max-height: none; }
+  #sdo .next_ { display: none; } #below .plain { min-height: 44px; } #about .plain { min-height: 44px; }
   .sets > li { padding: 11px 0; } #about :is(.stand, .more_) .plain { min-height: 44px; }
   #tline button { min-height: 44px; margin-block: -10px; } #tsay { font-size: 16px; }
 }

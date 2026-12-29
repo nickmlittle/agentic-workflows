@@ -84,6 +84,9 @@ TOGETHER = {"type": "array", "description": "Only if you were given a numbered l
                     "of": {"type": "array", "items": TEXT, "description": "The numbers that it's about"}}}}
 SEEN = {"type": "string", "description": "Only if you looked at it on a screen, as someone who uses it would: what you "
         "looked at. Leave it out if you didn't"}
+DIFFERS = {"type": "array", "items": TEXT, "description":
+           "What's other than in the design that it's built from, each in one sentence with why. The owner sees these before it's merged. Empty only if "
+           "there's nothing"}
 REPORTS = {
     BUILDER: {
         "summary": {"type": "string", "description": "What you changed and why, in a few sentences"},
@@ -338,16 +341,17 @@ def _is_here(word: str) -> bool:
     return word[0] not in "/~" and ":" not in word and ".." not in word.split("/")
 
 
-def form(role: str) -> dict[str, Any]:
-    """What `report` takes, as a JSON Schema."""
-    return {"type": "object", "properties": REPORTS[role], "required": list(NEEDED[role])}
+def form(role: str, from_design: bool = False) -> dict[str, Any]:
+    """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose."""
+    more = {"differs": DIFFERS} if from_design else {}
+    return {"type": "object", "properties": {**REPORTS[role], **more}, "required": [*NEEDED[role], *more]}
 
 
-def read(role: str, given: Mapping[str, Any], count: int = 0) -> tuple[dict[str, Any], tuple[str, ...]]:
+def read(role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False) -> tuple[dict[str, Any], tuple[str, ...]]:
     """The report, and what's wrong with it. It's the agent's word, which proves nothing. `count` is how many designs
     a designer was asked for."""
     wrong: list[str] = []
-    found = _read(form(role), given, "", wrong)
+    found = _read(form(role, from_design), given, "", wrong)
     if not wrong and not found["summary"]:
         wrong.append("summary is empty")
     if not wrong and role == DESIGNER and found["finished"]:

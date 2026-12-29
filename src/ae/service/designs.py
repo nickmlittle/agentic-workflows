@@ -42,7 +42,7 @@ def take(
     """
     _refuse(rules.why_not(name, version, commit, designs, pick, says))
     main = shut.main_of(Path(folder))
-    if not main or not any(_same(main, one) for one in _folders(store, conversation)):
+    if not main or not any(same(main, one) for one in _folders(store, conversation)):
         raise AeError(f"{folder} isn't a checkout of one of this project's repos.")
     if not _has(main, commit):
         raise AeError(f"Commit {commit[:7]} isn't in {main.name}.", "Commit the designs first.")
@@ -99,7 +99,7 @@ def _folders(store: Store, conversation: str) -> list[Path]:
     return [Path(one["path"]) for one in with_folders([project])[0][0]["folders"] if one["repository"]]
 
 
-def _same(one: Path, other: Path) -> bool:
+def same(one: Path, other: Path) -> bool:
     try:
         return os.path.samefile(one, other)
     except OSError:

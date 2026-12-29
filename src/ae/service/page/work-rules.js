@@ -3,7 +3,7 @@
 // `work` here is what `GET work` tells, with what's on record beside what comes next. ✓ is only for
 // what ae saw itself. What an agent says is shown as that, and what nobody looked at has a ?.
 
-import { items, many, oneLine, onYour } from './rules.js';
+import { fromDesign, items, many, oneLine, onYour, which } from './rules.js';
 
 const AE_STOPPED = 'ae stopped'; // likewise, when it was stopped as it should: if it was killed, the try is `lost`
 export const STOPPED_BY_YOU = 'You stopped it.'; // as the engine says it, see `ae.service.work`
@@ -82,7 +82,7 @@ export function findingsOf(work, stage) {
 }
 function cameOfIt(work, stage) {
   if (isDesign(work)) return `${first(NUMBERS[work.task.agreed.count])} to try, in the talk`;
-  if (stage.plan.role === 'ae') return ({ yes: 'Merged and tidied up', '': 'Merged. Tidying up', kept: 'Merged. You kept its folder' }[work.task.tidied] || 'Merged. One thing isn\'t tidied up').replace('Merged', byItself(work) ? 'Merged by itself' : 'Merged');
+  if (stage.plan.role === 'ae') return ({ yes: 'Merged and tidied up', '': 'Merged. Tidying up', kept: 'Merged. You kept its folder' }[work.task.tidied] || 'Merged. One thing isn\'t tidied up').replace('Merged', byItself(work) ? 'Merged by itself' : 'Merged') + (toLookAt(work).length ? '. Look at it yourself' : '');
   const list = findingsOf(work, stage);
   if (reviews(stage)) return list.length ? `Found ${many(list.length, 'thing')}. ${list.filter((one) => one.weight === 'must fix').length} must be fixed` : 'Found nothing to fix';
   const count = (state) => list.filter((one) => one.state === state).length;
@@ -144,6 +144,16 @@ export function checked(work, stage) {
   if (there && !there.passed) add('!', oneLine(there.data.why || 'Not everything is committed.'));
   if (there?.passed && done) add('✓', `Everything is in commit ${short(stage.sha)}`);
   return list;
+}
+/** What the owner should look at now that it's merged, as they weren't asked before it. An agent can say that it looked, but ae can't tell. */
+export const toLookAt = (work) => { const its = work.task.agreed.design; return its && work.task.state === 'done' && byItself(work) ? its.look : []; };
+/** Whether an agent says that it saw it on a screen. */
+export const isClaimed = (work) => work.stages.some((one) => one.version === work.task.version && reportOf(work, one).seen?.trim());
+/** What the agents say differs from the design: from the last review on, and with `earlier` what was said before that. As `workflow.differs`. */
+export function differsIn(work, earlier = false) {
+  const all = work.stages.filter((one) => one.version === work.task.version), last = all.findLastIndex(reviews);
+  const said = (from) => from.flatMap((stage) => (reportOf(work, stage).differs || []).map((text) => ({ stage: stage.name, text }))), now = said(all.slice(Math.max(last, 0)));
+  return together(work, earlier ? said(all.slice(0, Math.max(last, 0))).filter((one) => !now.some((each) => each.text === one.text)) : now, false);
 }
 /** The same for the last stage, once it was approved. */
 export function landed(work) {
@@ -463,7 +473,7 @@ export const whoAsks = (decision, attempt) => (attempt ? `the ${attempt.role}` :
 /** The question in one line. */
 export function headOf(decision, work, tools) {
   const { kind, about } = decision;
-  if (kind === 'work') return `Build "${about.title}"?`;
+  if (kind === 'work') return fromDesign(decision) ? `Build ${which(fromDesign(decision))} of "${fromDesign(decision).name}"?` : `Build "${about.title}"?`;
   if (kind === 'merge') return about.fits ? `Merge "${work?.task.title ?? ''}"?` : `"${work?.task.title ?? ''}" can't be merged as it is`;
   if (kind === 'folder') return 'Its folder is still there';
   if (kind === 'held' && work) return heldHead(decision, work, tools);
@@ -551,7 +561,7 @@ export function mergeAsks(decision, work) {
   if (!read) nobody.push({ head: 'The last changes.', text: about.reviewed ? `No reviewer has read what came after ${short(about.reviewed)}.` : 'No reviewer has read it.' });
   if (!works) nobody.push({ head: 'Whether it works.', text: about.checked ? 'The checks haven\'t passed for this commit.' : 'This project has no checks, so ae checked nothing.' });
   for (const name of about.skipped || []) nobody.push({ head: `The ${name}.`, text: 'You said that it can be skipped.' });
-  if (!about.seen?.length) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
+  if (!about.seen?.length && !about.design) nobody.push({ head: 'How it looks.', text: 'Nobody has seen it on a screen.' });
   if (about.leaves_out) nobody.push({ head: 'What the checks leave out.', text: about.leaves_out });
   nobody.push(...together(work, about.unchecked || []));
   const secret = [false, true].map((gone) => [gone, (about.secrets || []).filter((one) => one.gone === gone).map((one) => one.name)]).filter(([, names]) => names.length)
@@ -571,6 +581,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
+    design: about.design || null, look: about.design ? about.design.look : [], differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
     sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
@@ -584,9 +595,9 @@ export const byline = (stage) => `the ${stage && reviews(stage) ? small(nameOf(s
 /** What nobody checked, by what it's about. The last reviewer says which remarks belong together, by the numbers it was
  *  given: those of the stages before it, and then its own. That's an agent's word, so whatever it leaves out, gets wrong or
  *  names twice makes no difference to this: each remark is there exactly once, with who said it. */
-function together(work, all) {
+function together(work, all, readers = true) {
   const at = (name) => work.stages.findIndex((one) => one.name === name), left = new Set(all), points = [];
-  const read = work.stages.findLast((one) => reviews(one) && one.state === 'done' && reportOf(work, one).together?.length);
+  const read = readers && work.stages.findLast((one) => reviews(one) && one.state === 'done' && reportOf(work, one).together?.length); // it only puts what nobody checked together
   const numbered = read ? [...all.filter((one) => at(one.stage) < at(read.name)), ...all.filter((one) => one.stage === read.name)] : [];
   const said = (list) => list.map((one) => { const stage = work.stages[at(one.stage)]; return { by: byline(stage), at: !stage || reviews(stage) || stage.name === 'build' ? '' : `at ${theStage(stage)}`, text: one.text }; });
   const take = (list) => { const texts = list.map((one) => one.text), whole = all.filter((one) => left.has(one) && texts.includes(one.text)); whole.forEach((one) => left.delete(one)); return said(whole); };
@@ -610,7 +621,7 @@ const reportOf = (work, stage) => triesOf(work, stage).findLast((one) => one.sta
 export function result(decision, work) {
   const { kind, state, about, why } = decision, id = decision.choices?.[0], sha = short(about.sha);
   if (state === 'withdrawn') return `No longer asked. ${why}`;
-  if (kind === 'work') return onYour(decision) ? `Started ${onYour(decision)}` : id === 'yes' ? (decision.words ? 'You approved it. Everyone who works on it gets what you wrote.' : 'You approved it.') : id === 'no' ? 'Not now. Nothing was started, and the ticket stays as it is.' : 'You wanted something changed first. Nothing was started.';
+  if (kind === 'work') return onYour(decision) ? `Started ${onYour(decision)}` : id === 'yes' ? (fromDesign(decision) ? `You said yes to ${which(fromDesign(decision))}, and only to that.` : decision.words ? 'You approved it. Everyone who works on it gets what you wrote.' : 'You approved it.') : id === 'no' ? 'Not now. Nothing was started, and the ticket stays as it is.' : 'You wanted something changed first. Nothing was started.';
   if (kind === 'merge') {
     if (said(decision)) return `You said yes to ${sha}, and only to that.${work && isUnused(decision, work) ? ` It wasn't used: ${work.task.agreed.into} had moved, so ${sha} was no longer what would go in.` : ''}`;
     return { no: 'Not merged. It waits, and nothing is thrown away.', round: 'Not merged yet. A new reviewer reads it first, and then you\'re asked again.', first: 'Not merged. What you wrote comes first, and then you\'re asked again.' }[id] || 'Not merged.';

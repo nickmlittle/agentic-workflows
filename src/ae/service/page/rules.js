@@ -59,9 +59,10 @@ export function items(entries, decisions, working = false) {
 }
 
 /** The pieces of work that the owner is asked about in one question with this one, in the order they were proposed. None if it's
- *  asked by itself. Each is still answered for itself, as a yes is only for exactly that. */
+ *  asked by itself. Each is still answered for itself, as a yes is only for exactly that. One that's built from a design is
+ *  always asked by itself, beside that design. */
 export function inOne(decision, decisions) {
-  const together = decision.state === 'open' && decision.outcome?.together, all = together ? [...decisions].filter((one) => one?.state === 'open' && one.outcome?.together === together) : [];
+  const together = decision.state === 'open' && decision.outcome?.together, all = together && !fromDesign(decision) ? [...decisions].filter((one) => one?.state === 'open' && one.outcome?.together === together && !fromDesign(one)) : [];
   return all.length > 1 ? all.sort((a, b) => Number(a.about.ticket) - Number(b.about.ticket) || a.asked.localeCompare(b.asked)) : [];
 }
 
@@ -72,9 +73,14 @@ const short = (text, most) => { const all = [...inOneLine(text)]; return all.len
 
 /** Whether two proposals are for the same work, whoever does it. */
 export function sameProposal(one, other) {
-  const said = ({ about: { title, agreed } }) => JSON.stringify([title, Object.entries(agreed).filter(([name]) => !['network', 'changed'].includes(name)).sort()]);
+  const said = ({ about: { title, agreed } }) => JSON.stringify([title, Object.entries(agreed).filter(([name]) => !['network', 'changed', 'as_of', 'drawn'].includes(name)).sort()]);
   return said(one) === said(other);
 }
+
+/** The one design that this work is built from, as the owner is asked about it. */
+export const fromDesign = (decision) => (decision?.kind === 'work' && decision.about.agreed?.design) || null;
+/** Such as "B of version 1", or only the version if it's the only one there. */
+export const which = ({ key, version, one_of: all }) => `${all > 1 ? `${key} of ` : ''}version ${version}`;
 
 /** The last thing that needs the owner. */
 export const open = (list) => list.findLast((it) => it.decision?.state === 'open');

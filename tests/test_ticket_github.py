@@ -5,7 +5,7 @@ from contracts import StoreContract
 from fake_github import REPO, FakeGitHub
 
 from ae import process, tickets
-from ae.errors import AeError
+from ae.errors import AeError, MadeInPart
 from ae.settings import ProjectSettings, load_project
 
 CHOSEN = ProjectSettings(tickets="github", tickets_repo=REPO)
@@ -328,8 +328,9 @@ def test_a_ticket_made_but_not_linked_is_reported_with_its_number(store, github)
     github.add("Epic")
     github.broken["addSubIssue"] = "HTTP 502"
 
-    with pytest.raises(AeError, match="Ticket 2 was made") as error:
+    with pytest.raises(MadeInPart, match="Ticket 2 was made") as error:
         store.new(tickets.Draft(title="One", parent="1"))
+    assert error.value.made == "2"  # whoever asked keeps it
 
     assert "HTTP 502" in str(error.value)
     assert "again" in error.value.next_step

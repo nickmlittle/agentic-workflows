@@ -137,7 +137,7 @@ async function send(words) {
   ui.stuck = true; ui.news = 0;
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
 }
-const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind)); // an answer to the question that's open
+const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind) && !rules.fromDesign(p.asks.decision)); // an answer to the question that's open
 /** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent: `then` gets its id. With the same `once` it's the same message, however often it's sent. */
 async function sendFrom(id, words, { set, key }, once, then) {
   const p = look(id), typed = words.trim();
@@ -358,7 +358,7 @@ function drawSet(it, p) {
   const { decision } = it, set = rules.set(decision), on = ticks(decision), open = set.state === 'open', busy = p.working || Boolean(ui.down);
   const result = (row) => (row.res === 'made' ? ['✓', '', ''] : row.res === 'failed' ? ['!', 'bad', ` · not made, ${row.problem.replace(/\.$/, '')}`] : row.res ? ['', '', ''] : ['-', '', ' · left as it was']);
   const line = (row) => { const [mark, cls, words] = result(row); return [h('span', { class: `box mark ${cls}`, 'aria-hidden': 'true' }, ' ', mark || spin()), h('span', { class: 'what' }, h('b', {}, row.what), ` ${row.title}`, h('span', { class: `res ${cls}` }, words, row.made.length > 0 && ` · it's ${row.made.join(', ')}`))]; };
-  const list = h('ul', { class: 'changes' }, set.rows.map((row) => h('li', { class: open ? (on.has(row.id) ? '' : 'off') : row.chosen ? '' : 'off' }, open ? tickBox(decision, row.id, h('b', {}, row.what), ` ${row.title}`) : line(row), h('div', { class: 'rest' }, opens(`${it.id}${row.id}+`, row.why, 'Exact change', h('dl', { class: 'was' }, h('dt', {}, 'Now'), h('dd', {}, row.now), h('dt', {}, 'Then'), h('dd', {}, row.then)))))));
+  const list = h('ul', { class: 'changes' }, set.rows.map((row) => h('li', { class: open ? (on.has(row.id) ? '' : 'off') : row.chosen ? '' : 'off' }, open ? tickBox(decision, row.id, h('b', {}, row.what), ` ${row.title}`) : line(row), row.designs && h('div', { class: 'rest' }, row.designs === 'none' ? `Not for the designs there are: ${row.beside.map((one) => `"${one}"`).join(', ')}.` : `For the designs "${row.designs}".`), h('div', { class: 'rest' }, opens(`${it.id}${row.id}+`, row.why, 'Exact change', h('dl', { class: 'was' }, h('dt', {}, 'Now'), h('dd', {}, row.now), h('dt', {}, 'Then'), h('dd', {}, row.then)))))));
   const all = set.rows.length;
   if (open) return h('div', { class: 'ask', role: 'group', 'aria-label': set.name }, marked('●', 'you', h('h3', {}, `${set.name}: ${many(all, 'ticket change')}`), h('div', { class: 'body' }, set.why && h('p', { class: 'prose' }, set.why), list, h('div', { class: 'do' }, button(!on.size ? 'Nothing is ticked' : on.size === all ? (all === 1 ? 'Approve it' : `Approve all ${all}`) : `Approve ${on.size}, leave ${all - on.size}`, () => answer(decision, set.rows.map((row) => row.id).filter((id) => on.has(id))), 'solid yes', { disabled: !on.size || busy, 'data-f': `${decision.id}yes` }), button('None of them', () => answer(decision, []), 'solid', { disabled: Boolean(ui.down) })), h('p', { class: 'muted' }, 'Or say what to change, such as "leave out 12". Only what you approve is made.'))));
   if (set.state === 'none') return marked('-', '', opens(it.id, `${set.name}: none of them. Nothing changed`, 'Show', list));
@@ -638,7 +638,7 @@ settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, n
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
-work.begin({ rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
+work.begin({ goDesign, rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();
 api.onKey(() => { ui.ready = false; listen(); });
 changed();

@@ -67,6 +67,9 @@ class Runner:
         """What the owner should know of it before they say yes, as it is now."""
         return {}
 
+    def tried_design(self, set: str) -> None:
+        """The owner's page opened one, or tried to. What waits to be built can go by that."""
+
     def unopened(self, conversation: str) -> None:
         """A design in this talk doesn't open on the owner's page. That's on record, for its lead to hear."""
 

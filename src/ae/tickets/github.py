@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterator
 
 from ae import files, process, tickets
-from ae.errors import AeError
+from ae.errors import AeError, MadeInPart
 from ae.settings import ProjectSettings, data_dir
 
 NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
@@ -222,9 +222,10 @@ class GitHubIssues(tickets.Store):
             if draft.status == "done":
                 self._write("PATCH", f"/{ticket}", {"state": "closed"})
         except AeError as error:
-            raise AeError(
+            raise MadeInPart(
                 f"Ticket {ticket} was made, but something after that failed: {error}",
                 f"Don't make it again. See what's missing with `ae ticket show {ticket}`.",
+                ticket,
             ) from error
         return tickets.Ticket(**{**vars(draft), "text": text, "touches": touches}, id=ticket)
 

@@ -7,6 +7,7 @@ from team_tools import GATE, chat, office, on  # noqa: F401
 from test_lead_starts import rips, says
 
 from ae.rules import designs, lead, rip, workflow
+from ae.service import designs as designs_shown
 from ae.service import leads as leads_file
 
 pytestmark = pytest.mark.git
@@ -82,7 +83,9 @@ def test_for_a_ticket_it_can_still_be_proposed_to_build_that(office, chat, on): 
     (task,) = office.store.tasks()
     assert task["ticket"] == "1" and workflow.is_design(task)
     assert not lead.uses("propose_work", work=task["id"][:8], what="x")[0]  # that's not work to change
-    worked, said = lead.uses("propose_work", **GATE)
+    worked, said = lead.uses("propose_work", **GATE)  # it has to say whether that's to build one of them
+    assert not worked and "designs for ticket 1" in said and '`"designs": "none"`' in said
+    worked, said = lead.uses("propose_work", **GATE, designs="none")
     assert worked, said
 
 
@@ -99,10 +102,11 @@ def test_a_yes_in_the_talk_builds_no_design_and_a_designer_needs_none(office, ch
         office.until(lambda: office.store.tasks()[0]["state"] == "done", "the designs")
     if when == "that one of them is liked":
         yes = says(office, chat, lead, "Yes, B")
-    worked, said = lead.uses("propose_work", **GATE, yes=yes)
+    assert not lead.uses("propose_work", **GATE, yes=yes)[0]
+    worked, said = lead.uses("propose_work", **GATE, designs="none", yes=yes)
     assert not worked and "takes the owner's press" in said
     assert len(office.store.tasks()) == 1 and "work" not in {one["kind"] for one in office.store.state()["decisions"]}
-    worked, said = lead.uses("propose_work", **GATE)  # and that's a question, for their press
+    worked, said = lead.uses("propose_work", **GATE, designs="none")  # and that's a question, for their press
     assert worked and "Nothing has begun" in said
 
 
@@ -112,13 +116,77 @@ def test_a_thought_that_was_drawn_is_no_yes_to_building_what_was_drawn(office, c
     thought = says(office, chat, lead, "I keep walking back for the milk. Show me three")
     assert asks(lead)[0]
     lead.says("A designer is at it.")
-    worked, said = lead.uses("propose_work", **GATE, yes=thought)
+    worked, said = lead.uses("propose_work", **GATE, designs="none", yes=thought)
     assert not worked and "began on “The gate”" in said
     another = says(office, chat, lead, "And do ticket 1 meanwhile")  # that's about something else
-    assert lead.uses("propose_work", **GATE, yes=another)[0]
+    worked, said = lead.uses("propose_work", **GATE, yes=another)
+    assert not worked and '`"designs": "none"` beside its `ticket`' in said
+    assert lead.uses("propose_work", **GATE, designs="none", yes=another)[0]
 
 
-def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F811
+def drawn(office, chat, lead, **given):  # noqa: F811
+    assert asks(lead, how_many=1, **given)[0]
+    lead.says("A designer is at it.")
+    draws(office)
+    office.until(lambda: office.store.state()["design_sets"], "the designs")
+    hears(office, lead, "just happened")
+    a_moment_later()
+
+
+def begun(office):
+    return [one for one in office.store.tasks() if not workflow.is_design(one) and workflow.approved(office.store.work(one["id"]))]
+
+
+@pytest.mark.parametrize("change, ticket", [
+    ({"kind": "split", "ticket": "2", "text": "First", "parts": [{"title": "How the gate looks"}]}, "3"),
+    ({"kind": "join", "ticket": "2", "into": "1", "text": "The gate as designed"}, "1")])
+def test_words_start_no_ticket_that_came_of_one_for_designs(office, chat, on, ran, change, ticket):  # noqa: F811
+    lead = office.lead(chat)
+    rips(office)
+    drawn(office, chat, lead)
+    yes = says(office, chat, lead, "Make a ticket for it and build it")
+    assert lead.uses("propose_tickets", name="A ticket", yes=yes, changes=[{"kind": "add", "title": "The new gate", "why": "They want it.", "designs": "The gate"}])[0]
+    assert lead.uses("propose_tickets", name="In parts", yes=yes, changes=[{"why": "It's a lot.", **change}])[0]
+    for more, why in (({}, "as `design`"), ({"designs": "none"}, "for the designs “The gate”")):
+        worked, told = lead.uses("propose_work", **{**GATE, "ticket": ticket}, **more, yes=yes)
+        assert not worked and why in told, told
+    assert not begun(office)
+
+
+def test_what_is_wrong_with_building_a_design_is_said_to_the_lead(office, chat, on, ran, monkeypatch):  # noqa: F811
+    lead = office.lead(chat)
+    drawn(office, chat, lead)
+    this = {"design": {"name": "The gate", "version": 1}}
+    with monkeypatch.context() as elsewhere:
+        elsewhere.setattr(designs_shown, "same", lambda one, other: False)
+        worked, told = lead.uses("propose_work", **GATE, **this)
+    assert not worked and "Give the `repo` that it's in" in told
+    worked, told = lead.uses("propose_work", **GATE, **this)
+    assert worked and "built from version 1 of “The gate”" in told and "with a button for exactly that version" in told and "Mind that" not in told
+    task = next(one["id"] for one in office.store.tasks() if not workflow.is_design(one))
+    with monkeypatch.context() as elsewhere:  # as if the work was changed to another repo, with no word of the design
+        elsewhere.setattr(designs_shown, "same", lambda one, other: False)
+        worked, told = lead.uses("propose_work", work=task[:8], what="The gate shuts.")
+    assert not worked and "Give the `repo` that it's in" in told
+    says(office, chat, lead, "The latch bigger")
+    worked, told = lead.uses("change_designs", name="The gate", from_version=1, said="The latch bigger", what="The gate.", how_many=1, changes="Bigger.", stays="The rest.", unsure="")
+    assert worked, told
+    worked, told = lead.uses("propose_work", work=task[:8], what="The gate shuts by itself.")  # that says nothing of the version there is now
+    assert not worked and "Something happened with its design" in told and "Give `design`" in told
+
+
+def test_the_lead_hears_that_the_same_design_is_other_work_too(office, chat, on, ran):  # noqa: F811
+    lead = office.lead(chat)
+    rips(office)
+    drawn(office, chat, lead)
+    this = {"design": {"name": "The gate", "version": 1}}
+    assert lead.uses("propose_work", **GATE, **this)[0]
+    assert lead.uses("propose_tickets", name="One more", yes=says(office, chat, lead, "One more ticket for the other half"), changes=[{"kind": "add", "title": "The other half", "why": "It's a lot.", "designs": "The gate"}])[0]
+    worked, told = lead.uses("propose_work", **{**GATE, "ticket": "2"}, **this)
+    assert worked and "Mind that version 1 of “The gate” is the design of other work too" in told and "for ticket 1" in told
+
+
+def test_a_ticket_that_had_designs_asked_for_takes_a_press_also_once_they_are_dropped(office, chat, on, ran):  # noqa: F811
     lead = office.lead(chat)
     rips(office)
     assert asks(lead, ticket="1")[0]
@@ -126,7 +194,9 @@ def test_dropped_designs_are_in_nobodys_way(office, chat, on, ran):  # noqa: F81
     lead.says("Dropped.")
     a_moment_later()
     yes = says(office, chat, lead, "Never mind the drawing, just build ticket 1")
-    assert lead.uses("propose_work", **GATE, yes=yes)[0]
+    worked, told = lead.uses("propose_work", **GATE, yes=yes)
+    assert not worked and "or was once" in told and "without `yes`" in told
+    assert lead.uses("propose_work", **GATE)[0]  # so they're asked, with the button
 
 
 def test_asked_for_again_it_does_not_say_that_someone_is_at_it(office, chat):  # noqa: F811
