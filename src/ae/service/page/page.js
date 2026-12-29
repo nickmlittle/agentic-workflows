@@ -596,7 +596,7 @@ after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
 designs.begin({ kept, go, goDesign, backTo: prototypes.backTo });
 prototypes.begin({ kept, tell, changed, goDesign, say });
-alerts.begin({ kept, entriesOf, go, goDesk, changed });
+alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
 work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();

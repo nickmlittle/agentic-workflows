@@ -12,6 +12,7 @@ import shutil
 import threading
 import traceback
 from contextlib import nullcontext, suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -253,4 +254,5 @@ def _same(one: Path, other: Path) -> bool:
 
 
 def _failed(why: str) -> Row:
-    return {"state": decisions.FAILED, "why": why}
+    at = datetime.now(timezone.utc).isoformat()  # so the page can tell one try from the next
+    return {"state": decisions.FAILED, "why": why, "at": at}

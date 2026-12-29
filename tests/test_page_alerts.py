@@ -33,7 +33,7 @@ const has = async (one) => { ones = [...ones.filter((had) => had.task.id !== one
 const ask = (id, more = {}) => ({ id, rev: rev + 1, project: 'p', conversation: 'lead', kind: 'question', state: 'open', question: 'SECRET?', about: {}, options: [], pick: [], choices: null, words: '', asked: later(), answered: null, why: '', outcome: {}, ...more });
 const asks = async (...all) => { decisions = [...decisions.filter((had) => !all.some((one) => one.id === had.id)), ...all]; await change({ decisions: all }); };
 const talks = async (state, ...all) => { entries = [...entries.filter((had) => !all.some((one) => one.id === had.id)), ...all]; sessions = [{ id: 's', rev: rev + 1, conversation: 'lead', state, tool: 'claude' }]; await change({ sessions, entries: all }); };
-const line = (place, by, more = {}) => ({ id: `e${place}`, conversation: 'lead', place, kind: 'message', by, text: 'SECRET', state: 'done', decision: null, session: 's', data: {}, made: new Date(Date.now() + place).toISOString(), ...more });
+const line = (place, by, more = {}) => ({ id: `e${place}`, conversation: 'lead', place, kind: 'message', by, text: 'SECRET', state: 'done', decision: null, session: 's', rev: rev + 1, data: {}, made: new Date(Date.now() + place).toISOString(), ...more });
 const away = () => { hidden = true; focused = false; };
 const told = () => notes.splice(0).map((one) => [one.title, one.body]);
 const hit = async (el) => { el.onclick(); await settle(); };
@@ -139,10 +139,39 @@ def test_stages_only_if_they_are_switched_on():
 
 def test_main_that_broke_has_a_switch_of_its_own():
     broken = one("done", decisions=[question("merge", fits=True, sha="a" * 40, version=1)])
-    broken["decisions"][0]["question"] = "Merge it? main is broken: tests failed there on GitHub. So it doesn't merge by itself."
+    broken["decisions"][0]["question"] = "Merge it? main is broken: tests failed there on GitHub. So it doesn't merge by itself. ae looks again every 10 minutes."
     scenario = "away(); await has(broken); await passes(3000); out.push(...told());"
     assert alerts(scenario, broken=broken) == [["shop", "The tests on main broke. “A till” waits for you."]]
     assert alerts(scenario, kinds={"main": False}, broken=broken) == []
+    broken["decisions"][0]["question"] = "Merge “Why main is broken: tests failed there on GitHub.”? It passed."
+    assert alerts(scenario, broken=broken) == [["shop", "“A till” is ready to merge. It needs your yes."]]
+
+
+def test_work_that_can_not_be_merged_is_stuck():
+    clash = one("done", decisions=[question("merge", fits=False, sha="a" * 40, version=1)])
+    scenario = "away(); await has(clash); await passes(3000); out.push(...told());"
+    assert alerts(scenario, kinds={"merge": False}, clash=clash) == [["shop", "“A till” can't be merged as it is."]]
+    assert alerts(scenario, kinds={"stuck": False}, clash=clash) == []
+
+
+def test_an_answer_that_the_next_turn_follows_at_once():
+    got = alerts("""
+        away(); await talks('working', line(1, 'owner'), line(2, 'lead')); await talks('ready');
+        await talks('working', line(3, 'lead', { state: 'going' })); await passes(3000); out.push(told());
+        await talks('ready', line(4, 'owner'), line(5, 'lead'), line(6, 'owner', { state: 'waiting' })); await passes(3000); out.push(told());
+    """)
+    assert got == [[["shop", "The lead has answered."]]] * 2
+
+
+def test_an_old_answer_that_is_only_loaded_now():
+    assert alerts("""
+        away(); await talks('ready', line(1, 'owner', { rev: 1 }), line(2, 'lead', { rev: 1 })); await passes(3000); out.push(...told());
+    """) == []
+
+
+def test_choices_that_were_kept_wrong():
+    assert alerts("await hit($$('alerts')); out.push($$('alerting').querySelectorAll('input').length);",
+                  setup="kept['ae-alerts'] = JSON.stringify({ on: true, kinds: null });") == [6]
 
 
 # Never twice, and never what's old
@@ -192,10 +221,12 @@ def test_what_is_answered_by_then_is_not_told():
 def test_checks_that_failed_the_same_way_when_tried_again():
     got = alerts("""
         away(); const tried = (how) => ask('s', { kind: 'switch', state: 'answered', choices: ['yes'], answered: later(), about: { repo: 'shop', checks: 'x', ends: [] }, outcome: { try: how } });
-        for (const how of ['failed', 'failed', 'going', 'failed']) { await asks(tried({ state: how, why: 'No' })); await passes(3000); out.push(told()); }
+        const first = { state: 'failed', why: 'No', at: later() }, next = { ...first, at: new Date(Date.now() + 5000).toISOString() };
+        for (const how of [first, first, { state: 'going' }, next]) { await asks(tried(how)); await passes(3000); out.push(told()); }
+        await asks(tried({ ...first, at: new Date(Date.now() + 9000).toISOString() })); await passes(3000); out.push(told()); // it was tried again, unseen here
     """)
     failed = [["shop", "The project's checks failed when ae tried them. No new work can begin."]]
-    assert got == [failed, [], [], failed]
+    assert got == [failed, [], [], failed, failed]
 
 
 # Several at once, and what's in front of the owner
@@ -220,6 +251,28 @@ def test_not_what_they_are_looking_at_but_all_else():
         focused = false; await asks(ask('n')); await passes(3000); out.push(told());
     """)
     assert got == [[], ["asks q"], [["garden", "The lead has a question."]], [["shop", "The lead has a question."]]]
+
+
+def test_what_they_open_before_it_is_told():
+    """Then it counts as told in the other pages too."""
+    got = alerts("""
+        await asks(ask('g', { project: 'o', conversation: 'other' })); out.push(kept['ae-alerted'] ?? null);
+        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle(); out.push(JSON.parse(kept['ae-alerted'] ?? '[]'));
+        await passes(3000); out.push(told());
+    """)
+    assert got == [None, ["asks g"], []]
+
+
+def test_a_press_on_a_stage_goes_to_that_stage():
+    first = one("build", attempts=[attempt("build", state="going")])
+    first["stages"][0]["began"] = LATER
+    got = alerts("""
+        const seen = []; history.pushState = (_, __, to) => { seen.push(to); };
+        await has(first); away(); await passes(3000); notes.length = 0;
+        await has(then_); await passes(3000); notes[0].onclick(); await settle(); out.push(notes[0].body, seen.at(-1));
+    """, kinds={"stages": True}, first=first,
+                 then_=one("first review", attempts=[attempt("build")]))
+    assert got == ["“A till”: build is done.", "#work/t1/build"]
 
 
 def test_a_press_goes_there():

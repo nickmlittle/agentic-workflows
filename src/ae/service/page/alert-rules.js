@@ -21,9 +21,9 @@ const short = (text) => { const line = inOneLine(text), all = [...line]; return 
 const named = (title) => `“${short(title)}”`;
 const CANT = { missing: 'its AI tool isn\'t on this laptop', 'signed out': 'its AI tool is signed out', 'no folder': 'the project\'s folder isn\'t there', elsewhere: 'it\'s open somewhere else' };
 
-/** Whether ae doesn't merge this by itself because main is broken. It comes with "let her rip" (203), which says so in the
- *  question. Until then there's never one. */
-const mainBroke = (decision) => decision.kind === 'merge' && / is broken: .+ failed there on GitHub\./.test(decision.question);
+/** Whether ae doesn't merge this by itself because main is broken. It comes with "let her rip" (203), whose own words are at
+ *  the end of the question then. Until that's there, there's never one. */
+const mainBroke = (decision) => decision.kind === 'merge' && / is broken: .+ failed there on GitHub\. So it doesn't merge by itself\. ae looks again every \d+ minutes\.$/.test(decision.question);
 
 /** What a question is, without any of its own words. */
 function asks(decision, work, role) {
@@ -39,33 +39,37 @@ function asks(decision, work, role) {
 }
 
 /** All that has happened so far, as it's still so now. Each has an `id` that's the same for as long as it's the same thing,
- *  and `at`, when that's known. `works` has the work that the page has all of. */
+ *  and `at`, when it happened, or `rev`, the change it came with. What's `over` stays so. `works` has the work that the page has all of. */
 export function happened({ projects, conversations, sessions, decisions, works, entriesOf, taskOf, roleOf }) {
   const list = [], all = [...decisions.values()];
-  const add = (id, kind, talk, what, more = {}) => { if (conversations.has(talk)) list.push({ id, kind, what, talk, name: projects.get(conversations.get(talk).project)?.name || '', task: '', key: '', open: false, ...more }); };
+  const add = (id, kind, talk, what, more = {}) => { if (conversations.has(talk)) list.push({ id, kind, what, talk, name: projects.get(conversations.get(talk).project)?.name || '', task: '', stage: '', key: '', open: false, over: false, ...more }); };
   for (const one of all) {
     const task = taskOf(one), work = works.get(task);
     if (one.state === 'open') {
       if ((task && !work && one.kind !== 'work') || quiet(one, work)) continue; // without its work nobody can tell yet what it is
-      const kind = mainBroke(one) ? 'main' : { merge: 'merge', held: 'stuck' }[one.kind] || 'you';
+      const kind = mainBroke(one) ? 'main' : { merge: one.about.fits ? 'merge' : 'stuck', held: 'stuck' }[one.kind] || 'you';
       add(`asks ${one.id}`, kind, work?.task.conversation || one.conversation, asks(one, work, roleOf(one)), { at: Date.parse(one.asked), task: one.kind === 'work' ? '' : task, key: keyOf(one), open: true });
-    } else if (one.kind === 'switch' && one.choices?.[0] === 'yes' && tried(one) === 'failed') add(`tried ${one.id}`, 'stuck', one.conversation, 'The project\'s checks failed when ae tried them. No new work can begin.');
+    } else if (one.kind === 'switch' && one.choices?.[0] === 'yes' && tried(one) === 'failed') add(`tried ${one.id} ${one.outcome.try.at}`, 'stuck', one.conversation, 'The project\'s checks failed when ae tried them. No new work can begin.', { at: Date.parse(one.outcome.try.at) });
   }
   for (const { task, stages } of works.values()) {
-    const at = (when) => ({ at: Date.parse(when), task: task.id }), title = named(task.title);
+    const at = (when, stage = '') => ({ at: Date.parse(when), task: task.id, stage, over: true }), title = named(task.title);
     if (task.state === 'done') add(`merged ${task.id}`, 'merge', task.conversation, `${title} is merged.`, at(task.ended));
     for (const one of stages) {
       if (one.plan.role === 'ae') continue; // the merge has alerts of its own
-      if (one.began) add(`began ${one.id}`, 'stages', task.conversation, `${title}: ${stageName(one)} has begun.`, at(one.began));
-      if (one.state === 'done' && one.ended) add(`ended ${one.id}`, 'stages', task.conversation, `${title}: ${stageName(one)} is done.`, at(one.ended));
+      if (one.began) add(`began ${one.id}`, 'stages', task.conversation, `${title}: ${stageName(one)} has begun.`, at(one.began, one.name));
+      if (one.state === 'done' && one.ended) add(`ended ${one.id}`, 'stages', task.conversation, `${title}: ${stageName(one)} is done.`, at(one.ended, one.name));
     }
   }
   for (const { id } of conversations.values()) {
     const entries = entriesOf(id), session = [...sessions.values()].findLast((one) => one.conversation === id), its = all.filter((one) => one.conversation === id);
     const wrong = trouble(entries);
-    if (wrong && wrong.how !== 'limit') { add(`wrong ${entries.findLast((one) => one.kind === 'note' && one.data.how === wrong.how).id}`, 'stuck', id, `The lead can't answer${CANT[wrong.how] ? `: ${CANT[wrong.how]}` : ''}.`); continue; }
+    if (wrong && wrong.how !== 'limit') {
+      const note = entries.findLast((one) => one.kind === 'note' && one.data.how === wrong.how);
+      add(`wrong ${note.id}`, 'stuck', id, `The lead can't answer${CANT[wrong.how] ? `: ${CANT[wrong.how]}` : ''}.`, { rev: note.rev });
+      continue;
+    }
     const said = answer(entries, session, its);
-    if (said) add(`said ${said.to}`, said.failed ? 'stuck' : 'said', id, said.failed ? 'The lead stopped before it had answered.' : 'The lead has answered.', { asks: Boolean(said.asks) });
+    if (said) add(`said ${said.to}`, said.failed ? 'stuck' : 'said', id, said.failed ? 'The lead stopped before it had answered.' : 'The lead has answered.', { asks: Boolean(said.asks), rev: said.rev, over: true });
   }
   return list;
 }
@@ -75,15 +79,15 @@ const stageName = (stage) => { const name = nameOf(stage.name); return name.char
  *  the lead says without being asked is none. */
 function answer(entries, session, decisions) {
   if (!session || ['working', 'starting'].includes(session.state)) return null;
-  const asked = entries.findLast((one) => one.kind === 'message' && one.by === 'owner' && one.state !== 'cut off');
+  const asked = entries.findLast((one) => one.kind === 'message' && one.by === 'owner' && one.state === 'done');
   const chose = decisions.filter((one) => one.state === 'answered' && ['question', 'permission', 'tickets'].includes(one.kind)).sort((a, b) => a.answered.localeCompare(b.answered)).at(-1);
   const later = chose && (!asked || chose.answered > asked.made);
-  if (asked && asked.state !== 'done' || !asked && !chose) return null;
+  if (!asked && !chose) return null;
   const since = entries.filter((one) => (later ? one.made > chose.answered : one.place > asked.place)), last = since.findLast((one) => one.by === 'lead' && one.kind === 'message' || one.kind === 'note' && one.session);
   if (!last || (last.kind === 'message' && last.state !== 'done')) return null;
   const to = later ? chose.id : asked.id, asks = decisions.some((one) => one.state === 'open' && !['merge', 'held', 'skip', 'folder'].includes(one.kind) && one.asked > (later ? chose.answered : asked.made));
-  if (last.kind === 'message') return { to, asks };
-  return ['failed', 'ended'].includes(last.data.how) ? { to, failed: true } : null;
+  if (last.kind === 'message') return { to, asks, rev: last.rev };
+  return ['failed', 'ended'].includes(last.data.how) ? { to, failed: true, rev: last.rev } : null;
 }
 
 /** Whether they want to hear of it. A lead that asks something has answered with that, so it's one alert and not two. */
@@ -100,7 +104,7 @@ const MOST = 4; // lines
 /** One alert for all of these: { title, body, to }. */
 export function alertOf(list) {
   const [first] = list, names = new Set(list.map((one) => one.name)), whole = new Set(list.map(place)).size === 1;
-  const to = whole ? (first.task ? { task: first.task } : { talk: first.talk }) : list.some((one) => one.open) ? { inbox: true } : names.size === 1 ? { talk: first.talk } : {};
+  const to = whole ? (first.task ? { task: first.task, stage: list.length === 1 ? first.stage : '' } : { talk: first.talk }) : list.some((one) => one.open) ? { inbox: true } : names.size === 1 ? { talk: first.talk } : {};
   if (list.length === 1) return { title: short(first.name), body: first.what, to };
   const lines = list.slice(0, MOST).map((one) => (names.size > 1 ? `${short(one.name)}: ${one.what}` : one.what));
   return { title: names.size > 1 ? `${list.length} things in ${names.size} projects` : `${short(first.name)}: ${list.length} things`, body: [...lines, list.length > MOST && `And ${list.length - MOST} more.`].filter(Boolean).join('\n'), to };

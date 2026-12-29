@@ -12,16 +12,17 @@ const CHOSEN = 'ae-alerts', TOLD = 'ae-alerted';
 const TOGETHER = 2000; // ms. What comes within these is one alert
 const KEPT = 500; // ids that the open pages share
 
-let chosen = { on: false, kinds: {}, ...remembered(CHOSEN, {}) }, open = false, failed = false;
+const read = () => { const kept = remembered(CHOSEN, {}); return { on: kept.on === true, kinds: { ...kept.kinds } }; };
+let chosen = read(), open = false, failed = false;
 const choose = (more) => { chosen = { ...chosen, ...more }; remember(CHOSEN, chosen); page.changed(); };
-addEventListener('storage', ({ key }) => { if (key === CHOSEN) { chosen = { on: false, kinds: {}, ...remembered(CHOSEN, {}) }; page.changed(); } }); // another page changed it
+addEventListener('storage', ({ key }) => { if (key === CHOSEN) { chosen = read(); page.changed(); } }); // another page changed it
 
 const can = () => 'Notification' in globalThis;
 const allowed = () => (can() ? Notification.permission : 'none');
 const isOn = () => chosen.on && allowed() === 'granted';
 
 /* ---- what happened ---- */
-let known = null, since = 0, gathered = [], timer = null; // what this page knows of, from when on, and what's to be told
+let known = null, since = 0, from = 0, gathered = [], timer = null; // what this page knows of, since when and since which change, and what's to be told
 const now = () => rules.happened({ ...page.kept, works: work.loaded(), entriesOf: page.entriesOf, taskOf: work.taskOf, roleOf: work.roleOf });
 const looking = (one) => rules.looking(one, { focused: !document.hidden && document.hasFocus(), view: ui.view, desk: ui.desk });
 
@@ -29,22 +30,28 @@ const looking = (one) => rules.looking(one, { focused: !document.hidden && docum
 export function notice() {
   try {
     const all = now();
-    if (!known) { known = new Set(all.map((one) => one.id)); since = Date.now(); return; }
-    forget([...known].filter((id) => id.startsWith('tried ') && !all.some((one) => one.id === id)));
+    if (!known) { known = new Set(all.map((one) => one.id)); since = Date.now(); from = page.rev(); return; }
     const fresh = all.filter((one) => !known.has(one.id));
     for (const one of fresh) known.add(one.id);
-    const news = isOn() ? fresh.filter((one) => !(one.at < since) && rules.wanted(one, chosen.kinds)) : [];
+    const news = isOn() ? fresh.filter((one) => !(one.at < since) && !(one.rev <= from) && rules.wanted(one, chosen.kinds)) : [];
     claim(news.filter(looking)); // at once, so that another page doesn't tell of it
     gathered.push(...news.filter((one) => !looking(one)));
     if (gathered.length && !timer) timer = setTimeout(tell, TOGETHER);
   } catch (error) { console.error(error); } // the rest of the page goes on without them
+}
+/** They went to something that was about to be told, so no page has to tell of it any more. */
+function saw() {
+  const mine = gathered.filter(looking);
+  if (!mine.length) return;
+  gathered = gathered.filter((one) => !mine.includes(one));
+  claim(mine);
 }
 async function tell() {
   timer = null;
   if (!ui.ready) return; // ae is away for a moment. Once it's back, what's still so is told
   const list = gathered, still = new Set(now().map((one) => one.id));
   gathered = [];
-  const mine = await claim(list.filter((one) => still.has(one.id)));
+  const mine = await claim(list.filter((one) => one.over || still.has(one.id)));
   const news = isOn() ? mine.filter((one) => rules.wanted(one, chosen.kinds) && !looking(one)) : [];
   if (news.length) show(rules.alertOf(news), news[0].id);
 }
@@ -58,12 +65,6 @@ async function claim(list) {
   };
   return navigator.locks ? navigator.locks.request(TOLD, take) : take();
 }
-/** Checks that are tried again can fail again, and that's something new. */
-function forget(ids) {
-  if (!ids.length) return;
-  for (const id of ids) known.delete(id);
-  remember(TOLD, remembered(TOLD, []).filter((id) => !ids.includes(id)));
-}
 function show({ title, body, to }, tag) {
   try {
     const one = new Notification(title, { body, tag, icon: 'icon.svg' });
@@ -71,9 +72,9 @@ function show({ title, body, to }, tag) {
     failed = false;
   } catch { failed = true; page.changed(); } // some browsers have them, and not for a page
 }
-function goTo({ task, talk, inbox }) {
+function goTo({ task, stage, talk, inbox }) {
   open = false;
-  if (task) return work.seeWork(task);
+  if (task) return work.seeWork(task, stage);
   if (inbox) return page.goDesk({ what: 'inbox', item: '' });
   return page.go(page.kept.conversations.has(talk) ? talk : '');
 }
@@ -92,6 +93,7 @@ const WHY_NOT = {
   default: 'They\'re only shown once you allow notifications in the question that your browser asks.',
 };
 export function draw() {
+  saw();
   const press = $('alerts'), box = $('alerting'), on = isOn(), how = allowed(), blocked = chosen.on && !on || failed;
   if (!fresher('alerts', [on, how, blocked, failed, open, chosen.kinds])) return;
   press.textContent = blocked ? 'alerts: blocked' : on ? 'alerts: on' : 'alerts: off';
