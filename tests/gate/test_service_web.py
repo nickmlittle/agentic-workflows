@@ -255,6 +255,27 @@ def test_every_request_is_in_the_list_above():
 # What a page needs.
 
 
+def test_the_front_page_is_the_new_one_where_the_page_has_it(served, page):
+    assert ask(f"{here(served)}/").status == 200  # a page without one is served as it is
+    (page / "new").mkdir()
+    (page / "new" / "index.html").write_text("<p>new</p>", encoding="utf-8")
+    moved = ask(f"{here(served)}/")
+    assert (moved.status, moved.getheader("Location")) == (302, "/new/index.html")
+    assert moved.getheader("Content-Security-Policy")  # with all the other headers
+    assert ask(f"{here(served)}/new/index.html").body == b"<p>new</p>"
+    assert ask(f"{here(served)}/index.html").body == b"<p>the page</p>"  # today's, still
+
+
+def test_a_new_chat_can_be_a_streams(served, chat):
+    project = served.store.project_of(chat)["id"]
+    quick = api(served, "new_chat", {"project": project, "once": "q"})[1]
+    assert not quick["stream"]
+    stream = served.store._add("stream", project=project, title="Beds", epic="1", outcome="", status="open", state="planned",
+                               phases=["plan"], phase="plan", place=1, comes_after=[], made="2026-01-01T00:00:00")["id"]
+    beside = api(served, "new_chat", {"project": project, "once": "s", "stream": stream})[1]
+    assert beside.get("stream") == stream, beside
+
+
 def test_the_page_and_its_files(served):
     page = ask(served.url)
     assert (page.status, page.body) == (200, b"<p>the page</p>")
