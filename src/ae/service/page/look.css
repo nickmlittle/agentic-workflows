@@ -1229,6 +1229,9 @@ select:hover { border-color: var(--ink); }
 .finding.finding > details > summary { color: var(--ink); font: var(--term); }
 .todo .finding { padding: 6px 0; }
 .todo + .muted { margin-top: 6px; }
+.todo .came { grid-column: -2 / -1; padding-inline-start: 4ch; font: var(--small); }
+.landing { font-variant-numeric: tabular-nums; }
+.landing .lasts { white-space: nowrap; }
 .sec .facts + .prose { margin-top: 8px; }
 .stagehead + .muted .plain, .beside .plain { font: inherit; }
 #agreed[aria-current="true"] { color: var(--ink); font-weight: 700; }
@@ -1330,8 +1333,8 @@ select:hover { border-color: var(--ink); }
 .shares { max-width: 560px; margin: 8px 0; font-variant-numeric: tabular-nums; }
 .shares li { display: grid; grid-template-columns: 15ch minmax(0, 1fr) 5ch 12ch; align-items: center; gap: 1.5ch; min-height: 28px; }
 .shares li > :nth-child(n + 3) { text-align: end; }
-.bar { width: 100%; height: 8px; fill: var(--ink); }
-.bar .of { fill: var(--fill); }
+svg.bar { width: 100%; height: 8px; margin: 0; border-radius: 0; background: none; fill: var(--ink); }
+svg.bar .of { fill: var(--fill); }
 @media (max-width: 699px) { .shares li { grid-template-columns: 13ch minmax(0, 1fr) 4ch 11ch; gap: 1ch; font-size: 14px; } }
 
 /* Designs in the talk */

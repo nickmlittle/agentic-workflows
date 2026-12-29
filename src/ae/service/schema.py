@@ -328,6 +328,13 @@ STEPS: tuple[tuple[str, ...], ...] = (
         )""",
     ),
     (
+        # What a builder says of a finding while it's still at it: fixed or left, and which try said so. It settles
+        # nothing. The report does, once ae has read it.
+        """ALTER TABLE finding ADD COLUMN ticked TEXT""",
+        # The page asks for what a merge is doing every two seconds.
+        """CREATE INDEX span_task ON span (task)""",
+    ),
+    (
         # Which designer made a set. A set from before there were any has none.
         """ALTER TABLE design_set ADD COLUMN task TEXT REFERENCES task (id)""",
         """CREATE TRIGGER design_set_is_whose

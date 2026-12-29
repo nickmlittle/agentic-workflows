@@ -59,7 +59,7 @@ TOLD = {
     "evidence": ("id", "task", "stage", "attempt", "kind", "sha", "passed", "data", "made", "rev"),
     "finding": (
         "id", "task", "stage", "attempt", "number", "weight", "place", "text", "fix", "state",
-        "came", "settled_by", "rev",
+        "came", "settled_by", "ticked", "rev",
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
 }
@@ -88,7 +88,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed",
+    "sessions", "said", "turn", "designs", "failed", "ticked",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -369,7 +369,7 @@ class Store:
             elif kind == "doing":
                 self._add_entry(
                     conversation, "activity", agent, event.get("about") or "",
-                    data={"what": event.get("what") or "other"},
+                    data={"what": event.get("what") or "other", **({"tests": True} if event.get("tests") else {})},  # ae says so
                     state="going", session=session, event=id,
                 )
             elif kind == "did" and going:
@@ -1118,6 +1118,16 @@ class Store:
                 raise AeError("Those are the designs of other work.")
             return self._answer_of(attempt, workflow.ANSWERS, work.sha or "", {"designs": made})[0]
 
+    def tick(self, attempt: str, number: int, state: str, came: str = "") -> Row:
+        """What a builder says of one finding while it's at work, by the number it was given. The finding stays as it
+        is: only what it reports at the end settles it. With `open` it takes back what it said."""
+        with self._change():
+            work = self._work(self._one("attempt", attempt)["task"])
+            asked = work.to_answer
+            _refuse(workflow.why_not_tick(work, attempt, number, state, came))
+            one, said = asked[number - 1], None if state == workflow.OPEN else {"state": state, "came": came, "attempt": attempt}
+            return one if one["ticked"] == said else self._put("finding", one["id"], ticked=said)
+
     def finish(self, task: str, stage: str, sha: str) -> Row:
         """The stage is over, if ae saw everything it has to show for this commit."""
         with self._change():
@@ -1281,6 +1291,13 @@ class Store:
     def over(self, span: str, how: str) -> None:
         """The first time counts."""
         self._time("UPDATE span SET ended = ?, how = ? WHERE id = ? AND how = 'going'", _now(), how, span)
+
+    def took(self, task: str, kinds: Sequence[str]) -> list[Row]:
+        """How long these parts of one piece of work took, or have taken so far, in the order they began."""
+        with self._reading():
+            return [dict(one) for one in self._db.execute(
+                "SELECT kind, began, ended, how, round((julianday(COALESCE(ended, ?)) - julianday(began)) * 86400, 1) AS seconds "
+                f"FROM span WHERE task = ? AND kind IN ({', '.join('?' * len(kinds))}) ORDER BY rowid", (_now(), task, *kinds))]
 
     def _keep_turn(self, session: str, event: Mapping[str, Any]) -> None:
         kind = event.get("kind")

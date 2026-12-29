@@ -63,6 +63,7 @@ STATES = {
     "first": "The first review, with findings as it reports",
     "fix": "Fixing what was found",
     "merge": "Approve the merge",
+    "landing": "The merge goes on: GitHub, which is made up here, is at its checks. With --still it stays at 3 of 6",
     "merged": "Merged and tidied up",
     "rip": '"Let her rip" is on: work goes on, and merges by itself',
     "redmain": "The same, but main is broken, so you're asked before the merge",
@@ -98,6 +99,9 @@ STATES = {
     "repair": "The work itself changed after your yes, and the builder repairs it",
     "fine": "Nothing to fix, so steps are skipped",
     "long": "A long line: you wanted something else first",
+    "designer": "A designer makes three designs, and then they're there. Open recipe-box. With --still it stays at it",
+    "designed": "The same, once they're there. One of them goes wrong once it runs",
+    "nodesign": "A designer that couldn't finish",
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
@@ -109,6 +113,7 @@ STATES = {
 }
 # In which stage's tests ae takes its time, for how long, how far they are when you get to see it, whether they
 # count, and what the last run took. All in seconds.
+ON_GITHUB = ("github", "landing", "settings")  # a project that goes there
 SWITCHES = ("off", "switch", "github", "stuck")  # where work isn't on yet
 PACES = {
     "both": ("build", 170, 12, False, 170), "counts": ("build", 60, 14, True, 58), "nothing": ("build", 170, 8, False, 0),
@@ -295,6 +300,17 @@ class World:
         if extra:  # it's at it for as long as you look
             return [reads("README.md"), *([("ask", COMMAND, "It wants to look at the page in a real browser.")] if extra[3] else []),
                     ("say", "I know enough to begin."), ("stay",)]
+        if stage == "design":
+            folder = how["work"].task["agreed"]["folder"]
+            if self.state == "nodesign":
+                return [reads("src/list.js"), ("report", {"summary": "The list has no aisles yet.", "finished": False, "designs": [], "pick": "", "why": "",
+                                                          "left": ["Which aisles does your shop have? The project doesn't say."]})]
+            files = ["aisles", "broken" if self.state == "designed" else "meals", "one-by-one"]
+            made = [dict(zip(("name", "line", "good", "bad", "look"), DESIGNS[one])) for one in files]
+            drawn = [("write", f"{folder}/v1{key}.html", (REPO / "scripts/designs" / f"{one}.html").read_text(encoding="utf-8")) for key, one in zip("abc", files)]
+            return [reads("src/list.js"), reads("README.md"), ("say", "The list is in the order things were added. I'll try three other ways to walk it."),
+                    *drawn, ("report", {"summary": "Three ways to walk the list, each with the same made-up groceries.", "designs": made,
+                                        "pick": "A", "why": "I'd take the first. It's closest to how you shop.", "unchecked": ["Nobody has seen them on a screen."]})]
         ran = 'node --test tests/plastic.test.js'  # only what goes with it: ae runs all of them
         if stage == "build":
             return [
@@ -324,11 +340,12 @@ class World:
                 mended = [reads("what ae's own run of the checks said"),
                           ("write", "src/packing/list.js", f"{BAD}// {self.fails} to go\n" if self.fails else GOOD)]
             merged = [("merge",)] if stage.startswith("repair") or "main has moved" in text else []
+            ticks = [("tick", {**one, "came": one["came"] or ""}) for one in settled]
             return [
                 reads("what the review found" if how["answer"] else "what's asked"), *merged, *mended, reads("src/packing/list.js"),
                 ("write", f"src/packing/{'split' if names == 'final' else 'older'}.js", SPLIT if names == "final" else "export const wishes = "
-                 "(order) => order.wishes ?? {};\n"),
-                ("write", f"tests/{names}.test.js", "".join(f"test('{names} {one}');\n" for one in range(1, 5 if names == "fix" else 2))),
+                 "(order) => order.wishes ?? {};\n"), *ticks[:1],
+                ("write", f"tests/{names}.test.js", "".join(f"test('{names} {one}');\n" for one in range(1, 5 if names == "fix" else 2))), *ticks[1:],
                 reads(ran, "run", "0 failed"), ("commit", "What the review found" if how["answer"] else "What was asked first"),
                 ("report", {"summary": "Done, each with a test. Everything passes.", "answers": settled, **ALWAYS_OUT}),
             ]
@@ -387,9 +404,9 @@ class World:
 
     def _where(self, session: SimulatedSession, stage: str, number: int) -> None:
         """Whether this is the moment that was asked for."""
-        want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
-                "first": ("first review", 5), "fix": ("fix", 4), "fails": ("fix", 2), "limit": ("fix", 4),
-                "serious": ("final fixes", 3), "rip": ("look 3", 3), "refused": ("build", 9), "found": ("fix", 4), "fixed": ("second review", 4),
+        want = {"designer": ("design", 5), "talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
+                "first": ("first review", 5), "fix": ("fix", 5), "fails": ("fix", 2), "limit": ("fix", 5),
+                "serious": ("final fixes", 3), "rip": ("look 3", 3), "refused": ("build", 9), "found": ("fix", 5), "fixed": ("second review", 4),
                 "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
                 **dict.fromkeys(("both", "broken", "counts", "nothing", "slow"), ("first review", 5))}.get(self.state)
         if want != (stage, number) or self.state in self.once or (self.state == "back" and "final 2" not in self.once):
@@ -466,13 +483,15 @@ class World:
                     return False
             _, yes, note = session.answered[-1]
             session._did(action, yes, "" if yes else note)
+        elif kind == "tick":
+            session.uses("tick", **given[0])
         elif kind == "report":
             report = {"unchecked": [], **given[0]}
             stage = self.stage_of(session)[0]
             if self.state == "merge" and stage in LEFT_OUT:
                 report["unchecked"] = LEFT_OUT[stage]
             if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
-                report["finished"] = True
+                report.setdefault("finished", True)
             worked, told = session.uses("report", **report)
             if not worked:
                 raise AeError(told)
@@ -628,7 +647,7 @@ def make_projects(own: Path, state: str) -> None:
                       ("config", "user.email", "someone@users.noreply.github.com"), ("add", "."), ("commit", "-qm", "Begin")):
             git(folder, *words)
         stays = ProjectSettings(local_main="main")
-        save_project(name, ProjectSettings() if state in ("github", "settings") and name == "harbor-shop" else stays)
+        save_project(name, ProjectSettings() if state in ON_GITHUB and name == "harbor-shop" else stays)
     if state in SWITCHES:
         shop = own / "projects" / "harbor-shop"
         (shop / ".env").write_text("PAYMENTS=made-up\n", encoding="utf-8")
@@ -636,7 +655,7 @@ def make_projects(own: Path, state: str) -> None:
         agents._save(agents.Agent("harbor-shop-labels", str(shop), str(shop), "claude", "none", "developer", status="ready"))
     if state == "settings":
         git(own / "projects" / "tide-tables", "init", "-qb", "main", "../bread-times")
-    if state in ("github", "settings"):
+    if state in ON_GITHUB:
         git(own / "projects" / "harbor-shop", "clone", "-q", "--bare", ".", str(own / "projects" / "harbor-shop.git"))
         git(own / "projects" / "harbor-shop", "remote", "add", "origin", str(own / "projects" / "harbor-shop.git"))
     store = tickets.open_store("harbor-shop", ProjectSettings(local_main="main"))
@@ -656,10 +675,29 @@ def switch_on(store, talk: str, state: str, repo: str = "harbor-shop") -> None:
     """As if the owner had said yes to that before, and the checks had passed."""
     checks = "" if state == "nochecks" else WORK["checks"]
     asked = store.offer(talk, {"repo": repo, "setup": "", "checks": checks, "leaves_out": "The tests in a browser." if checks else "",
-                               "network": False, "into": "main", "lands": "laptop"})
+                               "network": False, "into": "main", "lands": "github" if state == "landing" and repo == "harbor-shop" else "laptop"})
     store.answer(asked["id"], ["yes"])
     store.outcome(asked["id"], "try", {"state": "passed", "seconds": 4.0})
     store.told(asked["id"])
+
+
+def make_up_github(own: Path, still: bool) -> None:
+    """It answers for `gh`, so nothing leaves this laptop. One of six checks passes every few seconds."""
+    from outside import GitHub, on_main
+
+    from ae.service import merging
+
+    made_up = GitHub(own / "projects" / "harbor-shop.git", lambda *words, cwd: git(cwd, *words))
+    looks = iter(range(1_000_000))
+
+    def answers(main: Path, *args: str, text: str | None = None):
+        if args[:2] == ("pr", "view"):
+            passed = min(3 if still else 6, next(looks) // 3)
+            made_up.rollup = [on_main("SUCCESS" if one < passed else None, name=f"Job {one}") for one in range(6)]
+        time.sleep(1.5)  # as over a network
+        return made_up.run(args, text)
+
+    merging._gh, merging.ASKS_EVERY = answers, 1.5
 
 
 def make_talks(store, state_of: str) -> None:
@@ -861,6 +899,19 @@ class Drives:
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
+        if state in ("designer", "designed", "nodesign"):
+            self.store.ask_for_designs(self.talk("recipe-box"), ticket="", title="The shopping list", agent=AGENTS["builder"], agreed={
+                "what": "The shopping list, in an order that you can walk through the shop with. You said: \"I keep walking back for the milk.\"\n\n"
+                        "Show it with ten things on it, with some ticked, and once with none.", "count": 3,
+                "right": [], "setup": "", "checks": "", "repo": "recipe-box", "into": "main", "lands": "laptop"})
+            self.runner.works.wake()
+            if state == "designer" and not self.world.held.wait(PATIENCE):
+                raise SystemExit("It never got there.")
+            if state == "designed":
+                self.until(lambda: self.tasks()[0]["tidied"], "the designs")
+            if state == "nodesign":
+                self.question("held")
+            return self.world.arrived()
         if state in SETS:
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", state)
         if state == "prototypes":
@@ -908,6 +959,10 @@ class Drives:
                 self.runner.works.wake()
                 self.answer("work", "yes")
             self.until(lambda: len([one for one in self.tasks() if one["turn"]]) == 2 and self.open("permission"), "two that wait")
+        elif state == "landing":
+            self.question("merge")
+            self.answer("merge", "yes")
+            self.until(lambda: (self.runner.on_github(self.tasks()[0]["id"]) or [0])[0] == 3, "three of GitHub's checks")
         elif state in ("moved", "clash"):
             first = self.question("merge")
             self.main_moves(state == "clash")
@@ -993,6 +1048,9 @@ def main(argv: list[str] | None = None) -> int:
         store = Store(own / "data" / "service" / "ae.db")
         make_talks(store, given.state)
         store.close()
+    if given.state == "landing":
+        WORK["lands"] = "github"
+        make_up_github(own, given.still)
     if given.state in PACES:  # as if an earlier piece of work had them run
         took = PACES[given.state][4]
         Store.last_pass = lambda *_: {"data": {"command": WORK["checks"], "seconds": took, "said": "214 passed, 0 failed"}} if took else None
