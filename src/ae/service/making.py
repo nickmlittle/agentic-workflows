@@ -7,6 +7,7 @@ from typing import Any
 from ae import tickets
 from ae.errors import AeError, MadeInPart
 from ae.rules import backlog, decisions
+from ae.service import streams
 from ae.service.desk import as_row, known_tickets
 from ae.service.store import Store
 
@@ -31,6 +32,7 @@ def make(store: Store, tracker: tickets.Store, decision: str) -> Row:
         before = one["outcome"].get(row["id"], {})
         if before.get("state") != backlog.FAILED:
             _make(store, tracker, decision, row, before)
+    streams.look(store, one["project"], tracker)
     return store.decision(decision)
 
 

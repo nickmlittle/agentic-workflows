@@ -97,6 +97,11 @@ class FakeGitHub:
             if "comments(" in query:
                 found["comments"] = self._some(issue.comments, after)
             return self._reply({"data": _only_asked({"repository": {"issue": found}}, query)})
+        if "subIssues(" in query:
+            epics = [self._epic(one) for one in self.issues.values() if "epic" in [name.lower() for name in one.labels]]
+            both = {state: [one for one in epics if one["state"] == state.upper()] for state in ("open", "closed")}
+            repository = {"open": self._some(both["open"], after), "closed": {"nodes": both["closed"][::-1][:20]}}
+            return self._reply({"data": _only_asked({"repository": repository}, query)})
         states = ("OPEN",) if "states: OPEN" in query else ("OPEN", "CLOSED")
         issues = [self._issue(i) for i in self.issues.values() if i.state in states]
         if "comments(last: 100)" in query:
@@ -151,6 +156,10 @@ class FakeGitHub:
             "parent": self._other(issue.parent),
             "blockedBy": {"nodes": [self._other(linked) for linked in issue.blocked_by]},
         }
+
+    def _epic(self, issue):
+        beneath = [self._issue(one) for one in self.issues.values() if one.parent == issue.number]
+        return {**self._issue(issue), "subIssues": {"nodes": beneath}}
 
     def _rest(self, method, path, payload):
         self.calls.append((method, path, payload))

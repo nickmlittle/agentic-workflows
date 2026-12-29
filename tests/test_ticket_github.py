@@ -480,3 +480,16 @@ def test_looking_at_the_repo_does_not_wait_for_ever(monkeypatch):
     with pytest.raises(AeError, match="didn't answer"):
         tickets.open_store("shop", CHOSEN).setup_question()
     assert waited == [process.QUICK]
+
+
+# Epics
+
+
+def test_epics_come_in_one_go_and_a_slow_github_is_not_waited_for(store, github, monkeypatch):
+    store.new(tickets.Draft("Shop", type="epic"))
+    github.calls.clear()
+    waited = []
+    run = process.run
+    monkeypatch.setattr(process, "run", lambda *args, timeout=None, **more: waited.append(timeout) or run(*args, timeout=timeout, **more))
+    assert [one.title for one in store.epics()] == ["Shop"]
+    assert len(github.calls) == 1 and 0 < waited[0] <= 4

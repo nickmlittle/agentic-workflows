@@ -14,7 +14,7 @@ from ae.errors import AeError
 from ae.rules import backlog, decisions, designs, going, lead, rip, switch, workflow
 from ae.sessions import Tool
 from ae.service import designs as drawings
-from ae.service import shut
+from ae.service import shut, streams
 from ae.service.known import with_folders
 from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
@@ -418,6 +418,7 @@ class Desk:
         several = [one for one in given.get("pieces") or () if isinstance(one, Mapping)]
         if several and given.get("ticket"):
             raise AeError("Give either one piece of work, or all of them in `pieces`.")
+        streams.look(self._store, self._project["id"], tickets_of(self._project))  # so that it knows which stream it's in
         made = self._store.propose_together(self._conversation, [self._piece(one) for one in several or [given]], yes)
         if yes:
             return self._started([one["id"] for one in made])
@@ -450,6 +451,8 @@ class Desk:
         given = {name: value for name, value in given.items() if value is not None}
         id = str(given.get("ticket") or "").strip().lstrip("#")
         ticket = tickets_of(self._project).show(id).id if id else ""
+        if ticket:
+            streams.look(self._store, self._project["id"], tickets_of(self._project))
         main = self._repo(str(given.get("repo") or ""))
         repo = self._called(main)
         made = self._store.ask_for_designs(

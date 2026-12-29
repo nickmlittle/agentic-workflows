@@ -54,6 +54,21 @@ OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
   }
 }""" % ISSUE
 OPEN_WITH_COMMENTS = OPEN_ISSUES.replace(ISSUE, ISSUE + "    comments(last: 100) { totalCount nodes { body createdAt } }\n")
+BENEATH = """
+    subIssues(first: 100) { nodes {
+      number title state stateReason repository { nameWithOwner } labels(first: 50) { nodes { name } }
+    } }
+"""  # GitHub lets an issue have no more than 100
+EPICS = """query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    open: issues(first: 20, after: $after, states: OPEN, labels: ["epic"],
+                 orderBy: { field: CREATED_AT, direction: ASC }) {
+      nodes { %s } pageInfo { hasNextPage endCursor }
+    }
+    closed: issues(first: 20, states: CLOSED, labels: ["epic"],
+                   orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { %s } }
+  }
+}""" % (ISSUE + BENEATH, ISSUE + BENEATH)
 ONE_ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) { %s } }
 }""" % ISSUE
@@ -191,6 +206,16 @@ class GitHubIssues(tickets.Store):
             more = comments["totalCount"] > len(comments["nodes"])
             found.append(self.show(ticket.id) if more else replace(ticket, comments=_comments(comments["nodes"])))
         return found
+
+    def epics(self) -> list[tickets.Epic]:
+        closed: list[dict[str, Any]] = []
+
+        def part(repository: dict[str, Any]) -> dict[str, Any]:
+            closed[:] = repository["closed"]["nodes"]
+            return repository["open"]
+
+        found = self._every(EPICS, part, until=time.monotonic() + A_LOOK)
+        return [_epic(issue) for issue in (*found, *closed)]
 
     def show(self, ticket: str) -> tickets.Ticket:
         found = _ticket(self._find(ticket))
@@ -365,11 +390,13 @@ class GitHubIssues(tickets.Store):
             f"There's no ticket {ticket} in {self.repo}.", "See them with `ae ticket list`."
         )
 
-    def _every(self, query: str, part: Any, **variables: Any) -> list[dict[str, Any]]:
+    def _every(self, query: str, part: Any, until: float | None = None, **variables: Any) -> list[dict[str, Any]]:
+        """`until` is when to give up, however many pages there are."""
         items: list[dict[str, Any]] = []
         after = None
         while True:
-            page = part(self._ask(query, after=after, **variables))
+            within = None if until is None else max(0.1, until - time.monotonic())
+            page = part(self._ask(query, within=within, after=after, **variables))
             items += page["nodes"]
             if not page["pageInfo"]["hasNextPage"]:
                 return items
@@ -430,26 +457,35 @@ class GitHubIssues(tickets.Store):
             )
 
 
-def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
+def _labelled(issue: dict[str, Any], choices: tuple[str, ...]) -> str:
     names = [name.lower() for name in _labels(issue)]
+    return next((choice for choice in choices if choice in names), "")
 
-    def labelled(choices: tuple[str, ...]) -> str:
-        return next((choice for choice in choices if choice in names), "")
 
+def _status(issue: dict[str, Any]) -> str:
     # Neither the label nor the reason is enough: people close and open issues by hand too.
-    is_dropped = "dropped" in names and issue["stateReason"] != "COMPLETED"
     if issue["state"] == "CLOSED":
-        status = "dropped" if is_dropped else "done"
-    else:
-        status = labelled(tuple(one for one in tickets.STATUSES if one != "dropped"))
+        return "dropped" if _labelled(issue, ("dropped",)) and issue["stateReason"] != "COMPLETED" else "done"
+    return _labelled(issue, tuple(one for one in tickets.STATUSES if one != "dropped"))
+
+
+def _epic(issue: dict[str, Any]) -> tickets.Epic:
+    epic = _ticket(issue)
+    return tickets.Epic(**vars(epic), tickets=[
+        tickets.Ticket(id=_reference(issue, one), title=one["title"], type=_labelled(one, tickets.TYPES),
+                       status=_status(one), parent=epic.id)
+        for one in issue["subIssues"]["nodes"]])
+
+
+def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
     text, touches = _split(_unix(issue["body"]))
     return tickets.Ticket(
         id=str(issue["number"]),
         title=issue["title"],
         text=text,
-        type=labelled(tickets.TYPES),
-        priority=labelled(tickets.PRIORITIES),
-        status=status,
+        type=_labelled(issue, tickets.TYPES),
+        priority=_labelled(issue, tickets.PRIORITIES),
+        status=_status(issue),
         touches=touches,
         parent=_reference(issue, issue["parent"]) if issue["parent"] else "",
         blocked_by=tuple(

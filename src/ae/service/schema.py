@@ -345,6 +345,47 @@ STEPS: tuple[tuple[str, ...], ...] = (
         # When the owner dropped the idea, on its newest version. Empty again once it's picked up. The designs stay.
         """ALTER TABLE design_set ADD COLUMN dropped TEXT""",
     ),
+    (
+        # A stream is an epic: `ae.rules.streams`. The title, the outcome and the status are as the epic last had them, so a
+        # page needs no network. The rest is only here. `status` can say that it's begun on another laptop while `state` is
+        # still planned here.
+        """CREATE TABLE stream (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            epic TEXT NOT NULL,
+            title TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            status TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('planned', 'under way', 'paused', 'done', 'dropped')),
+            phases TEXT NOT NULL,
+            phase TEXT NOT NULL,
+            place INTEGER NOT NULL,
+            comes_after TEXT NOT NULL,
+            made TEXT NOT NULL,
+            began TEXT,
+            ended TEXT,
+            rev INTEGER NOT NULL,
+            UNIQUE (project, epic)
+        )""",
+        # Which stream a ticket is in, also once it's done: never two. None if it was in one before.
+        """CREATE TABLE stream_ticket (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            ticket TEXT NOT NULL,
+            stream TEXT REFERENCES stream (id),
+            title TEXT NOT NULL,
+            status TEXT NOT NULL,
+            rev INTEGER NOT NULL,
+            UNIQUE (project, ticket)
+        )""",
+        """CREATE INDEX stream_ticket_stream ON stream_ticket (stream)""",
+        # A piece of work goes by its ticket. Without a stream it's a small fix.
+        """ALTER TABLE task ADD COLUMN stream TEXT REFERENCES stream (id)""",
+        # A chat of a stream. A lead's conversation without one is tied to nothing, and a worker's never has one.
+        """ALTER TABLE conversation ADD COLUMN stream TEXT REFERENCES stream (id) CHECK (stream IS NULL OR attempt IS NULL)""",
+        """ALTER TABLE conversation ADD COLUMN once TEXT""",
+        """CREATE UNIQUE INDEX conversation_once ON conversation (once)""",
+    ),
 )
 
 

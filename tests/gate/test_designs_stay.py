@@ -1,6 +1,7 @@
 """A version of a design shows exactly what it was, for good. And only what runs in ae itself can add one."""
 
 import ast
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -209,11 +210,12 @@ def test_records_from_before_there_were_designs_open(path, monkeypatch, repo, gi
     step = next(at for at, one in enumerate(schema.STEPS) if "CREATE TABLE design_set" in one[0])
     with monkeypatch.context() as before:
         before.setattr(schema, "STEPS", schema.STEPS[:step])
-        old = Store(path)
-        chat = old.make_project("Shop", [str(repo)])["conversation"]["id"]
-        old._db.execute("INSERT INTO entry (id, conversation, place, kind, by, text, data, state, made, rev) "
-                        "VALUES ('e1', ?, 1, 'message', 'owner', 'Beans?', '{}', 'done', '2026-03-01T10:00:00Z', 1)", (chat,))
-        old.close()
+        chat = "c"
+        with closing(schema.connect(path)) as old:  # as the store of today has columns that weren't there yet
+            old.execute("INSERT INTO project (id, name, folders, made, rev) VALUES ('p', 'Shop', ?, 'then', 1)", (json.dumps([str(repo)]),))
+            old.execute("INSERT INTO conversation (id, project, title, made, rev) VALUES ('c', 'p', '', 'then', 1)")
+            old.execute("INSERT INTO entry (id, conversation, place, kind, by, text, data, state, made, rev) "
+                        "VALUES ('e1', 'c', 1, 'message', 'owner', 'Beans?', '{}', 'done', '2026-03-01T10:00:00Z', 1)")
     with closing(Store(path)) as now:
         assert now.state()["design_sets"] == []
         assert [(one["text"], one["design_set"]) for one in now.conversation(chat)["entries"]] == [("Beans?", None)]

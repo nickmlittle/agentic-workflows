@@ -908,6 +908,53 @@ def test_a_database_from_step_1_is_brought_up_to_date_and_a_copy_kept(path, monk
     kept.close()
 
 
+def test_work_that_was_under_way_before_there_were_streams_goes_on_as_it_was(path, tmp_path, monkeypatch):
+    """Records of the ae before this one, with a piece of work halfway, one that waits for a yes and one that's done."""
+    new = next(at for at, step in enumerate(schema.STEPS) if "CREATE TABLE stream (" in step[0])
+    store, worlds = opened(path), {}
+    chat = store.make_project("Garden")["conversation"]["id"]
+    store.say(chat, "Beans?", "1")
+    for ticket, until in ("1", "second review"), ("2", "build"), ("3", ""):
+        task = propose(store, chat, ticket=ticket)["id"]
+        worlds[task] = World()
+        worlds[task].go(store, task, until)
+    asked = propose(store, chat, ticket="4")["id"]
+    store.ask_about(asked, "work")
+    store.close()
+
+    # The same rows, in a database that has only the steps from before.
+    was = tmp_path / "was.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "STEPS", schema.STEPS[:new])
+        db = schema.connect(was)
+    db.execute("PRAGMA foreign_keys = OFF")
+    db.execute("ATTACH ? AS now", (str(path),))
+    tables = [row[0] for row in db.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'")]
+    for table in tables:
+        columns = ", ".join(row[1] for row in db.execute(f"PRAGMA main.table_info({table})"))
+        db.execute(f"DELETE FROM main.{table}")
+        db.execute(f"INSERT INTO main.{table} ({columns}) SELECT {columns} FROM now.{table}")
+    before = {table: [tuple(row) for row in db.execute(f"SELECT * FROM main.{table} ORDER BY rowid")] for table in tables}
+    db.close()
+
+    store = opened(was)
+    for table, rows in before.items():
+        now = [tuple(row) for row in store._db.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+        assert len(now) == len(rows), table
+        if table not in ("session", "attempt", "clock"):  # opening it ends those that were going, as ever
+            assert [row[:len(old)] for row, old in zip(now, rows)] == rows, table  # what's new comes last
+    state = store.state()
+    assert {one["stream"] for one in (*state["tasks"], *state["conversations"], *state["worker_conversations"])} == {None}
+    assert state["streams"] == state["stream_tickets"] == []
+    for task, world in worlds.items():
+        world.go(store, task)
+        assert store.work(task).task["state"] == "done"
+    (question,) = [one for one in store.state()["decisions"] if one["kind"] == "work"]
+    store.answer(question["id"], ["yes"])
+    assert store.waiting(chat)[0]["text"] == "Beans?"
+    store.close()
+
+
 # Whatever goes wrong.
 
 

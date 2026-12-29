@@ -58,6 +58,14 @@ class Ticket(Draft):
     comments: list[Comment] = field(default_factory=list)
 
 
+@dataclass
+class Epic(Ticket):
+    """With the tickets directly beneath it, also those that are closed. Of these only what they're called, what they are
+    and how far they are is there for sure."""
+
+    tickets: list[Ticket] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class Changes:
     """What to change in a ticket. What's None stays as it is."""
@@ -107,6 +115,10 @@ class Store(ABC):
     def open_with_comments(self) -> list[Ticket]:
         """The same, each with its comments."""
         return self.open_tickets()
+
+    @abstractmethod
+    def epics(self) -> list[Epic]:
+        """Every epic that's open, oldest first, and then those that were closed lately. It gives up rather than wait long."""
 
     @abstractmethod
     def show(self, ticket: str) -> Ticket: ...

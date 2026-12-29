@@ -541,6 +541,9 @@ class Tracker:
             raise AeError("GitHub doesn't answer.")
         return list(self.there)
 
+    def epics(self):
+        return []
+
     def show(self, id):
         return next(one for one in self.open_tickets() if one.id == id)
 

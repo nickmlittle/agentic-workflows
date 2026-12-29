@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, going, prototypes, rip, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, going, prototypes, rip, streams, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -28,7 +28,7 @@ Row = dict[str, Any]
 # What's told of each. The rest is only for the database.
 TOLD = {
     "project": ("id", "name", "folders", "settings", "made", "rev"),
-    "conversation": ("id", "project", "title", "made", "seen", "attempt", "rev"),
+    "conversation": ("id", "project", "title", "made", "seen", "attempt", "stream", "rev"),
     "session": (
         "id", "conversation", "tool", "tool_id", "state", "why", "began", "ended", "rev",
     ),
@@ -46,8 +46,13 @@ TOLD = {
     ),
     "task": (
         "id", "project", "conversation", "ticket", "title", "agreed", "workflow", "version", "state",
-        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "rev",
+        "held", "why", "worktree", "branch", "base", "made", "ended", "tidied", "ticket_is", "turn", "stream", "rev",
     ),
+    "stream": (
+        "id", "project", "epic", "title", "outcome", "status", "state", "phases", "phase", "place", "comes_after",
+        "made", "began", "ended", "rev",
+    ),
+    "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
         "skipped_by", "tried_from", "began", "ended", "rev",
@@ -71,6 +76,8 @@ LISTS = {
     "decisions": "decision",
     "design_sets": "design_set",
     "tasks": "task",
+    "streams": "stream",
+    "stream_tickets": "stream_ticket",
     "stages": "stage",
     "attempts": "attempt",
     "evidence": "evidence",
@@ -88,7 +95,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked",
+    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -1370,6 +1377,136 @@ class Store:
             if seconds:
                 self._db.execute("INSERT INTO test_limit VALUES (?, ?)", (project, seconds))
 
+    # Streams: `ae.rules.streams`. One is there because its epic is, and what a ticket is in is for the tickets to say.
+
+    def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]]) -> None:
+        """What the tickets say now: these epics, each with its `tickets`. One that isn't among them stays as it is. Nothing
+        begins here: a new one is planned, whatever its epic's status."""
+        with self._change():
+            self._one("project", project)
+            known = {one["epic"]: one for one in self._streams(project)}
+            place = max((one["place"] for one in known.values()), default=0)
+            now, looked = {}, set()
+            for epic in epics:
+                says = {"title": epic["title"], "outcome": streams.outcome(epic["text"]), "status": epic["status"]}
+                its = known.get(epic["id"])
+                if its is None:
+                    if epic["status"] in streams.OVER:
+                        continue  # it was over before anyone here heard of it
+                    place += 1
+                    its = self._add("stream", project=project, epic=epic["id"], state=streams.PLANNED, phases=[streams.PLAN],
+                                    phase=streams.PLAN, place=place, comes_after=[], made=_now(), **says)
+                else:
+                    self._set_stream(its, streams.after_a_look(its, epic["status"]), **says)
+                looked.add(its["id"])
+                for ticket in epic["tickets"]:
+                    if ticket["type"] != streams.EPIC:  # that's a stream of its own
+                        now[ticket["id"]] = {"stream": its["id"], "title": ticket["title"], "status": ticket["status"]}
+            self._sort_tickets(project, now, looked)
+
+    def _sort_tickets(self, project: str, now: Mapping[str, Row], looked: set[str]) -> None:
+        before = {one["ticket"]: one for one in self._all("stream_ticket", "project = ?", project)}
+        for ticket, one in before.items():
+            if ticket not in now and one["stream"] in looked:
+                self._put_if_new("stream_ticket", one, stream=None)
+        for ticket, its in now.items():
+            if ticket in before:
+                self._put_if_new("stream_ticket", before[ticket], **its)
+            else:
+                self._add("stream_ticket", project=project, ticket=ticket, **its)
+        its = {one["ticket"]: one["stream"] for one in self._all("stream_ticket", "project = ?", project)}
+        for task in self._all("task", "project = ?", project):
+            if task["ticket"] in its:
+                self._put_if_new("task", task, stream=its[task["ticket"]])
+
+    def streams(self, project: str) -> list[Row]:
+        """All of a project, in the order that they're to be done."""
+        with self._reading():
+            return self._streams(project)
+
+    def _streams(self, project: str) -> list[Row]:
+        return self._all("stream", "project = ?", project, order="place, rowid")
+
+    def stream(self, id: str) -> Row:
+        with self._reading():
+            return self._one("stream", id)
+
+    def stream_of(self, project: str, epic: str) -> Row | None:
+        with self._reading():
+            return next(iter(self._all("stream", "project = ? AND epic = ?", project, epic)), None)
+
+    def tickets_of(self, stream: str) -> list[Row]:
+        """Those in it, as last seen, also the ones that are done."""
+        with self._reading():
+            return self._all("stream_ticket", "stream = ?", stream)
+
+    def chats_of(self, stream: str) -> list[Row]:
+        with self._reading():
+            return self._all("conversation", "stream = ?", stream)
+
+    def change_stream(
+        self, id: str, *, state: str | None = None, phases: Sequence[str] | None = None, phase: str | None = None,
+        comes_after: Sequence[str] | None = None,
+    ) -> Row:
+        """How far it is, and what it waits for. What isn't given stays. It only keeps that: nothing starts or stops here."""
+        with self._change():
+            its = self._one("stream", id)
+            state = its["state"] if state is None else state
+            _refuse(streams.why_not_state(its, state))
+            phases, phase = its["phases"] if phases is None else list(phases), its["phase"] if phase is None else phase
+            _refuse(streams.why_not_phases(phases, phase))
+            after = its["comes_after"] if comes_after is None else list(dict.fromkeys(comes_after))
+            _refuse(streams.why_not_after(self._streams(its["project"]), id, after))
+            return self._set_stream(its, state, phases=phases, phase=phase, comes_after=after)
+
+    def _set_stream(self, its: Row, state: str, **values: Any) -> Row:
+        if state != its["state"]:
+            over = state in streams.OVER
+            values.update(state=state, ended=_now() if over else None)
+            if state == streams.UNDER_WAY and not its["began"]:
+                values["began"] = _now()
+        return self._put_if_new("stream", its, **values)
+
+    def order_streams(self, project: str, first: Sequence[str]) -> list[Row]:
+        """These go first, in this order. The others stay as they are, behind them."""
+        with self._change():
+            now, first = self._streams(project), list(dict.fromkeys(first))
+            if not set(first) <= {one["id"] for one in now}:
+                raise AeError("That isn't a stream of this project.")
+            known = {one["id"]: one for one in now}
+            for place, id in enumerate(streams.in_order(now, first), 1):
+                self._put_if_new("stream", known[id], place=place)
+            return self._streams(project)
+
+    def new_chat(self, project: str, stream: str | None = None, title: str = "", once: str = "") -> Row:
+        """Another conversation with a lead: a stream's, or a quick chat that's tied to nothing."""
+        with self._change():
+            before = self._said_once("conversation", once)
+            if before:
+                if before["project"] != project:
+                    raise AeError("Another chat was made with that id.", "Try again.")
+                return before  # by now it can have become another stream's
+            self._one("project", project)
+            made = self._add("conversation", project=project, title=title.strip(), made=_now(), once=once or None)
+            return self.tie(made["id"], stream) if stream else made
+
+    def tie(self, conversation: str, stream: str | None) -> Row:
+        """Make a talk a chat of this stream, or of none. What was said stays, and its work goes by the tickets."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            if talk["attempt"]:
+                raise AeError("That's the conversation with a worker, and not with a lead.")
+            if stream and self._one("stream", stream)["project"] != talk["project"]:
+                raise AeError("That stream is another project's.")
+            return self._put_if_new("conversation", talk, stream=stream or None)
+
+    def _stream_for(self, talk: Row, ticket: str) -> str | None:
+        """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
+        if not ticket:
+            return talk["stream"]
+        its = self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket)
+        return its[0]["stream"] if its else None
+
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
     def propose(
@@ -1451,7 +1588,7 @@ class Store:
             task = self._add(
                 "task", project=found["project"], conversation=conversation, ticket=ticket, title=title,
                 agreed=agreed, workflow=stages, version=1, state=workflow.PROPOSED, held="", why="",
-                made=_now(), once=once or None,
+                made=_now(), once=once or None, stream=self._stream_for(found, ticket),
             )
             self._lay_out(task)
             return task
@@ -1834,7 +1971,9 @@ class Store:
         """What ae did around the work itself, so that it isn't done again."""
         done = {name: value for name, value in (("tidied", tidied), ("ticket_is", ticket_is)) if value is not None}
         with self._change():
-            self._one("task", task)
+            its = self._one("task", task)
+            for one in self._all("stream_ticket", "project = ? AND ticket = ?", its["project"], its["ticket"]) if ticket_is else ():
+                self._put_if_new("stream_ticket", one, status=ticket_is)
             return self._put("task", task, **done)
 
     def wait(self, task: str, turn: Mapping[str, str] | None) -> None:
@@ -1940,6 +2079,8 @@ class Store:
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
                 "rips": [last for one in self._all("project") if (last := self._last_press(one["id"]))],  # also if that was off
                 "tasks": self._all("task"),
+                "streams": self._all("stream", order="place, rowid"),
+                "stream_tickets": self._all("stream_ticket"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
                 "worker_conversations": self._all(
@@ -2062,6 +2203,11 @@ class Store:
     def _put(self, table: str, id: str, **values: Any) -> Row:
         self._write(f"UPDATE {table} SET ({{}}) = ({{}}) WHERE id = ?", values, id)
         return self._one(table, id)
+
+    def _put_if_new(self, table: str, now: Row, **values: Any) -> Row:
+        """No page hears of what's the same as it was."""
+        different = {name: value for name, value in values.items() if now[name] != value}
+        return self._put(table, now["id"], **different) if different else now
 
     def _write(self, statement: str, values: Row, id: str) -> None:
         values = {**values, "rev": self._rev + 1}
