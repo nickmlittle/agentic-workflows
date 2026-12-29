@@ -3,7 +3,7 @@
 // `work` here is what `GET work` tells, with what's on record beside what comes next. ✓ is only for
 // what ae saw itself. What an agent says is shown as that, and what nobody looked at has a ?.
 
-import { fromDesign, items, many, oneLine, onYour, which } from './rules.js';
+import { fromDesign, helperOf, items, many, oneLine, onYour, which } from './rules.js';
 
 const AE_STOPPED = 'ae stopped'; // likewise, when it was stopped as it should: if it was killed, the try is `lost`
 export const STOPPED_BY_YOU = 'You stopped it.'; // as the engine says it, see `ae.service.work`
@@ -477,7 +477,7 @@ export function headOf(decision, work, tools) {
   if (kind === 'merge') return about.fits ? `Merge "${work?.task.title ?? ''}"?` : `"${work?.task.title ?? ''}" can't be merged as it is`;
   if (kind === 'folder') return 'Its folder is still there';
   if (kind === 'held' && work) return heldHead(decision, work, tools);
-  if (kind === 'permission') return `May ${whoAsks(decision, work && work.attempts.find((one) => work.worker_conversations?.some((talk) => talk.id === decision.conversation && talk.attempt === one.id)))} ${{ run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this' }[about.what] || 'do this'}?`;
+  if (kind === 'permission') return `May ${helperOf(decision, whoAsks(decision, work && work.attempts.find((one) => work.worker_conversations?.some((talk) => talk.id === decision.conversation && talk.attempt === one.id))))} ${{ run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this' }[about.what] || 'do this'}?`;
   return decision.question;
 }
 function heldHead(decision, work, tools) {

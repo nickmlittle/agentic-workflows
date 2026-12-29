@@ -235,8 +235,12 @@ export const unread = (entries, seen) => entries.filter((one) => one.place > see
 export function heading(decision, who = 'the lead') {
   if (decision.kind !== 'permission') return decision.question;
   const what = { run: 'run this', edit: 'write this file', web: 'look at this address', read: 'read this', search: 'look for this' }[decision.about.what] || 'do this';
-  return `May ${who} ${what}?`;
+  return `May ${helperOf(decision, who)} ${what}?`;
 }
+/** Who asks for it: the agent itself, or one that it started as a help. That one has no conversation of its own here. */
+export const helperOf = ({ about }, who) => (typeof about.helper === 'string' ? `a helper of ${who}` : who);
+/** Whether a helper is at work now, also after the turn. */
+export const helped = (entries) => entries.some((one) => one.kind === 'activity' && one.data.what === 'helper' && one.state === 'going');
 
 /** What stands under a permission question, in ae's own words: how much of it ae is sure of. `plainly` is from `ae.rules.plainly`. */
 export function sure({ what, plainly, where }, folder) {

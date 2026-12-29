@@ -621,6 +621,128 @@ def test_a_plain_yes_covers_one_time(bench, asking):
     assert bench.question("permission")["question"] == "npm test"
 
 
+# A question of its helper, which goes on in the background
+
+
+@pytest.fixture
+def helped(bench, chat):
+    def answer(session, text):
+        if text == "Check the beds":
+            session.over = session.helper("Beds and paths")
+            session.asks("npm test", helper="Beds and paths")
+        session.says(f"You said: {text}")
+
+    bench.tool.answer = answer
+    bench.say(chat, "Check the beds")
+    bench.hears(chat, "Check the beds")
+    bench.idle()
+    return chat
+
+
+def answers_its_helper(bench):
+    one = bench.question("permission")
+    assert (one["state"], one["question"], one["about"]["helper"]) == ("open", "npm test", "Beds and paths")
+    session = bench.tool.last
+    bench.answer(one, ["yes"])
+    assert session.answered == [("npm test", True, "")] and len(bench.tool.opened) == 1
+
+
+def helps(bench, chat):
+    return [one["state"] for one in bench.entries(chat) if one["data"].get("what") == "helper"]
+
+
+def test_the_owner_sees_a_helper_that_goes_on_after_the_turn_and_can_stop_it(bench, helped):
+    assert helps(bench, helped) == ["going"]
+    bench.leads.stop(helped)
+    bench.until(lambda: helps(bench, helped) == ["failed"], "its end")
+
+
+def test_a_helper_that_was_at_work_when_ae_ended_is_not_shown_as_if_it_were(bench, helped):
+    bench.restart()
+    assert "going" not in helps(bench, helped)
+
+
+def test_a_helpers_question_can_be_answered_after_the_turn(bench, helped):
+    answers_its_helper(bench)
+    bench.until(lambda: bench.store.untold(helped) == [], "the note that it has it")  # so it isn't told once more
+
+
+def test_a_helpers_question_stays_open_while_the_owner_talks_on(bench, helped):
+    bench.say(helped, "And the paths?")
+    bench.hears(helped, "And the paths?")
+    bench.idle()
+    answers_its_helper(bench)
+
+
+def test_a_lead_is_not_ended_for_being_idle_while_a_helper_is_at_work(bench, helped):
+    session = bench.tool.last
+    bench.now += leads_file.IDLE * 5
+    bench.leads._of(helped)._step()
+    answers_its_helper(bench)
+    bench.leads._of(helped)._step()  # it goes on with what it was allowed
+    assert not session._over.is_set()
+    session.over()
+    bench.until(lambda: helps(bench, helped) == ["done"], "the helper's end")
+    bench.now += leads_file.IDLE
+    bench.leads._of(helped).wake()
+    bench.until(session._over.is_set, "its end")
+
+
+def test_the_leads_own_question_goes_with_its_turn(bench, asking):
+    bench.say(asking, "npm test")
+    one = bench.question("permission")
+    bench.tool.last.ends(sessions.INTERRUPTED)
+    bench.until(lambda: bench.store.decision(one["id"])["state"] == "withdrawn", "its end")
+
+
+def test_a_helpers_question_goes_when_its_session_does(bench, helped):
+    one = bench.question("permission")
+    bench.tool.last.crashes()
+    bench.until(lambda: bench.store.decision(one["id"])["state"] == "withdrawn", "its end")
+
+
+@pytest.mark.parametrize("reports", [True, False])
+def test_a_folder_opened_on_a_helpers_question_ends_neither_the_helper_nor_its_report(bench, shop, reports):
+    private = shop.parent / "private"
+    private.mkdir()
+    (private / "costs.md").write_text("30", encoding="utf-8")
+
+    def answer(session, text):
+        if text == "Costs?":
+            session.over = session.helper("The costs")
+            session.asks("cat ../private/costs.md", helper="The costs")
+        session.says(f"You said: {text}")
+
+    bench.tool.answer = answer
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, "Costs?")
+    bench.answer(bench.question("trust"), ["yes"])
+    bench.hears(chat, "Costs?")
+    bench.idle()
+    session = bench.tool.last
+    bench.answer(bench.question("permission"), ["opens"])
+    bench.leads._of(chat)._step()
+    bench.say(chat, "Go on")
+    bench.hears(chat, "Go on")
+    bench.idle()
+    assert [yes for _, yes, _ in session.answered] == [True] and len(bench.tool.opened) == 1
+    session.over()
+    bench.until(lambda: helps(bench, chat) == ["done"], "the helper's end")
+    bench.leads._of(chat)._step()  # the lead's own turn about it only begins a moment later
+    assert not session._over.is_set()
+    if reports:
+        session._turn_begins()
+        session.says("It costs 30")
+        bench.hears(chat, "It costs 30")
+    else:  # such as after a stop
+        bench.now += leads_file.REPORTS
+        bench.leads._of(chat).wake()
+    bench.until(session._over.is_set, "its end")  # and the next one is started with that folder's rules, and told of it
+    bench.say(chat, "And now?")
+    bench.hears(chat, "And now?")
+    assert len(bench.tool.opened) == 2 and "opened these folders" in bench.tool.last.got[-1]
+
+
 def test_a_question_about_a_command_says_what_it_does_and_where_outside(bench, shop):
     bench.tool.answer = lambda session, text: session.asks(text, detail="Read a file")
     private = shop.parent / "private"

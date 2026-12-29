@@ -279,6 +279,9 @@ class Asks(Event):
     usual: bool = True  # for a command: it begins by itself, in the session's own folder
     where: str = ""  # the folder that a search looks in, or a command runs in, if it's not the session's own
     note: str = ""  # what ae has to say about it. `detail` is the tool's or the agent's
+    # From a helper of the agent's: what that one is for, in the agent's words, or empty if the tool doesn't say. A
+    # helper can go on after the turn, and so does its question.
+    helper: str | None = None
 
 
 @dataclass(frozen=True)
@@ -333,6 +336,7 @@ class Session(ABC):
         self._in_turn = False
         self._parts: dict[str, list[str]] = {}  # of messages that aren't whole yet
         self._actions: set[str] = set()
+        self._aside: set[str] = set()  # those of them that are helpers which go on after the turn
         self._questions: dict[str, Asks] = {}
         self._program: program.Program | None = None
 
@@ -379,9 +383,13 @@ class Session(ABC):
             self._tell(Settled(question, how))
 
     def interrupt(self) -> None:
-        """End the turn, if there is one. The conversation goes on."""
-        if self._in_turn and not self._over.is_set():
+        """End the turn, if there is one, and the helpers that go on after it. The conversation goes on."""
+        if (self._in_turn or self.has_helpers()) and not self._over.is_set():
             self._interrupt()
+
+    def has_helpers(self) -> bool:
+        """Whether a helper goes on by itself, also after the turn. It ends with the session."""
+        return bool(self._aside)
 
     def stop(self) -> None:
         """End the tool and everything it started. The conversation can be resumed."""
@@ -463,6 +471,7 @@ class Session(ABC):
             if id not in self._actions:
                 return
             self._actions.remove(id)
+            self._aside.discard(id)
             self._watch()
             if len(output) > MOST_OUTPUT:
                 left_out = len(output) - MOST_OUTPUT
@@ -490,7 +499,7 @@ class Session(ABC):
                 return
             for id, parts in list(self._parts.items()):  # cut off in the middle
                 self._said(id, "".join(parts))
-            for id in list(self._actions):
+            for id in self._actions - self._aside:
                 self._did(id, False)
             self._in_turn = False
             self._tell(TurnEnded(how, why, until))
@@ -499,6 +508,8 @@ class Session(ABC):
         with self._lock:
             for question in list(self._questions):
                 self._drop(question)
+            for id in list(self._aside):
+                self._did(id, False)
             self._turn_ends(INTERRUPTED if self._stopping else FAILED, "" if self._stopping else why)
             self._tell(Ended("" if self._stopping else why))
             self._over.set()

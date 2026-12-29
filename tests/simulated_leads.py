@@ -91,7 +91,17 @@ class SimulatedSession(sessions.Session):
         self.answered.append((asked.text, answer.yes, answer.note))
 
     def _interrupt(self):
+        for id in list(self._aside):
+            self._did(id, False)
         self.ends(sessions.INTERRUPTED)
+
+    def helper(self, about):
+        """One that goes on after the turn. Gives what ends it."""
+        self.number += 1
+        id = f"{self.id}-h{self.number}"
+        self._doing(id, sessions.HELPER, about)
+        self._aside.add(id)
+        return lambda: self._did(id, True)
 
     def stop(self):
         self._stopping = True
