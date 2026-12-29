@@ -190,7 +190,7 @@ def too_slow(runs, jobs_of):
     """What to say if the checks on main take longer than they may."""
     took = []
     for run in runs:
-        # Also those that failed, if the tests passed: they may have, by taking far too long.
+        # Also those that failed for another reason, if the tests passed.
         if run["status"] == "completed" and (one := how_long(run, jobs_of(run))):
             took.append(one)
         if len(took) == LATELY:

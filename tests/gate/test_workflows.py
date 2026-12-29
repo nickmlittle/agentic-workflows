@@ -46,7 +46,7 @@ def test_ready_to_merge_waits_for_every_job_and_always_runs():
 
 def test_the_jobs_are_called_what_ready_to_merge_looks_for():
     for name, called in ready["NAMES"].items():
-        assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] in (called, f"{called} / ${{{{ matrix.part }}}}")
+        assert re.search(r"^    name: (.+)$", CHECKS[name], re.M)[1] == called + (" / ${{ matrix.part }}" if name in ready["ALWAYS"] else "")
 
 
 def test_linux_and_windows_always_run_and_installing_when_the_sorting_says_so():
@@ -76,11 +76,28 @@ def test_what_decides_a_merge_is_all_of_the_set_and_nothing_picked_from_it(name)
 
 def test_only_these_wait_for_the_night_on_windows():
     """What they check is the same on every system. One more here means that Windows checks less before a merge."""
-    marked = {path.name for path in Path(__file__).parent.glob("test_*.py")
-              if path != Path(__file__) and "night_on_windows" in path.read_text(encoding="utf-8")}
+    marked = set()
+    for path in set(Path(__file__).parent.glob("test_*.py")) - {Path(__file__)}:
+        text = path.read_text(encoding="utf-8")
+        single = re.findall(r"^@pytest\.mark\.night_on_windows.*\n(?:@.*\n)*def (\w+)", text, re.M)
+        assert len(single) + len(re.findall(r"^pytestmark = .*night_on_windows", text, re.M)) == text.count("night_on_windows"), path.name
+        marked |= {f"{path.name}::{name}" for name in single} or ({path.name} if "night_on_windows" in text else set())
     assert marked == {f"test_{name}.py" for name in (
-        "engine_guards", "finish_loses_nothing", "let_rip", "merges_by_itself", "merging_guards", "page_permission", "page_to_agents",
-        "tidying_loses_nothing", "trying_guards")}
+        "engine_guards", "finish_loses_nothing", "let_rip", "merge_steps", "merges_by_itself", "merging_guards", "only_what_was_approved_is_merged",
+        "page_permission", "page_to_agents", "tidying_loses_nothing", "trying_guards")
+    } | {"test_update_loses_nothing.py::test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed"}
+
+
+def test_on_windows_the_tests_have_their_folders_on_the_quick_disk():
+    assert '\n          export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"' in dict(steps(CHECKS["windows"]))["Tests"]
+
+
+def test_node_is_started_on_windows_before_the_tests_keep_the_disk_busy():
+    names = [name for name, _ in steps(CHECKS["windows"])]
+    assert names.index("Start Node once") == names.index("Tests") - 1
+    (which,) = re.findall(r"pytest -n 0 (\S+::\w+)\n", dict(steps(CHECKS["windows"]))["Start Node once"])
+    path, name = which.split("::")
+    assert f"\ndef {name}(" in (REPO / path).read_text(encoding="utf-8")
 
 
 def test_what_fails_makes_its_job_fail():
@@ -131,11 +148,11 @@ def test_every_job_has_a_limit_and_names_its_steps(job):
         assert all(name for name, _ in steps(job))
 
 
-def test_the_machines_that_share_the_set_on_windows_leave_none_of_it_out(monkeypatch, request):
-    parts = json.loads(re.search(r"^        part: (.+)$", CHECKS["windows"], re.M)[1])
+@pytest.mark.parametrize("name", sorted(ready["ALWAYS"]))
+def test_the_machines_that_share_the_set_leave_none_of_it_out(name, monkeypatch, request):
+    parts = json.loads(re.search(r"^        part: (.+)$", CHECKS[name], re.M)[1])
     assert parts == [f"{number}/{len(parts)}" for number in range(1, len(parts) + 1)]
-    assert dict(steps(CHECKS["windows"]))["Tests"].count("\n          AE_PART: ${{ matrix.part }}\n") == 1
-    assert "AE_PART" not in CHECKS["checks"]
+    assert dict(steps(CHECKS[name]))["Tests"].count("\n          AE_PART: ${{ matrix.part }}\n") == 1
     shares, ran = request.config.pluginmanager.getplugin(str(Path(__file__).with_name("conftest.py"))), []
     config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
     for part in parts:

@@ -18,12 +18,16 @@ concurrency:
 
 jobs:
   # Linux and Windows go side by side, and each finds out by itself what the change needs. Anything
-  # but a clear "no" runs the tests. scripts/checks/times.py has their budgets. The limits are far
-  # above those, so that a slow machine isn't taken for a test that hangs.
+  # but a clear "no" runs the tests, which two machines share here. scripts/checks/times.py has their
+  # budgets. The limits are far above those, so that a slow machine isn't taken for a test that hangs.
   checks:
-    name: Checks
+    name: Checks / ${{ matrix.part }}
     runs-on: ubuntu-24.04-arm # a third faster than ubuntu-latest, which Everything uses
     timeout-minutes: 5
+    strategy:
+      fail-fast: false # so that each says all that's wrong
+      matrix:
+        part: ["1/2", "2/2"]
     outputs:
       needed: ${{ steps.needs.outputs.needed }}
       getting_ready: ${{ steps.needs.outputs.getting_ready }}
@@ -62,6 +66,8 @@ jobs:
         id: tests
         if: steps.needs.outputs.tests != 'no'
         shell: bash
+        env:
+          AE_PART: ${{ matrix.part }}
         run: |
           result=0
           uv run --no-sync pytest -n 6 --junitxml=report.xml || result=$?
@@ -74,7 +80,7 @@ jobs:
           TESTS: ${{ steps.tests.outputs.took }}
         run: python3 scripts/checks/times.py linux report.xml
 
-  # Starting a program takes far longer there, so four machines share the tests,
+  # Starting a program takes far longer there, so six machines share the tests,
   # and those marked `night_on_windows` wait for the night: what they check is the same on every system.
   windows:
     name: Windows / ${{ matrix.part }}
@@ -83,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false # so that each says all that's wrong
       matrix:
-        part: ["1/4", "2/4", "3/4", "4/4"]
+        part: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
     outputs:
       over: ${{ steps.times.outputs.over }}
     steps:
@@ -110,6 +116,11 @@ jobs:
       - name: Get what the tests need
         if: steps.needs.outputs.tests != 'no'
         run: uv sync
+      # Windows reads Node from a slow disk at its first start. Between the tests, with git at work, that
+      # took up to 30 seconds and failed one. After opening the whole page once it takes a quarter of a second.
+      - name: Start Node once
+        if: steps.needs.outputs.tests != 'no'
+        run: uv run --no-sync pytest -n 0 tests/gate/test_designs_shut_in.py::test_every_frame_is_shut_in_and_gets_its_address_and_nothing_else
       - name: Tests
         id: tests
         if: steps.needs.outputs.tests != 'no'
@@ -117,6 +128,7 @@ jobs:
         env:
           AE_PART: ${{ matrix.part }}
         run: |
+          export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP" # on the quick disk: on C: the tests take half as long again
           result=0
           uv run --no-sync pytest -m "not night_on_windows" --durations=15 --junitxml=report.xml || result=$?
           echo "took=$SECONDS" >> "$GITHUB_OUTPUT"

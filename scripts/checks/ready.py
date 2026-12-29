@@ -38,7 +38,6 @@ LOST = (
 )
 
 REGRESSION, TROUBLE = "A regression", "GitHub's trouble"
-TIMES = "How long it took"  # the step that fails if the tests got far too slow
 
 
 def ended(job, notes, may_be_ours):
@@ -53,9 +52,6 @@ def ended(job, notes, may_be_ours):
     ours = [name for name in failed if name not in ready and not name.startswith("Post ")]
     said = " ".join(notes or []).lower()
     cut_at = next((step["name"] for step in steps if step.get("conclusion") == "cancelled"), "")
-    if ours == [TIMES]:
-        return REGRESSION, ("its tests take far too long. Run it once more, as a machine can be slow. If it's the "
-                            "same again, make them quicker")
     if ours:
         return REGRESSION, f"it failed at '{ours[0]}'"
     if OUT_OF_TIME in said:

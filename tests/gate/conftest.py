@@ -22,7 +22,7 @@ from ae.service import merging
 
 
 def pytest_collection_modifyitems(config, items):
-    """On GitHub, Windows shares the set over some machines: AE_PART=2/3 runs each third test, from the second on."""
+    """On GitHub, some machines share the set: AE_PART=2/3 runs each third test, from the second on."""
     if "AE_PART" not in os.environ:
         return
     part, parts = map(int, os.environ["AE_PART"].split("/"))
