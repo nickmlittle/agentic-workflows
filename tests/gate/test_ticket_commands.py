@@ -307,3 +307,31 @@ def test_a_repo_elsewhere_with_the_same_name_does_not_get_these_tickets(
 
     assert result.exit_code == 1
     assert "project's folder" in result.stderr
+
+
+def test_a_ticket_is_everyday_unless_it_says_it_is_risky_and_why(ae, ask):
+    plain = ask("new", "Tidy the list")["id"]
+    risky = ask("new", "Clear old files", "--level", "risky", "--why", "A mistake loses work.")["id"]
+
+    assert (ask("show", plain)["level"], ask("show", plain)["why"]) == ("everyday", "")
+    assert "Level: everyday" in ae("ticket", "show", plain).output
+    assert "Level: risky, as A mistake loses work." in ae("ticket", "show", risky).output
+    assert "risky" in ae("ticket", "list").output
+
+    ask("edit", risky, "--level", "everyday")
+    ask("edit", plain, "--level", "risky", "--why", "It deletes branches.")
+
+    assert (ask("show", risky)["level"], ask("show", risky)["why"]) == ("everyday", "")
+    assert (ask("show", plain)["level"], ask("show", plain)["why"]) == ("risky", "It deletes branches.")
+
+
+@pytest.mark.parametrize("asked", [
+    ["--level", "risky"], ["--why", "Nothing is risky here."], ["--level", "high"],
+])
+def test_a_level_that_does_not_add_up_changes_nothing(ae, ask, asked):
+    ticket = ask("new", "One")["id"]
+
+    assert ae("ticket", "edit", ticket, *asked).exit_code
+    assert ae("ticket", "new", "Two", *asked).exit_code
+    assert ask("show", ticket)["level"] == "everyday"
+    assert len(ask("list")["tickets"]) == 1

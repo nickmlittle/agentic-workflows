@@ -64,7 +64,7 @@ function putBack() {
 }
 
 /* In words, for what's to be saved and what was */
-const WORK = [['everyday', 'Everyday work', 'Leads, and whoever builds.'], ['reviews', 'Reviews', 'Whoever checks finished work.'], ['risky', 'Risky work', 'Money, data, security, and anything hard to undo.']];
+const WORK = [['everyday', 'Everyday work', 'Leads, and whoever builds. Most tickets are this.'], ['risky', 'Risky work', 'A mistake there could expose secrets, lose work or data, or merge or delete the wrong thing.'], ['reviews', 'Reviews', 'Whoever checks finished work. Left on auto, it goes by the level of the work.']];
 const NAMES = { tool: 'The leads\' AI tool', projects_folder: 'Projects folder', agents_at_once: 'Agents at once', stays: 'Its work', main: 'Its main branch', tickets: 'Its tickets', tickets_repo: 'The repo for its tickets', check_command: 'Command that checks it', install_dependencies: 'Install dependencies', copy_env_files: 'Copy .env files', lead_may_merge_small_fixes: 'The lead merges small fixes' };
 const PERMISSIONS = { ask: 'ask me', auto: 'auto' };
 function called(field) {
@@ -214,9 +214,9 @@ function drawTool(tool) {
     return h('fieldset', { class: 'one' }, h('legend', {}, label), h('div', { class: 'pair' }, part('model', tool.models), part('effort', tool.efforts)), why(LAPTOP, `${tool.name}.${id}.model`), why(LAPTOP, `${tool.name}.${id}.effort`), hint(about));
   });
   const permissions = `${tool.name}.permissions`;
-  return box(`${tool.label}${tool.there ? '' : ' (not on this laptop)'}`, rows(['everyday', 'reviews']),
-    hint(`With auto, ${tool.label} chooses itself.${tool.models.length === 1 ? ' ae can\'t look up which models it has, so there\'s nothing else to choose.' : ''}`),
-    tool.terminal && terminalOnly('No agent of this app goes by these.', rows(['risky']),
+  return box(`${tool.label}${tool.there ? '' : ' (not on this laptop)'}`, rows(['everyday', 'risky', 'reviews']),
+    hint(`${tool.name === 'claude' ? 'With auto, everyday work gets sonnet and risky work gets opus.' : `With auto, ${tool.label} chooses itself.`}${tool.models.length === 1 ? ' ae can\'t look up which models it has, so there\'s nothing else to choose.' : ''}`),
+    tool.terminal && terminalOnly('No agent of this app goes by these.',
       choose(LAPTOP, permissions, 'Permissions', [['ask', 'ask me'], ['auto', 'auto']], valueOf(LAPTOP, permissions) === 'auto' ? 'It decides what is safe, and asks about the rest.' : 'It asks before it changes files or runs commands.')));
 }
 

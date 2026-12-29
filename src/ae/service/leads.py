@@ -619,7 +619,7 @@ class Lead:
         secrets_in = tuple(dict.fromkeys(one.resolve() for one in (folder, *self._folders(project))))
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
-            model=kept.everyday.model, effort=kept.everyday.effort,
+            model=chosen.choice(name, "everyday").model, effort=chosen.choice(name, "everyday").effort,
             permissions="ask",  # whatever the settings say, as a command could change files
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),

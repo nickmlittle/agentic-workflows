@@ -126,7 +126,7 @@ class LeadDev:
         terminal.get_ready()
         self._name = f"{folder.name}-lead-dev"
         self._close_the_last()
-        kept = chosen.for_tool(tool.name).everyday
+        kept = chosen.choice(tool.name, "everyday")
         start = tools.Start(
             name=self._name,
             folder=folder,

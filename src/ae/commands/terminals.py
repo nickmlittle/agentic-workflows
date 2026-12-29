@@ -223,8 +223,8 @@ def _open_lead(
         folder=folder,
         # Also when it picks up its conversation, as the settings may have changed since.
         message=briefing.first_message(tool, project, agents.LEAD, about=about),
-        model=kept.everyday.model,
-        effort=kept.everyday.effort,
+        model=chosen.choice(tool.name, tickets.EVERYDAY).model,
+        effort=chosen.choice(tool.name, tickets.EVERYDAY).effort,
         permissions=kept.permissions,
         # Where its work stays on this laptop, the owner approves every merge.
         limits=tools.Limits(lead=True, merges=its.lead_may_merge_small_fixes and not its.local_main),
@@ -299,7 +299,7 @@ def open_agent(
         None, "--role", help="Unless said, as last time if it wasn't a reviewer, or else a developer."
     ),
     level: Optional[Level] = typer.Option(
-        None, "--level", help="Unless said, as last time, or else everyday."
+        None, "--level", help="Only without a ticket, which has its own. Unless said, as last time, or else everyday."
     ),
     new: bool = NEW_OPTION,
     as_json: bool = commands.JSON,
@@ -384,12 +384,8 @@ def start_on_ticket(project: str, ticket: str, role: str, tell: worktrees.Tell) 
         f"{ticket}-{name_for(found.title, 'ticket')}",
         lambda name: worktrees.folder_for(project, name).casefold() in agents_there,
     )
-    # As the lead chooses it: a design is always the harder kind of work.
-    level = Level.risky if role == Role.designer.value else Level.everyday
     try:
-        agent, _ = _open(
-            project, name, tell, ticket=ticket, role=role, level=level.value, new=True, may_ask=False
-        )
+        agent, _ = _open(project, name, tell, ticket=ticket, role=role, new=True, may_ask=False)
     except AeError as error:
         folder = worktrees.folder_of(project, name)
         if not folder.exists():  # it got no further than that
@@ -449,7 +445,7 @@ def _review(project: str, pr: int, tell: worktrees.Tell) -> str:
     terminal.get_ready()
     commit, base = worktrees.pull_request(project, pr)
     message = briefing.pull_request(project, pr, commit, base, name)
-    choice = chosen.for_tool(tool.name).reviews
+    choice = chosen.choice(tool.name, tickets.EVERYDAY, review=True)
     agent = _make_and_launch(project, name, agents.REVIEWER, message, choice, tell)
     return _go_to(agent, NEW if before else "", terminal)
 
@@ -463,6 +459,15 @@ def _must_not_be_a_lead(project: str, name: str) -> None:
     full_name = worktrees.folder_for(project, name)
     if name.casefold() == agents.LEAD or agents.has_name(full_name, ""):
         raise AeError(f"{full_name} is what a lead is called.", "Choose another name.")
+
+
+def _ticket_level(project: str, ticket: str) -> Optional[str]:
+    """The ticket's level, which is what counts. None if the ticket can't be read just now."""
+    try:
+        kept = settings.load_project(project) or settings.ProjectSettings()
+        return tickets.open_store(project, kept).glance(ticket).level
+    except AeError:
+        return None
 
 
 def _open(
@@ -491,6 +496,13 @@ def _open(
             role = before.role
         if (role, ticket) == (before.role, before.ticket):
             level = level or before.level
+    said = _ticket_level(project, ticket) if ticket else None
+    if ticket and not said:
+        tell(f"Ticket {ticket} couldn't be read, so its level isn't known. This goes by {level or Level.everyday.value}.")
+    if said:
+        if level and level != said:
+            tell(f"Ticket {ticket} is {said}, so that's what counts. `ae ticket edit {ticket}` changes it.")
+        level = said
     role, ticket, level = role or Role.developer.value, ticket or "", level or Level.everyday.value
     # `launch` has the last word, but by then the owner was asked and the worktree is there.
     agents.must_have_room(worktrees.main_checkout(project), folder.name, role)
@@ -513,9 +525,8 @@ def _open(
             about = projects.text(question, qmark="").unsafe_ask()
         message = briefing.quick_task(project, name, about, pick_up)
     else:
-        message = briefing.first_message(tool, project, role, ticket, pick_up)
-    kept = chosen.for_tool(tool.name)
-    choice = kept.reviews if role == agents.REVIEWER else getattr(kept, level)
+        message = briefing.first_message(tool, project, role, ticket, pick_up, level=level)
+    choice = chosen.choice(tool.name, level, review=role == agents.REVIEWER)
     last_run = before.run if before and pick_up else ""
     agent = _make_and_launch(project, name, role, message, choice, tell, ticket, level, last_run)
     if pick_up and agents.ended_at_once(agent.name):

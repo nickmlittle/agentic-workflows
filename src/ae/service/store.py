@@ -926,6 +926,10 @@ class Store:
 
     # Changing them, going back and dropping the idea. A lead only does so on the owner's words: see `designs.why_not_on`.
 
+    def ticket_of_designs(self, conversation: str, name: str) -> str:
+        tasks = self._designers(conversation, name)
+        return (tasks[-1]["ticket"] or "") if tasks else ""
+
     def ask_for_change(
         self, conversation: str, *, name: str, start: int, said: str, what: str, count: int, changes: str, stays: str, unsure: str = "",
         agent: Mapping[str, str] | None = None,
@@ -2098,8 +2102,11 @@ class Store:
 
     def reviewed(self, attempt: str, sha: str, findings: Sequence[Row], ready: bool) -> Row:
         """What a reviewer found, once ae could read it."""
+        harm = any(one.get("harm") for one in findings)
+        ready = ready and not harm
         found = [
-            {"weight": one.get("weight"), **{name: one.get(name) or "" for name in ("place", "text", "fix")}}
+            {"weight": workflow.MUST if one.get("harm") else one.get("weight"), **{name: one.get(name) or "" for name in ("place", "text", "fix")},
+             **({"harm": True} if one.get("harm") else {})}
             for one in findings
         ]
         _refuse(workflow.why_not_found(found, ready))
@@ -2109,7 +2116,7 @@ class Store:
                 for number, one in enumerate(found, 1):
                     self._add(
                         "finding", task=seen["task"], stage=seen["stage"], attempt=attempt, number=number,
-                        state=workflow.OPEN, came="", **one,
+                        state=workflow.OPEN, came="", **{name: said for name, said in one.items() if name != "harm"},
                     )
             return seen
 

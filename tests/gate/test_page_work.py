@@ -707,3 +707,17 @@ def test_for_several_at_once_one_line_says_which_have_one_review():
     assert says(False, False).startswith("Each has one review if that finds nothing to fix, as the lead says that they don't touch money,")
     assert says(False, None).startswith('"Gate 1" has one review') and says(False, None).endswith("The rest always gets two.")
     assert says(False, True, False).startswith('"Gate 1" and "Gate 3" have one review')
+
+
+def test_work_with_a_level_has_one_review_and_says_why():
+    plan = workflow.plan(AGENTS)
+    everyday, risky = {**AGREED, "level": "everyday"}, {**AGREED, "level": "risky"}
+    says = lambda agreed: r("[w.reviewsOf(a), w.whoLine(plan, a)]", a=agreed, plan=plan)  # noqa: E731
+    assert says(everyday) == ["One review, as the ticket says that this is everyday work.", "Claude Code builds it. Codex reviews it."]
+    told, who = says(risky)
+    assert told.startswith("One review, as the ticket says that this is risky. A second only if")
+    assert who == "Claude Code builds it. Codex reviews it. Codex reviews it once more only if the first finds a way to do harm."
+    assert stands(work("first review", agreed=everyday), "second review") == ("waiting", "Not for everyday work")
+    assert stands(work("first review", agreed=risky), "second review")[1].startswith("Only if the first review finds a way to lose work")
+    together = r("w.reviewsOfAll(all)", all=[{"title": "Gate 1", "agreed": everyday}, {"title": "Gate 2", "agreed": risky}])
+    assert together.startswith('Each has one review. "Gate 2" is risky: a second only if')

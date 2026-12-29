@@ -208,8 +208,10 @@ function pickTool(decision, row, open, same) {
   const box = open ? h('select', { 'data-f': `${decision.task}${row.role}`, 'aria-label': row.label, onchange: use }, list.map(([key, one]) => h('option', { value: key, selected: key === own, disabled: Boolean(gone(one.tool)) }, gone(one.tool) ? `${work.toolName(one.tool)} (not on this laptop)` : work.labelOf(one)))) : h('span', {}, work.labelOf(row));
   return h('li', {}, h('b', {}, row.label), box, h('span', { class: `muted ${open && missing ? 'bad' : ''}` }, open && missing ? `${work.toolName(row.tool)} isn't on this laptop. Choose another.` : same ? 'New to the work, but the same kind of AI as the builder. It may miss the same things.' : row.words));
 }
+/** Who has something to do in it. Everyday work has no second review, so that one's tool doesn't matter. */
+const doing = ({ about }) => work.whoDoes(about.workflow).filter((row) => about.agreed.level !== 'everyday' || row.role !== 'second review');
 function whoDoes(decision, open) {
-  const rows = work.whoDoes(decision.about.workflow);
+  const rows = doing(decision);
   return h('ul', { class: 'who' }, rows.map((row) => pickTool(decision, row, open, row.role !== 'builder' && row.tool === rows[0].tool)));
 }
 const howMany = ({ agreed }) => h('p', { class: 'muted' }, work.reviewsOf(agreed));
@@ -227,17 +229,17 @@ const theRest = (key, { agreed, workflow }, branch) => opens(`${key}rest`, agree
 function whoFolded(decision, missing) {
   const key = `${decision.task}who`;
   if (missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); }
-  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow, decision.about.agreed), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, `The stages: ${work.takesUp(decision.about) ? '' : 'build, '}first review, fix, second review, final fixes, done.`))), howMany(decision.about));
+  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow, decision.about.agreed), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, `The stages: ${work.takesUp(decision.about) ? '' : 'build, '}${({ everyday: 'review, fix', risky: 'review, fix, and only if needed a second review and final fixes' })[decision.about.agreed.level] || 'first review, fix, second review, final fixes'}, done.`))), howMany(decision.about));
 }
 /** The AI tools that nothing holds in its folder here, of those that would do any of these. */
-const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => work.whoDoes(one.about.workflow)).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
+const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => doing(one)).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
 const drawFree = (free) => free.map((one) => h('p', { class: 'prose' }, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`));
 /** What the workers may reach. */
 function limits(decision) {
   return [h('p', { class: 'muted' }, 'They may use the network.'), drawFree(freeIn([decision]))];
 }
 /** An AI tool that isn't here, of those that would do it. */
-export const whoIsMissing = (decision) => work.whoDoes(decision.about.workflow).find((row) => gone(row.tool));
+export const whoIsMissing = (decision) => doing(decision).find((row) => gone(row.tool));
 /** All that's agreed, for beside the design. What's left out isn't folded, as the yes there is for every word. */
 export function drawAgreed(decision) {
   const { agreed } = decision.about, missing = whoIsMissing(decision);
@@ -255,7 +257,7 @@ function drawToDesign(decision, talk) {
 }
 function drawPropose(decision, talk) {
   if (rules.fromDesign(decision)) return drawToDesign(decision, talk);
-  const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
+  const missing = doing(decision).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
   const last = work.unheardIn(decision), merging = 'It\'s merged by itself if all is fine.';
   return [last && h('p', { class: 'prose' }, last), whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision)), theRest(decision.task, decision.about),
     choicesOf(decision, [{ id: START.yes.id, f: `${decision.task}yes`, label: missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : START.yes.name, detail: missing ? undefined : saysOf(decision, START.yes.id), off: Boolean(missing), then: () => yes() }, { id: START.no.id, label: START.no.name, detail: saysOf(decision, START.no.id) }], null,
@@ -268,7 +270,7 @@ function drawPropose(decision, talk) {
 function drawTogether(all, talk) {
   const box = { id: all[0].outcome.together, pick: all.map((one) => one.task) }, on = page.ticks(box), these = all.filter((one) => on.has(one.task));
   for (const one of all) if (!ui.shown.has(one.id)) ui.shown.set(one.id, Date.now());
-  const missing = these.map((one) => work.whoDoes(one.about.workflow).find((row) => gone(row.tool))).find(Boolean);
+  const missing = these.map((one) => doing(one).find((row) => gone(row.tool))).find(Boolean);
   const reviews = work.reviewsOfAll(all.map((one) => one.about)); // before their yes, and not only once one is opened
   const start = async (chosen) => { for (const one of all) if (!await page.answer(one, [chosen.includes(one) ? work.START.yes.id : work.START.no.id])) return; };
   const name = missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : !these.length ? 'Nothing is ticked' : these.length === all.length ? `Start ${all.length === 2 ? 'both' : `all ${all.length}`}` : `Start ${these.length}, leave ${all.length - these.length}`;
@@ -277,7 +279,7 @@ function drawTogether(all, talk) {
     reviews && h('p', { class: 'muted' }, reviews),
     asks.answers(box.id, [...all.map((one) => page.tickRow(box, one.task, [h('b', {}, one.about.title), h('span', { class: 'pick' }, ` ticket ${one.about.ticket}`)], { more: [
       one.about.agreed.know && h('div', {}, h('b', {}, 'Worth knowing: '), one.about.agreed.know),
-      opens(`${one.task}one`, work.firstLines(one.about.agreed.what).text.split('\n')[0].replace(/^[-*] /, ''), 'What exactly', h('div', { class: 'each' }, whatWas(one.about), h('div', {}, whoFolded(one, work.whoDoes(one.about.workflow).find((row) => gone(row.tool))), limits(one)), theRest(one.task, one.about)))] })),
+      opens(`${one.task}one`, work.firstLines(one.about.agreed.what).text.split('\n')[0].replace(/^[-*] /, ''), 'What exactly', h('div', { class: 'each' }, whatWas(one.about), h('div', {}, whoFolded(one, doing(one).find((row) => gone(row.tool))), limits(one)), theRest(one.task, one.about)))] })),
       { id: '+yes', f: `${box.id}yes`, words: name, off: Boolean(!these.length || missing || ui.down), then: () => start(these) }, { id: '+none', words: 'None of them', detail: 'Nothing is started, and the tickets stay as they are.', off: Boolean(ui.down), then: () => start([]) }], { about: all.map((one) => [one.id, one.about]), box: talk }),
     h('p', { class: 'muted' }, `They go side by side, as many at once as your settings allow. Each is merged by itself if all is fine.`))));
 }
@@ -496,7 +498,7 @@ function testsParts(one, step, columns) {
 
 const WAITS = (one, stage) => {
   const tests = work.commandOf(one), before = work.reviewBefore(one, stage), last = one.stages[one.stages.indexOf(stage) - 1];
-  if (work.onlyIfNeeded(one, stage)) return `Only if the first review finds something to fix${tests ? ', or the tests fail' : ''}.`;
+  if (work.onlyIfNeeded(one, stage)) return one.task.agreed.level ? `${work.secondIf(one)}.` : `Only if the first review finds something to fix${tests ? ', or the tests fail' : ''}.`;
   if (stage.plan.shows.includes('review')) return `${last ? `After ${work.nameOf(last.name).replace(/^[A-Z]/, (c) => c.toLowerCase())}.` : ''}${tests ? ' ae runs all the tests at the same time.' : ''}`;
   return before && stage.plan.shows.includes('answered') ? `Only if the ${work.nameOf(before.name).toLowerCase()} finds something to fix${tests ? ', or the tests fail' : ''}.` : `${work.waitsFor(one, stage)}.`;
 };

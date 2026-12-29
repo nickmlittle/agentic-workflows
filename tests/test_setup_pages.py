@@ -292,7 +292,7 @@ def test_setup_is_a_page_with_every_setting(in_setup):
         "Agents open in            Stand-in terminal",
         "Everyday work             auto",
         "Risky work                auto, high effort",
-        "Reviews                   auto, high effort",
+        "Reviews                   auto",
         "Permissions               ask me",
         "Projects folder           ~/Projects",
         "Agents at once            3",

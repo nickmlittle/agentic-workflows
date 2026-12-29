@@ -200,9 +200,6 @@ class Desk:
                         "one sentence"},
             "right": {"type": "array", "items": TEXT,
                       "description": "How anyone can see that it's right, one thing each"},
-            "sensitive": {"type": "boolean", "description": "Whether it touches money, data that's kept, security, sign-in or a live "
-                          "system. Say it each time. If you aren't sure, it's true. With false, the second review is left out if the first finds "
-                          "nothing to fix, and the owner sees that you said so"},
             "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
             "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
             "lands": {"type": "string", "enum": list(workflow.LANDS), "description":
@@ -634,15 +631,15 @@ class Desk:
         ticket = tickets_of(self._project).show(id)
         if ticket.parent and not self._store.stream_of(self._project["id"], ticket.parent):
             streams.look(self._store, self._project["id"], tickets_of(self._project))  # or it could pass for a small fix
-        agreed = self._agreed(given, {})
+        agreed = {**self._agreed(given, {}), workflow.LEVEL: ticket.level}
         _refuse(self._store.why_not_apart(self._conversation, ticket.id, agreed))
-        builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool())
-        reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]))
+        builder = self._agent(given.get("builder"), workflow.BUILDER, _usual_tool(), ticket.level)
+        reviewer = self._agent(given.get("reviewer"), workflow.REVIEWER, _reviews_with(self._works.tool, builder["tool"]), ticket.level)
         second = given.get("second_reviewer")
         first_review, second_review = workflow.REVIEWS
         return {"ticket": ticket.id, "epic": ticket.parent, "title": _line(given.get("title") or ticket.title), "agreed": agreed, "agents": {
             workflow.BUILDER: builder, first_review: reviewer,
-            second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"]) if second else reviewer,
+            second_review: self._agent(second, workflow.REVIEWER, reviewer["tool"], ticket.level) if second else reviewer,
         }}
 
     def _start_designs(self, given: Given) -> str:
@@ -654,7 +651,7 @@ class Desk:
         repo = self._called(main)
         made = self._store.ask_for_designs(
             self._conversation, ticket=ticket, epic=found.parent if found else None, title=_line(given.get("name") or ""), agent=self._agent(
-                given.get("designer"), workflow.DESIGNER, _usual_tool()),
+                given.get("designer"), workflow.DESIGNER, _usual_tool(), found.level if found else tickets.EVERYDAY),
             agreed={
                 "what": str(given.get("what") or "").strip(), "count": given.get("how_many"), "repo": repo,
                 **self._begins_from(main, repo), "right": [], "setup": "", "checks": "",
@@ -679,7 +676,7 @@ class Desk:
             self._conversation, name=name, start=start if type(start) is int else 0, said=str(given.get("said") or ""),
             what=str(given.get("what") or "").strip(), count=given.get("how_many"),
             **{part: _line(given.get(part) or "") for part in ("changes", "stays", "unsure")},
-            agent=self._agent(given["designer"], workflow.DESIGNER, _usual_tool()) if given.get("designer") else None)
+            agent=self._agent(given["designer"], workflow.DESIGNER, _usual_tool(), self._designs_level(name)) if given.get("designer") else None)
         self._works.wake()
         version, (stage,) = designs.version_of(made["agreed"]), made["workflow"]
         if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word
@@ -731,7 +728,10 @@ class Desk:
         first_review, second_review = workflow.REVIEWS
         wanted = {workflow.BUILDER: given.get("builder"), first_review: reviewer,
                   second_review: given.get("second_reviewer") or reviewer}
-        agents = {whose: self._instead(now[whose], one, whose) if isinstance(one, Mapping) else now[whose]
+        level = tickets_of(self._project).show(before["ticket"]).level
+        moved = before["agreed"].get(workflow.LEVEL, level) != level  # the ticket says another level now
+        agents = {whose: self._instead(now[whose], one, whose, level) if isinstance(one, Mapping)
+                  else self._instead(now[whose], {"tool": now[whose]["tool"]}, whose, level, anew=True) if moved else now[whose]
                   for whose, one in wanted.items()}
         if agents == now:
             agents = None
@@ -740,7 +740,7 @@ class Desk:
             raise AeError(f"Something happened with its design, so that isn't what the owner would get. What they see: {since}",
                           "Give `design` with the version that they want now, and all that's still loose in it. If they want it built without, give `\"designs\": \"none\"`.")
         asked, title = self._asked_to_start(task), _line(given.get("title") or before["title"])
-        agreed = self._agreed(given, before["agreed"])
+        agreed = {**self._agreed(given, before["agreed"]), workflow.LEVEL: level}
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
         if yes:
@@ -759,11 +759,16 @@ class Desk:
             return "That's how it is already, so nothing changed."
         return self._proposed(made)
 
-    def _instead(self, now: Mapping[str, str], wanted: Given, whose: str) -> dict[str, str]:
-        """What isn't said stays, unless it's another AI tool, whose models are others."""
-        same = wanted.get("tool", now["tool"]) == now["tool"]
+    def _instead(self, now: Mapping[str, str], wanted: Given, whose: str, level: str, anew: bool = False) -> dict[str, str]:
+        """What isn't said stays, unless it's another AI tool, whose models are others, or `anew`."""
+        same = not anew and wanted.get("tool", now["tool"]) == now["tool"]
         role = workflow.BUILDER if whose == workflow.BUILDER else workflow.REVIEWER
-        return self._agent({**now, **wanted} if same else wanted, role, now["tool"])
+        return self._agent({**now, **wanted} if same else wanted, role, now["tool"], level)
+
+    def _designs_level(self, name: str) -> str:
+        """That of the ticket that these designs are for, if they're for one."""
+        ticket = self._store.ticket_of_designs(self._conversation, name)
+        return tickets_of(self._project).show(ticket).level if ticket else tickets.EVERYDAY
 
     def _asked_to_start(self, task: str) -> list[str]:
         return [one["id"] for one in self._store.work(task).decisions if one["kind"] == decisions.WORK]
@@ -784,7 +789,8 @@ class Desk:
         agreed = made["agreed"]
         by = {one["name"]: f"{workflow.TOOLS[one['tool']]} ({one['model']}, {one['effort']})"
               for one in made["workflow"] if one["role"] != workflow.AE}
-        reviewers = " and then ".join(dict.fromkeys(by[name] for name in workflow.REVIEWS))
+        names = workflow.REVIEWS[:1] if workflow.LEVEL in agreed else workflow.REVIEWS
+        reviewers = " and then ".join(dict.fromkeys(by[name] for name in names))
         where = "stays on this laptop" if agreed["lands"] == "laptop" else "goes to GitHub as a pull request"
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
             "checked by nothing, as this project has no checks")
@@ -812,7 +818,7 @@ class Desk:
     def _agreed(self, given: Given, before: Row) -> Row:
         """What the owner is asked to approve. What isn't given stays, or is as they said for this project. How
         it's got ready and checked is only ever theirs to say, with `offer_work`."""
-        takes = ("what", "right", "not", "know", "changed", "sensitive", "into", "lands")
+        takes = ("what", "right", "not", "know", "changed", "into", "lands")
         main = self._repo(str(given.get("repo") or before.get("repo") or ""))
         repo = self._called(main)
         yes = self._store.switched(self._project["id"]).get(repo)
@@ -832,9 +838,6 @@ class Desk:
             agreed["leaves_out"] = about["leaves_out"]
         agreed = self._of_design(given, agreed, main)
         agreed = _of_branch(given, agreed, main, into, lands)
-        if before.get("sensitive") is False and "sensitive" not in given and any(
-                agreed.get(name) != before.get(name) for name in ("what", "right", "not", "design", workflow.BRANCH)):
-            del agreed["sensitive"]  # that was said of something else
         return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
 
     def _of_design(self, given: Given, agreed: Row, main: Path) -> Row:
@@ -882,7 +885,7 @@ class Desk:
             raise AeError("This project has no folder with a git repository, so nothing can be built in it.")
         raise AeError(f"Say which repo: {', '.join(str(one) for one in repos)}.")
 
-    def _agent(self, given: Any, role: str, usual: str) -> dict[str, str]:
+    def _agent(self, given: Any, role: str, usual: str, level: str) -> dict[str, str]:
         given = given if isinstance(given, Mapping) else {}
         name = str(given.get("tool") or usual)
         if name not in workflow.TOOLS:
@@ -891,7 +894,7 @@ class Desk:
         if tool.find() is None:
             raise AeError(f"{tool.label} isn't on this laptop, so it can't be the {role}.",
                           "Ask the owner which one they want, and don't choose for them.")
-        its = usual_choice(name, role)
+        its = usual_choice(name, role, level)
         return {"tool": name, "model": str(given.get("model") or its.model),
                 "effort": str(given.get("effort") or its.effort)}
 
@@ -921,10 +924,9 @@ def _of_branch(given: Given, agreed: Row, main: Path, into: str, lands: str) -> 
     return {**agreed, workflow.BRANCH: before if same else now}
 
 
-def usual_choice(tool: str, role: str) -> settings.Choice:
-    """The model and effort that the owner's settings have for this."""
-    chosen = settings.load_settings().for_tool(tool)
-    return chosen.reviews if role == workflow.REVIEWER else chosen.everyday
+def usual_choice(tool: str, role: str, level: str = tickets.EVERYDAY) -> settings.Choice:
+    """The model and effort that the owner's settings have for this, at this level."""
+    return settings.load_settings().choice(tool, level, review=role == workflow.REVIEWER)
 
 
 def _usual_tool() -> str:

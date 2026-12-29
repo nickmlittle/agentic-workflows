@@ -510,3 +510,16 @@ def test_epics_on_many_pages_are_given_up_on_when_the_time_is_over(store, github
     with pytest.raises(AeError, match="too much"):
         store.epics()
     assert len(github.calls) == 1
+
+
+def test_a_risky_ticket_is_a_label_and_a_line_that_says_why(store, github):
+    draft = tickets.Draft("Old files", text="Sweep them.", touches="storage", level="risky", why="It loses work.")
+
+    ticket = store.new(draft).id
+    store.edit(ticket, tickets.Changes(touches="storage, the list", text="Sweep the old ones."))
+
+    issue = github.issues[int(ticket)]
+    assert "risky" in issue.labels
+    assert issue.body == "Sweep the old ones.\n\n**Risky:** It loses work.\n\n**Touches:** storage, the list"
+    found = store.show(ticket)
+    assert (found.text, found.why) == ("Sweep the old ones.", "It loses work.")

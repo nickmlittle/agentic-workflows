@@ -176,10 +176,9 @@ all is fine.""",
     "can": """\
 Talk to you, answer your questions, try designs, approve ticket changes and approve work. Work is off in each project until \
 they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
-Each piece of work goes: build, first review, fix, second review, final fixes, and then ae merges it by itself if all is \
-fine, and otherwise asks them. \
-If the first review finds nothing to fix, the second is left out, but only where you said that the work doesn't touch money, data, \
-security, sign-in or a live system. \
+Each piece of work goes: build, one review, one fix, and then ae merges it by itself if all is fine, and otherwise asks them. \
+Its ticket says its level, everyday or risky, and that decides which models build and review it. Risky work gets a second review \
+only if the first finds a way to lose work or data, expose secrets, or merge or delete the wrong thing. \
 A few go on at once, over all projects. One that waits its turn says what for, and `work` tells you. The questions \
 about it come to them by themselves, not through you. They can also talk to an agent that's at work, or stop it.""",
     "tools": """
@@ -192,8 +191,8 @@ the project's notes, its instructions, its settings for CI and its files. If the
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
-you say which has to wait for which, and why. Say of each with `sensitive` whether it touches money, data, security, sign-in or a \
-live system. If you aren't sure, it does. To change work that was proposed or is going, give its id.
+you say which has to wait for which, and why. The level comes from the ticket, and only the owner raises it. To change work that \
+was proposed or is going, give its id.
 - No builder can merge, so never propose a merge as work to build. For work that's there already on a branch, such as from before ae, use \
 `propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always. The owner has to press for that, so leave `yes` out.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
@@ -545,6 +544,7 @@ def ticket_line(one: Row) -> str:
     more = [one["type"], one["priority"], one["status"]]
     more += [f"part of {one['parent']}"] if one["parent"] else []
     more += [f"waits for {', '.join(one['blocked_by'])}"] if one["blocked_by"] else []
+    more += [f"risky: {one.get('why') or 'no reason given'}"] if one.get("level") == "risky" else []
     return f"- {one['id']} {one['title']} ({', '.join(more)})"
 
 

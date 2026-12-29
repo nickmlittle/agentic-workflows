@@ -40,7 +40,7 @@ The reviewer must be new to the work, so never review it yourself.
 - **If your first message says to start your own reviewer:** start a new agent with your tool's own feature for that, not a copy of this conversation. Tell it to read `reviewer.md`, beside this file, and give it the ticket's number and your branch. If the work stays on this laptop, say so, with the main branch's name.
 - **If it says to open one:** put your branch's name on the ticket, then run `ae open 14-refund-review --ticket 14 --role reviewer` and `ae wait 14-refund-review`. When it's done, its findings are on the ticket. If it needs the owner or has stopped, that isn't a review: tell the lead, and wait again once it's sorted out. If `ae wait` can't tell what it's doing, look for its answer on the ticket, and if it isn't there, tell the lead and end your turn. Never hand over without the reviewer's answer. For another round, `ae close 14-refund-review` and open it again, so that it starts afresh. After the last one, `ae finish 14-refund-review`.
 
-Fix what's real, each bug with a test, and commit and push as in step 5. If something important was fixed, have one more round, with a new reviewer. **Two rounds at most.** Then stop, and hand over with whatever is left.
+Fix what's real, each bug with a test, and commit and push as in step 5. **That's one review and one fix.** Then hand over with whatever is left. Only for a risky ticket (`ae ticket show` says its level), and only if the review found a way to lose work or data, expose secrets, or merge or delete the wrong thing, have a new reviewer check that fix and nothing else.
 
 ## Writing to a ticket
 

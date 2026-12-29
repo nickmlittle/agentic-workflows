@@ -124,7 +124,7 @@ def test_a_wrong_value_is_said_at_its_field_and_nothing_is_saved(served, field, 
 
 
 @pytest.mark.parametrize("field", ["terminal", "version", "is_set_up", "claude", "claude.everyday", "claude.adds.model", "nano.permissions",
-                                   "codex.permissions", "codex.risky.model", "claude.permissions.more", "tools", "__class__"])
+                                   "codex.permissions", "claude.permissions.more", "tools", "__class__"])
 def test_no_other_field_can_be_named(served, field):
     settings.save_settings(Settings(tool="claude", terminal="cmux"))
     before = kept()
@@ -253,7 +253,8 @@ def test_what_is_in_the_file_is_the_same_as_from_setup(served, shop, origin):
     by_setup = settings.settings_path().read_bytes()
     settings.save_settings(Settings(terminal="cmux"))
     assert save(served, {"tool": "claude", "projects_folder": "~/Projects", "agents_at_once": "4", "claude.everyday.model": "opus", "claude.everyday.effort": "low",
-                         "claude.risky.model": "sonnet", "claude.reviews.model": "opus", "claude.permissions": "auto"})[1]["saved"] is True
+                         "claude.risky.model": "sonnet", "claude.reviews.model": "opus",
+                         "claude.reviews.effort": "high", "claude.permissions": "auto"})[1]["saved"] is True
     assert settings.settings_path().read_bytes() == by_setup
 
     repo, before = projects.look_at("shop"), settings.load_project("shop")

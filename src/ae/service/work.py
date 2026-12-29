@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
-from ae import sessions, settings, tools
+from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, going, rip, streams, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
@@ -793,7 +793,7 @@ class Works:
         for name in workflow.TOOLS:
             tool = self.tool(name)
             if tool.find() is not None:
-                usual = usual_choice(name, role)
+                usual = usual_choice(name, role, _level(work))
                 found.append({"tool": name, "model": usual.model, "effort": usual.effort,
                               "not_held": "" if role == workflow.DESIGNER else workers.not_held(tool)})  # it runs nothing there
         return found
@@ -1487,9 +1487,13 @@ def with_tool(work: workflow.Work, role: str, tool: str, model: str = "", effort
     whose = workflow.REVIEWS if role == workflow.REVIEWER else (role,)
     if not set(whose) <= set(agents) or tool not in workflow.TOOLS:
         raise AeError(f"ae has no {role} with {tool}.")
-    usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER)
+    usual = usual_choice(tool, workflow.BUILDER if role == workflow.BUILDER else workflow.REVIEWER, _level(work))
     return {**agents, **{one: {"tool": tool, "model": model or usual.model, "effort": effort or usual.effort}
                          for one in whose}}
+
+
+def _level(work: workflow.Work) -> str:
+    return work.task["agreed"].get(workflow.LEVEL, tickets.EVERYDAY)
 
 
 def _one_at_most(task: str, stream: str) -> None:

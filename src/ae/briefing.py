@@ -44,6 +44,7 @@ def first_message(
     again: bool = False,
     about: str = "",
     handover: Handover | None = None,
+    level: str = "everyday",
 ) -> str:
     """One line, for a lead, developer, designer or reviewer.
 
@@ -83,7 +84,7 @@ def first_message(
 
     said += _notes(project)
     if role == "developer":
-        said.append(_who_reviews(tool))
+        said.append(_who_reviews(tool, level))
     task = f"the {role} for ticket {ticket} of {project}"
     if not ticket:
         task = f"the {role} for {project}, with no ticket: the lead will tell you what to do"
@@ -170,10 +171,10 @@ def _notes(project: str) -> list[str]:
     return [f"Read the project's notes too, in {notes}."] if notes.exists() else []
 
 
-def _who_reviews(tool: Tool) -> str:
+def _who_reviews(tool: Tool, level: str) -> str:
     if not tool.can(OWN_REVIEWER):
         return "You can't start a reviewer of your own. Open one with `ae open`."
-    reviews = load_settings().for_tool(tool.name).reviews
+    reviews = load_settings().choice(tool.name, level, review=True)
     wanted = [f"the model {reviews.model}"] if reviews.model != AUTO else []
     wanted += [f"{reviews.effort} effort"] if reviews.effort != AUTO else []
     return f"Start your own reviewer{' with ' if wanted else ''}{' and '.join(wanted)}."
