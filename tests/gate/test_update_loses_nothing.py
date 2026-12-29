@@ -548,9 +548,12 @@ def test_waits_for_a_hook_that_runs(laptop, monkeypatch):
     assert not left
 
     monkeypatch.setattr(laptop.script, "HOOKS_END_WITHIN", 0)
-    left[:] = [1] * 1000
+
+    def always():
+        raise PermissionError("It runs")
+
     with pytest.raises(PermissionError):
-        laptop.script.once_no_hook_runs(refused)
+        laptop.script.once_no_hook_runs(always)
 
 
 def test_nothing_else_beside_them_is_ever_removed(laptop):
