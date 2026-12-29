@@ -15,6 +15,7 @@ export const begin = (given) => { page = given; };
 const LAST = 20, NEAR = 60; // steps of each run of actions that are shown, and pixels from the end that still count as the end
 const own = $('asay');
 let drawn = '', about = new Map(), said = new Map(), why = ''; // whose it is, its parts, and why the last thing wasn't sent
+let first = { stage: 0, acts: new Map() }, hold = null; // where its log begins, and the place in it to go back to once it's all here again
 export const opened = () => (ui.beside ? works.loaded().get(ui.beside) : undefined);
 /** It goes, and what was looked at with it. The next one starts at its end. */
 export const forgetIt = () => { drawn = ''; };
@@ -49,7 +50,7 @@ function aboutParts(one, more) {
   else if (found && how !== 'done' && !asks) list.push(part('found', found, () => opens(`found${one.task.id}`, `The ${work.nameOf(reviewed.name).toLowerCase()} found ${found.length}`, 'Show', drawFound(found))));
   if (changed?.told?.files.length) {
     const { told, stage: its } = changed, n = told.files.length + (told.more || 0), sum = (name) => told.files.reduce((all, file) => all + (file[name] || 0), 0);
-    list.push(part('files', [told, its?.name], () => works.drawFiles(`beside${one.task.id}`, told, `${many(n, 'file')} changed ${its ? (its.name === 'build' ? 'in its worktree' : 'in this step') : 'in all of it'}`, `+${sum('added')} −${sum('removed')}`)));
+    list.push(part('files', [told, its?.name], () => works.drawFiles(`beside${one.task.id}`, told, `${many(n, 'file')} changed ${its ? (['build', 'design'].includes(its.name) ? 'in its worktree' : 'in this step') : 'in all of it'}`, `+${sum('added')} −${sum('removed')}`)));
   }
   return list;
 }
@@ -64,8 +65,8 @@ export function tick() {
 
 /* ---- what it does, as it does it ---- */
 const DOES = { run: 'runs', read: 'reads', edit: 'changes', search: 'looks for', web: 'looks up', helper: 'asks a helper', ticks: 'ticks off', records: 'looks up', other: 'uses' };
-function drawAct(it) {
-  const some = it.steps.slice(-LAST), before = it.steps.length - some.length;
+function drawAct({ steps, before }) {
+  const some = steps.slice(before);
   return h('ul', { class: 'did' }, before > 0 && h('li', {}, h('span', {}, ''), h('div', { class: 'muted' }, `${before} before this`)), some.map((step) => h('li', {}, h('span', {}, DOES[step.what] || DOES.other), h('div', { title: step.about }, rules.oneLine(step.about), step.state === 'failed' && h('span', { class: 'bad' }, ' · didn\'t work')))));
 }
 function drawLine(it) {
@@ -76,9 +77,11 @@ function drawLine(it) {
   if (it.k === 'me') return h('div', { class: 'me' }, h('div', { class: 'words' }, h('span', { class: 'unseen' }, 'You: '), it.text));
   return works.drawIt(it);
 }
-function logOf(one, more) {
-  const list = [], how = bar.howIs(one, more), begun = one.stages.filter((stage) => work.triesOf(one, stage).length), role = doer(one);
-  for (const stage of begun.slice(-2)) {
+/** The last two steps, and the last of what was done in each. While they read further up, nothing goes from the top of it. */
+function logOf(one, more, reads) {
+  const list = [], how = bar.howIs(one, more), begun = one.stages.filter((stage) => work.triesOf(one, stage).length), role = doer(one), from = Math.max(0, begun.length - 2);
+  first.stage = reads ? Math.min(first.stage, from) : from;
+  for (const stage of begun.slice(first.stage)) {
     const tries = work.triesOf(one, stage);
     works.listenTo(one, stage);
     list.push({ id: `step${stage.id}`, k: 'step', text: `${work.nameOf(stage.name)}, ${clock(Date.parse(tries[0].began))}` });
@@ -88,7 +91,8 @@ function logOf(one, more) {
   if (!begun.length) list.push({ id: 'nobody', k: 'said', text: 'Nobody has begun. What they do is shown here, as they do it.' });
   const landing = work.landingOf(one).find((step) => step.how === 'going');
   if (['going', 'quiet'].includes(how)) list.push({ id: 'live', k: 'live', text: role && begun.length ? `The ${role} is at it` : landing ? `ae is ${landing.name.startsWith('Wait') ? 'waiting for GitHub' : landing.short}` : one.checking ? 'ae runs the tests' : 'ae is at it' });
-  return list.map((it) => ({ ...it, id: it.id, sig: JSON.stringify(it), it }));
+  for (const it of list) if (it.k === 'act') { const last = Math.max(0, it.steps.length - LAST); it.before = reads ? Math.min(first.acts.get(it.id) ?? last, last) : last; first.acts.set(it.id, it.before); }
+  return list.map((it) => ({ id: it.id, sig: JSON.stringify(it), it }));
 }
 
 /* ---- whom they write to ---- */
@@ -117,7 +121,8 @@ function whoseIs(one, none) {
 function drawBox(one, more) {
   const none = whyNobody(one, more), now = work.current(one), stage = whoseIs(one, none), key = works.workerKey(stage), wrote = Boolean(drafts[key]), role = work.roleOf(stage), how = bar.howIs(one, more), gone = wrote && !ui.down && (stage !== now || work.over(one) || !doer(one));
   const last = work.triesOf(one, now).at(-1), shut = Boolean(none) && !wrote, talk = last && works.talkOf(one, last), queue = talk ? rules.waiting(works.entriesOf(one, last)) : [], name = wrote || !none ? role : '';
-  if (own.dataset.for !== key) { own.dataset.for = key; own.value = drafts[key] || ''; why = ''; grow(); }
+  if (own.dataset.for !== key) { own.dataset.for = key; why = ''; }
+  if (own.value !== (drafts[key] || '')) { own.value = drafts[key] || ''; grow(); } // it may have been changed or sent from the whole page
   $('ato').textContent = name && `${name} >`; $('alabel').textContent = name ? `Tell the ${name} of ${one.task.title}, not the lead` : `${none}.`;
   own.readOnly = shut; own.placeholder = shut ? 'Nobody to write to now' : how === 'stopped' ? 'What should it do?' : 'Tell it something';
   $('asend').hidden = shut; $('asend').disabled = Boolean(none || gone);
@@ -134,14 +139,18 @@ export function draw(all) {
   const one = opened(), fresh = one && drawn !== one.task.id;
   if (!one) return;
   if (one.task.state === 'done' && !document.hidden) noteSeenWork(one.task.id);
-  if (fresh || all) { about = new Map(); said = new Map(); $('about1').replaceChildren(); $('alog').replaceChildren(); }
-  const more = works.aroundNow(one), end = fresh || all || atEnd(), high = $('alog').clientHeight;
+  const log = $('alog'), high = log.clientHeight, place = $('about1').scrollTop;
+  if (fresh) { hold = null; first = { stage: 0, acts: new Map() }; } else if (all && hold === null && !atEnd()) hold = log.scrollTop;
+  const more = works.aroundNow(one), end = fresh || hold === null && (all || atEnd());
+  if (fresh || all) { about = new Map(); said = new Map(); $('about1').replaceChildren(); log.replaceChildren(); }
   drawHead(one); drawSteps(one, more);
   works.keyed($('about1'), about, aboutParts(one, more), (each) => each.make());
   tick();
   drawBox(one, more); // first, as it takes some of the height
-  const longer = works.keyed($('alog'), said, logOf(one, more), (each) => drawLine(each.it));
-  if (end && (longer || $('alog').clientHeight !== high)) toEnd(); // also when what's above it has grown, such as by its files
+  const longer = works.keyed(log, said, logOf(one, more, !end), (each) => drawLine(each.it));
+  if (all) $('about1').scrollTop = place;
+  if (hold !== null) { log.scrollTop = hold; if (one.attempts.every((each) => { const talk = works.talkOf(one, each); return !talk || !page.talks.has(talk.id) || page.talks.get(talk.id).there; })) hold = null; }
+  if (end && (longer || log.clientHeight !== high)) toEnd(); // also when what's above it has grown, such as by its files
   if (fresh) { $('about1').scrollTop = 0; drawn = one.task.id; }
 }
 export const focusBox = () => (own.readOnly ? $('alog') : own).focus({ preventScroll: true });

@@ -76,7 +76,7 @@ const heardAt = new Map(); // conversation -> when something came in from there
 export const hears = (conversation) => heardAt.set(conversation, Date.now());
 const heardOf = (one, attempt) => {
   const talk = attempt?.state === 'going' && talkOf(one, attempt);
-  return talk && page.talks.get(talk.id)?.there ? Math.max(Date.parse(attempt.began), heardAt.get(talk.id) || 0, ...page.entriesOf(talk.id).map((each) => Date.parse(each.made) || 0)) : 0;
+  return talk && page.talks.get(talk.id)?.there ? Math.max(Date.parse(attempt.began), heardAt.get(talk.id) || 0, ...page.entriesOf(talk.id).filter((each) => each.by !== 'owner').map((each) => Date.parse(each.made) || 0)) : 0;
 };
 /** The same for the bar, with the time, and what's known of whoever is at it now. */
 export function aroundNow(one) {
@@ -505,9 +505,9 @@ export function questionPart(one, more) {
 }
 /** The folder that's left of merged work, with the question about it. */
 export const untidyPart = (one, { question }) => (one.task.state === 'done' && !['', 'yes', 'kept'].includes(one.task.tidied) ? { id: 'untidy', sig: JSON.stringify([one.task.tidied, question, ui.down]), make: () => drawUntidy(one, question?.kind === 'folder' ? question : null) } : null);
-/** What's different in its files: of whoever builds at the moment, or else in all of the work. Null until it's known. */
+/** What's different in its files: of whoever builds or draws at the moment, or else in all of the work. Null until it's known. */
 export function changedBy(one) {
-  const stage = work.current(one), last = work.triesOf(one, stage).at(-1), builds = work.roleOf(stage) === 'builder' && last && !work.over(one);
+  const stage = work.current(one), last = work.triesOf(one, stage).at(-1), builds = ['builder', 'designer'].includes(work.roleOf(stage)) && last && !work.over(one);
   if (!one.task.base || !one.attempts.length) return null;
   return { stage: builds ? stage : null, told: builds ? filesOf(one, stage.name, sigOfFiles(one, stage)) : filesOf(one, '', `all ${one.evidence.length} ${one.attempts.length}`) };
 }
@@ -711,13 +711,14 @@ function drawBox(one, step) {
   $('wdock').hidden = !writes;
   if (!writes) return;
   const can = mine && !ui.down && step.how !== 'done', key = workerKey(stage), talk = talkOf(one, last), queue = talk ? rules.waiting(page.entriesOf(talk.id)) : [], going = last.state === 'going' && mine && !asks;
-  if (said.dataset.for !== key) { said.dataset.for = key; said.value = drafts[key] || ''; grow(); }
+  said.dataset.for = key;
+  if (said.value !== (drafts[key] || '')) { said.value = drafts[key] || ''; grow(); } // it may have been changed or sent beside the talk
   $('wto').textContent = `${role} >`; $('wlabel').textContent = `Say something to the ${role}, not the lead`;
   said.placeholder = !can ? 'It can\'t be sent now' : small.matches ? 'Tell it something' : step.how === 'stopped' ? 'Tell it something, and it carries on' : `Tell the ${role} something`;
   $('wstop').hidden = !going || Boolean(ui.down); $('wsend').disabled = !can;
   if (fresher('wkeys', [key, ui.whint, role, step.how, can, going, queue.map((each) => each.id), small.matches])) redraw($('wkeys'), queue.map((each) => h('p', { class: 'loud' }, `> ${each.text} · goes ${going ? 'after what it\'s doing now' : 'when it goes on'}`)), ui.whint && h('p', { class: 'loud', role: 'status' }, ui.whint),
     !can && !ui.down && button('Put it in the box for the lead', () => { const to = one.task.conversation; draft(to, [drafts[to], said.value].filter(Boolean).join('\n')); draft(key, ''); said.value = ''; page.go(to); }, ''),
-    !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead${{ builder: ' and the reviewers', reviewer: ' and the builder' }[role] || ''} can read it.`), !ui.whint && going && !ui.down && h('span', { class: 'end' }, 'Esc stops it'));
+    !ui.whint && can && h('span', {}, `This goes to the ${role}. The lead${{ builder: ' and the reviewers', reviewer: ' and the builder' }[role] || ''} can read it.`));
 }
 /** Says something to whoever is at that stage. Why it wasn't sent, or nothing if it was. If not, it stays in the box. */
 export async function tellAgent(one, stage, words) {
@@ -783,7 +784,7 @@ export function wire() {
 }
 export function deskKey(e) {
   const el = document.activeElement, writing = /^(TEXTAREA|SELECT|INPUT)$/.test(el.tagName) && el !== said, move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-  if (e.key === 'Escape') { if (!writing) stopWorker(); return; }
+  if (e.key === 'Escape') { if (!writing && ui.desk.what === 'work') $('deskback').onclick(); return; } // back to where it was opened. Only its button stops anyone
   const steps = [...$('steps').querySelectorAll('.step')], i = steps.indexOf(el), to = steps[i + { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]];
   if (i >= 0 && to) { e.preventDefault(); to.focus(); to.scrollIntoView({ inline: 'nearest', block: 'nearest' }); return; }
   const box = el.closest?.('#list, .choices');

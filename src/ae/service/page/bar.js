@@ -89,12 +89,14 @@ function fold(project, shut = !folded.has(project)) {
   remember(FOLDED, [...folded]);
   page.changed();
 }
-/** To the next piece of work in the bar from the one that's open. The keyboard stays in the box they're writing in. */
+/** To the next piece of work in the bar from the one that's open. The keyboard stays in the kind of box they're writing in. */
 export function step(by) {
-  const jobs = rows.filter((one) => one.work), i = jobs.findIndex((one) => isOpen(one.work)), to = jobs[i < 0 ? (by > 0 ? 0 : jobs.length - 1) : (i + by + jobs.length) % jobs.length], writing = ['say', 'asay'].map($).includes(document.activeElement);
+  const jobs = rows.filter((one) => one.work), i = jobs.findIndex((one) => isOpen(one.work)), to = jobs[i < 0 ? (by > 0 ? 0 : jobs.length - 1) : (i + by + jobs.length) % jobs.length], box = document.activeElement;
   if (!to) return;
   focused = to.key; open(to.work.task.id);
-  if (writing) $('say').focus({ preventScroll: true }); else rowOf(focused)?.focus({ preventScroll: true });
+  const heading = { asay: 'aname', wsay: 'deskname' }[box.id]; // words for one of them never go on in the lead's box
+  if (heading) $(box.readOnly || $('wdock').hidden && box.id === 'wsay' ? heading : box.id).focus({ preventScroll: true });
+  else if (box.id === 'say') box.focus({ preventScroll: true }); else rowOf(focused)?.focus({ preventScroll: true });
   rowOf(focused)?.scrollIntoView({ block: 'nearest' });
 }
 export const focus = () => { const el = rowOf(focused); el?.focus(); return Boolean(el); };
@@ -102,14 +104,15 @@ export const focus = () => { const el = rowOf(focused); el?.focus(); return Bool
 export const showProject = (project) => { focused = project; rowOf(project)?.scrollIntoView({ block: 'start' }); };
 /** To the next that needs the owner, from what's on screen, in the order of the bar: work opens beside the talk, and a lead's own
  *  question where it was asked. */
+let asked = { id: '', view: '' }; // the last question of a lead that it went to
 export function nextThatNeeds() {
-  const order = page.all().map((p) => p.id), places = new Map();
+  const order = page.all().map((p) => p.id), places = new Map(), own = asked.view === ui.view && !ui.beside && ui.view ? asked.id : '';
   for (const { decision, one, conversation } of work.waiting()) {
     const design = rules.fromDesign(decision), its = one && (decision.kind !== 'work' || one.task.base) && !design;
-    const [key, go] = its ? [one.task.id, () => page.goBeside(one.task.id)] : design ? [decision.id, () => page.goDesign({ set: design.set, key: design.key, decision: decision.id })] : [conversation, () => page.go(conversation)];
-    if (!places.has(key)) places.set(key, { key, go, at: [order.indexOf(conversation), its ? 1 : 0, one?.task.made || ''] });
+    const [key, go] = its ? [one.task.id, () => page.goBeside(one.task.id)] : design ? [decision.id, () => page.goDesign({ set: design.set, key: design.key, decision: decision.id })] : [decision.id, () => { page.goAsked(conversation, decision.id); asked = { id: decision.id, view: conversation }; }];
+    if (!places.has(key)) places.set(key, { key, go, at: [order.indexOf(conversation), its ? 1 : 0, its ? one.task.made : decision.asked] });
   }
-  const list = [...places.values()].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.at[2].localeCompare(b.at[2])), here = ui.design?.decision || ui.beside || ui.desk?.task || ui.view;
+  const list = [...places.values()].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.at[2].localeCompare(b.at[2])), here = ui.design?.decision || ui.beside || ui.desk?.task || own;
   list[(list.findIndex((one) => one.key === here) + 1) % list.length]?.go();
 }
 
@@ -130,8 +133,16 @@ function drawTip() {
   el.style.top = `${Math.max(box.top + 4, Math.min(at.top + (at.height - el.offsetHeight) / 2, box.bottom - el.offsetHeight - 4))}px`;
 }
 
+/** The row that has the keyboard is the one that keys are for, however it got it. */
+function onRow(el) {
+  const key = el.closest?.('[role="treeitem"]')?.dataset.key;
+  if (!key || key === focused) return;
+  focused = key;
+  for (const each of $('tree').children) each.setAttribute('tabindex', each.dataset.key === key ? '0' : '-1');
+}
 function key(e) {
   if (e.metaKey || e.ctrlKey || e.altKey || !e.target.closest?.('#tree')) return;
+  onRow(e.target);
   const i = rows.findIndex((one) => one.key === focused), row = rows[i], to = (n) => { e.preventDefault(); const one = rows[Math.max(0, Math.min(rows.length - 1, n))]; focused = one.key; draw(); focus(); };
   if (!row) return;
   const step = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[e.key];
@@ -152,7 +163,7 @@ export function wire() {
     if (!over || onBar || tip.key) showTip(over); else tip.wait = setTimeout(() => showTip(over), WAIT);
   });
   box.addEventListener('pointerleave', () => { tip.over = ''; showTip(''); });
-  box.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible') && !tip.pressed) showTip(e.target.dataset.key || ''); });
+  box.addEventListener('focusin', (e) => { onRow(e.target); if (e.target.matches(':focus-visible') && !tip.pressed) showTip(e.target.dataset.key || ''); });
   box.addEventListener('focusout', () => { tip.pressed = false; showTip(''); });
   box.addEventListener('scroll', drawTip, { passive: true });
   addEventListener('resize', drawTip);

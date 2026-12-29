@@ -31,6 +31,8 @@ const chats = () => [...kept.conversations.values()];
 const entriesOf = (id) => [...(talks.get(id)?.entries.values() || [])].sort((a, b) => a.place - b.place);
 const sessionOf = (id) => [...kept.sessions.values()].findLast((one) => one.conversation === id);
 
+/** Whoever is open stands in the place of the talk, so nothing in that is seen. */
+const covered = () => Boolean(ui.beside) && narrow.matches;
 /** All about one conversation, worked out once for each time the page is drawn. */
 function look(id) {
   const chat = kept.conversations.get(id), project = kept.projects.get(chat.project), entries = entriesOf(id), session = sessionOf(id);
@@ -44,7 +46,7 @@ function look(id) {
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
-  p.fresh = ui.view === id ? 0 : rules.unread(entries, chat.seen);
+  p.fresh = ui.view === id && !covered() ? 0 : rules.unread(entries, chat.seen);
   return p;
 }
 
@@ -58,7 +60,7 @@ function merge(changes) {
     talks.get(one.conversation).entries.set(one.id, one);
   }
   // What a worker says is only kept once someone looks at it. Then all of it is fetched.
-  for (const one of changes.worker_entries || []) { work.hears(one.conversation); talks.get(one.conversation)?.entries.set(one.id, one); }
+  for (const one of changes.worker_entries || []) { if (one.by !== 'owner') work.hears(one.conversation); talks.get(one.conversation)?.entries.set(one.id, one); }
 }
 
 async function load() {
@@ -276,6 +278,14 @@ function goBeside(task, stay) {
   if (other) say(`${one.task.title} is open.`);
   if (narrow.matches || !here || here === document.body || !here.isConnected) $('aname').focus({ preventScroll: true });
 }
+/** To a question that a lead asked in its talk, also one with more said below it. */
+function goAsked(id, decision) {
+  go(id, false, { stays: ui.view === id });
+  const it = current.list.find((each) => each.decision?.id === decision || each.all?.some((one) => one.id === decision)), el = it && drawn.get(it.id)?.el;
+  if (!el) return;
+  ui.placed = 'asked'; scroll.scrollTop = el.offsetTop - 14; measure();
+  el.setAttribute('tabindex', '-1'); el.focus({ preventScroll: true });
+}
 /** From its row in the bar. Whoever is open there stays open beside its own lead, unless that takes the place of the talk. */
 const goLead = (id) => go(id, false, { stays: ui.view === id, task: ui.view === id && !narrow.matches ? ui.beside : '' });
 /** Puts words into the box for a lead, and goes there. They aren't sent. */
@@ -295,7 +305,7 @@ addEventListener('popstate', async () => {
 /** What's really on the screen has been seen. ae keeps how far. */
 function noteSeen() {
   const chat = kept.conversations.get(ui.view), last = entriesOf(ui.view).at(-1)?.place || 0;
-  if (!chat || document.hidden || ui.down || last <= chat.seen) return;
+  if (!chat || covered() || document.hidden || ui.down || last <= chat.seen) return;
   chat.seen = last;
   api.post('seen', { conversation: chat.id, place: last }).catch(() => {});
 }
@@ -500,7 +510,7 @@ function scrollsTo(to) {
 }
 /** Keeps to the end while they're there. A question taller than the window is shown from its top, once. */
 function place(force) {
-  if (!ui.stuck && !force) { measure(); return; }
+  if ((!ui.stuck || ui.placed === 'asked') && !force) { measure(); return; } // what they went to stays, until they go on from there
   const el = tail(), key = el && current.asks.id, news = ui.news && drawn.get('new')?.el;
   if (el && el.offsetHeight > scroll.clientHeight - 60) { if (force || ui.placed !== key) scrollsTo(el.offsetTop - 14); ui.placed = key; }
   else if (news && ui.placed !== 'new' && scroll.scrollHeight - news.offsetTop > scroll.clientHeight) { scrollsTo(news.offsetTop - 14); ui.placed = 'new'; }
@@ -511,7 +521,7 @@ function measure() {
   const el = tail(), near = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80, box = el?.getBoundingClientRect(), view = scroll.getBoundingClientRect();
   const seen = box && box.top < view.bottom - 80 && box.bottom > view.top + 40, you = Boolean(el && !seen);
   ui.stuck = near || Boolean(seen);
-  if (near && ui.placed === 'new') ui.placed = '';
+  if (near && ['new', 'asked'].includes(ui.placed)) ui.placed = '';
   $('latest').hidden = you ? false : near || Boolean(seen);
   $('latest').textContent = you ? 'It needs you' : 'Back to the latest';
   $('latest').classList.toggle('you', you);
@@ -680,7 +690,7 @@ settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, n
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));
-bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goLead, goBeside, goDesk, goDesign, changed });
+bar.begin({ all: () => talksNow, state: (p) => inWay(p.trouble), go, goAsked, goLead, goBeside, goDesk, goDesign, changed });
 beside.begin({ kept, talks, tell, go, goDesk, changed, wrong, toLead, say });
 work.begin({ goBeside, goDesign, rips, ticks, tickBox, sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire(); bar.wire(); beside.wire();

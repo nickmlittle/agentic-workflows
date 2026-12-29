@@ -6,7 +6,7 @@ owner signed off have their number and words at their test. For how it looks: `s
 
 import pytest
 from test_page_copy import page
-from test_page_rules import NODE, RULES, js
+from test_page_rules import NODE, RULES, entry, js
 from test_page_work import AGREED, attempt, finding, question, saw, work
 
 from ae.service import work as engine
@@ -176,6 +176,7 @@ def test_designs_that_are_made_say_how_many():
 
 SETUP = r"""
 if (at) location.hash = at;
+document.addEventListener = (name, run) => { document[`hears_${name}`] = run; };
 for (const one of [...ones, ...then]) for (const each of one.attempts) if (each.state === 'going') each.began = new Date(Date.now() - 120000).toISOString();
 const bare = (one) => ({ ...one.task, project: one.project, rev }), names = ['p', 'o'], posts = [];
 answers.state = () => ({ ...none(), rev, problem: '', projects: names.map((id, i) => ({ id, rev: 1, name: ['shop', 'garden'][i], folders: [], settings: '' })), conversations: names.map((id) => ({ id: `lead-${id}`, rev: 1, project: id, seen: 99 })), tasks: ones.map(bare), decisions: ones.flatMap((one) => one.decisions).concat(asked) });
@@ -343,3 +344,115 @@ def test_the_whole_page_is_one_press_away_and_leads_back():
 
 def test_an_address_opens_it_again():
     assert seen("out.push(view(), $$('aname').textContent, $$('name').textContent);", *THREE, at="#lead-p/t2") == ["beside", "A bell", "shop"]
+
+
+# What the review found: words, focus and places that have to stay
+
+
+def test_what_was_sent_from_the_whole_page_does_not_come_back_beside_the_talk():
+    back, begun = seen("""
+        await hit(row('t1')); types('asay', 'Old words'); $$('awhole').onclick(); await settle();
+        types('wsay', 'New words'); $$('wline').onsubmit({ preventDefault() {} }); await settle(); $$('deskback').onclick(); await settle(); out.push($$('asay').value);
+        $$('awhole').onclick(); await settle(); types('wsay', 'Half a'); $$('deskback').onclick(); await settle(); out.push($$('asay').value);
+    """, *THREE)
+    assert (back, begun) == ("", "Half a")
+
+
+def test_the_next_agent_keeps_the_keyboard_in_the_same_kind_of_box():
+    """So that words for a developer never go on in the box for the lead."""
+    out = seen("""
+        const down = async () => { document.hears_keydown({ key: 'ArrowDown', altKey: true, preventDefault() {}, target: document.activeElement }); await settle(); out.push([$$('aname').textContent, document.activeElement.id]); };
+        await hit(row('t1')); $$('say').focus(); await down(); $$('asay').focus(); await down(); await down();
+    """, *THREE[:2], one("t3", "A lamp", fixing()), one("t4", "A door", work("build", state="proposed", base="", do="place",
+                                                                      turn={"for": "place", "words": "It waits its turn."})))
+    assert out == [["A bell", "say"], ["A lamp", "asay"], ["A door", "aname"]]
+
+
+def test_escape_leads_back_from_the_whole_page_and_stops_nobody():
+    out = seen("""
+        const escape = async () => { document.hears_keydown({ key: 'Escape', preventDefault() {}, target: document.activeElement }); await settle(); out.push(view()); };
+        await hit(row('t1')); $$('awhole').onclick(); await settle(); await escape(); await escape(); out.push(posts.filter(([name]) => name === 'hold').length);
+    """, *THREE)
+    assert out == ["beside", "talk", 0]
+
+
+def test_the_tray_goes_to_each_question_of_a_lead_at_its_own_place():
+    def asks(id, place):
+        return ({**question("question"), "id": id, "question": id, "task": None, "project": "p", "conversation": "lead-p", "pick": [], "outcome": {}},
+                {**entry(place, "question", "lead", decision=id), "conversation": "lead-p"})
+    (first, one_), (second, two) = asks("first", 1), asks("second", 5)
+    said = [one_, *({**entry(place, by="lead", text="And then"), "conversation": "lead-p"} for place in (2, 3, 4)), two, {**entry(6, by="lead", text="Last"), "conversation": "lead-p"}]
+    tops = page("""
+        const next = async () => { $$('tray').onclick(); await settle(); out.push($$('scroll').scrollTop); };
+        $$('log').children.forEach((el, i) => { el.offsetTop = 100 * i; }); await hit(row('p')); $$('log').children.forEach((el, i) => { el.offsetTop = 100 * (i + 1); el.offsetHeight = 50; });
+        $$('scroll').scrollHeight = 5000; $$('scroll').clientHeight = 300; await next(); await next(); await next();
+    """, setup="let ones = all;\n" + SETUP + "answers.conversation = (path) => ({ entries: path.includes('lead-p') ? said : [], decisions: [], earlier: 0, more: false });\n",
+        all=[], at="", asked=[first, second], then=[], said=said)
+    assert tops[0] == tops[2] and tops[1] > tops[0] > 0 and tops[1] < 5000
+
+
+def test_what_the_lead_says_behind_an_open_agent_is_not_seen_yet():
+    out = page("""
+        await hit(row('t1'));
+        const says_ = async (place) => { rev++; hears.then({ ...none(), rev, entries: [{ ...said, id: `s${place}`, place }] }); await settle(); out.push([posts.filter(([name]) => name === 'seen').length, rows()[0][2]]); };
+        await says_(100); $$('aback').onclick(); await settle(); out.push(posts.filter(([name]) => name === 'seen').length);
+    """, setup="let ones = all;\nconst wide = globalThis.matchMedia; globalThis.matchMedia = (what) => (what.includes('1099') ? { ...wide(what), matches: true, addEventListener() {} } : wide(what));\n" + SETUP,
+        all=THREE[:1], at="", asked=[], then=[], said={**entry(1, by="lead", text="Done"), "conversation": "lead-p"})
+    assert out == [[0, "1 new"], 1]
+
+
+def test_the_keyboard_acts_on_the_row_that_has_it():
+    out = seen("""
+        await hit(row('p')); row('o').focus();
+        $$('places').hears_keydown({ key: 'Enter', target: row('o'), preventDefault() {} }); await settle(); out.push($$('name').textContent, row('o').attrs.tabindex, row('p').attrs.tabindex);
+    """, *THREE)
+    assert out == ["garden", "0", "-1"]
+
+
+def test_what_is_being_read_stays_while_the_work_goes_on():
+    """Neither the stage before nor the first of many actions goes while they're above the end."""
+    before = one("t1", "A till", work("first review", [attempt("build"), attempt("first review", state="going", ended=None)]))
+    after = one("t1", "A till", going("fix", "build", "first review"))
+    read, there = page("""
+        await hit(row('t1')); await settle(); const its = $$('alog'), heads = () => its.querySelectorAll('h3').map((el) => el.textContent.split(',')[0]);
+        Object.assign(its, { scrollHeight: 2000, clientHeight: 300, scrollTop: 100 });
+        const add = Array.from({ length: 30 }, (_, i) => ({ ...step, id: `n${i}`, place: 50 + i, text: `new ${i}` })); rev++;
+        hears.then({ ...none(), rev, worker_entries: add }); await settle(); await change(then[0]); await settle();
+        out.push([heads(), its.textContent.includes('old one'), its.textContent.includes('before this'), its.scrollTop]);
+        its.scrollTop = 1700; await change(then[0]); await settle(); out.push(heads());
+    """, setup="let ones = all;\n" + SETUP + "answers.conversation = (path) => ({ entries: path.includes('review') ? [{ ...step, text: 'old one' }] : [], decisions: [], earlier: 0, more: false });\n",
+        all=[before], at="", asked=[], then=[after], step={**entry(1, "activity", "lead", what="read"), "conversation": "t1-first review-1-talk"})
+    assert read == [["Build", "First review", "Fix"], True, False, 100] and there == ["First review", "Fix"]
+
+
+def test_a_designers_files_are_those_it_is_at_now():
+    draws = going()
+    draws["stages"] = [{**draws["stages"][0], "name": "design", "id": "design", "plan": {"role": "designer", "name": "design", "tool": "claude", "model": "auto", "shows": []}}]
+    draws["attempts"] = [{**draws["attempts"][0], "stage": "design", "role": "designer"}]
+    draws["task"]["agreed"] = {**AGREED, "checks": "", "change": None, "count": 3}
+    asked, more = page("""
+        const got_ = []; answers.files = (path) => { got_.push(new URLSearchParams(path.split('?')[1]).get('stage')); return { files: [], problem: '', more: 0 }; };
+        await hit(row('t1')); await settle(); out.push([...new Set(got_)]); const n = got_.length;
+        rev++; hears.then({ ...none(), rev, worker_entries: [step] }); await settle(); out.push(got_.length > n);
+    """, setup="let ones = all;\n" + SETUP, all=[one("t1", "A list", draws)], at="", asked=[], then=[],
+        step={**entry(9, "activity", "lead", "a.html", what="edit"), "conversation": "t1-build-1-talk"})
+    assert asked == ["design"] and more is True
+
+
+def test_what_the_owner_writes_is_no_sign_of_life():
+    out = page("""
+        const says_ = async (by, id) => { rev++; hears.then({ ...none(), rev, worker_entries: [{ ...step, id, by, kind: 'message', made: new Date().toISOString() }] }); await settle(); out.push(rows()[1][2]); };
+        out.push(rows()[1][2]); await says_('owner', 'a'); await says_('lead', 'b');
+    """, setup="let ones = all;\n" + SETUP + "for (const each of ones[0].attempts) each.began = new Date(Date.now() - 370000).toISOString();\n",
+        all=THREE[:1], at="", asked=[], then=[], step={**entry(9, text="Hello?"), "conversation": "t1-build-1-talk"})
+    assert out == ["Nothing heard for 6 min", "Nothing heard for 6 min", "Build"]
+
+
+def test_no_row_can_become_higher_than_another():
+    """1. Every row stays the same height as stages change: one line each for the title and the stage, and a bar that's
+    as high with nothing in it. In a browser each was 61 pixels."""
+    look = RULES.with_name("look.css").read_text(encoding="utf-8")
+    [lines] = [one for one in look.splitlines() if one.startswith(".job .title, .job .step1 {")]
+    [bar_] = [one for one in look.splitlines() if one.startswith(".tiny {")]
+    assert "display: block" in lines and "white-space: nowrap" in lines and "overflow: hidden" in lines and "height: 8px" in bar_
+    assert ".job .title { font: 600 14px/20px" in look and ".job .step1 { font: 13px/18px" in look
