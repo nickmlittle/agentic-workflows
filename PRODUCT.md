@@ -454,6 +454,6 @@ The details are in [DESIGN.md](DESIGN.md).
 - **The feeling:** a lot is spinning around me, and I am in control of it.
 - **In the first five seconds:** what waits for me, how far each outcome is, and what landed since I was here.
 - **Character:** calm, plain and quick. It shows the work instead of reporting on it, and only what needs the owner is loud.
-- **Its own picture:** one block for each ticket, and six parts for a ticket's six steps.
+- **Its own picture:** one block for each ticket in a stream, one thin line for each ticket in flight, and six parts for its six steps in its builder's chat.
 - **Quality bar:** the craft of Linear's app on a laptop and a phone. The feel, not the brand.
 - **It is wrong if:** everything shouts alike, it asks what it could decide, or the owner finds out late that work went another way.
