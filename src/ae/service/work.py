@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, switch, worker, workflow
+from ae.rules import commands, decisions, going, rip, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
@@ -39,6 +39,7 @@ NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have 
 YOU_STOPPED_IT = going.STOPPED_BY_OWNER
 OPEN, ANSWERED = "open", "answered"
 ALL = ""  # instead of one piece of work
+NOT_BY_ITSELF = sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True)
 
 
 class Lane:
@@ -131,6 +132,13 @@ class Works:
         with self._new:
             self._woken.add(task)
             self._new.notify_all()
+
+    def let_rip(self, project: str) -> None:
+        """The owner turned that on or off."""
+        for agent in [lane.agent for lane in self._all_lanes()]:
+            if agent and self.store.project_of(agent.talk)["id"] == project:
+                agent.look_again()
+        self.wake()
 
     def said(self, conversation: str) -> None:
         """The owner said something to a worker. If it isn't at work, whoever goes on with it is told."""
@@ -914,7 +922,7 @@ class Works:
             design=design,
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
-            ticks=ticks,
+            ticks=ticks, rips=lambda: self.store.ripping(project["id"]) is not None,
         )
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
@@ -1079,6 +1087,7 @@ class Agent:
         self._checks = work.task["agreed"]["checks"]
         self._entries, self._answers = entries, answers  # what it was told, and may not have heard yet
         self._handed: set[str] = set()  # answers, by what it asked
+        self._permissions: list[str] = []  # of what it asked, those to do something
         self.sent: list[str] = []  # of what the owner said since it began
         self.sending = threading.Lock()
         self._there = threading.Event()  # its worker
@@ -1130,6 +1139,17 @@ class Agent:
         self._store.tick(self.attempt, number, state, came)
         return "ae has it. Go on."
 
+    def rips(self) -> bool:
+        return self._store.ripping(self._store.project_of(self.talk)["id"]) is not None
+
+    def look_again(self) -> None:
+        """The owner let her rip just now, so what it wants to do and asked them about is refused, and it goes on with the rest. A choice
+        is still theirs."""
+        for ask in list(self._permissions):
+            if self._worker and self._store.needs_none(self._row, ask):
+                with suppress(sessions.Closed, sessions.Over):
+                    self._worker.answer(ask, NOT_BY_ITSELF)
+
     def asks(self) -> str:
         """OPEN while it waits for the owner, ANSWERED once it only waits to be told, or empty if it goes on.
         If it asked more than one thing it's told once all of them are answered, or it would go on without a place."""
@@ -1167,9 +1187,16 @@ class Agent:
             with suppress(sessions.Closed, sessions.Over):
                 self._worker.answer(event.id, sessions.Answer(yes=True))
             return
+        if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION and self.rips():
+            with suppress(sessions.Closed, sessions.Over):
+                self._worker.answer(event.id, NOT_BY_ITSELF)
+            return
         told = event.as_data()
         if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
             told.update(pythons.offered(event, self._made_from))
+            self._permissions.append(event.id)
+        if isinstance(event, sessions.Did) and not event.worked and rip.was_refused(event.output) and self.rips():
+            told["refused"] = True
         if isinstance(event, sessions.Doing) and event.what == sessions.RUN and commands.runs_tests(event.about, self._checks):
             told["tests"] = True
         if self._stopped:  # so nobody else did
@@ -1186,6 +1213,8 @@ class Agent:
             if now["state"] != workflow.GOING:  # such as a reviewer that isn't new. This ends it
                 raise AeError(now["why"])
         elif isinstance(event, (sessions.Asks, sessions.Settled)):
+            if isinstance(event, sessions.Asks) and self.rips():  # since this was asked
+                self.look_again()
             self._works.wake(self.task)  # another can go on until they answered, and not after
         elif isinstance(event, sessions.TurnBegan):
             self.pass_on()
@@ -1323,7 +1352,8 @@ class Team(Runner):
         self.leads.retry(decision, part)
 
     def building(self, project: str) -> Row:
-        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project)}
+        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project),
+                "refused": self.store.refused(project)}
 
     def tried_design(self, set: str) -> None:
         self.works.wake()
@@ -1343,7 +1373,7 @@ class Team(Runner):
 
     def let_rip(self, project: str, on: bool, seen: str = "") -> None:
         self.store.let_rip(project, on, seen)
-        self.works.wake()
+        self.works.let_rip(project)
         self.leads.let_rip(project)
 
     def hold(self, task: str) -> None:

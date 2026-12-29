@@ -218,7 +218,10 @@ export const REFUSED = {
   'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',
   'You run nothing here. To read, search and write files, use your tools for that.': 'A designer only draws. It runs nothing on this laptop.',
   'The owner\'s add-ons aren\'t for you.': 'Your add-ons aren\'t for whoever works on this.',
+  'ae didn\'t allow this, and it\'s the same the second time': 'You let her rip, so you weren\'t asked. No sandbox holds this agent, and ae can\'t be sure what this does.',
 };
+/** What was refused while she ripped, in one line for the lead or a piece of work, as `store.refused` has it. */
+export const refusedIn = ({ ticket, title, count, commands }) => `${ticket ? `Ticket ${ticket}, ${title}` : 'The lead'}: ${count} ${commands ? 'command' : 'step'}${count === 1 ? ' was' : 's were'} refused`;
 /** Why ae refused a step, with the AI tool's own reason if that's there, or nothing if it didn't. */
 export function refusal(step) {
   const why = step.state === 'failed' && step.out.length < 1000 && Object.entries(REFUSED).find(([words]) => step.out.includes(words))?.[1];

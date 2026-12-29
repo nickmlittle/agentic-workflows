@@ -163,6 +163,9 @@ REPORTS = {
 ALL_THERE = ("every design that was asked for is in `designs`, and `finished` is false. If all that's left is in other files, such as an index or a "
              "spec, those aren't yours: give `finished` as true, and say in `left` what should change there. If a design itself isn't done, finish it, "
              "or leave that one out of `designs` and say in `left` what's in the way")
+# For a builder while the owner lets her rip, as nobody is there to settle it.
+FINISHED_ALL_THE_SAME = ("Whether all that you could do is done and committed. Also true if something was refused, or is for the owner to do: that goes in "
+                         "`unchecked` and `left`. Only false if what was asked can't be used without it")
 TICK = {"type": "object", "required": ["finding", "state"], "properties": {
     "finding": {"type": "string", "description": "Its number, as you were given it"},
     "state": {"type": "string", "enum": [FIXED, LEFT, OPEN], "description": "`open` takes back what you said before"},
@@ -275,6 +278,7 @@ same goes for rarer options, such as in `grep -C 3 "runs" model.js` or `git log 
 - These don't: `cd docs && ls`, so name the path instead, as in `ls docs`. `grep -rn "star" .` or `--include`, as that opens every file: \
 use your own search or `git grep`. Nor does a `*` without quotes, `$(...)`, `>`, or a path that begins elsewhere. Only a file that ae \
 gave you can be read by its whole path: write that just as you got it, in quotes."""
+IS_REFUSED = "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does."
 UNHELD_FOR = {
     BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
               "more": """
@@ -287,8 +291,23 @@ a double quote and curly ones aren't.
 allow that once for good, also with a Python by its path, and with `PYTHONPATH` in front. Set that only to folders of this project, named \
 from here on, such as `src`. Name a Python in this folder from here on too, such as `.venv/Scripts/python.exe`, and one that's elsewhere from \
 the drive on: beginning with `C:/`, and not with `/c/`, in every shell."""},
-    REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
+    REVIEWER: {"otherwise": IS_REFUSED, "more": ""},
 }
+# While the owner lets her rip.
+RIPS = """
+
+The owner lets this project go on by itself, and may be asleep:
+
+- No command is ever a question to them. What's refused stays refused, also the second time. So don't wait for it and don't try the same again: \
+do what would work instead, or go on with the rest.{runs}"""
+RIPS_HELD = """
+- A sandbox holds what you run, and you can write commands as you like. In there you can change {writes}. To try something \
+out as a whole, such as a setup, do that in a new folder from `mktemp -d`, as others use `$TMPDIR` too: a `git clone` of this folder in there, and `HOME` set to an empty folder beside it. More than one process at a time is fine."""
+RIPS_UNHELD = """
+- So a test goes only if you were told that the owner always allows it here. ae runs all of the project's checks itself once you've reported, also without that."""
+RIPS_BUILDER = """
+- You're finished once all that you could do is done and committed, also if something was refused or is for the owner to do. Say in `unchecked` what you couldn't try, \
+and in `left` what's for the owner, with the command if there's one. Give `finished` as false only if what was asked can't be used without it."""
 REMINDER = (
     "Your turn ended without a report, so nobody knows how it went. If you're done, or can't go on, call "
     "`report` now. If not, go on, and call it at the end."
@@ -301,18 +320,27 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = ()) -> str:
+def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = (), rips: bool = False) -> str:
     """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
-    which ones the owner has a standing yes for, as another way to write one would be asked about."""
+    which ones the owner has a standing yes for, as another way to write one would be asked about. `rips` is whether the
+    owner lets her rip."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
-    more = f"\n\n{UNHELD.format(**UNHELD_FOR[role])}" if not held and role in UNHELD_FOR else ""  # a designer runs nothing
+    unheld = {**UNHELD_FOR[role], **({"otherwise": IS_REFUSED} if rips else {})} if not held and role in UNHELD_FOR else {}  # a designer runs nothing
+    more = f"\n\n{UNHELD.format(**unheld)}" if unheld else ""
     if more and role == BUILDER and standing:
         ways = [commands.ways_to_write(one) for one in dict.fromkeys(standing)]
         more += "\n- " + WRITE_IT_SO.format(these=", ".join(
             f"`{bash}`" + "".join(f" (in PowerShell: `{one}`)" for one in others) for bash, *others in ways))
-    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}"
+    return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}{_rips(role, held) if rips else ''}"
+
+
+def _rips(role: str, held: bool) -> str:
+    if role == DESIGNER:
+        return ""
+    writes = "this folder and `$TMPDIR`" if role == BUILDER else "only what's in `$TMPDIR`"
+    return RIPS.format(runs=RIPS_HELD.format(writes=writes) if held else RIPS_UNHELD) + (RIPS_BUILDER if role == BUILDER else "")
 
 
 def is_a_key(name: str, value: str) -> bool:
@@ -480,10 +508,13 @@ def _is_here(word: str) -> bool:
     return word[0] not in "/~" and ":" not in word and ".." not in word.split("/")
 
 
-def form(role: str, from_design: bool = False) -> dict[str, Any]:
-    """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose."""
+def form(role: str, from_design: bool = False, rips: bool = False) -> dict[str, Any]:
+    """What `report` takes, as a JSON Schema. `from_design` is whether the work is built from one that the owner chose, and
+    `rips` whether they let her rip."""
     more = {"differs": DIFFERS} if from_design else {}
-    return {"type": "object", "properties": {**REPORTS[role], **more}, "required": [*NEEDED[role], *more]}
+    if rips and role == BUILDER:
+        more["finished"] = {"type": "boolean", "description": FINISHED_ALL_THE_SAME}
+    return {"type": "object", "properties": {**REPORTS[role], **more}, "required": list(dict.fromkeys([*NEEDED[role], *more]))}
 
 
 def read(role: str, given: Mapping[str, Any], count: int = 0, from_design: bool = False) -> tuple[dict[str, Any], tuple[str, ...]]:

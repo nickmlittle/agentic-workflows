@@ -58,3 +58,28 @@ def test_git_fetches_without_running_anything_of_the_projects(command):
 ])
 def test_nothing_else_does(command):
     assert not rip.as_it_is(command)
+
+
+# What counts as refused, and why, for the owner.
+
+
+@pytest.mark.parametrize("output, why", [
+    ("touch: x: Operation not permitted", "touch: x: Operation not permitted"),
+    (f"line one\nPermissionError: [Errno 1] x\n{rip.FAILED}", "PermissionError: [Errno 1] x"),
+    (rip.NOT_HELD, "ae didn't run this, and it's the same the second time: nobody is asked."),
+    ("You can't change that file.", "You can't change that file."), ("fatal: Authentication failed for 'x'", "fatal: Authentication failed for 'x'"),
+    ("Permission to use Bash with command git push has been denied.", "Permission to use Bash with command git push has been denied."),
+    (f"Permission denied {'x' * 900}", f"Permission denied {'x' * 900}"[:rip.LONGEST_WHY] + "…"),
+])
+def test_what_was_refused_says_why_in_a_line(output, why):
+    assert rip.was_refused(output) and rip.why_refused(output) == why
+
+
+@pytest.mark.parametrize("output", ["", "2 failed, 10 passed", f"expected 401, got 200\n{rip.FAILED}", rip.FAILED[5:]])
+def test_what_just_failed_does_not_count(output):
+    assert not rip.was_refused(output)
+
+
+@pytest.mark.parametrize("no", [rip.NOT_HELD, rip.NOT_SURE, rip.NOT_THIS, rip.NOT_BY_ITSELF, rip.FAILED])
+def test_each_no_says_what_to_do_and_that_nobody_is_asked(no):
+    assert "nobody is asked" in no and "go on with the rest" in no and rip.was_refused(no) or no is rip.FAILED

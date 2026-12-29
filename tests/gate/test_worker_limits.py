@@ -5,6 +5,7 @@ what a Mac's sandbox really holds.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -514,6 +515,24 @@ def test_a_shut_file_stays_shut_in_each_way_to_read(start, tree, role):
         for command in (f"cat {file}", f"sed -n 1,3p {file}", f'grep -n "a\\|b" {file}', f"find {file}", f"sed -n 1,3p till.py {file}"):
             assert not unasked(command), command
     assert unasked("sed -n 1,3p till.py deep/a.py")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac's sandbox shuts that")
+def test_while_she_rips_python_begins_more_than_one_process_in_claude_codes_sandbox(start, tmp_path):
+    """It shuts one figure of the system. Python's own way to start, if the project has one, still counts."""
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "sitecustomize.py").write_text("print('theirs too')\n")
+    many = tmp_path / "many.py"
+    many.write_text("from concurrent.futures import ProcessPoolExecutor\nif __name__ == '__main__':\n    with ProcessPoolExecutor(2) as some:\n"
+                    "        print(list(some.map(abs, [-1, -2])))\n")
+    shuts = '(version 1)(allow default)(deny sysctl-read (sysctl-name "kern.sysv.semmns"))'
+    for rips in (False, True):
+        began = start(rips=lambda: rips, python_path=[tmp_path / "theirs"])
+        ran = subprocess.run(["/usr/bin/sandbox-exec", "-p", shuts, sys.executable, str(many)], env={**os.environ, **began.env}, capture_output=True, text=True)
+        assert "theirs too" in ran.stdout and ("[1, 2]" in ran.stdout) == rips, ran.stderr
+    ahead = Path(began.env["PYTHONPATH"].split(os.pathsep)[0])
+    assert not began.limits.sandbox.may_change(ahead / "sitecustomize.py") and ahead.parent.name == "temporary"
+    assert "for-python" not in start("reviewer", rips=lambda: True, tool="codex").env.get("PYTHONPATH", "")  # its own sandbox leaves that open
 
 
 def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, tree, tmp_path):

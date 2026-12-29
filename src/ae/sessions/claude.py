@@ -396,6 +396,10 @@ class ClaudeSession(Session):
             if limits.unasked(about, tool == "PowerShell"):
                 return ""
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
+        if tool == "Bash" and limits.goes():
+            return "" if not given.get("dangerouslyDisableSandbox") else (
+                "You can't do that here, and nobody can allow it. The command wasn't run, as nothing runs outside of the sandbox. Run it "
+                "without `dangerouslyDisableSandbox`. If something is refused in there too, go on with the rest.")
         return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))
 
     def _hear(self, message: Any) -> None:

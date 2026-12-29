@@ -186,14 +186,14 @@ def test_a_place_that_is_another_to_git_bash_is_not_let_through_on_windows(bench
 
 
 @pytest.mark.parametrize("holds", [False])
-def test_on_windows_such_a_place_is_the_owners_the_second_time_also_in_a_folder_they_opened(bench, lead, ours, monkeypatch):
+def test_on_windows_such_a_place_is_refused_each_time_also_in_a_folder_they_opened(bench, lead, ours, monkeypatch):
     for module in (leads, opened):
         monkeypatch.setattr(module, "WINDOWS", True)
     monkeypatch.setattr(bench.store, "opened", lambda project: [str((ours / "papers").resolve())])
     rips(bench)
     command = f"cat /{(ours / 'papers' / 'list.md').resolve().as_posix().partition('/')[2]}"
-    assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD)
-    assert asked(bench, lead, command) is None
+    for _ in range(2):
+        assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD)
 
 
 @pytest.mark.parametrize("holds", [False])
@@ -267,30 +267,75 @@ def test_a_search_that_would_go_through_secrets_is_refused_with_another_way(benc
 
 @pytest.mark.parametrize("holds", [False])
 @pytest.mark.parametrize("command", ["rm -rf ../papers", "npm test", "cat ../keys/.env; ls", "python3 x.py", "git status && rm x", "curl -X POST https://example.com"])
-def test_without_a_sandbox_what_may_do_more_goes_back_to_the_lead_first_and_then_to_the_owner(bench, lead, command):
+def test_without_a_sandbox_what_may_do_more_is_refused_each_time_and_never_a_question(bench, lead, command):
     rips(bench)
-    answer = asked(bench, lead, command)
-    assert answer[1] is False
-    if answer[2] == rip.NOT_HELD:
-        assert asked(bench, lead, command) is None
-        assert rip.CAME_BACK in questions(bench)[-1]["about"]["note"]
-        bench.answer(questions(bench)[-1], ["yes"])
-        bench.until(lambda: lead.answered[-1][1], "the owner's yes")
+    for _ in range(3):
+        _, yes, why = asked(bench, lead, command)
+        assert yes is False and (why == rip.NOT_HELD or reading.KEPT_SHUT in why)
+    assert not questions(bench)
 
 
 @pytest.mark.parametrize("holds", [pytest.param(True, marks=pytest.mark.skipif(not MAC, reason="only on a Mac"))])
-def test_a_command_runs_in_the_sandbox_and_comes_to_the_owner_only_if_that_failed_and_it_wants_the_same(bench, lead, holds):
+def test_a_command_that_the_sandbox_refused_only_runs_in_there_again(bench, lead, holds):
     rips(bench)
     instead = []
     lead._answer = lambda asks, answer: (instead.append(answer.instead), type(lead)._answer(lead, asks, answer))
-    for command, output, once_more in [
-        ("npm test", "2 tests failed", True), ("touch x", f"touch: x: Operation not permitted\n{rip.FAILED}", False),
-        ("gh api user", f"To get started, please run: gh auth login\n{rip.FAILED}", False), ("make", rip.FAILED, True),
-    ]:
-        assert asked(bench, lead, command)[1] and "run.sh" in instead[-1] and command in instead[-1]
-        lead.does(command, output)
-        bench.until(lambda: [one for one in bench.entries(bench.chats["Shop"]) if one["text"] == command and one["state"] == "failed"])
-        assert bool(asked(bench, lead, command)) is once_more, command
+    for command, output in [("npm test", "2 tests failed"), ("touch x", f"touch: x: Operation not permitted\n{rip.FAILED}"),
+                            ("gh api user", f"To get started, please run: gh auth login\n{rip.FAILED}")]:
+        for _ in range(2):
+            assert asked(bench, lead, command)[1] and "run.sh" in instead[-1] and command in instead[-1]
+            lead.does(command, output)
+    assert not questions(bench)
+
+
+@HELD
+@pytest.mark.parametrize("what", [sessions.RUN, sessions.READ, sessions.SEARCH, sessions.WEB, sessions.EDIT, sessions.OTHER, sessions.HELPER])
+@pytest.mark.parametrize("more", [{}, {"usual": False}, {"helper": "Look around"}, {"note": "This could show what's in “.env”."}],
+                         ids=["plain", "typed", "a helper's", "a shut file"])
+def test_nothing_that_it_or_a_helper_wants_to_do_is_a_question(bench, lead, what, more):
+    rips(bench)
+    for _ in range(2):
+        assert asked(bench, lead, "npm run ship", what, **more)[1] in (True, False)
+    assert not questions(bench)
+
+
+@HELD
+def test_what_the_owner_was_asked_before_is_settled_too_also_with_a_no(bench, lead, ours):
+    for text, what in (("https://example.com", sessions.WEB), (str(ours / "keys" / ".env"), sessions.READ), ("Send it", sessions.OTHER)):
+        assert asked(bench, lead, text, what) is None
+    rips(bench)
+    assert [yes for _, yes, _ in lead.answered] == [True, False, False]
+    assert not questions(bench)
+
+
+@HELD
+def test_a_choice_is_still_the_owners(bench, lead):
+    rips(bench)
+    lead._ask(sessions.Asks("c1", sessions.CHOICE, questions=({"question": "Which gate?", "options": [], "many": False},)))
+    bench.until(lambda: [one for one in bench.store.state()["decisions"] if one["question"] == "Which gate?" and one["state"] == "open"])
+    assert not lead.answered
+
+
+@HELD
+def test_what_was_refused_is_kept_with_why_since_it_was_last_turned_on(bench, lead, ours, holds):
+    refused = lambda: bench.store.refused(project(bench))
+    assert refused() == []
+    lead.does("touch x", "touch: x: Operation not permitted")  # it's off
+    bench.until(lambda: [one for one in bench.entries(bench.chats["Shop"]) if one["state"] == "failed"])
+    rips(bench)
+    lead.does("npm test", "2 tests failed: expected 401")
+    lead.does("make", "all fine: Permission denied is what it should say", worked=True)
+    lead.does("touch y", f"touch: y: Operation not permitted\n{rip.FAILED}")
+    asked(bench, lead, "Send it", sessions.OTHER)
+    lead.does("Send it", "declined", sessions.OTHER)  # as Codex says it
+    bench.until(lambda: [one for one in bench.entries(bench.chats["Shop"]) if (one["text"], one["state"]) == ("Send it", "failed")])
+    (its,) = refused()
+    assert (its["id"], its["count"], its["commands"]) == ("", 2, False)
+    assert its["steps"][0] == {"about": "touch y", "why": "touch: y: Operation not permitted"}
+    rips(bench, False)
+    assert len(refused()) == 1  # it's still there in the morning
+    rips(bench)
+    assert refused() == []
 
 
 @pytest.mark.parametrize("holds", [False])
@@ -339,9 +384,17 @@ def test_off_while_ae_is_about_to_say_yes_counts(bench, lead, monkeypatch, when)
 
 
 @HELD
-def test_a_change_to_a_file_is_still_the_owners(bench, lead):
-    rips(bench)
-    assert asked(bench, lead, "notes.md", sessions.EDIT) is None
+@pytest.mark.parametrize("folder", [True, False])
+def test_it_changes_a_file_only_in_the_folder_that_ae_keeps_for_a_project_without_one(bench, lead, folder):
+    if not folder:
+        chat = bench.project("Ideas")
+        bench.say(chat, "Keep a list")
+        bench.until(lambda: len(bench.tool.opened) == 2 and bench.tool.last.got, "the other lead")
+        lead, its = bench.tool.last, bench.store.project_of(chat)["id"]
+        bench.store.let_rip(its, True)
+    else:
+        rips(bench)
+    assert asked(bench, lead, "notes.md", sessions.EDIT)[1] is not folder
 
 
 @HELD

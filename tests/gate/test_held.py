@@ -148,6 +148,17 @@ def test_it_reaches_no_program_on_this_laptop(run, lead):
             assert ran.returncode and "REACHED" not in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
 
 
+def test_it_tries_the_whole_project_in_its_own_folder_with_a_home_of_its_own(run, shop, git):
+    put(shop / "setup.sh", "set -e\ntouch \"$HOME/ready\"\npython3 many.py")
+    put(shop / "many.py", "from concurrent.futures import ProcessPoolExecutor\nif __name__ == '__main__':\n    with ProcessPoolExecutor(2) as some:\n"
+                          "        print(list(some.map(abs, [-1, -2])))")
+    git("add", ".", cwd=shop)
+    git("commit", "-m", "Set up", cwd=shop)
+    ran = run(f'mkdir $TMPDIR/home && git clone -q . $TMPDIR/shop && cd $TMPDIR/shop && PATH="{os.path.dirname(sys.executable)}:$PATH" HOME=$TMPDIR/home sh setup.sh && ls $TMPDIR/home; ls -A')
+    assert "[1, 2]" in ran.stdout and "ready" in ran.stdout and ".git" in ran.stdout, ran.stdout
+    assert ".env" not in ran.stdout and SECRET not in ran.stdout and not (shop / "ready").exists()
+
+
 def test_a_file_that_came_later_is_shut_too(run, shop):
     assert "made-up" not in run("ls").stdout
     put(shop / "certs" / "later.pem")

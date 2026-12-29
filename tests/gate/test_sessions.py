@@ -375,6 +375,18 @@ class TestClaude(SessionContract):
         assert (held(tool_name, given) == "") == may
         assert held(tool_name, given) is not None
 
+    @pytest.mark.parametrize("why, blocked", [("", ""), ("A variable in this command can't be checked before it runs", ""), ("Something new", "/elsewhere/a.py")])
+    def test_while_she_rips_the_sandbox_alone_holds_a_command(self, held, why, blocked):
+        rips = [True]
+        may = lambda name, given: held(name, given, why, blocked, goes=lambda: rips[0])
+        assert may("Bash", self.LOOP) == ""
+        assert may("PowerShell", self.LOOP).startswith("You can't do that here")  # no sandbox holds that one
+        assert "`dangerouslyDisableSandbox`" in may("Bash", {**self.LOOP, "dangerouslyDisableSandbox": True})
+        for name, given in (("Read", {"file_path": "../keys/id"}), ("Edit", {"file_path": "../x"}), ("CronCreate", {})):
+            assert may(name, given)
+        rips[0] = False  # it counts from the next step
+        assert may("Bash", self.LOOP).startswith("You can't do that here")
+
     @pytest.mark.parametrize("name, given, where", [
         ("Grep", {"pattern": "/api/x", "path": "../keys"}, "../keys"), ("Grep", {"pattern": "/api/x"}, ""),
         ("Glob", {"pattern": "/etc/*"}, "/etc/*"), ("Glob", {"pattern": "../keys/*"}, "../keys/*"),

@@ -196,11 +196,10 @@ class Lead:
         self._spoke = self._used = self._goes_on = False
         self._open_for: frozenset[str] = frozenset()  # the folders its session was started with, besides its own
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
-        self._doing: dict[str, tuple[str, str]] = {}  # what it reads, runs or looks for now
+        self._doing: dict[str, tuple[str, str]] = {}  # what it reads, runs, looks for or does otherwise now
         self._kept: dict[str, str] = {}  # and the name of what ae kept shut then
         self._held: held.Held | None = None  # where its commands run while the owner lets her rip
-        self._in_there: set[str] = set()  # those that did
-        self._came_back: set[str] = set()  # what ae couldn't do that way, and told it so. Once more is for the owner
+        self._refused: set[str] = set()  # what ae said no to then
         self._asked: dict[str, sessions.Asks] = {}  # what the owner is asked now
         self._holds = False  # whether ae has a sandbox for its commands, on this system and with the AI tool that it is
         self._told_rips = False  # what it was told last of whether that's on
@@ -277,12 +276,12 @@ class Lead:
             return self._holds if self._session else None  # nobody's there
 
     def look_again(self) -> None:
-        """What the owner is asked now can need no answer of theirs any more. A no is still theirs."""
+        """What the owner is asked now needs no answer of theirs any more once they let her rip, whether it's a yes or a no."""
         with self._lock:
             for id, asks in list(self._asked.items()):
                 answer = self._ripped(asks) if self._session else None
                 # What they answered just now counts, also if it isn't here yet.
-                if answer and answer.yes and self._store.needs_none(self._row, id):
+                if answer and self._store.needs_none(self._row, id):
                     with suppress(sessions.Closed, sessions.Over):  # its question is closed by now, so it gets an answer either way
                         self._session.answer(id, answer if self._rips() else _no(rip.OFF_JUST_NOW))
 
@@ -706,16 +705,16 @@ class Lead:
         told = event.as_data()
         if isinstance(event, sessions.Doing):
             self._going.add(event.id)
-            if event.what in (sessions.READ, sessions.RUN, sessions.SEARCH):
-                self._doing[event.id] = (event.what, event.about)
+            self._doing[event.id] = (event.what, event.about)
         elif isinstance(event, sessions.Did):
             if not self._busy:  # a helper that went on after the turn is over. First its time to tell, as `_step` can look at any moment
                 self._since = self._leads.clock()
                 self._reports_until = self._since + REPORTS
             self._going.discard(event.id)
             what, about = self._doing.pop(event.id, ("", ""))
-            if about in self._in_there and not event.worked and rip.KEPT.search(event.output.replace(rip.FAILED, "")):
-                self._came_back.add(about)
+            if not event.worked and self._rips() and (about in self._refused or rip.was_refused(event.output)):
+                told["refused"] = True
+            self._refused.discard(about)
             kept = self._kept.pop(about, "") if reading.KEPT_SHUT in event.output else ""
             if self._open_for and not event.worked and REFUSED.search(event.output):  # by the rules that ae gave its tool
                 kept = opened.shut_there(self._looks_in(sessions.Asks("", what=what, about="", text=about))[1], [*self._open_for])
@@ -733,8 +732,6 @@ class Lead:
             told["plainly"] = self._plainly(event)
             told["opens"] = self._can_open(event, told["plainly"])
             told["may_show"] = self._may_show(event, told["plainly"]) if told["plainly"] else ""
-            if event.text in self._came_back and event.what == sessions.RUN and self._rips():
-                told["note"] = " ".join(filter(None, (rip.CAME_BACK, told["note"])))
             self._asked[event.id] = event
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
@@ -802,19 +799,17 @@ class Lead:
         return self._store.ripping(self._project()["id"]) is not None
 
     def _ripped(self, asks: sessions.Asks) -> sessions.Answer | None:
-        """ae's own answer while that's on. None if it's off, or if this is for the owner all the same."""
-        does = {sessions.WEB: lambda asks: sessions.Answer(yes=True), sessions.READ: self._ripped_read,
-                sessions.SEARCH: self._ripped_search, sessions.RUN: self._ripped_run}.get(asks.what)
-        if asks.about != sessions.PERMISSION or does is None or not self._rips():
+        """ae's own answer while that's on, a yes or a no. None if it's off, or if it isn't about a permission: a choice is still the owner's."""
+        does = {sessions.WEB: lambda asks: sessions.Answer(yes=True), sessions.READ: self._ripped_read, sessions.SEARCH: self._ripped_search,
+                sessions.RUN: self._ripped_run, sessions.EDIT: self._ripped_edit}.get(asks.what, lambda asks: _no(rip.NOT_THIS))
+        if asks.about != sessions.PERMISSION or not self._rips():
             return None
         try:
             answer = does(asks)
         except (AeError, OSError, RuntimeError, ValueError):  # it couldn't look
             answer = _no(rip.NOT_SURE)
-        if answer.note in (rip.NOT_SURE, rip.NOT_HELD):
-            if asks.text in self._came_back:
-                return None  # it was told, and wants exactly this
-            self._came_back.add(asks.text)
+        if not answer.yes:
+            self._refused.add(asks.text)
         return answer
 
     def _ripped_read(self, asks: sessions.Asks) -> sessions.Answer:
@@ -837,15 +832,16 @@ class Lead:
             return _no(rip.searches_less(self._holds))
         return sessions.Answer(yes=True, place=str(path) if start == where else "")
 
+    def _ripped_edit(self, asks: sessions.Asks) -> sessions.Answer:
+        """Only a lead whose project has no folder can ask that, and only in the one that ae keeps for it: see `Limits.writes_in`."""
+        return _no(rip.NOT_THIS) if self._folders(self._project()) else sessions.Answer(yes=True)
+
     def _ripped_run(self, asks: sessions.Asks) -> sessions.Answer:
         if asks.usual and self._holds:
-            if asks.text in self._came_back:
-                return _no(rip.NOT_HELD)  # so it's for the owner
             if instead := rip.as_it_is(asks.text):
                 return sessions.Answer(yes=True, instead=instead)
             self._held = self._held or held.Held()
             instead = self._held.command(asks.text, self._ours(), self._may_read(self._project()))
-            self._in_there.add(asks.text)
             return sessions.Answer(yes=True, instead=instead)
         if asks.usual and rip.as_it_is(asks.text) == asks.text:
             return sessions.Answer(yes=True)

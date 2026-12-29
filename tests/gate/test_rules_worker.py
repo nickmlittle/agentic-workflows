@@ -291,6 +291,23 @@ def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
     assert worker.UNHELD_STARTS not in worker.told(role, False)
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_while_she_rips_it_is_told_that_nobody_is_asked_and_what_finished_means(held):
+    told = {role: worker.told(role, True, held=held, rips=True) for role in worker.ROLES}
+    for role in (worker.BUILDER, worker.REVIEWER):
+        assert "No command is ever a question" in told[role] and "stops the owner" not in told[role] and "{" not in told[role].split("may be asleep")[1]
+        assert ("mktemp -d" in told[role]) == held
+    assert "You're finished once" in told[worker.BUILDER] and "You're finished once" not in told[worker.REVIEWER]
+    assert told[worker.DESIGNER] == worker.told(worker.DESIGNER, True, held=held)  # it runs nothing
+
+
+def test_only_while_she_rips_is_a_builder_finished_with_something_refused():
+    finished = lambda **more: worker.form(worker.BUILDER, **more)["properties"]["finished"]
+    assert finished() == worker.REPORTS[worker.BUILDER]["finished"] and "refused" in finished(rips=True)["description"]
+    assert worker.form(worker.BUILDER, True, True)["required"] == worker.form(worker.BUILDER, True)["required"]
+    assert worker.form(worker.REVIEWER, rips=True) == worker.form(worker.REVIEWER)
+
+
 TESTS = "PYTHONPATH=src C:/Tools/py/python.exe -m pytest"
 
 

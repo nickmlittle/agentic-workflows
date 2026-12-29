@@ -84,11 +84,9 @@ def test_an_opened_folder_changes_nothing_for_joined_ones_out_there(bench, judge
 
 
 def test_while_she_rips_only_those_rules_count(bench, judged):  # noqa: F811
-    """There a command that came back is for the owner, also one like these."""
+    """There a command that may do more is refused, also one that begins like these."""
+    assert judged("ls; npm test") is None
     rips(bench)
-    leads = bench.leads._leads[bench.chats["Shop"]]
-    leads._came_back.add("ls; git status")
-    leads._holds = True
-    assert judged("ls; git status") is None
+    assert judged("ls; npm test") is False
     rips(bench, False)
     assert judged("ls; git status") is True

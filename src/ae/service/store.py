@@ -63,6 +63,7 @@ TOLD = {
     ),
     "news": ("id", "conversation", "task", "what", "decision", "made", "told", "rev"),
 }
+MOST_REFUSED = 20  # steps that the owner sees of one piece of work
 LISTS = {
     "projects": "project",
     "conversations": "conversation",
@@ -380,6 +381,8 @@ class Store:
                 data = {**going["data"], "output": event.get("output") or ""}
                 if event.get("kept"):  # from `ae.service.leads`, and never from the agent
                     data["kept"] = event["kept"]
+                if event.get("refused"):  # nor this: see `refused`
+                    data["refused"] = True
                 state = "done" if event.get("worked") else "failed"
                 self._put("entry", going["id"], data=data, state=state, ended=_now())
             elif kind == "asks":
@@ -588,6 +591,24 @@ class Store:
         """The owner's press that counts now, if it's on. Whoever goes by it asks here each time."""
         with self._reading():
             return self._ripping(project)
+
+    def refused(self, project: str) -> list[Row]:
+        """What agents were refused in here since the owner last let her rip, as nobody was asked: for the lead and for each piece of
+        work, how many steps, and the last of them with why."""
+        with self._reading():
+            on = [one["answered"] for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", project, decisions.RIPS)
+                  if one["choices"] == [decisions.YES]]
+            found: dict[str, Row] = {}
+            for one in self._all(
+                "entry", "kind = 'activity' AND state = 'failed' AND made >= ? AND json_extract(data, '$.refused') "
+                "AND conversation IN (SELECT id FROM conversation WHERE project = ?)", max(on), project, order="made, rowid") if on else []:
+                attempt = self._one("conversation", one["conversation"])["attempt"]
+                task = self._one("task", self._one("attempt", attempt)["task"]) if attempt else {"id": "", "ticket": "", "title": ""}
+                its = found.setdefault(task["id"], {**{name: task[name] for name in ("id", "ticket", "title")}, "count": 0, "commands": True, "steps": []})
+                its["count"] += 1
+                its["commands"] = its["commands"] and one["data"]["what"] == "run"
+                its["steps"] = [*its["steps"], {"about": one["text"], "why": rip.why_refused(one["data"]["output"])}][-MOST_REFUSED:]
+            return list(found.values())
 
     def let_rip(self, project: str, on: bool, seen: str = "") -> None:
         """The owner's own button, and the only thing that turns it on. Never call this for anyone else.

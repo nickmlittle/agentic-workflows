@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -25,6 +26,7 @@ from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
 
+MAC = sys.platform == "darwin"
 HOUR = 60 * 60
 DESIGN = "design.html"  # in its temporary folder
 REMINDERS = 2  # for one that ends its turn without a report
@@ -49,6 +51,35 @@ GIT_SETTINGS = {
     "rerere.enabled": "false",  # it's kept with the project, which is shut
     "commit.gpgSign": "false", "tag.gpgSign": "false",  # it doesn't get the owner's key
 }
+
+# Claude Code's sandbox on a Mac shuts one figure of the system, how many semaphores there can be, and has no setting for that.
+# Python's `ProcessPoolExecutor` gives up on that, though they work in there. So this says that there's no limit known, as Python
+# itself does where there's none, and then runs the one of these that Python would have found without it.
+FOR_PYTHON = """\
+import os
+import sys
+
+_really = os.sysconf
+
+
+def sysconf(name):
+    try:
+        return _really(name)
+    except PermissionError:
+        if name in ("SC_SEM_NSEMS_MAX", os.sysconf_names.get("SC_SEM_NSEMS_MAX")):
+            return -1
+        raise
+
+
+os.sysconf = sysconf
+_this, _here = sys.modules.pop(__name__), os.path.dirname(os.path.abspath(__file__))
+sys.path[:] = [one for one in sys.path if os.path.abspath(one) != _here]
+try:
+    import sitecustomize
+except ImportError:
+    pass
+sys.modules.setdefault(__name__, _this)
+"""
 
 # What git may run around a commit, for a project that keeps them at its top.
 GIT_HOOKS = (
@@ -76,6 +107,7 @@ class Job:
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
     makes: Sequence[Path] = ()  # the files that a designer is asked for. Their folder is there, and it writes nothing else
     design: bytes = b""  # the page that the work is built from, exactly as the owner said yes to it. It gets a copy to read
+    rips: Callable[[], bool] = lambda: False  # whether the owner lets her rip in the project, right now
 
 
 @dataclass(frozen=True)
@@ -210,7 +242,7 @@ class Worker:
     def _run(self, temporary: Path) -> Outcome:
         job, tool = self.job, self._tool(self.job.tool)
         gets = [sessions.Tool(
-            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design)),
+            "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role, bool(job.design), job.rips()),
             self._reports, "report", "summary")]
         if job.ticks:
             gets.append(sessions.Tool(
@@ -354,12 +386,14 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
     drawings = _drawn(job, folder) if job.role == worker.DESIGNER else []
     if drawings:
         writes, keeps = (*drawings, temporary), [folder / ".git", *shared]
+    rips = job.rips()
+    ahead = [_for_python(temporary)] if rips and held and MAC and job.tool == "claude" and job.role != worker.DESIGNER else []
     box = sessions.Sandbox(
         writes=(*writes, _made(cache_of(folder)), temporary) if job.role == worker.BUILDER else writes or (temporary,),
         only_files=drawings if job.tool != "codex" else (),
         # What a tool lets everyone write in, such as the folder it's in, has to be shut by name. A designer that would
         # get more than its files that way has no commands at all.
-        keeps=keeps or (*folders, *shared),
+        keeps=(*(keeps or (*folders, *shared)), *ahead),
         hides=(*(Path.home() / place for place in (*worker.SIGN_INS, *remembers)), settings.config_dir(), settings.data_dir(),
                # By its own place the tools also keep the folders it's in where they are. By its name alone it could
                # be read once one of those was moved to where the names aren't shut.
@@ -392,12 +426,12 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges, held, stand), tools=gets,
+        instructions=worker.told(job.role, job.network, job.merges, held, stand, rips), tools=gets,
         limits=sessions.Limits(
-            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
+            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked, goes=job.rips,
             runs=job.role != worker.DESIGNER, may_read=handed),
         env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
-             **_found_first(job.python_path)},
+             **_found_first([*ahead, *job.python_path])},
         without=[name for name in back if not worker.is_a_proxy(name)],
         not_for_commands=[name for name in back if worker.is_a_proxy(name)],
     )
@@ -412,6 +446,13 @@ def _drawn(job: Job, folder: Path) -> list[Path]:
     if job.network or len(places) != 1 or folder not in next(iter(places)).parents or any(one.is_symlink() for one in files):
         raise AeError("A designer gets a folder in its worktree for its drawings, and no network.")
     return list(places) if job.tool == "codex" else files
+
+
+def _for_python(temporary: Path) -> Path:
+    place = temporary.resolve() / "for-python"
+    place.mkdir(exist_ok=True)
+    (place / "sitecustomize.py").write_text(FOR_PYTHON, encoding="utf-8")
+    return place
 
 
 def _found_first(places: Sequence[Path]) -> dict[str, str]:

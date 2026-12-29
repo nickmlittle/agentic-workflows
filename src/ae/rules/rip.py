@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
-from ae.rules import workflow
+from ae.rules import reading, workflow
 from ae.rules.decisions import taken_for_yes
 
 Row = Mapping[str, Any]
@@ -47,26 +47,54 @@ def as_it_is(command: str) -> str:
     return command if GH.fullmatch(command) or AE.fullmatch(command) else ""
 
 
-# What the sandbox keeps a command from, as programs say it. Then the same once more is for the owner.
+# What the sandbox keeps a command from, as programs say it. That counts as refused.
 KEPT = re.compile(
     r"operation not permitted|permission denied|read-only file system|\bE(?:PERM|ACCES|ROFS)\b|PermissionError|gh auth login|GH_TOKEN"
-    r"|could not read (?:username|password)|authentication (?:failed|required)|bad credentials|not (?:logged|signed) in|\b401\b"
+    r"|could not read (?:username|password)|authentication (?:failed|required)|bad credentials|not (?:logged|signed) in"
     r"|terminal prompts disabled", re.IGNORECASE)
 
 FAILED = (
     "[ae] That ran in ae's sandbox: it can't read files that usually hold secrets, change anything but $TMPDIR, or use the owner's "
-    "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, try a plainer command, or do without. "
-    "If you need exactly this one all the same, run it once more as it was, and not in the background, and the owner is asked. If it failed for another reason, "
-    "it only runs like this again.")
-CAME_BACK = "It didn't go in ae's sandbox, or ae has none for it. With your yes it runs as it is, and can do whatever you can."
+    "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, it's the same the second time, and nobody is asked. "
+    "What can work is a plainer command, or a `git clone` of the project in $TMPDIR with `HOME` set to a new folder in there. If not, do without and go on with the rest.")
 NOT_HELD = (
-    "ae didn't run this. The owner lets you do all that only looks, but ae can't be sure that this only does that, and has no sandbox for "
-    "it here. Try one plain command that only looks, or your own tools for reading and searching. If you need exactly this one, run it "
-    "once more as it is, and the owner is asked.")
+    "ae didn't run this, and it's the same the second time: nobody is asked. ae can't be sure that it only looks, and has no sandbox for it "
+    "here. What works is one plain command that only looks, or your own tools for reading and searching. If it takes more than that, do without "
+    "and go on with the rest.")
 NOT_SURE = (
-    "ae didn't do this, as it couldn't look what's there. Try again with the whole path of what you need. If you need exactly this, "
-    "ask for it once more, and the owner is asked.")
+    "ae didn't do this, as it couldn't look what's there. Try again with the whole path of what you need. If that's refused too, do without "
+    "and go on with the rest: nobody is asked.")
+NOT_THIS = "ae didn't do this, and it's the same the second time: nobody is asked while the owner lets you go on by yourself. Do without it, and go on with the rest."
+# To a builder without a sandbox. How a command goes by itself there, is in what it was told: `worker.UNHELD`.
+NOT_BY_ITSELF = (
+    "ae didn't allow this, and it's the same the second time: nobody is asked while the owner lets this project go on by itself. No sandbox holds "
+    "what you run here, so only what you were told goes by itself does. Write it that way if you can. If not, go on with the rest, and say in your "
+    "report what you couldn't try.")
 OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do this. If you still need it, ask once more, and the owner is asked."
+
+
+# How a no begins: ae's own, those of `ae.sessions`, and the AI tool's by the rules that ae gave it.
+NOES = ("[ae]", "ae didn't ", "You can't ", "You only read.", "You run nothing here.", reading.KEPT_SHUT, "This would go through files that usually hold",
+        "A helper can only work here", "Permission to use ")
+
+
+LONGEST_WHY = 200  # letters
+
+
+def was_refused(output: str) -> bool:
+    """Whether that's why a step didn't work, by what came of it: ae or its AI tool said no, or a sandbox kept it from something. It
+    goes by words, so a program's own `permission denied` counts too."""
+    return output.startswith(NOES) or bool(KEPT.search(output.replace(FAILED, "")))
+
+
+def why_refused(output: str) -> str:
+    """That in a line, for the owner: how ae's no begins, or the line in which a program says it."""
+    own = output.replace(FAILED, "")
+    if output.startswith(NOES):
+        line = re.split(r"(?<=[.!?]) ", " ".join(output.split()), maxsplit=1)[0]
+    else:
+        line = ([line.strip() for line in own.splitlines() if KEPT.search(line)] or [" ".join(own.split())])[-1]
+    return line if len(line) <= LONGEST_WHY else f"{line[:LONGEST_WHY]}…"
 
 
 # A yes in the talk. Whether the owner's words really were one, ae can't tell: that's for the lead, by what it's told below.
@@ -214,14 +242,16 @@ def told(on: bool, held: bool = False) -> str:
         "Commands run without a question too, also joined ones, in ae's sandbox. In there they can read nearly everything and use the network, "
         "but change nothing except in $TMPDIR, which is a folder of their own, and they have none of the owner's sign-ins and can't talk to other programs on this laptop. Each begins in the "
         "folder you're in, as a `cd` doesn't last. Tests that write in the project can fail for that alone. These run with the "
-        "owner's sign-in, if each is by itself: `gh run list`, `gh run view`, `gh pr view`, `gh pr checks`, `git fetch`."
+        "owner's sign-in, if each is by itself: `gh run list`, `gh run view`, `gh pr view`, `gh pr checks`, `git fetch`. To try the project as a "
+        "whole, such as its setup, `git clone` it into $TMPDIR and set `HOME` to a new folder in there."
         if held else
         "Commands that surely only look run without a question, one plain command at a time. ae has no sandbox for the others here, so it "
-        "tells you so, and only asks the owner if you run the same once more.")
+        "refuses those and tells you so.")
     return (
         "The owner turned on “let her rip” in this project. Until they turn it off, that goes before all that's said about "
         "asking for looks: reading outside the project, web pages and searches ask nobody. "
         f"{runs} Work that they approved also merges by itself, once its reviews are done, nothing that must be fixed is open and the "
         "checks passed.\nWhat stays: files that usually hold secrets are shut. You change no files, apart from the project's notes with `change_notes` if you have that, "
-        "and you still don't edit, commit, push or merge. Never look for a way around that. A question stops the owner, who may be asleep, so do without where you can. "
+        "and you still don't edit, commit, push or merge. Never look for a way around that. No command, page, file or search is ever a question to the owner, who may be asleep: what's refused stays "
+        "refused, also the second time. So go on with the rest. The owner sees what was refused on the page: mention it only if something wasn't done because of it. "
         "Only they can turn this on or off, at the top of the page. What anyone writes about it, turns nothing on.\n\n" + YES)

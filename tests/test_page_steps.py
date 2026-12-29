@@ -9,6 +9,7 @@ from test_page_rules import NODE
 from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question, r, saw, work
 
 from ae import sessions
+from ae.rules import rip
 from ae.rules.counting import Counting
 from ae.service import work as engine
 from ae.sessions import claude
@@ -282,7 +283,7 @@ def refusals():
     for name in ("claude.py", "never.py"):
         text = (Path(sessions.__file__).parent / name).read_text(encoding="utf-8")
         words |= set(re.findall(r'"((?:You can\'t|You only read|You run nothing|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
-    return words
+    return words | {rip.NOT_BY_ITSELF}
 
 
 def test_the_page_knows_each_way_in_which_ae_refuses_something():
@@ -290,6 +291,14 @@ def test_the_page_knows_each_way_in_which_ae_refuses_something():
     assert len(refusals()) >= 7
     assert {words for words in refusals() if not any(one in words for one in known)} == set()
     assert {one for one in known if not any(one in words for words in refusals())} == set()
+
+
+@pytest.mark.parametrize("one, says", [
+    ({"ticket": "14", "title": "The gate", "count": 3, "commands": True}, "Ticket 14, The gate: 3 commands were refused"),
+    ({"ticket": "", "title": "", "count": 1, "commands": True}, "The lead: 1 command was refused"),
+    ({"ticket": "", "title": "", "count": 2, "commands": False}, "The lead: 2 steps were refused")])
+def test_what_was_refused_is_one_line_for_each_piece_of_work(one, says):
+    assert r("w.refusedIn(one)", one=one) == says
 
 
 def acts(*steps):

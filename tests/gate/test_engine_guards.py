@@ -9,6 +9,7 @@ from simulated_work import BUILT
 
 from ae import sessions
 from ae.errors import AeError
+from ae.rules import rip
 
 pytestmark = pytest.mark.night_on_windows
 
@@ -382,3 +383,59 @@ def test_only_the_repair_of_a_conflict_may_merge_and_it_starts_by_itself(approve
     assert ("review 3", "done") in approved.stages()
     assert f"git diff {git('rev-parse', 'main', cwd=repo)}..." in approved.asked[-1][1]
     approved.goes_all_the_way()
+
+
+# While the owner lets her rip, and no sandbox holds an agent.
+
+
+def rips(bench, on=True):
+    store = bench.store
+    project = store.state()["projects"][0]["id"]
+    store.let_rip(project, on, *[one["id"] for one in store.state()["rips"]])
+    bench.works.let_rip(project)
+    return project
+
+
+def permissions(bench):
+    return [one for one in bench.store.state()["decisions"] if one["kind"] == "permission"]
+
+
+def test_what_a_builder_may_not_do_by_itself_is_refused_each_time_and_never_a_question(approved):
+    session = works_on(approved)
+    project = rips(approved)
+    for number in (1, 2):
+        session.asks("npm run ship")
+        approved.until(lambda: len(session.answered) == number, "ae's own answer")
+    assert session.answered == [("npm run ship", False, rip.NOT_BY_ITSELF)] * 2 and not permissions(approved)
+    session.does("npm run ship", rip.NOT_BY_ITSELF)
+    session.does("npm test", "1 failed")
+    approved.until(lambda: approved.store.refused(project), "what was refused")
+    (its,) = approved.store.refused(project)
+    assert (its["id"], its["count"], its["commands"]) == (approved.task, 1, True) and its["ticket"]
+    assert its["steps"][0]["about"] == "npm run ship"
+
+
+def test_what_a_builder_asked_before_is_settled_once_she_rips(approved):
+    session = works_on(approved)
+    session.asks("npm run ship")
+    approved.until(lambda: permissions(approved), "the question")
+    rips(approved)
+    assert session.answered == [("npm run ship", False, rip.NOT_BY_ITSELF)]
+    assert not permissions(approved) and approved.agent.asks() == ""
+
+
+def test_with_it_off_a_builder_asks_as_before(approved):
+    session = works_on(approved)
+    rips(approved)
+    rips(approved, False)
+    session.asks("npm run ship")
+    approved.until(lambda: permissions(approved), "the question")
+    assert not session.answered
+
+
+def test_an_agent_that_begins_while_she_rips_knows(approved):
+    rips(approved)
+    start = works_on(approved).start
+    assert "No command is ever a question" in start.instructions and start.limits.goes()
+    rips(approved, False)
+    assert not start.limits.goes()
