@@ -11,9 +11,9 @@ from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, designs, going, lead, planning, rip, streams as stream_rules, switch, workflow
+from ae.rules import advice as advice_rules, backlog, decisions, designs, going, lead, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
-from ae.service import designs as drawings
+from ae.service import advice, designs as drawings
 from ae.service import planning as service_planning, shut, streams
 from ae.service.known import with_folders
 from ae.service.merging import branch_to_take, how_far_behind
@@ -90,20 +90,23 @@ class Desk:
                  _object({"words": TEXT, "decision": TEXT}), self._look_up, "records", "words"),
             Tool("tickets", "The open tickets, one line each. Or give one's id to read it whole, with its comments.",
                  _object({"ticket": TEXT}), self._tickets, "tickets", "ticket"),
-            Tool("ask_owner", "Ask the owner something that only they can decide. The answer comes later, as a "
-                 "message from ae.", _object({
-                     "question": TEXT,
+            Tool("ask_owner", "Ask the owner something that only they can decide. An agent that's new to it recommends one of "
+                 "the choices, so give none of your own. The answer comes later, as a message from ae.", _object({
+                     "question": {"type": "string", "description": f"A short title, such as: Let guests buy without an account? "
+                                  f"Up to {decisions.LONGEST_TITLE} characters"},
+                     "means": {"type": "string", "description": f"One line on what changes and what that means for them, such as: "
+                               f"3 more tickets, about 3 hours. Up to {decisions.LONGEST_MEANS} characters"},
                      "options": {"type": "array", "items": _object(
-                         {"label": TEXT, "detail": {"type": "string", "description": "What it means"}}, "label")},
+                         {"label": TEXT, "detail": {"type": "string", "description": "What happens if they take it, also for leaving things as they are"}}, "label")},
                      "many": {"type": "boolean", "description": "Whether they can take several"},
-                     "pick": {"type": "string", "description": "The label of the one you'd take"},
-                     "pick_why": {"type": "string", "description": "Why you'd take it"},
+                     "background": {"type": "string", "description": "What someone who wasn't in this talk has to know to judge it, "
+                                    "as facts and without your own view. The one who recommends gets it"},
                      "replaces": {"type": "string", "description": "The id of a decision that counts now, which this "
                                   "would replace. The owner can also keep that one"},
                      "replaces_why": {"type": "string", "description": "Why it should be replaced"},
                      "designs": {"type": "string", "description": "Only if it's about designs to try: what those are called, exactly. Then the owner can "
                                  "answer it in the line beside them"},
-                 }, "question"), self._ask, "asks", "question"),
+                 }, "question", "means"), self._ask, "asks", "question"),
             Tool("write_down", "Keep something that the owner agreed to in this conversation, without being asked. "
                  "It can't answer an open question or replace a decision: use ask_owner for that.", _object({
                      "what": {"type": "string", "description": "What was agreed, in one sentence"},
@@ -297,6 +300,8 @@ class Desk:
         if given.get("decision"):
             one = self._found(given["decision"], made)
             parts = [lead.described(one, how, made)]
+            parts += [f"{label}: {one['about'][name]}" for name, label in (("means", "What it means"), ("background", "Background"),
+                      ("reason", "The full reason for the recommendation")) if one["about"].get(name)]
             if one["words"].strip():
                 parts.append(f"The owner's own words: {one['words'].strip()}")
             parts += [f"Choice: {option['label']}. {option['detail']}".strip() for option in one["options"]]
@@ -326,24 +331,61 @@ class Desk:
 
     def _ask(self, given: Given) -> str:
         options = [
-            {"id": str(number), "label": str(one.get("label") or ""), "detail": str(one.get("detail") or "")}
+            {"id": str(number), "label": _line(one.get("label") or ""), "detail": str(one.get("detail") or "")}
             for number, one in enumerate(given.get("options") or (), 1)
         ]
-        pick = [one["id"] for one in options if one["label"] == given.get("pick")]
-        if given.get("pick") and not pick:
-            raise AeError("Your pick isn't one of the options.")
-        replaces = None
+        question, means = _line(given.get("question") or ""), _line(given.get("means") or "")
+        _refuse(decisions.why_not_asked(question, means, options))
+        many, replaces, why = bool(given.get("many")), None, str(given.get("replaces_why") or "")
         if given.get("replaces"):
             replaces = self._found(given["replaces"], self._store.decisions(self._project["id"]))["id"]
+            options.append({"id": decisions.KEEP, "label": "Keep it as it is", "detail": ""})
+            self._store.must_be_replaceable(self._conversation, replaces, options, many, why)
         of = _line(given.get("designs") or "")
         if of:
             self._store.must_be_designs(self._conversation, of)
+        background = str(given.get("background") or "").strip()
+        # One beside designs is about what only the owner and the designer have seen.
+        its = None if of else self._recommended(question, means, background, options, many)
+        about = {"means": means, **({"background": background} if background else {}), **({"designs": of} if of else {}),
+                 **({"reason": its["reason"]} if its else {})}
         made = self._store.ask(
-            self._conversation, str(given.get("question") or ""), about={"designs": of} if of else None, options=options, many=bool(given.get("many")),
-            pick=pick, pick_why=str(given.get("pick_why") or ""), replaces=replaces,
-            replaces_why=str(given.get("replaces_why") or ""),
+            self._conversation, question, about=about, options=options, many=many, pick=its["pick"] if its else (),
+            pick_why=its["why"] if its else "", replaces=replaces, replaces_why=why,
         )
-        return f"The owner sees it as {lead.short(made['id'])}. The answer comes as a message. End your turn now."
+        return (f"The owner sees it as {lead.short(made['id'])}. The answer comes as a message. Don't wait for it: go on with what "
+                "doesn't depend on it. End your turn once that's done.")
+
+    def _recommended(
+        self, question: str, means: str, background: str, options: list[Row], many: bool, plan: Row | None = None
+    ) -> Row | None:
+        """What an agent that's new to this recommends, with the project's direction and the outcome before it: see
+        `ae.rules.advice`. None if there's nothing to choose from, or nobody to ask. Takes a while."""
+        if not options or not self._works:
+            return None
+        stream = self._store.stream_talked_about(self._conversation)
+        plan = plan or self._store.plan_in(self._conversation)
+        content = plan["content"] if plan else {}
+        if plan and plan["stream"]:
+            stream = self._store.stream(plan["stream"])
+        told = advice_rules.asked(
+            direction=advice_rules.direction(self._direction_notes()), outcome=(stream or {}).get("outcome") or content.get("outcome", ""),
+            agreed=[one["what"] for one in content.get("agreed", ())], question=question, means=means, background=background,
+            options=options, many=many)
+        usual = _usual_tool()
+        agents = []
+        for name in dict.fromkeys((_reviews_with(self._works.tool, usual), usual)):
+            its = usual_choice(name, workflow.REVIEWER)
+            agents.append({"tool": name, "model": its.model, "effort": its.effort})
+        shut = [Path(one["path"]) for one in with_folders([self._project])[0][0]["folders"]]
+        return advice.recommend(self._works.tool, agents, told, options, many, shut)
+
+    def _direction_notes(self) -> str:
+        """The project's notes as they are now. Not through `self._notes`, which would take it that the lead has read them."""
+        try:
+            return Notes(self._project).read() or ""
+        except OSError:
+            return ""
 
     def _write_down(self, given: Given) -> str:
         made = self._store.agreed(self._conversation, str(given.get("what") or ""), str(given.get("quote") or ""))
@@ -394,7 +436,8 @@ class Desk:
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
         agreed = its and its["content"]["agreed"]
-        changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another)
+        changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another,
+                                          advice=self._on_the_change(its, given))
         told = self._planned(changed)
         if changed["stream"] and changed["content"]["agreed"] != agreed:
             try:
@@ -402,6 +445,16 @@ class Desk:
             except AeError as error:
                 told += f"\nThe epic's text couldn't be brought up to date: {error}"
         return told
+
+    def _on_the_change(self, plan: Row | None, given: Given) -> Row | None:
+        """What's recommended on a change to what's agreed, which the owner is about to be asked about."""
+        if not plan or not given.get("change"):
+            return None
+        changes = self._store.would_ask_to_change(plan["id"], planning.against(plan["content"], given["change"]))
+        question, means, options = planning.change_asked(changes)
+        said = "; ".join(f"{one['label']}: {one['detail']}" for one in options[:1])
+        its = self._recommended(question, means, said, options, False, plan)
+        return {**its, "changes": changes} if its else None
 
     def _of_the_backlog(self, one: Given, epic: str) -> Row:
         """A ticket that's there already goes by the title that it has. It has to be free for this stream."""

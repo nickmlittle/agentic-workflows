@@ -275,3 +275,10 @@ def test_the_merge_says_what_differs_and_what_to_look_at_before_it():
     asks = r("w.mergeAsks(ask_, this_)", this_=its, ask_=question("merge", **about))
     assert asks["look"] == design["look"] and [one["text"] for one in asks["differs"]] == ["A thumb needs that."] and asks["differs"][0]["head"] == "The rows are higher."
     assert "How it looks." not in [one["head"] for one in asks["nobody"]]
+
+
+def test_beside_the_design_it_says_that_this_yes_also_starts_the_build():
+    says = [{"id": "yes", "label": "Build version 2", "detail": "This yes to the design also starts the build."},
+            {"id": "no", "label": "Not yet", "detail": "Nothing is started, and the ticket stays as it is."}]
+    dock, = signing("out.push(el('sdo').textContent);", asked=ask(build(), options=says))
+    assert "This yes to the design also starts the build." in dock and "Not yet: Nothing is started, and the ticket stays as it is." in dock

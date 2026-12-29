@@ -131,7 +131,7 @@ def test_none_of_a_leads_own_tools_turns_it_on(bench, ours, monkeypatch):
     session = begins(bench, ours)
     for tool in session.start.tools:
         assert "rip" not in json.dumps([tool.name, tool.about, dict(tool.takes)]).replace("description", "").replace("script", "")
-    for given in ({"question": "Let her rip?", "kind": "rips", "options": []}, {"kind": "rips"}):
+    for given in ({"question": "Let her rip?", "means": "All goes through.", "kind": "rips", "options": []}, {"kind": "rips"}):
         session.uses("ask_owner", **given)
     assert not bench.store.ripping(project(bench))
 

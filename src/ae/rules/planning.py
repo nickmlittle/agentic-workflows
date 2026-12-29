@@ -13,6 +13,7 @@ import json
 from typing import AbstractSet as Set, Any, Mapping
 
 from ae.errors import AeError
+from ae.rules.decisions import KEEP, LONGEST_MEANS, NO, YES
 
 Row = dict[str, Any]
 
@@ -56,6 +57,11 @@ def change(before: Mapping[str, Any], given: Mapping[str, Any], chat: str, now: 
         _add_ticket(content, one, chat, now)
     against = [_against(content, one) for one in given.get("change") or ()]
     return content, against
+
+
+def against(content: Mapping[str, Any], given: list[Mapping[str, Any]]) -> list[Row]:
+    """What these would change of what's agreed, as `change` gives it."""
+    return [_against(_copied(content), one) for one in given]
 
 
 def apply(before: Mapping[str, Any], changes: list[Row], chat: str, now: str) -> Row:
@@ -106,6 +112,54 @@ def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Map
             or content["hours"] > yes["hours"] * 1.25 and content["hours"] >= yes["hours"] + 1)
 
 
+def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on: bool, paused: bool = False) -> list[Row]:
+    """What the owner can press under a plan. The first says what really starts with it. `yes` is what they agreed to before,
+    `on` whether work can be built in the project, and `paused` whether its stream is."""
+    seen = {one["id"] for one in (yes or {}).get("tickets", ())}
+    fresh = [one for one in content["tickets"] if one["id"] not in seen]
+    held = sum(bool(waiting(content, one)) for one in fresh)
+    starts = len(fresh) - held
+    wait = f"{_tickets(held)} {'waits' if held == 1 else 'wait'} for what's still open." if held else ""
+    moved = bool(yes) and content["outcome"] != yes["outcome"]  # their yes goes by the outcome, so it starts nothing now
+    if paused:
+        label, detail = "Agree", "The stream is paused, so nothing starts until you continue it."
+    elif not on:
+        label, detail = "Agree", "Work is switched off here, so nothing is built until you switch it on."
+    elif yes:
+        more = f"{_tickets(starts, 'new ')} {'starts' if starts == 1 else 'start'} too." if starts else ""
+        again = "The agreed tickets go on, with the new outcome." if moved else ""
+        label, detail = "Agree", " ".join(filter(None, [again, more, wait]))
+    else:
+        label = "Agree and start" if not content["open"] else (
+            f"Agree and start {_tickets(starts)}" if starts else "Agree, nothing starts yet")
+        detail = wait
+    no = "What you agreed goes on. This isn't added." if yes else "Nothing starts. The talk goes on, and the plan stays."
+    if moved:
+        no = "Work that has begun goes on. The rest no longer starts on your earlier yes, as the plan has a new outcome."
+    if paused and yes and not moved:
+        no = "What you agreed stays paused. This isn't added."
+    return [{"id": YES, "label": label, "detail": detail}, {"id": NO, "label": "Not now", "detail": no}]
+
+
+def change_asked(changes: list[Row]) -> tuple[str, str, list[Row]]:
+    """The question that asks them to change what they agreed, what it means in a line, and the choices."""
+    said = [f"“{one['was']}” becomes “{one['to']}”" if one["to"] else f"“{one['was']}” goes" for one in changes]
+    question = (f"You agreed: {changes[0]['was']}. {'Change that?' if changes[0]['to'] else 'Take that out?'}"
+                if len(changes) == 1 else f"This goes against {len(changes)} things that you agreed. Change them?")
+    means = " ".join(dict.fromkeys(one["why"] for one in changes))
+    if len(means) > LONGEST_MEANS:
+        means = means[:LONGEST_MEANS - 1].rsplit(None, 1)[0] + "…"
+    return question, means, [
+        {"id": YES, "label": "Change it" if len(changes) == 1 else "Change them", "detail": "; ".join(said)},
+        {"id": KEEP, "label": "Keep what was agreed", "detail": "What you agreed stays as it is."},
+    ]
+
+
+def merged(open_: list[Row], changes: list[Row]) -> list[Row]:
+    """The changes that are still asked about, with the new ones. A new one takes the place of one for the same."""
+    return [*(one for one in open_ if one["agreed"] not in {new["agreed"] for new in changes}), *changes]
+
+
 def covers(yes: Mapping[str, Any], made: Mapping[str, str], content: Mapping[str, Any], ticket: str) -> bool:
     """Whether the owner's yes is one to starting this ticket. `yes` is what they agreed to, `made` the ticket of each thing
     in it, and `content` the plan as it is now. It's in both, the outcome is still that one, and all that it ever waited for is
@@ -148,6 +202,10 @@ def described(content: Mapping[str, Any]) -> str:
 
 def hours(count: float) -> str:
     return "not said" if not count else f"about {count:g} {'hour' if count == 1 else 'hours'}"
+
+
+def _tickets(count: int, new_: str = "") -> str:
+    return f"{count} {new_}{'ticket' if count == 1 else 'tickets'}"
 
 
 def _ticket_line(content: Mapping[str, Any], one: Mapping[str, Any]) -> str:

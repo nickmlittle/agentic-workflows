@@ -250,17 +250,19 @@ export function drawAgreed(decision) {
     h('p', { class: 'muted' }, page.rips(decision.project) ? 'You let her rip here, so once it\'s built it\'s merged by itself if all is fine. Then ae tells you what to look at.' : 'Merging is asked separately.')];
 }
 /** The same question where the design isn't beside it. The yes is only there. */
+/** What ae says that answer does. */
+const saysOf = (decision, id) => decision.options?.find((one) => one.id === id)?.detail;
 function drawToDesign(decision, talk) {
   const { set, key } = rules.fromDesign(decision);
   return [h('p', { class: 'prose' }, `For "${decision.about.title}". You say yes beside the design, to exactly that one and all that's said there. Nothing is built before that.`),
-    choicesOf(decision, [{ id: 'look', f: `${decision.task}look`, label: 'Look at it', then: () => page.goDesign({ set, key, decision: decision.id }) }, { id: work.START.no.id, label: 'Not yet' }], null, { talk })];
+    choicesOf(decision, [{ id: 'look', f: `${decision.task}look`, label: 'Look at it', then: () => page.goDesign({ set, key, decision: decision.id }) }, { id: work.START.no.id, label: 'Not yet', detail: saysOf(decision, work.START.no.id) }], null, { talk })];
 }
 function drawPropose(decision, talk) {
   if (rules.fromDesign(decision)) return drawToDesign(decision, talk);
   const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
   const last = work.unheardIn(decision), merging = page.rips(decision.project) ? 'You let her rip here, so it\'s merged by itself if all is fine.' : 'Merging is asked separately.';
   return [last && h('p', { class: 'prose' }, last), whatWas(decision.about), h('div', {}, whoFolded(decision, missing), limits(decision, true)), theRest(decision.task, decision.about),
-    choicesOf(decision, [{ id: START.yes.id, f: `${decision.task}yes`, label: missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : START.yes.name, off: Boolean(missing), then: () => yes() }, { id: START.no.id, label: START.no.name }], null,
+    choicesOf(decision, [{ id: START.yes.id, f: `${decision.task}yes`, label: missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : START.yes.name, detail: missing ? undefined : saysOf(decision, START.yes.id), off: Boolean(missing), then: () => yes() }, { id: START.no.id, label: START.no.name, detail: saysOf(decision, START.no.id) }], null,
       { talk, rows: missing ? [] : [{ id: 'add', words: 'Approve it, and add something', detail: 'You write it first.', open: turned(key), then: () => turn(key) }] }),
     !missing && turned(key) && ownWords(askKey(key), 'What everyone who works on it should know', 'Approve it, with this', yes),
     h('p', { class: 'muted' }, ui.view ? `Or tell the lead what to change, such as "leave out the email". ${merging}` : `To change it, talk to the lead. ${merging}`)];
@@ -280,7 +282,7 @@ function drawTogether(all, talk) {
     asks.answers(box.id, [...all.map((one) => page.tickRow(box, one.task, [h('b', {}, one.about.title), h('span', { class: 'pick' }, ` ticket ${one.about.ticket}`)], { more: [
       one.about.agreed.know && h('div', {}, h('b', {}, 'Worth knowing: '), one.about.agreed.know),
       opens(`${one.task}one`, work.firstLines(one.about.agreed.what).text.split('\n')[0].replace(/^[-*] /, ''), 'What exactly', h('div', { class: 'each' }, whatWas(one.about), h('div', {}, whoFolded(one, work.whoDoes(one.about.workflow).find((row) => gone(row.tool))), limits(one, true)), theRest(one.task, one.about)))] })),
-      { id: '+yes', f: `${box.id}yes`, words: name, off: Boolean(!these.length || missing || ui.down), then: () => start(these) }, { id: '+none', words: 'None of them', off: Boolean(ui.down), then: () => start([]) }], { about: all.map((one) => [one.id, one.about]), box: talk }),
+      { id: '+yes', f: `${box.id}yes`, words: name, off: Boolean(!these.length || missing || ui.down), then: () => start(these) }, { id: '+none', words: 'None of them', detail: 'Nothing is started, and the tickets stay as they are.', off: Boolean(ui.down), then: () => start([]) }], { about: all.map((one) => [one.id, one.about]), box: talk }),
     h('p', { class: 'muted' }, `They go side by side, as many at once as your settings allow. ${rips ? 'You let her rip here, so each is merged by itself if all is fine.' : 'Merging is asked separately, for each.'}`))));
 }
 

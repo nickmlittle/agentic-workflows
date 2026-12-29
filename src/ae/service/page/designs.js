@@ -381,7 +381,8 @@ function drawSignDock(set, one, asked) {
   const missing = whoIsMissing(asked), wrong = wrongWith(set, one.key), left = one.look.length - ticksOf(rules.idOf(set, one.key)).length, unheard = unheardIn(set, asked);
   const say_ = (choice) => async () => { if (await page.answer(asked, [choice]) && ui.design) $('about').focus({ preventScroll: true }); };
   return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })), unheard && h('p', {}, unheard),
-    h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || unheard || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' }))];
+    h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || unheard || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' })),
+    h('p', { class: 'muted' }, asked.options?.map((one) => one.detail && (one.id === 'yes' ? one.detail : ` Not yet: ${one.detail}`)))];
 }
 function drawDock(set, one) {
   const asked = signing();

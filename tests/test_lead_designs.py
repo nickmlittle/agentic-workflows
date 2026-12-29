@@ -316,8 +316,10 @@ def test_a_question_about_designs_says_so_and_so_can_be_answered_beside_them(off
     lead = office.lead(chat)
     has_three(office, chat, lead)
     says(office, chat, lead, "None of these")
-    worked, why = lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The shed")
+    wrong = {"question": "What's wrong?", "means": "It's what changes next.", "options": [{"label": "Too much"}]}
+    worked, why = lead.uses("ask_owner", **wrong, designs="The shed")
     assert not worked and "no designs called The shed" in why
-    assert lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The gate")[0]
-    assert lead.uses("ask_owner", question="When is it for?")[0]
-    assert [one["about"] for one in office.store.state()["decisions"] if one["kind"] == "question"][-2:] == [{"designs": "The gate"}, {}]
+    assert lead.uses("ask_owner", **wrong, designs="The gate")[0]
+    assert lead.uses("ask_owner", question="When is it for?", means="It's when it has to be done.")[0]
+    assert [one["about"] for one in office.store.state()["decisions"] if one["kind"] == "question"][-2:] == [
+        {"means": "It's what changes next.", "designs": "The gate"}, {"means": "It's when it has to be done."}]

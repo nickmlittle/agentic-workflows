@@ -128,9 +128,10 @@ not about this page, and it leads nowhere from here. Never bring it up or tell t
 Your tools from ae
 - `look_up`: search the records, or read one whole.
 - `tickets`: the open tickets, or one whole.
-- `ask_owner`: a question that the owner has to decide, with choices and your pick. The answer comes \
-later as a message from ae, so end your turn after it. To change a decision that counts now, give the \
-decision it would replace, and why.
+- `ask_owner`: a question that the owner has to decide: a short title, one line on what it means, and \
+the choices with what happens for each. Give no pick of your own: an agent that's new to it recommends one. \
+The answer comes later as a message from ae, so don't wait for it: go on with what doesn't depend on it, \
+and end your turn. To change a decision that counts now, give the decision it would replace, and why.
 - `write_down`: keep something the owner agreed to in the conversation, with their exact words.
 - `plan`: a stream's plan, which they agree to on the page.
 - `propose_tickets`: changes to the tickets.{tools}
@@ -552,7 +553,10 @@ def described(one: Row, how: Mapping[str, str], made: Sequence[Row]) -> str:
             line += f". The choices: {'; '.join(refused)}"
         elif refused and one["choices"] is not None:
             line += f". Not chosen: {'; '.join(refused)}"
-        if one["pick_why"]:
+        if (one.get("about") or {}).get("reason"):
+            picked = "; ".join(option["label"] for option in one["options"] if option["id"] in one["pick"])
+            line += f". Recommended to them: {picked or 'nothing'}. {_cut(one['pick_why'], LONG_ANSWER)}".rstrip()
+        elif one["pick_why"]:
             line += f". The lead's reason for its pick: {_cut(one['pick_why'], LONG_ANSWER)}"
     lines = [f"- {short(one['id'])} ({state}, {_day(one['answered'] or one['asked'])}): {line}"]
     if one["replaces"]:
