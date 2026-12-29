@@ -7,7 +7,8 @@ import * as rules from './rules.js';
 import { fetchTools } from './work.js';
 
 let page; // what `page.js` gives
-export const begin = (given) => { page = given; };
+const { mode } = globalThis; // from `mode.js`, which runs before anything is drawn
+export const begin = (given) => { page = given; mode.told = () => page.changed(); };
 
 const LAPTOP = 'laptop'; // the others are projects, by their id
 const TABS = [['general', 'General'], ['tools', 'AI tools'], ['projects', 'Projects']];
@@ -172,15 +173,23 @@ const box = (head, ...inside) => h('section', { class: 'pane' }, h('h3', {}, hea
 const terminalOnly = (about, ...inside) => h('div', { class: 'terminal' }, h('h4', {}, 'Only for agents in a terminal'), hint(about), inside);
 const code = (words) => h('code', {}, words);
 
+/** The one choice that isn't saved with the rest: it counts at once, and each browser keeps its own. `mode.js` has it. */
+const MODES = [['dark', 'dark'], ['light', 'light'], ['system', 'like this computer']];
+function looks() {
+  const { chosen } = mode;
+  return box('How ae looks', h('fieldset', { class: 'one' }, h('legend', {}, 'Light or dark'), h('div', { class: 'few' }, MODES.map(([value, words]) => h('label', {},
+    h('input', { type: 'radio', name: 'mode', value, checked: value === chosen, 'data-f': `mode${value}`, onchange: () => mode.choose(value) }), h('span', {}, words)))),
+  h('p', { class: 'muted', role: 'status' }, `${chosen === 'system' ? `It's ${mode.now()} now, as this computer is, and changes when that does.` : 'It counts at once, without saving.'} Each browser keeps its own.`)));
+}
 function general() {
   const { most, folder_note: note } = told.get(LAPTOP);
-  return h('div', { class: 'two' }, box('This laptop',
+  return [looks(), h('div', { class: 'two' }, box('This laptop',
     text(LAPTOP, 'projects_folder', NAMES.projects_folder, ['Where your repos are. The whole path, or one that starts with ~. It counts at once, also for work that\'s going, and ae doesn\'t move your repos there.', note && ` ${note}`]),
     text(LAPTOP, 'agents_at_once', NAMES.agents_at_once, `How many pieces of work go on at once, over all projects. More than ${most} counts as ${most} here. It counts at once, and nothing that goes on is stopped. In a terminal it's for each project.`, { inputmode: 'numeric' })),
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
     h('dt', {}, 'Whether work is on, and "let her rip"'), h('dd', {}, 'At the top of each project.'),
-    h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))));
+    h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))))];
 }
 
 const isOpen = (one) => ['starting', 'ready', 'working'].includes(one.state);
@@ -269,7 +278,7 @@ export function draw() {
   $('setview').inert = saving; // what's typed while it saves would be lost
   drawTabs(); drawBar();
   const typed = (all) => Object.fromEntries(Object.entries(all || {}).filter(([field]) => !TYPED.includes(field)));
-  const sig = [tab, project, told.get(scope), typed(edits.get(scope)), wrong[scope], trouble, tab === 'tools' && openLeads(), tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id)]), project && rules.switched(page.kept.decisions.values(), project).map((one) => one.id)]];
+  const sig = [tab, project, told.get(scope), typed(edits.get(scope)), wrong[scope], trouble, tab === 'general' && [mode.chosen, mode.now()], tab === 'tools' && openLeads(), tab === 'projects' && [[...page.kept.projects.values()].map((one) => [one.id, one.name, edits.has(one.id)]), project && rules.switched(page.kept.decisions.values(), project).map((one) => one.id)]];
   if (!fresher('settings', sig)) return;
   redraw($('setview'), h('div', { class: 'page' }, tab === 'projects' ? drawProjects() : !told.get(LAPTOP) ? h('p', { class: 'muted' }, trouble || [spin(), ' Looking at what\'s on this laptop.']) : tab === 'tools' ? tools() : general()));
 }

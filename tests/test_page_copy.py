@@ -153,7 +153,8 @@ class El {
 }
 const root = new El('html');
 globalThis.document = { body: new El('body'), hidden: false, createElement: (tag) => new El(tag), addEventListener() {}, querySelector: (what) => root.querySelector(what), getElementById(id) { let el = root.querySelector(`#${id}`); if (!el) { el = new El('div'); el.setAttribute('id', id); root.append(el); } return el; } };
-document.activeElement = document.body;
+document.activeElement = document.body; document.documentElement = root;
+{ const meta = new El('meta'); meta.setAttribute('name', 'color-scheme'); root.append(meta); }
 const kept = {};
 globalThis.localStorage = globalThis.sessionStorage = { getItem: (one) => kept[one] ?? null, setItem: (one, text) => { kept[one] = text; } };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
@@ -189,7 +190,7 @@ const shown = () => log.querySelectorAll('.block').map((el) => ({ text: el.query
 def page(scenario, setup="", **given):
     """What `out` has after the page was opened and `scenario` was played. `setup` runs before it's opened."""
     names = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in given.items())
-    code = f"{BROWSER}{names}{setup}const out = [];\nawait import({RULES.with_name('page.js').as_uri()!r}); await settle();\n" \
+    code = f"{BROWSER}{names}{setup}const out = [];\nawait import({RULES.with_name('mode.js').as_uri()!r}); await import({RULES.with_name('page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
                           encoding="utf-8", timeout=NODE_MAY_TAKE)
