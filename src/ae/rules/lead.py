@@ -544,6 +544,7 @@ def ticket_line(one: Row) -> str:
     more = [one["type"], one["priority"], one["status"]]
     more += [f"part of {one['parent']}"] if one["parent"] else []
     more += [f"waits for {', '.join(one['blocked_by'])}"] if one["blocked_by"] else []
+    more += [f"risky: {one.get('why') or 'no reason given'}"] if one.get("level") == "risky" else []
     return f"- {one['id']} {one['title']} ({', '.join(more)})"
 
 

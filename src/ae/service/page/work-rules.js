@@ -590,7 +590,8 @@ export function mergeAsks(decision, work) {
   const mark = works ? '✓' : '-', checks = [];
   if (about.checked && ran) checks.push({ mark: ran.passed ? '✓' : '!', code: true, text: ran.data.command, words: gave(ran), out: ran.data.said || '' });
   checks.push(about.fits ? { mark, text: `It goes into ${work.task.agreed.into} without conflicts` } : { mark: '!', text: 'It can\'t go in as it is' });
-  if (read) checks.push({ mark, text: about.main?.length ? `Only ${work.task.agreed.into} came in since the last review` : 'The last review was of this commit' });
+  const unread = work.task.agreed.level && reviewed && work.stages.slice(work.stages.indexOf(reviewed) + 1).some((one) => one.state === 'done' && one.plan.shows?.includes('answered') && one.sha !== reviewed.sha);
+  if (read) checks.push({ mark: unread ? '-' : mark, text: unread ? 'The fixes weren\'t reviewed again' : about.main?.length ? `Only ${work.task.agreed.into} came in since the last review` : 'The last review was of this commit' });
   const asked = earlier && work.decisions.slice(work.decisions.indexOf(earlier) + 1).findLast((one) => one.kind === 'merge' && one.choices?.[0] === 'first' && one.words) || (!before && work.decisions.findLast((one) => one.kind === 'merge' && one.id !== decision.id && one.choices?.[0] === 'first'));
   const same = Boolean(asked) && asked.about.sha === about.sha, wanted = asked && work.stages.findLast((one) => /^changes /.test(one.name) && one.state === 'done');
   const answered = wanted && triesOf(work, wanted).findLast((one) => one.said?.summary)?.said.summary.trim() || '';

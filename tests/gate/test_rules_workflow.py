@@ -1638,5 +1638,18 @@ def test_risky_work_has_a_second_review_if_the_first_found_harm():
     assert made.next == ("start", "second review")
 
 
+def test_harm_left_after_the_second_review_is_not_merged_without_the_owner(asks_first):
+    asks_first.clear()
+    made = reviewed_at("risky", harm=True)
+    made.began()
+    made.ended()
+    made.saw(rules.LOOK)
+    made.saw(rules.REVIEW, findings=[{"harm": True}])
+    made.finds("must fix")
+    made.over()
+    made.fixes(THREE)
+    refused(rules._why_ask(made.work), "nobody has checked the fix")
+
+
 def test_a_level_is_one_of_two():
     refused(rules.why_not_agreed({**AGREED, "level": "extreme"}), "level")

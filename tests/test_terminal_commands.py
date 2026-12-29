@@ -55,7 +55,7 @@ def test_open_makes_a_worktree_and_an_agent_in_it(ae, shop, terminal, home):
     [
         ([], ["--model", "small", "--auto"]),
         (["--level", "risky"], ["--model", "large", "--effort", "high", "--auto"]),
-        (["--role", "reviewer", "--level", "risky"], ["--model", "large", "--auto"]),
+        (["--role", "reviewer", "--level", "risky"], ["--model", "large", "--effort", "high", "--auto"]),
     ],
     ids=["everyday", "risky", "a review"],
 )
@@ -65,7 +65,8 @@ def test_role_and_level_pick_the_model_effort_and_permissions(ae, shop, terminal
     name, *chosen, message = _opened(terminal).launch.command[2:]
     assert chosen == expected
     role = asked[1] if "--role" in asked else "developer"
-    assert message == briefing.first_message(tools.get("standin"), "shop", role, "12")
+    level = "risky" if "risky" in asked else "everyday"
+    assert message == briefing.first_message(tools.get("standin"), "shop", role, "12", level=level)
 
 
 def test_open_answers_in_json(ae, shop, terminal, home):

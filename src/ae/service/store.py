@@ -2102,8 +2102,10 @@ class Store:
 
     def reviewed(self, attempt: str, sha: str, findings: Sequence[Row], ready: bool) -> Row:
         """What a reviewer found, once ae could read it."""
+        harm = any(one.get("harm") for one in findings)
+        ready = ready and not harm
         found = [
-            {"weight": one.get("weight"), **{name: one.get(name) or "" for name in ("place", "text", "fix")},
+            {"weight": workflow.MUST if one.get("harm") else one.get("weight"), **{name: one.get(name) or "" for name in ("place", "text", "fix")},
              **({"harm": True} if one.get("harm") else {})}
             for one in findings
         ]

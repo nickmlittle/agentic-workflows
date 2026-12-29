@@ -234,6 +234,8 @@ def test_a_level_left_alone_gets_its_usual_model_and_its_reviews_go_by_it():
     assert plain.choice("claude", "everyday", review=True) == Choice("sonnet", "medium")
     assert plain.choice("claude", "risky", review=True) == Choice("opus", "high")
     assert plain.choice("codex", "everyday") == Choice()
+    assert plain.choice("codex", "everyday", review=True) == Choice("gpt-6.2-sol", "medium")
+    assert plain.choice("codex", "risky", review=True) == Choice("gpt-6.3-astra", "medium")
 
 
 def test_what_was_saved_before_levels_and_not_touched_means_the_same_as_unset():
@@ -246,4 +248,4 @@ def test_what_the_owner_chose_for_reviews_or_a_level_counts():
     kept = Settings(tools={"claude": ToolSettings(everyday=Choice("haiku"), reviews=Choice("fable"))})
 
     assert kept.choice("claude", "everyday") == Choice("haiku", "medium")
-    assert kept.choice("claude", "everyday", review=True) == Choice("fable")
+    assert kept.choice("claude", "everyday", review=True) == Choice("fable", "medium")

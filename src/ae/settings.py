@@ -42,6 +42,8 @@ class ToolSettings:
 
 # What a level gets from a tool while its own choice is left alone. Other tools choose for themselves.
 USUAL = {"claude": {"everyday": Choice("sonnet", "medium"), "risky": Choice("opus", "high")}}
+# And for its review, where that's another.
+USUAL_REVIEWS = {"codex": {"everyday": Choice("gpt-6.2-sol", "medium"), "risky": Choice("gpt-6.3-astra", "medium")}}
 # How reviews were set before they went by the level. It's in saved settings that nobody touched.
 OLD_REVIEWS = Choice(effort="high")
 
@@ -68,14 +70,16 @@ class Settings:
     def choice(self, tool: str, level: str, review: bool = False) -> Choice:
         """The model and effort for work of this level, or for its review."""
         kept = self.for_tool(tool)
-        if review and kept.reviews not in (Choice(), OLD_REVIEWS):
-            return kept.reviews
         chosen: Choice = getattr(kept, level)
         usual = USUAL.get(tool, {}).get(level, Choice())
-        return Choice(
-            usual.model if chosen.model == AUTO else chosen.model,
-            usual.effort if chosen.effort == AUTO else chosen.effort,
-        )
+        if review and chosen == getattr(ToolSettings(), level):  # nothing was chosen for this level
+            chosen, usual = Choice(), USUAL_REVIEWS.get(tool, {}).get(level, usual)
+        model = usual.model if chosen.model == AUTO else chosen.model
+        effort = usual.effort if chosen.effort == AUTO else chosen.effort
+        if review and kept.reviews != OLD_REVIEWS:  # what's set for reviews counts over the level, part by part
+            model = model if kept.reviews.model == AUTO else kept.reviews.model
+            effort = effort if kept.reviews.effort == AUTO else kept.reviews.effort
+        return Choice(model, effort)
 
 
 @dataclass(frozen=True)

@@ -361,9 +361,12 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
         second = work.task["agreed"].get(workflow.LEVEL) == workflow.RISKY and work.stage["name"] == workflow.REVIEWS[1]
         if second:
             first = next(one["sha"] for one in work.stages if one["name"] == workflow.REVIEWS[0])
+            harm = "\n".join(
+                f"- {'at ' + one['place'] + ': ' if one['place'] else ''}{one['text']}" for one in workflow.harm_found(work))
             return (
-                "The first review found a way to lose work or data, expose secrets, or merge or delete the wrong thing. Check "
-                f"only that it's fixed: `git diff {first} {given['commit']}`. Don't review the rest again.{_said_fixed(work)}"
+                "The first review found a way to lose work or data, expose secrets, or merge or delete the wrong thing:\n\n"
+                f"{harm}\n\nCheck only that this is fixed: `git diff {first} {given['commit']}`. Report again, with harm, what "
+                "isn't. Don't review the rest again."
             )
         return (
             f"Review it, as it is in commit {given['commit']}. What it changes is in "

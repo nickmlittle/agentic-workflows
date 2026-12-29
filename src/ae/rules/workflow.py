@@ -1034,6 +1034,8 @@ def _why_ask(work: Work) -> str:
         return "It hasn't had both reviews."
     if any(one["stage"] in mine and one["weight"] == MUST and one["state"] != FIXED for one in work.findings):
         return "Something that must be fixed is still open."
+    if LEVEL in work.task["agreed"] and harm_found(work, REVIEWS[1]) and _last_review(work)[2]:
+        return "The second review still found a way to do harm, and nobody has checked the fix since."
     if not now["checked"]:
         return "The project has no checks, so ae checked nothing."
     if now.get("secrets"):
@@ -1143,17 +1145,17 @@ def may_need_no_second(work: Work) -> bool:
     return LEVEL in agreed or agreed.get(SENSITIVE) is False
 
 
-def _found_harm(work: Work) -> bool:
-    """Whether the first review found a way to lose work or data, expose secrets, or merge or delete the wrong thing."""
-    first = {one["id"] for one in work.stages if one["name"] == REVIEWS[0]}
-    return any(
-        finding.get("harm") for one in work.evidence if one["kind"] == REVIEW and one["stage"] in first
-        for finding in one["data"].get("findings") or ())
+def harm_found(work: Work, review: str = REVIEWS[0]) -> list[Row]:
+    """What a review found that could lose work or data, expose secrets, or merge or delete the wrong thing."""
+    stages = {one["id"] for one in work.stages if one["name"] == review}
+    return [
+        finding for one in work.evidence if one["kind"] == REVIEW and one["stage"] in stages
+        for finding in one["data"].get("findings") or () if finding.get("harm")]
 
 
 def _wants_second(work: Work, agreed: Row | None = None) -> bool:
     """For work with a level: only risky work, and only for harm that the first review found."""
-    return (agreed or work.task["agreed"])[LEVEL] == RISKY and _found_harm(work)
+    return (agreed or work.task["agreed"])[LEVEL] == RISKY and bool(harm_found(work))
 
 
 def left_out_why(work: Work) -> str:

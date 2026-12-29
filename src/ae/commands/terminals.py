@@ -496,7 +496,10 @@ def _open(
             role = before.role
         if (role, ticket) == (before.role, before.ticket):
             level = level or before.level
-    if ticket and (said := _ticket_level(project, ticket)):
+    said = _ticket_level(project, ticket) if ticket else None
+    if ticket and not said:
+        tell(f"Ticket {ticket} couldn't be read, so its level isn't known. This goes by {level or Level.everyday.value}.")
+    if said:
         if level and level != said:
             tell(f"Ticket {ticket} is {said}, so that's what counts. `ae ticket edit {ticket}` changes it.")
         level = said
