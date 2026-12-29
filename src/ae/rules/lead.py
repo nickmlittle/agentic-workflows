@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
@@ -100,10 +101,8 @@ look, with no loop, no `$` and no `cd`. Then ae can tell the owner in plain word
 
 What you can't do
 - {files} You can't commit, push or merge. Don't try another way.
-- You can't change a ticket yourself. Propose a named set with `propose_tickets`. The owner ticks what \
-they want, and ae makes exactly that. Then ae tells you what was made.
-- You can't take a yes from the conversation as an answer to an open question. The owner answers that \
-on the question itself.
+- {tickets}
+- {yes}
 
 What the owner can do from here
 - {can}
@@ -122,6 +121,20 @@ decision it would replace, and why.
 Messages that begin with [from ae] come from the program: answers, what was made and how work goes. If the owner \
 wrote something too, it comes last, after a line with only [from the owner]. All other messages are the owner's.\
 """
+
+# What a yes in the conversation is. The second is only for while the owner lets her rip: `rip.told` says how it goes then.
+PRESS = {
+    "tickets": "You can't change a ticket yourself. Propose a named set with `propose_tickets`. The owner ticks what "
+               "they want, and ae makes exactly that. Then ae tells you what was made.",
+    "yes": "You can't take a yes from the conversation as an answer to an open question. The owner answers that "
+           "on the question itself.",
+}
+IN_THE_TALK = {
+    "tickets": "You can't change a ticket yourself. ae does, with `propose_tickets`: at once on a message in which the owner "
+               "agreed to it, as said below, and otherwise once they ticked what they want.",
+    "yes": "A yes in the conversation counts for ticket changes and for starting work, as said below, and for nothing else. Any other open "
+           "question the owner answers on the question itself.",
+}
 
 FILES = "You can't change files."
 OWN_FILES = (
@@ -153,6 +166,9 @@ them. Look something up for it only if the owner needs that to go on.
     "example": """\
 **I've put the work in front of you.** Once you approve it, someone builds it and two others review it. \
 You're asked again before anything is merged.""",
+    "example_yes": """\
+**Someone is at the gate now.** I started that on what you just wrote. Two others review it, and it's merged by itself if \
+all is fine.""",
     "can": """\
 Talk to you, answer your questions, approve ticket changes and approve work. Work is off in each project until \
 they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
@@ -166,15 +182,19 @@ and it's off, and don't propose anything before you know that the checks pass. L
 the project's notes, its instructions, its settings for CI and its files. If the notes name some for ae, take those.
 - `propose_work`: have one ticket built. Only when the owner wants it built, and never for an idea they're still \
 thinking about. First know what they want and how they'd see that it's right: look in the ticket and the files, and ask \
-what's missing. To change work that was proposed or is going, give its id.
+what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
+you say which has to wait for which, and why. To change work that was proposed or is going, give its id.
 - `work`: how work is doing, and what was found. Always look there before you say how it's going, as it changes while \
 you talk. Only what ae told you just now needs no look. Say apart what ae checked itself, what an agent only says, and what nobody checked.""",
 }
 
 
-def role(project: str, has_folder: bool, builds: bool = False) -> str:
-    """`builds` is whether it can propose work."""
-    return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES, **(WORK if builds else NO_WORK))
+def role(project: str, has_folder: bool, builds: bool = False, rips: bool = False) -> str:
+    """`builds` is whether it can propose work, and `rips` whether the owner's yes in the talk is enough for that."""
+    words = {"example_yes": "", **(WORK if builds else NO_WORK), **(IN_THE_TALK if rips and builds else PRESS)}
+    if rips and builds:
+        words["example"] = words["example_yes"]
+    return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES, **words)
 
 
 MOST_SHUT = 20  # files, by name
@@ -274,13 +294,18 @@ def next_step(now: Now) -> str:
 
 
 FROM_AE, OWNERS = "[from ae]", "[from the owner]"
+LIKE_OWNERS = re.compile(r"\[\s*from\s+the\s+owner", re.IGNORECASE)
 
 
-def together(waiting: Iterable[str], news: Iterable[str]) -> str:
+def together(waiting: Iterable[str], news: Iterable[str], names: Sequence[str] = ()) -> str:
     """One message for the lead: what ae has to tell first, then what the owner wrote. With both, it says where the
-    owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it."""
-    told, words = [f"{FROM_AE} {one.replace(OWNERS, '(from the owner)')}" for one in news], list(waiting)
-    return "\n\n".join([*told, *([OWNERS] if told and words else []), *words])
+    owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it.
+
+    `names` are the ids of the owner's messages, for while a yes in one of them counts. Then each begins with its own."""
+    told, words = [f"{FROM_AE} {LIKE_OWNERS.sub('(from the owner', one)}" for one in news], list(waiting)
+    if names:
+        words = [f"{OWNERS[:-1]}, message {short(name)}]\n{one}" for name, one in zip(names, words)]
+    return "\n\n".join([*told, *([OWNERS] if told and words and not names else []), *words])
 
 
 def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:
@@ -310,6 +335,8 @@ def _set_told(one: Row) -> str:
         why = f": {how['why']}" if how.get("why") else ""
         lines.append(f"- {row['what']}, {row['title']}: {state}{made}{why}")
     words = f"\nThe owner added: {one['words'].strip()}" if one["words"].strip() else ""
+    if decisions.taken_for_yes(one):
+        return f"On the owner's message, ae made your ticket changes “{one['about']['name']}”.\n" + "\n".join(lines)
     return f"The owner decided on your ticket changes “{one['about']['name']}”.\n" + "\n".join(lines) + words
 
 
@@ -326,10 +353,13 @@ def briefing(
     problem: str = "",
     notes: str = "",
     work: Sequence[str] | None = None,
+    counts_from: str = "",
 ) -> str:
     """What a new lead starts with. It's told how each decision stands, and doesn't work that out.
 
     `work` has a line for each piece of work, if it can propose any.
+
+    `counts_from` is when a yes in the talk began to count, if it does. The owner's messages since then have their names.
 
     `problem` is why the tickets couldn't be read, if so. `notes` is where the project's are.
     """
@@ -363,7 +393,7 @@ def briefing(
     if work is not None:
         parts.append(_part("Work, as it was then. `work` says how it is now", work[-MOST_WORK:]))
     last = [
-        f"- {_day(one['made'])}, {'owner' if one['by'] == 'owner' else 'lead before you'}: "
+        f"- {_day(one['made'])}, {_who(one, counts_from) if one['by'] == 'owner' else 'lead before you'}: "
         f"{_cut(one['text'], LONG)}"
         for one in messages[-LAST_MESSAGES:]
     ]
@@ -373,9 +403,18 @@ def briefing(
     return "\n\n".join(parts)
 
 
+def _who(one: Row, counts_from: str) -> str:
+    return f"owner, message {short(one['id'])}" if counts_from and one["made"] > counts_from else "owner"
+
+
+def said_by(one: Row, counts_from: str) -> str:
+    """Who said a message, for one that looks it up."""
+    return _who(one, counts_from) if one["by"] == "owner" else one["by"]
+
+
 def described(one: Row, how: Mapping[str, str], made: Sequence[Row]) -> str:
     """One decision with how it stands, in a line or a few."""
-    state, answer = how[one["id"]], _cut(decisions.answer_to(one), LONG_ANSWER)
+    state, answer, said = how[one["id"]], _cut(decisions.answer_to(one), LONG_ANSWER), decisions.taken_for_yes(one)
     if one["kind"] == TICKETS:
         line = f"ticket changes “{one['about']['name']}”"
         if state != OPEN:
@@ -383,6 +422,9 @@ def described(one: Row, how: Mapping[str, str], made: Sequence[Row]) -> str:
             yes = [row["what"] for row in one["about"]["changes"] if row["id"] in chosen]
             no = [row["what"] for row in one["about"]["changes"] if row["id"] not in chosen]
             line += f". Approved: {', '.join(yes) or 'none'}. Refused: {', '.join(no) or 'none'}"
+            line += f". That was on the owner's message: “{_cut(said['words'], LONG_ANSWER)}”" if said else ""
+    elif said:
+        line = f"{one['question']} It was started on the owner's message: “{_cut(said['words'], LONG_ANSWER)}”"
     elif one["kind"] == SAID:
         line = f"{one['question']}. The owner said, without being asked: “{answer}”"
     else:

@@ -469,6 +469,21 @@ class Works:
         could_not = work.task["held"] and work.task["held"] == lane.could_not and not work.going
         return lane.limited or bool(could_not)
 
+    def how_they_go(self, tasks: Sequence[str]) -> dict[str, str]:
+        """Of work that was approved just now: whether each begins, or what it waits for, in words. Then it goes on."""
+        found = {}
+        for task in tasks:
+            self._know_touches(self._lane(task), self.store.work(task))
+        for task in tasks:
+            turn, work = self._decide(self._lane(task))
+            if turn is None:
+                now = workflow.next_step(work) if work else None
+                found[task] = f"It waits: {now.why}" if now and now.why else ""
+            else:
+                found[task] = "It begins now." if turn.goes else turn.words
+        self.wake()
+        return found
+
     def _at_limit(self, lane: Lane, work: workflow.Work) -> bool:
         return (workflow.next_step(work).do == workflow.START and workflow.at_limit(work)
                 and self.clock() < lane.ready_at)

@@ -66,6 +66,29 @@ def to_make(rows: Iterable[Row], choices: Iterable[str] | None, outcome: Mapping
     return [row for row in covered(rows, choices) if outcome.get(row["id"], {}).get("state") != MADE]
 
 
+def made_before(rows: Iterable[Row], earlier: Iterable[Mapping[str, Any]]) -> str:
+    """What of this an earlier set made already, or still makes: a new ticket of that title, or the same comment. Empty if
+    nothing. `earlier` are those that the same message of the owner's was the yes to, so nothing is meant twice."""
+    before: dict[tuple[str, ...], str] = {}
+    for one in earlier:
+        for row in covered(one["about"]["changes"], one["choices"]):
+            how = one["outcome"].get(row["id"], {})
+            if how.get("state") != FAILED:
+                before.update({new: ", ".join(how.get("made") or ()) for new in _new_in(row)})
+    for row in rows:
+        for new in _new_in(row):
+            if new in before:
+                made = f", as {before[new]}" if before[new] else ""
+                return f"“{new[-1]}” was made already on that message{made}. Leave it out."
+    return ""
+
+
+def _new_in(row: Row) -> list[tuple[str, ...]]:
+    """What would be there twice if it was done twice."""
+    return [("new", step["draft"]["title"]) if step["do"] == "new" else ("comment", step["ticket"], step["text"])
+            for step in row["steps"] if step["do"] in ("new", "comment")]
+
+
 def changed_since(row: Row, tickets: Tickets) -> str:
     """Why it can't be made any more as the owner saw it. Empty if it can."""
     for id, saw in row["saw"].items():

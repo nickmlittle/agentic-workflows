@@ -13,7 +13,7 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import worker, workflow
-from ae.rules.decisions import ABOUT_WORK, FOLDER, HELD, MERGE, SKIP, WORK, answer_to
+from ae.rules.decisions import ABOUT_WORK, FOLDER, HELD, MERGE, SKIP, WORK, answer_to, taken_for_yes
 from ae.rules.workflow import FAILED, FINISHED, FIXED, LEFT, STOPPED, Work
 
 Row = Mapping[str, Any]
@@ -565,12 +565,17 @@ def described(work: Work) -> str:
     asked = [one for one in work.decisions if one["kind"] in ABOUT_WORK and one["state"] != "withdrawn"]
     if asked:
         parts.append(_listed("What the owner was asked about it:", [
-            f"{one['question']} {'Not answered yet' if one['state'] == 'open' else answer_to(one)}" for one in asked]))
+            f"{one['question']} {'Not answered yet' if one['state'] == 'open' else _answered(one)}" for one in asked]))
     if task["tidied"] == "kept":
         parts.append("Its worktree is still there, as the owner wanted.")
     elif task["tidied"] not in ("", "yes"):
         parts.append(f"Its worktree is still there: {task['tidied']}")
     return "\n\n".join(parts)
+
+
+def _answered(one: Row) -> str:
+    said = taken_for_yes(one)
+    return f"They didn't press anything. It was started on their message: “{' '.join(said['words'].split())}”" if said else answer_to(one)
 
 
 def _stage(work: Work, stage: Row) -> str:
