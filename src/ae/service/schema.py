@@ -320,6 +320,13 @@ STEPS: tuple[tuple[str, ...], ...] = (
         )""",
         """CREATE INDEX news_untold ON news (conversation) WHERE told IS NULL""",
     ),
+    (
+        # How long a project's tests may take, as the owner wants it. Without a row there's no limit.
+        """CREATE TABLE test_limit (
+            project TEXT PRIMARY KEY REFERENCES project (id),
+            seconds INTEGER NOT NULL CHECK (seconds > 0)
+        )""",
+    ),
 )
 
 

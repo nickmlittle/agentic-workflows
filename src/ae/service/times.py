@@ -103,8 +103,9 @@ def _is_ours(file: Path) -> bool:
         return False
 
 
-def read(database: Path) -> list[Row]:
-    """All of it, as it is at this moment. One from an older ae is brought up to date in a copy, and stays as it is."""
+def read(database: Path, since: str = "") -> list[Row]:
+    """All of it, as it is at this moment. One from an older ae is brought up to date in a copy, and stays as it is.
+    `since` leaves out the agents' actions from before it: there are by far the most of those."""
     if not database.is_file():
         raise AeError("ae has kept nothing yet.", "Run `ae app` first.")
     try:
@@ -113,12 +114,12 @@ def read(database: Path) -> list[Row]:
             version = schema._version(db, database)
             if version == len(schema.STEPS):
                 db.execute("BEGIN")
-                return rows(db)
+                return rows(db, since)
             with closing(sqlite3.connect(":memory:", isolation_level=None)) as copy:
                 db.backup(copy)
                 copy.row_factory = sqlite3.Row
                 schema._bring_up_to_date(copy, version)
-                return rows(copy)
+                return rows(copy, since)
     except sqlite3.Error as error:
         raise AeError(f"Can't read {database}: {error}") from error
 
@@ -126,9 +127,9 @@ def read(database: Path) -> list[Row]:
 # One form for all.
 
 
-def rows(db: sqlite3.Connection) -> list[Row]:
+def rows(db: sqlite3.Connection, since: str = "") -> list[Row]:
     """Everything that took time, in the order it began."""
-    found = [{**dict.fromkeys(COLUMNS, ""), **one} for one in _Records(db).all()]
+    found = [{**dict.fromkeys(COLUMNS, ""), **one} for one in _Records(db, since).all()]
     _put_inside(found)
     _say_what_waited(found)
     for one in found:
@@ -182,6 +183,11 @@ def _took(one: Row) -> tuple[Any, str]:
     return (round(seconds, 3), "") if seconds >= 0 else ("", CLOCK)
 
 
+def moment(text: str) -> float:
+    """In seconds, to tell which came first and how far apart they are."""
+    return (_time(text) - datetime(2000, 1, 1)).total_seconds()
+
+
 def _time(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -192,8 +198,8 @@ def _went_on(output: str) -> bool:
 
 
 class _Records:
-    def __init__(self, db: sqlite3.Connection) -> None:
-        self._db = db
+    def __init__(self, db: sqlite3.Connection, steps_since: str = "") -> None:
+        self._db, self._steps_since = db, steps_since
         self._projects = self._by_id("SELECT id, name FROM project")
         self._tasks = self._by_id("SELECT id, project, ticket, state, made, ended, agreed FROM task")
         self._stages = self._by_id("SELECT id, task, name, state, began, ended FROM stage")
@@ -279,7 +285,8 @@ class _Records:
     def _steps(self) -> Iterator[Row]:
         """An agent's actions. While one asks the owner first, that's in its time too."""
         for one in self._db.execute(
-            "SELECT id, conversation, session, text, data, state, made, ended FROM entry WHERE kind = 'activity'"
+            "SELECT id, conversation, session, text, data, state, made, ended FROM entry WHERE kind = 'activity' "
+            "AND made >= ?", (self._steps_since,)
         ):
             whose, data = self._of_talk(one["conversation"]), json.loads(one["data"])
             what, went_on = data.get("what") or "other", _went_on(str(data.get("output") or ""))

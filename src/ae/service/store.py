@@ -106,7 +106,7 @@ class Store:
         self._closed = False
         self._touched = False
         self._cannot_time = False  # it said so
-        self._db = schema.connect(path)
+        self.path, self._db = path, schema.connect(path)
         try:
             self._rev = self._db.execute("SELECT rev FROM clock").fetchone()[0]
             self._settle_what_was_going_on()
@@ -755,6 +755,29 @@ class Store:
         """Forgets where it was put, if that's still what `shelved` said: it can have been moved again meanwhile."""
         with self._change():
             self._db.execute("DELETE FROM shelf WHERE project = ? AND prototype = ? AND place = ? AND made = ?", (project, prototype, place, made))
+
+    def health_begins(self, project: str, runs: int, pieces: int) -> str:
+        """When the first of its last runs of the tests that passed began, or of its last merged pieces of work."""
+        with self._reading():
+            return self._db.execute(
+                "SELECT COALESCE(MIN(began), '~') FROM ("
+                "SELECT * FROM (SELECT began FROM span WHERE kind = 'checks' AND how = 'passed' AND project = ? ORDER BY began DESC LIMIT ?) "
+                "UNION ALL SELECT * FROM (SELECT made FROM task WHERE state = 'done' AND project = ? ORDER BY ended DESC LIMIT ?))",
+                (project, runs, project, pieces)).fetchone()[0]
+
+    def test_limit(self, project: str) -> int | None:
+        """How many seconds its tests may take, if the owner said so."""
+        with self._reading():
+            found = self._db.execute("SELECT seconds FROM test_limit WHERE project = ?", (project,)).fetchone()
+            return found and found[0]
+
+    def limit_tests(self, project: str, seconds: int | None) -> None:
+        """No page is told: whoever shows it asks again."""
+        with self._change():
+            self._one("project", project)
+            self._db.execute("DELETE FROM test_limit WHERE project = ?", (project,))
+            if seconds:
+                self._db.execute("INSERT INTO test_limit VALUES (?, ?)", (project, seconds))
 
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
