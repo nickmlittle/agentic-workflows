@@ -91,6 +91,77 @@ def test_a_yes_from_before_does_not_cover_more_than_one_from_now():
         assert not commands.stands(command, [start])
 
 
+# 235: on Windows the owner was asked for each run of a project's tests.
+PYTHON = "C:/Tools/py/python.exe"
+
+
+@pytest.mark.parametrize("command, start", [
+    # As PowerShell writes it, and as bash does.
+    ('$env:PYTHONPATH="src"; C:\\Tools\\py\\python.exe -m pytest tests -q', f"PYTHONPATH=src {PYTHON} -m pytest"),
+    ("$env:PYTHONPATH = 'src' ; & \"C:\\Tools\\py\\python.exe\" -m pytest", f"PYTHONPATH=src {PYTHON} -m pytest"),
+    (f'$Env:PYTHONPATH="src"\n{PYTHON} -m pytest tests/test_till.py', f"PYTHONPATH=src {PYTHON} -m pytest"),
+    (f"PYTHONPATH=src {PYTHON} -m pytest -x", f"PYTHONPATH=src {PYTHON} -m pytest"),
+    ("PYTHONPATH='src' \"C:\\Tools\\py\\python.exe\" -m pytest -x", f"PYTHONPATH=src {PYTHON} -m pytest"),
+    ('PYTHONPATH="src;lib/more" pytest', 'PYTHONPATH="src;lib/more" pytest'),
+    ("PYTHONPATH=src:lib pytest tests", "PYTHONPATH=src:lib pytest"), ("PYTHONPATH=. uv run pytest", "PYTHONPATH=. uv run pytest"),
+    ("/opt/py/bin/python3.12 -m pytest", "/opt/py/bin/python3.12 -m pytest"), (f"{PYTHON} -m mypy src", f"{PYTHON} -m mypy"),
+    ('& "C:\\Program Files (x86)\\py\\python.exe" -m pytest', '"C:/Program Files (x86)/py/python.exe" -m pytest'),
+    (f"{PYTHON} scripts/check.py", f"{PYTHON} scripts/check.py"),
+])
+def test_a_yes_can_stand_for_tests_by_a_python_somewhere_else(command, start):
+    assert commands.may_stand(command) == start == commands.may_stand(start)
+    assert commands.stands(command, [start]) and commands.runs_tests(command, start)
+
+
+@pytest.mark.parametrize("command", [
+    # Another variable: some decide which programs or files are loaded.
+    "PATH=src pytest", "PYTHONSTARTUP=a.py pytest", "PYTHONHOME=src pytest", "PYTEST_ADDOPTS=-pevil pytest", "PYTEST_PLUGINS=evil pytest",
+    "LD_PRELOAD=./a.so pytest", '$env:PATH="src"; pytest', '$env:PYTHONPATHS="src"; pytest', "PYTHONPATH=src PATH=. pytest",
+    '$env:PYTHONPATH="src"; $env:PATH="src"; pytest', "PYTHONPATH=src env PATH=. pytest", 'export PYTHONPATH=src; pytest', "A=/x/python -m pytest",
+    # Not folders of the project.
+    "PYTHONPATH=/x pytest", "PYTHONPATH=../x pytest", "PYTHONPATH=src/../../x pytest", "PYTHONPATH=src:/x pytest", "PYTHONPATH=~/x pytest",
+    'PYTHONPATH="src:..;x" pytest', 'PYTHONPATH="src;.." pytest', "PYTHONPATH=.. pytest", "PYTHONPATH=src:.. pytest",
+    'PYTHONPATH="C:/x" pytest', 'PYTHONPATH="src;C:/x" pytest', 'PYTHONPATH="src;D:x" pytest', 'PYTHONPATH="$HOME" pytest', "PYTHONPATH= pytest",
+    'PYTHONPATH="$(ls)" pytest', "PYTHONPATH=`ls` pytest", '$env:PYTHONPATH="$(ls)"; pytest', '$env:PYTHONPATH="C:\\x"; pytest',
+    # What a shell takes for more than one command, or for another.
+    "PYTHONPATH=src;tests pytest", "$env:PYTHONPATH=src; pytest", "PYTHONPATH=src; pytest", "PYTHONPATH=src & pytest", f"PYTHONPATH=src & {PYTHON} -m pytest",
+    f"{PYTHON} ; -m pytest", f"{PYTHON}\n-m pytest", f"{PYTHON} | -m pytest", '$env:PYTHONPATH="src"; ; pytest', '$env:PYTHONPATH="src"',
+    '$env:PYTHONPATH="src"; "C:\\Tools"py\\python.exe -m pytest', "C:\\Tools/py/python.exe -m pytest", "C:/Tools\\py\\python.exe -m pytest",
+    # A Python that isn't surely one place, or something else.
+    "C:py/python.exe -m pytest", "a:/b:/python -m pytest", "../python -m pytest", "-x/python -m pytest", ".\\..\\python.exe -m pytest",
+    "C:python.exe -m pytest", "//far/py/python.exe -m pytest", "\\\\far\\py\\python.exe -m pytest", "/opt/../x/python -m pytest", "~/py/python -m pytest",
+    '"$HOME/py/python" -m pytest', "/opt/*/python -m pytest", "/opt/py/python.sh -m pytest", "/opt/py/python.exe.bat -m pytest", "/opt/py/notpython -m pytest",
+    "/opt/py/pytest", "/opt/py/node check.js", "/usr/bin/env python -m pytest",
+    # And what isn't a check.
+    f"{PYTHON}", f"{PYTHON} -c pass", f"{PYTHON} -m pip install x", f"{PYTHON} x.py", f"{PYTHON} -m black .", f"{PYTHON} /x/check.py", f"{PYTHON} -i -m pytest",
+    f"{PYTHON} -m pytest ../other", f"{PYTHON} -m pytest --basetemp=src", f"{PYTHON} -m pytest -p evil", f"{PYTHON} -m pytest; rm a", f"{PYTHON} -m pytest > a",
+    f"{PYTHON} -m pytest\nrm a", '$env:PYTHONPATH="src"; rm pytest', '$env:PYTHONPATH="src"; pytest; rm a', "PYTHONPATH=src rm test",
+])
+def test_nor_for_what_else_could_be_in_front_of_it(command):
+    assert commands.may_stand(command, lambda python: "") == ""
+
+
+def test_such_a_yes_is_for_exactly_that_python_that_value_and_that_runner():
+    yes = [commands.may_stand(f"PYTHONPATH=src {PYTHON} -m pytest")]
+    assert commands.stands(f'$env:PYTHONPATH="src"; {PYTHON} -m pytest tests/test_till.py -q', yes)
+    for other in (f"{PYTHON} -m pytest", f"PYTHONPATH=lib {PYTHON} -m pytest", f"PYTHONPATH=src:lib {PYTHON} -m pytest", "PYTHONPATH=src pytest",
+                  "PYTHONPATH=src C:/Tools/other/python.exe -m pytest", f"PYTHONPATH=src {PYTHON} -m mypy", "pytest", "python -m pytest"):
+        assert not commands.stands(other, yes), other
+    for before in ("pytest", "python -m pytest", "uv run pytest"):
+        assert not commands.stands(f"PYTHONPATH=src {PYTHON} -m pytest", [before])
+
+
+def test_a_python_in_the_project_counts_only_while_it_is_made_from_the_same_one():
+    command = ".venv/Scripts/python.exe -m pytest tests"
+    yes = commands.may_stand(command, lambda python: "C:\\Python312")
+    assert yes == ".venv/Scripts/python.exe -m pytest (made from C:\\Python312)"
+    assert commands.stands(command, [yes], lambda python: "C:\\Python312")
+    for now in ("C:\\Other", "", None):
+        assert not commands.stands(command, [yes], lambda python: now)
+    assert commands.may_stand(command, lambda python: None) == commands.may_stand(command) == ""  # nobody looked, or could tell
+    assert commands.runs_tests(command)  # which decides nothing
+
+
 def test_no_standing_yes_covers_nothing():
     assert not commands.stands("npm test", [])
     assert not commands.stands("npm test", [""])

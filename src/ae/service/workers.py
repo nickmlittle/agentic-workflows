@@ -20,7 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import going, secrets, worker
-from ae.service import shut
+from ae.service import pythons, shut
 from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
@@ -376,15 +376,17 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
     # It can write such a path with either slash. Both are the same to Windows, and there's one kind elsewhere.
     called = [name for one in handed for name in (str(one), one.as_posix())]
 
-    def unasked(command: str) -> bool:
-        return worker.needs_no_yes(job.role, command, job.standing, lambda place: box.may_read(folder / place), called)
+    def unasked(command: str, powershell: bool = False) -> bool:
+        return worker.needs_no_yes(
+            job.role, command, job.standing, lambda place: box.may_read(folder / place), called,
+            lambda python: pythons.made_from(folder, python), powershell)
 
     never = worker.never(job.role, job.merges)
     back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges, held), tools=gets,
+        instructions=worker.told(job.role, job.network, job.merges, held, job.standing), tools=gets,
         limits=sessions.Limits(
             edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
             runs=job.role != worker.DESIGNER, may_read=handed),

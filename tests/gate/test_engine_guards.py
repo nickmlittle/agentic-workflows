@@ -144,6 +144,62 @@ def test_a_command_that_the_owner_said_yes_to_for_good_is_not_asked_again(approv
     assert session.answered[1][:2] == ("make test", True) and not approved.open_questions()
 
 
+@pytest.fixture
+def python(tmp_path):
+    """One outside the project, by its path."""
+    file = tmp_path / "tools" / "python.exe"
+    file.parent.mkdir()
+    file.write_text("made up")
+    return file.as_posix()
+
+
+def test_a_yes_for_good_to_tests_names_the_python_the_folders_and_the_runner(approved, python):
+    session = works_on(approved)
+    session.asks(f'$env:PYTHONPATH="src"; & "{python}" -m pytest tests')
+    approved.until(lambda: approved.open_questions())
+    asked = approved.question("permission")
+    assert asked["options"][1]["label"] == f"Yes, and stop asking about PYTHONPATH=src {python} -m pytest here"
+    assert "note" not in asked["about"]
+    approved.answer("permission", "always")
+    session.asks(f"PYTHONPATH=src {python} -m pytest tests/test_till.py")
+    approved.until(lambda: len(session.answered) == 2)
+    assert session.answered[1][1] is True and not approved.open_questions()
+
+
+def test_checks_that_are_agreed_with_a_python_by_its_path_stand_from_the_start(bench, python):
+    checks = f"PYTHONPATH=src {python} -m pytest"
+    bench.propose(checks=checks)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    unasked = works_on(bench).start.limits.unasked
+    assert unasked(f"{checks} tests/test_till.py") and unasked(f'$env:PYTHONPATH="src"; & "{python}" -m pytest', True)
+    assert not unasked(f"{python} -m pytest") and not unasked(f"PYTHONPATH=src {python} -c pass")
+
+
+def test_a_yes_for_a_python_in_the_worktree_says_what_that_means_and_ends_with_it(approved, tmp_path):
+    session, tools = works_on(approved), tmp_path / "Python312"
+    tools.mkdir()
+    environment = approved.folder / ".venv"
+    (environment / "Scripts").mkdir(parents=True)
+    (environment / "Scripts" / "python.exe").write_text("made up")
+    (environment / "pyvenv.cfg").write_text(f"home = {tools}\n", encoding="utf-8")
+    command = "PYTHONPATH=src .venv/Scripts/python.exe -m pytest"
+    session.asks(f"{command} tests")
+    approved.until(lambda: approved.open_questions())
+    asked = approved.question("permission")
+    assert asked["options"][1]["label"] == f"Yes, and stop asking about {command} (made from {tools}) here"
+    assert "can be changed by whoever works in it" in asked["about"]["note"]
+    approved.answer("permission", "always")
+    session.asks(f"{command} tests/test_till.py")
+    approved.until(lambda: len(session.answered) == 2)
+    assert session.answered[1][1] is True and not approved.open_questions()
+    (tmp_path / "other").mkdir()
+    (environment / "pyvenv.cfg").write_text(f"home = {tmp_path / 'other'}\n", encoding="utf-8")
+    session.asks(command)
+    approved.until(lambda: approved.open_questions() or len(session.answered) == 3)
+    assert approved.open_questions() and len(session.answered) == 2
+
+
 @pytest.mark.parametrize("more", [{"usual": False}, {"what": sessions.OTHER}], ids=["in another way", "something else"])
 def test_a_yes_for_good_covers_only_that_command_run_as_usual(approved, more):
     """Such as in another folder, or outside of what holds the agent."""

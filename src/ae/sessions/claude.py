@@ -391,7 +391,7 @@ class ClaudeSession(Session):
         if what == WEB and limits.sandbox.network:
             return ""
         if what == RUN and self._tool.no_sandbox():
-            if limits.unasked(about):
+            if limits.unasked(about, tool == "PowerShell"):
                 return ""
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
         return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))

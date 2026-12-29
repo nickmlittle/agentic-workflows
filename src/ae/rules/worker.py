@@ -54,6 +54,10 @@ GIT_OPTIONS = frozenset(
     "--merges --no-merges --word-diff --ignore-all-space --unified --max-count -p -s -n -w -b -i -l -L -U -u -M -C -v -sb".split()
 )
 COMMIT_OPTIONS = frozenset("-m -a -am -A -u -q --message --all --amend --no-edit --update --quiet --intent-to-add -N --".split())
+# How `git log` and `git show` are to print a commit. Any other name can be one that a project's git has for such a format.
+FORMAT = re.compile(r"--(?:format|pretty)=(|(?:oneline|short|medium|full|fuller|reference|email|raw)|t?format:.*|.*%.*)")
+SIGNED = re.compile(r"%[-+ ]?G")  # for these git starts a program that checks who signed it
+SAYS = ("-m", "-am", "--message")  # what comes next is a commit's message
 NUMBERED = re.compile(r"(-[nUL]?|--unified=|--max-count=)\d+")
 LOOK_OPTION = re.compile(r"-[\dabcehilnoqstvwxAEFS]+")  # not all that's in a folder, as `.env` is in there too
 SIMPLE = re.compile(r"[\w@%+=:./~ -]+")  # nothing in it means more to a shell. A comma makes two of it in PowerShell
@@ -77,8 +81,12 @@ PIECE = re.compile(r"""
     | (?P<ends>&&|\|\||[;|\n])
     | (?P<nothing>2>(?:&1|/dev/null))(?=[ \t\n;|]|$)
     | (?P<quoted>"[^"']*(?:'[^"']*)*"|'[^"']*')(?=[ \t\n;|&]|$)
+    | (?P<format>--(?:format|pretty)=(?:t?format:)?(?:"(?!-)[\w %.,:;|/()#*<>\[\]+=@&-]*"|'(?!-)[\w %.,:;|/()#*<>\[\]+=@&-]*')(?=[ \t\n;|]|$))
     | (?P<word>\d+,\d+p(?=[ \t\n;|]|$)|(?:[\w@%+=:./~-]|\$\?)+)  # `1,30p` for `sed`
 """, re.VERBOSE)
+# PowerShell's own quotes for more than one line, in which nothing means more than a letter. Its older ones hand a `"` or a
+# `\` on in a way that can end the word, and take other quotes for the end.
+HERE = re.compile(r"""@'[ \t]*\n(?P<text>(?:(?!\n'@)[^"\\“”„‘’‚‛\0-\x08\x0b-\x1f\x7f\x85\u2028\u2029])*)\n'@(?=[ \t\n;]|$)""")
 # Quotes that only PowerShell knows, what a shell works out, and what only some take for a space or a new line.
 # A backslash counts too, but in quotes: see `_parts`.
 ODD = re.compile(r"[`“”„‘’‚‛]|\$(?!\?)|[^\S \t\n]|[\0-\x08\x0e-\x1f\x7f]")
@@ -242,6 +250,9 @@ You can't see it: you have no browser here. So read it once more as a browser wo
 only someone who looks at it can tell.""",
 }
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
+AGREED = "The owner always allows these here, so they go by themselves"
+WRITE_IT_SO = AGREED + """: {these}. Write them exactly so each time, from the beginning on, with only what to test after it, such as \
+`tests/test_till.py -q`, written with `/`."""
 MERGING = (
     "You may use `git merge` to bring what you were told to into your own branch, settle what clashes and commit "
     "that. Run it by itself, with nothing before or after it. You can't push, merge anything elsewhere or change a "
@@ -255,7 +266,8 @@ UNHELD = UNHELD_STARTS + """, so ae goes by how a command is written:
 - To read a file or to search, use your own tools for that: they're never asked about.
 - These go by themselves, on files in this folder that you name from here on: `cat`, `head`, `tail`, `wc`, `ls` and `grep`, such as \
 `grep -n "runs\\|today" model.js`; `sed -n '1,30p' model.js`, with line numbers alone; `find docs -name "*.md"`, with only `-name`, \
-`-iname`, `-type`, `-maxdepth` and `-mindepth`; and git's `status`, `log`, `show`, `diff`, `blame` and `grep`, such as `git grep -n "star"`.{more}
+`-iname`, `-type`, `-maxdepth` and `-mindepth`; and git's `status`, `log`, `show`, `diff`, `blame` and `grep`, such as `git grep -n "star"`. For `log` and `show` also with \
+`--format`, such as `git log -3 --format="%h %s"`.{more}
 - What you look for with `grep` or `git grep` can have letters, digits, spaces, `.`, `-`, `_` and `=` in it, and `\\|` between two of them. \
 With anything else, such as in `grep -n "load(" model.js`, `grep -nE "runs|today" model.js` or `git grep -n "a.*b"`, use your own search. The \
 same goes for rarer options, such as in `grep -C 3 "runs" model.js` or `git log --since=yesterday`.
@@ -265,7 +277,14 @@ use your own search or `git grep`. Nor does a `*` without quotes, `$(...)`, `>`,
 gave you can be read by its whole path: write that just as you got it, in quotes."""
 UNHELD_FOR = {
     BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
-              "more": " So do `git add` and `git commit` with `-m`, and a command that the owner always allows."},
+              "more": """
+- So do `git add` and `git commit` with one `-m` or more, such as `git commit -m "Count beans" -m "It's what the till shows"`. Within \
+the quotes there can be more than one line, but no backtick, `$`, `\\` or other double quote. A commit with a heredoc, `-F` or `-C` doesn't \
+go by itself, nor one that's joined to something that doesn't. In PowerShell a longer message can also go like this: `@'` right after \
+`-m`, at the end of that line, then the message, and `'@` at the beginning of the line after it. In there a backtick and `$` are fine, but `\\` \
+and a double quote aren't.
+- Run tests as one plain command with nothing joined to it, also when you name a Python by its path or set `PYTHONPATH`. The owner can then \
+allow that once for good."""},
     REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
 }
 REMINDER = (
@@ -280,12 +299,17 @@ def never(role: str, merges: bool = False) -> tuple[str, ...]:
     return tuple(one for one in NEVER[role] if not (merges and role == BUILDER and one in MERGES_HERE))
 
 
-def told(role: str, network: bool, merges: bool = False, held: bool = True) -> str:
-    """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands."""
+def told(role: str, network: bool, merges: bool = False, held: bool = True, standing: Sequence[str] = ()) -> str:
+    """Its instructions, for the whole conversation. `held` is whether a sandbox holds its commands. If not, it's told
+    which ones the owner has a standing yes for, as another way to write one would be asked about."""
     own = ROLE[role]
     if role == BUILDER:
         own = own.format(shut=", ".join(SETS_UP_TOOLS), merging=MERGING if merges else NO_MERGING)
     more = f"\n\n{UNHELD.format(**UNHELD_FOR[role])}" if not held and role in UNHELD_FOR else ""  # a designer runs nothing
+    if more and role == BUILDER and standing:
+        ways = [commands.ways_to_write(one) for one in dict.fromkeys(standing)]
+        more += "\n- " + WRITE_IT_SO.format(these=", ".join(
+            f"`{bash}`" + "".join(f" (in PowerShell: `{one}`)" for one in others) for bash, *others in ways))
     return f"{own}\n\n{BOTH.format(network=ONLINE if network else NO_NETWORK if role == DESIGNER else OFFLINE)}{more}"
 
 
@@ -309,33 +333,44 @@ def is_kept_back(name: str, value: str, network: bool) -> bool:
 
 def needs_no_yes(
     role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
-    handed: Sequence[str] = (),
+    handed: Sequence[str] = (), made_from: Callable[[str], str | None] | None = None, powershell: bool = False,
 ) -> bool:
     """Where no sandbox holds it: whether a worker may run this unasked.
 
     Each part of it only looks, or for a builder it commits, or the owner has a standing yes for it.
     All else is asked about, which does no harm. It goes by how a command is written, so it's no wall.
-    `handed` are the files outside the project that ae gave it to read, by their whole paths.
+    `handed` are the files outside the project that ae gave it to read, by their whole paths. `made_from` is as for
+    `commands.may_stand`, and `powershell` is whether it's surely for that.
     """
-    parts = _parts(command, handed)
-    return bool(parts) and all(
-        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing)) for part in parts)
+    front, rest = commands.in_front(command)
+    parts = _parts(rest, handed, powershell)
+    if not parts:
+        return False
+    if any(front):  # that's only for tests, and only what comes right after it is what the yes names
+        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front)):
+            return False
+        standing = ()
+    return all(
+        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from)) for part in parts)
 
 
-def _parts(command: str, handed: Sequence[str] = ()) -> list[list[str]]:
+def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -> list[list[str]]:
     """The words of each command in it. Nothing if it has more than bash and PowerShell read the same way.
 
     In quotes both take `\\|` as it is, and the path of a file that ae handed over. Any other backslash could be one that
-    only bash reads as more than a letter.
+    only bash reads as more than a letter. A commit's message can be in PowerShell's own quotes, if it's for `powershell`.
     """
     command = command.replace("\r\n", "\n")
-    if ODD.search(command):
-        return []
     parts: list[list[str]] = [[]]
     at, fresh = 0, True  # whether a new word can begin here
     while at < len(command):
+        now = parts[-1]
+        if powershell and fresh and now[:2] == ["git", "commit"] and now[-1] in SAYS and (here := HERE.match(command, at)):
+            now.append(here["text"])
+            at, fresh = here.end(), False
+            continue
         found = PIECE.match(command, at)
-        if not found or not (fresh or found["space"] or found["ends"]):
+        if not found or ODD.search(found[0]) or not (fresh or found["space"] or found["ends"]):
             return []
         if found["nothing"] and not parts[-1]:  # it's a command to PowerShell
             return []
@@ -346,6 +381,8 @@ def _parts(command: str, handed: Sequence[str] = ()) -> list[list[str]]:
             if "\\" in word.replace("\\|", "") and word not in handed:
                 return []
             parts[-1].append(word)
+        elif found["format"]:
+            parts[-1].append(re.sub("[\"']", "", found["format"]))
         elif found["word"] == "--%":  # PowerShell doesn't read what comes after it
             return []
         elif found["word"]:
@@ -354,8 +391,11 @@ def _parts(command: str, handed: Sequence[str] = ()) -> list[list[str]]:
     return [part for part in parts if part]
 
 
-def _stands(words: Sequence[str], standing: Sequence[str]) -> bool:
-    return not any(" " in word for word in words) and commands.stands(" ".join(words), standing)
+def _stands(words: Sequence[str], standing: Sequence[str], made_from: Callable[[str], str | None] | None = None, front: str = "") -> bool:
+    """`front` is what stood before these words, as `commands.in_front` gave it."""
+    command = " ".join([*([front] if front else []), *words])
+    return not any(" " in word for word in words) and (
+        commands.stands(command, standing, made_from) if made_from else commands.stands(command, standing))
 
 
 def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequence[str] = ()) -> bool:
@@ -387,7 +427,12 @@ def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequen
         return True
     if program != "git" or not rest or rest[0] not in GIT_LOOKS:
         return False
-    return all(option in GIT_OPTIONS or NUMBERED.fullmatch(option) for option in options)
+    return all(
+        option in GIT_OPTIONS or NUMBERED.fullmatch(option) or rest[0] in ("log", "show") and _is_a_format(option) for option in options)
+
+
+def _is_a_format(option: str) -> bool:
+    return bool(FORMAT.fullmatch(option)) and not SIGNED.search(option)
 
 
 def _finds(words: list[str], may_read: Callable[[str], bool]) -> bool:
@@ -422,7 +467,7 @@ def _is_commit(words: Sequence[str]) -> bool:
         elif word.startswith("-"):
             if word not in COMMIT_OPTIONS:
                 return False
-            said = word in ("-m", "-am", "--message")
+            said = word in SAYS
         elif not SIMPLE.fullmatch(word) or not _is_here(word):
             return False
     return True

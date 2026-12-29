@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 from fnmatch import fnmatchcase
-from typing import Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 # As Claude Code's rules write them: `*` stands for anything.
 MERGING = (
@@ -72,6 +72,46 @@ HARMLESS = frozenset((
     "-- -q -v -vv -x -s -k -m -n --all --bail --exitfirst --failed-first --ff --last-failed --lf --quiet --run "
     "--silent --verbose --workspace"
 ).split())
+
+# What may stand before such a command: `PYTHONPATH` with folders of the project, and a Python by its path. bash and
+# PowerShell each write it in their own way, and what's right in one of them runs nothing in the other. Any other
+# variable is asked about, as some decide which programs or files are loaded.
+PYTHON = r"[/\\]python(?:\d+(?:\.\d+)*)?(?:\.exe)?"
+FOLDER = r"[\w.][\w.-]*(?:/[\w.-]+)*/?"
+IN_FRONT = re.compile(rf"""
+    (?:
+        PYTHONPATH=(?:(?P<bare>{FOLDER}(?::{FOLDER})*)|(?P<q>["'])(?P<bash>{FOLDER}(?:[:;]{FOLDER})*)(?P=q))[ \t]+
+        | \$(?i:env:PYTHONPATH)[ ]*=[ ]*(?P<p>["'])(?P<powershell>{FOLDER}(?:[:;]{FOLDER})*)(?P=p)[ ]*(?:;|\r?\n)[ ]*
+    )?
+    (?:(?P<call>&[ ]*)?(?:(?P<quote>["'])(?P<quoted>[\w./\\:+@,() -]*{PYTHON})(?P=quote)|(?P<path>[\w./\\:+-]*{PYTHON}))[ \t]+(?=-|[\w.]))?
+""", re.VERBOSE)
+# What isn't one place on this laptop for sure, or not the project's own.
+UNSURE_FOLDER = re.compile(r"(?:^|;)[A-Za-z]:|(?:^|[/:;])\.\.(?:[/:;]|$)")
+UNSURE_PATH = re.compile(r"^[ -]|^[A-Za-z]:(?![/\\])|^(?![A-Za-z]:).*:|^..+:|[/\\]{2}|(?:^|[/\\])\.\.[/\\]")
+MADE_FROM = " (made from "
+
+
+class Front(NamedTuple):
+    folders: str = ""  # what `PYTHONPATH` is set to
+    python: str = ""  # its path, if it's named by that
+
+    def __str__(self) -> str:
+        """The same however it was written, and as bash takes it."""
+        said = [f"PYTHONPATH={_quoted(self.folders)}"] if self.folders else []
+        return " ".join([*said, *([_quoted(self.python)] if self.python else [])])
+
+    def in_powershell(self) -> str:
+        said = f'$env:PYTHONPATH="{self.folders}"; ' if self.folders else ""
+        return said + (f'& "{self.python}"' if self.python else "")
+
+
+def _quoted(word: str) -> str:
+    return word if re.fullmatch(r"[\w./:+-]+", word) else f'"{word}"'
+
+
+def _where_it_is(python: str) -> str | None:
+    """For when nobody looked: a Python that begins in the project could be anything by now."""
+    return "" if re.match(r"/|[A-Za-z]:", python) else None
 
 
 def is_one_of(command: str, never: Iterable[str]) -> bool:
@@ -171,22 +211,56 @@ def _named(words: Sequence[str]) -> Iterator[str]:
     yield " ".join([*does, *rest])
 
 
-def may_stand(command: str) -> str:
-    """The beginning that a standing yes would be for, such as `npm test`. Empty if there's none."""
-    words = _words(command)
+def in_front(command: str) -> tuple[Front, str]:
+    """What stands before it that a yes can be for too, and the rest."""
+    found = IN_FRONT.match(command)
+    folders = found["bare"] or found["bash"] or found["powershell"] or ""
+    python, rest = found["quoted"] or found["path"] or "", command[found.end():]
+    # Without quotes bash drops each backslash. With another slash in it too, that could be a file in the project.
+    drops = found["path"] and "/" in python and "\\" in python
+    mixed = found["call"] and (found["bare"] or found["bash"])  # the one of PowerShell and the other of bash
+    if UNSURE_FOLDER.search(folders) or UNSURE_PATH.search(python) or drops or mixed:
+        return Front(), command
+    if folders and not re.match(r"[\w./-]", rest):  # nothing after it, or something else than a command
+        return Front(), command
+    if re.match(r"[A-Za-z]:\\", python):  # the same place, whichever way the slashes go
+        python = python.replace("\\", "/")
+    return Front(folders, python), rest
+
+
+def may_stand(command: str, made_from: Callable[[str], str | None] = _where_it_is) -> str:
+    """The beginning that a standing yes would be for, such as `npm test`. Empty if there's none.
+
+    With `PYTHONPATH` or a Python's path in front it names those too, however they were written. A Python in the
+    project's own folder can be changed by whoever works there. `made_from` says for it which Python it's made from,
+    and the yes is for that one only. It's empty for a Python elsewhere, and None if that can't be told.
+    """
+    front, rest = in_front(command)
+    words = _words(rest)
+    if front.python:
+        words = ["python", *words] if words else []
     start = _checking(words)
-    rest = words[start:]
-    if not start or not all(word in HARMLESS if word.startswith("-") else _inside(word) for word in rest):
+    after = words[start:]
+    if not start or not all(word in HARMLESS if word.startswith("-") else _inside(word) for word in after):
         return ""
-    if TARGETS & set(words[:start]) and rest:
+    if TARGETS & set(words[:start]) and after:
         return ""
-    return " ".join(words[:start])
+    named = " ".join(filter(None, [str(front), *words[1 if front.python else 0:start]]))
+    base = made_from(front.python) if front.python else ""
+    return "" if base is None else f"{named}{MADE_FROM}{base})" if base else named
 
 
-def stands(command: str, standing: Sequence[str]) -> bool:
+def stands(command: str, standing: Sequence[str], made_from: Callable[[str], str | None] = _where_it_is) -> bool:
     """Whether the owner has said yes to every command that starts like this one, and only checks."""
-    start = may_stand(command)
+    start = may_stand(command, made_from)
     return bool(start) and start in standing
+
+
+def ways_to_write(start: str) -> tuple[str, ...]:
+    """What `may_stand` gave, as a command: in bash, and in PowerShell if that's another."""
+    start = start.partition(MADE_FROM)[0]
+    front, rest = in_front(start)
+    return (start, f"{front.in_powershell()} {rest}".replace("  ", " ")) if any(front) else (start,)
 
 
 def runs_tests(command: str, agreed: str = "") -> bool:
@@ -194,10 +268,10 @@ def runs_tests(command: str, agreed: str = "") -> bool:
 
     What it isn't sure of, such as one command after another, is only a command.
     """
-    start = may_stand(command)
+    start = may_stand(command, lambda python: "")
     if not start:
         return bool(command.strip()) and command.strip() == agreed.strip()
-    return start == may_stand(agreed) or start.split()[-1].split(":")[0] in TESTS
+    return start == may_stand(agreed, lambda python: "") or start.split()[-1].split(":")[0] in TESTS
 
 
 def _checking(words: Sequence[str]) -> int:

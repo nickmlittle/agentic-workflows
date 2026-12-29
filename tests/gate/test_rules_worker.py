@@ -291,6 +291,94 @@ def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
     assert worker.UNHELD_STARTS not in worker.told(role, False)
 
 
+TESTS = "PYTHONPATH=src C:/Tools/py/python.exe -m pytest"
+
+
+@pytest.mark.parametrize("begins", [
+    "PYTHONPATH=src C:/Tools/py/python.exe", '$env:PYTHONPATH="src"; C:\\Tools\\py\\python.exe', '$env:PYTHONPATH="src"; & "C:\\Tools\\py\\python.exe"'])
+def test_a_standing_yes_to_tests_by_a_python_somewhere_else(begins):
+    for command in ("-m pytest", "-m pytest tests/test_till.py -q", "-m pytest tests 2>&1 | tail -20", "-m pytest tests; git status"):
+        assert worker.needs_no_yes("builder", f"{begins} {command}", (TESTS,)), command
+        assert not worker.needs_no_yes("builder", f"{begins} {command}")
+        assert not worker.needs_no_yes("reviewer", f"{begins} {command}", (TESTS,))
+    for command in ("-m pytest | sh", "-m pytest; rm a", "-m pytest > a", "-c pass", "x.py", "-m pip install x", "-m pytest ../x", "; -m pytest", "-m pytest && npm test",
+                    '-m pytest "a b"', "-m pytest $(ls)", "-m pytest\nrm a", ""):
+        assert not worker.needs_no_yes("builder", f"{begins} {command}", (TESTS, "npm test")), command
+
+
+def test_what_only_looks_is_no_reason_for_a_variable_in_front():
+    for command in ("PYTHONPATH=src git status", '$env:PYTHONPATH="src"; git status', "PYTHONPATH=src git commit -m x"):
+        assert not worker.needs_no_yes("builder", command, (TESTS,))
+
+
+def test_a_python_in_the_worktree_is_looked_at_each_time():
+    command, yes = ".venv/Scripts/python.exe -m pytest tests | tail -5", (".venv/Scripts/python.exe -m pytest (made from C:\\Python312)",)
+    assert worker.needs_no_yes("builder", command, yes, made_from=lambda python: "C:\\Python312")
+    assert not worker.needs_no_yes("builder", command, yes, made_from=lambda python: "C:\\Other")
+    assert not worker.needs_no_yes("builder", command, yes)
+
+
+def test_a_builder_without_a_sandbox_is_told_how_to_write_what_is_agreed():
+    standing = (TESTS, "npm test", '".venv/a b/python" -m pytest (made from C:\\Python312)', "npm test")
+    told = worker.told("builder", False, held=False, standing=standing)
+    said = re.findall(r"`([^`]+)`", told.split(worker.AGREED)[1])
+    assert said[:5] == [TESTS, '$env:PYTHONPATH="src"; & "C:/Tools/py/python.exe" -m pytest', "npm test",
+                        '".venv/a b/python" -m pytest', '& ".venv/a b/python" -m pytest']
+    for one in said[:3]:
+        assert worker.needs_no_yes("builder", one, standing), one
+    for role, more in (("builder", {"held": True, "standing": standing}), ("builder", {"held": False}), ("reviewer", {"held": False, "standing": standing})):
+        assert worker.AGREED not in worker.told(role, False, **more)
+
+
+def test_a_builder_without_a_sandbox_is_told_how_a_commit_goes_by_itself():
+    told = worker.told("builder", False, held=False)
+    said = [one for one in re.findall(r"`([^`]+)`", told) if one.startswith("git commit")]
+    assert said and all(worker.needs_no_yes("builder", one) for one in said)
+    assert "heredoc" in told and "`@'`" in told and "git commit -" not in worker.told("reviewer", False, held=False)
+
+
+HERE = "git commit -m @'\nCount beans\n\nIt's `beans` for $5; & more | less\n'@"
+
+
+@pytest.mark.parametrize("command", [HERE, HERE.replace("\n", "\r\n"), f"git add -A; {HERE}", f"{HERE}\ngit status", f"{HERE}; git log --oneline -1", f"{HERE} -q"])
+def test_a_longer_message_between_powershells_own_quotes(command):
+    assert worker.needs_no_yes("builder", command, powershell=True)
+    assert not worker.needs_no_yes("builder", command)  # to bash it's something else
+    assert not worker.needs_no_yes("reviewer", command, powershell=True)
+
+
+@pytest.mark.parametrize("command", [
+    f"{HERE}; rm a", f"{HERE}\nrm a", f"{HERE} | sh", f"{HERE}.Trim()", f"{HERE}+x", HERE.replace("'", '"'), "git commit -m @'x'@", "git commit -m @'\nx",
+    "git commit -m @'\nx\n'@; rm a; echo @'\ny\n'@", "git commit -m @'\nx\n’@; rm a\n'@",  # which ends it too
+    "git commit -m @'\nsay \" --template=/x \"\n'@", "git commit -m @'\nx\\\n'@",  # an older PowerShell hands these on as more than one word
+    "cat @'\n.env\n'@", "echo -m @'\nx\n'@", "npm test -m @'\nx\n'@", "git commit @'\nx\n'@", "git commit -m x@'\nx\n'@", "git log -m @'\nx\n'@",
+    "git commit -m @' x\ny\n'@",
+])
+def test_what_is_more_than_such_a_message_is_asked_about(command):
+    assert not worker.needs_no_yes("builder", command, ("npm test",), powershell=True)
+
+
+@pytest.mark.parametrize("command", [
+    'git log -1 --format="%h %s"', "git log --format='%h | %an; %s' -5", "git log --pretty=format:'%h (%ar)' main..HEAD", "git show --format=%H HEAD", "git log --pretty=oneline",
+    'git show --stat --format="" HEAD', 'git log -3 --format="%C(auto)%h%d %s" | head',
+])
+def test_what_git_shows_of_commits_needs_no_yes(command):
+    for role in worker.ROLES:
+        assert worker.needs_no_yes(role, command), command
+
+
+@pytest.mark.parametrize("command", [
+    # `%G?` has git start what it checks signatures with, and a name alone can stand for a format that has it.
+    'git log --format="%G?"', "git log --format=%GS", 'git log --format="%h %+GK"', 'git log --format="%-G?"', 'git log --format="% GS"', "git log --pretty=mine", 'git log --format="mine"',
+    'git log --format="$(rm a)"', 'git log --format="`rm a`"', 'git log --format="$HOME"', 'git log --format="%h\\"', "git log --format=\"%h\"x", "git log --format=%h > a",
+    'git log --format="%h" --output=a', 'git log --format="%h"; rm a', 'git log --format="%h\nrm a"', "git log --format=\"it's\"", "git log --format='say \"%h\"'",
+    'git diff --format="%h"', 'git for-each-ref --format="%(refname)"', 'git branch --format="%h"', "git log --format=%h;%s", 'cat --format="a b"', 'sort --format="a b" x', 'git log --form="%G?"',
+])
+def test_what_else_a_format_could_do_is_asked_about(command):
+    for role in worker.ROLES:
+        assert not worker.needs_no_yes(role, command), command
+
+
 def test_a_standing_yes_counts_for_a_builder():
     assert worker.needs_no_yes("builder", "npm test -- --silent", ("npm test",))
     assert worker.needs_no_yes("builder", 'npm test 2>&1 | tail -20; echo "exit=$?"', ("npm test",))

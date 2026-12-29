@@ -18,8 +18,8 @@ from session_contract import InProcess, soon
 
 from ae import sessions, settings
 from ae.errors import AeError
-from ae.rules import worker
-from ae.service import drawn, workers
+from ae.rules import commands, worker
+from ae.service import drawn, pythons, workers
 from ae.sessions import claude, codex, program
 
 
@@ -514,6 +514,82 @@ def test_a_shut_file_stays_shut_in_each_way_to_read(start, tree, role):
         for command in (f"cat {file}", f"sed -n 1,3p {file}", f'grep -n "a\\|b" {file}', f"find {file}", f"sed -n 1,3p till.py {file}"):
             assert not unasked(command), command
     assert unasked("sed -n 1,3p till.py deep/a.py")
+
+
+def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, tree, tmp_path):
+    """235: each run of them was a question."""
+    python = tmp_path / "tools" / "python"
+    python.parent.mkdir()
+    python.write_text("made up")
+    path = python.as_posix()
+    yes = commands.may_stand(f"PYTHONPATH=src {path} -m pytest", lambda named: pythons.made_from(tree, named))
+    assert yes == f"PYTHONPATH=src {path} -m pytest"
+    for command, asks in ((f"PYTHONPATH=src {path} -m pytest tests", False), (f'$env:PYTHONPATH="src"; & "{path}" -m pytest tests', False),
+                          (f"PYTHONPATH=lib {path} -m pytest tests", True), (f"PYTHONPATH=src {path} -c pass", True), (f"PYTHONPATH=src {path} -m pytest; rm a", True)):
+        one = without(f"run {command}", standing=(yes,))
+        assert soon(lambda: heard(one, "asks") or heard(one, "did")), command
+        assert bool(heard(one, "asks")) == asks, command
+
+
+@pytest.fixture
+def environment(tree, tmp_path):
+    """`.venv` in the worktree, made from a Python somewhere else, as on Windows: the program is a file, not a link."""
+    home = tmp_path / "Python312"
+    home.mkdir()
+    python = tree / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_text("made up")
+
+    def leads_to(home):
+        (tree / ".venv" / "pyvenv.cfg").write_text(f"home = {home}\nversion = 3.12.1\n", encoding="utf-8")
+
+    leads_to(home)
+    return SimpleNamespace(home=home, python=python, leads_to=leads_to)
+
+
+def test_a_yes_for_a_python_in_the_worktree_ends_once_that_is_another(start, tree, tmp_path, environment):
+    command, named = ".venv/Scripts/python.exe -m pytest tests", lambda python: pythons.made_from(tree, python)
+    yes = commands.may_stand(command, named)
+    assert yes == f".venv/Scripts/python.exe -m pytest (made from {environment.home})"
+    unasked = start(standing=(yes,)).limits.unasked
+    assert unasked(command) and unasked(f"{command} | tail -5")
+    for other in (tmp_path / "Python313", tree / "mine"):
+        other.mkdir()
+        environment.leads_to(other)
+        assert not unasked(command), other
+    for home in (tmp_path / "nowhere", "", f"{environment.home}\nhome = {environment.home}"):
+        environment.leads_to(home)
+        assert not unasked(command) and commands.may_stand(command, named) == "", home
+    (tree / ".venv" / "pyvenv.cfg").unlink()
+    assert not unasked(command)
+
+
+def test_which_python_one_in_the_worktree_is_made_from(tree, tmp_path, environment):
+    assert pythons.made_from(tree, str(environment.python)) == str(environment.home)  # also by its whole path
+    assert pythons.made_from(tree, "none/bin/python") is None
+    outside = tmp_path / "elsewhere" / "python"
+    outside.parent.mkdir()
+    outside.write_text("made up")
+    assert pythons.made_from(tree, str(outside)) == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there it's no link")
+def test_a_link_in_the_worktree_is_the_python_that_it_leads_to(tree, tmp_path, environment):
+    link = tree / ".venv" / "Scripts" / "python"
+    for name in ("python3.12", "python3.13"):
+        (tmp_path / name).write_text("made up")
+        link.unlink(missing_ok=True)
+        link.symlink_to(tmp_path / name)
+        assert pythons.made_from(tree, ".venv/Scripts/python") == str((tmp_path / name).resolve())
+    inwards = tmp_path / "python"
+    inwards.symlink_to(environment.python)  # and one that leads into it is one in it
+    assert pythons.made_from(tree, str(inwards)) is None
+
+
+def test_powershells_own_quotes_go_only_for_powershell(start):
+    unasked = start().limits.unasked
+    command = "git commit -m @'\nCount beans\n'@"
+    assert unasked(command, True) and not unasked(command)
 
 
 def test_says_what_is_not_held(monkeypatch):
