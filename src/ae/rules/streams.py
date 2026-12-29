@@ -34,13 +34,13 @@ def outcome(text: str) -> str:
 
 def after_a_look(stream: Mapping[str, Any], status: str) -> str:
     """The state that goes with its epic's status now. Only what changed on the epic counts, so that a stream that ae has
-    ended isn't begun again because its epic is still open."""
+    ended isn't opened again because its epic is still open. And none begins by itself."""
     if status == stream["status"]:
         return stream["state"]
     if status in OVER:
         return status
     if stream["status"] in OVER and stream["state"] in OVER:  # somebody opened it again
-        return UNDER_WAY if stream["began"] else PLANNED
+        return PAUSED if stream["began"] else PLANNED
     return stream["state"]
 
 

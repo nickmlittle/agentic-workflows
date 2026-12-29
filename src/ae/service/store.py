@@ -1380,8 +1380,8 @@ class Store:
     # Streams: `ae.rules.streams`. One is there because its epic is, and what a ticket is in is for the tickets to say.
 
     def know_streams(self, project: str, epics: Iterable[Mapping[str, Any]]) -> None:
-        """What the tickets say now: these epics, each with its `tickets`. One that isn't among them stays as it is. Nothing
-        begins here: a new one is planned, whatever its epic's status."""
+        """What the tickets say now: these epics, each with its `tickets`, or None if those weren't looked at. One that isn't
+        among them stays as it is. Nothing begins here: a new one is planned, whatever its epic's status."""
         with self._change():
             self._one("project", project)
             known = {one["epic"]: one for one in self._streams(project)}
@@ -1398,6 +1398,8 @@ class Store:
                                     phase=streams.PLAN, place=place, comes_after=[], made=_now(), **says)
                 else:
                     self._set_stream(its, streams.after_a_look(its, epic["status"]), **says)
+                if epic["tickets"] is None:
+                    continue
                 looked.add(its["id"])
                 for ticket in epic["tickets"]:
                     if ticket["type"] != streams.EPIC:  # that's a stream of its own
@@ -1418,6 +1420,8 @@ class Store:
         for task in self._all("task", "project = ?", project):
             if task["ticket"] in its:
                 self._put_if_new("task", task, stream=its[task["ticket"]])
+            elif task["ticket"] and task["stream"] in looked:
+                self._put_if_new("task", task, stream=None)
 
     def streams(self, project: str) -> list[Row]:
         """All of a project, in the order that they're to be done."""
@@ -1500,10 +1504,13 @@ class Store:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
 
-    def _stream_for(self, talk: Row, ticket: str) -> str | None:
+    def _stream_for(self, talk: Row, ticket: str, epic: str | None) -> str | None:
         """The stream of new work: its ticket's. Without a ticket, such as designs for a thought, the talk's."""
         if not ticket:
             return talk["stream"]
+        if epic is not None:
+            its = self._all("stream", "project = ? AND epic = ? AND state != ?", talk["project"], epic, streams.DROPPED)
+            return its[0]["id"] if its else None
         its = self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket)
         return its[0]["stream"] if its else None
 
@@ -1518,10 +1525,11 @@ class Store:
         agreed: Row,
         agents: Mapping[str, Mapping[str, str]],
         once: str = "",
+        epic: str | None = None,
     ) -> Row:
         """A piece of work, with its stages. Nothing begins before the owner said yes: see `ask_about`.
 
-        `agents` has the AI tool, model and effort of each role.
+        `agents` has the AI tool, model and effort of each role. `epic` is what the ticket is part of, for whoever just read it.
         """
         stages = workflow.plan(agents, workflow.BRANCH in agreed)
         _must_describe(ticket, title, agreed)
@@ -1532,9 +1540,10 @@ class Store:
             if agreed["repo"] not in self._switched(found["project"]):
                 raise AeError(workflow.OFF_HERE)
             _refuse(self.why_not_apart(conversation, ticket, agreed))
-            return self._new_task(found, ticket, title, agreed, stages, once)
+            return self._new_task(found, ticket, title, agreed, stages, once, epic)
 
-    def ask_for_designs(self, conversation: str, *, ticket: str, title: str, agreed: Row, agent: Mapping[str, str], once: str = "") -> Row:
+    def ask_for_designs(self, conversation: str, *, ticket: str, title: str, agreed: Row, agent: Mapping[str, str], once: str = "",
+                        epic: str | None = None) -> Row:
         """Designs to try, for a ticket or for only a thought. It takes no yes, as nothing is built. So its stages come
         from here alone, and none of them can merge.
 
@@ -1557,7 +1566,7 @@ class Store:
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
                 raise AeError(f"There are designs called {title} already, and what's there never changes.", "To change them, use `change_designs`. For something else, give it another name.")
             _refuse(self._why_not_more(conversation))
-            made = self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once)
+            made = self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once, epic)
             self._ask_anew(found["project"])
             return made
 
@@ -1573,7 +1582,7 @@ class Store:
         answered = self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", conversation, decisions.QUESTION)
         return max([one["made"] for one in said] + [one["answered"] for one in answered], default="")
 
-    def _new_task(self, found: Row, ticket: str, title: str, agreed: Row, stages: list[Row], once: str) -> Row:
+    def _new_task(self, found: Row, ticket: str, title: str, agreed: Row, stages: list[Row], once: str, epic: str | None = None) -> Row:
         """Inside a change. `found` is the conversation."""
         with self._change():
             conversation = found["id"]
@@ -1588,7 +1597,7 @@ class Store:
             task = self._add(
                 "task", project=found["project"], conversation=conversation, ticket=ticket, title=title,
                 agreed=agreed, workflow=stages, version=1, state=workflow.PROPOSED, held="", why="",
-                made=_now(), once=once or None, stream=self._stream_for(found, ticket),
+                made=_now(), once=once or None, stream=self._stream_for(found, ticket, epic),
             )
             self._lay_out(task)
             return task

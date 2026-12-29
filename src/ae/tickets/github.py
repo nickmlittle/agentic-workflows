@@ -395,7 +395,9 @@ class GitHubIssues(tickets.Store):
         items: list[dict[str, Any]] = []
         after = None
         while True:
-            within = None if until is None else max(0.1, until - time.monotonic())
+            within = None if until is None else until - time.monotonic()
+            if within is not None and within <= 0:
+                raise AeError(f"{self.repo} has too much to read in that time.")
             page = part(self._ask(query, within=within, after=after, **variables))
             items += page["nodes"]
             if not page["pageInfo"]["hasNextPage"]:

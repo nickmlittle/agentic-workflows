@@ -20,7 +20,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets, worker
-from ae.service import Runner, held, making, opened, pythons, shown
+from ae.service import Runner, held, making, opened, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -292,6 +292,7 @@ class Lead:
                 if not self._closing:
                     making.make(self._store, tickets_of(self._project()), decision)
             self.wake(again=True)
+            self.look()
 
         self._run(run)
 
@@ -311,6 +312,11 @@ class Lead:
             with self._lock:
                 self._in_hand.discard(decision)
             self.wake()
+            self.look()
+
+    def look(self) -> None:
+        """Have the project's streams go by its tickets again, once those may have changed. Nobody waits for it."""
+        self._run(lambda: None if self._closing else streams.look(self._store, self._project()["id"], tickets_of(self._project())))
 
     def closing(self) -> None:
         with self._new:
@@ -592,7 +598,7 @@ class Lead:
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works), rips),
                 self._store.briefing(row["id"]) or self._briefing(), *_in_words(notes),
                 *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), *([rip.told(True, self._holds)] if rips else [])]),
-            tools=Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now).tools(),
+            tools=Desk(self._store, project, self._conversation, self._leads.works, notes, self._make_now, self.look).tools(),
             limits=sessions.Limits(
                 edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,

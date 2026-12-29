@@ -21,7 +21,7 @@ def test_the_outcome_is_the_first_paragraph_of_the_epic(text, outcome):
 @pytest.mark.parametrize(("now", "then"), [
     (stream(), "planned"),
     (stream(status="done", state="done"), "planned"),  # opened again
-    (stream(status="done", state="done", began="then"), "under way"),
+    (stream(status="done", state="done", began="then"), "paused"),  # nothing goes on by itself
     (stream(state="done"), "done"),  # ae ended it, and its epic was open all along
     (stream(state="paused", began="then"), "paused"),
 ])

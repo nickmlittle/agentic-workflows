@@ -1,8 +1,10 @@
 """What ae knows of a project's streams: from its tickets, and from its own records."""
 
 import dataclasses
+import threading
 from contextlib import closing
 
+import patience
 import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 from team_tools import chat, office, on, propose  # noqa: F401  # fixtures too
@@ -147,6 +149,92 @@ def test_a_stream_that_ended_here_is_not_begun_again_as_its_epic_is_still_open(s
     assert shop.stream(epic)["state"] == "done"
 
 
+def test_a_paused_stream_whose_epic_was_closed_and_opened_again_does_not_go_on_by_itself(shop):
+    epic, = shop.epic("Delivery")
+    shop.look()
+    for state in "under way", "paused":
+        shop.store.change_stream(shop.stream(epic)["id"], state=state)
+    for status in "done", "ready":
+        shop.tracker.set_status(epic, status)
+        shop.look()
+    assert shop.stream(epic)["state"] == "paused"
+
+
+def test_an_epic_that_is_an_ordinary_ticket_now_has_no_stream(shop):
+    epic, vans = shop.epic("Delivery", "", "Vans")
+    shop.look()
+    known, late = shop.work(vans), shop.tracker.new(tickets.Draft("Slots", parent=epic)).id
+    unseen = shop.work(late, epic=epic)
+    assert known["stream"] == unseen["stream"] == shop.stream(epic)["id"]
+    shop.tracker.edit(epic, tickets.Changes(type="feature"))
+    shop.look()
+    assert (shop.stream(epic)["state"], shop.in_it(epic)) == ("dropped", {})
+    assert {one["stream"] for one in shop.store.tasks()} == {None}
+    assert shop.work(late, epic=epic)["stream"] is None
+    shop.tracker.edit(epic, tickets.Changes(type="epic"))
+    shop.look()
+    assert shop.stream(epic)["state"] == "planned" and set(shop.in_it(epic)) == {vans, late}
+
+
+def test_an_epic_that_was_closed_long_ago_ends_its_stream_all_the_same(shop, monkeypatch):
+    epic, vans = shop.epic("Delivery", "", "Vans")
+    shop.look()
+    shop.tracker.set_status(epic, "done")
+    monkeypatch.setattr(shop.tracker, "epics", lambda: [])  # GitHub shows only those that were closed lately
+    shop.look()
+    assert shop.stream(epic)["state"] == "done" and shop.in_it(epic) == {vans: "idea"}
+
+
+def test_an_epic_that_cannot_be_found_or_is_not_shown_yet_changes_nothing(shop, monkeypatch):
+    epic, vans = shop.epic("Delivery", "", "Vans")
+    shop.look()
+    before = shop.store.state()
+    monkeypatch.setattr(shop.tracker, "epics", lambda: [])
+    shop.look()
+
+    def gone(ticket):
+        raise AeError("There's no such ticket.")
+
+    monkeypatch.setattr(shop.tracker, "show", gone)
+    shop.look()
+    assert shop.store.state() == before
+
+
+def test_what_a_ticket_is_part_of_just_now_goes_before_what_was_seen_earlier(shop):
+    delivery, vans = shop.epic("Delivery", "", "Vans")
+    prices, = shop.epic("Prices")
+    shop.look()
+    shop.tracker.link(vans, parent=prices)
+    assert shop.work(vans, epic=prices)["stream"] == shop.stream(prices)["id"]
+    assert shop.work(vans, epic="")["stream"] is None
+
+
+def test_a_look_that_began_earlier_is_never_saved_over_a_later_one(shop, monkeypatch):
+    delivery, vans = shop.epic("Delivery", "", "Vans")
+    prices, = shop.epic("Prices")
+    shop.look()
+    read, go_on, epics, calls = threading.Event(), threading.Event(), shop.tracker.epics, []
+
+    def slow():
+        found = epics()
+        calls.append(1)
+        if len(calls) == 1:
+            read.set()
+            go_on.wait()
+        return found
+
+    monkeypatch.setattr(shop.tracker, "epics", slow)
+    first, second = threading.Thread(target=shop.look), threading.Thread(target=shop.look)
+    first.start()
+    read.wait()
+    shop.tracker.link(vans, parent=prices)
+    second.start()
+    second.join(0.2)  # it would be over by then if it didn't wait
+    go_on.set()
+    patience.ends(first), patience.ends(second)
+    assert shop.in_it(prices) == {vans: "idea"} and shop.in_it(delivery) == {}
+
+
 def test_a_status_that_ae_gives_a_ticket_is_known_without_a_look(shop):
     epic, vans = shop.epic("Delivery", "", "Vans")
     shop.look()
@@ -190,6 +278,7 @@ def test_the_work_that_a_lead_proposes_knows_its_stream(office, chat, on):
     tracker.link("1", parent=epic)
     lead = office.lead(chat)
     propose(lead)
+    office.until(lambda: office.store.tasks()[0]["stream"], "its stream")
     (its,), (task,) = office.store.streams(project["id"]), office.store.tasks()
     assert (its["epic"], its["state"], task["stream"]) == (epic, "planned", its["id"])
 
@@ -197,19 +286,27 @@ def test_the_work_that_a_lead_proposes_knows_its_stream(office, chat, on):
         {"kind": "add", "title": "The lamp", "type": "epic", "why": "It's a thing of its own"}, {"kind": "edit", "ticket": "1", "parent": "", "why": "It's small"}])
     assert worked, told
     office.answer(office.question("tickets"), ["1", "2"])
-    office.until(lambda: len(office.store.streams(project["id"])) == 2, "the other stream")
+    office.until(lambda: len(office.store.streams(project["id"])) == 2, "the other stream")  # in the same change
     assert office.store.tasks()[0]["stream"] is None
 
 
-def test_a_lead_can_propose_work_while_the_epics_cannot_be_read(office, chat, on, monkeypatch):
+def test_a_lead_never_waits_for_the_epics(office, chat, on, monkeypatch):
     from ae.tickets import files
 
-    def fails(self):
+    go_on, looked = threading.Event(), []
+
+    def slow(self):
+        go_on.wait()
+        looked.append(1)
         raise AeError("It took too long.")
 
-    monkeypatch.setattr(files.Files, "epics", fails)
-    propose(office.lead(chat))
-    assert [one["stream"] for one in office.store.tasks()] == [None]
+    monkeypatch.setattr(files.Files, "epics", slow)
+    try:
+        propose(office.lead(chat))
+        assert [one["stream"] for one in office.store.tasks()] == [None] and not looked
+    finally:
+        go_on.set()
+    office.until(lambda: looked, "the look")
 
 
 # Only here.
