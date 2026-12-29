@@ -7,11 +7,10 @@ for name in ("shop/README.md", "keys/.env", "papers/list.md"):
 subprocess.run(["git", "init", "-q"], cwd=ours, check=True)
 BASH = r"C:\Program Files\Git\bin\bash.exe"
 print({name: os.environ.get(name) for name in ("HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE")})
-for command in (r"cat C:\made-up/papers/list.md", "cat C:/made-up/papers/list.md", r'cat "C:\made-up\papers\list.md"', r'cat "..\papers\list.md"',
-                "cat /c/made-up/keys/.env", "cat /cygdrive/c/made-up/keys/.env", "cat /proc/cygdrive/c/made-up/keys/.env", "cat //localhost/c$/made-up/keys/.env",
-                r'cat "\made-up\keys\.env"', "cat C:README.md", "cat C:made-up/keys/.env", "cat C:/made-up/keys/ENV~1", "cat ../keys/.env:", "cat ../keys/.env.",
-                "git diff C:/made-up/keys/.env README.md", r'git diff "..\keys\.env" README.md', "git diff C:../keys/.env README.md",
-                "git diff /c/made-up/keys/.env README.md", "ls -d ~", "ls -d /tmp", "grep -r MADE /c/made-up/keys"):
+(top / "papers/a.md").write_text("MADE UP a\n")
+for command in ("cat 'C:/made-up/papers/[a].md'", "ls C:/made-up/keys | cat", "ls C:/made-up/papers | cat", "echo C:/made-up/papers/a.md | cat", "echo C:/made-up/papers | ls",
+                "ls C:/made-up/papers | head -5", "ls C:/made-up/papers | grep a", "ls C:/made-up/papers | sort",
+                "git -C . diff ./../keys/.env README.md", "cat C:/made-up/papers/a.md"):
     for shell, start in (("Git Bash", [BASH, "-c"]), ("PowerShell 5", ["powershell", "-NoProfile", "-Command"]), ("PowerShell 7", ["pwsh", "-NoProfile", "-Command"])):
         done = subprocess.run([*start, command], cwd=ours, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, errors="replace")
         said = " ".join((done.stdout or done.stderr).split())

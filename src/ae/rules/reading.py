@@ -26,7 +26,8 @@ COUNTS = ("head", "tail")  # these take a number as the next word too
 PLAIN = re.compile(r"[\w@%+=:,./ -]+")
 FAR = ("//", "\\\\")  # on another computer
 # A place that's the same to Git Bash, to PowerShell and to ae: from a drive on with a slash, or from the folder it's in.
-ALIKE = re.compile(r"(?:[A-Za-z]:[\\/])?(?![\\/~])[^:]*")
+# PowerShell takes `[a]` for a letter, also in quotes.
+ALIKE = re.compile(r"(?:[A-Za-z]:[\\/])?(?![\\/~])[^:\[\]]*")
 
 
 def places(command: str) -> tuple[str, ...]:

@@ -133,6 +133,7 @@ def test_after_a_cd_that_it_cannot_follow_it_names_no_wrong_folder():
     ("ls -la C:/papers", "C:/papers"), (r'ls "C:\papers"', r"C:\papers"), ("git diff C:/keys/a README.md", "C:/keys/a"),
     (r'git diff "C:\keys\a" README.md', r"C:\keys\a"), (r'git diff "..\keys\a" README.md', r"..\keys\a"),
     ("git diff C:a README.md", "C:a"), ("git grep x -- C:/keys/a", "C:/keys/a"), (r"git diff '\keys\a' README.md", r"\keys\a"), (r'git -C docs diff "..\keys\a" b', r"docs/..\keys\a"),
+    ("git -C docs diff ./../../keys/a b", "docs/./../../keys/a"), ("git -C docs diff ../../keys/a b", "docs/b"), ("git diff ../keys/a docs/link/a", "docs/link/a"),
 ])
 def test_notes_each_place_as_windows_writes_them(command, place):
     reads = []
@@ -144,6 +145,14 @@ def test_notes_each_place_as_windows_writes_them(command, place):
 def test_a_backslash_without_quotes_is_never_clear(command):
     """PowerShell reads it as it's written, and Git Bash leaves it out: to that, `C:\\papers` is `C:papers`."""
     assert told(command)["looks"] is False
+
+
+@pytest.mark.parametrize("command, handed", [
+    ("ls C:/keys | cat", True), ("echo C:/keys/a | cat -n", True), ("echo C:/keys | ls", True), ("cat a | grep x | cat", True),
+    ("ls C:/keys | grep a", False), ("cat a | head -5", False), ("ls; cat a", False), ("ls && cat a", False),
+])
+def test_what_powershell_hands_on_through_a_pipe(command, handed):
+    assert plainly.reads_what_it_is_handed(command) is handed
 
 
 def test_what_is_looked_for_is_not_taken_for_a_place():

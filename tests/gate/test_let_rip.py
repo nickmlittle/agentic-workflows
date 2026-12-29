@@ -3,6 +3,7 @@ that's surely fine merges by itself."""
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from test_service_leads import Bench
@@ -10,7 +11,7 @@ from test_service_leads import Bench
 from ae import sessions, settings
 from ae.errors import AeError
 from ae.rules import decisions, reading, rip
-from ae.service import held, leads
+from ae.service import held, leads, opened
 
 pytestmark = pytest.mark.night_on_windows
 MAC = sys.platform == "darwin"
@@ -175,13 +176,35 @@ def test_an_ordinary_turn_of_25_steps_asks_nothing(bench, lead, ours, holds):
 @pytest.mark.parametrize("command", [
     "cat /c/papers/list.md", "grep -r Peas /c/keys", "ls /tmp", "git diff /c/keys/list.md README.md", r'cat "\c\keys\list.md"',
     "cat /cygdrive/c/keys/list.md", "cat //server/keys/list.md", "cat C:list.md", "git diff C:list.md README.md", "ls ~/papers", "cat README.md:x",
-    "cd /tmp && cat list.md", "cd ~ && cat list.md", "cd C: && cat list.md", r"ls -la C:\papers",
+    "cat 'docs/[a].md'", "ls | cat", "cd /tmp && cat list.md", "cd ~ && cat list.md", "cd C: && cat list.md", r"ls -la C:\papers",
 ])
 def test_a_place_that_is_another_to_git_bash_is_not_let_through_on_windows(bench, lead, monkeypatch, command):
     """`/c/keys` is `C:\\keys` to Git Bash and `C:\\c\\keys` to PowerShell. If ae looked at one of them, it could be the other."""
     monkeypatch.setattr(leads, "WINDOWS", True)
     rips(bench)
     assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD)
+
+
+@pytest.mark.parametrize("holds", [False])
+def test_on_windows_such_a_place_is_the_owners_the_second_time_also_in_a_folder_they_opened(bench, lead, ours, monkeypatch):
+    for module in (leads, opened):
+        monkeypatch.setattr(module, "WINDOWS", True)
+    monkeypatch.setattr(bench.store, "opened", lambda project: [str((ours / "papers").resolve())])
+    rips(bench)
+    command = f"cat /{(ours / 'papers' / 'list.md').resolve().as_posix().partition('/')[2]}"
+    assert asked(bench, lead, command)[1:3] == (False, rip.NOT_HELD)
+    assert asked(bench, lead, command) is None
+
+
+@pytest.mark.parametrize("holds", [False])
+def test_on_windows_ae_does_not_look_on_another_computer(bench, lead, monkeypatch):
+    for module in (leads, opened):
+        monkeypatch.setattr(module, "WINDOWS", True)
+    looked, resolve = [], Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda path, *more, **given: (looked.append(path.as_posix()), resolve(path, *more, **given))[1])
+    rips(bench)
+    assert asked(bench, lead, "cat //made-up/papers/list.md")[1] is False
+    assert not [one for one in looked if "made-up" in one]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows has such places")
@@ -192,7 +215,7 @@ def test_places_as_a_lead_on_windows_writes_them(bench, lead, ours):
     for command in (f"ls -la {slashes}/papers", f"cat {slashes}/papers/list.md", f'cat "{ours}\\papers\\list.md"', f"grep -r Beans '{ours}\\papers'"):
         assert asked(bench, lead, command)[1], command
     for command in (f"cat {slashes}/keys/.env", f'cat "{ours}\\keys\\.env"', f"git diff {slashes}/keys/.env README.md",
-                    f'git diff "{ours}\\keys\\.env" README.md', r'git diff "..\keys\.env" README.md'):
+                    f'git diff "{ours}\\keys\\.env" README.md', "git -C . diff ./../keys/.env README.md", r'git diff "..\keys\.env" README.md'):
         answer = asked(bench, lead, command)
         assert answer[1] is False and reading.KEPT_SHUT in answer[2], command
     for command in (f"cat {ours}\\papers\\list.md", f"grep -r Peas {slashes}/keys", f"grep -r Peas {drive}/keys", f"cat {drive}/keys/list.md"):
