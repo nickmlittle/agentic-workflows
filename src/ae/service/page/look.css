@@ -1388,8 +1388,22 @@ svg.bar .of { fill: var(--fill); }
 .sets input:focus-visible + .box { outline: 2px solid var(--ink); outline-offset: 3px; }
 .sets label:hover .box { text-decoration: underline; text-underline-offset: 4px; }
 #sdock { padding: 11px 20px 12px; border-top: 1px solid var(--line); }
+#sdo p { flex: 1 1 14ch; }
 #sdo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; font: var(--small); }
 #sdock .solid { min-height: 40px; }
+#sdo:not([hidden]) + #tline { margin-top: 9px; }
+#tline { display: flex; align-items: flex-end; gap: 1ch; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--deep); }
+#tline[hidden] { display: none; }
+#tline:focus-within { border-color: var(--ink); }
+#tline > span:first-child { align-self: flex-start; }
+#tsay { flex: 1; min-width: 0; max-height: 120px; padding: 0; border: 0; outline: 0; resize: none; background: none; caret-color: var(--needs-you); font: var(--term); }
+#tsay::placeholder { color: var(--quiet); opacity: 1; }
+#tline button { min-height: 32px; margin-block: -4px; padding: 0 8px; border-radius: 4px; color: var(--quiet); }
+#tline button:hover { color: var(--ink); background: var(--fill); }
+#thint { margin-top: 8px; font: var(--small); }
+#about .talked { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+#about .talked .said:first-child { margin-top: 0; }
+#about .more_ { display: flex; flex-wrap: wrap; gap: 4px 2ch; margin-top: 18px; }
 .seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; }
 .seg button { min-height: 32px; padding: 0 12px; border-radius: 5px; color: var(--quiet); font-size: 14px; white-space: nowrap; }
 .seg button:hover { color: var(--ink); }
@@ -1431,7 +1445,8 @@ svg.bar .of { fill: var(--fill); }
   #stage { padding: 0 6px 6px; } .mat { padding: 0 5px 5px; border-radius: 9px; } .mat figcaption { min-height: 44px; } .mat figcaption button { min-height: 44px; }
   #side { grid-column: 1; grid-row: 4; border: 0; border-top: 1px solid var(--line); } #about { max-height: 40dvh; padding: 13px 14px 16px; } #sdock { padding: 9px 10px 10px; } #sdock .solid { min-height: 44px; }
   #trying[data-sheet="false"] #about { display: none; }
-  .sets > li { padding: 11px 0; } #about .stand .plain { min-height: 44px; }
+  .sets > li { padding: 11px 0; } #about :is(.stand, .more_) .plain { min-height: 44px; }
+  #tline button { min-height: 44px; margin-block: -10px; } #tsay { font-size: 16px; }
 }
 
 /* The settings. Closer to a terminal than the rest: its font, thin lines, square corners, and amber for what's chosen */

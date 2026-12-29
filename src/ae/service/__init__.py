@@ -70,6 +70,14 @@ class Runner:
     def unopened(self, conversation: str) -> None:
         """A design in this talk doesn't open on the owner's page. That's on record, for its lead to hear."""
 
+    def drop_designs(self, set: str) -> None:
+        """Nothing comes of the idea behind this version. The designer that's at it is stopped, and all the designs stay."""
+        self.store.drop_idea(self.store.designs(set)["conversation"], self.store.designs(set)["name"])
+
+    def pick_up(self, entry: str) -> None:
+        """Have back what this note in the talk says was dropped."""
+        self.store.pick_up(entry)
+
     def anyway(self, decision: str) -> None:
         """Build there with the project's checks as they are, though they didn't pass when ae tried them."""
         raise AeError("No agent works here.")

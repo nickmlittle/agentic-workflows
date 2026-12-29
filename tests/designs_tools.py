@@ -9,10 +9,10 @@ def a_design(key="A", file=None, **more):
             "look": ["Is it readable?", "Press it."], "file": file or f"{key.lower()}.html", **more}
 
 
-def a_set(id="s1", version=1, keys="ABC", name="The list", failed=None, pick="", says=""):
+def a_set(id="s1", version=1, keys="ABC", name="The list", failed=None, pick="", says="", **more):
     """As the service tells of it."""
     return {"id": id, "rev": 1, "conversation": "talk", "name": name, "version": version, "repo": "/ours/shop", "sha": "0" * 40,
-            "designs": [a_design(key) for key in keys], "pick": pick, "says": says, "failed": failed or {}, "made": "2026-03-01T10:00:00Z"}
+            "designs": [a_design(key) for key in keys], "pick": pick, "says": says, "failed": failed or {}, "made": "2026-03-01T10:00:00Z", **more}
 
 
 FRAMES = r"""
@@ -43,9 +43,26 @@ const failures = () => posts.filter(([path]) => path.endsWith('design_opened')).
 """
 
 
+# With designers, whose works these are, and with what was said besides.
+WORKS = r"""
+answers.state = ((was) => () => ({ ...was(), tasks: works.map((one) => ({ rev: 1, ...one.task })), sessions: [session] }))(answers.state);
+answers.work = (path) => works.find((one) => one.task.id === new URL(path, 'http://ae').searchParams.get('id'));
+entries.push(...more);
+let session = { id: 's', rev: 1, conversation: 'talk', state: 'ready', tool: 'claude' };
+const comes = async (what) => { rev++; hears.then({ ...none(), design_sets: [], rev, ...what }); await settle(); };
+"""
+
+
 def played(scenario, sets, **given):
     """What `out` has after this was played on a page with these sets in its talk."""
     return test_page_copy.page(scenario, setup=FRAMES, sets=sets, **given)
 
 
-__all__ = ["a_design", "a_set", "entry", "played"]
+def played_with(scenario, sets, works=(), more=(), before="", **given):
+    """The same with these designers' works, as the page gets them, and these entries after the sets. `before` runs before it's opened."""
+    more = [{"conversation": "talk", "kind": "message", "by": "owner", "text": "", "state": "done", "decision": None, "session": None, "data": {},
+             "design_set": None, "made": "2026-03-01T11:00:00Z", "id": f"m{place}", "place": place, **one} for place, one in enumerate(more, 50)]
+    return test_page_copy.page(scenario, setup=FRAMES + WORKS + before, sets=sets, works=list(works), more=more, **given)
+
+
+__all__ = ["a_design", "a_set", "entry", "played", "played_with"]

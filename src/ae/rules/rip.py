@@ -166,7 +166,8 @@ leave it until ae tells you that the other is merged. Then start it by yourself,
 - These still take the owner's press, so say so when it comes to one: switching work on, or how it's set up and checked, letting work leave this laptop, a \
 folder to be opened, a skipped review, a merge that ae asks about, going on with work that was stopped, and building one of the designs they tried: that they like \
 it is no yes to that, so propose it without `yes`.
-- Designs are nothing that's built, so `start_designs` takes no `yes`, here or anywhere. A yes to having something designed is none to building it.
+- Designs are nothing that's built, so `start_designs` takes no `yes`, here or anywhere. A yes to having something designed is none to building it. \
+For `change_designs` and `drop_designs`, the name of the message goes in `said`.
 - If you have `change_notes`, keep the project's notes up to date with it, without asking: what was decided, what comes in which order, how they want things done. \
 Short, and nothing that the tickets have already."""
 

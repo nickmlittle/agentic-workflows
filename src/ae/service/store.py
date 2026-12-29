@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, going, rip, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, going, prototypes, rip, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -37,7 +37,7 @@ TOLD = {
         "decision", "design_set", "made", "rev",
     ),
     "design_set": (
-        "id", "conversation", "name", "version", "repo", "sha", "designs", "pick", "says", "failed", "made", "task", "rev",
+        "id", "conversation", "name", "version", "repo", "sha", "designs", "pick", "says", "failed", "made", "task", "dropped", "rev",
     ),
     "decision": (
         "id", "project", "conversation", "session", "ask", "kind", "question", "about", "options",
@@ -165,11 +165,12 @@ class Store:
                 if name not in known:
                     self._add_project(name, [], settings=name)
 
-    def say(self, conversation: str, text: str, once: str) -> Row:
+    def say(self, conversation: str, text: str, once: str, looking: Mapping[str, str] | None = None) -> Row:
         """The owner's message. It waits until a session has it: see `given`.
 
         It never answers a decision, whatever it says. A worker can be told more until its stage is
-        over, also when it was stopped: whoever goes on with it is told then.
+        over, also when it was stopped: whoever goes on with it is told then. `looking` is the design that they had before
+        them, as `set` and `key`. That's for the lead to know, and no words of theirs.
         """
         if not text.strip():
             raise AeError("There's nothing in that message.")
@@ -179,8 +180,11 @@ class Store:
             if before is None:
                 if attempt and not self._can_be_told(attempt):
                     raise AeError("That agent is done, so it can't be told anything.", "Tell the lead instead.")
+                if looking:
+                    self._its_design(conversation, looking["set"], looking["key"])
                 return self._add_entry(
-                    conversation, "message", "owner", text, state="waiting", once=once or None
+                    conversation, "message", "owner", text, state="waiting", once=once or None,
+                    data={"looking": dict(looking)} if looking else None,
                 )
             if (before["conversation"], before["text"]) != (conversation, _text(text)):
                 raise AeError("Another message was sent with that id.", "Send it again.")
@@ -287,11 +291,10 @@ class Store:
                 self._put("entry", now["id"], data={**now["data"], "over": True})
 
     def _trouble_now(self, conversation: str) -> Row | None:
-        found = self._all(
-            "entry", "conversation = ? AND kind = 'note' AND session IS NULL AND design_set IS NULL", conversation,
-            order="place DESC LIMIT 1",
-        )
-        return found[0] if found and not found[0]["data"].get("over") else None
+        found = [one for one in self._all(
+            "entry", "conversation = ? AND kind = 'note' AND session IS NULL AND design_set IS NULL", conversation, order="place",
+        ) if one["data"].get("how") not in designs.NOTED]
+        return found[-1] if found and not found[-1]["data"].get("over") else None
 
     # Sessions.
 
@@ -880,6 +883,202 @@ class Store:
             self._is_news(self._one("task", found["task"]), what)
             return found["conversation"]
 
+    # Changing them, going back and dropping the idea. A lead only does so on the owner's words: see `designs.why_not_on`.
+
+    def ask_for_change(
+        self, conversation: str, *, name: str, start: int, said: str, what: str, count: int, changes: str, stays: str, unsure: str = "",
+        agent: Mapping[str, str] | None = None,
+    ) -> Row:
+        """The next version of a set, by a designer again. It begins from version `start`, and all that there are stay.
+
+        `said` is what the owner said for it: the name of their message, or their words if it has none. It takes no other
+        yes, as nothing is built. Without an `agent` it's the one that designed the newest."""
+        with self._change():
+            sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
+            if not sets or not sets[-1]["task"]:
+                raise self._no_such_designs(conversation, name)
+            newest, last = sets[-1], tasks[-1]
+            begins = next((one for one in sets if one["version"] == start), None)
+            if begins is None:
+                raise AeError(f"There's no version {start} of {name}. The newest is {newest['version']}.")
+            _refuse(designs.why_not_changed(changes, stays, unsure))
+            words = self._owners_words(conversation, said)
+            stages = workflow.design_plan(agent or last["workflow"][0])
+            change = {
+                "version": newest["version"] + 1, "from": start, "changes": changes.strip(), "stays": stays.strip(), "unsure": unsure.strip(),
+                "words": words["text"][:LONGEST_YES], "said": words["id"],
+                "begins": [{part: one[part] for part in ("key", "name", "file")} for one in begins["designs"]],
+            }
+            before = last["agreed"]
+            same = {**before.get("change", {}), "version": 0} == {**change, "version": 0} and (before["what"], before["count"]) == (what, count)
+            if same and last["state"] != workflow.DROPPED:
+                return last  # asked again, such as after a call that seemed to fail
+            _refuse(self._why_not_beside(last))
+            _refuse(self._why_not_on(words, sets, last))
+            agreed = {**{part: before[part] for part in ("repo", "into", "lands")}, "what": what, "count": count, "right": [], "setup": "",
+                      "checks": "", "change": change}
+            _refuse(workflow.why_not_designed(agreed))
+            _refuse(self._why_not_more(conversation))
+            if newest["dropped"]:
+                self._take_up(newest)
+            return self._new_task(self._one("conversation", conversation), last["ticket"], name, agreed, stages, "")
+
+    def version_before(self, task: str) -> Row | None:
+        """The version that this designer's comes after, with all the earlier ones in its commit. None for the first."""
+        with self._reading():
+            its = self._one("task", task)
+            version = designs.version_of(its["agreed"])
+            return next((one for one in self._versions(its["conversation"], its["title"]) if one["version"] == version - 1), None)
+
+    def show_designs(self, conversation: str, name: str, version: int, key: str = "") -> Row:
+        """Put a version in the talk once more, as the one to look at. Nothing else changes: the later ones stay."""
+        with self._change():
+            sets = self._versions(conversation, name)
+            if not sets:
+                raise self._no_such_designs(conversation, name)
+            found = next((one for one in sets if one["version"] == version), None)
+            if found is None:
+                raise AeError(f"There's no version {version} of {name}. The newest is {sets[-1]['version']}.")
+            if key:
+                self._its_design(conversation, found["id"], key)
+            self._add_entry(conversation, "note", "lead", "", design_set=found["id"], data={"how": designs.SHOWN, "key": key})
+            return found
+
+    def why_not_drop_on(self, conversation: str, name: str, said: str) -> None:
+        """Raises if `drop_idea` would."""
+        with self._reading():
+            self._words_for_drop(conversation, name, said)
+
+    def drop_idea(self, conversation: str, name: str, said: str | None = None) -> None:
+        """Nothing comes of these designs. All of them stay, and so does what was said. The designer that's at them is stopped
+        already: this puts that on record too. `said` is for a lead, as with a change: without it it's the owner's own press."""
+        with self._change():
+            words = "" if said is None else self._words_for_drop(conversation, name, said)
+            sets, at_it = self._versions(conversation, name), self._at_it(conversation, name)
+            if not sets and not at_it:
+                raise self._no_such_designs(conversation, name)
+            if at_it:
+                self._drop(at_it["id"], "The idea was dropped.")
+            if not sets:
+                self._note_dropped(at_it, words)
+            elif not sets[-1]["dropped"]:
+                newest = self._put("design_set", sets[-1]["id"], dropped=_now())
+                self._db.execute("DELETE FROM shelf WHERE prototype = ?", (prototypes.id_of(conversation, name),))  # it goes by this now
+                self._add_entry(conversation, "note", "lead" if said else "owner", "", design_set=newest["id"], data={"how": designs.DROPPED, "on": words})
+                if said is None and newest["task"]:
+                    self._is_news(self._one("task", newest["task"]), going.IDEA_DROPPED)
+
+    def pick_up(self, entry: str) -> None:
+        """The owner wants back what a note in the talk says was dropped: the idea, just as it was, or what a designer was at,
+        and then one begins on that again."""
+        with self._change():
+            note = self._one("entry", entry)
+            if note["kind"] != "note" or note["data"].get("how") != designs.DROPPED:
+                raise AeError("There's nothing there to pick up again.")
+            if note["design_set"]:
+                return self.take_up(note["design_set"])
+            its = self._one("task", note["data"]["task"])
+            sets = self._versions(its["conversation"], its["title"])
+            if [one for one in self._designers(its["conversation"], its["title"]) if one["made"] > its["made"] and one["state"] != workflow.DROPPED]:
+                return None  # pressed twice, or it was asked for again since
+            if len(sets) + 1 != designs.version_of(its["agreed"]):
+                raise AeError("There are other designs of that name by now.", "Tell the lead what you want.")
+            _refuse(self._why_not_more(its["conversation"], by_owner=True))
+            if sets and sets[-1]["dropped"]:
+                self._take_up(sets[-1])
+            agreed = {name: value for name, value in its["agreed"].items() if name != "folder"}
+            self._new_task(self._one("conversation", its["conversation"]), its["ticket"], its["title"], agreed, its["workflow"], "")
+            return None
+
+    def take_up(self, id: str) -> None:
+        """The idea is no longer dropped, by the owner's own press. That's no news if it wasn't."""
+        with self._change():
+            asked = self._one("design_set", id)
+            its = self._versions(asked["conversation"], asked["name"])[-1]
+            if its["dropped"]:
+                self._take_up(its)
+                if its["task"]:
+                    self._is_news(self._one("task", its["task"]), going.PICKED_UP)
+
+    def _take_up(self, its: Row) -> None:
+        self._put("design_set", its["id"], dropped=None)
+        self._add_entry(its["conversation"], "note", "owner", "", design_set=its["id"], data={"how": designs.PICKED_UP})
+
+    def designer_at(self, conversation: str, name: str) -> str | None:
+        """The work of the designer that's making these, if one is."""
+        with self._reading():
+            at_it = self._at_it(conversation, name)
+            return at_it["id"] if at_it else None
+
+    def _versions(self, conversation: str, name: str) -> list[Row]:
+        return self._all("design_set", "conversation = ? AND name = ?", conversation, name, order="version")
+
+    def _designers(self, conversation: str, name: str) -> list[Row]:
+        return [one for one in self._all("task", "conversation = ? AND title = ?", conversation, name) if workflow.is_design(one)]
+
+    def _at_it(self, conversation: str, name: str) -> Row | None:
+        return next((one for one in self._designers(conversation, name) if one["state"] not in (workflow.DONE, workflow.DROPPED)), None)
+
+    def _no_such_designs(self, conversation: str, name: str) -> AeError:
+        names = list(dict.fromkeys(one["name"] for one in self._all("design_set", "conversation = ? AND task IS NOT NULL", conversation)))
+        return AeError(f"There are no designs called {name} that a designer made in this talk.",
+                       f"There are: {', '.join(names)}." if names else "Have some made with `start_designs` first.")
+
+    def _its_design(self, conversation: str, id: str, key: str) -> None:
+        its = self._one("design_set", id)
+        if its["conversation"] != conversation or key not in [one["key"] for one in its["designs"]]:
+            raise AeError("There's no such design in this talk.")
+
+    def _why_not_beside(self, last: Row) -> str:
+        """One version of a set at a time, or the second wouldn't have the first in it."""
+        if last["state"] in (workflow.DONE, workflow.DROPPED):
+            return ""
+        version = designs.version_of(last["agreed"])
+        return (f"Version {version} is stopped, and only the owner lets it go on or ends it, at that work on the page. Tell them so." if last["held"]
+                else f"Version {version} is being made, and the next one begins from it. Once ae tells you that it's there, ask again on the same words. "
+                "If it can't wait, the owner can tell the designer, at that work on the page.")
+
+    def _why_not_more(self, conversation: str, by_owner: bool = False) -> str:
+        project = self._one("conversation", conversation)["project"]
+        made, word = [one for one in self._all("task", "project = ?", project) if workflow.is_design(one)], self._owners_last_word(conversation)
+        return workflow.why_not_more_designs(
+            sum(one["state"] not in (workflow.DONE, workflow.DROPPED) for one in made),
+            0 if by_owner else sum(one["conversation"] == conversation and one["made"] > word for one in made))
+
+    def _owners_words(self, conversation: str, said: str) -> Row:
+        """What the owner said, by the name it came to the lead with, or word for word: a message, or an answer to a question.
+        Only what the lead has read counts."""
+        rows = [{"id": one["id"], "text": one["text"], "made": one["made"]} for one in self._all(
+            "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done'", conversation)]
+        for one in self._all("decision", "conversation = ? AND kind = ? AND state = 'answered'", conversation, decisions.QUESTION):
+            chosen = [each["label"] for each in one["options"] if each["id"] in (one["choices"] or ())]
+            rows.append({"id": one["id"], "text": "\n".join(filter(None, [*chosen, one["words"]])), "made": one["answered"]})
+        rows.sort(key=lambda one: one["made"])
+        name = said.strip().strip("[]").removeprefix("message").strip()
+        named = [one for one in rows if len(name) >= rip.SHORTEST and one["id"].startswith(name)]
+        found = named[0] if len(named) == 1 else decisions.really_said(said, rows)
+        if found is None:
+            raise AeError("The owner didn't write that in this conversation.", "Give the name of their message, if it came with one. If not, quote "
+                          "them word for word, or ask them.")
+        return found
+
+    def _why_not_on(self, words: Row, sets: Sequence[Row], last: Row) -> str:
+        picked = [one["made"] for each in sets for one in self._all("entry", "design_set = ?", each["id"]) if one["data"].get("how") == designs.PICKED_UP]
+        return designs.why_not_on(words, designs.version_of(last["agreed"]), last["made"], sets[-1]["dropped"] or "" if sets else "", max(picked, default=""))
+
+    def _words_for_drop(self, conversation: str, name: str, said: str) -> str:
+        sets, tasks = self._versions(conversation, name), self._designers(conversation, name)
+        if not tasks:
+            raise self._no_such_designs(conversation, name)
+        words = self._owners_words(conversation, said)
+        _refuse(self._why_not_on(words, sets, tasks[-1]))
+        return words["text"][:LONGEST_YES]
+
+    def _note_dropped(self, its: Row, words: str = "") -> None:
+        """In the talk, so that the owner sees it there and can take it back."""
+        self._add_entry(its["conversation"], "note", "lead" if words else "owner", "", data={
+            "how": designs.DROPPED, "on": words, "task": its["id"], "name": its["title"], "version": designs.version_of(its["agreed"])})
+
     def unopened(self, task: str) -> list[tuple[str, str]]:
         """The designs of this work that don't open, each by its name with what it says of that."""
         with self._reading():
@@ -969,12 +1168,8 @@ class Store:
                     before["agreed"].get(name) == value for name, value in agreed.items()):
                 return before  # asked again, such as after a call that seemed to fail
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
-                raise AeError(f"There are designs called {title} already, and what's there never changes.", "Give these another name.")
-            made = [one for one in self._all("task", "project = ?", found["project"]) if workflow.is_design(one)]
-            word = self._owners_last_word(conversation)
-            _refuse(workflow.why_not_more_designs(
-                sum(one["state"] not in (workflow.DONE, workflow.DROPPED) for one in made),
-                sum(one["conversation"] == conversation and one["made"] > word for one in made)))
+                raise AeError(f"There are designs called {title} already, and what's there never changes.", "To change them, use `change_designs`. For something else, give it another name.")
+            _refuse(self._why_not_more(conversation))
             return self._new_task(found, ticket, title, agreed, stages, once)
 
     def _owners_last_word(self, conversation: str) -> str:
@@ -1304,6 +1499,14 @@ class Store:
 
     def drop(self, task: str, why: str) -> Row:
         """It won't be done. Its records and its worktree stay."""
+        with self._change():
+            before = self._one("task", task)
+            dropped = self._drop(task, why)
+            if workflow.is_design(before) and before["state"] != workflow.DROPPED:
+                self._note_dropped(dropped)
+            return dropped
+
+    def _drop(self, task: str, why: str) -> Row:
         with self._change():
             work = self._work(task)
             if work.task["state"] == workflow.DROPPED:

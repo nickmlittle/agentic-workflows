@@ -433,7 +433,7 @@ class Lead:
                 told += lead.opened(folders) or [lead.NONE_OPEN]
             told_rips = self._told_rips
             told += self._says_rips()
-            text = lead.together([one["text"] for one in words], names=self._names(words), news=[lead.GO_ON] * self._cut_off + told + self._in_words(work))
+            text = lead.together([one["text"] for one in words], names=self._names(words), news=[lead.GO_ON] * self._cut_off + told + self._in_words(work) + self._on_screen(words))
             self._told, self._spoke, self._busy = _ids(words, news, work), False, True
             self._goes_on = self._cut_off
             self._cut_off, self._used, self._tell_open = False, True, False
@@ -465,7 +465,7 @@ class Lead:
                 return self.wake()  # it was over just now
             if not (words or news or work):
                 return
-            told = [*(lead.answer_told(one) for one in news), *self._says_rips(), *self._in_words(work)]
+            told = [*(lead.answer_told(one) for one in news), *self._says_rips(), *self._in_words(work), *self._on_screen(words)]
             id = sessions.new_id()
             self._passed[id] = _ids(words, news, work)
             try:
@@ -501,6 +501,18 @@ class Lead:
         with self._lock:
             passed = {id for one in self._passed.values() for id in one.words}
             return [one for one in self._store.waiting(self._conversation) if one["id"] not in passed]
+
+    def _on_screen(self, words: list[Row]) -> list[str]:
+        """Which design the owner had before them as they wrote these, if one."""
+        found = []
+        for one in words:
+            looking = one["data"].get("looking")
+            if looking:
+                its = self._store.designs(looking["set"])
+                name = next(each["name"] for each in its["designs"] if each["key"] == looking["key"])
+                which = f"design {looking['key']} of version {its['version']}" if len(its["designs"]) > 1 else f"version {its['version']}"
+                found.append((one["text"], name, f"{which} of “{its['name']}”"))
+        return lead.looked(found)
 
     def _of_the_work(self, now: bool = False) -> list[Row]:
         """What happened with the work that it wasn't told yet. A little later, so that what happens together is one

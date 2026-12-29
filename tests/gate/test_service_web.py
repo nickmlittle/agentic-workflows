@@ -73,6 +73,12 @@ class StandIn(service.Runner):
     def drop(self, task, why=""):
         self._note("drop", task, why)
 
+    def drop_designs(self, set):
+        self._note("drop_designs", set)
+
+    def pick_up(self, entry):
+        self._note("pick_up", entry)
+
     def use(self, task, role, tool, model="", effort=""):
         self._note("use", task, role, tool, model, effort)
 
@@ -209,6 +215,8 @@ EVERY_REQUEST = [
     ("POST", "clear", {"project": "{project}", "ids": []}),
     ("POST", "test_limit", {"project": "{project}", "seconds": 60}),
     ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
+    ("POST", "drop_designs", {"set": "{set}"}),
+    ("POST", "pick_up", {"entry": "{entry}"}),
     ("GET", "settings", None),
     ("GET", "project_settings?project={project}", None),
     ("POST", "save_settings", {"mark": "", "changed": {"agents_at_once": "2"}}),

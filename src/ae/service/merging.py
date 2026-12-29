@@ -172,11 +172,12 @@ class Merging:
             if not design:
                 _git_can_merge(main)
             worktrees._must_know_who(main)
-            base = self._base(work.task, main)
+            before = self.store.version_before(task) if design else None
+            base = _from_designs(main, before, work.task) if before else self._base(work.task, main)
             with self._git_of(main), timed(self.store, "worktree", task=task):
                 tree = self._made_for(task, main) or self._make(work.task, main, base)
             sha, _ = self._there(tree)
-            if not _contains(main, base.main_ref, sha):
+            if sha != before["sha"] if before else not _contains(main, base.main_ref, sha):
                 raise AeError(f"Someone has worked in {tree.folder} already, so ae can't begin there.")
             if setup:
                 self.tell("Getting the worktree ready.")
@@ -185,14 +186,15 @@ class Merging:
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
                                   "Choose one that only installs what's needed.")
-            return self.store.placed(task, str(tree.folder), tree.name, sha, drawn.folder_for(main, sha, tree.name) if design else "")
+            folder = "" if not design else before["designs"][0]["file"].rpartition("/")[0] if before else drawn.folder_for(main, sha, tree.name)
+            return self.store.placed(task, str(tree.folder), tree.name, sha, folder)
 
     def room(self, task: str) -> list[Path]:
         """The files that a designer writes, with the folder for them, just before it begins."""
         with self._locks[task]:
             work = self.store.work(task)
             agreed = work.task["agreed"]
-            return drawn.make_room(self._tree(work).folder, agreed["folder"], agreed["count"])
+            return drawn.make_room(self._tree(work).folder, agreed["folder"], agreed["count"], designs_rules.version_of(agreed), work.task["base"])
 
     def take(self, task: str) -> Row:
         """Take what a designer made, as ae committed it, into the talk. If it can't be, the records say why."""
@@ -200,13 +202,13 @@ class Merging:
             work = self.store.work(task)
             tree, last, agreed, sha = self._tree(work), work.last, work.task["agreed"], work.sha or ""
             _refuse(workflow.why_not_evidence(work, workflow.ANSWERS, last and last["id"], sha, {}))
-            report = last["said"]
+            report, version = last["said"], designs_rules.version_of(agreed)
             try:
-                files = [f"{agreed['folder']}/{name}" for name in designs_rules.files(agreed["count"])]
+                files = [f"{agreed['folder']}/{name}" for name in designs_rules.files(agreed["count"], version)]
                 _refuse(drawn.why_not_only(tree.main, work.task["base"], sha, files))
                 made = designs.take(
-                    self.store, work.task["conversation"], name=work.task["title"], version=1, folder=tree.folder, commit=sha,
-                    designs=designs_rules.of_report(report["designs"], agreed["folder"]),
+                    self.store, work.task["conversation"], name=work.task["title"], version=version, folder=tree.folder, commit=sha,
+                    designs=designs_rules.of_report(report["designs"], agreed["folder"], version),
                     pick=report["pick"] if agreed["count"] > 1 else "", says=report["why"], task=task,
                 )
             except AeError as error:
@@ -541,7 +543,8 @@ class Merging:
             if branch != tree.name:
                 why = f"Its folder is on {f'the branch {branch}' if branch else 'no branch'}, and not on {tree.name}."
             elif last and last["state"] == workflow.FINISHED:
-                why = drawn.commit(tree.main, tree.folder, tree.name, work.task["base"], agreed["folder"], agreed["count"])
+                why = drawn.commit(tree.main, tree.folder, tree.name, work.task["base"], agreed["folder"], agreed["count"],
+                                   designs_rules.version_of(agreed))
                 _, _, sha = worktrees._where_it_is(tree)
             else:
                 why = self._there(tree)[1]
@@ -822,7 +825,8 @@ def _name(task: Row) -> str:
         if len(name) + len(word) >= LONGEST_NAME:
             break
         name += f"-{word}"
-    return name[:LONGEST_NAME] + ("-design" if design and task["ticket"] else "")
+    version = designs_rules.version_of(task["agreed"]) if design else 1
+    return name[:LONGEST_NAME] + ("-design" if design and task["ticket"] else "") + (f"-v{version}" if version > 1 else "")
 
 
 def _about(task: Row) -> str:
@@ -848,6 +852,15 @@ def _read(file: Path) -> str:
         return file.read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def _from_designs(main: Path, before: Row, task: Row) -> Base:
+    """Where a new version begins: at the commit of the one before it, so that all of them are in there. Not at main, as
+    then the designs would have to be brought together with it."""
+    if _tip(main, before["sha"]) != before["sha"]:
+        raise AeError(f"Commit {before['sha'][:7]}, with version {before['version']} of these designs, isn't there any more.",
+                      "It was on a branch of its own. If that can't be brought back, new designs need another name.")
+    return Base(task["agreed"]["into"], before["sha"], {}, local=True)
 
 
 def _tip(main: Path, ref: str) -> str:

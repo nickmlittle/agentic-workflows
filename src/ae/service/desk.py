@@ -42,6 +42,10 @@ YES = {"type": "string", "description": "Only where ae told you that a yes in th
        "that asks for this or agrees to it, from the line before their words. Then it's done at once. Without it they're asked"}
 
 
+SAID = {"type": "string", "description": "What the owner said for this, since the last version was begun: the name of their message, if it came with "
+        "one, or of the question they answered. If it has no name, their own words exactly. ae looks whether they did"}
+
+
 def tickets_of(project: Row) -> tickets.Store:
     """A project that was made on the page has its tickets in files, under its own id."""
     name = project["settings"] or project["id"]
@@ -191,6 +195,33 @@ class Desk:
                      "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
                      "designer": {**agent, "description": "The AI tool that designs, if the owner wants another than usual"},
                  }, "name", "what", "how_many"), self._start_designs, "starts", "name"),
+            Tool("change_designs", "Have a designer make the next version of designs that are there, on what the owner said just now. "
+                 "It begins at once and needs no other yes, as nothing is built. All earlier versions stay.",
+                 _object({
+                     "name": {"type": "string", "description": "What the designs are called, exactly"},
+                     "from_version": {"type": "integer", "description": "The version that it begins from: the newest, unless the owner means an older one"},
+                     "said": SAID,
+                     "what": {"type": "string", "description": "All that the designer has to know, as for `start_designs`: it's new to this and "
+                              "gets nothing else but the designs of that version and what's below. Name the designs by their letters"},
+                     "changes": {"type": "string", "description": "What's different then, in one line, for the owner to read beside it. Such as: "
+                                 f"The list is A's: by aisle. Up to {designs.LONGEST['changes']} letters"},
+                     "stays": {"type": "string", "description": "What stays as it is, in one line"},
+                     "unsure": {"type": "string", "description": "What you aren't sure they meant, or what this makes worse, in one line. Leave it "
+                                "out if there's nothing"},
+                     "how_many": {"type": "integer", "enum": list(workflow.COUNTS), "description": "1 for a change or a mix. 3 if they want none "
+                                  "of these, or others to choose from"},
+                     "designer": {**agent, "description": "The AI tool that designs, if the owner wants another than the last time"},
+                 }, "name", "from_version", "said", "what", "changes", "stays", "how_many"), self._change_designs, "starts", "name"),
+            Tool("show_designs", "Put a version of designs that are there in this talk again, for the owner to look at, such as an older one that "
+                 "they want back. Nothing changes, and the later ones stay.",
+                 _object({
+                     "name": {"type": "string", "description": "What the designs are called, exactly"}, "version": {"type": "integer"},
+                     "key": {"type": "string", "enum": list(designs.KEYS), "description": "The letter of the one they mean, if it's one of several"},
+                 }, "name", "version"), self._show_designs, "shows", "name"),
+            Tool("drop_designs", "Drop the idea behind some designs, only when the owner says so. The designer that's at them is stopped. The designs "
+                 "stay, in the archive, and the owner can pick the idea up again.",
+                 _object({"name": {"type": "string", "description": "What the designs are called, exactly"}, "said": SAID}, "name", "said"),
+                 self._drop_designs, "drops", "name"),
         )
 
     def _look_up(self, given: Given) -> str:
@@ -376,7 +407,7 @@ class Desk:
         )
         self._works.wake()
         (stage,) = made["workflow"]
-        many = "one design" if made["agreed"]["count"] == 1 else "three designs"
+        many = _many(made)
         if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word
             return (f"You had these made before, as {lead.short(made['id'])}, so nothing began now. " + (
                 "They're in the talk already." if made["state"] == workflow.DONE else
@@ -384,6 +415,36 @@ class Desk:
         return (f"A designer makes {many} as {lead.short(made['id'])}, with {workflow.TOOLS[stage['tool']]} ({stage['model']}, "
                 f"{stage['effort']}). It counts as one of the pieces of work at once, so it can have to wait for its turn. The owner "
                 "sees it above this talk, and can stop it. ae tells you once they can try it. Say that in a line, and end your turn.")
+
+    def _change_designs(self, given: Given) -> str:
+        given = {name: value for name, value in given.items() if value is not None}
+        name, start = _line(given.get("name") or ""), given.get("from_version")
+        made = self._store.ask_for_change(
+            self._conversation, name=name, start=start if type(start) is int else 0, said=str(given.get("said") or ""),
+            what=str(given.get("what") or "").strip(), count=given.get("how_many"),
+            **{part: _line(given.get(part) or "") for part in ("changes", "stays", "unsure")},
+            agent=self._agent(given["designer"], workflow.DESIGNER, _usual_tool()) if given.get("designer") else None)
+        self._works.wake()
+        version, (stage,) = designs.version_of(made["agreed"]), made["workflow"]
+        if made["state"] == workflow.DONE or made["held"]:  # asked for again, word for word
+            return f"That's version {version}, and it was asked for before, so nothing began now. " + (
+                "It's in the talk already." if made["state"] == workflow.DONE else
+                "It's stopped, and only the owner lets it go on, at that work on the page. Tell them so.")
+        return (f"A designer makes version {version} of “{name}”, with {_many(made)}, as {lead.short(made['id'])}, with {workflow.TOOLS[stage['tool']]}. "
+                f"The earlier ones stay, and can still be tried. ae tells you once it's there. Tell the owner now in short lines what changes, what "
+                "stays and what you aren't sure of, just as you gave it here. Then end your turn.")
+
+    def _show_designs(self, given: Given) -> str:
+        name, version = _line(given.get("name") or ""), given.get("version")
+        shown = self._store.show_designs(self._conversation, name, version if type(version) is int else 0, str(given.get("key") or ""))
+        return (f"Version {shown['version']} of “{name}” is at the end of this talk now, for the owner to open. If they're trying these designs, it's on "
+                "their screen. The later ones stay. Say so in a line.")
+
+    def _drop_designs(self, given: Given) -> str:
+        name = _line(given.get("name") or "")
+        self._works.drop_named(self._conversation, name, str(given.get("said") or ""))
+        return (f"“{name}” is dropped. The talk says so, with “Pick it up again” beside it, as you can have misread them. What was made stays. "
+                "Say in one line that you dropped it, and that they can have it back there.")
 
     def _begins_from(self, main: Path, repo: str) -> Row:
         """The branch that a designer looks at: what work here goes into, or the one that's open in the main folder."""
@@ -408,7 +469,7 @@ class Desk:
     def _change_work(self, task: str, given: Given, yes: str = "") -> str:
         work = self._store.work(task)
         if workflow.is_design(work.task):
-            raise AeError(workflow.DESIGNS_STAY, "For that, use `start_designs` with another name.")
+            raise AeError(workflow.DESIGNS_STAY, "For the next version of them, use `change_designs`.")
         before = {**work.task, "agreed": {**work.task["agreed"], "network": workflow.may_use_network(work)}}
         now, reviewer = workflow.agents_now(work), given.get("reviewer")
         first_review, second_review = workflow.REVIEWS
@@ -562,6 +623,10 @@ def _yes(given: Given) -> str:
     if given.get("yes") is None:
         return ""
     return str(given["yes"]).strip().strip("[]").removeprefix("message").strip() or "none"
+
+
+def _many(made: Row) -> str:
+    return "one design" if made["agreed"]["count"] == 1 else "three designs"
 
 
 def _line(text: Any) -> str:

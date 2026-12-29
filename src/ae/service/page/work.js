@@ -150,6 +150,8 @@ const filesAt = (one, sha, given) => work.onlyOf(filesOf(one, '', sha, given), s
 export const sec = (head, ...inside) => h('section', { class: 'sec' }, h('h4', {}, head), inside);
 export const fact = (mark, cls, ...words) => h('li', {}, h('span', { class: `mark ${cls}`, 'aria-hidden': 'true' }, mark), h('div', {}, words));
 export const facts = (...list) => h('ul', { class: 'facts' }, list);
+/** What a new version of designs is: what the owner said, and what the lead made of it. */
+export const changeOf = ({ words, changes, stays, unsure }) => [h('p', { class: 'muted' }, `You said: "${words}"`), facts(fact('+', '', h('b', {}, 'Changed: '), changes), fact('=', '', h('b', {}, 'Stays: '), stays), unsure && fact('?', 'unsure', h('b', {}, 'Not sure: '), unsure))];
 const diffLines = (text) => work.diffOf(text).map((one) => h('span', { class: one.k }, one.text || ' '));
 function drawFile(key, f) {
   const what = f.binary ? h('p', { class: 'muted' }, 'This isn\'t text, so its changes can\'t be shown.') : f.text ? [h('pre', { class: 'exact' }, diffLines(f.text)), f.cut && h('p', { class: 'muted' }, 'It goes on. The rest is too long to show here.')] : h('p', { class: 'muted' }, f.how === 'renamed' ? 'Only its name is different.' : 'Nothing in it is different.');
@@ -545,7 +547,7 @@ function agreedParts(one) {
   const yes = approvalOf(one), about = yes?.about || one.task;
   if (work.isDesign(one)) {
     const { agreed, branch, ticket } = one.task, { plan } = one.stages[0];
-    return [{ id: 'agreed', sig: JSON.stringify([branch, plan]), make: () => [h('div', { class: 'stagehead' }, h('h3', {}, one.task.title), h('p', { class: 'muted' }, `${ticket ? `Ticket ${ticket}. ` : ''}The lead asked for this. It needs no yes from you, as nothing is built.`)), sec('What the lead asked for', prose(agreed.what)),
+    return [{ id: 'agreed', sig: JSON.stringify([branch, plan]), make: () => [h('div', { class: 'stagehead' }, h('h3', {}, one.task.title), h('p', { class: 'muted' }, `${ticket ? `Ticket ${ticket}. ` : ''}The lead asked for this. It needs no yes from you, as nothing is built.`)), agreed.change && sec(`Version ${agreed.change.version}, from version ${agreed.change.from}`, changeOf(agreed.change)), sec('What the lead asked for', prose(agreed.what)),
       sec('Who does it', h('p', { class: 'prose' }, `${work.labelOf(plan)}. It writes only its drawings, can't use the network, and merges nothing.`)), branch && sec('Where they\'re kept', h('p', { class: 'prose' }, 'On a branch of their own, ', h('code', {}, branch), '.'))] }];
   }
   return [{ id: 'agreed', sig: JSON.stringify([page.rips(one.task.project), yes?.id, one.network, one.task.branch, tools, [...ui.opened]]), make: () => [h('div', { class: 'stagehead' }, h('h3', {}, one.task.title), h('p', { class: 'muted' }, `Ticket ${one.task.ticket}. ${rules.onYour(yes) ? `Started at ${when(Date.parse(yes.answered))}, ${rules.onYour(yes)}` : yes ? `You approved this at ${when(Date.parse(yes.answered))}. If it has to change, you're asked again.` : 'You haven\'t approved this yet.'}`)), yes?.words && sec('You added', h('p', { class: 'prose' }, yes.words), h('p', { class: 'muted' }, 'The builder and every reviewer have it.')), whatWas(about), yes && sec('Who does it', whoDoes(yes), limits(yes, false, one.network)), theRest(one.task.id, about, one.task.branch)] }];

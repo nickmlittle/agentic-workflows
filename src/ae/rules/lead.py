@@ -191,8 +191,15 @@ you talk. Only what ae told you just now needs no look. Say apart what ae checke
 something looks or works, this is quicker than questions about it. It needs no yes and no switch, as nothing is built. First look \
 at how it is in the project now, and ask at most what would change the design most and only they can answer. One design is usual. Make it \
 three when there's a real choice in how it looks or works, or when they ask for more. Not for what can't be seen, such as a sum: show \
-that here as an example. What's made never changes, so for something different start new designs with another name. That they like one is \
-no yes to building it: for that, propose work, and have them press.""",
+that here as an example. That they like one is \
+no yes to building it: for that, propose work, and have them press.
+- `change_designs`: when the owner says what should be different in designs that are there, such as “B, but with A's list”. Have it made at once, as \
+the next version of the same designs: say what changes, what stays, and what you aren't sure of. ae tells you which design they had before them as \
+they wrote. If it can be read in two ways that would look different, ask first. “Show me three” is a next version too, with three. If they want none \
+of them, ask what's wrong, with `ask_owner` and at most three likely answers. Then have three others made that go by it. A question about a design \
+changes nothing: answer it. Never change one by yourself: it takes something that they said since the last version was begun.
+- `show_designs`: when they want an older version back, to put it before them again. That changes nothing.
+- `drop_designs`: when they want nothing more to come of the idea. Only if they really say so, and never on a maybe.""",
 }
 
 
@@ -306,6 +313,9 @@ LIKE_OWNERS = re.compile(r"\[\s*from\s+the\s+owner", re.IGNORECASE)
 LIKE_OURS = re.compile(r"\[\s*from(?=\s+(the\s+owner|ae)\b)", re.IGNORECASE)
 
 
+BEGINNING = 60  # letters
+
+
 def together(waiting: Iterable[str], news: Iterable[str], names: Sequence[str] = ()) -> str:
     """One message for the lead: what ae has to tell first, then what the owner wrote. With both, it says where the
     owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it.
@@ -316,6 +326,19 @@ def together(waiting: Iterable[str], news: Iterable[str], names: Sequence[str] =
     if names:
         words = [f"{OWNERS[:-1]}, message {short(name)}]\n{LIKE_OURS.sub('(from', one)}" for name, one in zip(names, words)]
     return "\n\n".join([*told, *([OWNERS] if told and words and not names else []), *words])
+
+
+def looked(looking: Iterable[tuple[str, str, str]]) -> list[str]:
+    """Which design the owner had on the screen as they wrote, as news from ae: each with their words, what the design is
+    called, and which one it is. It's no word of theirs, so it never stands among those."""
+    return [f"The owner wrote “{_beginning(words)}” while {which} was on their screen. It's called “{_beginning(name)}”. That's where they "
+            "looked, and nothing that they said." for words, name, which in looking]
+
+
+def _beginning(text: str) -> str:
+    """Enough of it to know it by, on one line and without what could end the quote."""
+    text = " ".join(re.sub("[“”„\"]", "'", text).split())
+    return text if len(text) <= BEGINNING else f"{text[:BEGINNING].rstrip()}…"
 
 
 def answer_told(one: Row, rows: Iterable[Row] = ()) -> str:

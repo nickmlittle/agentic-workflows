@@ -580,6 +580,8 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
         found += [_another(work, one) for one in ways if one["tool"] != plan["tool"]]
     if not why_not_about(work, SKIP):
         found.append({"id": SKIP, "label": f"Skip the {work.stage['name']}", "detail": "You're asked once more."})
+    if design and work.task["agreed"].get("change"):
+        return [*found, {"id": DROP, "label": "Leave it", "detail": "Nothing comes of this version. The earlier ones stay as they are."}]
     if design:
         return [*found, {"id": DROP, "label": "Drop the idea", "detail": "Nothing was built. What the designer made so far stays in its folder."}]
     return [*found, {"id": DROP, "label": "Stop this work", "detail": "Its worktree and its branch stay."}]

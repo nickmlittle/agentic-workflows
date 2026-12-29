@@ -89,7 +89,7 @@ async function listen() {
       if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design && !ui.settings) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); health.follow(changes); changed(); alerts.notice(); }
+      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); health.follow(changes); designs.wentBack(changes.entries || []); changed(); alerts.notice(); }
     } catch (error) {
       if (mine !== round) return;
       ui.ready = false;
@@ -133,9 +133,19 @@ async function send(words) {
     return one[3]();
   }
   if (!canSend(p)) { hint(`It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`); return false; }
-  if (p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind))) { hint('That doesn\'t answer the question above. Use its own choices, so that a yes can\'t land on something else.'); place(true); return false; }
+  if (soundsLikeOne(p, typed)) { hint('That doesn\'t answer the question above. Use its own choices, so that a yes can\'t land on something else.'); place(true); return false; }
   ui.stuck = true; ui.news = 0;
   return Boolean(await tell('say', { conversation: p.id, text: words, once: crypto.randomUUID() }));
+}
+const soundsLikeOne = (p, typed) => p.asks && rules.likeAnAnswer(typed) && !(rips(p.project) && ['work', 'tickets'].includes(p.asks.decision.kind)); // an answer to the question that's open
+/** The same from beside a design, which ae tells the lead with it. What's in the way, or nothing once it's sent. */
+async function sendFrom(id, words, { set, key }) {
+  const p = look(id), typed = words.trim();
+  if (typed.startsWith('/')) return 'Commands go in the talk itself.';
+  if (!canSend(p)) return `It stays here. Nothing can be sent until ${ui.down ? 'ae is' : 'the lead is'} back.`;
+  if (soundsLikeOne(p, typed)) return 'That doesn\'t answer the question that\'s open. Use its own choices, so that a yes can\'t land on something else.';
+  if (await tell('say', { conversation: id, text: words, once: crypto.randomUUID(), set, key })) return '';
+  return ui.hint || 'ae isn\'t running.';
 }
 const canSend = (p) => !ui.down && (!p.trouble || p.trouble.how === 'limit');
 async function answer(decision, choices, words = '') {
@@ -291,6 +301,9 @@ const DRAW = {
   ask: drawAsk,
   set: drawSet,
   designs: (it) => designs.draw(it),
+  shown: (it) => designs.drawShown(it),
+  dropped: (it) => designs.drawDropped(it),
+  picked: (it) => designs.drawPicked(it),
   work:(it) => work.drawProposed(it),
 };
 const banner = () => h('pre', { class: 'banner', 'aria-hidden': 'true' }, '  __ _  ___\n / _` |/ _ \\\n| (_| |  __/\n \\__,_|\\___|');
@@ -428,7 +441,7 @@ function drawLog(p, all) {
   for (const [key, one] of drawn) if (!keep.has(key)) { one.el.remove(); drawn.delete(key); grew = true; }
   for (const it of list) {
     // Designs are only drawn again for another version: each time opens them again
-    const ask = it.decision?.state === 'open', sig = JSON.stringify(it.k === 'designs' ? designs.sigOf(it.set) : [it, it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
+    const ask = it.decision?.state === 'open', sig = JSON.stringify(it.k === 'designs' ? designs.sigOf(it.set) : [it, ['shown', 'dropped', 'picked'].includes(it.k) && designs.sigOfNote(it), it === end, p.refused, p.working, p.queue.length > 0, ui.down, p.trouble?.how, ask && turned(it.decision.id), ask && [...ticks(it.decision)], it.k === 'work' && work.sigOfAsk(it.decision), it.decision?.kind === 'switch' && [ask && switches.sigOf(it.decision.project), rules.switched(kept.decisions.values(), it.decision.project).map((one) => one.id)]]), had = drawn.get(it.id);
     if (ask && !ui.shown.has(it.decision.id)) ui.shown.set(it.decision.id, Date.now());
     if (!had) {
       const el = h('li', { class: it.k === 'day' ? 'day' : null }, it.k === 'day' ? it.text : DRAW[it.k](it, p));
@@ -537,7 +550,7 @@ function typed() {
 function putBack(id, words) {
   if (ui.view === id) { box.value = box.value ? `${words}\n${box.value}` : words; shut(); typed(); } else draft(id, [words, drafts[id]].filter(Boolean).join('\n'));
 }
-const toBox = () => { if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
+const toBox = () => { if (ui.design) { $('tsay').focus({ preventScroll: true }); return; } if (!matchMedia('(pointer: coarse)').matches) box.focus({ preventScroll: true }); };
 box.oninput = () => { typed(); offer(); if (ui.hint) { hint(''); drawDock(current); } };
 
 /* The list of commands, for as long as what's in the box can become one. The keyboard stays in the box */
@@ -614,7 +627,7 @@ new ResizeObserver(() => { if (ui.stuck) place(); else measure(); }).observe(scr
 
 after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
-designs.begin({ kept, go, goDesign, backTo: prototypes.backTo, rips: (project) => rips(project) });
+designs.begin({ kept, go, goDesk, goDesign, tell, changed, look, sendFrom, draw: (it, p) => DRAW[it.k](it, p), backTo: prototypes.backTo, rips: (project) => rips(project) });
 prototypes.begin({ kept, tell, changed, goDesign, say });
 rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });

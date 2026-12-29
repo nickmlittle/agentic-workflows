@@ -19,7 +19,7 @@ from typing import Mapping, Sequence
 from ae import process
 from ae.errors import AeError
 from ae.rules import designs as rules
-from ae.service.designs import WITHIN, said
+from ae.service.designs import GIT, LOCAL, WITHIN, said
 from ae.worktrees import _why, _without_hooks
 
 DRAWINGS = "docs/drawings"  # where every project's designs are
@@ -43,9 +43,11 @@ def folder_for(main: Path, base: str, branch: str) -> str:
     return next(f"{place}/{one}" for one in names if one.casefold() not in taken)
 
 
-def make_room(tree: Path, folder: str, count: int) -> list[Path]:
+def make_room(tree: Path, folder: str, count: int, version: int = 1, base: str = "") -> list[Path]:
     """The files that a designer is to write, with the folder for them. Whatever else an earlier one left in there goes, as
-    the next may have no way to delete it, and a link would open what it leads to. What's a design by its name stays."""
+    the next may have no way to delete it, and a link would open what it leads to. What's a design by its name stays.
+
+    The earlier versions, in the commit `base`, are there as they were: if someone touched one, it's put right."""
     place = tree
     for part in folder.split("/"):
         there = next((one for one in os.listdir(place) if one.casefold() == part.casefold()), None)
@@ -54,24 +56,28 @@ def make_room(tree: Path, folder: str, count: int) -> list[Path]:
             place.mkdir()
         elif there != part or place.is_symlink() or not place.is_dir():
             raise AeError(f"The project has {there} in {place.parent}, so there's no place for designs in {folder}.")
-    names = rules.files(count)
+    names, before = rules.files(count, version), _before(tree, folder, version, base)
+    touched = {name.rpartition("/")[2] for name in _status(tree)} if before else set()
     for one in sorted(place.iterdir()):
         about = one.lstat()
         if stat.S_ISDIR(about.st_mode):
             shutil.rmtree(one)
-        elif one.name not in names or not _is_ordinary(about):
+        elif one.name not in (*names, *before) or not _is_ordinary(about) or one.name in before and one.name in touched:
             one.unlink()
+    for name in before:
+        if not (place / name).exists():
+            _put_back(tree, base, f"{folder}/{name}")
     return [place / name for name in names]
 
 
-def commit(main: Path, tree: Path, branch: str, base: str, folder: str, count: int) -> str:
+def commit(main: Path, tree: Path, branch: str, base: str, folder: str, count: int, version: int = 1) -> str:
     """Commit what a designer made, or say why that can't be taken. What's committed is exactly what was looked at here.
 
     Nothing else in its worktree may be other than it was: with anything more, none of it is taken. The designer doesn't
     commit itself, so whatever is committed there already is from an earlier call of this.
     """
-    files = [f"{folder}/{name}" for name in rules.files(count)]
-    pages, why = _made_there(tree, folder, count)
+    files = [f"{folder}/{name}" for name in rules.files(count, version)]
+    pages, why = _made_there(tree, folder, rules.files(count, version), _before(tree, folder, version, base))
     head = said(tree, "rev-parse", "--verify", "--quiet", "HEAD").strip()
     why = why or (why_not_only(main, base, head, files) if head != base else "") or _changed_beside(tree, files)
     if why:
@@ -107,16 +113,33 @@ def why_not_only(main: Path, base: str, sha: str, files: Sequence[str]) -> str:
     return f"This isn't a new, ordinary file: {_listed(odd)}." if odd else ""
 
 
-def _made_there(tree: Path, folder: str, count: int) -> tuple[list[str], str]:
-    """The pages in its folder, and why they can't be taken. No link is followed, also not one that comes meanwhile."""
-    names, place = rules.files(count), tree / folder
+def _before(tree: Path, folder: str, version: int, base: str) -> list[str]:
+    """The files of the versions before this one, by their names."""
+    if version == 1:
+        return []
+    listed = said(tree, "ls-tree", "-z", "--full-tree", "--name-only", base, "--", f"{folder}/").split("\0")
+    return [one.rpartition("/")[2] for one in listed if one]
+
+
+def _put_back(tree: Path, base: str, file: str) -> None:
+    code, page = process.exactly([*GIT, "cat-file", "blob", f"{base}:{file}"], tree, WITHIN, LOCAL)
+    if code:
+        raise AeError(f"git can't read {file} in commit {base[:7]}, so nothing can come after it.")
+    with open(tree / file, "xb") as new:  # never into something that's there
+        new.write(page)
+
+
+def _made_there(tree: Path, folder: str, names: Sequence[str], before: Sequence[str]) -> tuple[list[str], str]:
+    """The pages in its folder, and why they can't be taken. No link is followed, also not one that comes meanwhile. The
+    versions `before` it may be there. Whether they're what they were, `_changed_beside` tells."""
+    place = tree / folder
     if any(one.is_symlink() for one in (place, *place.parents) if tree in one.parents):
         return [], f"{folder} is a link now, so nothing in it is taken."
     try:
         there = sorted(os.listdir(place))
     except OSError:
         there = []
-    more, missing = [one for one in there if one not in names], [one for one in names if one not in there]
+    more, missing = [one for one in there if one not in (*names, *before)], [one for one in names if one not in there]
     if more:
         return [], f"There's more in {folder} than the designs that were asked for: {_listed(more)}. Nothing else may be in there."
     if missing:
@@ -149,10 +172,15 @@ def _is_ordinary(about: os.stat_result) -> bool:
 
 def _changed_beside(tree: Path, files: Sequence[str]) -> str:
     """What's different in its worktree besides these files."""
+    more = [name for name in _status(tree) if name not in files]
+    return f"It changed more than its designs: {_listed(more)}. Only the files that were asked for can be taken." if more else ""
+
+
+def _status(tree: Path) -> list[str]:
+    """What's other in its worktree than in its commit."""
     listed = _git(tree, (*_without_hooks(tree), "-c", "core.fsmonitor=false"), "--no-optional-locks", "status", "--porcelain", "-z",
                   "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")
-    more = [part[3:] for part in listed.split("\0") if part and part[3:] not in files]
-    return f"It changed more than its designs: {_listed(more)}. Only the files that were asked for can be taken." if more else ""
+    return [part[3:] for part in listed.split("\0") if part]
 
 
 def _listed(names: Sequence[str]) -> str:
