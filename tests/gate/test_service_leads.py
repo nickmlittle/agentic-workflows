@@ -1361,6 +1361,30 @@ def test_a_standing_yes_to_what_was_just_stopped_harms_nothing(bench, asking):
     bench.hears(chat, "Still there?")
 
 
+def test_a_yes_for_tests_by_a_python_in_the_project_counts_while_it_is_the_same_one(bench, shop, tmp_path):
+    home, environment = tmp_path / "Python312", shop / ".venv"
+    home.mkdir()
+    (environment / "Scripts").mkdir(parents=True)
+    (environment / "Scripts" / "python.exe").write_text("made up")
+    (environment / "pyvenv.cfg").write_text(f"home = {home}\n", encoding="utf-8")
+    command = ".venv/Scripts/python.exe -m pytest"
+    bench.tool.answer = lambda session, text: session.asks(text)
+    chat = bench.project("Shop", [shop])
+    bench.say(chat, f"{command} tests")
+    bench.answer(bench.question("trust"), ["yes"])
+    asked = bench.question("permission")
+    assert asked["about"]["always"] == f"{command} (made from {home})" and "whoever works in it" in asked["about"]["note"]
+    bench.answer(asked, ["always"])
+    bench.until(lambda: bench.tool.last.answered, "the yes")
+    session = bench.tool.last
+    session._ask(sessions.Asks("again", sessions.PERMISSION, sessions.RUN, command))
+    bench.until(lambda: len(session.answered) == 2, "the next one")
+    shop.rename(tmp_path / "away")  # so nobody can tell any more
+    session._ask(sessions.Asks("gone", sessions.PERMISSION, sessions.RUN, command))
+    (one,) = bench.until(lambda: [one for one in bench.store.state()["decisions"] if one["state"] == "open"], "a question")
+    assert "always" not in one["about"] and len(session.answered) == 2
+
+
 def test_a_yes_for_good_is_not_one_for_another_folder(bench, asking):
     bench.say(asking, "npm test")
     bench.answer(bench.question("permission"), ["always"])

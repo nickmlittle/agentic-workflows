@@ -81,12 +81,12 @@ def ended(one):
 
 @pytest.fixture
 def start(tree, home, tmp_path):
-    def start(role="builder", **more):
+    def start(role="builder", held=True, **more):
         temporary = tmp_path / "temporary"
         temporary.mkdir(exist_ok=True)
         more = {"tool": "claude", **to_draw(role, tree, more), **more}
         job = workers.Job(role, "shop-1-build", tree, "x", **more)
-        return workers._start(job, temporary, sessions.Tool("report", "x", {}, str))
+        return workers._start(job, temporary, sessions.Tool("report", "x", {}, str), held=held)
 
     return start
 
@@ -562,6 +562,15 @@ def test_a_yes_for_a_python_in_the_worktree_ends_once_that_is_another(start, tre
         assert not unasked(command) and commands.may_stand(command, named) == "", home
     (tree / ".venv" / "pyvenv.cfg").unlink()
     assert not unasked(command)
+
+
+def test_without_a_sandbox_a_builder_is_told_only_which_yeses_count_in_its_worktree(start, tmp_path, environment):
+    there = f".venv/Scripts/python.exe -m pytest (made from {environment.home})"
+    gone = (f".venv/Scripts/python.exe -m mypy (made from {tmp_path / 'other'})", (tmp_path / "shop-9/python").as_posix() + " -m pytest", "uv run ruff")
+    told = start(held=False, standing=("npm test", there, *gone)).instructions.partition(worker.AGREED)[2]
+    assert "`npm test`" in told and "`.venv/Scripts/python.exe -m pytest`" in told
+    assert "mypy" not in told and "shop-9" not in told and "ruff" not in told
+    assert worker.AGREED not in start(standing=("npm test",)).instructions
 
 
 def test_which_python_one_in_the_worktree_is_made_from(tree, tmp_path, environment):

@@ -252,7 +252,7 @@ only someone who looks at it can tell.""",
 NO_MERGING = "You can't push, merge or change a ticket. ae does that once the owner has agreed."
 AGREED = "The owner always allows these here, so they go by themselves"
 WRITE_IT_SO = AGREED + """: {these}. Write them exactly so each time, from the beginning on, with only what to test after it, such as \
-`tests/test_till.py -q`, written with `/`."""
+`tests/test_till.py -q`, written with `/`. After one with `make` or `just`, nothing."""
 MERGING = (
     "You may use `git merge` to bring what you were told to into your own branch, settle what clashes and commit "
     "that. Run it by itself, with nothing before or after it. You can't push, merge anything elsewhere or change a "
@@ -279,13 +279,14 @@ UNHELD_FOR = {
     BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
               "more": """
 - So do `git add` and `git commit` with one `-m` or more, such as `git commit -m "Count beans" -m "It's what the till shows"`. Within \
-the quotes there can be more than one line, but no backtick, `$`, `\\` or other double quote. A commit with a heredoc, `-F` or `-C` doesn't \
+the quotes there can be more than one line, but no backtick, `$`, `\\`, curly quote or other double quote. A commit with a heredoc, `-F` or `-C` doesn't \
 go by itself, nor one that's joined to something that doesn't. In PowerShell a longer message can also go like this: `@'` right after \
-`-m`, at the end of that line, then the message, and `'@` at the beginning of the line after it. In there a backtick and `$` are fine, but `\\` \
-and a double quote aren't.
+`-m`, at the end of that line, then the message, and `'@` at the beginning of the line after it. In there a backtick and `$` are fine, but `\\`, \
+a double quote and curly ones aren't.
 - Run tests as one plain command with nothing joined to it, and with no more options than such as `-q`, `-x` and `-k`. The owner can then \
-allow that once for good, also with a Python by its path and `PYTHONPATH` set in front of it. Write such a path with `/` and from the drive on: \
-beginning with `C:/`, and not with `/c/`, in every shell."""},
+allow that once for good, also with a Python by its path, and with `PYTHONPATH` in front. Set that only to folders of this project, named \
+from here on, such as `src`. Name a Python in this folder from here on too, such as `.venv/Scripts/python.exe`, and one that's elsewhere from \
+the drive on: beginning with `C:/`, and not with `/c/`, in every shell."""},
     REVIEWER: {"otherwise": "What doesn't go by itself is refused, and nobody is asked. So write it in a way that does.", "more": ""},
 }
 REMINDER = (

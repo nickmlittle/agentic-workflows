@@ -176,6 +176,21 @@ def test_checks_that_are_agreed_with_a_python_by_its_path_stand_from_the_start(b
     assert not unasked(f"{python} -m pytest") and not unasked(f"PYTHONPATH=src {python} -c pass")
 
 
+def test_agreed_checks_by_a_python_in_the_worktree_stand_too(bench, tmp_path):
+    checks, tools = ".venv/Scripts/python.exe -m pytest", tmp_path / "Python312"
+    tools.mkdir()
+    bench.propose(checks=checks)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    session = works_on(bench)
+    assert not session.start.limits.unasked(checks)  # it isn't there yet
+    environment = bench.folder / ".venv"
+    (environment / "Scripts").mkdir(parents=True)
+    (environment / "Scripts" / "python.exe").write_text("made up")
+    (environment / "pyvenv.cfg").write_text(f"home = {tools}\n", encoding="utf-8")
+    assert bench.works._job(bench.work, {"sessions": []}, "x", None).standing == [f"{checks} (made from {tools})"]
+
+
 def test_a_yes_for_a_python_in_the_worktree_says_what_that_means_and_ends_with_it(approved, tmp_path):
     session, tools = works_on(approved), tmp_path / "Python312"
     tools.mkdir()
