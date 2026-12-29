@@ -143,7 +143,9 @@ REPORTS = {
                 "weight": {"type": "string", "enum": [MUST, SHOULD, NOTE]},
                 "place": {"type": "string", "description": "The file and line, such as src/shop.py:12"},
                 "text": {"type": "string", "description": "What's wrong, and when it goes wrong"},
-                "fix": {"type": "string", "description": "What you'd do about it"}}}},
+                "fix": {"type": "string", "description": "What you'd do about it"},
+                "harm": {"type": "boolean", "description":
+                         "True only if this is a way to lose work or data, expose secrets, or merge or delete the wrong thing"}}}},
     },
     DESIGNER: {
         "summary": {"type": "string", "description": "What you made and what it's based on, in a few sentences"},
@@ -638,7 +640,7 @@ def _read(form: Mapping[str, Any], given: Any, name: str, wrong: list[str]) -> A
                 inside[key] = _read(its, given[key], called, wrong)
             elif key in form["required"]:
                 wrong.append(f"{called} is missing")
-            else:
+            elif its["type"] != "boolean":  # a yes or no that isn't said stays out
                 inside[key] = [] if its["type"] == "array" else ""
         return inside
     return given

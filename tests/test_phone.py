@@ -420,7 +420,7 @@ def test_an_agent_starts_on_a_ticket_and_the_lead_is_told(shop, terminal, ready,
     assert opened(terminal) == ["shop-lead", "shop-1-choose-delivery"]
     now = agents.get("shop-1-choose-delivery")
     assert (now.role, now.ticket) == (role, ticket)
-    assert now.level == ("risky" if role == "designer" else "everyday")
+    assert now.level == "everyday"  # as the ticket says, designers too
     assert "Started 1-choose-delivery. It's at work." in flat(here)
     assert "Start an agent on a ticket" in here.text  # still there, to start the next
     assert terminal.focused == before

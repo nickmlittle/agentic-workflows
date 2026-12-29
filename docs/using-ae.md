@@ -209,7 +209,7 @@ To give `ae` your project's direction, put a sentence or two under a heading `##
 - **A command that checks a project is only kept.** Saving never runs it.
 - **It asks first** before a project's work may leave this laptop, and before agents use GitHub Issues.
 - **If the file was changed elsewhere meanwhile,** such as with `ae setup`, nothing is saved. It says so, and you can read it again.
-- **"Only for agents in a terminal"** is what no agent of the app goes by: Permissions, risky work, copying `.env` files, and whether the lead may merge small fixes.
+- **"Only for agents in a terminal"** is what no agent of the app goes by: Permissions, copying `.env` files, and whether the lead may merge small fixes.
 - **Only you can change them,** on this page or in `ae setup`. A lead can't, whatever it's asked.
 - **With Codex as the leads' AI tool,** `ae` in a terminal can't open agents, as it has no Codex yet. Saving in `ae setup` puts Claude Code back, also for the leads here.
 
@@ -232,7 +232,7 @@ Each design has a card, and opens in the page: one at a time or side by side, at
 
 - **Only that button starts it.** A "yes" that you write, there or in the talk, builds nothing, and the page says which button to press. That goes for a ticket that ever had designs, also if you dropped them since or want it without: then you're asked with the button of the work itself. Whatever never had to do with designs starts on your words as before.
 - **Your yes is for exactly that version and those words.** A short code on the page stands for both. If a newer version is begun, the idea is dropped or anything in the words changes before building has begun, that yes doesn't count any more, and nothing is built until you've said yes again. If you're asked about one design for two tickets, each has a question of its own.
-- **The builder and both reviewers get that one version,** as a copy to read, with all its words. What comes after it changes nothing for work that has begun.
+- **The builder and the reviewers get that one version,** as a copy to read, with all its words. What comes after it changes nothing for work that has begun.
 - **No agent has seen how it looks once it's built.** So when you're asked about the merge, it says what to look at first, and what the agents say is different from the design. That's also so if an agent claims that it looked, as `ae` can't tell. Where `ae` merges it by itself, the lead tells you what to look at, and it stands with the work too.
 - **A dropped idea can't be built** until you pick it up again. Nor can a design that didn't open on your page the last time.
 - **Work and tickets that have nothing to do with your designs** go on as always. While there are designs that nothing was built from yet, the lead has to say of each new ticket and piece of work whether it's for them. If it says not, that stands with the ticket or the work.
@@ -389,9 +389,11 @@ A company policy can make Claude Code ignore these rules. `ae doctor` says so if
 
 This is a part of [where `ae` is going](../PRODUCT.md). It's off in each project until you switch it on there: see [the page in the browser](#the-page-in-the-browser).
 
-Once you approve a piece of work, `ae` takes it through its stages by itself: build, first review, fix, second review, final fixes, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and [merges by itself](#what-goes-by-itself) what's reviewed and checked.
+Once you approve a piece of work, `ae` takes it through its stages by itself: build, review, fix, done. It goes on with the page closed, for as long as `ae` runs. Each review is by a new agent that knows nothing of the others. `ae` looks at the worktree itself after each stage, runs the checks itself on each commit, and [merges by itself](#what-goes-by-itself) what's reviewed and checked.
 
-**One review is enough if it finds nothing to fix.** Then the second is left out, and the work and the question about the merge say so and why. Work that touches money, data, security, sign-in or a live system always gets both. The lead says which it is when it proposes the work, and you see that before you approve it: if it's wrong, tell the lead. If the lead doesn't say, or the work was approved before `ae` knew this, there are two. A first review that finds something to fix, or checks that fail, also means a second.
+**The ticket's level says who does it.** A ticket is everyday unless it's marked risky, which is for work where a mistake could expose secrets, lose work or data, or merge or delete the wrong thing. You see the level with the ticket and can change it, and the lead can't raise it without you. Everyday work goes to Sonnet at medium and risky work to Opus, unless you chose otherwise in `settings`.
+
+**Work gets one review.** Risky work gets a second only if the first finds a way to lose work or data, expose secrets, or merge or delete the wrong thing, and it checks only that fix. The other fixes aren't reviewed again. Work you approved before tickets had a level keeps what you approved.
 
 **The checks run while the reviewer reads,** so you don't wait for one and then the other. The builder only runs the tests that go with what it changed, and the reviewer is told what `ae`'s own run gave. If the checks fail during a review, the review is still finished, and the next fix gets both. If `ae` is stopped in the middle of them, a file that a test had there at that moment stays, and the next fix is told of it. `ae` never merges, or asks you about it, unless the checks passed on exactly that commit, if the project has any.
 

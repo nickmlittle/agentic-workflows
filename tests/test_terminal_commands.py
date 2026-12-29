@@ -289,3 +289,23 @@ def test_finish_closes_every_agent_in_the_folder(ae, terminal, finished, home):
 
     assert result.exit_code == 0, result.stderr
     assert terminal.opened == {}
+
+
+@pytest.mark.parametrize("role", ["developer", "designer"])
+@pytest.mark.parametrize(
+    "of_ticket, asked, model",
+    [
+        ([], [], "small"),
+        ([], ["--level", "risky"], "small"),
+        (["--level", "risky", "--why", "It deletes files."], [], "large"),
+        (["--level", "risky", "--why", "It deletes files."], ["--level", "everyday"], "large"),
+    ],
+    ids=["everyday", "only the ticket raises it", "risky", "nothing lowers it here"],
+)
+def test_an_agent_on_a_ticket_goes_by_the_tickets_level(ae, shop, terminal, role, of_ticket, asked, model):
+    ae("ticket", "new", "Old files", *of_ticket)
+
+    result = ae("open", "old-files", "--ticket", "1", "--role", role, *asked)
+
+    assert result.exit_code == 0, result.stderr
+    assert _opened(terminal).launch.command[3:5] == ("--model", model)

@@ -36,8 +36,14 @@ class Choice:
 class ToolSettings:
     everyday: Choice = Choice()
     risky: Choice = Choice(effort="high")
-    reviews: Choice = Choice(effort="high")
+    reviews: Choice = Choice()  # left like this, a review goes by the level of the work
     permissions: str = "ask"
+
+
+# What a level gets from a tool while its own choice is left alone. Other tools choose for themselves.
+USUAL = {"claude": {"everyday": Choice("sonnet", "medium"), "risky": Choice("opus", "high")}}
+# How reviews were set before they went by the level. It's in saved settings that nobody touched.
+OLD_REVIEWS = Choice(effort="high")
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,18 @@ class Settings:
 
     def for_tool(self, name: str) -> ToolSettings:
         return self.tools.get(name, ToolSettings())
+
+    def choice(self, tool: str, level: str, review: bool = False) -> Choice:
+        """The model and effort for work of this level, or for its review."""
+        kept = self.for_tool(tool)
+        if review and kept.reviews not in (Choice(), OLD_REVIEWS):
+            return kept.reviews
+        chosen: Choice = getattr(kept, level)
+        usual = USUAL.get(tool, {}).get(level, Choice())
+        return Choice(
+            usual.model if chosen.model == AUTO else chosen.model,
+            usual.effort if chosen.effort == AUTO else chosen.effort,
+        )
 
 
 @dataclass(frozen=True)

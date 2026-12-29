@@ -53,7 +53,15 @@ export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.pl
 const leftOut = (work) => work.stages.find((one) => one.name === 'second review' && one.state === 'skipped' && !one.skipped_by);
 export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => reviews(one) && one !== leftOut(work));
 /** Whether this is the second review, and it isn't known yet if it comes: that's so until the first is over. */
-export const onlyIfNeeded = (work, stage) => stage.name === 'second review' && work.task.agreed.sensitive === false && work.stages.indexOf(current(work)) < work.stages.findIndex((one) => one.name === 'fix');
+export function onlyIfNeeded(work, stage) {
+  const { level, sensitive } = work.task.agreed; // the ticket's level, or the lead's word for work agreed before there was one
+  if (stage.name !== 'second review' || (!level && sensitive !== false)) return false;
+  if (level === 'everyday') return stage.state !== 'skipped';
+  if (level && work.evidence.some((one) => one.kind === 'review' && one.data.findings?.some((found) => found.harm))) return false;
+  return work.stages.indexOf(current(work)) < work.stages.findIndex((one) => one.name === 'fix');
+}
+/** Why it might not come, in a few words. */
+export const secondIf = ({ task: { agreed: { level } } }) => (level === 'everyday' ? 'Not for everyday work' : level ? `Only if the first review finds a way to ${HARM}` : 'Only if there\'s something to fix');
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
 export const saidYes = (work) => said(lastMerge(work));
@@ -96,11 +104,12 @@ function cameOfIt(work, stage) {
 }
 export function waitsFor(work, stage) {
   if (stage.plan.role === 'ae') return 'Merges by itself if all is fine';
-  if (answers(stage) || onlyIfNeeded(work, stage)) return 'Only if there\'s something to fix';
+  if (onlyIfNeeded(work, stage)) return secondIf(work);
+  if (answers(stage)) return 'Only if there\'s something to fix';
   const before = work.stages[work.stages.indexOf(stage) - 1];
   return before ? `After ${small(nameOf(before.name))}` : 'Hasn\'t begun';
 }
-const skipped = (work, stage) => (stage.skipped_by ? 'You said that it can be' : answers(stage) && reviewBefore(work, stage) ? `The ${small(nameOf(reviewBefore(work, stage).name))} found nothing that has to be fixed${sawFor(work, reviewBefore(work, stage).sha)?.passed ? ', and the tests passed' : ''}` : (stage.why || '').replace(/\.$/, ''));
+const skipped = (work, stage) => (stage.skipped_by ? 'You said that it can be' : answers(stage) && !(work.task.agreed.level && leftOut(work)) && reviewBefore(work, stage) ? `The ${small(nameOf(reviewBefore(work, stage).name))} found nothing that has to be fixed${sawFor(work, reviewBefore(work, stage).sha)?.passed ? ', and the tests passed' : ''}` : (stage.why || '').replace(/\.$/, ''));
 
 /** How a stage is, and that in a few words. `question` is what's open about the work, `down` whether ae isn't running,
  *  `turn` the title of the work that goes first, and `until` when a limit is over. */
@@ -657,9 +666,12 @@ export function whoDoes(workflow) {
 export const labelOf = ({ tool, model }) => `${TOOL[tool] || tool}, ${!model || model === 'auto' ? 'its usual model' : first(model)}`;
 export const toolName = (tool) => TOOL[tool] || tool;
 /** How many reviews there are, and why. The lead's word decides it, so the owner sees that before their yes. */
+const HARM = 'lose work or data, expose secrets, or merge or delete the wrong thing';
 const SENSITIVE = 'money, data, security, sign-in or a live system';
-export function reviewsOf({ sensitive, branch }) {
-  if (branch) return `It goes on from the branch ${commitsOf(branch)}. ae works on a branch of its own that begins there, and leaves that one alone. ${reviewsOf({ sensitive })}`;
+export function reviewsOf({ level, sensitive, branch }) {
+  if (branch) return `It goes on from the branch ${commitsOf(branch)}. ae works on a branch of its own that begins there, and leaves that one alone. ${reviewsOf({ level, sensitive })}`;
+  if (level === 'everyday') return 'One review, as the ticket says that this is everyday work.';
+  if (level) return `One review, as the ticket says that this is risky. A second only if the first finds a way to ${HARM}.`;
   if (sensitive === false) return `One review if it finds nothing to fix, as the lead says that this doesn't touch ${SENSITIVE}. If it does, tell the lead: then there are always two.`;
   return `Always two reviews, as the lead ${sensitive ? `says that this touches ${SENSITIVE}, or may` : `didn't say whether this touches ${SENSITIVE}`}.`;
 }
@@ -669,14 +681,18 @@ export function reviewsOfAll(abouts) {
   return [there, onlyOne(abouts)].filter(Boolean).join(' ');
 }
 function onlyOne(abouts) {
+  const levels = abouts.filter((one) => one.agreed.level), risky = levels.filter((one) => one.agreed.level === 'risky');
+  if (levels.length) return `${levels.length === abouts.length ? 'Each has' : `${and(levels.map(({ title }) => `"${title}"`))} ${levels.length === 1 ? 'has' : 'have'}`} one review.${risky.length ? ` ${and(risky.map(({ title }) => `"${title}"`))} ${risky.length === 1 ? 'is' : 'are'} risky: a second only if the first finds a way to ${HARM}.` : ''}`;
   const some = abouts.filter((one) => one.agreed.sensitive === false), one = some.length === 1;
   if (!some.length) return '';
   const all = some.length === abouts.length, whose = all ? 'Each has' : `${and(some.map(({ title }) => `"${title}"`))} ${one ? 'has' : 'have'}`;
   return `${whose} one review if that finds nothing to fix, as the lead says that ${one && !all ? 'it doesn\'t' : 'they don\'t'} touch ${SENSITIVE}.${all ? '' : ' The rest always gets two.'}`;
 }
-export function whoLine(workflow, { sensitive } = {}) {
+export function whoLine(workflow, { level, sensitive } = {}) {
   const [build, one, two] = whoDoes(workflow).map(({ tool }) => toolName(tool));
-  if (!workflow.some(({ name }) => name === 'build')) return `Nobody builds it, as it's there already. ${sensitive === false ? `${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.` : one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`} ${build} fixes what they find.`;
+  const again = level === 'risky' ? ` ${two} reviews it once more only if the first finds a way to do harm.` : '';
+  if (!workflow.some(({ name }) => name === 'build')) return `Nobody builds it, as it's there already. ${level ? `${one} reviews it.${again}` : sensitive === false ? `${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.` : one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`} ${build} fixes what they find.`;
+  if (level) return `${build} builds it. ${one} reviews it.${again}`;
   if (sensitive === false) return `${build} builds it. ${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.`;
   return `${build} builds it. ${one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`}`;
 }

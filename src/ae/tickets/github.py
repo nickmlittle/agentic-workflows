@@ -21,6 +21,7 @@ from ae.settings import ProjectSettings, data_dir
 NO_SWITCH = "ae won't switch to files. Check `gh auth status`, then try again."
 NOT_SIGNED_IN = 4  # gh's exit code for it
 TOUCHES = "**Touches:** "
+WHY_RISKY = "**Risky:** "
 REASONS = {"done": "completed", "dropped": "not_planned"}  # GitHub's, for closing an issue
 PATIENCE = 60.0  # seconds to wait for another ae to finish changing a ticket
 A_LOOK = 4.0  # seconds to look for tickets that are there already
@@ -236,11 +237,13 @@ class GitHubIssues(tickets.Store):
         labels = [draft.type, draft.priority]
         if draft.status not in tickets.CLOSED:
             labels.append(draft.status)
-        text, touches = _unix(draft.text), draft.touches.strip()
+        text, touches, why = _unix(draft.text), draft.touches.strip(), draft.why.strip()
+        if draft.level == tickets.RISKY:
+            labels.append(draft.level)
         made = self._write(
             "POST",
             "",
-            {"title": draft.title.strip(), "body": _join(text, touches), "labels": labels},
+            {"title": draft.title.strip(), "body": _with_why(_join(text, touches), why), "labels": labels},
         )
         ticket = str(made["number"])
         # Not looked up again: GitHub may take a moment to show what it has just made.
@@ -255,7 +258,7 @@ class GitHubIssues(tickets.Store):
                 f"Don't make it again. See what's missing with `ae ticket show {ticket}`.",
                 ticket,
             ) from error
-        return tickets.Ticket(**{**vars(draft), "text": text, "touches": touches}, id=ticket)
+        return tickets.Ticket(**{**vars(draft), "text": text, "touches": touches, "why": why}, id=ticket)
 
     def comment(self, ticket: str, text: str) -> None:
         self._find(ticket)  # GitHub would also accept a pull request's number
@@ -321,7 +324,7 @@ class GitHubIssues(tickets.Store):
                 for other in issue["blockedBy"]["nodes"]
                 if other and _reference(issue, other) in changes.not_blocked_by
             ]
-            change = _what_changes(issue, changes)
+            change = _what_changes(issue, changes, changes.new_level(_ticket(issue)))
             written = False
             try:
                 if change:
@@ -477,13 +480,44 @@ def _status(issue: dict[str, Any]) -> str:
 def _epic(issue: dict[str, Any]) -> tickets.Epic:
     epic = _ticket(issue)
     return tickets.Epic(**vars(epic), tickets=[
-        tickets.Ticket(id=_reference(issue, one), title=one["title"], type=_labelled(one, tickets.TYPES),
+        tickets.Ticket(id=_reference(issue, one), title=one["title"], type=_labelled(one, tickets.TYPES), level=_level(one),
                        status=_status(one), parent=epic.id)
         for one in issue["subIssues"]["nodes"]])
 
 
+def _level(issue: dict[str, Any]) -> str:
+    return _labelled(issue, (tickets.RISKY,)) or tickets.EVERYDAY
+
+
+def _without_why(issue: dict[str, Any]) -> tuple[str, str]:
+    """A risky ticket's body without the line that says why, and what that line says."""
+    body = _unix(issue["body"])
+    if _level(issue) != tickets.RISKY:
+        return body, ""
+    lines = body.split("\n")
+    written = [number for number, line in enumerate(lines) if line.startswith(WHY_RISKY)]
+    if not written:
+        return body, ""
+    why = lines.pop(written[-1])[len(WHY_RISKY) :].strip()
+    number = written[-1]
+    if 0 < number < len(lines) and not lines[number - 1] and not lines[number]:
+        del lines[number]
+    return "\n".join(lines).strip("\n"), why
+
+
+def _with_why(body: str, why: str) -> str:
+    """With that line before the one for what it touches, which stays last."""
+    if not why:
+        return body
+    text, _, last = body.rpartition("\n")
+    if last.startswith(TOUCHES):
+        return "\n\n".join(part for part in (text.strip("\n"), WHY_RISKY + why, last) if part)
+    return "\n\n".join(part for part in (body, WHY_RISKY + why) if part)
+
+
 def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
-    text, touches = _split(_unix(issue["body"]))
+    body, why = _without_why(issue)
+    text, touches = _split(body)
     return tickets.Ticket(
         id=str(issue["number"]),
         title=issue["title"],
@@ -492,6 +526,8 @@ def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
         priority=_labelled(issue, tickets.PRIORITIES),
         status=_status(issue),
         touches=touches,
+        level=_level(issue),
+        why=why,
         parent=_reference(issue, issue["parent"]) if issue["parent"] else "",
         blocked_by=tuple(
             _reference(issue, other) for other in issue["blockedBy"]["nodes"] if other
@@ -503,13 +539,18 @@ def _comments(nodes: list[dict[str, Any]]) -> list[tickets.Comment]:
     return [tickets.Comment(_unix(one["body"]), one["createdAt"]) for one in nodes]
 
 
-def _what_changes(issue: dict[str, Any], changes: tickets.Changes) -> dict[str, Any]:
+def _what_changes(
+    issue: dict[str, Any], changes: tickets.Changes, level: tuple[str, str] | None
+) -> dict[str, Any]:
     """The parts of an issue to send. GitHub leaves the others as they are."""
     change: dict[str, Any] = {}
     if changes.title is not None:
         change["title"] = changes.title.strip()
-    if changes.text is not None or changes.touches is not None:
-        change["body"] = _new_body(_unix(issue["body"]), changes.text, changes.touches)
+    if changes.text is not None or changes.touches is not None or level:
+        body, why = _without_why(issue)
+        if changes.text is not None or changes.touches is not None:
+            body = _new_body(body, changes.text, changes.touches)
+        change["body"] = _with_why(body, level[1] if level else why)
     labels = _labels(issue)
     for value, choices in (
         (changes.type, tickets.TYPES),
@@ -517,6 +558,9 @@ def _what_changes(issue: dict[str, Any], changes: tickets.Changes) -> dict[str, 
     ):
         if value is not None:
             labels = change["labels"] = [*_without(labels, choices), value]
+    if level:
+        risky = [level[0]] if level[0] == tickets.RISKY else []
+        change["labels"] = [*_without(labels, (tickets.RISKY,)), *risky]
     return change
 
 

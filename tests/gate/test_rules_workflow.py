@@ -1604,3 +1604,39 @@ def test_a_yes_does_not_count_for_another_such_file():
     assert not rules._why_not_merge(made.work)
     made.work.seen(rules.LOOK)["data"]["secrets"] = [{"name": "server.pem", "gone": False}]
     assert rules._why_not_merge(made.work)
+
+
+# The ticket's level says how many reviews there are.
+
+
+def reviewed_at(level, harm=False):
+    """The first review found something that has to be fixed, and it's fixed."""
+    made = Made({**AGREED, "level": level})
+    made.builds(ONE)
+    made.began()
+    made.ended()
+    made.saw(rules.LOOK)
+    made.saw(rules.REVIEW, findings=[{"harm": True}] if harm else [{}])
+    made.finds("must fix")
+    made.over()
+    made.fixes(TWO)
+    return made
+
+
+@pytest.mark.parametrize("level, harm", [("everyday", False), ("everyday", True), ("risky", False)])
+def test_work_with_a_level_has_one_review_and_one_fix(level, harm):
+    made = reviewed_at(level, harm)
+    assert made.next == ("skip", "second review")
+    made.over(state=rules.SKIPPED)
+    made.over(state=rules.SKIPPED)
+    assert made.next == ("ask", "done") and rules.is_left_out(made.work)
+    assert "Nobody reviewed" not in rules.question(made.work, "merge")
+
+
+def test_risky_work_has_a_second_review_if_the_first_found_harm():
+    made = reviewed_at("risky", harm=True)
+    assert made.next == ("start", "second review")
+
+
+def test_a_level_is_one_of_two():
+    refused(rules.why_not_agreed({**AGREED, "level": "extreme"}), "level")

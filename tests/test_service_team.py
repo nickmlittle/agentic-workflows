@@ -87,31 +87,17 @@ def test_a_proposal_is_filled_in_from_the_owners_yes_and_asked_as_a_question(off
     assert asked["question"] == "Start this work: The gate squeaks?"
     assert asked["about"]["agreed"] == {
         "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
-        "setup": "", "repo": "shop", "into": "main", "lands": "laptop"}
+        "setup": "", "repo": "shop", "into": "main", "lands": "laptop", "level": "everyday"}
     by = {one["role"]: one["tool"] for one in asked["about"]["workflow"]}
     assert by == {"builder": "claude", "reviewer": "codex", "ae": "ae"}
     assert "built by Claude Code" in said and "reviewed by Codex" in said and "stays on this laptop" in said
 
 
-def test_the_lead_says_whether_it_is_sensitive_and_a_no_is_only_for_what_it_was_said_of(office, chat, on):
+def test_the_level_of_the_work_is_its_tickets_and_the_lead_has_no_say_in_it(office, chat, on):
     lead = office.lead(chat)
-    assert "It always has two reviews" in propose(lead)
-    task = office.question("work")["task"]
-    agreed = lambda: office.store.work(task).task["agreed"]  # noqa: E731
-    assert "sensitive" not in agreed()
-    worked, said = lead.uses("propose_work", work=task[:8], sensitive="no")
-    assert not worked and "money, data, security" in said
-    assert "It has one review if that finds nothing to fix" in lead.uses("propose_work", work=task[:8], sensitive=False)[1]
-    assert office.question("work")["about"]["agreed"]["sensitive"] is False
-    now = agreed()
-    assert "nothing changed" in lead.uses("propose_work", work=task[:8], what=now["what"], right=now["right"])[1]
-    lead.uses("propose_work", work=task[:8], know="It takes a day.")
-    assert agreed()["sensitive"] is False  # the same is built
-    assert "It always has two reviews" in lead.uses("propose_work", work=task[:8], what="It asks for a card before it shuts.")[1]
-    assert "sensitive" not in agreed()
-    lead.uses("propose_work", work=task[:8], sensitive=True)
-    lead.uses("propose_work", work=task[:8], what="It asks for a card first.")
-    assert agreed()["sensitive"] is True
+    assert "It's everyday work, as its ticket says, so it has one review." in propose(lead, sensitive=True)
+    agreed = office.question("work")["about"]["agreed"]
+    assert agreed["level"] == "everyday" and "sensitive" not in agreed
 
 
 def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, repo, git, commit):  # noqa: F811
@@ -121,7 +107,7 @@ def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, 
     lead = office.lead(chat)
     worked, said = lead.uses("propose_work", **GATE, branch="older-gate")
     assert not worked and "no branch called older-gate" in said
-    said = propose(lead, branch="old-gate", sensitive=False)
+    said = propose(lead, branch="old-gate")
     assert f"taken up from the branch old-gate, as it is in commit {first[:12]}, with its one commit, so nobody builds it first" in said and "behind" not in said
     asked = office.question("work")
     assert asked["about"]["agreed"]["branch"] == {"name": "old-gate", "sha": first, "commits": 1}
@@ -136,7 +122,7 @@ def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, 
     assert office.question("work")["about"]["agreed"]["branch"]["sha"] == first  # newer commits only come if they're asked for
     assert "with its 2 commits" in lead.uses("propose_work", work=task, branch="old-gate")[1]
     now = office.question("work")["about"]["agreed"]
-    assert now["branch"]["sha"] == second and "sensitive" not in now  # that was said of something else
+    assert now["branch"]["sha"] == second
     lead.uses("propose_work", work=task, branch="")
     asked = office.question("work")
     assert "branch" not in asked["about"]["agreed"] and asked["about"]["workflow"][0]["name"] == "build"
@@ -207,7 +193,7 @@ def test_the_tools_there_are(office):
     assert (claude["name"], claude["there"], claude["install"]) == ("claude", True, "")
     assert (codex["label"], codex["there"], codex["install"]) == ("Codex", False, "Install it")
     assert claude["models"][:2] == ["auto", "opus"] and codex["models"] == ["auto"]
-    assert claude["usual"] == {"builder": {"model": "auto", "effort": "auto"}, "reviewer": {"model": "auto", "effort": "high"}}
+    assert claude["usual"] == {role: {"model": "sonnet", "effort": "medium"} for role in ("builder", "reviewer")}
 
 
 def test_without_checks_there_is_nothing_that_they_leave_out_or_need(office, chat):

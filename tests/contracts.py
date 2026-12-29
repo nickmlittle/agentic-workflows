@@ -526,3 +526,18 @@ class StoreContract:
             store.set_status(ticket, "lost")
 
         assert store.show(ticket).status == "ready"
+
+    def test_the_level_and_why_are_kept_and_can_be_changed(self, store):
+        plain = store.new(tickets.Draft(title="One")).id
+        risky = store.new(tickets.Draft(title="Two", level="risky", why="It deletes files.", touches="storage")).id
+
+        assert (store.show(plain).level, store.show(plain).why) == ("everyday", "")
+        assert (store.show(risky).level, store.show(risky).why, store.show(risky).touches) == (
+            "risky", "It deletes files.", "storage")
+
+        store.edit(plain, tickets.Changes(level="risky", why="It loses work."))
+        store.edit(risky, tickets.Changes(level="everyday"))
+        store.edit(plain, tickets.Changes(title="One again"))
+
+        assert (store.show(plain).level, store.show(plain).why) == ("risky", "It loses work.")
+        assert (store.show(risky).level, store.show(risky).why) == ("everyday", "")

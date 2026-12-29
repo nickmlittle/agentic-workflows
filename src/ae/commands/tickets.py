@@ -26,6 +26,7 @@ from ae.tickets import (
 from ae.worktrees import project_here
 
 FROM_INPUT = "`-` reads it from standard input."
+LEVEL_HELP = "everyday, or risky: a mistake could expose secrets, lose work or data, or merge or delete the wrong thing."
 FOR_NEW = tuple(status for status in STATUSES if status != "dropped")
 PARENT = typer.Option(
     None, "--parent", metavar="TICKET", help="The ticket this one is part of."
@@ -88,7 +89,7 @@ def list_tickets(as_json: bool = commands.JSON) -> None:
         typer.echo("No open tickets.")
         return
     still_open = {ticket.id for ticket in tickets}
-    rows = [(t.id, t.status, t.priority, t.type) for t in tickets]
+    rows = [(t.id, t.status, t.priority, t.type, t.level) for t in tickets]
     widths = [max(map(len, column)) for column in zip(*rows)]
     for ticket, row in zip(tickets, rows):
         cells = [cell.ljust(width) for cell, width in zip(row, widths)]
@@ -106,6 +107,7 @@ def show(ticket: str, as_json: bool = commands.JSON) -> None:
         return
     typer.echo(f"{found.id}  {found.title}")
     typer.echo(", ".join(filter(None, (found.type, found.priority, found.status))))
+    typer.echo(f"Level: {found.level}" + (f", as {found.why}" if found.why else ""))
     for label, value in (
         ("Touches", found.touches),
         ("Part of", found.parent),
@@ -126,6 +128,8 @@ def new(
     priority: str = typer.Option(Draft.priority, "--priority", help=", ".join(PRIORITIES)),
     status: str = typer.Option(Draft.status, "--status", help=", ".join(FOR_NEW)),
     touches: str = typer.Option("", "--touches", help="What the work will change."),
+    level: str = typer.Option(Draft.level, "--level", help=LEVEL_HELP),
+    why: str = typer.Option("", "--why", help="Why it's risky, in a line."),
     parent: Optional[str] = PARENT,
     blocked_by: Optional[List[str]] = BLOCKED_BY,
     as_json: bool = commands.JSON,
@@ -138,6 +142,8 @@ def new(
         priority=priority,
         status=status,
         touches=touches,
+        level=level,
+        why=why,
         parent="" if parent is None else _id(parent),
         blocked_by=_ids(blocked_by),
     )
@@ -152,6 +158,8 @@ def edit(
     type: Optional[str] = typer.Option(None, "--type", help=", ".join(TYPES)),
     priority: Optional[str] = typer.Option(None, "--priority", help=", ".join(PRIORITIES)),
     touches: Optional[str] = typer.Option(None, "--touches", help="What the work will change."),
+    level: Optional[str] = typer.Option(None, "--level", help=LEVEL_HELP),
+    why: Optional[str] = typer.Option(None, "--why", help="Why it's risky, in a line."),
     no_parent: bool = typer.Option(False, "--no-parent", help="It's no longer part of another."),
     not_blocked_by: Optional[List[str]] = typer.Option(
         None,
@@ -176,6 +184,8 @@ def edit(
         type=type,
         priority=priority,
         touches=touches,
+        level=level,
+        why=why,
         no_parent=no_parent,
         not_blocked_by=_ids(not_blocked_by),
     )

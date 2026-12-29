@@ -477,7 +477,7 @@ def test_a_tool_that_is_not_there_is_said_and_never_swapped(approved):
     agreed = approved.work.task
     (choice,) = [one for one in asked["options"] if one["id"] == "use claude"]
     assert choice["label"] == "Have Claude Code do this review"
-    assert choice["detail"].startswith("Claude Code (auto, high) does the first review, and only that one.")
+    assert choice["detail"].startswith("Claude Code (sonnet, medium) does the first review, and only that one.")
     approved.answer("held", "use claude")
     approved.goes_on()  # that was the yes
     assert approved.question("held")["about"]["stage"] == "second review"  # which is still Codex's

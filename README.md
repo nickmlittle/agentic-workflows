@@ -50,7 +50,7 @@ For example, a standard development workflow follows:
 
 **Build → Review → Fix findings → Second review → Final fixes → Done**
 
-If the first review finds nothing to fix, the second is left out, except for money, data, security, sign-in and live systems.
+Work gets one review. The second review and the final fixes are only for risky work, when the first review finds a way to lose work or data, expose secrets, or merge or delete the wrong thing.
 
 Individual stages are tracked, findings and evidence are retained, and any permitted skips or approved deviations are explicit. A frontend design workflow may instead include discovery, working visual alternatives, user selection, implementation and visual validation.
 

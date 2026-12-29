@@ -24,6 +24,8 @@ STATUSES = (
     "done",
     "dropped",
 )
+LEVELS = ("everyday", "risky")  # how much harm a mistake could do
+EVERYDAY, RISKY = LEVELS
 CLOSED = ("done", "dropped")  # delivered, or never to be. The others are open
 
 
@@ -43,8 +45,11 @@ class Draft:
     touches: str = ""
     parent: str = ""
     blocked_by: tuple[str, ...] = ()
+    level: str = EVERYDAY
+    why: str = ""  # why it's risky, in a line
 
     def check(self) -> None:
+        check_level(self.level, self.why)
         _check_details(self.title, self.type, self.priority, self.touches)
         check_status(self.status)
         check_not_dropped(self.status)
@@ -77,11 +82,22 @@ class Changes:
     touches: str | None = None
     no_parent: bool = False
     not_blocked_by: tuple[str, ...] = ()
+    level: str | None = None
+    why: str | None = None
 
     def check(self) -> None:
         if self == Changes():
             raise AeError("Change what?", "See what can change with `ae ticket edit --help`.")
         _check_details(self.title, self.type, self.priority, self.touches)
+
+    def new_level(self, now: Ticket) -> tuple[str, str] | None:
+        """The ticket's level and why, once this is changed. None if neither changes."""
+        if self.level is None and self.why is None:
+            return None
+        level = self.level or now.level
+        why = self.why if self.why is not None else now.why if level == RISKY else ""
+        check_level(level, why)
+        return level, why.strip()
 
     def still_blocked_by(self, now: Ticket) -> tuple[str, ...]:
         """What the ticket goes on waiting for."""
@@ -148,6 +164,19 @@ class Store(ABC):
     @abstractmethod
     def link(self, ticket: str, parent: str = "", blocked_by: tuple[str, ...] = ()) -> None:
         """Set the parent if given, and add to what the ticket waits for."""
+
+
+def check_level(level: str, why: str) -> None:
+    _check("level", level, LEVELS)
+    if "\n" in why.strip() or "\r" in why.strip():
+        raise AeError("Why it's risky has to fit on one line.")
+    if level == RISKY and not why.strip():
+        raise AeError(
+            "A risky ticket says why, in a line, so nothing was changed.",
+            'Add --why "...", or leave it everyday.',
+        )
+    if level != RISKY and why.strip():
+        raise AeError("Only a risky ticket says why.", "Add --level risky, or leave out --why.")
 
 
 def check_status(status: str) -> None:

@@ -358,6 +358,13 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
                 f"what isn't in there came from {into}. You're new to it, so look for yourself."
                 f"{_said_fixed(work)}"
             )
+        second = work.task["agreed"].get(workflow.LEVEL) == workflow.RISKY and work.stage["name"] == workflow.REVIEWS[1]
+        if second:
+            first = next(one["sha"] for one in work.stages if one["name"] == workflow.REVIEWS[0])
+            return (
+                "The first review found a way to lose work or data, expose secrets, or merge or delete the wrong thing. Check "
+                f"only that it's fixed: `git diff {first} {given['commit']}`. Don't review the rest again.{_said_fixed(work)}"
+            )
         return (
             f"Review it, as it is in commit {given['commit']}. What it changes is in "
             f"`git diff {since}...{given['commit']}`, and it's meant for {into}. You're new to it, so look for yourself."
@@ -706,6 +713,12 @@ def _in_one_line(text: str) -> str:
 
 def how_many_reviews(agreed: Row) -> str:
     """For the lead, as only what it says of the work lets one be left out."""
+    level = agreed.get(workflow.LEVEL)
+    if level == workflow.RISKY:
+        return ("It's risky, as its ticket says, so it has one review, and a second only if that finds a way to lose work or data, "
+                "expose secrets, or merge or delete the wrong thing.")
+    if level == workflow.EVERYDAY:
+        return "It's everyday work, as its ticket says, so it has one review."
     touches = "money, data, security, sign-in or a live system"
     if agreed.get(workflow.SENSITIVE) is False:
         return f"It has one review if that finds nothing to fix, as you said that it doesn't touch {touches}."
