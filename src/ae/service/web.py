@@ -80,6 +80,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "prototypes": ({"project": TEXT}, {}),
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
     "health": ({"project": TEXT}, {}),
+    "worktrees": ({"project": TEXT}, {}),
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
@@ -166,6 +167,7 @@ class Requests:
     def __init__(self, store: Store, runner: Any) -> None:
         self.store, self.runner, self.addresses = store, runner, Addresses()
         self._prototypes = prototypes.Prototypes(store)
+        self._clears, self._making = None, threading.Lock()
 
     def state(self) -> dict:
         problems = []
@@ -301,6 +303,18 @@ class Requests:
 
         health.set_limit(self.store, project, seconds)
         return {}
+
+    # The project's worktrees. The page names one by what the last look gave it: see `ae.service.clearing`.
+
+    def worktrees(self, project: str) -> dict:
+        return self._clearing().of(project)
+
+    def _clearing(self) -> Any:
+        from ae.service.clearing import Clearing  # it needs what's in this package, and that needs this
+
+        with self._making:
+            self._clears = self._clears or Clearing(self.store, self.runner)
+            return self._clears
 
     # One piece of work. Its approval, its merge and its workers' questions are decisions: see `answer`.
 

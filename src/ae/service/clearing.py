@@ -1,0 +1,148 @@
+"""The worktrees of a project, for the page: which there are, which can go, and clearing those that the owner ticked.
+
+Whether one is merged, and how it's removed, is up to `ae.worktrees`, as for Tidy up in the terminal. The page can do less
+than that: only what's on main already, or has nothing in it, can be cleared here. So nothing that's only in a worktree is
+ever lost. The page names one by a word that stands for how it was when it was shown. If it isn't like that any more at
+the moment of clearing, it stays.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import stat
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from ae import worktrees
+from ae.commands import worktrees as tidying
+from ae.errors import AeError
+from ae.rules import workflow
+from ae.service import shut
+from ae.service.checks import Stopped
+from ae.service.known import with_folders
+from ae.service.store import Store
+from ae.status import UNKNOWN
+
+Row = dict[str, Any]
+
+MEASURES_WITHIN = 8  # seconds, for all of them. One that isn't done then is at least that big.
+AT_ONCE = 4
+
+
+class Clearing:
+    def __init__(self, store: Store, runner: Any) -> None:
+        self._store, self._runner = store, runner
+        self._lock = threading.Lock()  # one after the other, such as for a second press
+        self._shown: dict[str, dict[str, tidying.Listed]] = {}  # by the project and the word, from the last look
+
+    def of(self, project: str) -> Row:
+        """Each of them, those that can go first. And what couldn't be looked at, with why."""
+        found: list[tidying.Listed] = []
+        problems: list[Row] = []
+
+        def hear(news: worktrees.News) -> None:
+            if news.found:
+                found.append(tidying.Listed(news.found, tidying._doing_in(news.found)))
+            if news.problem:
+                problems.append(dict(zip(("name", "why"), news.problem)))
+
+        worktrees.look_everywhere(hear, self._mains(project), _is_safe_to_look_at)
+        until = time.monotonic() + MEASURES_WITHIN
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            sizes = list(pool.map(lambda one: _size(one.found.tree.folder, until), found))
+        shown, rows = {}, []
+        for one, (size, whole) in zip(found, sizes):
+            word = secrets.token_urlsafe(16)
+            shown[word], why = one, self._why_not(one)
+            rows.append({
+                "id": word, "name": one.found.tree.folder.name, "branch": one.found.state.branch, "changed": one.found.state.changed,
+                "size": size, "whole": whole, "kind": one.found.kind, "pull": one.found.pull.number if one.found.pull else None, "why": why,
+                "ticked": not why and one.found.kind == worktrees.MERGED,  # one with nothing in it may be about to be used
+                "branch_goes": one.found.branch_goes, "origin_goes": one.found.origin_goes, "agents": len(one.agents),
+            })
+        self._shown[project] = shown
+        rows.sort(key=lambda one: (bool(one["why"]), not one["ticked"], one["changed"]))
+        return {"worktrees": rows, "problems": problems}
+
+    def _mains(self, project: str) -> list[Path]:
+        about = with_folders([self._store.project(project)])[0][0]
+        mains = (shut.main_of(Path(one["path"])) for one in about["folders"] if one["repository"])
+        return list(dict.fromkeys(main for main in mains if main))
+
+    def _why_not(self, one: tidying.Listed) -> str:
+        """Why it can't be cleared here. Empty if it can."""
+        found, state = one.found, one.found.state
+        ticket = self._works_in(found.tree.folder)
+        if ticket is not None:
+            return f"ae isn't done with it: it's for ticket {ticket}." if ticket else "ae isn't done with it."
+        if one.at_work:
+            return "An agent is at work there."
+        if any(doing == UNKNOWN for _, doing, _ in one.agents):
+            return "An agent is open there, and ae can't tell what it's doing."
+        if state.stays:
+            return state.stays
+        if state.files:
+            return f"It has {_many(len(state.files), 'file')} that nobody committed."
+        if state.env:
+            names = ", ".join(file.name for file in state.env)
+            return f"{names}: not the same in the project's main folder, or not there."
+        if state.loose:
+            return f"It has {_many(state.loose, 'commit')} that no branch keeps."
+        if found.kind == worktrees.OPEN:
+            return f"Its pull request, #{found.pull.number}, is open."
+        if found.kind == worktrees.UNSURE:
+            return f"ae can't tell whether it's merged. {found.pulls}"
+        if found.kind not in (worktrees.MERGED, worktrees.EMPTY):
+            own = found.since or found.commits
+            return f"It isn't merged: {_many(own, 'commit')} of it {'is' if own == 1 else 'are'} not on main."
+        return ""
+
+    def _works_in(self, folder: Path) -> str | None:
+        """The ticket of ae's own work there that isn't over. None if there's none."""
+        for task in self._store.tasks():
+            over = task["state"] == workflow.DROPPED or task["state"] == workflow.DONE and task["tidied"] in workflow.TIDIED
+            if task["worktree"] and not over and _same(Path(task["worktree"]), folder):
+                return task["ticket"]
+        return None
+
+
+def _is_safe_to_look_at(tree: worktrees.Worktree) -> None:
+    """Refuse one that's another repo's, or has another in it: git would look into that by that one's own settings, and those
+    can have it run something."""
+    worktrees._must_be_ours(tree)
+    worktrees._nothing_git_overlooks(tree.folder)
+
+
+def _many(number: int, what: str) -> str:
+    return f"{number} {what}{'' if number == 1 else 's'}"
+
+
+def _same(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
+def _size(folder: Path, until: float) -> tuple[int, bool]:
+    """In bytes, and whether that's all of it. What a link leads to isn't in it."""
+    size, left = 0, [str(folder)]
+    while left:
+        if time.monotonic() > until:
+            return size, False
+        try:
+            with os.scandir(left.pop()) as inside:
+                for one in inside:
+                    seen = one.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(seen.st_mode):
+                        left.append(one.path)
+                    else:
+                        size += seen.st_size
+        except OSError:  # it went meanwhile, or ae may not look in there
+            continue
+    return size, True
