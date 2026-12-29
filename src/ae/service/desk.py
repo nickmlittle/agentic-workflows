@@ -11,7 +11,7 @@ from typing import Any, Callable, Mapping
 
 from ae import settings, tickets, worktrees
 from ae.errors import AeError
-from ae.rules import backlog, decisions, going, lead, switch, workflow
+from ae.rules import backlog, decisions, going, lead, rip, switch, workflow
 from ae.sessions import Tool
 from ae.service.known import with_folders
 from ae.service.notes import Notes
@@ -246,16 +246,16 @@ class Desk:
         options = [{"id": row["id"], "label": row["what"], "detail": row["title"]} for row in rows]
         yes = _yes(given)
         if yes:
-            made = self._store.make_on(self._conversation, name, about, options, yes)
-        else:
-            made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
-                                   about=about, options=options)
+            made, replaced = self._store.make_on(self._conversation, name, about, options, yes)
+            told, rest = lead.answer_told(self._make(made["id"])), backlog.left_open(rows, replaced)
+            return told if not rest else (
+                f"{told}\nThat took the place of a set that the owner was still asked about. So they aren't asked any more about "
+                f"{rest}. Propose what still matters again, without `yes`.")
+        made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
+                               about=about, options=options)
         for one in self._store.decisions(self._project["id"]):
-            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"] and (
-                    not yes or backlog.in_both(rows, one["about"]["changes"])):  # what they agreed to can be beside it
+            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"]:
                 self._store.withdraw(one["id"], "A newer set took its place.")
-        if yes:
-            return lead.answer_told(self._make(made["id"]))
         return (f"The owner sees the set as {lead.short(made['id'])}: {', '.join(row['what'] for row in rows)}. "
                 "Nothing has changed yet. The answer comes as a message. End your turn now.")
 
@@ -371,7 +371,10 @@ class Desk:
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
         if yes:
-            self._store.why_not_start_on(task, yes, agreed)  # before anyone is stopped for it, and anything changed
+            # Before anyone is stopped for it, and anything changed.
+            self._store.why_not_start_on(task, yes, agreed)
+            if not agents and (title, agreed) == (before["title"], before["agreed"]):
+                _refuse(rip.why_not_as_it_is(work))
         made = self._works.change(task, title=title, agreed=agreed, agents=agents)
         if yes:
             self._store.start_on(task, yes)

@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
+from ae.rules import workflow
 from ae.rules.decisions import taken_for_yes
 
 Row = Mapping[str, Any]
@@ -106,6 +107,15 @@ def why_not_again(task: Row, about: Sequence[Row], said: Row) -> str:
     return ""
 
 
+def why_not_as_it_is(work: workflow.Work) -> str:
+    """Why a yes starts nothing in work that there is, if nothing in it changes. Empty if it only waits for that yes."""
+    if work.task["state"] in (workflow.DONE, workflow.DROPPED):
+        return "That work is over. If the owner wants more of it, propose new work on the ticket."
+    if work.task["held"]:
+        return "It's stopped, and only the owner lets it go on as it was, with “Carry on” at that work on the page. Tell them so."
+    return "That was approved already and goes on as it is, so nothing changed." if workflow.approved(work) else ""
+
+
 def why_a_press(agreed: Row, switch: Row) -> str:
     """Why work takes the owner's own press all the same: it would go somewhere that they haven't switched work on for."""
     on = switch["about"]
@@ -139,7 +149,7 @@ leave it until ae tells you that the other is merged. Then start it by yourself,
 - Say in one line what you started, and what waits for what and why. If there's something they should know about it, say that too. Then end your turn, so that they can go on talking.
 - One message starts a ticket once. If ae says that it did already, or that they decided something later, don't look for another message or another way: ask them.
 - These still take the owner's press, so say so when it comes to one: switching work on, or how it's set up and checked, letting work leave this laptop, a \
-folder to be opened, a skipped review, and a merge that ae asks about.
+folder to be opened, a skipped review, a merge that ae asks about, and going on with work that was stopped.
 - If you have `change_notes`, keep the project's notes up to date with it, without asking: what was decided, what comes in which order, how they want things done. \
 Short, and nothing that the tickets have already."""
 

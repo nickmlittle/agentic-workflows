@@ -653,15 +653,25 @@ class Store:
                           and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
             return self._taken_for_yes(asked, [decisions.YES], said)
 
-    def make_on(self, conversation: str, name: str, about: Row, options: Sequence[Mapping[str, str]], yes: str) -> Row:
-        """The same for a set of ticket changes: all in it. Whoever makes them says so with `told`."""
+    def make_on(
+        self, conversation: str, name: str, about: Row, options: Sequence[Mapping[str, str]], yes: str
+    ) -> tuple[Row, list[Row]]:
+        """The same for a set of ticket changes: all in it. Whoever makes them says so with `told`.
+
+        Also gives the open sets whose place it took, as those are partly for the same. That's in the same go, so that a
+        press on one of them comes before this and counts, or finds it closed."""
         with self._change():
             said = self._yes(conversation, yes)
+            sets = self._all("decision", "conversation = ? AND kind = ?", conversation, decisions.TICKETS)
             _refuse(backlog.made_before(about["changes"], [
-                one for one in self._all("decision", "conversation = ? AND kind = ?", conversation, decisions.TICKETS)
-                if (decisions.taken_for_yes(one) or {}).get("entry") == said["entry"]]))
+                one for one in sets if (decisions.taken_for_yes(one) or {}).get("entry") == said["entry"]]))
+            _refuse(backlog.chosen_since(about["changes"], [
+                one for one in sets if one["state"] == "answered" and not decisions.taken_for_yes(one)
+                and one["answered"] >= said["said"]]))
+            replaced = [self.withdraw(one["id"], "A newer set took its place.") for one in sets
+                        if one["state"] == "open" and backlog.in_both(about["changes"], one["about"]["changes"])]
             asked = self.ask(conversation, name, kind=decisions.TICKETS, many=True, about=about, options=options)
-            return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False)
+            return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False), replaced
 
     def _yes(self, conversation: str, message: str) -> Row:
         """The owner's message that it names, as it's kept with what it starts."""

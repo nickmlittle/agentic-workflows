@@ -10,6 +10,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -28,14 +29,16 @@ class Notes:
         self.path = settings.project_notes_path(project["settings"]) if project["settings"] else None
         self._older = settings.data_dir() / "service" / "notes" / project["id"]
         self._read = ""  # what the file was then
+        self._one_at_a_time = threading.Lock()  # a lead can use two tools at once
 
     def read(self) -> str | None:
         """All of it, or None if there's no such file."""
-        try:
-            there = self.path.read_bytes() if self.path else None
-        except FileNotFoundError:
-            there = None
-        self._read = _mark(there)
+        with self._one_at_a_time:
+            try:
+                there = self.path.read_bytes() if self.path else None
+            except FileNotFoundError:
+                there = None
+            self._read = _mark(there)
         return None if there is None else there.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
 
     def change(self, old: str, new: str) -> None:
@@ -44,17 +47,18 @@ class Notes:
             raise AeError("This project has no notes.")
         if len(new) > LONGEST:
             raise AeError(f"That's more than {LONGEST:,} letters at once.", "Change it in parts, and keep the notes short.")
-        try:
-            before = self.path.read_bytes() if self.path.exists() else None
-            if _mark(before) != self._read:
-                raise AeError("Someone changed the notes since you read them, so nothing was changed.", READ_AGAIN)
-            after = _changed(before, old, new)
-            if before is not None:
-                self._keep(before)
-            self._write(before, after)
-        except OSError as error:
-            raise AeError(f"The notes can't be changed: {error}", "Nothing was changed.") from error
-        self._read = _mark(after)
+        with self._one_at_a_time:
+            try:
+                before = self.path.read_bytes() if self.path.exists() else None
+                if _mark(before) != self._read:
+                    raise AeError("Someone changed the notes since you read them, so nothing was changed.", READ_AGAIN)
+                after = _changed(before, old, new)
+                if before is not None:
+                    self._keep(before)
+                self._write(before, after)
+            except OSError as error:
+                raise AeError(f"The notes can't be changed: {error}", "Nothing was changed.") from error
+            self._read = _mark(after)
 
     def _keep(self, before: bytes) -> None:
         self._older.mkdir(parents=True, exist_ok=True, mode=0o700)

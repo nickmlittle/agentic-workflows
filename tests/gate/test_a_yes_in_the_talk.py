@@ -1,5 +1,8 @@
 """While the owner lets her rip, their yes in the talk starts work. Only theirs, only from then on, and each thing once."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from simulated_work import AGENTS, AGREED, a_moment_later, switched_on
 
@@ -274,6 +277,38 @@ def test_a_yes_makes_the_tickets_at_once_and_each_once(talk, desk):
     assert len(tickets_of(talk.store.project(talk.project)).open_tickets()) == 4
 
 
+@pytest.mark.parametrize("pressed", [["1", "2"], ["1"], []])
+def test_what_they_ticked_after_they_wrote_it_goes_before_a_yes_in_the_talk(talk, desk, pressed):
+    """They write "Yes, do them" and press too, or leave some out. The lead comes with their older message after that."""
+    talk.rips()
+    desk._propose(three("A bell", "A lamp"))
+    asked, said = talk.store.state()["decisions"][-1]["id"], talk.says("Those look nice, do them")
+    a_moment_later()
+    talk.store.answer(asked, pressed)
+    desk._make(asked)
+    there = len(tickets_of(talk.store.project(talk.project)).open_tickets())
+    assert there == 1 + len(pressed)
+    for again in (three("A bell", "A lamp"), three("A mat", "A lamp")):
+        with pytest.raises(AeError, match="A lamp.*with a press after"):
+            desk._propose({**again, "yes": said})
+    assert len(tickets_of(talk.store.project(talk.project)).open_tickets()) == there
+    desk._propose({**three("A mat"), "yes": said})  # that wasn't in what they chose from
+    a_moment_later()
+    desk._propose({**three("A lamp"), "yes": talk.says("The lamp too, then")})
+    assert len(tickets_of(talk.store.project(talk.project)).open_tickets()) == there + 2
+
+
+def test_a_press_comes_too_late_for_a_set_whose_place_was_taken_and_the_lead_hears_what_was_left(talk, desk):
+    talk.rips()
+    desk._propose(three("A bell", "A lamp"))
+    asked = talk.store.state()["decisions"][-1]["id"]
+    told = desk._propose({**three("A bell"), "yes": talk.says("Just the bell for now")})
+    assert "aren't asked any more about “Add a ticket: A lamp”" in told and "“Add a ticket: A bell”" not in told
+    with pytest.raises(AeError, match="closed"):
+        talk.store.answer(asked, ["1", "2"])
+    assert "aren't asked any more" not in desk._propose({**three("A mat"), "yes": talk.says("And a mat")})
+
+
 def test_tickets_take_a_press_with_the_switch_off(talk, desk):
     said = talk.says("Do them all")
     with pytest.raises(AeError, match="off"):
@@ -325,6 +360,21 @@ def test_it_changes_these_notes_and_no_other_file_and_keeps_what_was_there(talk,
     assert [one.read_text(encoding="utf-8") for one in versions(talk)] == [
         "# Shop\n\nThe gate comes first.\n", "# Shop\n\nThe fence comes first.\n"]
     assert {one.name: one.read_bytes() for one in path.parent.iterdir() if one != path} == folder
+
+
+def test_two_changes_at_once_are_both_in_it(talk, notes, monkeypatch):
+    from ae.service import notes as its
+    really = its.os.replace
+
+    def slowly(*given):
+        time.sleep(0.05)  # so that without turns the other one is past its last look by now
+        really(*given)
+
+    monkeypatch.setattr(its.os, "replace", slowly)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda new: notes.change("", new), ["One", "Two", "Three"]))
+    assert {"One", "Two", "Three"} <= set(project_notes_path("shop").read_text(encoding="utf-8").split())
+    assert len(versions(talk)) == 3
 
 
 def test_it_refuses_if_someone_changed_them_since(talk, notes):

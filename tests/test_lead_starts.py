@@ -209,6 +209,27 @@ def test_what_is_refused_has_stopped_nobody_and_changed_nothing(office, chat, le
     assert workflow.approved(office.store.work(task["id"]))
 
 
+def test_the_same_work_once_more_stops_nobody_and_what_was_stopped_takes_a_press(office, chat, lead):
+    rips(office)
+    assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
+    office.worker()
+    (task,) = office.store.tasks()
+    a_moment_later()
+    worked, told = lead.uses("propose_work", work=task["id"], yes=says(office, chat, lead, "Yes, go on"))
+    assert not worked and "goes on as it is" in told
+    work = office.store.work(task["id"])
+    assert work.going and len(work.attempts) == 1
+    office.team.hold(task["id"])
+    a_moment_later()
+    worked, told = lead.uses("propose_work", work=task["id"], yes=says(office, chat, lead, "OK, carry on with it"))
+    assert not worked and "“Carry on”" in told
+    assert office.store.work(task["id"]).task["held"]
+    office.team.drop(task["id"])
+    a_moment_later()
+    worked, told = lead.uses("propose_work", work=task["id"], yes=says(office, chat, lead, "Do go on"))
+    assert not worked and "over" in told
+
+
 def test_work_that_goes_on_is_changed_on_a_newer_message(office, chat, lead):
     rips(office)
     assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]

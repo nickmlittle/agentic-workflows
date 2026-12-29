@@ -83,6 +83,28 @@ def made_before(rows: Iterable[Row], earlier: Iterable[Mapping[str, Any]]) -> st
     return ""
 
 
+def chosen_since(rows: Iterable[Row], pressed: Iterable[Mapping[str, Any]]) -> str:
+    """Why these can't be made on a message of the owner's. `pressed` are the sets that they answered with a press after
+    they wrote it: what they ticked there is made already, and what they left out they didn't want."""
+    rows = list(rows)
+    both = [row for row in rows if any(in_both([row], one["about"]["changes"]) for one in pressed)]
+    if not both:
+        return ""
+    return (f"The owner chose about {_named(both)} with a press after they wrote that, so what they chose counts. Look with `tickets` "
+            "what's there, and leave those out. If they should be made all the same, ask them.")
+
+
+def left_open(rows: Iterable[Row], replaced: Iterable[Mapping[str, Any]]) -> str:
+    """What was in the open sets that these took the place of, and isn't in these. Empty if nothing."""
+    rows = list(rows)
+    rest = [row for one in replaced for row in one["about"]["changes"] if not in_both([row], rows)]
+    return _named(rest) if rest else ""
+
+
+def _named(rows: Iterable[Row]) -> str:
+    return ", ".join(f"“{row['what']}: {row['title']}”" for row in rows)
+
+
 def in_both(rows: Iterable[Row], others: Iterable[Row]) -> bool:
     """Whether two sets are partly for the same: a new ticket of the same title, or a change to the same one."""
     first, second = ({step["draft"]["title"] if step["do"] == "new" else (step["ticket"],) for row in each for step in row["steps"]}
