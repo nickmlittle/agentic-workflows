@@ -1,0 +1,79 @@
+import sys
+from playwright.sync_api import sync_playwright
+part, D = sys.argv[1], sys.argv[2]; URL = f"file://{D}/backlog2a.html"
+with sync_playwright() as p:
+    b = p.chromium.launch(channel="chrome")
+    def page(w=1366, h=650, **k):
+        c = b.new_context(viewport=dict(width=w, height=h), **k); g = c.new_page(); g.set_default_timeout(4000)
+        g.on("pageerror", lambda e: print("FAIL no error:", e)); g.goto(URL); g.evaluate("localStorage.clear()"); g.goto(URL+"?x"); g.wait_for_timeout(100); return g
+    def ok(what, yes): print("ok" if yes else "FAIL", what)
+    def tools(g):
+        T = lambda s="#app": g.locator(s).first.inner_text(); N = lambda s: g.locator(s).count(); W = g.wait_for_timeout
+        def L(n): g.evaluate("n=>look(n)", n); W(150)
+        def P(s): g.locator(s).locator('visible=true').first.click(); W(120)
+        def say(t=None):
+            x = g.locator(".chat .box textarea").first
+            if t is not None: x.fill(t)
+            x.press("Enter"); W(100)
+        F = lambda: g.evaluate("document.activeElement?.dataset.do || document.activeElement?.id || ''"); E = g.evaluate
+        return T, N, W, L, P, say, F, E
+    do = lambda s: f"[data-do='{s}']"
+    side = lambda k: f".side [data-k='{k}']"
+    if part == "1":   # a new talk, planning, agreeing
+        g = page(); T, N, W, L, P, say, F, E = tools(g)
+        L("begin"); ok("a new talk has no pane", N(".about") == 0); ok("a lead's question counts as waiting", N(side("gift")+" .mark.needs")==1 and E("waits()")==3); say(); ok("what was said is there at once", "leave the price off" in T(".talk")); W(2900)
+        ok("the plan opens with the answer", N(".about") == 1 and "2 tickets" in T(".about")); ok("the list says planning, under its new name", "Send it as a gift" in T(side("gift")) and "planning" in T(side("gift")))
+        ok("agreeing isn't amber yet", N(".start-it .yes") == 0); say(); W(2900); ok("it grows", "3 tickets" in T(".about") and "Also without an account" in T(".about .agreed")); ok("only what's new says so", N(".about .just") == 2); ok("now agreeing is amber", N(".start-it .yes") == 1 and N(".yes") == 1)
+        ok("it waits on the list too", N(side("gift")+" .mark.needs") == 1); P(do("go:now")); ok("and on Now", "Send it as a gift" in T(".now .plan-waits") and "3 wait" in T(".now h1")); P(".plan-waits"); P(do("agree:gift"))
+        ok("agreed: under way, one started", "0 of 3" in T(".about") and N(".about .block") == 1 and "Started" in T(".foot-of")); ok("keyboard stays on Undo", F() == "agree:gift"); ok("list counts", "0/3" in T(side("gift")))
+        P(".about "+do("agree:gift")); ok("undone", "The plan so far" in T(".about")); P(do("agree:gift")); P(do("go:now")); ok("a second row under its project", N(".goal[data-k=gift]") == 1 and "0 of 3" in T(".goal[data-k=gift]")); ok("project named once", g.locator(".proj > h2").all_inner_texts().count("harbor-shop") == 1)
+        P(".goal[data-k=gift] .block"); ok("its builder opens", N(".conv.builder") == 1 and "Gift message at checkout" in T(".conv h1")); P(".up"); ok("back to the stream", E("S.view") == "gift")
+        L("plan"); P(do("agree:sale")); ok("agreed with a question open: it goes along", N(".about .ask") == 1 and "0 of 4" in T(".about")); P(do("go:now")); ok("the question is on Now, under its row", N(".goal[data-k=sale] .ask") == 1 and "3 wait" in T(".now h1"))
+        P(do("decide:sale:yes")); W(900); ok("answered on Now: it becomes a ticket", "0 of 5" in T(".goal[data-k=sale]")); P(do("undecide:sale")); W(500); ok("and back", "0 of 4" in T(".goal[data-k=sale]") and N(".goal[data-k=sale] .ask") == 1)
+        P(side("sale")+" button"); P(do("decide:sale:no")); ok("left out: no ticket", "0 of 4" in T(".about")); ok("the answer is in the talk", "Leave it out" in T(".talk")); P(do("undecide:sale")); ok("undone in the talk too", "Leave it out" not in T(".talk"))
+    if part == "2":   # tabs
+        g = page(); T, N, W, L, P, say, F, E = tools(g)
+        L("other"); ok("Newsletter is busy", N("[data-k=tab-news] .mark.work") == 1); n = N(".steps li"); W(2100); ok("it comes in from the tab", N(".steps li") == n+1 and "from Newsletter" in T(".steps")); W(500); ok("the new ticket is in sight", E("(()=>{const l=[...document.querySelectorAll('.about .just')].pop().getBoundingClientRect(),b=document.querySelector('.about .body').getBoundingClientRect();return l.bottom<=b.bottom})()")); ok("the talk says so in a line", "From Newsletter" in T(".talk")); P(".talk "+do("go:news")); ok("same plan in the tab", N(".steps li") == n+1 and "from Newsletter" in T(".steps"))
+        L("clash"); q = T(".about .ask"); ok("one question, in the tab's plan", N(".ask") == 1 and "31 January" in q); ok("the ticket waits", "after your answer" in T(".steps")); ok("mark on the tab", N("[data-k=tab-news] .mark.needs") == 1 and N("[data-k=tab-sale] .mark") == 0); P("[data-k=tab-sale]"); ok("the same one in Main", T(".about .ask") == q and N(".ask") == 1); ok("counted once", E("waits()") == 3)
+        P(do("decide:sale:yes")); ok("the plan changes", "7 February" in T(".agreed") and "31 January" not in T(".agreed")); ok("nothing open: amber", N(".start-it .yes") == 1); P("[data-k=tab-news]"); ok("in both tabs", "7 February" in T(".agreed")); ok("said in the tab it came from", 'You chose "7 February" in Main' in T(".talk")); P(do("undecide:sale")); ok("undone", "31 January" in T(".agreed") and "You chose" not in T(".talk")); P("[data-k=tab-sale]"); P(do("decide:sale:yes")); ok("answered in Main", "7 February" in T(".talk")); P("[data-k=tab-news]"); ok("a line in the other tab", 'You chose "7 February" in Main' in T(".talk")); P(do("undecide:sale"))
+        P(do("tab:sale")); ok("a new tab, ready to type", N(".tab") == 3 and F().startswith("box-t")); P("[data-k=tab-sale]"); ok("unused, it goes away", N(".tab") == 2)
+        P(do("tab:sale")); say("show how much you save"); W(2900); ok("named by what was said", "Show how much" in T(".tabs")); ok("it's in the plan", "Show how much you save" in T(".agreed")); say("what about gift cards?"); W(2900); ok("a question isn't agreed", "gift cards" not in T(".about") and "isn't in the plan" in T(".talk")); P("[data-k=tab-sale]"); ok("and stays", N(".tab") == 3)
+        L("under"); P("[data-k=tab-refund]"); ok("a tab under way has the same blocks", N(".about .block") == 3 and "Refunds" in T(".tab[aria-current]")); g.go_back(); W(200); ok("the browser's Back", E("S.view") == "guest")
+        L("plan"); say("one more"); P("[data-k=l-harbor-shop] "+do("go:late")); W(2800); ok("answered while away: a mark in the list", N(side("sale")+" .mark.new") == 1); P(side("sale")+" button"); ok("seen", N(side("sale")+" .mark.new") == 0)
+    if part == "3":   # under way, pausing
+        g = page(); T, N, W, L, P, say, F, E = tools(g)
+        L("under"); ok("blocks as on Now", N(".about .block") == 3); ok("one question, one amber button", N(".ask") == 1 and N(".btn.yes") == 1); say(); W(2900); ok("planning goes on: lined up grows", "4 lined up" in T(".about") and "8 of 15" in T(".about")); P(".about "+do("list:harbor-shop/next")); ok("the list opens", "Save the address" in T(".about .list")); P(do("open:was-guest")); W(500); ok("what was agreed, in sight", "No phone number" in T(".recall") and E("document.querySelector('.about .recall').getBoundingClientRect().bottom <= document.querySelector('.about .body').getBoundingClientRect().bottom+1")); 
+        P(do("decide:harbor-shop:yes")); ok("added", "8 of 18" in T(".about") and "Add it" in T(".talk")); P(do("undecide:harbor-shop")); ok("taken back", "8 of 15" in T(".about")); P(do("decide:harbor-shop:no")); ok("not now", "Not now." in T(".foot-of"))
+        P(do("pause:harbor-shop")); ok("paused: what runs finishes its step", "Finishing Fix" in T(".about") and "Continue" in T(".about header")); ok("the list says so", "paused" in T(side("guest"))); W(5300); ok("then it rests", "Fix done" in T(".about")); P(do("go:now")); r = T(".goal[data-k='harbor-shop']"); ok("Now says so, with Continue", "Paused" in r and "Continue" in r and "Fix done" in r); ok("no Pause on Now else", N(".now "+do("pause:tide-tables")) == 0)
+        P(".block"); ok("its builder too", "Paused, with its stream" in T(".talk") and "going on" not in T(".talk")); P(".up"); P(do("pause:harbor-shop")); ok("continued with the next step", "Second review" in T("[data-k=b-checkout]") and "Pause" in T(".about header") and "8/14" not in T(side("guest")) and "8/15" in T(side("guest"))); ok("focus stays", F() == "pause:harbor-shop")
+        L("paused"); ok("case paused", "Paused" in T(".about header") and "Second review done" in T(".about")); L("streams"); ok("both streams named, project once", N(".goal") == 5 and N(".proj") == 4); xs = E("[...document.querySelectorAll('.goal')].slice(0,2).map(x=>Math.round(x.querySelector('h3').getBoundingClientRect().left))"); ok(f"names line up {xs}", xs[0] == xs[1])
+        L("four"); P(".goal "+do("go:guest")); ok("the name opens the talk", E("S.view") == "guest"); g.keyboard.press("Escape"); W(100); ok("Escape goes back to Now", E("S.view") == "now")
+    if part == "4":   # builders, the analyst, finished, long, down
+        g = page(); T, N, W, L, P, say, F, E = tools(g)
+        L("page"); a = E("[...document.querySelectorAll('.chat,.about')].map(x=>x.getBoundingClientRect().width)"); ok(f"the page is the largest thing {a}", a[1] > a[0]*1.4); ok("in the list under its stream", E("document.querySelector('.row.deep').previousElementSibling.dataset.k") == "guest"); say(); W(2900); ok("answered, and the page changed", "Pay 48.50" in T(".shot")); ok("the lead knows", "The lead knows" in T(".talk")); P(".talk "+do("go:guest")); ok("and it's in the lead's talk", 'You told the builder of "Checkout on one page"' in T(".talk")); ok("not in the list any more", N(".row.deep") == 0)
+        L("plain"); ok("no page, no pane", N(".about") == 0 and N(".six li") == 6); say(); W(2900); ok("answered", "go back over the rest" in T(".talk"))
+        L("analyst"); say(); W(2900); ok("the draft takes it", "only sails on Tuesdays" in g.input_value("#the-draft")); P(do("sendDraft")); ok("sent, can be taken back", "Sent to SHOP-212" in T(".foot-of") and F() == "unsend"); P(do("unsend")); ok("taken back", N(do("sendDraft")) == 1); P(do("sendDraft")); say("make it shorter"); W(2900); ok("after sending it says so", "already in SHOP-212" in T(".talk"))
+        L("four"); P(do("open:past")); ok("finished ones", N(".past li") == 2); P(".past "+do("go:rcpt")); ok("delivered", "Delivered" in T(".about") and N(".about .shot") == 1); P(".past "+do("go:paper")); ok("one without a picture", N(".about .shot") == 0 and "one page" in T(".about"))
+        L("long"); at = lambda: E("(()=>{const e=document.querySelector('.scroll');return e.scrollHeight-e.scrollTop-e.clientHeight})()"); ok("begins at the end", at() < 3); ok("no button there", not g.locator(".to-end").is_visible()); g.locator(".scroll").evaluate("e=>{e.scrollTop=0}"); W(200); ok("scrolled up: a button", g.locator(".to-end").is_visible()); n = N(".talk .me"); P(".talk .fold"); ok("a day opens", N(".talk .me") > n); ok("and stays where it is", E("document.querySelector('.scroll').scrollTop") < 5); say("louder"); W(2900); ok("an answer doesn't pull you down", at() > 100); P(".to-end"); W(150); ok("to the end", at() < 3)
+        L("down"); ok("kept, says when", "Answers once Claude is back" in T(".talk")); P(do("decide:sale:yes")); P(do("agree:sale")); ok("can still agree", "Agreed." in T(".foot-of") and N(".about .block") == 0)
+        L("four"); P(do("go:new")); ok("New: ready to type", F()=="box-new"); g.fill("#box-new", "Let shops sort the list by price"); g.keyboard.press("Enter"); W(2900); ok("typed in New: a plan", "3 tickets" in T(".about")); P(do("go:new")); g.fill("#box-new", "Why are orders late?"); g.keyboard.press("Enter"); W(2900); ok("a question stays a talk", N(".about") == 0)
+        g.reload(); W(200); ok("still there after closing and opening again", "Why are orders late" in T(".talk"))
+    if part == "5":   # the phone, and sizes
+        g = page(360, 740, has_touch=True, is_mobile=True); T, N, W, L, P, say, F, E = tools(g)
+        wide = lambda: E("document.documentElement.scrollWidth") <= 360
+        L("plan"); ok("one at a time", N(".about") == 0 and N(".chat") == 1); ok("the plan's tab has the mark, once", N(".top .mark.needs") == 1); P(do("pane:about")); ok("the plan", N(".about") == 1 and N(".chat") == 0 and wide()); r = E("document.querySelector('.about .btn.yes').getBoundingClientRect().bottom"); ok(f"the question is in sight {r}", r < 740); P(do("decide:sale:yes")); P(do("agree:sale")); ok("agreed on the phone", "0 of 5" in T(".about") and wide()); P("[data-k=tab-sale]"); ok("back to the talk", N(".chat") == 1)
+        L("clash"); P(do("pane:about")); r = E("document.querySelector('.start-it .btn').getBoundingClientRect().bottom"); ok(f"phone: agreeing is in sight {r}", r <= 740); P("[data-k=tab-sale]"); ok("another tab: keeps to the plan or goes to the talk", E("S.view") == "sale")
+        L("page"); ok("the page first", N(".about .shot") == 1 and wide()); P(do("pane:talk")); ok("the talk", N(".chat") == 1 and wide()); P(".up"); ok("back to its stream", E("S.view") == "guest" and N(".chat") == 1)
+        P(do("nav")); ok("the list", g.locator(".side").is_visible()); P(".side "+do("go:late")); say(); W(2900); P(do("pane:about")); ok("the draft", N("#the-draft") == 1 and wide())
+        for c in "begin other under paused plain past long down streams four".split():
+            L(c); s = E("[...document.querySelectorAll('button')].filter(b=>b.offsetWidth&&!b.closest('.pg')&&!b.classList.contains('skip')).filter(b=>b.getBoundingClientRect().height<40).map(b=>b.className+' '+b.innerText.slice(0,20)+Math.round(b.getBoundingClientRect().height)).slice(0,4)"); ok(f"{c}: fits, buttons large enough {s}", wide() and not s)
+    if part == "6":   # nothing cut off, the keyboard, less motion, the large screen
+        g = page(); T, N, W, L, P, say, F, E = tools(g)
+        for c in "four plan clash under paused streams page plain analyst past long down".split():
+            L(c); cut = E("[...document.querySelectorAll('.side .name > span:nth-of-type(2), .conv h1, .block b, .tab, .six span, .about h2, .up')].filter(e=>e.offsetWidth&&e.scrollWidth>e.clientWidth+1).map(e=>e.textContent)"); ok(f"{c}: no name cut off {cut}", not cut); ok(f"{c}: one amber button at most in a chat", E("S.view")=="now" or N(".btn.yes") <= 1)
+        L("four"); ok("Now: names in the blocks on one line", E("Math.max(...[...document.querySelectorAll('.block b')].map(x=>x.offsetHeight))") < 24); ok("Now: all four in sight still", E("[...document.querySelectorAll('.goal')].pop().getBoundingClientRect().bottom") <= 652)
+        L("plan"); g.keyboard.press("Tab"); L("plan"); g.focus("[data-do='decide:sale:yes']"); g.keyboard.press("Enter"); W(100); ok("answered with the keyboard, it stays on Undo", F() == "undecide:sale"); g.focus("[data-do='agree:sale']"); g.keyboard.down("Enter"); [g.keyboard.down("Enter") for _ in range(5)]; g.keyboard.up("Enter"); W(100); ok("holding Enter agrees once", "0 of 5" in T(".about"))
+        L("under"); ok("opening a chat from the list: ready to type", (P(side("cook")+" button"), F())[1] == "box-cook")
+        h = page(1920, 1080); T, N, W, L, P, say, F, E = tools(h); L("under"); h.hover(side("week")); P(side("week")+" .icon"); ok("a second chat beside it", N(".conv") == 2 and N(".about") == 1 and E("document.documentElement.scrollWidth") <= 1920); P(do("alone")); ok("closed", N(".conv") == 1)
+        r = page(reduced_motion="reduce"); T, N, W, L, P, say, F, E = tools(r); L("begin"); say(); W(2700); ok("less motion: no animations", E("document.getAnimations().filter(a=>a.playState==='running').length") == 0 and N(".about") == 1)
+    b.close()

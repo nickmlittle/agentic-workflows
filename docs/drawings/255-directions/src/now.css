@@ -1,0 +1,55 @@
+
+/* ---- Now: the project once, and each stream's name beside its work ---- */
+.proj { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 0 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.proj > h2 { padding-top: 8px; font-size: 13px; line-height: 21px; font-weight: 400; color: var(--quiet); overflow-wrap: anywhere; }
+.rows { display: grid; gap: 7px; min-width: 0; }
+.now .goal { padding: 0; border: 0; } .now .bar-of { grid-template-columns: 208px minmax(0, 1fr) 104px; gap: 12px; }
+.now .blocks { gap: 7px 8px; } .now .goal, .now .goal.flat { --rise: 0px; }
+/* The three lines left and right of the blocks stand on the blocks' own three lines */
+.stem { min-width: 0; padding-top: 7px; } .stem h3 { height: 21px; margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 21px; font-weight: 650; color: var(--bright); } .stem h3 .link { min-height: 0; padding: 0; line-height: 21px; font-weight: 650; text-align: start; text-decoration-thickness: 1px; }
+.now .thin { min-height: 0; gap: 0; padding: 0; } .now .thin .strips { margin: 8px 0 7px; } .now .thin .of { font-size: 13px; line-height: 18px; gap: 0; white-space: nowrap; color: var(--step); } .now .thin .of svg { margin-inline-start: 5px; } .now .thin.next { padding-top: 28px; align-self: start; } .count { border-radius: 3px; font-variant-numeric: tabular-nums; } .count b { font-weight: 700; color: var(--bright); }
+.stem { position: relative; } .goes { position: absolute; inset: auto 0 auto auto; bottom: auto; top: 48px; padding: 2px 0; font-size: 13px; line-height: 18px; }
+.now .idle { display: block; min-height: 0; padding: 7px 0 0; line-height: 21px; color: var(--quiet); }
+.now .asks { margin-top: 7px; } .now .asked { padding: 7px 12px 7px 14px; } .now .asked h3 { font-size: 14px; } .now .asked .ask { gap: 0 20px; } .now .asked .acts { gap: 8px; } .now .asked .btn { padding-inline: 12px; }
+.now .plan-waits { padding-block: 6px; } .now .asked.over { padding-block: 7px; }
+/* The question the headline led to */
+.asked:has(> .ask:focus), .plan-waits:focus { box-shadow: 0 0 0 2px var(--needs-you); } .asked > .ask:focus { outline: 0; }
+.plan-waits b { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.mine { margin: 0 0 4px; } .mine .link { padding: 0; }
+.block.why { border-color: var(--edge); } .block.why b { color: var(--ink); } .block.why > span:last-child { color: var(--bad); }
+.add { display: inline-flex; align-items: center; gap: 6px; align-self: center; min-height: 28px; padding: 0 8px; border-radius: 6px; color: var(--quiet); white-space: nowrap; } .add svg { width: 12px; height: 12px; } .add:hover { background: var(--hover); color: var(--ink); }
+.phase { font-size: 15px; color: var(--step); }
+@media (min-width: 900px) and (max-width: 1199px) { .proj { grid-template-columns: minmax(0, 1fr); } .proj > h2 { padding: 0 0 2px; } .now .bar-of { grid-template-columns: 176px minmax(0, 1fr) 92px; } }
+@media (min-width: 1600px) { .proj { grid-template-columns: 110px minmax(0, 1fr); gap: 0 20px; padding: 14px 0; } .rows { gap: 14px; } .now .bar-of { grid-template-columns: 260px minmax(0, 1fr) 180px; gap: 20px; } .now .blocks { gap: 10px; } .stem, .proj > h2 { padding-top: 11px; } .stem h3, .stem h3 .link { font-size: 16px; line-height: 23px; } .stem h3 { height: 23px; } .proj > h2 { font-size: 14px; line-height: 23px; } .now .thin .strips { margin: 9px 0 8px; } .now .thin .of { font-size: 14px; } .now .thin.next { padding-top: 34px; } .now .idle { padding-top: 11px; line-height: 23px; } .goes { top: 60px; font-size: 14px; } .now .asked { padding: 10px 16px 11px; } .now .asked h3 { font-size: 15px; } }
+@media (max-width: 899px) {
+  .proj { grid-template-columns: minmax(0, 1fr); padding: 12px 0 18px; } .proj > h2 { padding: 0; } .rows { gap: 22px; } .now .bar-of { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .stem { padding: 0; } .stem h3 { height: auto; font-size: 17px; line-height: 24px; } .stem h3 .link { padding-block: 12px; margin-block: 0; } .now button.thin { min-height: 44px; align-content: center; } .now .thin.next { padding: 0; } .now .idle { padding: 0; } .goes { top: 0; bottom: auto; min-height: 44px; font-size: 15px; } .now .asked .acts { margin-top: 8px; } .now .plan-waits { min-height: 44px; }
+  .now .asked.over { align-content: start; } .talk .acts.part { margin-top: 0; }
+}
+
+/* 267, 5: what landed since you left, over the rows, so that none of them moves */
+button.since { min-height: 28px; border-radius: 5px; } button.since:hover { text-decoration: underline; text-underline-offset: 4px; }
+.since svg { width: 10px; height: 10px; color: var(--quiet); } .since[aria-expanded=true] svg { rotate: 180deg; }
+.landed { position: absolute; top: 100%; left: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 40px; width: max-content; max-width: 100%; max-height: 60dvh; overflow-y: auto; padding: 12px 16px; border: 1px solid var(--edge); border-radius: 8px; background: var(--side); box-shadow: 0 10px 30px #0006; }
+.landed h3 { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; font-size: 14px; } .landed h3 .link { padding: 0; min-height: 0; font-weight: 650; color: var(--bright); } .landed h3 span { font-size: 12px; font-weight: 400; } .landed li { line-height: 22px; }
+@media (max-width: 899px) { .now.page > header { position: relative; } button.since { min-height: 44px; } .landed { flex-direction: column; left: 0; right: 0; width: auto; } .landed h3 .link { min-height: 44px; } }
+
+/* 267, 9: a ticket on a phone is its name and step on one line, with the six parts as a thin strip below */
+@media (max-width: 899px) {
+  .now .block, .about .block { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; min-height: 44px; padding: 7px 10px; }
+  .block > b { grid-area: 1 / 1; min-width: 0; font-size: 15px; } .block > span:last-child { grid-area: 1 / 2; text-align: end; font-size: 13px; }
+  .block > .parts { grid-area: 2 / 1 / 3 / -1; margin: 6px 0 0; } .block .parts i { height: 4px; border-radius: 2px; }
+  .now .blocks { gap: 6px; } .now .bar-of > .asks { margin: 2px 0 0; }
+}
+
+/* 267, 10: only what's stuck, and what asks, has a strong frame */
+.block { border-width: 1px; border-color: var(--edge); }
+.block.stuck { border-width: 1.5px; border-color: var(--bad); }
+.asked.plan-waits.later { border-color: var(--line); background: none; color: var(--step); } .asked.plan-waits.later:hover { border-color: var(--edge); }
+
+/* 267, 18 */
+@media (min-width: 1600px) { .now .asked .ask { grid-template-columns: minmax(0, max-content) auto; justify-content: start; gap: 0 36px; } }
+.now > header > [data-do=review] { margin-inline-start: auto; } .now > header > .landed { margin-inline-start: 0; }
+@media (max-width: 899px) { .now > header > [data-do=review] { margin-inline-start: 0; } }
+.now .thin .of { flex-wrap: wrap; }
+.now .thin .of > .count { margin-inline-end: .3em; }
