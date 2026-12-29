@@ -13,6 +13,25 @@ export const designOf = (set, key) => set.designs.find((one) => one.key === key)
 export const called = (set, one) => (set.designs.length < 2 ? one.name : one.name ? `${one.key}. ${one.name}` : `Design ${one.key}`);
 export const idOf = (set, key) => `${set.id}/${key}`;
 
+/** The work of the designer that's making the next version of this one, if one is. */
+export const making = (tasks, set) => [...tasks].find((one) => one.conversation === set.conversation && one.title === set.name && isDesigner(one) && !OVER.includes(one.state));
+const isDesigner = (task) => task.workflow.every((one) => one.role === 'designer'), OVER = ['done', 'dropped'];
+/** Whether what a note says was dropped can still be picked up there. `set` is the newest version, if there's one. */
+export function canPickUp(note, set, tasks) {
+  if (note.set) return Boolean(set?.dropped);
+  const its = [...tasks].find((one) => one.id === note.task), all = [...tasks].filter((one) => its && one.conversation === its.conversation && one.title === its.title && isDesigner(one));
+  return Boolean(its) && note.version === (set?.version || 0) + 1 && !all.some((one) => one.made > its.made);
+}
+/** The open question that the lead asked about these, by what they're called. What's written beside them answers it. */
+export const askedOf = (list, set) => list.findLast((one) => one.k === 'ask' && one.decision.state === 'open' && one.decision.kind === 'question' && !one.decision.replaces && one.decision.about?.designs === set.name);
+/** What was said about these designs from beside them, since the last version came: the owner's last words there, and what the lead answered. */
+export function talked(list, set, nameOf) {
+  const mine = list.findLastIndex((one) => one.k === 'me' && one.looking && nameOf(one.looking.set) === set.name), came = list.findLastIndex((one) => one.k === 'designs' && nameOf(one.set) === set.name);
+  if (mine < 0 || mine < came) return [];
+  const after = list.slice(mine + 1), end = after.findIndex((one) => one.k === 'me');
+  return [list[mine], ...(end < 0 ? after : after.slice(0, end)).filter((one) => ['lead', 'ask'].includes(one.k))];
+}
+
 /** What a set comes down to: how many there are to try. `bad` is how many don't open. */
 export function toTry(set, bad = 0) {
   const all = set.designs.length, good = all - bad;

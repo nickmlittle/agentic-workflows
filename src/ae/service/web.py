@@ -88,7 +88,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
 }
 POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
-    "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {}),
+    "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {"set": TEXT, "key": TEXT}),
     "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT}),
     "stop": ({"conversation": TEXT}, {}),
     "take_back": ({"entry": TEXT}, {}),
@@ -110,6 +110,8 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "clear": ({"project": TEXT, "ids": TEXTS}, {}),
     "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
+    "drop_designs": ({"set": TEXT}, {}),
+    "pick_up": ({}, {"entry": TEXT, "set": TEXT}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
 }
@@ -201,8 +203,9 @@ class Requests:
         made = self.store.make_project(name, folders, once, known.in_terminal(folders))
         return {**made, "project": known.with_folders([made["project"]])[0][0]}
 
-    def say(self, conversation: str, text: str, once: str) -> dict:
-        entry = self.store.say(conversation, text, once)
+    def say(self, conversation: str, text: str, once: str, set: str = "", key: str = "") -> dict:
+        """With the design that's on the screen as they write it, if one is."""
+        entry = self.store.say(conversation, text, once, {"set": set, "key": key} if set else None)
         self._tell(self.runner.said, conversation)
         return {"entry": entry}
 
@@ -285,6 +288,21 @@ class Requests:
             self._tell(self.runner.unopened, lead)
         return {}
 
+    def drop_designs(self, set: str) -> dict:
+        self.store.designs(set)
+        self.runner.drop_designs(set)
+        return {}
+
+    def pick_up(self, entry: str = "", set: str = "") -> dict:
+        """What a note in the talk says was dropped, or the idea behind these designs."""
+        if set:
+            self.store.designs(set)
+            self.runner.take_up(set)
+        else:
+            self.store.conversation_of(entry)
+            self.runner.pick_up(entry)
+        return {}
+
     def page_of(self, design: Shown) -> bytes:
         return prototypes.read(design) if isinstance(design, prototypes.Place) else designs.read(self.store, *design)
 
@@ -303,7 +321,7 @@ class Requests:
         return {"problem": problem, "address": "" if problem else self.addresses.of(found)}
 
     def shelve(self, project: str, id: str, archived: bool) -> dict:
-        self._prototypes.move(project, id, archived)
+        self._prototypes.move(project, id, archived, lambda set: self.runner.take_up(set))
         return {}
 
     # How long a project's tests take, and what the time of its work goes to.

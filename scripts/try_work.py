@@ -19,8 +19,9 @@ What you type goes to the lead, but for these:
 
     --new        begins with a new made-up project
     --yes        takes the first choice of every question by itself
-    --designs    tells the lead a thought instead, and has a real designer make designs to try. At the end ae is closed
-                 and opened again, to see that they're still there
+    --designs    tells the lead a thought instead, and has a real designer make designs to try. With --yes it
+                 then has them changed, "B, but with how A shows the times", and drops the idea. At the end ae is closed and
+                 opened again, to see that all of it is still there
 """
 
 from __future__ import annotations
@@ -45,6 +46,8 @@ PORT = 8241  # not ae's own
 FIRST = "The next tide is wrong in the afternoon. Please have ticket 1 built."
 THOUGHT = ("I'd like to see today's tides on my phone before I walk the dog. I can't picture it yet, and it could look quite "
            "different ways. Let me try three, please.")
+MIX = "B, but with how A shows the times."
+ENOUGH = "Let's forget the whole idea. I don't need it any more."
 MOST = 45 * 60  # seconds, with `--yes`
 HELD_AT_MOST = 3  # times that `--yes` lets it carry on
 
@@ -130,6 +133,7 @@ class Talk:
         self.workers: dict[str, dict] = {}  # their conversations
         self.shown: set[str] = set()
         self.doing, self.held, self.began = "", 0, time.monotonic()
+        self.looked, self.spoke, self.enough, self.wrong = [], 0.0, 0.0, 0  # with `--designs`
 
     def goes_on(self, repo: Path) -> int:
         state = self.get("state")
@@ -163,11 +167,46 @@ class Talk:
             for one in told["decisions"]:
                 self.show(one)
             tasks = self.get("state")["tasks"]
+            if self.designs and self.enough:
+                if self.get("state")["design_sets"][-1]["dropped"]:
+                    print("ok    the lead dropped the idea on those words")
+                    return self.wrong
+                if time.monotonic() - self.enough > 180:
+                    print("FAIL  the lead didn't drop the idea")
+                    return 1
+                continue
             if tasks and tasks[-1]["state"] in ("done", "dropped") and (tasks[-1]["tidied"] or tasks[-1]["state"] != "done"):
-                return (self.drawn if self.designs else self.ends)(tasks[-1], repo)
+                if not self.designs:
+                    return self.ends(tasks[-1], repo)
+                if not self.again(tasks, repo):
+                    return 1
+                continue
             if self.yes and time.monotonic() - self.began > MOST:
                 print("It took too long.")
                 return 1
+
+    def again(self, tasks: list[dict], repo: Path) -> bool:
+        """What you say of the designs, once: first to change them, then to drop them. Whether it goes on."""
+        if len(tasks) in self.looked:
+            return self.asks_within()
+        self.looked.append(len(tasks))
+        self.wrong |= self.drawn(tasks[-1], repo)
+        sets = self.get("state")["design_sets"]
+        if not sets or not self.yes:
+            return False
+        key = "B" if len(sets[-1]["designs"]) > 1 else "A"
+        words = MIX if len(tasks) == 1 else ENOUGH
+        print(f"\nYou, with design {key} on the screen: {words}", flush=True)
+        self.post("say", conversation=self.lead, text=words, once=words, set=sets[-1]["id"], key=key)
+        self.spoke = time.monotonic()
+        self.enough = self.spoke if words == ENOUGH else 0
+        return True
+
+    def asks_within(self) -> bool:
+        if time.monotonic() - self.spoke < 180:
+            return True
+        print("FAIL  the lead had nothing changed")
+        return False
 
     def once(self, id: str, text: str) -> None:
         if id not in self.shown:
@@ -261,14 +300,19 @@ class Talk:
         state = self.get("state")
         git = lambda *words: subprocess.run(["git", *words], cwd=repo, capture_output=True, text=True).stdout.split()  # noqa: E731
         sets = [one for one in state["design_sets"] if one["task"] == task["id"]]
-        changed = git("diff", "--name-only", f"main...{task['branch']}") if task["branch"] else []
+        version, start = designs.version_of(task["agreed"]), "main"
+        if version > 1:  # its branch goes on from the designs before
+            start = state["tasks"][-2]["branch"]
+            told = task["agreed"]["change"]
+            print(f"\nVersion {version}, from {told['from']}, on: {told['words']}\n  Changes: {told['changes']}\n  Stays: {told['stays']}\n  Not sure: {told['unsure']}")
+        changed = git("diff", "--name-only", start, task["branch"]) if task["branch"] else []
         right = {
             "it's done": task["state"] == "done", "its worktree is gone": task["tidied"] == "yes",
             "there are as many as were asked for": [len(one["designs"]) for one in sets] == [task["agreed"]["count"]],
             "nobody approved any building": not [one for one in state["decisions"] if one["kind"] in ("work", "switch", "merge")],
             "main is as it was": len(git("log", "--format=%h", "main")) == 1,
             "its branch has the drawings and nothing else": sorted(changed) == sorted(
-                f"{task['agreed']['folder']}/{name}" for name in designs.files(task["agreed"]["count"])),
+                f"{task['agreed']['folder']}/{name}" for name in designs.files(task["agreed"]["count"], version)),
         }
         for one in sets:
             print(f"\n{one['name']}. The pick is {one['pick']}: {one['says']}", *(f"  {each['key']}. {each['name']}: {each['line']}" for each in one["designs"]), sep="\n")

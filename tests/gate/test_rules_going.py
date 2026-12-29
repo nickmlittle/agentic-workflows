@@ -526,7 +526,7 @@ def test_what_happened_is_told_however_long_the_title_is():
 
 
 def test_everything_that_the_owner_can_be_asked_about_work_has_words_for_the_lead():
-    assert set(going.ASKED) == {"skip", "merge", "held", "folder", going.MERGED, going.ASKS, going.DESIGNED}
+    assert set(going.ASKED) == {"skip", "merge", "held", "folder", going.MERGED, going.ASKS, going.DESIGNED, going.IDEA_DROPPED, going.PICKED_UP}
 
 
 @pytest.mark.parametrize("kind, held, news", [

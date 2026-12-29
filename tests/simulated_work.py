@@ -166,6 +166,24 @@ class Bench:
         self.task = self.store.ask_for_designs(self.chat, ticket=ticket, title=title, agreed=agreed, agent=DESIGNER)["id"]
         return self.task
 
+    def wants_changed(self, said, name="The gate", start=1, count=1, **more):
+        """The lead has it changed, on what the owner said."""
+        about = {"what": "How the gate looks now.", "changes": "The latch is A's.", "stays": "The rest is B's.", "unsure": "", **more}
+        self.task = self.store.ask_for_change(self.chat, name=name, start=start, said=said, count=count, **about)["id"]
+        return self.task
+
+    def owner_says(self, words):
+        """And the lead has it. It's later than what came before, and what comes next is later still."""
+        a_moment_later()
+        id = self.store.say(self.chat, words, "")["id"]
+        self.store.given(id, self._session())
+        a_moment_later()
+        return id
+
+    def _session(self):
+        its = [one["id"] for one in self.store.state()["sessions"] if one["conversation"] == self.chat]
+        return its[-1] if its else self.store.begin_session(self.chat, "claude")["id"]
+
     @property
     def sets(self):
         return self.store.state()["design_sets"]
@@ -226,7 +244,7 @@ class Bench:
     def draws(self, session, **report):
         """It only writes. ae commits what it drew."""
         agreed = self.at_work.task["agreed"]
-        for file in designs.files(agreed["count"]):
+        for file in designs.files(agreed["count"], designs.version_of(agreed)):
             (session.start.folder / agreed["folder"] / file).write_text(f"{PAGE}<p>{file}</p>\n", encoding="utf-8")
         self.reports(session, drew(agreed["count"], **report))
 

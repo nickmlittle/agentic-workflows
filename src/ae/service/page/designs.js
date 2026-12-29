@@ -2,11 +2,11 @@
 // frame that the browser shuts in, and the page never sends it anything. See docs/designs-shut-in.md.
 
 import * as api from './api.js';
-import { $, button, fresher, h, marked, prose, redraw, remember, remembered, say, small, ui } from './kit.js';
+import { $, button, draft, drafts, fresher, h, marked, prose, redraw, remember, remembered, say, small, spin, ui } from './kit.js';
 import { many } from './rules.js';
 import * as rules from './design-rules.js';
 import { olds } from './prototypes.js';
-import { fact, facts, sec } from './work.js';
+import { changeOf, fact, facts, sec } from './work.js';
 
 const SILENT = 10000; // ms without a word, after which it counts as not opened
 const RETRY = 1500; // ms, as for the page itself
@@ -150,6 +150,31 @@ export function draw(it) {
   });
   return h('div', { class: 'ask' }, marked('·', '', head, h('div', { class: 'body' }, h('ul', { class: `trio n${list.length}` }, list), set.says && prose(set.says), h('p', { class: 'muted' }, `No agent has seen ${several ? 'them' : 'it'}. On this laptop you look yourself.`))));
 }
+/** A note about them, in the talk. It's drawn again once what it says can no longer be done. */
+export const sigOfNote = (it) => { const set = setOf(it.set); return [canPickUp(it), set?.name]; };
+const canPickUp = (it) => { const its = page.kept.tasks.get(it.task), set = setOf(it.set) || (its && sets().find((one) => one.conversation === its.conversation && one.name === its.title)); return it.k === 'dropped' && rules.canPickUp(it, set && newestOf(set), page.kept.tasks.values()) && !after(it); };
+/** Whether the idea was dropped once more since. Then that note is the one with the button. */
+const after = (it) => { const set = setOf(it.set); return Boolean(set) && page.look(set.conversation).entries.some((one) => one.place > it.place && one.data?.how === 'dropped' && setOf(one.design_set)?.name === set.name); };
+const pickUp = (given) => page.tell('pick_up', given);
+export function drawDropped(it) {
+  const set = setOf(it.set), name = set?.name || it.name, folder = set?.designs[0].file.replace(/\/[^/]*$/, ''), only = !set && it.version > 1, who = it.by === 'lead' ? 'The lead dropped' : 'You dropped';
+  return marked('-', '', h('div', { class: 'note' }, only ? `You left version ${it.version} of "${name}". The earlier ones stay.` : `${who} "${name}"${it.on ? `, as you wrote: "${it.on.length > 80 ? `${it.on.slice(0, 80).trim()}…` : it.on}"` : ''}. Nothing was built.`, folder && [' The designs stay in ', h('code', {}, folder), '.'],
+    canPickUp(it) && button(only ? 'Make it after all' : 'Pick it up again', () => pickUp({ entry: it.id }), 'plain', { 'data-f': `pick${it.id}` })));
+}
+export function drawPicked(it) { return marked('·', '', h('div', { class: 'note' }, `You picked "${setOf(it.set)?.name}" up again. ${it.version ? `Version ${it.version}, which was being made, is begun again.` : 'It\'s just as you left it.'}`)); }
+export function drawShown(it) {
+  const set = setOf(it.set), one = set && rules.designOf(set, it.key);
+  return set ? marked('·', '', h('div', { class: 'note' }, `Back to version ${set.version} of "${set.name}"${set.designs.length > 1 && it.key ? `, ${rules.called(set, one)}` : `: ${rules.letters(set)}`}. The later ones stay.`, button('Open it', () => page.goDesign({ set: set.id, key: one.key }), 'plain', { 'data-f': `back${it.id}` }))) : h('div');
+}
+/** The lead put a version in the talk again. If they're at these designs just now, it's on their screen at once: they asked for it there. */
+export function wentBack(entries) {
+  const at = ui.design && setOf(ui.design.set), one = entries.findLast((each) => each.data?.how === 'shown' && at && setOf(each.design_set)?.name === at.name && each.conversation === at.conversation);
+  if (!one) return;
+  if (drafts[draftOf(at)]) offered = { set: one.design_set, key: one.data.key }; // they're writing about this one, so it stays
+  else { offered = null; show(one.data.key, one.design_set); }
+}
+let offered = null;
+
 /** What the cards say now, in place: drawing one again would open its design again. */
 function drawCards() {
   for (const [holder, card] of cards) {
@@ -227,22 +252,84 @@ function tick(set, one, i) {
 }
 /** One that ae doesn't keep. Nobody wrote down what's good about it, or what to look at. */
 const drawBefore = (set, one) => [h('p', { class: 'muted' }, `${set.why}.`), h('p', { class: 'muted' }, 'It\'s from the project itself: ', h('code', {}, one.file), `, as commit ${one.sha.slice(0, 7)} has it. It's shown without the files beside it. What you do in it isn't kept, and changes nothing.`)];
+/** Making another version, dropping the idea and saying what's wrong are for designs that a designer made. */
+const ours = (set) => !set.before && Boolean(set.task);
+const makingOf = (set) => (ours(set) ? rules.making(page.kept.tasks.values(), set) : null);
+const versionOf = (task) => task.agreed.change?.version || 1;
+const talkedOf = (set) => (ours(set) ? rules.talked(page.look(set.conversation).list, set, (id) => setOf(id)?.name) : []);
+const waitsOf = (set) => (ours(set) ? page.look(set.conversation).queue.filter((one) => setOf(one.data.looking?.set)?.name === set.name) : []);
+const isDropped = (set) => ours(set) && Boolean(newestOf(set).dropped);
+const openAsk = (set) => (ours(set) ? rules.askedOf(page.look(set.conversation).list, set) : null);
+/** Whether something they sent from here isn't answered yet. The same can't be sent twice by its button then. */
+let sending = false, sent = { id: '', to: '' };
+const busy = (set) => sending || waitsOf(set).length > 0 || (Boolean(sent.id) && sent.to === set.conversation && !page.look(set.conversation).entries.some((one) => one.id === sent.id)) || (talkedOf(set).length > 0 && page.look(set.conversation).working);
+/** Who dropped it, as the talk has it. */
+function whoDropped(set) {
+  const note = page.look(set.conversation).entries.findLast((one) => one.data?.how === 'dropped' && setOf(one.design_set)?.name === set.name);
+  return note ? `${note.by === 'lead' ? 'The lead' : 'You'} dropped this idea` : 'This idea was dropped';
+}
+/** What they last said about it from here, and what came of it. An open question can be answered here too. */
+function drawTalked(set) {
+  const asks = openAsk(set), found = talkedOf(set), said = asks && !found.some((one) => one.k === 'ask' && one.decision.id === asks.decision.id) ? [...found, asks] : found, queue = waitsOf(set), p = page.look(set.conversation);
+  if (!said.length && !queue.length) return null;
+  return h('section', { class: 'talked' }, said.map((it) => page.draw(it, p)), asks && h('p', { class: 'muted or' }, 'Or write it below.'), queue.map((one) => h('p', { class: 'muted' }, `> ${one.text}`)), !p.asks && (queue.length > 0 || p.working) && h('p', { class: 'muted' }, spin(), queue.length ? ' On its way to the lead' : ' The lead is at it'));
+}
+function drawStands(set) {
+  const last = newestOf(set), making = makingOf(set);
+  if (isDropped(set)) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, whoDropped(set))), prose('Nothing was built. You can still try the designs.'), button('Pick it up again', () => pickUp({ set: last.id }), 'plain', { 'data-f': 'pickup' }));
+  if (making) return h('div', { class: 'stand' }, h('p', {}, !making.held && [spin(), ' '], h('b', {}, `Version ${versionOf(making)} is ${making.held ? 'stopped' : 'being made'}`)), h('p', { class: 'muted' }, 'Go on trying this one meanwhile. It stays.'), making.held && button('See what stopped it', () => page.goDesk({ what: 'work', task: making.id, stage: '' }), 'plain', { 'data-f': 'stopped' }));
+  if (offered && offered.set !== set.id && setOf(offered.set)?.name === set.name && setOf(offered.set).conversation === set.conversation) return h('div', { class: 'stand' }, h('p', {}, h('b', {}, `The lead went back to version ${setOf(offered.set).version}`)), button(`See version ${setOf(offered.set).version}`, () => { const to = offered; offered = null; show(to.key, to.set); }, 'plain', { 'data-f': 'offered' }));
+  return last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(rules.designOf(last, ui.design.key).key, last.id)));
+}
+const isReady = (set) => ours(set) && !isDropped(set) && !makingOf(set);
 function drawAbout(set, one) {
-  const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
+  const wrong = wrongWith(set, one.key), talked = drawTalked(set), change = page.kept.tasks.get(set.task)?.agreed.change, two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
   const goOn = !others ? '' : ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.`;
-  return [last !== set && h('div', { class: 'stand' }, h('p', {}, h('b', {}, `This is version ${set.version}`), `. Version ${last.version} is ready.`), button(`See version ${last.version}`, () => show(one.key, last.id))),
+  return [drawStands(set), talked, !talked && change && h('section', { class: 'talked' }, changeOf(change)),
     h('h3', { class: 'head' }, rules.called(set, one), set.pick === one.key && h('span', { class: 'tag' }, 'the lead\'s pick')),
     (wrong || one.line) && prose(wrong ? `It doesn't open.${goOn}` : one.line),
     set.before ? drawBefore(set, one) : facts(fact('+', '', h('span', { class: 'unseen' }, 'Good: '), one.good), fact('−', '', h('span', { class: 'unseen' }, 'Bad: '), one.bad)),
     set.says && (!set.pick || set.pick === one.key) && h('p', { class: 'muted' }, `The lead: "${set.says}"`),
     two && h('p', { class: 'muted' }, 'About the others: ', set.designs.filter((each) => each !== one).map((each) => [button(rules.called(set, each), () => show(each.key)), ' '])),
     set.before ? went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.') : h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), h('ul', { class: 'sets' }, one.look.map((_, i) => tick(set, one, i))), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.')),
-    !set.before && sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`))];
+    !set.before && sec('Made with', h('p', { class: 'muted' }, `${projectOf(set)}'s own colours and type.`)),
+    isReady(set) && h('p', { class: 'muted more_' }, !busy(set) && button(several(set) ? 'Show me three others' : 'Show me three', () => tellLead(several(set) ? 'Show me three others' : 'Show me three'), 'plain', { 'data-f': 'three' }), button('Drop the idea', async () => { if (await page.tell('drop_designs', { set: set.id })) { view.sheet = true; page.changed(); $('about').scrollTop = 0; $('about').querySelector('[data-f="pickup"]')?.focus(); } }, 'plain', { 'data-f': 'dropidea' }))];
+}
+const several = (set) => set.designs.length > 1;
+/** Sends the lead what they wrote or pressed here, with which design is on the screen. What's in the way stands under the line. */
+let wrongSaid = '';
+async function tellLead(words, typed = false) {
+  const { set, one } = now(), asks = typed && openAsk(set);
+  if (sending) return false;
+  const looking = (typed && wroteAt.get(draftOf(set))) || { set: set.id, key: one.key }, same = [set.conversation, words, looking.set, looking.key].join('\n');
+  if (tried.same !== same) tried = { same, once: crypto.randomUUID() }; // once more, if it isn't known whether it came
+  sending = true; sent = { id: '', to: '' };
+  try {
+    if (asks) wrongSaid = await page.answer(asks.decision, null, words) ? '' : ui.hint || 'It isn\'t sent yet. Press Enter once more.';
+    else wrongSaid = await page.sendFrom(set.conversation, words, looking, tried.once, (id) => { sent = { id: id || '', to: set.conversation }; tried = {}; });
+  } finally { sending = false; }
+  ui.hint = '';
+  if (!wrongSaid) view.sheet = true; // or on a phone nothing would show that it's sent
+  page.changed();
+  if (!wrongSaid) $('about').scrollTop = 0;
+  return !wrongSaid;
+}
+/** Which design was there as they wrote what's in the line, by its draft: they can look at another before they send it. */
+const wroteAt = new Map();
+let tried = {};
+const draftOf = (set) => `try:${set.conversation}:${set.name}`;
+const grow = () => { const box = $('tsay'); box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; };
+function drawLine(set) {
+  const can = ours(set) && !isDropped(set), box = $('tsay'), kept = drafts[draftOf(set)] || '';
+  $('tline').hidden = !can; $('thint').hidden = !can || !wrongSaid; $('thint').textContent = wrongSaid;
+  box.placeholder = several(set) ? 'Such as: B, but with A\'s list' : 'Say what you\'d change';
+  if (box.value !== kept) { box.value = kept; grow(); }
 }
 const projectOf = (set) => { const chat = page.kept.conversations.get(set.conversation); return page.kept.projects.get(chat?.project)?.name || 'The project'; };
 function drawDock(set, one) {
-  if (!small.matches && !beside(set)) return null; // it stands beside the design
-  return [h('p', { class: 'muted' }, set.before ? `${set.why}.` : `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' })];
+  const none = isReady(set) && several(set) && newestOf(set) === set && !openAsk(set) && !busy(set) && button('None of these', () => tellLead('None of these'), 'solid', { 'data-f': 'none' });
+  if (!small.matches && !beside(set)) return none ? [none] : null; // the rest stands beside the design
+  return [h('p', { class: 'muted' }, set.before ? `${set.why}.` : isDropped(set) || makingOf(set) ? `${isDropped(set) ? whoDropped(set) : stateOf(set)}.` : `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' }), none];
 }
 
 /** How large each one is. Its frame has the width of a phone or laptop, and is made smaller to fit. */
@@ -259,16 +346,22 @@ function fit() {
   }
   if (ui.design && $('tiny')) $('tiny').textContent = `Shown at ${Math.round(by * 100)}% of laptop size: for the overall look, not for reading.`;
 }
+/** How it stands, in a few words. */
+function stateOf(set) {
+  const making = makingOf(set);
+  return isDropped(set) ? 'Dropped' : making ? `Version ${versionOf(making)} is ${making.held ? 'stopped' : 'being made'}` : toTry(set);
+}
 function drawTrying() {
   const { set, one } = now(), two = beside(set), el = $('trying');
   for (const [name, value] of Object.entries({ way: two ? '2' : '1', whole: String(view.whole && !small.matches), sheet: String(view.sheet) })) el.dataset[name] = value;
-  $('tryrips').hidden = !page.rips(page.kept.conversations.get(set.conversation)?.project); $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = toTry(set);
-  const wrongs = set.designs.map((each) => wrongWith(set, each.key)), sig = [set.id, one.key, wrongs, newestOf(set).id, view, wide.matches, small.matches];
+  $('tryrips').hidden = !page.rips(page.kept.conversations.get(set.conversation)?.project); $('tryname').textContent = set.name; $('tryof').textContent = projectOf(set); $('trystate').textContent = stateOf(set);
+  const wrongs = set.designs.map((each) => wrongWith(set, each.key)), making = makingOf(set), sig = [set.id, one.key, wrongs, newestOf(set).id, isDropped(set), making && [making.id, making.held], view, wide.matches, small.matches, offered, ours(set) && busy(set), isDropped(set) && whoDropped(set)], p = ours(set) && page.look(set.conversation);
   if (fresher('tools', sig)) redraw($('tools'), drawTools(set, one));
   drawStage(set, one);
   drawWrong(set);
-  if (fresher('about', [sig, looked[rules.idOf(set, one.key)], verdicts.get(rules.idOf(set, one.key)), projectOf(set)])) redraw($('about'), drawAbout(set, one));
-  if (fresher('sdock', [sig])) { const dock = drawDock(set, one); redraw($('sdo'), dock); $('sdock').hidden = !dock; }
+  if (fresher('about', [sig, looked[rules.idOf(set, one.key)], verdicts.get(rules.idOf(set, one.key)), projectOf(set), p && [talkedOf(set), waitsOf(set), p.working, p.asks?.id, ui.own, p.asks && [...ui.ticked.get(p.asks.decision?.id) || []]]])) redraw($('about'), drawAbout(set, one));
+  if (fresher('sdock', [sig, p && p.asks?.id])) { const dock = drawDock(set, one); redraw($('sdo'), dock); $('sdo').hidden = !dock; $('sdock').hidden = !dock && !(ours(set) && !isDropped(set)); }
+  drawLine(set);
   fit();
 }
 
@@ -286,7 +379,7 @@ export function follow(all) {
   if (all && !ui.down) for (const { holder, set, one, thumb, how } of [...lives.values()]) if (how === 'down') mount(holder, set, one, thumb);
 }
 
-const leave = () => { const { set } = now(), id = `d${set.id}`, { key, list } = ui.design; view.whole = false; page.go(set.conversation); (page.backTo(set, list) || document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
+const leave = () => { wrongSaid = ''; offered = null; const { set } = now(), id = `d${set.id}`, { key, list } = ui.design; view.whole = false; page.go(set.conversation); (page.backTo(set, list) || document.querySelector(`[data-f="${id}${key}"]`) || document.querySelector(`[data-f="${id}"]`))?.focus(); };
 /** Escape: out of the whole window first, and then back to the talk. A design has the keys while it's used. */
 export function key(e) {
   if (e.key !== 'Escape' || document.activeElement?.tagName === 'SELECT') return;
@@ -298,6 +391,16 @@ export function clear() { for (const id of [...verdicts.keys()]) if (!untold.has
 export function begin(its) {
   page = its;
   $('tryback').onclick = leave;
+  $('tsay').oninput = () => { const at = now(); draft(draftOf(at.set), $('tsay').value); wroteAt.set(draftOf(at.set), { set: at.set.id, key: at.one.key }); wrongSaid = ''; $('thint').hidden = true; grow(); };
+  $('tsay').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('tline').requestSubmit(); } };
+  $('tline').onsubmit = async (e) => {
+    e.preventDefault();
+    const words = $('tsay').value, key = draftOf(now().set);
+    if (!words.trim()) return;
+    if (!await tellLead(words, true)) return; // it stays in the line, and in what's kept if the page is closed meanwhile
+    draft(key, (drafts[key] || '').startsWith(words) ? drafts[key].slice(words.length).trimStart() : drafts[key]); wroteAt.delete(key);
+    if (ui.design) drawTrying();
+  };
   addEventListener('message', hear);
   addEventListener('blur', (e) => { keepKeys(e); setTimeout(keepKeys, 0, e); }); // at once, and again as a browser may only then say who has it
   document.addEventListener('focusin', keepKeys);

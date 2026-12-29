@@ -217,15 +217,31 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
 
 def _asked_to_design(work: Work, given: Mapping[str, Any]) -> list[str]:
     asked, ticket = given["agreed"], work.task["ticket"]
-    files = [f"{asked['folder']}/{file}" for file in designs.files(asked["count"])]
+    change, version = asked.get("change"), designs.version_of(asked)
+    files = [f"{asked['folder']}/{file}" for file in designs.files(asked["count"], version)]
+    nothing_else = "The folder is there. Nothing else goes in it." if version == 1 else (
+        "Nothing else in the folder is added or changed: the earlier versions stay just as they are, or nothing is taken.")
     return [
         f"What it's about: {work.task['title']}{f', for ticket {ticket}' if ticket else ''}.\n\n{asked['what'].strip()}",
-        *([_listed("The owner added, and it counts as much:", given["words"])] if given["words"] else []),
-        f"Make one design, in the file `{files[0]}`. The folder is there. Nothing else goes in it." if len(files) == 1 else
-        f"Make {COUNTED[len(files)]} designs that really differ, each in a file of its own. The folder is there. Nothing else goes in it.\n"
+        *([_listed("The owner added, and it counts as much:", [*given["words"], *asked.get("told", ())])] if given["words"] or asked.get("told") else []),
+        *(_asked_to_change(change) if change else []),
+        f"Make one design, in the file `{files[0]}`. {nothing_else}" if len(files) == 1 else
+        f"Make {COUNTED[len(files)]} designs that really differ, each in a file of its own. {nothing_else}\n"
         + "\n".join(f"- {key}: `{file}`" for key, file in zip(designs.KEYS, files)),
         *([f"Someone began on this before you. How that ended: {given['before']} Look at what's there first. It's yours now: "
            "keep what's good, or write it anew."] if given.get("before") else []),
+    ]
+
+
+def _asked_to_change(change: Mapping[str, Any]) -> list[str]:
+    """What's different from the version it begins from. The lead said this, and the owner's own words are beside it."""
+    begins = "\n".join(f"- {one['key']}, {one['name']}: `{one['file']}`" for one in change["begins"])
+    return [
+        f"This is version {change['version']}. It begins from version {change['from']}, which is there to read:\n{begins}",
+        "\n".join([
+            f"The owner's own words for it: “{change['words']}”", f"What changes: {change['changes']}", f"What stays: {change['stays']}",
+            *([f"What the lead isn't sure of: {change['unsure']}"] if change["unsure"] else [])]),
+        "Take what stays from those files as it is, in how it looks and what it does. Change what's said here, and nothing besides.",
     ]
 
 
@@ -503,14 +519,20 @@ NEXT = {
 def in_a_line(work: Work) -> str:
     """One piece of work, as in a list."""
     ticket = f"ticket {work.task['ticket']}" if work.task["ticket"] else ""
-    what = ", ".join(filter(None, ("designs to try" if workflow.is_design(work.task) else "", ticket)))
+    what = ", ".join(filter(None, (_designs_to_try(work.task), ticket)))
     return f"- {_short(work.task['id'])} {work.task['title']} ({what}): {_now(work)}"
+
+
+def _designs_to_try(task: Row) -> str:
+    version = designs.version_of(task["agreed"]) if workflow.is_design(task) else 0
+    return f"designs to try, version {version}" if version > 1 else "designs to try" if version else ""
 
 
 def _now(work: Work) -> str:
     task, design = work.task, workflow.is_design(work.task)
     if task["state"] == workflow.DONE and design:
-        return "done, and shown in the talk. Nothing was built"
+        return "done, and shown in the talk. Nothing was built" + (
+            ". The idea was dropped since, so don't bring it up unless the owner does" if work.idea_dropped else "")
     if task["state"] == workflow.DONE:
         return "done and merged" + (". It merged by itself, as the owner let her rip" if workflow.merged_by_itself(work) else "")
     if task["state"] == workflow.DROPPED:
@@ -536,12 +558,17 @@ def _now(work: Work) -> str:
 STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page says it to them
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"
+IDEA_DROPPED, PICKED_UP = "dropped", "picked"  # by the owner's own press
 ASKED = {
     MERGE: "The owner is asked whether it may be merged.", SKIP: "The owner is asked whether that may be skipped.",
     HELD: "The owner is asked what should happen.", FOLDER: "The owner is asked what should happen to its folder.",
     ASKS: "The agent that's at it asks the owner something.", MERGED: "It's merged.",
     DESIGNED: "They're in this talk now, for the owner to try. The page shows what each is called, the pick and what to look at "
               "first. No agent has seen them. `work` has what each one is.",
+    IDEA_DROPPED: "The owner dropped this idea themselves, with the button. Nothing comes of it, and the designs stay. Do nothing for it, and "
+                  "don't ask why.",
+    PICKED_UP: "The owner had dropped this idea, and picked it up again just now. The designs are as they were, and a version "
+               "that was being made when it was dropped is begun again by itself.",
 }
 
 
@@ -577,7 +604,7 @@ def _happened(what: str, unopened: Sequence[tuple[str, str]]) -> str:
         return ASKED[DESIGNED]
     each = [f"{_in_one_line(name)}{f' (it says: “{_as_its_word(words)}”)' if words.strip() else ''}" for name, words in unopened]
     return (f"{ASKED[DESIGNED]} {'This one doesn' if len(each) == 1 else 'These don'}'t open on the owner's page: {'; '.join(each)}. "
-            "The owner sees that too. Ask the owner whether they want it made anew. If so, it gets another name.")
+            "The owner sees that too. Ask the owner whether they want it made anew. If so, use `change_designs` on their answer: that's the next version.")
 
 
 def _as_its_word(text: str) -> str:
@@ -640,7 +667,9 @@ def _folder_described(work: Work) -> list[str]:
 def _designs_described(work: Work) -> list[str]:
     asked, report = work.task["agreed"], next(
         (one["said"] for one in reversed(work.attempts) if isinstance(one["said"], Mapping) and one["said"].get("designs")), None)
+    change = asked.get("change")
     parts = [f"What the designer was asked for, as {COUNTED[asked['count']]} to try: {asked['what']}",
+             *(_asked_to_change(change)[:2] if change else []),
              _listed("The stages:", [_stage(work, one) for one in work.stages])]
     if work.task["state"] == workflow.DONE and report:
         parts += [

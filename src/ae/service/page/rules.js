@@ -13,9 +13,12 @@ export const waiting = (entries) => entries.filter((one) => one.state === 'waiti
 
 /** What's in the way of this conversation now, if anything is. */
 export function trouble(entries) {
-  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set);
+  const last = entries.findLast((one) => one.kind === 'note' && !one.session && !one.design_set && !NOTED[one.data.how]);
   return last && TROUBLES.includes(last.data.how) && !last.data.over ? { how: last.data.how, text: last.text, until: last.data.until } : null;
 }
+
+/** What a note says of designs besides that they're there. */
+const NOTED = { shown: 'shown', dropped: 'dropped', 'picked up': 'picked' };
 
 /** What to draw, in order. Actions that follow each other are one line. */
 export function items(entries, decisions, working = false) {
@@ -23,7 +26,7 @@ export function items(entries, decisions, working = false) {
   for (const one of entries) {
     if (one.state === 'waiting' || one.data.how === TAKEN_BACK) continue;
     const base = { id: one.id, at: Date.parse(one.made), place: one.place };
-    if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going' });
+    if (one.kind === 'message') list.push({ ...base, k: one.by === 'owner' ? 'me' : 'lead', text: one.text, live: one.state === 'going', ...(one.data.looking && { looking: one.data.looking }) });
     else if (one.kind === 'activity') {
       const step = { what: one.data.what, about: one.text, out: one.data.output || '', kept: one.data.kept || '', state: one.state, at: base.at };
       const before = list.at(-1);
@@ -34,7 +37,8 @@ export function items(entries, decisions, working = false) {
       if (before?.decision.state === 'withdrawn' && sameProposal(before.decision, decision)) before.decision = decision;
       else if (decision) list.push({ ...base, k: { tickets: 'set', said: 'kept', work: 'work' }[decision.kind] || 'ask', decision });
       if (decision?.kind === 'work' && list.at(-1)?.decision === decision) proposed.set(decision.task, list.at(-1));
-    } else if (one.design_set) list.push({ ...base, k: 'designs', set: one.design_set });
+    } else if (NOTED[one.data.how] && (one.design_set || one.data.task)) list.push({ ...base, k: NOTED[one.data.how], set: one.design_set, by: one.by, ...one.data });
+    else if (one.design_set) list.push({ ...base, k: 'designs', set: one.design_set });
     else if (one.data.how === 'asked') list.push({ ...base, k: 'asked', text: one.text });
     else if (one.data.how === 'fresh') list.push({ ...base, k: 'fresh', told: one.data.told || '' });
     else if (one.session || one.data.how === LIMIT) {
@@ -122,8 +126,8 @@ export function tried({ about, outcome }) {
   return how.state === 'failed' && how.anyway ? 'anyway' : how.state || 'going';
 }
 
-export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', starts: 'Asking a designer for', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', starts: 'Designs', offers: 'Asked', notes: 'Notes', work: 'Work', ticks: 'Ticked', other: 'Used' };
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', starts: 'Asking a designer for', shows: 'Going back in', drops: 'Dropping', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', starts: 'Designs', shows: 'Shown again', drops: 'Dropped', offers: 'Asked', notes: 'Notes', work: 'Work', ticks: 'Ticked', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(all) {
@@ -142,6 +146,8 @@ export function sumUp(all) {
   if (count('writes')) words.push('wrote down what you agreed');
   if (count('proposes')) words.push('wrote up a proposal');
   if (count('starts')) words.push('asked a designer');
+  if (count('shows')) words.push('went back to a design');
+  if (count('drops')) words.push('dropped an idea');
   if (count('notes')) words.push('changed the project\'s notes');
   if (count('work')) words.push('looked at the work');
   if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);

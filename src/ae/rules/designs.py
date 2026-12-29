@@ -8,25 +8,52 @@ from typing import Any, Mapping, Sequence
 Row = dict[str, Any]
 
 KEYS = ("A", "B", "C")
-LONGEST = {"name": 80, "line": 200, "good": 300, "bad": 300, "look": 160, "says": 1_000, "file": 300}  # letters
+LONGEST = {"name": 80, "line": 200, "good": 300, "bad": 300, "look": 160, "says": 1_000, "file": 300,
+           "changes": 300, "stays": 300, "unsure": 300}  # letters
 MOST_TO_LOOK_AT = 5
 NEWEST = 9_999  # versions
 FIELDS = ("key", "name", "line", "good", "bad", "look", "file")
 BIGGEST = 5_000_000  # bytes of one design's file
 WORDS = 300  # letters of what's kept about one that doesn't open
+# What a note in the talk says of a set besides that it's there: that a version is shown again, that the idea was dropped, or
+# that it was picked up again. They say nothing of what's in the way of the lead.
+SHOWN, DROPPED, PICKED_UP = "shown", "dropped", "picked up"
+NOTED = (SHOWN, DROPPED, PICKED_UP)
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 TAG = re.compile(r"<[a-zA-Z]")
 
 
-def files(count: int) -> tuple[str, ...]:
-    """What a designer calls its files: one, or one for each of several. They're the first version, and never change."""
-    return ("v1.html",) if count == 1 else tuple(f"v1{key.lower()}.html" for key in KEYS[:count])
+def files(count: int, version: int = 1) -> tuple[str, ...]:
+    """What a designer calls its files: one, or one for each of several. Each version has its own, and they never change."""
+    return (f"v{version}.html",) if count == 1 else tuple(f"v{version}{key.lower()}.html" for key in KEYS[:count])
 
 
-def of_report(made: Sequence[Mapping[str, Any]], folder: str) -> list[Row]:
+def version_of(agreed: Mapping[str, Any]) -> int:
+    """Which version a designer was asked for. The first one changes nothing that there is."""
+    return (agreed.get("change") or {}).get("version", 1)
+
+
+def why_not_changed(changes: Any, stays: Any, unsure: Any) -> str:
+    """What's missing in what the owner is told of a new version."""
+    return (_why_not_a_line(changes, "What changes", LONGEST["changes"]) or _why_not_a_line(stays, "What stays", LONGEST["stays"])
+            or (_why_not_a_line(unsure, "What you're not sure of", LONGEST["unsure"]) if unsure else ""))
+
+
+def why_not_on(said: Row, version: int, begun: str, dropped: str = "", picked_up: str = "", unread: Sequence[str] = ()) -> str:
+    """Why these words of the owner's can't be for what's asked now. They were heard already when that version was begun, or
+    before they last decided something about it. So a lead can't go on with a design by itself, nor twice on one message.
+    Those in `unread` had been written by then, but no lead had them yet."""
+    if said["made"] <= begun and said["id"] not in unread:
+        return f"The owner wrote that before version {version} was begun, so it can have been for that one. Ask them what they want now."
+    if said["made"] <= dropped:
+        return "The owner wrote that before this idea was dropped. Ask them whether they want it after all."
+    return "The owner wrote that before they picked it up again, so it counts no more. Ask them." if said["made"] <= picked_up else ""
+
+
+def of_report(made: Sequence[Mapping[str, Any]], folder: str, version: int = 1) -> list[Row]:
     """A designer's designs as `why_not` wants them. Their keys and files are up to ae."""
     return [{**{name: one[name] for name in FIELDS if name not in ("key", "file")}, "key": key, "file": f"{folder}/{file}",
-             "name": _without_key(one["name"], key)} for key, file, one in zip(KEYS, files(len(made)), made)]
+             "name": _without_key(one["name"], key)} for key, file, one in zip(KEYS, files(len(made), version), made)]
 
 
 def _without_key(name: Any, key: str) -> Any:

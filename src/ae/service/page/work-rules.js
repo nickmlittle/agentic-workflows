@@ -31,7 +31,7 @@ export function nameOf(name) {
 }
 /** Whether it only makes designs to try. Nothing is built in it, so it has no yes, no tests and no merge. */
 export const isDesign = (work) => work.stages.every((one) => one.plan.role === 'designer');
-export const makes = (work) => `A designer makes ${work.task.agreed.count === 1 ? 'one' : NUMBERS[work.task.agreed.count]} to try`;
+export const makes = ({ task: { agreed: { count, change } } }) => (change && count === 1 ? `A designer makes version ${change.version}` : `A designer makes ${change ? `version ${change.version}, with ` : ''}${count === 1 ? 'one' : NUMBERS[count]} to try`);
 export const over = (work) => ['done', 'dropped'].includes(work.task.state);
 export const isOver = (stage) => ['done', 'skipped'].includes(stage.state);
 /** The stage it's at. Once all are over, the last. */
@@ -616,7 +616,7 @@ export function result(decision, work) {
     return { no: 'Not merged. It waits, and nothing is thrown away.', round: 'Not merged yet. A new reviewer reads it first, and then you\'re asked again.', first: 'Not merged. What you wrote comes first, and then you\'re asked again.' }[id] || 'Not merged.';
   }
   if (kind === 'folder') return id === 'keep' ? 'You kept it, and its branch.' : 'You had it deleted.';
-  if (id === 'drop') return work && isDesign(work) ? 'You dropped the idea. Nothing was built.' : 'Stopped. Nothing is merged, and its files are kept.';
+  if (id === 'drop') return work && isDesign(work) ? (work.task.agreed.change ? `You left version ${work.task.agreed.change.version}. The earlier ones stay.` : 'You dropped the idea. Nothing was built.') : 'Stopped. Nothing is merged, and its files are kept.';
   if (id === 'again') return decision.words ? 'It has what you wrote, and tries once more.' : 'It goes on.';
   if (id === 'network') return 'This work may use the network from now on. It goes on where it was.';
   if (id?.startsWith('use ')) return `${TOOL[id.slice(4)] || id.slice(4)} goes on with it, as you chose.`;

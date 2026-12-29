@@ -73,6 +73,15 @@ class StandIn(service.Runner):
     def drop(self, task, why=""):
         self._note("drop", task, why)
 
+    def drop_designs(self, set):
+        self._note("drop_designs", set)
+
+    def take_up(self, set):
+        self._note("take_up", set)
+
+    def pick_up(self, entry):
+        self._note("pick_up", entry)
+
     def use(self, task, role, tool, model="", effort=""):
         self._note("use", task, role, tool, model, effort)
 
@@ -209,6 +218,8 @@ EVERY_REQUEST = [
     ("POST", "clear", {"project": "{project}", "ids": []}),
     ("POST", "test_limit", {"project": "{project}", "seconds": 60}),
     ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
+    ("POST", "drop_designs", {"set": "{set}"}),
+    ("POST", "pick_up", {"entry": "{entry}"}),
     ("GET", "settings", None),
     ("GET", "project_settings?project={project}", None),
     ("POST", "save_settings", {"mark": "", "changed": {"agents_at_once": "2"}}),
@@ -935,7 +946,7 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     task = propose(served, chat)
     status, told = api(served, f"work?id={task}")
     assert status == 200 and told["work"]["task"]["title"] == "The gate"
-    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "rips"}
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "rips", "idea_dropped"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
     assert api(served, "work?id=nothing")[0] == 400

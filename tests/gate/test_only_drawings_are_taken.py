@@ -38,16 +38,22 @@ class Place:
     def head(self):
         return self.git("rev-parse", "HEAD")
 
-    def draws(self, count=1):
-        for file in drawn.make_room(self.tree, FOLDER, count):
+    def draws(self, count=1, version=1):
+        for file in drawn.make_room(self.tree, FOLDER, count, version, self.base):
             file.write_bytes(page(file.stem).encode())
 
-    def takes(self, count=1):
-        return drawn.commit(self.main, self.tree, BRANCH, self.base, FOLDER, count)
+    def takes(self, count=1, version=1):
+        return drawn.commit(self.main, self.tree, BRANCH, self.base, FOLDER, count, version)
 
-    def refuses(self, *words, count=1):
+    def has_three(self):
+        """There's a first version of three, and what comes next begins from its commit."""
+        self.draws(3)
+        assert self.takes(3) == ""
+        self.base = self.head
+
+    def refuses(self, *words, count=1, version=1):
         """And nothing is committed then."""
-        before, why = self.head, self.takes(count)
+        before, why = self.head, self.takes(count, version)
         assert why and all(word in why for word in words), why
         assert self.head == before
 
@@ -205,3 +211,48 @@ def test_a_file_in_the_way_is_no_place_for_drawings(place):
     (place.tree / "docs").write_text("a file")
     with pytest.raises(AeError, match="no place for designs"):
         drawn.make_room(place.tree, FOLDER, 1)
+
+
+# The next version, beside the ones before
+
+
+@pytest.mark.parametrize("count, new", [(1, ["v2.html"]), (3, ["v2a.html", "v2b.html", "v2c.html"])])
+def test_the_next_version_adds_only_its_own_and_the_earlier_ones_are_what_they_were(place, count, new):
+    place.has_three()
+    place.draws(count, 2)
+    assert place.takes(count, 2) == ""
+    assert place.git("diff", "--name-status", place.base, "HEAD").split("\n") == [f"A\t{FOLDER}/{name}" for name in new]
+    assert drawn.why_not_only(place.main, place.base, place.head, [f"{FOLDER}/{name}" for name in new]) == ""
+    assert sorted(one.name for one in (place.tree / FOLDER).iterdir()) == sorted([*rules.files(3), *new])
+
+
+@pytest.mark.parametrize("does, says", [
+    (lambda folder: (folder / "v1b.html").write_text(page("Mine")), "v1b.html"),
+    (lambda folder: (folder / "v1b.html").unlink(), "v1b.html"),
+    (lambda folder: (folder / "v3.html").write_text(page()), "v3.html"),
+    (lambda folder: (folder / "v2a.html").write_text(page()), "v2a.html"),
+], ids=["changed", "deleted", "one after it", "more of it"])
+def test_nothing_is_taken_if_an_earlier_version_was_touched_or_more_was_made(place, does, says):
+    place.has_three()
+    place.draws(1, 2)
+    does(place.tree / FOLDER)
+    place.refuses(says, version=2)
+
+
+@links
+@pytest.mark.parametrize("does", [
+    lambda file, other: (file.write_text(page("Mine"))),
+    lambda file, other: (file.unlink()),
+    lambda file, other: (file.unlink(), file.symlink_to(other)),
+    lambda file, other: (file.unlink(), os.link(other, file)),
+    lambda file, other: (file.unlink(), file.mkdir()),
+], ids=["changed", "deleted", "a link", "another name", "a folder"])
+def test_what_one_did_to_an_earlier_version_is_put_right_before_the_next_begins(place, does):
+    """Or it could never be made, however often another one tries. What it led to elsewhere stays as it is."""
+    place.has_three()
+    other = place.tree.parent / "other.html"
+    other.write_text(page("Elsewhere"), encoding="utf-8")
+    does(place.tree / FOLDER / "v1b.html", other)
+    place.draws(1, 2)
+    assert place.takes(1, 2) == ""
+    assert (place.tree / FOLDER / "v1b.html").read_bytes() == page("v1b").encode() and "Elsewhere" in other.read_text(encoding="utf-8")

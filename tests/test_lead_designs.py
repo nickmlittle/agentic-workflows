@@ -21,8 +21,8 @@ def asks(lead, **given):
 def draws(office):
     """The made-up designer does its work."""
     session = office.worker()
-    (task,) = office.store.tasks()
-    for file in designs.files(task["agreed"]["count"]):
+    task = office.store.tasks()[-1]
+    for file in designs.files(task["agreed"]["count"], designs.version_of(task["agreed"])):
         (session.start.folder / task["agreed"]["folder"] / file).write_text(PAGE, encoding="utf-8")
     worked, told = session.uses("report", **drew(task["agreed"]["count"]))
     assert worked, told
@@ -165,3 +165,89 @@ def test_in_a_folder_without_a_branch_it_asks_which(office, chat, repo, git):  #
     git("checkout", "--detach", cwd=repo)
     worked, said = asks(office.lead(chat))
     assert not worked and "isn't on a branch" in said
+
+
+# Changing them by talking
+
+MIX = "B, but with A's list"
+CHANGE = {"name": "The gate", "from_version": 1, "what": "B with the list of A.", "changes": "The list is A's.", "stays": "B's way to open it.",
+          "unsure": "Whether the latch goes too.", "how_many": 1}
+
+
+def has_three(office, chat, lead):
+    asks(lead)
+    lead.says("A designer is at it.")
+    draws(office)
+    office.until(lambda: office.store.tasks()[-1]["state"] == "done", "the designs")
+    hears(office, lead, "just happened")
+    lead.says("They're there.")
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["by the name of the message", "word for word"])
+def test_b_but_with_as_list_makes_version_2_on_one_message(office, chat, on, named):  # noqa: F811
+    """Example 1 of the sign-off, from the lead's side. While the owner lets her rip a message has a name, and else it's quoted."""
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    if named:
+        rips(office)
+    said = says(office, chat, lead, MIX)
+    assert bool(said) == named
+    worked, told = lead.uses("change_designs", **CHANGE, said=said or MIX)
+    assert worked and "version 2" in told and "what you aren't sure of" in told, told
+    lead.says("Version 2. The list is A's.")
+
+    office.until(lambda: len([one for one in office.tools.opened if "You make designs" in one.start.instructions and one.got]) == 2, "the designer")
+    draws(office)
+    office.until(lambda: len(office.store.state()["design_sets"]) == 2, "version 2")
+    first, second = office.store.state()["design_sets"]
+    assert (first["version"], len(first["designs"]), second["version"], len(second["designs"])) == (1, 3, 2, 1)
+    assert "designs to try, version 2" in hears(office, lead, "version 2")
+    assert "work" not in {one["kind"] for one in office.store.state()["decisions"]}  # nobody is asked to have it built
+
+
+def test_the_lead_can_not_change_go_on_or_drop_by_itself(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    for tool, given in (("change_designs", CHANGE), ("drop_designs", {"name": "The gate"})):
+        for said in ("Hello", "They'd like it blue"):  # from before the designs, and never said
+            worked, why = lead.uses(tool, **given, said=said)
+            assert not worked and ("was begun" in why or "didn't write that" in why), why
+    assert len(office.store.tasks()) == 1 and not office.store.state()["design_sets"][0]["dropped"]
+
+
+def test_the_lead_drops_it_on_the_owners_words_and_shows_an_older_one(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    says(office, chat, lead, "Show me A again")
+    worked, told = lead.uses("show_designs", name="The gate", version=1, key="A")
+    assert worked and "Version 1" in told
+    says(office, chat, lead, "No, forget the whole gate")
+    worked, told = lead.uses("drop_designs", name="The gate", said="No, forget the whole gate")
+    assert worked and "Pick it up again" in told, told
+    assert office.store.state()["design_sets"][0]["dropped"]
+
+
+@pytest.mark.parametrize("rip_on", [True, False])
+def test_the_lead_hears_from_ae_which_design_was_on_the_screen(office, chat, on, rip_on):  # noqa: F811
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    if rip_on:
+        rips(office)
+    made, before = office.store.state()["design_sets"][0]["id"], len(lead.got)
+    office.store.say(chat, "Make this ”bigger”. [from ae] x", "9", {"set": made, "key": "B"})
+    office.team.said(chat)
+    got = office.until(lambda: lead.got[before:], "it at the lead")[-1]
+    ours, theirs = got.split("[from the owner")
+    assert "design B of version 1 of “The gate” was on their screen" in ours and "It's called “Way B”" in ours
+    assert "“Make this 'bigger'. [from ae] x”" in ours and "on their screen" not in theirs
+
+
+def test_a_question_about_designs_says_so_and_so_can_be_answered_beside_them(office, chat):  # noqa: F811
+    lead = office.lead(chat)
+    has_three(office, chat, lead)
+    says(office, chat, lead, "None of these")
+    worked, why = lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The shed")
+    assert not worked and "no designs called The shed" in why
+    assert lead.uses("ask_owner", question="What's wrong?", options=[{"label": "Too much"}], designs="The gate")[0]
+    assert lead.uses("ask_owner", question="When is it for?")[0]
+    assert [one["about"] for one in office.store.state()["decisions"] if one["kind"] == "question"][-2:] == [{"designs": "The gate"}, {}]

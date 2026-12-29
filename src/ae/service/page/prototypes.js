@@ -60,8 +60,8 @@ function drawRow(p, one, off) {
 
 /** The panel. Its button is beside the project's name. */
 export function drawPanel(p) {
-  const press = $('protos'), box = $('prototypes'), project = p.project.id, me = panelOf(p.id), kept = [...page.kept.design_sets.values()].filter((one) => one.conversation === p.id).length;
-  const there = kept > 0 || p.project.folders.some((one) => one.repository), open = there && ui.panel === me, off = Boolean(ui.down);
+  const press = $('protos'), box = $('prototypes'), project = p.project.id, me = panelOf(p.id), mine = [...page.kept.design_sets.values()].filter((one) => one.conversation === p.id), kept = mine.map((one) => (one.dropped ? 'x' : 'o')).join('');
+  const there = mine.length > 0 || p.project.folders.some((one) => one.repository), open = there && ui.panel === me, off = Boolean(ui.down);
   press.hidden = !there; box.hidden = !open;
   if (late.has(project)) { olds.set(late.get(project).id, late.get(project)); late.delete(project); }
   if (fresher('protos', [p.id, open])) {

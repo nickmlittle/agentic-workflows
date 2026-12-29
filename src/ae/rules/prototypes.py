@@ -20,6 +20,11 @@ INDEX, RIGHT = "index.html", "right.html"  # the page that switches between them
 IS = {"idea": "is an idea", "needs decision": "needs a decision", "later": "is for later", "": "is open"}
 
 
+def id_of(conversation: str, name: str) -> str:
+    """What one that ae keeps is called on the list. All its versions are one."""
+    return f"kept:{conversation}:{name}"
+
+
 def versions(names: Iterable[str]) -> dict[int, list[str]]:
     """The files of each version, out of all that are right in the folder. Without any with such a name, its pages are the
     first version. A folder that has only what was built is no prototype."""

@@ -182,6 +182,34 @@ class Works:
         with self._instead(task) as lane:
             self._drop(lane, why or "You stopped it.")
 
+    def drop_designs(self, set: str) -> None:
+        """The owner's own press, at any version: nothing comes of the idea. All the designs stay."""
+        its = self.store.designs(set)
+        self._drop_idea(its["conversation"], its["name"])
+
+    def drop_named(self, conversation: str, name: str, said: str) -> None:
+        """The same by the lead, on these words of the owner's."""
+        self.store.why_not_drop_on(conversation, name, said)  # before anyone is stopped for it
+        self._drop_idea(conversation, name, said)
+
+    def _drop_idea(self, conversation: str, name: str, said: str | None = None) -> None:
+        task = self.store.designer_at(conversation, name)
+        if task is None:
+            return self.store.drop_idea(conversation, name, said)
+        with self._instead(task) as lane:  # nothing of it begins meanwhile, and if ae ends in here, it goes on afterwards
+            self._stop_agent(lane, "The idea was dropped.")
+            self.store.drop_idea(conversation, name, said)
+        return None
+
+    def take_up(self, set: str) -> None:
+        """The owner wants the idea back after all, from beside these designs or from the archive."""
+        self.store.take_up(set)
+        self.wake()
+
+    def pick_up(self, entry: str) -> None:
+        self.store.pick_up(entry)
+        self.wake()
+
     def switched_on(self, decision: Row) -> None:
         """The owner said yes to building in a project. Its checks are tried first."""
         self.trials.begin(decision["id"])
@@ -1309,6 +1337,15 @@ class Team(Runner):
 
     def drop(self, task: str, why: str = "") -> None:
         self.works.drop(task, why)
+
+    def drop_designs(self, set: str) -> None:
+        self.works.drop_designs(set)
+
+    def pick_up(self, entry: str) -> None:
+        self.works.pick_up(entry)
+
+    def take_up(self, set: str) -> None:
+        self.works.take_up(set)
 
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> None:
         work = self.store.work(task)

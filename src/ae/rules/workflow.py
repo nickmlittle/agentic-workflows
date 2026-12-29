@@ -305,6 +305,7 @@ class Work:
     decisions: Sequence[Row]
     switch: Row | None = None  # the owner's yes to building in this project. Without one nothing goes on
     rips: Row | None = None  # the owner's press that lets everything through there: see `rip`
+    idea_dropped: bool = False  # of designs that are there: nothing comes of them
 
     @property
     def stage(self) -> Row | None:
@@ -580,6 +581,8 @@ def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
         found += [_another(work, one) for one in ways if one["tool"] != plan["tool"]]
     if not why_not_about(work, SKIP):
         found.append({"id": SKIP, "label": f"Skip the {work.stage['name']}", "detail": "You're asked once more."})
+    if design and work.task["agreed"].get("change"):
+        return [*found, {"id": DROP, "label": "Leave it", "detail": "Nothing comes of this version. The earlier ones stay as they are."}]
     if design:
         return [*found, {"id": DROP, "label": "Drop the idea", "detail": "Nothing was built. What the designer made so far stays in its folder."}]
     return [*found, {"id": DROP, "label": "Stop this work", "detail": "Its worktree and its branch stay."}]
@@ -653,6 +656,12 @@ def _said_at_the_merge(work: Work) -> list[str]:
         if one["kind"] == HELD and one["state"] == "answered" and one["choices"] != [DROP] and _says(one["words"])
         and one["about"]["stage"] == work.stage["name"] and work.stage["plan"]["role"] == AE
     ]
+
+
+def added(work: Work) -> list[str]:
+    """What the owner added as they had an agent try again."""
+    return [one["words"] for one in work.decisions if one["kind"] == HELD and one["state"] == "answered" and _says(one["words"])
+            and one["choices"][0].startswith((AGAIN, NETWORK, USE))]
 
 
 def what_of_folder(work: Work) -> str:

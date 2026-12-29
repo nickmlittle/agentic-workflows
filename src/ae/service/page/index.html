@@ -94,7 +94,16 @@
     <div id="stage"></div>
     <aside id="side" aria-label="About this design">
       <div id="about" tabindex="-1"></div>
-      <div id="sdock" hidden><div id="sdo"></div></div>
+      <div id="sdock" hidden>
+        <div id="sdo"></div>
+        <form id="tline" hidden>
+          <span aria-hidden="true">&gt;</span>
+          <label for="tsay" class="unseen">Tell the lead what to change</label>
+          <textarea id="tsay" rows="1" autocomplete="off" enterkeyhint="send"></textarea>
+          <button type="submit" id="tsend">Enter</button>
+        </form>
+        <p id="thint" role="status" hidden></p>
+      </div>
     </aside>
   </main>
   <main id="settings" hidden>

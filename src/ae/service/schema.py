@@ -341,6 +341,10 @@ STEPS: tuple[tuple[str, ...], ...] = (
             BEFORE UPDATE OF task ON design_set
             BEGIN SELECT RAISE(ABORT, 'A version of a design never changes.'); END""",
     ),
+    (
+        # When the owner dropped the idea, on its newest version. Empty again once it's picked up. The designs stay.
+        """ALTER TABLE design_set ADD COLUMN dropped TEXT""",
+    ),
 )
 
 
