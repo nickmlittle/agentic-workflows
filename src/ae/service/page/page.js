@@ -12,6 +12,7 @@ import * as designs from './designs.js';
 import * as prototypes from './prototypes.js';
 import * as alerts from './alerts.js';
 import * as health from './health.js';
+import * as settings from './settings.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -85,7 +86,7 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design && !ui.settings) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); health.follow(changes); changed(); alerts.notice(); }
@@ -181,9 +182,10 @@ async function findFolders() { try { ui.folders = (await api.get('folders')).fol
 
 /* ---- going to a project, to its work or to what waits ---- */
 const parts = () => location.hash.slice(1).split('/').map((one) => { try { return decodeURIComponent(one); } catch { return ''; } });
-const addressOf = () => (ui.design ? ['designs', ui.design.set, ui.design.key] : ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
+const addressOf = () => (ui.settings ? ['settings', ui.settings.tab, ui.settings.project] : ui.design ? ['designs', ui.design.set, ui.design.key] : ui.desk ? (ui.desk.what === 'inbox' ? ['inbox', ui.desk.item] : ['work', ui.desk.task, ui.desk.stage]) : [ui.view]).filter(Boolean).map(encodeURIComponent).join('/');
 async function toAddress() {
   const [what, one, stage] = parts();
+  if (what === 'settings') return settings.goTo(one, stage);
   if (what === 'inbox') return goDesk({ what, item: one || '' }, true);
   if (what === 'work' && one) {
     const desk = { what, task: one, stage: stage || '' };
@@ -200,7 +202,7 @@ function goDesk(desk, stay) {
   shut(); menu.left = false;
   const same = ui.desk?.what === desk.what && ui.desk.task === desk.task;
   if (!same || desk.what !== 'inbox') ui.visit.clear();
-  ui.view = ''; ui.design = null; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
+  ui.view = ''; ui.design = null; ui.settings = null; ui.desk = { ...desk }; ui.hint = ''; ui.ending = false;
   work.settle(ui.desk);
   if (!same) ui.opened = new Set();
   changed(true);
@@ -213,14 +215,28 @@ function goDesk(desk, stay) {
 function goDesign(design) {
   const was = ui.design;
   shut(); menu.left = false; ui.visit.clear();
-  ui.view = ''; ui.desk = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
+  ui.view = ''; ui.desk = null; ui.settings = null; ui.design = { list: was?.list, ...design }; ui.hint = ''; ui.ending = false;
   changed();
   noteAddress(Boolean(was));
   if (!was) $('tryname').focus({ preventScroll: true });
 }
+/** Opens the settings. They lead back to where the owner came from. */
+function goSettings(part) {
+  const was = ui.settings, from = was?.from || { view: ui.view, desk: ui.desk };
+  shut(); menu.left = false; ui.visit.clear();
+  ui.view = ''; ui.desk = null; ui.design = null; ui.settings = { ...part, from }; ui.hint = ''; ui.ending = false;
+  changed();
+  noteAddress(Boolean(was));
+  if (!was) $('setname').focus({ preventScroll: true });
+}
+function leaveSettings() {
+  const { view, desk } = ui.settings.from;
+  if (desk && work.fits(desk)) goDesk(desk); else go(kept.conversations.has(view) ? view : '');
+  if (!ui.view && !ui.desk) $('prefs').focus({ preventScroll: true });
+}
 function go(id, stay) {
   shut(); menu.left = false;
-  ui.desk = null; ui.design = null; ui.visit.clear();
+  ui.desk = null; ui.design = null; ui.settings = null; ui.visit.clear();
   ui.view = id; ui.placed = ''; ui.opened = new Set(); ui.stuck = true; ui.hint = '';
   if (id) {
     const { seen } = kept.conversations.get(id), entries = entriesOf(id);
@@ -501,10 +517,10 @@ function hint(words) { ui.hint = words; }
 function changed(all) {
   const every = chats().map((one) => look(one.id));
   current = every.find((p) => p.id === ui.view) || null;
-  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : ui.design ? 'trying' : 'home';
-  $('talk').hidden = !current; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design;
+  $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : ui.design ? 'trying' : ui.settings ? 'settings' : 'home';
+  $('talk').hidden = !current; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design; $('settings').hidden = !ui.settings;
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
-  drawPlaces(every); alerts.draw();
+  drawPlaces(every); alerts.draw(); settings.draw();
   if (ui.desk) work.drawDesk(all);
   if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); rip.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); health.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
@@ -575,6 +591,7 @@ box.onkeydown = (e) => {
 };
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (ui.settings) { settings.key(e); return; }
   if (ui.design) { designs.key(e); return; }
   if (ui.desk) { work.deskKey(e); return; }
   const el = document.activeElement, inBox = /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'text'), move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
@@ -602,6 +619,7 @@ prototypes.begin({ kept, tell, changed, goDesign, say });
 rip.begin({ kept, tell, changed });
 alerts.begin({ rev: () => rev, kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
+settings.begin({ kept, rips: () => rips(), changed, goSettings, leaveSettings, noteAddress, say });
 health.begin({ kept, tell, send, changed, say });
 /** Whether she rips there, or without a project whether she does anywhere. */
 const rips = (project) => (project ? [project] : [...kept.projects.keys()]).some((id) => rules.ripping(kept.decisions.values(), id));

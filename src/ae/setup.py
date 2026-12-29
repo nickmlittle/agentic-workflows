@@ -25,7 +25,7 @@ def with_tool(settings: Settings, look: Look | None) -> Settings:
     """Make it the default, keeping what was chosen for it before."""
     if look is None:
         return replace(settings, tool="")
-    chosen = settings.tools.get(look.name) or _usual(look.module)
+    chosen = settings.tools.get(look.name) or usual(look.module)
     return replace(settings, tool=look.name, tools={**settings.tools, look.name: chosen})
 
 
@@ -140,9 +140,11 @@ def _chosen(settings: Settings, laptop: Laptop) -> list[Look]:
     return [look for look in found if look]
 
 
-def _usual(tool: tools.Tool) -> ToolSettings:
+def usual(tool: tools.Tool) -> ToolSettings:
+    """What a tool begins with, until the owner chooses."""
+
     def fit(choice: Choice) -> Choice:
         return choice if choice.effort in tool.efforts else replace(choice, effort=AUTO)
 
-    usual = ToolSettings()
-    return replace(usual, risky=fit(usual.risky), reviews=fit(usual.reviews))
+    begins = ToolSettings()
+    return replace(begins, risky=fit(begins.risky), reviews=fit(begins.reviews))
