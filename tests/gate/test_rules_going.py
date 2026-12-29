@@ -172,7 +172,8 @@ def test_when_two_touch_the_same(one, other, part):
 
 @pytest.mark.parametrize("nothing", [
     "no UI", "No UI.", "(no UI)", "none", "None.", "nothing", "nothing on the page", "not the page", "without the page",
-    "n/a", "N/A", "-", "\u2013", "(none)", "[n/a]",
+    "n/a", "N/A", "-", "\u2013", "(none)", "[n/a]", "but no UI",
+    "(no UI, tests or docs)", "(no UI; not the docs and tests)",
 ])
 def test_what_a_ticket_says_it_does_not_touch_is_no_part(nothing):
     assert going.both_touch(nothing, nothing) == ""
@@ -184,7 +185,7 @@ def test_a_part_with_what_it_leaves_alone_in_brackets_is_still_that_part():
     assert going.both_touch("page.js (no UI, not tests)", "src/page.js") == "src/page.js"
 
 
-@pytest.mark.parametrize("part", ["notes", "node", "nothing.py", "no-ui.css", "not-found/page.js", "none.py", "app/[id]"])
+@pytest.mark.parametrize("part", ["notes", "node", "nothing.py", "no-ui.css", "not-found/page.js", "none.py", "app/[id]", "- a.py"])
 def test_a_part_that_only_begins_like_a_no_is_one(part):
     assert going.both_touch(part, part) == part
 

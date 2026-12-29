@@ -142,7 +142,7 @@ def _called(work: Work) -> str:
 
 
 # How a part begins that isn't one. As a word of its own, so not "notes" or "no-ui.css".
-NOT_TOUCHED = r"(?:no|none|nothing|not|without|n/a|[-\u2013\u2014]+(?!\s*\w))(?=[\s)\]]|$)"
+NOT_TOUCHED = r"(?:but\s+)?(?:no|none|nothing|not|without|n/a|[-\u2013\u2014]+(?!\s*\w))(?=[\s)\]]|$)"
 
 
 def both_touch(one: str, other: str) -> str:
@@ -159,7 +159,7 @@ def both_touch(one: str, other: str) -> str:
 def _parts(touches: str) -> list[list[str]]:
     """As people write them: "the refund screen, `page.js`; docs". What they say isn't touched is none, such as
     "no UI" or "none", also in brackets."""
-    apart = re.sub(rf"[(\[](\s*{NOT_TOUCHED}[^()\[\]]*)[)\]]", r",\1,", touches.lower())
+    apart = re.sub(rf"[(\[]\s*{NOT_TOUCHED}[^()\[\]]*[)\]]", ",", touches.lower())
     named = (re.sub(r"^(the|an?) ", "", one.strip(" .`'\"")) for one in re.split(r"[,;:\n]|\band\b", apart))
     split = ([part for part in re.split(r"[/\\]", one) if part] for one in named if not re.match(NOT_TOUCHED, one))
     return [parts for parts in split if parts]
