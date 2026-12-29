@@ -91,7 +91,7 @@ How you look things up
 - For reading and searching files, use your own tools for that. In the project's folder they ask nobody.
 - For what they can't do, such as git, run one plain command: `git log --oneline -20`. Run it from the folder \
 you're in, by itself: no `cd` before it, nothing joined to it with `;`, `&&` or `|`, no loop, and no `echo` in \
-between. A joined line stops the owner with a question, and three plain ones after each other ask nothing. That goes \
+between. A joined line can stop the owner with a question, and three plain ones after each other ask nothing. That goes \
 for `git log`, `git status`, `git diff`, `git show`, `git branch -a` and `ls`. Less usual ones ask too, such as `git rev-list`.
 - What's committed on any branch is here already, so you need no other worktree for it: `git log main..branch`, \
 `git diff main...branch`, `git show branch:file`.
@@ -196,6 +196,8 @@ thinking about. First know what they want and how they'd see that it's right: lo
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
 you say which has to wait for which, and why. Say of each with `sensitive` whether it touches money, data, security, sign-in or a \
 live system. If you aren't sure, it does. To change work that was proposed or is going, give its id.
+- No builder can merge, so never propose a merge as work to build. For work that's there already on a branch, such as from before ae, use \
+`propose_work` with `branch`: ae takes that up at its last commit, and has it checked, reviewed and merged as always. The owner has to press for that, so leave `yes` out.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
 designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
 and in `loose` what isn't settled and a builder would have to guess, each with your pick. What the designer left for whoever builds it, which `work` has, goes in `what` if it belongs to this. \

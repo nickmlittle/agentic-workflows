@@ -656,6 +656,49 @@ def test_the_approval_says_how_many_reviews_and_why():
     assert says(AGREED)[0] == "Always two reviews, as the lead didn't say whether this touches money, data, security, sign-in or a live system."
 
 
+TAKEN = {**AGREED, "branch": {"name": "old-gate", "sha": SHA, "commits": 3}}
+
+
+def test_a_branch_that_is_taken_up_is_named_with_its_commit_and_nobody_is_said_to_build_it():
+    plan = workflow.plan(AGENTS, there=True)
+    asked = question("work", title="The gate", agreed=TAKEN, workflow=plan)
+    head, who, told, rows, several = r(
+        "[w.headOf(q), w.whoLine(plan, q.about.agreed), w.reviewsOf(q.about.agreed), w.whoDoes(plan), w.reviewsOfAll([q.about, q.about])]", q=asked, plan=plan)
+    assert head == 'Take up the branch old-gate for "The gate"?'
+    assert who == "Nobody builds it, as it's there already. Codex reviews it twice, new to it each time. Claude Code fixes what they find."
+    assert told.startswith("It goes on from the branch old-gate, as it is in commit a41c0de, with its 3 commits.")
+    assert [(one["role"], one["label"]) for one in rows] == [
+        ("builder", "Fix what they find"), ("first review", "First review"), ("second review", "Second review")]
+    assert several.count("commit a41c0de, with its 3 commits") == 2
+    again = question("work", title="The gate", agreed=TAKEN, workflow=workflow.plan(AGENTS))  # agreed anew, once it had begun
+    assert r("w.headOf(q)", q=again) == 'Build "The gate"?'
+
+
+def taken(now, **more):
+    this = work(now, agreed=TAKEN, **more)
+    this["stages"] = [one for one in this["stages"] if one["name"] != "build"]
+    return this
+
+
+def test_the_tests_of_a_branch_as_it_came_stand_beside_the_first_review():
+    steps = "w.stepsOf(one).map((column) => column.map((step) => [w.called(step), step.how]))"
+    reads = attempt("first review", state="going", sha=SHA)
+    assert r(steps, one=taken("first review", attempts=[reads]))[0] == [["First review", "going"], ["Tests, as it came", "waiting"]]
+    ran = {**saw("checks", "first review", command="make check"), "attempt": reads["id"]}
+    done = r(steps, one=taken("fix", attempts=[{**reads, "state": "finished"}], evidence=[ran]))
+    assert done[0] == [["First review", "done"], ["Tests, as it came", "done"]]
+    assert not [name for column in done for name, _ in column if "main" in name]
+
+
+def test_a_branch_that_changed_since_the_yes_is_said_with_choices_that_fit():
+    held = {**question("held", why="The branch old-gate has changed: you approved it as it was in commit a41c0de."),
+            "options": [{"id": "again", "label": "Carry on", "detail": "It begins at commit a41c0de."}, {"id": "drop", "label": "Stop this work"}]}
+    this = taken("first review", decisions=[held], held=held["about"]["why"], do="owner", base="")
+    asks = r("w.heldAsks(q, one)", q=held, one=this)
+    assert asks["head"] == 'The branch for "No plastic" has changed. What now?' and asks["own"] is None
+    assert [(one["id"], one["detail"]) for one in asks["options"]][0] == ("again", "It begins at commit a41c0de.")
+
+
 def test_for_several_at_once_one_line_says_which_have_one_review():
     def says(*sensitive):
         return r("w.reviewsOfAll(all)", all=[{"title": f"Gate {number}", "agreed": {**AGREED, **({} if one is None else {"sensitive": one})}}

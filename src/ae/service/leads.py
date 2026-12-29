@@ -19,7 +19,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 
 from ae import agents, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets
+from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets, worker
 from ae.service import Runner, held, making, opened, pythons, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
@@ -41,6 +41,7 @@ LIMIT_AGAIN = 15 * 60  # when the tool doesn't say how long its limit lasts
 
 # How a tool says that its rules refused something.
 REFUSED = re.compile(r"denied by your permission settings|Permission to use .* has been denied|blocked by a deny rule", re.DOTALL)
+HANDED = re.compile(r"""(?:^|\s)["']?@""")  # from PowerShell, Git's own programs take `@a` for what's written in `a`
 AE_STOPPED = "ae stopped"  # as the store says it of what was going on when ae was killed
 
 # Why there's no lead, as the page knows them. A limit and signed out come from `ae.sessions` too.
@@ -698,7 +699,7 @@ class Lead:
             with suppress(sessions.Closed, sessions.Over):  # it was stopped just now
                 session.answer(event.id, sessions.Answer(yes=True))
             return
-        if isinstance(event, sessions.Asks) and (answer := self._ripped(event) or self._reads(event)):
+        if isinstance(event, sessions.Asks) and (answer := self._ripped(event) or self._reads(event) or self._only_looks(event)):
             with suppress(sessions.Closed, sessions.Over):
                 session.answer(event.id, answer)
             return
@@ -911,6 +912,22 @@ class Lead:
             self._kept[asks.text] = name
             return sessions.Answer(yes=False, note=f"{reading.KEPT_SHUT}: {name}", from_ae=True)
         return sessions.Answer(yes=False, note=lead.not_like_this(over), from_ae=True) if over else None
+
+    def _only_looks(self, asks: sessions.Asks) -> sessions.Answer | None:
+        """ae's own yes to a command of which every part surely only looks, in the project. None if that's for the owner.
+
+        Claude Code asks about many of those itself, such as joined ones on Windows. Nothing holds what a lead runs, so both
+        rules have to be sure: each lets some through that the other doesn't. While the owner lets her rip, `_ripped` decides.
+        """
+        if (asks.about, asks.what) != (sessions.PERMISSION, sessions.RUN) or not asks.usual or not asks.begins or asks.note or self._rips():
+            return None
+        if not worker.needs_no_yes(worker.REVIEWER, asks.text) or HANDED.search(asks.text) or plainly.reads_what_it_is_handed(asks.text):
+            return None
+        try:
+            told = plainly.command(asks.text, asks.begins, Places(self._ours()))
+        except (AeError, OSError, RuntimeError, ValueError):  # it couldn't look
+            return None
+        return sessions.Answer(yes=True) if told["looks"] and not told["outside"] else None
 
     def _looks_in(self, asks: sessions.Asks) -> tuple[bool, list[plainly.Read]]:
         """Whether it surely only looks, and each place that it looks in."""

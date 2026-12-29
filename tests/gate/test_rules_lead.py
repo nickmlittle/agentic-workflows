@@ -105,6 +105,11 @@ def test_a_lead_is_told_how_to_look_things_up_without_a_question_for_each():
     assert "`ls -R ../papers; cat ../papers/*.md`" in told and "another folder in a line of its own" in told
 
 
+def test_a_lead_is_told_that_no_builder_merges_and_what_to_do_with_a_branch():
+    told = lead.role("Garden", True, builds=True)
+    assert "No builder can merge" in told and "`propose_work` with `branch`" in told
+
+
 def test_a_lead_is_told_which_folders_are_open_to_it():
     assert lead.opened([]) == []
     (told,) = lead.opened(["/ours/papers", "/ours/letters"])

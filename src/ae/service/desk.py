@@ -16,6 +16,7 @@ from ae.sessions import Tool
 from ae.service import designs as drawings
 from ae.service import shut
 from ae.service.known import with_folders
+from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
 from ae.service.store import Store
 
@@ -175,6 +176,10 @@ class Desk:
             }, "name", "version"), "description": "To build a design that the owner tried: exactly that one. ae adds its page and all that was said of it. They're asked with "
                        "a button beside it, always. Give `what` and `right` as for any work"},
             "designs": FOR_NONE,
+            "branch": {"type": "string", "description": "Only for work that's there already, committed on a branch of this project, such as from before ae: "
+                       "that branch's name. Then nobody builds it first. ae begins at its last commit, on a branch of its own, and has it checked, reviewed and "
+                       "merged as always, with its own commits. What isn't committed doesn't come along. Give `what` and `right` as for any work, by what's on it. "
+                       "To take up newer commits before it began, give it again with `work`"},
         }
         return (
             Tool("work", "How work that's proposed, going or finished is doing, one line each. Or give the id of one "
@@ -580,8 +585,18 @@ class Desk:
         checks = f"checked with `{agreed['checks']}`" if agreed["checks"] else (
             "checked by nothing, as this project has no checks")
         design = f"built from {designs.which(agreed['design'])}, " if agreed.get("design") else ""
-        return (f"{lead.short(made['id'])}: {design}built by {by['build']}, reviewed by {reviewers}, {checks}. It goes into "
-                f"{agreed['into']} and {where}. {going.how_many_reviews(agreed)}")
+        who = f"{design}built by {by['build']}, reviewed by {reviewers}" if "build" in by else (
+            f"taken up from {workflow.branch_told(agreed[workflow.BRANCH])}, so nobody builds it first. Reviewed by {reviewers}, what they find is "
+            f"fixed by {by[workflow.FIX]}")
+        behind = "" if "build" in by else self._behind(agreed)
+        return (f"{lead.short(made['id'])}: {who}, {checks}. It goes into "
+                f"{agreed['into']} and {where}. {going.how_many_reviews(agreed)}{behind}")
+
+    def _behind(self, agreed: Row) -> str:
+        count = how_far_behind(self._repo(agreed["repo"]), agreed[workflow.BRANCH], agreed["into"], agreed["lands"])
+        return "" if not count else (
+            f" That branch is {'one commit' if count == 1 else f'{count} commits'} behind {agreed['into']}, and what's new there only comes in at the end. If the "
+            f"setup or the checks need something from it, {agreed['into']} has to be merged into that branch first, by whoever works on it. Then propose it again.")
 
     def _its_work(self, id: Any) -> str:
         found = [one["id"] for one in self._store.tasks(self._project["id"])
@@ -616,8 +631,9 @@ class Desk:
         if about["leaves_out"]:
             agreed["leaves_out"] = about["leaves_out"]
         agreed = self._of_design(given, agreed, main)
+        agreed = _of_branch(given, agreed, main, into, lands)
         if before.get("sensitive") is False and "sensitive" not in given and any(
-                agreed.get(name) != before.get(name) for name in ("what", "right", "not", "design")):
+                agreed.get(name) != before.get(name) for name in ("what", "right", "not", "design", workflow.BRANCH)):
             del agreed["sensitive"]  # that was said of something else
         return {**agreed, "setup": about["setup"], "checks": about["checks"], "repo": repo, "into": into, "lands": lands}
 
@@ -690,6 +706,19 @@ def in_lines(store: Store, project: str) -> list[str]:
     """Whether work is on in the project, and how each piece of it is doing."""
     rows = store.tasks(project)
     return [switch.in_a_line(store.switched(project)), *[going.in_a_line(store.work(one["id"])) for one in rows]]
+
+
+def _of_branch(given: Given, agreed: Row, main: Path, into: str, lands: str) -> Row:
+    """With the branch that the work is on already, if the lead names one. The commit and the count come from git."""
+    name = _line(given.get(workflow.BRANCH, "")).removeprefix("refs/heads/").removeprefix("refs/remotes/")
+    if workflow.BRANCH not in given:
+        return agreed
+    before, agreed = agreed.get(workflow.BRANCH), {one: value for one, value in agreed.items() if one != workflow.BRANCH}
+    if not name:
+        return agreed
+    now = branch_to_take(main, name, into, lands)
+    same = before and (before["name"], before["sha"]) == (now["name"], now["sha"])  # main can have moved, which changes the count
+    return {**agreed, workflow.BRANCH: before if same else now}
 
 
 def usual_choice(tool: str, role: str) -> settings.Choice:

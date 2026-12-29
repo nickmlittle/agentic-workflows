@@ -114,7 +114,7 @@ class ClaudeSession(Session):
         self._start = start
         self._waiting: dict[str, asyncio.Future] = {}  # questions
         self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
-        self._looked: dict[str, shown.Held] = {}  # what each step of this turn could show, by its own id
+        self._looked: dict[str, tuple[shown.Held, str]] = {}  # what each step of this turn could show and the folder it's in, by its own id
         self._helpers: dict[str, tuple[str, str]] = {}  # at work now: the step that started each, and what it's for
         self._shut: Sequence[Path] = ()  # what its rules keep shut from the start on
         self._message = ""  # the one it's writing
@@ -307,7 +307,7 @@ class ClaudeSession(Session):
         except Exception:
             held = shown.CANT_LOOK
         if id:
-            self._looked[id] = held
+            self._looked[id] = held, str(told.get("cwd") or "")
         if not held.no and not held.asks:
             return {}
         return {"hookSpecificOutput": {
@@ -347,7 +347,7 @@ class ClaudeSession(Session):
             if given.get("isolation"):
                 return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
             return PermissionResultAllow(updated_input=given)
-        looked = self._looked.pop(str(getattr(context, "tool_use_id", "") or ""), None)
+        looked, at = self._looked.pop(str(getattr(context, "tool_use_id", "") or ""), (None, ""))
         if looked is None:  # such as when a company lets no hooks run but its own
             looked = await self._could_show(tool, given, str(self._start.folder))
         if looked.no:
@@ -356,6 +356,8 @@ class ClaudeSession(Session):
         waiting = self._waiting[id] = self._loop.create_future()
         self._given[id] = given
         question = _question(id, tool, given, context)
+        if question.what == RUN:
+            question = replace(question, begins=at)
         if looked.asks:  # which came as Claude Code's reason too
             own = str(given.get("description") or "") if question.detail == looked.asks else question.detail
             question = replace(question, note=looked.asks, detail=own)

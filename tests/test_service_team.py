@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import patience
 import pytest
 from simulated_work import works_as_asked
-from team_tools import chat, office, on, propose, switch_on, tried  # noqa: F401
+from team_tools import GATE, chat, office, on, propose, switch_on, tried  # noqa: F401
 from merging_tools import check  # noqa: F401
 from outside import commit, github, programs, ran  # noqa: F401
 
@@ -112,6 +112,34 @@ def test_the_lead_says_whether_it_is_sensitive_and_a_no_is_only_for_what_it_was_
     lead.uses("propose_work", work=task[:8], sensitive=True)
     lead.uses("propose_work", work=task[:8], what="It asks for a card first.")
     assert agreed()["sensitive"] is True
+
+
+def test_the_lead_names_a_branch_and_ae_finds_its_last_commit(office, chat, on, repo, git, commit):  # noqa: F811
+    git("checkout", "-q", "-b", "old-gate", cwd=repo)
+    first = commit(repo, "hinge.txt")
+    git("checkout", "-q", "main", cwd=repo)
+    lead = office.lead(chat)
+    worked, said = lead.uses("propose_work", **GATE, branch="older-gate")
+    assert not worked and "no branch called older-gate" in said
+    said = propose(lead, branch="old-gate", sensitive=False)
+    assert f"taken up from the branch old-gate, as it is in commit {first[:12]}, with its one commit, so nobody builds it first" in said and "behind" not in said
+    asked = office.question("work")
+    assert asked["about"]["agreed"]["branch"] == {"name": "old-gate", "sha": first, "commits": 1}
+    assert [one["name"] for one in asked["about"]["workflow"]][0] == "first review"
+    task = asked["task"][:8]
+    assert "nothing changed" in lead.uses("propose_work", work=task, branch="old-gate")[1]
+    git("checkout", "-q", "old-gate", cwd=repo)
+    second = commit(repo, "latch.txt")
+    git("checkout", "-q", "main", cwd=repo)
+    commit(repo, "bell.txt")
+    assert "one commit behind main" in lead.uses("propose_work", work=task, know="It takes a day.")[1]
+    assert office.question("work")["about"]["agreed"]["branch"]["sha"] == first  # newer commits only come if they're asked for
+    assert "with its 2 commits" in lead.uses("propose_work", work=task, branch="old-gate")[1]
+    now = office.question("work")["about"]["agreed"]
+    assert now["branch"]["sha"] == second and "sensitive" not in now  # that was said of something else
+    lead.uses("propose_work", work=task, branch="")
+    asked = office.question("work")
+    assert "branch" not in asked["about"]["agreed"] and asked["about"]["workflow"][0]["name"] == "build"
 
 
 def test_the_models_are_the_ones_from_the_settings(office, chat, on):

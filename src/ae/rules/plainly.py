@@ -46,7 +46,7 @@ PIECE = re.compile(r"""
     (?P<space>[ \t]+)
     | (?P<ends>&&|\|\||[;|\n])
     | (?P<nothing>2>(?:&1|/dev/null))(?=[ \t\n;|]|$)
-    | (?P<option>--[a-z-]+=)?(?P<quoted>"[^"']*(?:'[^"']*)*"|'[^"']*')(?=[ \t\n;|&]|$)
+    | (?P<option>--[a-z-]+=(?:t?format:)?)?(?P<quoted>"[^"']*(?:'[^"']*)*"|'[^"']*')(?=[ \t\n;|&]|$)
     | (?P<word>(?:[\w@%+=:./~*?^-]|\$\?)+)
 """, re.VERBOSE)
 # What `worker.ODD` has, but for a backslash that's in quotes and just a letter there.
@@ -243,6 +243,8 @@ def _parts(text: str) -> list[tuple[str, list[Word]]] | None:
             return None
         if found["nothing"] and not parts[-1][1]:
             return None
+        if found["ends"] in ("|", "&&", "||") and parts[-1][0] == "\n" and not parts[-1][1]:
+            return None  # PowerShell 7 goes on with the line before, and others don't take it
         if found["ends"]:
             if parts[-1][1] or found["ends"] != "\n" and parts[-1][0] != "\n":
                 parts.append((found["ends"], []))
