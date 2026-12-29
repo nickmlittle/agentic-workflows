@@ -1347,7 +1347,8 @@ def given(work: Work) -> dict[str, Any]:
     """
     agreed, own = work.task["agreed"], work.stage["added_by"]
     over = given_up(work)
-    before = {one["added_by"] for one in work.stages if one["place"] <= work.stage["place"] and one not in over}
+    # Also from a later stage that's done: a second review can come after all, see `comes_back`.
+    before = {one["added_by"] for one in work.stages if (one["place"] <= work.stage["place"] or one["state"] == DONE) and one not in over}
     wanted = "wanted" in work.stage["plan"]["given"]
     has: dict[str, Any] = {
         "agreed": agreed,

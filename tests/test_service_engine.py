@@ -83,6 +83,21 @@ def test_a_second_review_that_was_left_out_comes_after_all_if_the_work_is_sensit
     assert len(bench.tools.opened) == 4 and bench.question()["kind"] == "merge" and not bench.question()["about"]["skipped"]
 
 
+def test_a_second_review_that_comes_after_all_knows_what_the_owner_wanted_first(bench):
+    """What they wanted is in the commit that it reads, though its stage comes later. Or it's reported as nobody's wish."""
+    bench.finds = [[], [MUST]]
+    bench.propose(sensitive=False)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    bench.answer("merge", "first", words="Paint it green")
+    bench.goes_on()
+    before = len(bench.asked)
+    says_it_is(bench, True)
+    told = [text for _, text in bench.asked[before:]]
+    assert len(told) == 2 and all("Paint it green" in text for text in told)
+
+
 def test_work_that_is_said_not_to_be_sensitive_on_the_way_goes_on_where_it_was(bench):
     bench.finds = [[], []]
     bench.propose()
