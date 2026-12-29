@@ -29,6 +29,9 @@ KEYS = ("/Library/Keychains", "/private/var/db/dslocal", "/.vol", "/private/etc/
 # In these too, wherever they are, as in `ae.rules.secrets`.
 INSTALLED = r"/(node_modules|site-packages|dist-packages|lib/python[0-9.]+t?)/"
 CODE = "|".join(sorted(secrets.CODE))
+# The Mac's own bash puts what comes after `<<` in a folder that all programs share, whatever it's told, and that's shut. So
+# a command with that in it runs in zsh, which can be told where, and reads it as bash would: but for what only bash has, such as `shopt`.
+AS_BASH = "/bin/zsh --emulate sh -o ksharrays -o bashrematch -o noshglob -o noignorebraces"
 # As a program calls what holds a sign-in. The shell says which there are, as the AI tool can have added some.
 SIGNED_IN = r"(^|_)(TOKEN|KEY|KEY_ID|SECRET|PAT|AUTH|CREDENTIALS?)$|PASSWORD|PASSWD|PASSPHRASE|APIKEY"
 
@@ -64,11 +67,15 @@ class Held:
         told["TMPPREFIX"] = str(self._temporary / "zsh")  # where zsh puts what comes after `<<`
         shell = os.environ.get("SHELL") or ""
         shell = shell if shell in ("/bin/zsh", "/bin/bash") else "/bin/zsh"
+        held = f'{checks.SANDBOX} -f "$1"'
+        runs = f'{held} {shell} -c "$2"'
+        if shell == "/bin/bash":
+            runs = f'case "$2" in *"<<"*) {held} {AS_BASH} -c "$2";; *) {runs};; esac'
         return "\n".join([
             f"for name in $(/usr/bin/env | /usr/bin/sed -n 's/^\\([A-Za-z_][A-Za-z_0-9]*\\)=.*/\\1/p' | /usr/bin/grep -iE {quote(SIGNED_IN)}); do",
             '  unset "$name"', "done",
             *(f"export {name}={quote(value)}" for name, value in told.items()),
-            f'{checks.SANDBOX} -f "$1" {shell} -c "$2"', "code=$?",
+            runs, "code=$?",
             f'if [ "$code" -ne 0 ]; then printf "\\n%s\\n" {quote(rip.FAILED)} >&2; fi', 'exit "$code"', ""])
 
 

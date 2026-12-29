@@ -37,7 +37,14 @@ def shop(home, git):
 
 
 @pytest.fixture
-def lead(monkeypatch):
+def shell():
+    """The owner's. A test can name another."""
+    return os.environ.get("SHELL", "")
+
+
+@pytest.fixture
+def lead(monkeypatch, shell):
+    monkeypatch.setenv("SHELL", shell)
     monkeypatch.setenv("MADE_UP_TOKEN", SECRET)
     one = held.Held()
     yield one
@@ -60,6 +67,30 @@ def run(lead, shop):
 def test_an_ordinary_command_works_as_it_was_written(run, command, says):
     ran = run(command)
     assert says in ran.stdout and ran.returncode == 0
+
+
+@pytest.mark.parametrize("shell", ["/bin/bash", "/bin/zsh"])
+def test_what_comes_after_two_arrows_works_in_the_owners_shell_and_opens_nothing(run, shop, lead):
+    """The Mac's bash can only put that in a folder that all programs share, which stays shut."""
+    assert run("x='a  b'\ncat <<E\n$x $((1 + 1))\nE\ncat <<< \"$x\"").stdout == "a  b 2\na  b\n"
+    for command in ("cat .env - <<E\nx\nE", "cat <<E\n$(cat .env certs/*)\nE", "sh <<E\ncat .env\nE"):
+        assert SECRET not in run(command).stdout, command
+    for place in ("new.txt", "app.py", f"/var/tmp/{lead._own.name}", f"/tmp/{lead._own.name}"):
+        ran = run(f"cat >> {place} <<E\nx\nE")
+        assert ran.returncode and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), place
+    assert not (shop / "new.txt").exists() and "x" not in (shop / "app.py").read_text()
+
+
+@pytest.mark.parametrize("shell", ["/bin/bash"])
+@pytest.mark.parametrize("command, says", [
+    ("x='a b'; for path in $x; do echo $path; done; ls app.py", "a\nb\napp.py\n"), ("a=(p q); echo ${a[0]} {1..3} no*match", "p 1 2 3 no*match\n"),
+    ("x='*.py'; echo $x =ls 'a\\nb'", "app.py =ls a\\nb\n"), ("[[ ab12 =~ ([0-9]+) ]] && echo ${BASH_REMATCH[1]}", "12\n"),
+], ids=["words", "lists", "names", "a match"])
+def test_what_is_written_for_bash_means_the_same_with_two_arrows_in_it(run, command, says):
+    """That runs in zsh, which by itself reads each of these in another way."""
+    for whole in (command, f"{command}; cat <<E\nE"):
+        ran = run(whole)
+        assert (ran.stdout, ran.returncode) == (says, 0)
 
 
 @pytest.mark.parametrize("name", [
