@@ -1461,6 +1461,7 @@ svg.bar .of { fill: var(--fill); }
   #side { grid-column: 1; grid-row: 4; border: 0; border-top: 1px solid var(--line); } #about { max-height: 40dvh; padding: 13px 14px 16px; } #sdock { padding: 9px 10px 10px; } #sdock .solid { min-height: 44px; }
   #trying[data-sheet="false"]:not([data-st="sign"]) #about, #trying[data-st="sign"][data-tab="design"] #about { display: none; }
   /* One thing at a time: what it says, or the design */
+  #trying[data-st="sign"] #sdo .do { flex: 1 1 100%; } #trying[data-st="sign"] #sdo .do .solid { flex: 1 1 auto; } #sdo p .plain { min-height: 44px; margin-block: -10px; }
   #trying[data-st="sign"][data-tab="read"] #stage { display: none; } #trying[data-st="sign"][data-tab="read"] #side { grid-row: 3 / 5; } #trying[data-st="sign"][data-tab="read"] #about { max-height: none; }
   #sdo .next_ { display: none; } #below .plain { min-height: 44px; } #about .plain { min-height: 44px; }
   .sets > li { padding: 11px 0; } #about :is(.stand, .more_) .plain { min-height: 44px; }

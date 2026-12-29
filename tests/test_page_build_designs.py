@@ -48,10 +48,13 @@ const comesAsk = (one = asked) => comes({ decisions: [one], entries: [{ ...entri
 """
 
 
-def signing(scenario, sets=(FIRST, SECOND), works=None, at="#designs/s2/A", asked=None, codex=True, **more):
+PHONE = "globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });\n"
+
+
+def signing(scenario, sets=(FIRST, SECOND), works=None, at="#designs/s2/A", asked=None, codex=True, before="", **more):
     its = build()
     start = f"await at('{at}'); await comesAsk(); later = 1000;\n"
-    return played_with(start + scenario, list(sets), works if works is not None else [work(), work("t2", change=CHANGE), its], before=SETUP,
+    return played_with(start + scenario, list(sets), works if works is not None else [work(), work("t2", change=CHANGE), its], before=before + SETUP,
                        asked=asked or ask(its), codex=codex, **more)
 
 
@@ -62,7 +65,12 @@ def test_the_page_to_say_yes_to_has_exactly_that_design_and_every_word():
                   "What A is.", "Quick.", "Small.", CHANGE["changes"], CHANGE["stays"], CHANGE["unsure"], WORDS["what"], "Onions are there once.", "Sharing the list.",
                   WORDS["know"], "Merging is asked separately."):
         assert words in about, words
-    assert "Build version 2" in dock and "Not yet" in dock and "No agent has seen this. 2 things to look at." in dock and state == "Build version 2?"
+    assert "Build version 2" in dock and "Not yet" in dock and "No agent has seen this. 2 things to look at" in dock and state == "Build version 2?"
+
+
+def test_what_to_look_at_is_one_press_away_also_from_the_design_on_a_phone():
+    tab, dock = signing("await click('The design', el('tools')); await click('2 things to look at', el('sdo')); out.push(el('trying').dataset.tab, el('sdo').textContent);", before=PHONE)
+    assert tab == "read" and "Build version 2" in dock
 
 
 def test_only_the_button_starts_it_and_it_is_for_that_question():

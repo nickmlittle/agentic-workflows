@@ -369,7 +369,7 @@ const projectOf = (set) => { const chat = page.kept.conversations.get(set.conver
 function drawSignDock(set, one, asked) {
   const missing = whoIsMissing(asked), wrong = wrongWith(set, one.key), left = one.look.length - ticksOf(rules.idOf(set, one.key)).length;
   const say_ = (choice) => async () => { if (await page.answer(asked, [choice]) && ui.design) $('about').focus({ preventScroll: true }); };
-  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ` ${many(left, 'thing')} to look at.`),
+  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })),
     h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' }))];
 }
 function drawDock(set, one) {

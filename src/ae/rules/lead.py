@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from shlex import quote
 from typing import Any, Iterable, Mapping, Sequence
 
-from ae.rules import commands, decisions, switch
+from ae.rules import commands, decisions, designs, switch
 from ae.rules.decisions import COUNTS, OPEN, PASSING, REPLACED, SAID, TICKETS
 
 Row = Mapping[str, Any]
@@ -186,7 +186,7 @@ thinking about. First know what they want and how they'd see that it's right: lo
 what's missing. If they want several that can go side by side, propose them all at once with `pieces`: they see one question, and \
 you say which has to wait for which, and why. To change work that was proposed or is going, give its id.
 - To build a design that they tried, such as when they write “Take B”: that they want that one is no yes to building it yet. It needs a ticket. If the \
-designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Then use `propose_work` with `design`: its version and letter, \
+designs aren't for one, propose it with `propose_tickets`, with what they're called as `designs`. Once it's made, go on by yourself: use `propose_work` with `design`: its version and letter, \
 and in `loose` what isn't settled and a builder would have to guess, each with your pick. The owner reads all of that beside the design, and only the \
 button there starts it, whatever they write. If they say how one of those should be, propose it again with their words in it. ae asks them again by itself, or tells you, \
 if a design changes meanwhile. A new ticket or work that's for something else than the designs there are takes `designs` as `none`.
@@ -372,6 +372,9 @@ def _set_told(one: Row) -> str:
         made = f" as {', '.join(how['made'])}" if how.get("made") else ""
         why = f": {how['why']}" if how.get("why") else ""
         lines.append(f"- {row['what']}, {row['title']}: {state}{made}{why}")
+        if made and row.get("designs", designs.NONE) != designs.NONE:
+            lines.append(f"  It's for the designs “{row['designs']}”. If the owner said which of those they want, use `propose_work` with `design` right now, "
+                         "without asking first: that is the question, and nothing is built before they press.")
     words = f"\nThe owner added: {one['words'].strip()}" if one["words"].strip() else ""
     if decisions.taken_for_yes(one):
         return f"On the owner's message, ae made your ticket changes “{one['about']['name']}”.\n" + "\n".join(lines)
