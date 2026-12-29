@@ -178,7 +178,7 @@ def test_the_steps_of_a_merge_on_github_count_its_checks(on_github, github):  # 
     on_github.goes_on()
     assert seen[0]["main"] == ("done", "nothing new on main") and seen[0]["pull request"] == ("done", "")
     # What each look before it saw
-    assert [one["github"] for one in seen] == [("going", ""), ("going", "1 of 3 passed"), ("going", "2 of 3 passed")]
+    assert [one["github"] for one in seen] == [("going", ""), ("going", "1 of 3 fine"), ("going", "2 of 3 fine")]
     assert seen[2]["merge"] == ("waiting", "") and seen[2]["tidy"] == ("waiting", "")
     assert on_github.work.task["state"] == "done" and on_github.works.on_github(on_github.task) is None
 

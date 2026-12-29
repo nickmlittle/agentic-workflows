@@ -68,7 +68,7 @@ def test_2_how_far_the_tests_are():
     timed, counted, first = (screen(look, reading(checking=running(42, said, before), last_checks=before))[0] for said, before in (
         ("", last), ("[300/616] <b>shop</b>", last), ("[300/616]", None)))
     assert timed == ["0:42 of ~2:50", 1, "42 s so far. The last run took 2 min 50 s. It goes by time, as they don't say how many have run."]
-    assert counted == ["300 of 616", 1, "300 of 616 tests have run, in 42 s. Counted from what the tests print."]
+    assert counted == ["300 of 616", 1, "At least 300 of 616 tests have run, in 42 s. Counted from what the tests print."]
     assert first == ["0:42 so far", 0, "42 s so far. They don't say how many have run, and ae hasn't seen them pass here before. So nobody knows how long they take."]
 
 
@@ -217,18 +217,18 @@ def test_the_steps_of_the_merge_tick_as_it_goes_on():
                  merging(part("push"), part("pull request", "going", 1.0)),
                  merging(part("push"), part("pull request"), part("github", "going", 130), github={"passed": 3, "all": 6}),
                  merging(part("push"), part("pull request"), part("github", seconds=150), part("merge", "going", 1.0)))
-    waits, tidy = ["#", "Merge it into main: not started "], ["#", "Tidy up: not started "]
-    main = ["✓", "Bring in what's new on main: done, nothing new on main "]
-    assert got[0] == ["opening it on GitHub", main, ["turns", "Open the pull request: going on now for 1 s"],
-                      ["#", "Wait for GitHub's checks: not started "], waits, tidy]
-    assert got[1] == ["GitHub: 3 of 6", main, ["✓", "Open the pull request: done "],
-                      ["turns", "Wait for GitHub's checks: going on now, 3 of 6 passed for 2 min 10 s"], waits, tidy]
-    assert got[2][3:] == [["✓", "Wait for GitHub's checks: done 2 min 30 s"], ["turns", "Merge it into main: going on now for 1 s"], tidy]
+    waits, tidy = ["#", "Merge it into main: not started"], ["#", "Tidy up: not started"]
+    main = ["✓", "Bring in what's new on main: done, nothing new on main"]
+    assert got[0] == ["opening it on GitHub", main, ["turns", "Open the pull request: going on now, for 1 s"],
+                      ["#", "Wait for GitHub's checks: not started"], waits, tidy]
+    assert got[1] == ["GitHub: 3 of 6", main, ["✓", "Open the pull request: done"],
+                      ["turns", "Wait for GitHub's checks: going on now, 3 of 6 fine, for 2 min 10 s"], waits, tidy]
+    assert got[2][3:] == [["✓", "Wait for GitHub's checks: done, 2 min 30 s"], ["turns", "Merge it into main: going on now, for 1 s"], tidy]
 
 
 def test_without_a_count_from_github_it_says_none_and_what_was_cut_off_is_not_shown_as_going():
     got = screen(STEPS, merging(part("push"), part("pull request"), part("github", "lost", 60), state="lost"))[0]
-    assert got[3][1].endswith(", cut off ") and "passed" not in got[3][1]
+    assert got[3][1].endswith(", cut off") and "fine" not in got[3][1]
     assert not [one for one in got[1:] if one[0] == "turns"]
 
 

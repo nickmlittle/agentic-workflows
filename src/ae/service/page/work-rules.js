@@ -244,7 +244,7 @@ const plus = (work, now) => ((now - work.asked) || 0) / 1000;
  *  time so far. It's never a guess, and `by` says which of these it is. `now` is when that's asked, by the clock that `asked` is from. */
 export function far(work, now = work.asked) {
   const { checking: { count, seconds }, last_checks: last } = work, gone = seconds + plus(work, now);
-  if (count) return { part: count.all ? count.n / count.all : 0, short: `${number(count.n)} of ${count.about ? '~' : ''}${number(count.all)}`, long: `${number(count.n)} of ${count.about ? 'about ' : ''}${number(count.all)} tests have run, in ${long(gone)}.`, by: `Counted from what the tests print.${count.about ? ' How many there are is from the last run.' : ''}` };
+  if (count) return { part: count.all ? count.n / count.all : 0, short: `${number(count.n)} of ${count.about ? '~' : ''}${number(count.all)}`, long: `${count.n < count.all ? 'At least ' : ''}${number(count.n)} of ${count.about ? 'about ' : ''}${number(count.all)} tests have run, in ${long(gone)}.`, by: `Counted from what the tests print.${count.about ? ' How many there are is from the last run.' : ''}` };
   if (!last) return { part: null, short: `${tight(gone)} so far`, long: `${long(gone)} so far.`, by: 'They don\'t say how many have run, and ae hasn\'t seen them pass here before. So nobody knows how long they take.' };
   if (gone > last.seconds) return { part: 1, short: `${tight(gone)}, slow`, long: `${long(gone)} so far, which is longer than the last run.`, by: `That took ${long(last.seconds)}. It goes by time, as they don't say how many have run.` };
   return { part: gone / last.seconds, short: `${tight(gone)} of ~${tight(last.seconds)}`, long: `${long(gone)} so far.`, by: `The last run took ${long(last.seconds)}. It goes by time, as they don't say how many have run.` };
@@ -266,27 +266,31 @@ export function landingOf(work, { down = false } = {}) {
   const { task, landing } = work, stage = work.stages.at(-1);
   if (!landing || !merges(stage)) return [];
   const last = work.attempts.findLast((one) => one.role === 'ae' && one.stage === stage.id), merged = task.state === 'done';
-  const attempt = last?.how === 'main moved on' ? null : last, going = attempt?.state === 'going', { github } = landing, list = [];
+  // Once ae brings in what's new on main after a try, or looks for that, it's at the next one, and what the last one did says nothing about it.
+  const again = last?.ended && landing.parts.some((one) => one.began >= last.ended && (['setup', 'main'].includes(one.kind) || one.kind === 'fetch' && one.how === 'going'));
+  const attempt = !merged && (last?.how === 'main moved on' || again) ? null : last, going = attempt?.state === 'going', { github } = landing, list = [];
   const find = (kinds, some = landing.parts) => some.findLast((one) => kinds.includes(one.kind)), mine = attempt ? landing.parts.filter((one) => one.began >= attempt.began) : [];
   const how = (part) => (!part ? 'waiting' : part.how === 'going' && down ? 'halfway' : HOW[part.how] || 'halfway');
   const add = (id, name, state, part, more = {}) => list.push({ id, name, how: state, secs: part && ['going', 'done'].includes(state) ? Math.max(0, part.seconds || 0) : null, words: '', short: name, ...more });
   const { into } = task.agreed, onGithub = task.agreed.lands === 'github', { rips } = work, merge = find(['merge'], mine);
 
   const main = !attempt && find(['fetch', 'setup', 'main']), brought = work.evidence.some((one) => one.kind === 'main' && one.passed);
-  add('main', `Bring in what's new on ${into}`, attempt || merged ? 'done' : main?.how === 'going' ? how(main) : 'waiting', attempt || merged ? null : main, { words: attempt || merged ? brought ? `all of ${into} is in it` : `nothing new on ${into}` : '', short: `bringing in ${into}` });
+  add('main', `Bring in what's new on ${into}`, attempt || merged ? 'done' : ['going', 'failed'].includes(main?.how) ? how(main) : 'waiting', attempt || merged ? null : main, { words: attempt || merged ? brought ? `all of ${into} is in it` : `nothing new on ${into}` : '', short: `bringing in ${into}` });
   for (const one of work.stages) if (/^look /.test(one.name) && one.state !== 'skipped') add(one.name, 'One more look by a reviewer', isOver(one) ? 'done' : one.began ? 'going' : 'waiting', null);
-  const look = find(['look at main']);
+  const checks = find(['github'], mine), looks = landing.parts.filter((one) => one.kind === 'look at main'), late = (one) => checks && one.began > checks.began, look = looks.findLast((one) => !late(one)), more = looks.findLast(late);
   if (look && (rips || byItself(work)) || rips && onGithub && !attempt) add('look at main', `Look whether ${into} is fine on GitHub`, how(look), look, { short: `looking at ${into}` });
-  if (!attempt && !rips && !saidYes(work) && !merged) { add('yes', 'Ask you', 'waiting', null); return list; }
-  const checks = find(['github'], mine);
-  if (onGithub) {
-    const push = find(['pull request'], mine) || find(['push'], mine);
-    add('pull request', 'Open the pull request', checks || merge || merged ? 'done' : push && going && how(push) === 'done' ? 'going' : how(push), checks || merge ? null : push, { short: 'opening it on GitHub' });
+  // A yes is for one commit. With something new from main it's another one, and ae asks again.
+  const brings = !attempt && find(['main']), yes = lastMerge(work), old = brings && yes?.answered && brings.began > yes.answered;
+  if (!attempt && !rips && (!saidYes(work) || old) && !merged) { add('yes', 'Ask you', 'waiting', null); return list; }
+  const pull = find(['pull request'], mine), push = find(['push'], mine);
+  if (onGithub && (!merged || pull || checks || merge)) { // or someone merged it by hand
+    add('pull request', 'Open the pull request', checks || merge ? 'done' : pull ? how(pull) : how(push) === 'done' ? going ? 'going' : 'waiting' : how(push), checks || merge ? null : pull || push, { short: 'opening it on GitHub' });
     const count = github?.all && how(checks) === 'going' ? `${github.passed} of ${github.all}` : '';
-    add('github', 'Wait for GitHub\'s checks', merge || merged ? 'done' : how(checks), checks, { words: count && `${count} passed`, short: count ? `GitHub: ${count}` : 'GitHub\'s checks' });
+    add('github', 'Wait for GitHub\'s checks', merge ? 'done' : how(checks), checks, { words: count && `${count} fine`, short: count ? `GitHub: ${count}` : 'GitHub\'s checks' });
+    if (more) add('look again', `Look at ${into} once more`, how(more), more, { short: `looking at ${into}` });
   }
   const begun = !onGithub || how(checks) === 'done';
-  add('merge', `Merge it into ${into}`, merged ? 'done' : merge ? how(merge) : going && begun && !down && !(find(['look at main'], mine)?.how === 'going') ? 'going' : 'waiting', merge, { short: 'merging' });
+  add('merge', `Merge it into ${into}`, merged ? 'done' : merge ? how(merge) : going && begun && !down && more?.how !== 'going' ? 'going' : 'waiting', merge, { short: 'merging' });
   const tidy = merged && find(['tidy']);
   add('tidy', 'Tidy up', !merged ? 'waiting' : task.tidied === 'yes' ? 'done' : task.tidied === 'kept' ? 'skipped' : task.tidied ? 'failed' : down ? 'halfway' : 'going', tidy || null, { short: 'tidying up' });
   return list;

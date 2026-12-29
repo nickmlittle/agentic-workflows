@@ -483,7 +483,7 @@ function stageParts(one, step, columns) {
 /** One step of the merge: how it stands, and for how long it has been going. */
 function drawLanding(one, step) {
   const { mark, cls } = stepMark(step.how);
-  return fact(mark, cls, step.how === 'going' ? h('b', {}, step.name) : step.how === 'waiting' ? h('span', { class: 'muted' }, step.name) : step.name, h('span', { class: 'unseen' }, `: ${STANDS[step.how]}`), step.words && h('span', { class: step.how === 'going' ? '' : 'muted' }, `, ${step.words}`), step.how === 'halfway' && h('span', { class: 'muted' }, ', cut off'), ' ', h('span', { class: 'muted lasts', 'data-lasts': step.id }, work.lasted(one, step, Date.now())));
+  return fact(mark, cls, step.how === 'going' ? h('b', {}, step.name) : step.how === 'waiting' ? h('span', { class: 'muted' }, step.name) : step.name, h('span', { class: 'unseen' }, `: ${STANDS[step.how]}`), step.words && h('span', { class: step.how === 'going' ? '' : 'muted' }, `, ${step.words}`), step.how === 'halfway' && h('span', { class: 'muted' }, ', cut off'), step.secs !== null && h('span', { class: 'muted' }, work.lasted(one, step, Date.now()) && ', ', h('span', { class: 'lasts', 'data-lasts': step.id }, work.lasted(one, step, Date.now()))));
 }
 /** One line of what a worker did. */
 function drawIt(it) {
