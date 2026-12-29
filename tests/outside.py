@@ -86,6 +86,7 @@ class GitHub:
         self.name = "/".join(folder.as_posix().removesuffix(".git").split("/")[-2:])
         self.asked, self.merges, self.down, self.loses = [], 0, "", ""
         self.main = []  # the checks of main's last commits, from the last on: see `on_main`
+        self.main_has_more = False  # than it gives at once
         self.each_look = []  # what happens as ae looks at a pull request, one each time
 
     def tip(self, branch):
@@ -109,7 +110,7 @@ class GitHub:
         return {"nameWithOwner": self.name, "url": f"https://github.example/{self.name}"}
 
     def _api_graphql(self, args, given, text):
-        nodes = [{"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": one}}} for one in self.main]
+        nodes = [{"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": self.main_has_more}, "nodes": one}}} for one in self.main]
         return {"data": {"repository": {"ref": {"target": {"history": {"nodes": nodes}}}}}}
 
     def _pr_create(self, args, given, text):

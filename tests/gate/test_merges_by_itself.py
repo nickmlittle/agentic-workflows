@@ -94,18 +94,18 @@ def ready(world, lands="laptop"):
 def test_turned_off_before_the_merge_begins_it_asks(world, lands):
     world.at("agreed", lands)
     rips(world)
+    before, really, off = world.main(), world.reviews, []
+
+    def reviews(session, stage):
+        if stage == "second review":  # nothing is between that and the merge
+            rips(world, False)
+            off.append(stage)
+        really(session, stage)
+
+    world.reviews = reviews
     world.answer("work", "yes")
-    before = world.main()
-    while workflow.next_step(world.work).stage != "done":
-        world.begins() if not world.agent and not world.beside else None
-        world.until(lambda: world.agent is None or world.agent._worker.outcome)
-        if world.beside:
-            world.until(lambda: not world.beside or not world.beside._thread.is_alive())
-        if world.work.stage["name"] == "second review":
-            break
-    rips(world, False)
     goes(world)
-    assert world.question("merge") and world.main() == before
+    assert off and world.question("merge") and world.main() == before
 
 
 def test_turned_off_just_before_it_begins_it_asks_and_nothing_is_in_the_way(world):
@@ -287,6 +287,47 @@ def workflows(world, git):
 
 
 RED, FINE, GOING, CUT = "FAILURE", "SUCCESS", None, "CANCELLED"
+
+
+def namesake(conclusion, **more):
+    """From another file than `checks.yml`, in which the workflow and its job have the same names. It began later."""
+    return {**on_main(conclusion, "odd.yml"), "startedAt": "2026-01-01T11:00:00Z", "completedAt": "2026-01-01T11:05:00Z" if conclusion else None,
+            "checkSuite": {"workflowRun": {"workflow": {"name": "checks", "resourcePath": "/a/odd.yml"}}}, **more}
+
+
+@pytest.mark.parametrize("main, broken", [
+    ([[on_main(RED), namesake(FINE)]], "main is broken"), ([[namesake(FINE), on_main(RED)]], "main is broken"),
+    ([[on_main(FINE), namesake(RED)]], "main is broken"), ([[on_main(FINE), namesake(FINE)]], ""),
+    ([[on_main(FINE), namesake(GOING)]], "can't tell"), ([[on_main(FINE), namesake(GOING)], [namesake(FINE)]], ""),
+])
+def test_workflows_with_the_same_names_are_told_apart_by_their_file(world, workflows, github, main, broken):
+    world.at("merge", "github")
+    workflows()
+    github.main = main
+    now = world.works.merging.how_main_is(world.task).broken
+    assert broken in now and bool(now) is bool(broken)
+
+
+@pytest.mark.parametrize("main, sure", [
+    ([[on_main(GOING)]], False), ([[on_main(CUT)]], False), ([[on_main(GOING)], [on_main(CUT)]], False),
+    ([[on_main(FINE, "odd.yml", "Other"), on_main(GOING)]], False), ([[on_main(FINE, name="Lint"), on_main(GOING)]], False),
+    ([[{"__typename": "StatusContext", "context": "x", "state": "PENDING"}]], False),
+    ([[on_main(GOING)], [on_main(FINE)]], True), ([[on_main(GOING, name="New")], [on_main(FINE)]], True),
+    ([[on_main(GOING), on_main(FINE, name="Lint")], [on_main(FINE), on_main(CUT, name="Lint")]], True), ([[on_main(GOING, "night.yml"), on_main(FINE)]], True),
+], ids=["going", "cut off", "neither came to anything", "another workflow is fine", "another job is fine", "another service",
+        "it was fine before", "a new job", "each came to something", "the night"])
+def test_without_any_result_there_ae_cannot_tell(world, workflows, github, main, sure):
+    world.at("merge", "github")
+    workflows()
+    github.main = main
+    now = world.works.merging.how_main_is(world.task)
+    assert ("can't tell whether main is broken" in now.broken) is not sure and bool(now.broken) is not sure
+
+
+def test_with_more_checks_than_ae_looks_through_it_cannot_tell(world, github):
+    world.at("merge", "github")
+    github.main, github.main_has_more = [[on_main(FINE)]], True
+    assert "can't tell whether main is broken. It has more checks" in world.works.merging.how_main_is(world.task).broken
 
 
 @pytest.mark.parametrize("main, broken", [

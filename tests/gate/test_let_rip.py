@@ -260,6 +260,30 @@ def test_a_no_that_was_given_just_before_it_is_on_counts(bench, lead):
 
 
 @HELD
+@pytest.mark.parametrize("when", ["while ae looks", "right before the yes"])
+def test_off_while_ae_is_about_to_say_yes_counts(bench, lead, monkeypatch, when):
+    assert asked(bench, lead, "https://example.com", sessions.WEB) is None
+    store = bench.store
+    where, name = (bench.leads._leads[bench.chats["Shop"]], "_ripped") if when == "while ae looks" else (store, "needs_none")
+    really = getattr(where, name)
+
+    def meanwhile(*given):
+        gives = really(*given)
+        store.let_rip(project(bench), False)
+        return gives
+
+    store.let_rip(project(bench), True)
+    monkeypatch.setattr(where, name, meanwhile)
+    bench.leads.let_rip(project(bench))
+    monkeypatch.undo()
+    if when == "while ae looks":
+        assert not lead.answered and questions(bench)[-1]["state"] == "open"  # it's still theirs
+    else:
+        assert [(yes, why) for _, yes, why in lead.answered] == [(False, rip.OFF_JUST_NOW)]
+        assert asked(bench, lead, "https://example.com", sessions.WEB) is None  # once more, and the owner is asked
+
+
+@HELD
 def test_a_change_to_a_file_is_still_the_owners(bench, lead):
     rips(bench)
     assert asked(bench, lead, "notes.md", sessions.EDIT) is None

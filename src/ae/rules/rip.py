@@ -60,6 +60,7 @@ NOT_HELD = (
 NOT_SURE = (
     "ae didn't do this, as it couldn't look what's there. Try again with the whole path of what you need. If you need exactly this, "
     "ask for it once more, and the owner is asked.")
+OFF_JUST_NOW = "The owner turned “let her rip” off just now, so ae didn't do this. If you still need it, ask once more, and the owner is asked."
 
 
 def searches_less(held: bool) -> str:

@@ -603,7 +603,9 @@ def test_one_more_look_has_a_name_of_its_own():
 
 def test_the_merge_question_says_that_main_is_broken():
     """As `Works._in_the_way` words it."""
-    for why in ("main is broken: checks / Tests failed there on GitHub.", "ae can't tell whether main is broken. GitHub didn't answer. Try again."):
+    for why in ("main is broken: checks / Tests failed there on GitHub.", "ae can't tell whether main is broken. GitHub didn't answer. Try again.",
+                "ae can't tell whether main is broken. It has more checks on GitHub than ae can look through.",
+                "ae can't tell whether main is broken. These have no result there yet: checks / Tests."):
         said = f"{why} So it doesn't merge by itself. ae looks again every 10 minutes."
         assert the_merge({**merge(), "question": f"Merge it, as it is in commit a41c0de? {said}"})["broken"] == said
     assert the_merge({**merge(), "question": "Merge it, as it is in commit a41c0de?"})["broken"] == ""

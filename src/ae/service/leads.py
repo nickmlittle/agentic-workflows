@@ -274,8 +274,8 @@ class Lead:
                 answer = self._ripped(asks) if self._session else None
                 # What they answered just now counts, also if it isn't here yet.
                 if answer and answer.yes and self._store.needs_none(self._row, id):
-                    with suppress(sessions.Closed, sessions.Over):
-                        self._session.answer(id, answer)
+                    with suppress(sessions.Closed, sessions.Over):  # its question is closed by now, so it gets an answer either way
+                        self._session.answer(id, answer if self._rips() else _no(rip.OFF_JUST_NOW))
 
     def make(self, decision: str) -> None:
         def run() -> None:

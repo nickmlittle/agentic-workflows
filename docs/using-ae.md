@@ -358,7 +358,7 @@ What stays:
 - **You approve each piece of work** before it begins.
 - **Files that usually hold secrets stay shut,** by their names, in the project and outside it. A secret in a file with an ordinary name can be read, and with the network it can be sent out. So can a password in the address that the project's git has, as git needs that itself. If yours has one, take it out first.
 - **Nobody changes or deletes anything outside the project, and nobody force pushes.** A lead still can't edit, commit, push or merge.
-- **Nothing is merged by itself while main is broken:** when a check failed there on GitHub that also runs for pull requests. If `ae` can't tell, it counts as broken. You're asked, and your yes still counts, as this work may be what mends it. `ae` looks again every ten minutes. A check that never runs for a pull request, such as one each night, doesn't stop it, and the page says that it failed.
+- **Nothing is merged by itself while main is broken:** when a check failed there on GitHub that also runs for pull requests. If `ae` can't tell, such as when a check there has no result yet, it counts as broken. You're asked, and your yes still counts, as this work may be what mends it. `ae` looks again every ten minutes. A check that never runs for a pull request, such as one each night, doesn't stop it, and the page says that it failed.
 
 If a command can't run that way, the lead is told why first, so that it can try a plainer one. Only if it wants exactly the same once more are you asked, and with your yes it runs as you.
 

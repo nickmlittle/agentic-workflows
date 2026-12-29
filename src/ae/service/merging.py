@@ -1016,21 +1016,24 @@ GIVEN_UP = ("CANCELLED", "STALE")  # nobody knows what it would have come to
 def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
     """By the last that each workflow there came to: one can run for some commits only, so another that's green says nothing of it.
 
-    Only what also runs for pull requests can say that main is broken. If ae can't tell that of one, it counts.
+    Only what also runs for pull requests can say that main is broken. If ae can't tell that of one, it counts. One that
+    counts and has no result yet, not from an earlier commit either, leaves it open how main is.
     """
+    unsure = f"ae can't tell whether {base.main} is broken."
     server, owner, name = _place_of(repo)
     told = _told(main, "api", "graphql", "--hostname", server, "-f", f"query={OF_MAIN}", "-f", f"owner={owner}", "-f", f"name={name}",
                  "-f", f"ref=refs/heads/{base.main}")
     try:
         commits = [one["statusCheckRollup"] for one in told["data"]["repository"]["ref"]["target"]["history"]["nodes"]]
-        came_to, other, counts, known = {}, {}, {}, set()
+        came_to, other, counts, known, seen = {}, {}, {}, set(), {}
         for rollup in filter(None, commits):
             if rollup["contexts"]["pageInfo"]["hasNextPage"]:
-                return MainNow(f"{base.main} has more checks on GitHub than ae can look through.")
-            runs, over = [_flat(one) for one in rollup["contexts"]["nodes"]], {}
-            for check, how in _last_runs(runs).items():
-                its = [one for one in runs if (one.get("context") or _name_of(one)) == check]
-                file = its[0].get("file")
+                return MainNow(f"{unsure} It has more checks on GitHub than ae can look through.")
+            files, over = {}, {}  # by their file first: two workflows can have the same names
+            for one in map(_flat, rollup["contexts"]["nodes"]):
+                files.setdefault(one["file"], []).append(one)
+            for file, check, how in [(file, *each) for file, runs in files.items() for each in _last_runs(runs).items()]:
+                its = [one for one in files[file] if (one.get("context") or _name_of(one)) == check]
                 of = file or check
                 if of in known:
                     continue
@@ -1040,12 +1043,15 @@ def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
                     how = "waiting"
                 if how in ("fine", "failed"):
                     (came_to if counts[of] else other).setdefault((of, check), how)
+                seen[(of, check)] = True
                 over.setdefault(of, []).append(how in ("fine", "failed"))
             known |= {one for one, ended in over.items() if all(ended)}
     except (KeyError, TypeError) as error:
         raise AeError("GitHub gave an answer about main that ae doesn't understand.") from error
     failed = list(dict.fromkeys(check for (_, check), how in came_to.items() if how == "failed"))
-    broken = f"{base.main} is broken: {_listed(failed)} failed there on GitHub." if failed else ""
+    open_yet = list(dict.fromkeys(one[1] for one in seen if counts[one[0]] and one[0] not in known and one not in came_to))
+    broken = f"{base.main} is broken: {_listed(failed)} failed there on GitHub." if failed else (
+        f"{unsure} These have no result there yet: {_listed(open_yet)}." if open_yet else "")
     return MainNow(broken, tuple(dict.fromkeys(check for (_, check), how in other.items() if how == "failed")))
 
 
