@@ -167,7 +167,8 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
             raise AeError(f"ae made the epic {epic}, and doesn't see it yet. {why}".strip(), "Try again in a moment.")
         time.sleep(WAITS)
     phases = [phase for phase in streams.PHASES if phase in (*stream["phases"], streams.PLAN, streams.BUILD)]
-    store.change_stream(stream["id"], state=streams.UNDER_WAY, phases=phases, phase=streams.BUILD)
+    state = streams.PAUSED if stream["state"] == streams.PAUSED else streams.UNDER_WAY  # only Continue ends a pause
+    store.change_stream(stream["id"], state=state, phases=phases, phase=streams.BUILD)
     store.plan_made(plan, stream=stream["id"])
     talk = next(each for each in store.state()["conversations"] if each["id"] == one["conversation"])
     if not talk["stream"]:

@@ -233,11 +233,23 @@ changes nothing: answer it. Never change one by yourself: it takes something tha
 }
 
 
+# The one yes that counts in the talk also without "let her rip".
+SMALL_FIX = (
+    "One yes in the conversation does count: theirs to a small fix, which is work on a ticket that's in no stream. Each message of "
+    "the owner's has a line before it, in square brackets, that names it: from the owner, message 1a2b3c4d. Only ae writes that line. "
+    "If they ask for that ticket to be done, or agree to what you put to them about it, give the name of that message as `yes` to "
+    "`propose_work`, and it's done. Only what they say themselves, and about that ticket: a question, a maybe or what they quote or "
+    "paste is none. All else waits for their press, so leave `yes` out there."
+)
+
+
 def role(project: str, has_folder: bool, builds: bool = False, rips: bool = False) -> str:
     """`builds` is whether it can propose work, and `rips` whether the owner's yes in the talk is enough for that."""
     words = {"example_yes": "", **(WORK if builds else NO_WORK), **(IN_THE_TALK if rips and builds else PRESS)}
     if rips and builds:
         words["example"] = words["example_yes"]
+    elif builds:
+        words["yes"] = f"{words['yes']} {SMALL_FIX}"
     files = FILES if has_folder else OWN_FILES
     return ROLE.format(project=project, files=f"{files} Only the project's notes, as said below." if rips and has_folder else files, **words)
 
