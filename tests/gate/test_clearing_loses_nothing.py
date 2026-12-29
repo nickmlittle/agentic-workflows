@@ -385,16 +385,24 @@ def test_two_presses_come_one_after_the_other(shop, merged, monkeypatch):
     assert came[0] == [{"name": "shop-fix", "branch": True}] and "nothing was cleared" in came[1]
 
 
-def test_nothing_is_cleared_while_ae_changes_that_repo_itself(shop, merged, store):
+def test_ae_changes_nothing_else_in_that_repo_while_one_is_cleared(shop, merged, store, monkeypatch):
     repo, page = shop
-    team = Team(store, runs=False)
+    team, delete, got, held = Team(store, runs=False), tidying.delete, threading.Event(), []
     page.clearing = Clearing(store, team)
     page.look()
-    came = []
-    one = threading.Thread(target=lambda: came.append(page.clear("shop-fix")["gone"]))
-    with team.works.merging._git_of(repo):
-        one.start()
-        threading.Event().wait(0.5)
-        assert came == [] and merged.exists()
-    patience.ends(one)
-    assert came[0] and not merged.exists()
+
+    def merges():
+        with team.works.merging._git_of(repo):
+            got.set()
+
+    other = threading.Thread(target=merges)
+
+    def watched(*given):
+        other.start()
+        held.append(not got.wait(0.5))
+        return delete(*given)
+
+    monkeypatch.setattr(tidying, "delete", watched)
+    assert page.clear("shop-fix")["gone"] and held == [True]
+    patience.ends(other)
+    assert got.is_set()
