@@ -8,7 +8,7 @@ from test_service_progress import steps
 
 from ae.service import checks
 
-pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
+pytestmark = [pytest.mark.skipif(not NODE, reason="needs Node"), pytest.mark.night_on_windows]
 
 
 def test_ae_killed_while_github_checks_shows_what_was_cut_off_and_then_goes_on(world):

@@ -8,7 +8,7 @@ import json
 import subprocess
 
 import pytest
-from test_page_rules import NODE, RULES, entry, js
+from test_page_rules import NODE, NODE_MAY_TAKE, RULES, entry, js
 
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
@@ -198,7 +198,7 @@ def page(scenario, setup="", **given):
     code = f"{BROWSER}{names}{setup}const out = [];\nawait import({RULES.with_name('page.js').as_uri()!r}); await settle();\n" \
            f"{scenario}\nprocess.stdout.write(JSON.stringify(out)); process.exit(0);"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
-                          encoding="utf-8", timeout=30)
+                          encoding="utf-8", timeout=NODE_MAY_TAKE)
     assert done.returncode == 0 and done.stdout, done.stderr
     return json.loads(done.stdout)
 

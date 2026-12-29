@@ -170,7 +170,7 @@ SLOW = (181,)
     ([()] * 3 + [SLOW] * 9, ""),  # it's mended
     ([(140, 61)] * 5, "61 of 60 seconds in Checks"), ([(140, 45, 121)] * 5, "121 of 120 seconds in Windows"),
     ([(400, 0, 0)] * 4 + [()] * 3, ""),  # documents, where no test ran
-    ([(400, 45, 200, "failure")] * 3 + [()] * 2, "400")])  # far over, which failed them
+    ([(400, 45, 200, "failure")] * 3 + [()] * 2, "400")])  # those that failed for another reason count too
 def test_checks_that_have_become_too_slow_end_up_as_a_ticket(github, capsys, took, says):
     github((9, "a", PASSED), took=took)
     assert night["main"]([]) == (1 if says else 0)

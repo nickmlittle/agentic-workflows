@@ -3,9 +3,9 @@
     python scripts/checks/times.py linux report.xml
 
 `report.xml` is what pytest wrote with `--junitxml`. BEGAN is when the job began and TESTS how
-long the tests took, in seconds. Being over budget is a warning, which `ready.py` passes on, as the
-same tests take up to a third longer on some of GitHub's machines. Tests that are FAR over it fail the
-job. What creeps up is seen by `night.py`, which looks at the last few runs on main.
+long the tests took, in seconds. Being over budget is only ever a warning, which `ready.py` passes on:
+the same tests take up to half as long again on some of GitHub's machines, and no merge waits for that.
+What creeps up is seen by `night.py`, which looks at the last few runs on main.
 """
 
 import os
@@ -15,7 +15,6 @@ from xml.etree import ElementTree
 
 # The tests and the whole job, in seconds, on GitHub. The job's own work, not waiting for a machine.
 BUDGETS = {"linux": ("Checks", 60, 90), "windows": ("Windows", 120, 180)}
-FAR = 1.5  # times the budget for the tests. The slowest machine so far took 0.8 of it
 SHOWN = 10
 
 
@@ -39,11 +38,6 @@ def over(system, tests, job):
     return " ".join(said)
 
 
-def far_over(system, tests):
-    name, for_tests, _ = BUDGETS[system]
-    return tests > FAR * for_tests
-
-
 def main(system, report):
     _, for_tests, for_job = BUDGETS[system]
     tests, job = float(os.environ.get("TESTS") or 0), time.time() - float(os.environ["BEGAN"])
@@ -62,13 +56,8 @@ def main(system, report):
         if os.environ.get(variable):
             with open(os.environ[variable], "a", encoding="utf-8") as file:
                 file.write(text + "\n")
-    if far_over(system, tests):
-        print("::error::The tests take far too long. Run this job once more, as a machine can be slow. "
-              "If it's the same again, make them quicker.")
-        return 1
-    return 0
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    raise SystemExit(main(*sys.argv[1:]))
+    main(*sys.argv[1:])

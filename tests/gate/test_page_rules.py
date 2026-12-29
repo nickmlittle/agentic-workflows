@@ -11,6 +11,7 @@ import ae.service
 
 RULES = Path(ae.service.__file__).with_name("page") / "rules.js"
 NODE = shutil.which("node")
+NODE_MAY_TAKE = 120  # seconds, so that one that hangs ends. A first start on a busy Windows took over 30
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node")
 
 
@@ -20,7 +21,7 @@ def js(expression, **given):
     code = f"import * as r from {json.dumps(RULES.as_uri())};\n{names}" \
            f"process.stdout.write(JSON.stringify({expression}) ?? 'null');"
     done = subprocess.run([NODE, "--input-type=module", "-"], input=code, capture_output=True, text=True,
-                          encoding="utf-8", timeout=30)
+                          encoding="utf-8", timeout=NODE_MAY_TAKE)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
