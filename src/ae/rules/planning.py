@@ -120,16 +120,20 @@ def agree_options(content: Mapping[str, Any], yes: Mapping[str, Any] | None, on:
     held = sum(bool(waiting(content, one)) for one in fresh)
     starts = len(fresh) - held
     wait = f"{_tickets(held)} {'waits' if held == 1 else 'wait'} for what's still open." if held else ""
+    moved = bool(yes) and content["outcome"] != yes["outcome"]  # their yes goes by the outcome, so it starts nothing now
     if not on:
         label, detail = "Agree", "Work is switched off here, so nothing is built until you switch it on."
     elif yes:
         more = f"{_tickets(starts, 'new ')} {'starts' if starts == 1 else 'start'} too." if starts else ""
-        label, detail = "Agree", " ".join(filter(None, [more, wait]))
+        again = "The agreed tickets go on, with the new outcome." if moved else ""
+        label, detail = "Agree", " ".join(filter(None, [again, more, wait]))
     else:
         label = "Agree and start" if not content["open"] else (
             f"Agree and start {_tickets(starts)}" if starts else "Agree, nothing starts yet")
         detail = wait
     no = "What you agreed goes on. This isn't added." if yes else "Nothing starts. The talk goes on, and the plan stays."
+    if moved:
+        no = "Work that has begun goes on. The rest no longer starts on your earlier yes, as the plan has a new outcome."
     return [{"id": YES, "label": label, "detail": detail}, {"id": NO, "label": "Not now", "detail": no}]
 
 

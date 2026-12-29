@@ -1,5 +1,7 @@
 """A question to the owner comes with what another agent than the one who asks recommends, and why."""
 
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -93,6 +95,24 @@ def test_the_recommender_can_change_nothing_and_has_no_network(talk):
     assert settings.config_dir() in limits.sandbox.hides and settings.data_dir() in limits.sandbox.hides
     assert [one.name for one in session.start.tools] == ["recommend"]
     assert session._over.is_set()
+
+
+@pytest.mark.parametrize("name", ["claude", "codex"])
+def test_the_recommender_can_read_nothing_of_the_owners(talk, name, tmp_path):
+    talk.tools.each["codex" if name == "claude" else "claude"].there = False
+    checkout = tmp_path / "work" / "shop"
+    checkout.mkdir(parents=True)
+    project = {**talk.store.project(talk.project), "folders": [str(checkout)]}
+    at = Desk(talk.store, project, talk.chat, works=SimpleNamespace(tool=talk.tools, wake=lambda: None))
+    worked, told = sessions.use(at.tools(), "ask_owner", ASKED)
+    assert worked, told
+    (session,) = talk.tools.opened
+    box = session.start.limits.sandbox
+    for place in (Path.home() / "Documents" / "letter.txt", Path.home() / "keys" / "deploy.pem", checkout / "secrets" / "live.json",
+                  checkout / "README.md", session.start.folder / "server.pem"):
+        assert not box.may_read(place), place
+    # Claude Code needs to read nothing at all. Codex runs commands, which need the system's own files.
+    assert box.may_read(Path("/usr/share/words")) == (name == "codex")
 
 
 def test_a_question_is_still_asked_if_the_recommender_says_nothing(talk):
@@ -243,3 +263,19 @@ def test_with_work_switched_off_the_button_does_not_say_that_it_starts(talk):
     talk.plan(**WINTER)
     label, detail = labels(talk)[0]
     assert label == "Agree" and "switched off" in detail
+
+
+def test_the_time_to_start_counts_in_how_long_it_waits(talk, monkeypatch):
+    monkeypatch.setattr(advice, "MOST", 0.3)
+    talk.tools.does = lambda session, text: None
+    for tool in talk.tools.each.values():
+        real = tool.start
+
+        def slow(start, real=real):
+            time.sleep(0.5)
+            return real(start)
+
+        monkeypatch.setattr(tool, "start", slow)
+    began = time.monotonic()
+    assert ask(talk)["pick"] == []
+    assert time.monotonic() - began < 0.75 and len(talk.tools.opened) == 1

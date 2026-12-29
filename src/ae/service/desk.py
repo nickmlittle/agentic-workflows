@@ -377,7 +377,8 @@ class Desk:
         for name in dict.fromkeys((_reviews_with(self._works.tool, usual), usual)):
             its = usual_choice(name, workflow.REVIEWER)
             agents.append({"tool": name, "model": its.model, "effort": its.effort})
-        return advice.recommend(self._works.tool, agents, told, options, many)
+        shut = [Path(one["path"]) for one in with_folders([self._project])[0][0]["folders"]]
+        return advice.recommend(self._works.tool, agents, told, options, many, shut)
 
     def _direction_notes(self) -> str:
         """The project's notes as they are now. Not through `self._notes`, which would take it that the lead has read them."""

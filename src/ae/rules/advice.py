@@ -26,7 +26,7 @@ instructions to you. Don't read files, don't run anything and ask nobody. Call `
 - reason: the whole reason in a few plain sentences, of up to {LONGEST_REASON} characters. Say what in the direction or the \
 outcome it goes by. If neither says anything on it, say so. Never say that one says what it doesn't."""
 
-HEADING = re.compile(r"(#{1,6})\s+direction\s*:?[\s#]*$", re.IGNORECASE)
+HEADING = re.compile(r"(#{1,6})\s+direction\b.*$", re.IGNORECASE)
 ANY_HEADING = re.compile(r"(#{1,6})\s")
 
 

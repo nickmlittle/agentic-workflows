@@ -764,6 +764,9 @@ class Store:
     def _look_at_questions(self, project: str) -> None:
         for task in self._all("task", "project = ? AND state NOT IN ('done', 'dropped')", project):
             self._close_questions(task["id"])
+        for plan in self._all("plan", "project = ?", project):
+            if self._open_about(plan, decisions.PLAN):
+                self._ask_to_agree(plan)  # its buttons say whether anything can be built
 
     def agreed(self, conversation: str, what: str, quote: str) -> Row:
         """Something the owner said without being asked, in their own words. It replaces nothing."""
@@ -1662,7 +1665,9 @@ class Store:
         needed = not planning.why_not_ask(content) and planning.needs_yes(content, yes and yes["about"], no and no["about"])
         last = (asked[-1:] or [no or yes])[0]
         about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
-        same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new")
+        options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])))
+        same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new") and [
+            (one["label"], one["detail"]) for one in asked[-1]["options"]] == [(one["label"], one["detail"]) for one in options]
         if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
                                    plan["conversation"], asked[-1]["asked"]):
             still = {one["id"] for name in planning.PARTS for one in about[name]}  # they haven't been back to see those
@@ -1675,7 +1680,6 @@ class Store:
         stream = plan["stream"] and self._one("stream", plan["stream"])
         if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
             about["elsewhere"] = True  # begun on another laptop, as far as its epic says
-        options = planning.agree_options(content, yes and yes["about"], bool(self._switched(plan["project"])))
         start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"
         self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=options)
 

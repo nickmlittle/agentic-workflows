@@ -2,7 +2,7 @@
 
 import pytest
 from planning_tools import WINTER, Talk
-from simulated_work import a_moment_later
+from simulated_work import AGREED, a_moment_later, switched_on
 from team_tools import chat, office, on  # noqa: F401  # fixtures too
 
 from ae import tickets
@@ -348,3 +348,23 @@ def test_the_press_makes_the_stream_and_the_lead_starts_its_tickets_without_aski
     office.worker()
     assert not [one for one in office.store.state()["decisions"] if one["kind"] == decisions.WORK]
     assert tickets_of(project).show("1").parent == office.store.streams(project["id"])[0]["epic"]
+
+
+def test_after_a_new_outcome_not_now_does_not_say_that_all_that_was_agreed_goes_on(talk):
+    talk.plan(**WINTER)
+    talk.agrees()
+    talk.plan(outcome="Spring sale prices show in the shop.")
+    yes, no = talk.asked()["options"]
+    assert yes["detail"].startswith("The agreed tickets go on, with the new outcome.")
+    assert no["detail"] == "Work that has begun goes on. The rest no longer starts on your earlier yes, as the plan has a new outcome."
+
+
+def test_an_open_plan_says_what_is_so_once_work_is_switched_off_or_on(talk):
+    talk.plan(**WINTER)
+    before = talk.asked()
+    talk.store.switch_off(talk.project)
+    off = talk.asked()
+    assert off["options"][0]["detail"].startswith("Work is switched off here")
+    assert off["question"].startswith("Agree: ")
+    switched_on(talk.store, talk.chat, AGREED)
+    assert talk.asked()["options"] == before["options"]

@@ -12,6 +12,8 @@ OPTIONS = [{"id": "1", "label": "Add it", "detail": "3 more tickets."}, {"id": "
 @pytest.mark.parametrize("notes, direction", [
     ("# Notes\n\n## Direction\n\nA guest buys in one minute.\n\n## Working here\n\nUse make.", "A guest buys in one minute."),
     ("## direction:\nFree to use,\nand cheap to run.\n", "Free to use,\nand cheap to run."),
+    ("## Direction (the owner's, from June)\nOne minute.\n## Directions to the office\nLeft.", "One minute."),
+    ("## Directions to the office\nLeft.", ""),
     ("# Direction\n\nSimple.\n\n## Why\n\nPeople leave.\n\n# Other\n\nNot this.", "Simple.\n\n## Why\n\nPeople leave."),
     ("## Where it stands\n\nThe direction is north.", ""),
     ("", ""),
@@ -83,7 +85,7 @@ def test_what_no_means_is_said_before_the_owner_starts_work():
     made = Made(approved=False)
     options = {one["label"]: one.get("detail") for one in workflow.options(made.work, decisions.WORK)}
     assert options["No"] == "Nothing is started, and the ticket stays as it is."
-    assert options["Yes, start it"] == "It starts as soon as a builder is free."
+    assert options["Yes, start it"] == "It starts once it's its turn."  # not the moment a builder is free
 
 
 def test_the_button_for_a_design_says_that_it_also_starts_the_build():

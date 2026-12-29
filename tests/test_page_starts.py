@@ -195,3 +195,21 @@ def test_tickets_made_on_their_message_are_no_answer_of_theirs_that_the_lead_rep
           sessions: new Map([['s', {{ conversation: 'lead', state: 'ready' }}]]), decisions: new Map([['d', d]]), works: new Map(), entriesOf: () => es,
           taskOf: () => '', roleOf: () => '' }}).map((one) => one.id); }})()""", d=its, es=said)
     assert found == [f"said {said[0]['id']}"]
+
+
+SAYS = [{"id": "yes", "label": "Yes, start it", "detail": "It starts once it's its turn."}, {"id": "change", "label": "Change something first"},
+        {"id": "no", "label": "No", "detail": "Nothing is started, and the ticket stays as it is."}]
+
+
+def test_before_a_yes_to_work_it_says_what_a_yes_starts_and_what_not_now_means():
+    its = asked("t1", "A bell")
+    its["decisions"][0]["options"] = SAYS
+    [rows] = seen("out.push($$('view').querySelectorAll('.opts button').map((one) => one.textContent));", its, at="#inbox")
+    assert "Approve it" in rows[0] and SAYS[0]["detail"] in rows[0]
+    assert "Not now" in rows[1] and SAYS[2]["detail"] in rows[1]
+
+
+def test_none_of_several_says_what_that_means():
+    [rows] = seen("out.push($$('view').querySelectorAll('.opts button').map((one) => one.textContent));", *three(), at="#inbox")
+    (none,) = [one for one in rows if "None of them" in one]
+    assert "Nothing is started, and the tickets stay as they are." in none

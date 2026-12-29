@@ -659,7 +659,7 @@ def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, A
         return [{"id": YES, "label": f"Build version {design['version']}", "detail": "This yes to the design also starts the build."},
                 {"id": CHANGE, "label": "Change something first"}, {"id": NO, "label": "Not yet", "detail": left}]
     if kind == WORK:
-        return [{"id": YES, "label": "Yes, take it up" if is_there(work.task) else "Yes, start it", "detail": "It starts as soon as a builder is free."},
+        return [{"id": YES, "label": "Yes, take it up" if is_there(work.task) else "Yes, start it", "detail": "It starts once it's its turn."},
                 {"id": CHANGE, "label": "Change something first"}, {**no, "detail": left}]
     if kind == SKIP:
         return [{"id": YES, "label": "Yes, skip it"}, no]
