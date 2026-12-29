@@ -93,6 +93,8 @@ def _profile(temporary: Path, folders: Sequence[Path], reads: Sequence[Path]) ->
         f"{' '.join(f'(require-not {checks._named(chr(42) + end)})' for end in secrets.EXAMPLES)}))",
         # An address in there can have a password in it.
         f"(deny file-read* (require-all {elsewhere} (regex #\"/[.]git/config$\")))",
+        # What listens on this laptop, such as a database or ae itself, could change something for it.
+        '(deny network-outbound (remote ip "localhost:*"))',
         f"(deny file-read* {checks._in(*hides)})",
         *([f"(allow file-read* {checks._in(*opens)})"] if opens else []),
         *(f"(deny file-read* {checks._named(name)})" for name in secrets.ENV_FILES),

@@ -12,7 +12,7 @@ LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
 
 
 def rips(world, on=True):
-    world.store.let_rip(world.store.state()["projects"][0]["id"], on)
+    world.store.let_rip(world.store.state()["projects"][0]["id"], on, *[one["id"] for one in world.store.state()["rips"]])
     world.works.wake()
 
 
@@ -88,6 +88,37 @@ def test_turned_off_before_the_merge_begins_it_asks(world, lands):
     rips(world, False)
     goes(world)
     assert world.question("merge") and world.main() == before
+
+
+def test_turned_off_just_before_it_begins_it_asks_and_nothing_is_in_the_way(world):
+    world.at("agreed")
+    rips(world)
+    really, before = world.works.merging.merge, world.main()
+
+    def merge(task, *more):
+        world.works.merging.merge = really
+        rips(world, False)
+        return really(task, *more)
+
+    world.works.merging.merge = merge
+    world.answer("work", "yes")
+    world.goes_on()
+    assert world.main() == before and [one["kind"] for one in world.open_questions()] == ["merge"]
+
+
+def test_turned_off_while_a_reviewer_is_got_ready_that_one_has_no_network(world):
+    world.at("agreed")
+    rips(world)
+    really = world.works.merging.copy
+
+    def copy(task):
+        rips(world, False)
+        return really(task)
+
+    world.works.merging.copy = copy
+    world.answer("work", "yes")
+    world.goes_on()
+    assert [one.start.limits.sandbox.network for one in world.tools.opened][:2] == [True, False]
 
 
 def test_turned_off_while_github_checks_the_merge_stops(world, github):
@@ -192,7 +223,8 @@ def test_last_changes_get_one_more_look_and_then_it_merges(world):
     stages = [one["name"] for one in world.work.stages]
     assert stages == ["build", "first review", "fix", "second review", "final fixes", "look 3", "fixes 3", "done"]
     seen = world.work.stages[3]["sha"]
-    assert any(f"git diff {seen} " in text for _, text in world.asked)
+    (asked,) = [text for _, text in world.asked if f"git diff {seen} " in text]
+    assert "report it again" in asked and world.work.findings[-1]["text"] in asked
     world.is_merged_once(world.work.stages[-1]["sha"])
 
 
@@ -243,9 +275,10 @@ RED, FINE, GOING, CUT = "FAILURE", "SUCCESS", None, "CANCELLED"
     ([[on_main(CUT)], [on_main(RED)]], True), ([[on_main(CUT)], [on_main(FINE)]], False),
     ([[on_main(RED, "night.yml")]], False), ([[on_main(RED, "night.yml"), on_main(FINE)]], False), ([[on_main(RED, "night.yml"), on_main(RED)]], True),
     ([[on_main(RED, "odd.yml")]], True), ([[on_main(RED, "gone.yml")]], True), ([[{"__typename": "StatusContext", "context": "x", "state": "FAILURE"}]], True),
-    ([[on_main(FINE), on_main(RED, name="Lint")]], True),
+    ([[on_main(FINE), on_main(RED, name="Lint")]], True), ([[on_main(FINE, "other.yml", "Other")], [on_main(RED)]], True),
+    ([[on_main(FINE, "other.yml", "Other")], [on_main(FINE)], [on_main(RED)]], False), ([[on_main(FINE, name="New")], [on_main(RED, name="Old")]], False),
 ], ids=["red", "green", "no commits", "no checks", "going after red", "going after green", "mended", "cut off after red", "cut off after green",
-        "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two"])
+        "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two", "red, and it didn't run since", "mended, and it didn't run since", "that job is gone"])
 def test_main_is_broken_if_what_also_runs_for_pull_requests_failed_there(world, workflows, github, main, broken):
     world.at("merge", "github")
     workflows()

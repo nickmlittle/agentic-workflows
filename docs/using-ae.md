@@ -337,16 +337,16 @@ For a project that only you use. "let her rip" is at the top of the page, beside
 What goes on without asking you then:
 
 - **The lead looks around.** It reads files outside the project, opens web pages and searches.
-- **The lead runs commands,** also joined ones, with Claude Code on a Mac. They run in a sandbox of `ae`'s own: they can read and use the network, but change nothing except in a folder of their own that goes away, not even in the project. They get none of your sign-ins. A few that only look run as you, such as `gh run list` and `git fetch`. With Codex, or on Windows, there's no such sandbox, so only commands that surely just look go by themselves.
+- **The lead runs commands,** also joined ones, with Claude Code on a Mac. They run in a sandbox of `ae`'s own: they can read and use the network, but change nothing except in a folder of their own that goes away, not even in the project. They get none of your sign-ins, and can't talk to other programs on this laptop, such as a database. A few that only look run as you, such as `gh run list` and `git fetch`. With Codex, or on Windows, there's no such sandbox, so only commands that surely just look go by themselves.
 - **Builders and reviewers use the network,** from the next one that starts on.
 - **Work that you approved is merged.** Only once both reviews are done, nothing that must be fixed is open, the last changes were seen by a reviewer and the checks passed on exactly that commit. If no reviewer saw the last changes, one more looks at just those, at most twice. In all other cases you're asked as before, such as when a review was skipped, the project has no checks or a file may hold a secret. A merge like that is shown as "merged by itself", never as something you approved.
 
 What stays:
 
 - **You approve each piece of work** before it begins.
-- **Files that usually hold secrets stay shut,** by their names, in the project and outside it. A secret in a file with an ordinary name can be read, and with the network it can be sent out.
+- **Files that usually hold secrets stay shut,** by their names, in the project and outside it. A secret in a file with an ordinary name can be read, and with the network it can be sent out. So can a password in the address that the project's git has, as git needs that itself. If yours has one, take it out first.
 - **Nobody changes or deletes anything outside the project, and nobody force pushes.** A lead still can't edit, commit, push or merge.
-- **Nothing is merged by itself while main is broken:** when a check failed there on GitHub that also runs for pull requests. If `ae` can't tell, it counts as broken. You're asked, and `ae` looks again every ten minutes. A check that never runs for a pull request, such as one each night, doesn't stop it, and the page says that it failed.
+- **Nothing is merged by itself while main is broken:** when a check failed there on GitHub that also runs for pull requests. If `ae` can't tell, it counts as broken. You're asked, and your yes still counts, as this work may be what mends it. `ae` looks again every ten minutes. A check that never runs for a pull request, such as one each night, doesn't stop it, and the page says that it failed.
 
 If a command can't run that way, the lead is told why first, so that it can try a plainer one. Only if it wants exactly the same once more are you asked, and with your yes it runs as you.
 

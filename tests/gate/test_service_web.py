@@ -63,8 +63,8 @@ class StandIn(service.Runner):
     def switch_off(self, project):
         self._note("switch_off", project)
 
-    def let_rip(self, project, on):
-        self._note("let_rip", project, on)
+    def let_rip(self, project, on, seen=""):
+        self._note("let_rip", project, on, seen)
 
     def carry_on(self, task):
         self._note("carry_on", task)

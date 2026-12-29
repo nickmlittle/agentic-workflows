@@ -95,6 +95,8 @@ export function ripping(decisions, project) {
   const pressed = [...decisions].filter((one) => one.project === project && one.kind === 'rips' && one.state === 'answered'), over = new Set(pressed.filter((one) => one.choices[0] === 'off').flatMap((one) => one.about.ends));
   return pressed.findLast((one) => one.choices[0] === 'yes' && !over.has(one.id)) || null;
 }
+/** The last press, on or off. ae gets it with the next one, so that one that comes late undoes nothing. */
+export const lastPress = (decisions, project) => [...decisions].filter((one) => one.project === project && one.kind === 'rips').sort((a, b) => a.rev - b.rev).at(-1)?.id || '';
 /** What ae kept shut at this step, by its name, in a folder that the owner opened. */
 export const keptShut = (step) => (step.state === 'failed' && step.kept) || '';
 /** How the one try of its checks went: going, passed, failed or anyway. */

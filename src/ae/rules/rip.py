@@ -28,12 +28,14 @@ GH = re.compile(
     r"gh (?:run (?:list|view)|pr (?:list|view|status|diff|checks)|issue (?:list|view|status)|workflow list|release (?:list|view)|repo view)"
     rf"(?: (?:(?:--(?:limit|branch|workflow|state|status|event|author|label|repo|json|job|commit|base|head)|-[LbRsj])[ =]{WORD}"
     rf"|--(?:log-failed|log|comments|name-only|verbose|required|all)|{WORD}))*{SHORTER}")
-FETCH = re.compile(rf"git fetch(?: (?:-p|--prune|--tags|-q|--quiet))*(?: origin(?: {WORD})*)?{SHORTER}")
-AE = re.compile(rf"ae (?:list|ticket list|ticket show \d+){SHORTER}")
+FETCH = re.compile(rf"git fetch(?: (?:--tags|-q|--quiet))*(?: origin(?: {WORD})*)?{SHORTER}")
+AE = re.compile(rf"ae (?:ticket list|ticket show \d+){SHORTER}")
 
 
 def as_it_is(command: str) -> str:
     """What to run for one that only looks and needs the owner's sign-in. Empty if it isn't surely one of those."""
+    if command.startswith("gh pr diff") and "--name-only" not in command.split():
+        return ""  # it shows what's in the files, also one that may hold a secret
     if FETCH.fullmatch(command):
         return f"git -c core.hooksPath={NOWHERE} {command[len('git '):]}"
     return command if GH.fullmatch(command) or AE.fullmatch(command) else ""
@@ -47,8 +49,9 @@ KEPT = re.compile(
 
 FAILED = (
     "[ae] That ran in ae's sandbox: it can't read files that usually hold secrets, change anything but $TMPDIR, or use the owner's "
-    "sign-ins. If that's why it failed, try a plainer command, or do without. If you need exactly this one, run it once more as it "
-    "was, and the owner is asked.")
+    "sign-ins, or talk to other programs on this laptop. If it says that something wasn't permitted, try a plainer command, or do without. "
+    "If you need exactly this one all the same, run it once more as it was, and the owner is asked. If it failed for another reason, "
+    "it only runs like this again.")
 CAME_BACK = "It didn't go in ae's sandbox, or ae has none for it. With your yes it runs as it is, and can do whatever you can."
 NOT_HELD = (
     "ae didn't run this. The owner lets you do all that only looks, but ae can't be sure that this only does that, and has no sandbox for "
@@ -73,7 +76,7 @@ def told(on: bool, held: bool = False) -> str:
                 "question holds again: outside looks, web pages, joined commands and commands that do more than look.")
     runs = (
         "Commands run without a question too, also joined ones, in ae's sandbox. In there they can read nearly everything and use the network, "
-        "but change nothing except in $TMPDIR, which is a folder of their own, and they have none of the owner's sign-ins. Each begins in the "
+        "but change nothing except in $TMPDIR, which is a folder of their own, and they have none of the owner's sign-ins and can't talk to other programs on this laptop. Each begins in the "
         "folder you're in, as a `cd` doesn't last. Tests that write in the project can fail for that alone. These run with the "
         "owner's sign-in, if each is by itself: `gh run list`, `gh run view`, `gh pr view`, `gh pr checks`, `git fetch`."
         if held else

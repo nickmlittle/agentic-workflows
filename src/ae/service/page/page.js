@@ -353,7 +353,7 @@ function drawPlaces(all) {
   const waits = work.waiting(), you = waits.length, others = waits.filter((one) => one.conversation !== ui.view || (one.one && one.decision.kind !== 'work')).length;
   document.title = you ? `ae (${you})` : 'ae';
   const how = ui.down ? { how: ui.down } : all.map((p) => p.trouble).find((one) => one && ['missing', 'signed out', 'limit'].includes(one.how));
-  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose()])) return;
+  if (!fresher('places', [all.map((p) => [p.id, p.name, p.folder, p.s, p.lines, p.s.at && shortDay(p.s.at), Boolean(drafts[p.id])]), ui.view, how, ui.adding, ui.other, ui.trying, ui.folders, ui.ready, problem, work.sigOf(waits), ui.desk?.what, work.whose(), rip.inWords(all)])) return;
   $('count').replaceChildren(!ui.ready && !all.length ? '' : all.length ? many(all.length, 'project') : 'no projects yet', rip.inWords(all));
   $('tray').hidden = !you && ui.desk?.what !== 'inbox'; $('tray').textContent = you ? `${you} need${you === 1 ? 's' : ''} you` : 'Nothing needs you'; $('tray').setAttribute('aria-current', ui.desk?.what === 'inbox' ? 'page' : 'false');
   $('back').textContent = others ? `< ${others} need${others === 1 ? 's' : ''} you` : '< Projects';

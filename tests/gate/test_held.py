@@ -1,6 +1,7 @@
 """A lead's commands while the owner lets her rip: they read, and change nothing. All files here are made up."""
 
 import os
+import socket
 import subprocess
 import sys
 
@@ -107,6 +108,14 @@ def test_it_changes_nothing_in_the_project_and_nothing_around_it(run, home, shop
     assert rip.FAILED in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, ""))
 
 
+def test_it_reaches_no_program_on_this_laptop(run, lead):
+    """A database there, or ae itself, could change something for it."""
+    with socket.create_server(("127.0.0.1", 0)) as there, socket.create_server(("::1", 0), family=socket.AF_INET6) as six:
+        for host, one in (("127.0.0.1", there), ("localhost", there), ("::1", six)):
+            ran = run(f'"{sys.executable}" -c "import socket; socket.create_connection((\'{host}\', {one.getsockname()[1]}), 5); print(5 * 5)"')
+            assert ran.returncode and "25" not in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
+
+
 def test_a_file_that_came_later_is_shut_too(run, shop):
     assert "made-up" not in run("ls").stdout
     put(shop / "certs" / "later.pem")
@@ -116,3 +125,9 @@ def test_a_file_that_came_later_is_shut_too(run, shop):
 def test_it_is_told_apart_from_a_test_that_just_fails(run):
     ran = run("echo 'expected 2, got 3'; exit 4")
     assert ran.returncode == 4 and not rip.KEPT.search(ran.stdout.replace(rip.FAILED, ""))
+
+
+def test_a_part_of_ae_can_be_the_first_that_is_needed():
+    """What holds a lead's commands uses what holds a builder's, which must not need the leads in turn."""
+    for part in ("leads", "workers", "held", "work"):
+        subprocess.run([sys.executable, "-c", f"import ae.service.{part}"], check=True)

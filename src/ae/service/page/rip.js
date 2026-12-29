@@ -39,6 +39,6 @@ export function drawPanel(p) {
       fact('✓', '', 'Files that usually hold secrets stay shut, by their names.'),
       fact('✓', '', 'Nobody may change or delete anything outside the project, or force push.'),
       fact('✓', '', 'Nothing is merged by itself while main is broken.'))),
-    h('div', { class: 'do' }, button(on ? 'Turn it off' : 'Let her rip', () => page.tell('let_rip', { project: p.project.id, on: !on }), 'solid', { disabled: off, 'data-f': 'letrip' })),
+    h('div', { class: 'do' }, button(on ? 'Turn it off' : 'Let her rip', () => page.tell('let_rip', { project: p.project.id, on: !on, seen: rules.lastPress(page.kept.decisions.values(), p.project.id) }), 'solid', { disabled: off, 'data-f': 'letrip' })),
     h('p', { class: 'muted' }, on ? 'That counts from the next step on, also for a merge that hasn\'t begun. An agent that\'s at work keeps the network until its step is over.' : 'It\'s for this project only, and stays on until you turn it off here. Nobody else can turn it on.'));
 }

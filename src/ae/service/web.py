@@ -92,7 +92,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "anyway": ({"decision": TEXT}, {}),
     "switch_off": ({"project": TEXT}, {}),
     "close_folder": ({"project": TEXT, "folder": TEXT}, {}),
-    "let_rip": ({"project": TEXT, "on": SWITCH}, {}),
+    "let_rip": ({"project": TEXT, "on": SWITCH}, {"seen": TEXT}),
     "hold": ({"task": TEXT}, {}),
     "carry_on": ({"task": TEXT}, {}),
     "drop": ({"task": TEXT}, {"why": TEXT}),
@@ -246,9 +246,9 @@ class Requests:
         self.store.close_folder(project, folder)
         return {}
 
-    def let_rip(self, project: str, on: bool) -> dict:
+    def let_rip(self, project: str, on: bool, seen: str = "") -> dict:
         """The owner's press at the top of the page. Nothing else in ae turns this on."""
-        self.runner.let_rip(project, on)
+        self.runner.let_rip(project, on, seen)
         return {}
 
     # Designs to try. The page can't add one, or change one: see `ae.service.designs.take`.

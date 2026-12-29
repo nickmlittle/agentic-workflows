@@ -576,12 +576,17 @@ class Store:
         with self._reading():
             return self._ripping(project)
 
-    def let_rip(self, project: str, on: bool) -> None:
-        """The owner's own button, and the only thing that turns it on. Never call this for anyone else."""
+    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
+        """The owner's own button, and the only thing that turns it on. Never call this for anyone else.
+
+        `seen` is the last press that the page showed. So a yes that comes late never undoes an off that they pressed since.
+        """
         with self._change():
             self._one("project", project)
             if on == bool(self._ripping(project)):
                 return  # sent again
+            if on and (last := self._last_press(project)) and last["id"] != seen:
+                raise AeError("You pressed this since, maybe on another page.", "Look at how it is now, and press it again if you want to.")
             now, lead = _now(), self._all("conversation", f"project = ? AND {A_LEADS['conversation']}", project)[0]
             ends = [one["id"] for one in self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)
                     if one["choices"] == [decisions.YES]]
@@ -592,6 +597,9 @@ class Store:
                 options=[{"id": choice, "label": "Let her rip" if on else "Turn it off", "detail": ""}], many=False, pick=[],
                 pick_why="", state="answered", why="", choices=[choice], words="", asked=now, answered=now, told=now,
             )
+
+    def _last_press(self, project: str) -> Row | None:
+        return next(reversed(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)), None)
 
     def _ripping(self, project: str) -> Row | None:
         return decisions.ripping(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS))
@@ -683,6 +691,15 @@ class Store:
             asked = self._all("decision", "session = ? AND ask = ?", session, ask)
             answered = asked and all(one["state"] == "answered" for one in asked)
             return asked if answered else None
+
+    def needs_none(self, session: str, ask: str) -> bool:
+        """Nobody needs the owner's answer to that any more. False if they gave one already: then theirs counts."""
+        with self._change():
+            asked = self._all("decision", "session = ? AND ask = ?", session, ask)
+            if not asked or any(one["state"] != "open" for one in asked):
+                return False
+            self._nobody_waits(session, "It goes on by itself, as you let her rip.", ask, _now())
+            return True
 
     def asked_by(self, session: str) -> list[Row]:
         """What it asked that isn't settled: it waits for the owner, or for what they answered."""
@@ -1191,7 +1208,7 @@ class Store:
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
-                "rips": [yes for one in self._all("project") if (yes := self._ripping(one["id"]))],
+                "rips": [last for one in self._all("project") if (last := self._last_press(one["id"]))],  # also if that was off
                 "tasks": self._all("task"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),

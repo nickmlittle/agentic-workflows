@@ -1008,7 +1008,7 @@ GIVEN_UP = ("CANCELLED", "STALE")  # nobody knows what it would have come to
 
 
 def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
-    """By the last that each check there came to, back to the last commit on which all of them are over.
+    """By the last that each workflow there came to: one can run for some commits only, so another that's green says nothing of it.
 
     Only what also runs for pull requests can say that main is broken. If ae can't tell that of one, it counts.
     """
@@ -1017,24 +1017,25 @@ def _how_main_is(repo: str, main: Path, base: Base) -> MainNow:
                  "-f", f"ref=refs/heads/{base.main}")
     try:
         commits = [one["statusCheckRollup"] for one in told["data"]["repository"]["ref"]["target"]["history"]["nodes"]]
-        came_to, other, counts = {}, {}, {}
+        came_to, other, counts, known = {}, {}, {}, set()
         for rollup in filter(None, commits):
             if rollup["contexts"]["pageInfo"]["hasNextPage"]:
                 return MainNow(f"{base.main} has more checks on GitHub than ae can look through.")
-            runs, over = [_flat(one) for one in rollup["contexts"]["nodes"]], []
+            runs, over = [_flat(one) for one in rollup["contexts"]["nodes"]], {}
             for check, how in _last_runs(runs).items():
                 its = [one for one in runs if (one.get("context") or _name_of(one)) == check]
                 file = its[0].get("file")
-                if file not in counts:
-                    counts[file] = not file or _runs_for_pulls(main, base, file)
+                of = file or check
+                if of in known:
+                    continue
+                if of not in counts:
+                    counts[of] = not file or _runs_for_pulls(main, base, file)
                 if how == "failed" and all(one.get("conclusion") in (*FINE, *GIVEN_UP) for one in its):
                     how = "waiting"
                 if how in ("fine", "failed"):
-                    (came_to if counts[file] else other).setdefault(check, how)
-                if counts[file]:
-                    over.append(how in ("fine", "failed"))
-            if over and all(over):
-                break
+                    (came_to if counts[of] else other).setdefault(check, how)
+                over.setdefault(of, []).append(how in ("fine", "failed"))
+            known |= {one for one, ended in over.items() if all(ended)}
     except (KeyError, TypeError) as error:
         raise AeError("GitHub gave an answer about main that ae doesn't understand.") from error
     failed = [check for check, how in came_to.items() if how == "failed"]

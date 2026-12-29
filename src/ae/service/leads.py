@@ -17,12 +17,12 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from ae import agents, files, process, sessions, settings
+from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, lead, plainly, reading, rip, secrets
 from ae.service import Runner, held, making, opened, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
-from ae.service.known import with_folders
+from ae.service.known import aliases, with_folders
 from ae.service.store import Store
 from ae.status import STOPPED
 
@@ -166,6 +166,7 @@ class Lead:
         self._in_there: set[str] = set()  # those that did
         self._came_back: set[str] = set()  # what ae couldn't do that way, and told it so. Once more is for the owner
         self._asked: dict[str, sessions.Asks] = {}  # what the owner is asked now
+        self._holds = False  # whether ae has a sandbox for its commands, on this system and with the AI tool that it is
         self._told_rips = False  # what it was told last of whether that's on
         until = self._store.cut_off_until(conversation)
         self._cut_off = until is not None  # by a limit, and it goes on by itself
@@ -236,8 +237,9 @@ class Lead:
         """What the owner is asked now can need no answer of theirs any more. A no is still theirs."""
         with self._lock:
             for id, asks in list(self._asked.items()):
-                answer = self._ripped(asks)
-                if self._session and answer and answer.yes:
+                answer = self._ripped(asks) if self._session else None
+                # What they answered just now counts, also if it isn't here yet.
+                if answer and answer.yes and self._store.needs_none(self._row, id):
                     with suppress(sessions.Closed, sessions.Over):
                         self._session.answer(id, answer)
 
@@ -368,7 +370,7 @@ class Lead:
             if self._tell_open:  # its instructions say so too, but what it did before weighs more
                 told += lead.opened(folders) or [lead.NONE_OPEN]
             if (rips := self._rips()) != self._told_rips:
-                told.append(rip.told(rips, self._can_hold()))
+                told.append(rip.told(rips, self._holds))
             text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told)
             self._given, self._spoke, self._busy = [one["id"] for one in words], False, True
             self._told, self._goes_on = [one["id"] for one in news], self._cut_off
@@ -408,6 +410,7 @@ class Lead:
         if row and row["tool_id"] and row["tool"] != name:
             row = None  # another tool can't go on with it
         tool = self._leads.tool(name)
+        self._holds = held.can() and tool.runs_instead  # the owner may choose another tool while this one is open
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
         kept, may_read, rips = chosen.for_tool(name), self._opened(project), self._rips()
@@ -419,10 +422,10 @@ class Lead:
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
                 self._store.briefing(row["id"]) or self._briefing(), *_notes(project),
-                *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), *([rip.told(True, self._can_hold())] if rips else [])]),
+                *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), *([rip.told(True, self._holds)] if rips else [])]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
-                edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
+                edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,
                 shut_in=tuple(map(Path, may_read)), shut_files=secrets.NAMES,
                 shut_folders=(*secrets.NAMES, *secrets.FOLDERS, reading.GIT)),
@@ -596,9 +599,6 @@ class Lead:
     def _rips(self) -> bool:
         return self._store.ripping(self._project()["id"]) is not None
 
-    def _can_hold(self) -> bool:
-        return self._leads.can_hold()
-
     def _ripped(self, asks: sessions.Asks) -> sessions.Answer | None:
         """ae's own answer while that's on. None if it's off, or if this is for the owner all the same."""
         does = {sessions.WEB: lambda asks: sessions.Answer(yes=True), sessions.READ: self._ripped_read,
@@ -632,11 +632,11 @@ class Lead:
         # In the project its session has looked, and says so in the note. Out there nothing leaves those files out.
         within = any(one in (path, *path.parents) for one in ours)
         if asks.note or ".." in where[len(start):] or not within and opened.has_secrets(str(path)):
-            return sessions.Answer(yes=False, note=rip.searches_less(self._can_hold()))
+            return sessions.Answer(yes=False, note=rip.searches_less(self._holds))
         return sessions.Answer(yes=True, place=str(path) if start == where else "")
 
     def _ripped_run(self, asks: sessions.Asks) -> sessions.Answer:
-        if asks.usual and self._can_hold():
+        if asks.usual and self._holds:
             if asks.text in self._came_back:
                 return sessions.Answer(yes=False, note=rip.NOT_HELD)  # so it's for the owner
             if instead := rip.as_it_is(asks.text):
@@ -882,14 +882,6 @@ def _is_folder(path: Path) -> bool:
         return path.is_dir()
     except (OSError, ValueError):
         return False
-
-
-def aliases(folder: Path, never: Sequence[str] = lead.NEVER) -> tuple[str, ...]:
-    """What the owner's own git calls the things an agent never does."""
-    with suppress(AeError, OSError):  # without git there are none
-        told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
-        return commands.aliases(told.stdout, never)
-    return ()
 
 
 def as_answer(answers: list[Row]) -> sessions.Answer:

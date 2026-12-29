@@ -638,7 +638,9 @@ class Works:
         except AeError as error:
             now = MainNow(f"ae can't tell whether {work.task['agreed']['into']} is broken. {error}")
         if now.broken:
-            lane.main_at = self.clock() + MAIN_AGAIN
+            with self._new:  # it may sleep by now, without a time to wait for
+                lane.main_at = self.clock() + MAIN_AGAIN
+                self._new.notify_all()
             return f"{now.broken} So it doesn't merge by itself. ae looks again every {MAIN_AGAIN // 60} minutes.", ()
         return "", now.red
 
@@ -792,7 +794,15 @@ class Works:
                 why, red = self._in_the_way(lane, work)
                 if why:
                     return self.store.ask_about(task, decisions.MERGE, also=why)
-            return (merging.merge(task, red) if red else merging.merge(task)) or True
+            try:
+                return (merging.merge(task, red) if red else merging.merge(task)) or True
+            except checks.Stopped:
+                raise
+            except AeError:
+                now = self.store.work(task)
+                if workflow.goes_by_itself(work) and not now.going and not workflow.goes_by_itself(now):
+                    return True  # it was turned off just before it began, so they're asked
+                raise
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
@@ -818,7 +828,7 @@ class Works:
         return workers.Job(
             role=plan["role"], name=f"{work.task['branch']}-{'-'.join(work.stage['name'].split())}",
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
-            effort=plan["effort"], network=workflow.may_use_network(work),
+            effort=plan["effort"], network=workflow.may_use_network(self.store.work(work.task["id"])),
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
             standing=[*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"],
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
@@ -1211,8 +1221,8 @@ class Team(Runner):
     def switch_off(self, project: str) -> None:
         self.works.switch_off(project)
 
-    def let_rip(self, project: str, on: bool) -> None:
-        self.store.let_rip(project, on)
+    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
+        self.store.let_rip(project, on, seen)
         self.works.wake()
         self.leads.let_rip(project)
 

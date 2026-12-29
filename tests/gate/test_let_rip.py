@@ -57,7 +57,7 @@ def project(bench):
 
 
 def rips(bench, on=True):
-    bench.store.let_rip(project(bench), on)
+    bench.store.let_rip(project(bench), on, *[one["id"] for one in bench.store.state()["rips"]])
     bench.leads.let_rip(project(bench))
 
 
@@ -97,6 +97,20 @@ def test_only_the_press_turns_it_on_and_it_stays_so_until_the_next(bench, ours):
     assert bench.store.ripping(its) is None
     bench.restart()
     assert bench.store.ripping(its) is None
+
+
+def test_a_press_that_comes_late_never_undoes_a_later_one(bench, ours):
+    bench.project("Shop", [ours / "shop"])
+    its, store = project(bench), bench.store
+    seen = ""
+    store.let_rip(its, True, seen)
+    store.let_rip(its, False, store.state()["rips"][0]["id"])
+    with pytest.raises(AeError, match="since"):
+        store.let_rip(its, True, seen)  # sent twice, and held up on the way
+    assert not store.ripping(its)
+    store.let_rip(its, True, store.state()["rips"][0]["id"])
+    store.let_rip(its, False, seen)  # off always counts
+    assert not store.ripping(its)
 
 
 def test_it_is_for_one_project(bench, ours):
@@ -217,6 +231,27 @@ def test_a_command_runs_in_the_sandbox_and_comes_to_the_owner_only_if_that_faile
         lead.does(command, output)
         bench.until(lambda: [one for one in bench.entries(bench.chats["Shop"]) if one["text"] == command and one["state"] == "failed"])
         assert bool(asked(bench, lead, command)) is once_more, command
+
+
+@pytest.mark.parametrize("holds", [False])
+def test_another_tool_chosen_meanwhile_changes_nothing_for_the_one_that_is_open(bench, lead, monkeypatch):
+    """That one would run the command as it was, outside of any sandbox."""
+    rips(bench)
+    monkeypatch.setattr(held, "can", lambda: True)
+    bench.tool.runs_instead = True
+    assert asked(bench, lead, "npm test")[1] is False
+
+
+@HELD
+def test_a_no_that_was_given_just_before_it_is_on_counts(bench, lead):
+    assert asked(bench, lead, "https://example.com", sessions.WEB) is None
+    one = questions(bench)[-1]
+    bench.store.let_rip(project(bench), True)
+    bench.store.answer(one["id"], ["no"])  # it's saved, and isn't with the lead yet
+    bench.leads.let_rip(project(bench))
+    bench.leads.answered(bench.store.decision(one["id"]))
+    bench.until(lambda: lead.answered, "the answer")
+    assert [yes for _, yes, _ in lead.answered] == [False]
 
 
 @HELD
