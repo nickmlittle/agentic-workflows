@@ -1262,18 +1262,19 @@ select:hover { border-color: var(--ink); }
 @media (max-width: 899px) { #desk[data-what="work"] #deskstate { display: none; } #deskhead .plain { margin-inline-start: auto; } }
 
 /* Whether work can be built in a project: its button beside the name, and the panel above the box */
-#switch, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-#switch:hover, #reads:hover, #protos:hover, #health:hover { color: var(--ink); }
+#switch, #rips, #reads, #protos, #health { flex: none; padding: 0 4px; color: var(--quiet); font-size: 14px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#switch:hover, #rips:hover, #reads:hover, #protos:hover, #health:hover { color: var(--ink); }
 #switch.bad { color: var(--bad); }
-#building, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
-#building .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
-#building .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 16px/24px var(--ui); }
-#building .sec, #healthy .sec { margin-top: 14px; }
-#building .do, #healthy .do { margin-top: 14px; }
+#rips.on, #deskrips, #tryrips { flex: none; font-size: 14px; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--fill); color: var(--ink); font-weight: 700; text-decoration: none; }
+#building, #ripping, #folders, #prototypes, #healthy { max-height: 60vh; margin-bottom: 10px; padding: 12px 16px 14px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
+#building .stagehead, #ripping .stagehead, #folders .stagehead, #prototypes .stagehead, #healthy .stagehead { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+#building .stagehead h3, #ripping .stagehead h3, #folders .stagehead h3, #prototypes .stagehead h3, #healthy .stagehead h3 { font: 700 16px/24px var(--ui); }
+#building .sec, #ripping .sec, #healthy .sec { margin-top: 14px; }
+#building .do, #ripping .do, #healthy .do { margin-top: 14px; }
 #folders .opened { margin: 10px 0; }
 #folders .opened li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 2ch; padding: 6px 0; }
 #folders .opened code { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 699px) { #reads span { display: none; } #switch, #reads, #protos, #health { min-height: 44px; font-size: 13px; } }
+@media (max-width: 699px) { #reads span, #rips span { display: none; } #switch, #rips, #reads, #protos, #health { min-height: 44px; font-size: 13px; } #rips.on { position: relative; min-height: 28px; } #rips.on::after { position: absolute; inset: -9px 0; content: ""; } }
 
 /* The browser's alerts: the button at the top right, and its panel under it */
 #top { position: relative; }
@@ -1304,7 +1305,7 @@ select:hover { border-color: var(--ink); }
   #head:has(:is(#protos, #health):not([hidden])) { flex-wrap: wrap; }
   #head:has(:is(#protos, #health):not([hidden]))::after { content: ""; order: 1; flex-basis: 100%; }
   #head:has(:is(#protos, #health):not([hidden])) h2 { flex: 1; }
-  #head:has(:is(#protos, #health):not([hidden])) :is(#switch, #protos, #health, #reads) { order: 2; margin-top: -8px; }
+  #head:has(:is(#protos, #health):not([hidden])) :is(#switch, #rips, #protos, #health, #reads) { order: 2; margin-top: -8px; }
 }
 
 /* How long a project's tests take, and what the time of its work goes to */

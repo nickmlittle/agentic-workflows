@@ -79,6 +79,10 @@ class Runner:
         """Nobody else changes the branches and worktrees of the repo with this main checkout meanwhile."""
         return nullcontext()
 
+    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
+        """Let everything through in this project, or not any more. Only for the owner's own press."""
+        self.store.let_rip(project, on, seen)
+
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
     def hold(self, task: str) -> None:

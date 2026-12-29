@@ -188,6 +188,7 @@ class Answer:
     note: str = ""  # with a no: why, or what to do instead
     from_ae: bool = False  # nobody asked the owner, so the note isn't their words
     place: str = ""  # with a yes to reading or searching: where that really is, so that no link is followed
+    instead: str = ""  # with a yes to a command: what runs in its place. Only for a tool that `runs_instead`
     # Question -> the labels chosen, or the owner's own words.
     choices: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
@@ -502,6 +503,7 @@ class SessionTool(Module):
     """An AI tool that can be run this way."""
 
     command: str
+    runs_instead = False  # whether a yes to a command can have another run in its place: see `Answer.instead`
 
     def no_sandbox(self) -> str:
         """Why it can't hold an agent to a `Sandbox` on this system. Empty if it can."""

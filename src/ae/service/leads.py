@@ -17,12 +17,12 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Sequence
 
-from ae import agents, files, process, sessions, settings
+from ae import agents, sessions, settings
 from ae.errors import AeError
-from ae.rules import commands, decisions, going, lead, plainly, reading, secrets
-from ae.service import Runner, making, opened, shown
+from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets
+from ae.service import Runner, held, making, opened, shown
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
-from ae.service.known import with_folders
+from ae.service.known import aliases, with_folders
 from ae.service.store import Store
 from ae.status import STOPPED
 
@@ -129,6 +129,20 @@ class Leads(Runner):
         making.again(self.store, decision, part)
         self._of(self.store.decision(decision)["conversation"]).make(decision)
 
+    def can_hold(self, project: str) -> bool:
+        """Whether ae has a sandbox for its lead's commands, on this system and with the AI tool that it is, or will be."""
+        for conversation in self.store.state()["conversations"]:
+            if conversation["project"] == project and (holds := self._of(conversation["id"]).holds()) is not None:
+                return holds
+        chosen = settings.load_settings().tool
+        return held.can() and self.tool(chosen if chosen in sessions.NAMES else USUAL).runs_instead
+
+    def let_rip(self, project: str) -> None:
+        """The owner turned that on or off. What its lead waits for just now is looked at once more."""
+        for conversation in self.store.state()["conversations"]:
+            if conversation["project"] == project:
+                self._of(conversation["id"]).look_again()
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
@@ -176,6 +190,12 @@ class Lead:
         self._tell_open = False  # it hasn't been told yet which folders are open to it now
         self._doing: dict[str, tuple[str, str]] = {}  # what it reads, runs or looks for now
         self._kept: dict[str, str] = {}  # and the name of what ae kept shut then
+        self._held: held.Held | None = None  # where its commands run while the owner lets her rip
+        self._in_there: set[str] = set()  # those that did
+        self._came_back: set[str] = set()  # what ae couldn't do that way, and told it so. Once more is for the owner
+        self._asked: dict[str, sessions.Asks] = {}  # what the owner is asked now
+        self._holds = False  # whether ae has a sandbox for its commands, on this system and with the AI tool that it is
+        self._told_rips = False  # what it was told last of whether that's on
         until = self._store.cut_off_until(conversation)
         self._cut_off = until is not None  # by a limit, and it goes on by itself
         self._held_until = until or 0.0
@@ -243,6 +263,20 @@ class Lead:
                     pass  # it's told as news, if it still matters
         self.wake(again=True)
 
+    def holds(self) -> bool | None:
+        with self._lock:
+            return self._holds if self._session else None  # nobody's there
+
+    def look_again(self) -> None:
+        """What the owner is asked now can need no answer of theirs any more. A no is still theirs."""
+        with self._lock:
+            for id, asks in list(self._asked.items()):
+                answer = self._ripped(asks) if self._session else None
+                # What they answered just now counts, also if it isn't here yet.
+                if answer and answer.yes and self._store.needs_none(self._row, id):
+                    with suppress(sessions.Closed, sessions.Over):  # its question is closed by now, so it gets an answer either way
+                        self._session.answer(id, answer if self._rips() else _no(rip.OFF_JUST_NOW))
+
     def make(self, decision: str) -> None:
         def run() -> None:
             with self._making:  # one set after another
@@ -263,6 +297,8 @@ class Lead:
         for thread in list(self._threads):
             thread.join()
         self._has_place.close()
+        if self._held:
+            self._held.close()
 
     # Its own thread.
 
@@ -376,6 +412,8 @@ class Lead:
                 return
             if self._tell_open:  # its instructions say so too, but what it did before weighs more
                 told += lead.opened(folders) or [lead.NONE_OPEN]
+            told_rips = self._told_rips
+            told += self._says_rips()
             text = lead.together([one["text"] for one in words], [lead.GO_ON] * self._cut_off + told + self._in_words(work))
             self._told, self._spoke, self._busy = _ids(words, news, work), False, True
             self._goes_on = self._cut_off
@@ -387,7 +425,7 @@ class Lead:
                 began = self._session.send(text, id)
             except BaseException as error:
                 del self._passed[id]
-                self._busy, self._cut_off = False, self._goes_on
+                self._busy, self._cut_off, self._told_rips = False, self._goes_on, told_rips
                 if isinstance(error, sessions.Over) and self._missed in (None, self._session):
                     self._missed = self._session
                     return  # it got nothing, so all of it still waits. `Ended` comes next, and the next one gets it
@@ -408,7 +446,7 @@ class Lead:
                 return self.wake()  # it was over just now
             if not (words or news or work):
                 return
-            told = [*(lead.answer_told(one) for one in news), *self._in_words(work)]
+            told = [*(lead.answer_told(one) for one in news), *self._says_rips(), *self._in_words(work)]
             id = sessions.new_id()
             self._passed[id] = _ids(words, news, work)
             try:
@@ -417,6 +455,15 @@ class Lead:
                 del self._passed[id]  # `Ended` comes next
             except AeError:
                 pass  # it may have it all the same. If it never says so, the next one gets it: see `NOT_HEARD`
+
+    def _says_rips(self) -> list[str]:
+        """Whether the owner lets her rip, if that's not what it was told last. One that never gets this is started
+        again, and has it from the start."""
+        rips = self._rips()
+        if rips == self._told_rips:
+            return []
+        self._told_rips = rips
+        return [rip.told(rips, self._holds)]
 
     def _has(self, told: Told) -> None:
         for one in told.words:
@@ -473,9 +520,10 @@ class Lead:
         if row and row["tool_id"] and row["tool"] != name:
             row = None  # another tool can't go on with it
         tool = self._leads.tool(name)
+        self._holds = held.can() and tool.runs_instead  # the owner may choose another tool while this one is open
         if row is None or not row["tool_id"]:
             row = self._begin_row(name) if row is None else row
-        kept, may_read = chosen.for_tool(name), self._opened(project)
+        kept, may_read, rips = chosen.for_tool(name), self._opened(project), self._rips()
         secrets_in = tuple(dict.fromkeys(one.resolve() for one in (folder, *self._folders(project))))
         start = sessions.Start(
             name=f"{project['settings'] or project['name']}-lead", folder=folder, trusted=(folder,),
@@ -484,10 +532,10 @@ class Lead:
             instructions="\n\n".join([
                 lead.role(project["name"], bool(with_folders([project])[0][0]["folders"]), bool(self._leads.works)),
                 self._store.briefing(row["id"]) or self._briefing(), *_notes(project),
-                *lead.shut(shown.every(secrets_in)), *lead.opened(may_read)]),
+                *lead.shut(shown.every(secrets_in)), *lead.opened(may_read), *([rip.told(True, self._holds)] if rips else [])]),
             tools=Desk(self._store, project, self._conversation, self._leads.works).tools(),
             limits=sessions.Limits(
-                edits=False, never=(*lead.NEVER, *aliases(folder)), may_read=self._may_read(project),
+                edits=False, never=(*lead.NEVER, *aliases(folder, lead.NEVER)), may_read=self._may_read(project),
                 writes_in=None if with_folders([project])[0][0]["folders"] else folder, secrets_in=secrets_in,
                 shut_in=tuple(map(Path, may_read)), shut_files=secrets.NAMES,
                 shut_folders=(*secrets.NAMES, *secrets.FOLDERS, reading.GIT)),
@@ -511,7 +559,7 @@ class Lead:
             raise
         with self._lock:
             self._session, self._row, self._busy = session, row["id"], False
-            self._open_for, self._doing = frozenset(may_read), {}
+            self._open_for, self._doing, self._told_rips = frozenset(may_read), {}, rips
             self._since, self._wanted, self._used = self._leads.clock(), False, False
         self._store.trouble_over(self._conversation)
         self._run(self._listen, session, row["id"])
@@ -576,7 +624,7 @@ class Lead:
         """Nobody hears this session any more, so it can't go on. The next message resumes it."""
         session.stop()
         with self._lock:
-            self._session, self._row, self._busy, self._asks = None, "", False, set()
+            self._session, self._row, self._busy, self._asks, self._asked = None, "", False, set(), {}
             self._passed.clear()
             self._unheard.clear()
             self._has_place.close()
@@ -591,7 +639,7 @@ class Lead:
             with suppress(sessions.Closed, sessions.Over):  # it was stopped just now
                 session.answer(event.id, sessions.Answer(yes=True))
             return
-        if isinstance(event, sessions.Asks) and (answer := self._reads(event)):
+        if isinstance(event, sessions.Asks) and (answer := self._ripped(event) or self._reads(event)):
             with suppress(sessions.Closed, sessions.Over):
                 session.answer(event.id, answer)
             return
@@ -600,6 +648,8 @@ class Lead:
             self._doing[event.id] = (event.what, event.about)
         elif isinstance(event, sessions.Did):
             what, about = self._doing.pop(event.id, ("", ""))
+            if about in self._in_there and not event.worked and rip.KEPT.search(event.output.replace(rip.FAILED, "")):
+                self._came_back.add(about)
             kept = self._kept.pop(about, "") if reading.KEPT_SHUT in event.output else ""
             if self._open_for and not event.worked and REFUSED.search(event.output):  # by the rules that ae gave its tool
                 kept = opened.shut_there(self._looks_in(sessions.Asks("", what=what, about="", text=about))[1], [*self._open_for])
@@ -616,11 +666,15 @@ class Lead:
             told["plainly"] = self._plainly(event)
             told["opens"] = self._can_open(event, told["plainly"])
             told["may_show"] = self._may_show(event, told["plainly"]) if told["plainly"] else ""
+            if event.text in self._came_back and event.what == sessions.RUN and self._rips():
+                told["note"] = " ".join(filter(None, (rip.CAME_BACK, event.note)))
+            self._asked[event.id] = event
         self._store.record(row, told)
         if isinstance(event, sessions.Asks):
             self._asks.add(event.id)
         elif isinstance(event, sessions.Settled):
             self._asks.discard(event.id)
+            self._asked.pop(event.id, None)
         elif isinstance(event, sessions.TurnBegan):
             self._gave_back = False
             if not self._busy:  # by itself, such as when something it left running is over
@@ -652,7 +706,7 @@ class Lead:
             self._told, self._goes_on = Told([], [], []), False
             self.wake()
         elif isinstance(event, sessions.Ended):
-            self._session, self._row, self._busy = None, "", False
+            self._session, self._row, self._busy, self._asked = None, "", False, {}
             self._passed.clear()  # all of it still waits
             self._unheard.clear()
             self._has_place.close()
@@ -664,6 +718,95 @@ class Lead:
             return False
         made = self._store.decisions(self._project()["id"])
         return commands.stands(asks.text, decisions.standing_yeses(made))
+
+    # While the owner lets her rip: see `ae.rules.rip`. It's asked of the store at each step, so off counts from the next.
+
+    def _rips(self) -> bool:
+        return self._store.ripping(self._project()["id"]) is not None
+
+    def _ripped(self, asks: sessions.Asks) -> sessions.Answer | None:
+        """ae's own answer while that's on. None if it's off, or if this is for the owner all the same."""
+        does = {sessions.WEB: lambda asks: sessions.Answer(yes=True), sessions.READ: self._ripped_read,
+                sessions.SEARCH: self._ripped_search, sessions.RUN: self._ripped_run}.get(asks.what)
+        if asks.about != sessions.PERMISSION or does is None or not self._rips():
+            return None
+        try:
+            answer = does(asks)
+        except (AeError, OSError, RuntimeError, ValueError):  # it couldn't look
+            answer = _no(rip.NOT_SURE)
+        if answer.note in (rip.NOT_SURE, rip.NOT_HELD):
+            if asks.text in self._came_back:
+                return None  # it was told, and wants exactly this
+            self._came_back.add(asks.text)
+        return answer
+
+    def _ripped_read(self, asks: sessions.Asks) -> sessions.Answer:
+        path = self._really(asks.text)
+        if name := opened.shut_anywhere(path, self._ours()):
+            return self._stays_shut(asks, name)
+        if asks.note:  # ae couldn't look whether it's one of the project's shut files
+            return _no(rip.NOT_SURE)
+        return sessions.Answer(yes=True, place=str(path))
+
+    def _ripped_search(self, asks: sessions.Asks) -> sessions.Answer:
+        where, ours = asks.where or ".", self._ours()
+        start = plainly.before_globs(where)
+        path = self._really(start or ".")
+        if name := opened.shut_anywhere(path, ours):
+            return self._stays_shut(asks, name)
+        # In the project its session has looked, and says so in the note. Out there nothing leaves those files out.
+        within = any(one in (path, *path.parents) for one in ours)
+        if asks.note or ".." in where[len(start):] or not within and opened.has_secrets(str(path)):
+            return _no(rip.searches_less(self._holds))
+        return sessions.Answer(yes=True, place=str(path) if start == where else "")
+
+    def _ripped_run(self, asks: sessions.Asks) -> sessions.Answer:
+        if asks.usual and self._holds:
+            if asks.text in self._came_back:
+                return _no(rip.NOT_HELD)  # so it's for the owner
+            if instead := rip.as_it_is(asks.text):
+                return sessions.Answer(yes=True, instead=instead)
+            self._held = self._held or held.Held()
+            instead = self._held.command(asks.text, self._ours(), self._may_read(self._project()))
+            self._in_there.add(asks.text)
+            return sessions.Answer(yes=True, instead=instead)
+        if asks.usual and rip.as_it_is(asks.text) == asks.text:
+            return sessions.Answer(yes=True)
+        looks, reads = self._looks_in(asks) if asks.usual or asks.where else (False, [])
+        if not looks or asks.note:
+            return _no(rip.NOT_HELD)
+        for read in reads:
+            if name := self._shut_to(read):
+                return _no(rip.NOT_HELD) if name is True else self._stays_shut(asks, name)
+        return sessions.Answer(yes=True)
+
+    def _stays_shut(self, asks: sessions.Asks, name: str) -> sessions.Answer:
+        self._kept[asks.text] = name
+        return _no(f"{reading.KEPT_SHUT}: {name}")
+
+    def _shut_to(self, read: plainly.Read) -> str | bool:
+        """The name of what's shut in what this command reads, or whether it could be more than one. It has no sandbox."""
+        ours, found = self._ours(), opened._places(read)
+        if not found:
+            return True
+        for path in found:
+            if name := opened.shut_anywhere(path.resolve(), ours):
+                return name
+            within = any(one in (path.resolve(), *path.resolve().parents) for one in ours)
+            if not within and read.program not in plainly.NAMES_ONLY and path.is_dir() and opened.has_secrets(str(path)):
+                return True
+        return False
+
+    def _ours(self) -> tuple[Path, ...]:
+        project = self._project()
+        return tuple(dict.fromkeys((self._folder(project), *self._folders(project))))
+
+    def _really(self, named: str) -> Path:
+        """Wherever that leads, from the folder it's in. Raises if ae can't tell, such as for another computer."""
+        path = _real(named, str(self._folder(self._project())))
+        if path is None:
+            raise AeError("ae can't tell where that is.")
+        return path
 
     def _opened(self, project: Row) -> list[str]:
         """The folders outside the project that the owner opened for it, and that are still what they were."""
@@ -798,6 +941,11 @@ class Lead:
             )
 
 
+def _no(why: str) -> sessions.Answer:
+    """ae's own no. Codex gets the reason as a message, so it has to say that it's not the owner's."""
+    return sessions.Answer(yes=False, note=why, from_ae=True)
+
+
 def _ids(*rows: Sequence[Row]) -> Told:
     return Told(*([one["id"] for one in some] for some in rows))
 
@@ -868,14 +1016,6 @@ def _is_folder(path: Path) -> bool:
         return path.is_dir()
     except (OSError, ValueError):
         return False
-
-
-def aliases(folder: Path, never: Sequence[str] = lead.NEVER) -> tuple[str, ...]:
-    """What the owner's own git calls the things an agent never does."""
-    with suppress(AeError, OSError):  # without git there are none
-        told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
-        return commands.aliases(told.stdout, never)
-    return ()
 
 
 def as_answer(answers: list[Row]) -> sessions.Answer:

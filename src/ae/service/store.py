@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import commands, decisions, designs, going, switch, workflow
+from ae.rules import commands, decisions, designs, going, rip, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -438,6 +438,8 @@ class Store:
         """
         if (kind in decisions.ABOUT_WORK) != bool(task):
             raise AeError("What's asked about a piece of work comes from its records.")
+        if kind == decisions.RIPS:
+            raise AeError("Nobody can ask for that. Only the owner's own press turns it on.")
         if replaces and not any(option.get("id") == decisions.KEEP for option in options):
             options = [*options, {"id": decisions.KEEP, "label": "Keep it as it is"}]
         ids = [option.get("id") for option in options]
@@ -570,6 +572,41 @@ class Store:
         return decisions.opened(self._all(
             "decision", "project = ? AND kind IN (?, ?)", project, decisions.PERMISSION, decisions.READS))
 
+    # "Let her rip": see `ae.rules.rip`.
+
+    def ripping(self, project: str) -> Row | None:
+        """The owner's press that counts now, if it's on. Whoever goes by it asks here each time."""
+        with self._reading():
+            return self._ripping(project)
+
+    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
+        """The owner's own button, and the only thing that turns it on. Never call this for anyone else.
+
+        `seen` is the last press that the page showed. So a yes that comes late never undoes an off that they pressed since.
+        """
+        with self._change():
+            self._one("project", project)
+            if on and self._ripping(project):
+                return  # sent again. An off is kept each time, so that a yes from before it comes too late
+            if on and (last := self._last_press(project)) and last["id"] != seen:
+                raise AeError("You pressed this since, maybe on another page.", "Look at how it is now, and press it again if you want to.")
+            now, lead = _now(), self._all("conversation", f"project = ? AND {A_LEADS['conversation']}", project)[0]
+            ends = [one["id"] for one in self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)
+                    if one["choices"] == [decisions.YES]]
+            choice = decisions.YES if on else decisions.OFF
+            self._add(
+                "decision", project=project, conversation=lead["id"], kind=decisions.RIPS,
+                question=rip.ON if on else rip.OFF_AGAIN, about={} if on else {"ends": ends},
+                options=[{"id": choice, "label": "Let her rip" if on else "Turn it off", "detail": ""}], many=False, pick=[],
+                pick_why="", state="answered", why="", choices=[choice], words="", asked=now, answered=now, told=now,
+            )
+
+    def _last_press(self, project: str) -> Row | None:
+        return next(reversed(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)), None)
+
+    def _ripping(self, project: str) -> Row | None:
+        return decisions.ripping(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS))
+
     def anyway(self, decision: str) -> Row:
         """The owner takes a project's checks as they are, though they didn't pass when they were tried."""
         with self._change():
@@ -657,6 +694,15 @@ class Store:
             asked = self._all("decision", "session = ? AND ask = ?", session, ask)
             answered = asked and all(one["state"] == "answered" for one in asked)
             return asked if answered else None
+
+    def needs_none(self, session: str, ask: str) -> bool:
+        """Nobody needs the owner's answer to that any more. False if they gave one already: then theirs counts."""
+        with self._change():
+            asked = self._all("decision", "session = ? AND ask = ?", session, ask)
+            if not asked or any(one["state"] != "open" for one in asked) or not self._ripping(asked[0]["project"]):
+                return False
+            self._nobody_waits(session, "It goes on by itself, as you let her rip.", ask, _now())
+            return True
 
     def asked_by(self, session: str) -> list[Row]:
         """What it asked that isn't settled: it waits for the owner, or for what they answered."""
@@ -911,22 +957,26 @@ class Store:
                 raise AeError("Say where the work is, and give the whole id of the commit it begins from.")
             return self._put("task", task, **place)
 
-    def start(self, task: str, sha: str, carry_on: str | None = None) -> Row:
+    def start(self, task: str, sha: str, carry_on: str | None = None, ours: Row | None = None) -> Row:
         """An attempt at the next stage, from the commit that's there. Say so here before it begins.
 
         For the last stage that's the merge. An agent's attempt has a conversation of its own.
         `carry_on` is an earlier attempt, whose conversation with the AI tool this one goes on with.
+        `ours` is what ae has to say of a merge that goes by itself. Then it's kept as that, with the owner's press that lets
+        it, and never as a yes of theirs to this.
         """
         with self._change():
             work = self._work(task)
             _refuse(workflow.why_not_start(work, sha, carry_on))
             stage, plan = work.stage, work.stage["plan"]
             before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
-            now = _now()
+            now, said = _now(), {}
+            if plan["role"] == workflow.AE and ours is not None and workflow.goes_by_itself(work):
+                said = {**ours, "by_itself": work.rips["id"]}
             attempt = self._add(
                 "attempt", task=task, stage=stage["id"], number=len(work.tried) + 1, role=plan["role"],
                 tool=plan["tool"], model=plan["model"], effort=plan["effort"], sha=sha,
-                state=workflow.GOING, how="", why="", said={}, sessions=before, began=now,
+                state=workflow.GOING, how="", why="", said=said, sessions=before, began=now,
             )
             if plan["role"] != workflow.AE:
                 self._add(
@@ -961,7 +1011,7 @@ class Store:
             if (state == workflow.FINISHED or how == workflow.UNFINISHED) and self._not_heard(attempt):
                 state, how = workflow.STOPPED, workflow.TOLD_MORE
                 why = "You said something that it hadn't heard yet."
-            return self._put("attempt", attempt, state=state, how=how, why=why, said=said or {}, ended=_now())
+            return self._put("attempt", attempt, state=state, how=how, why=why, said=said or found["said"], ended=_now())
 
     def saw(
         self, task: str, kind: str, sha: str, passed: bool, data: Row | None = None,
@@ -1041,10 +1091,11 @@ class Store:
             return skipped
 
     def another_round(self, task: str) -> list[Row]:
-        """What comes before the merge now: as the owner chose when asked, or a repair as main moved on."""
+        """What comes before the merge now: as the owner chose when asked, a repair as main moved on, or
+        one more look at the last changes before it merges by itself."""
         with self._change():
             work = self._work(task)
-            by_itself = not workflow.why_not_repair(work)
+            by_itself = not (workflow.why_not_repair(work) and workflow.why_not_look(work))
             _refuse("" if by_itself else workflow.why_not_round(work))
             asked, last = None if by_itself else self._last_asked(work, decisions.MERGE), work.stages[-1]
             new = workflow.another_round(work)
@@ -1214,6 +1265,7 @@ class Store:
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
+                "rips": [last for one in self._all("project") if (last := self._last_press(one["id"]))],  # also if that was off
                 "tasks": self._all("task"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
@@ -1373,6 +1425,7 @@ class Store:
                 for name, table in LISTS.items() if name in ("attempts", "evidence", "findings", "decisions")
             },
             switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
+            rips=self._ripping(found["project"]),
         )
 
     def _lay_out(self, task: Row) -> None:

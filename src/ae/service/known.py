@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
-from ae import settings, worktrees
+from ae import process, settings, worktrees
 from ae.errors import AeError
+from ae.rules import commands
 
 
 def names() -> list[str]:
@@ -76,3 +78,11 @@ def not_yet(projects: list[dict[str, Any]]) -> list[dict[str, str]]:
     except (AeError, OSError):
         return []
     return [{"name": path.name, "path": str(path)} for path in sorted(found) if path not in taken]
+
+
+def aliases(folder: Path, never: Sequence[str]) -> tuple[str, ...]:
+    """What the owner's own git calls the things an agent never does."""
+    with suppress(AeError, OSError):  # without git there are none
+        told = process.run(["git", "config", "-z", "--get-regexp", "^alias\\."], folder, timeout=process.QUICK)
+        return commands.aliases(told.stdout, never)
+    return ()
