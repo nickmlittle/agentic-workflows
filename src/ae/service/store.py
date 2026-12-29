@@ -2109,7 +2109,9 @@ class Store:
             state = self.state()
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
-                "works": {one["id"]: self._work(one["id"]) for one in state["tasks"] if one["state"] == workflow.GOING},
+                # Also of approved work that can't begin, which is held and still counts as proposed.
+                "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
+                          if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and one["held"])},
             }
 
     @property

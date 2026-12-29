@@ -184,6 +184,7 @@ class Requests:
         self._clears, self._making = None, threading.Lock()
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
         self._looks: list[threading.Thread] = []
+        self._stopping = threading.Event()
 
     def state(self) -> dict:
         problems = []
@@ -214,7 +215,7 @@ class Requests:
 
         def look(project: dict) -> None:
             try:
-                streams.look(self.store, project["id"], tickets_of(project), lambda: self.store.closed)
+                streams.look(self.store, project["id"], tickets_of(project), self._stopping.is_set)
             except Exception:
                 if not self.store.closed:
                     traceback.print_exc()
@@ -227,6 +228,10 @@ class Requests:
                     self._looked[project["id"]] = time.monotonic()
                     self._looks.append(threading.Thread(target=look, args=(project,), daemon=True))
                     self._looks[-1].start()
+
+    def stop_looking(self) -> None:
+        """ae is ending: a look that's going asks no more, so that nobody behind it waits long."""
+        self._stopping.set()
 
     def wait_for_looks(self) -> None:
         for one in list(self._looks):
@@ -702,6 +707,7 @@ class Server(ThreadingHTTPServer):
         with the store.
         """
         self.closed = True
+        self.requests.stop_looking()
         if self._thread.ident:
             self.shutdown()
             self._thread.join()

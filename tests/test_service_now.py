@@ -283,3 +283,87 @@ def test_opening_now_looks_at_the_epics_in_the_background(bench):
     patience.until(lambda: bench.store.stream_of(project, epic), lambda: bench.store.state()["rev"],
                    lambda: bench.store.state()["streams"], "the look")
     requests.wait_for_looks()
+
+
+# What the review found.
+
+
+@pytest.mark.git
+def test_approved_work_that_is_stuck_before_its_first_agent_is_in_flight(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    task = bench.propose("The gate", ticket=gate)
+    bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"])
+    bench.store.hold(task, "The worktree couldn't be made.")
+    found = row(bench)
+    (flight,) = found["flight"]
+    assert (flight["step"], flight["state"], flight["why"]) == (1, "stuck", "The worktree couldn't be made.")
+    assert found["next"] == []
+
+
+@pytest.mark.git
+def test_work_in_flight_is_not_done_though_its_ticket_says_so(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    task = bench.propose("The gate", ticket=gate)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"]))
+    bench.begins()
+    bench.tickets.set_status(gate, "done")
+    look(bench)
+    found = row(bench)
+    assert (found["done"], found["total"], len(found["flight"])) == (0, 1, 1)
+
+
+def test_a_question_brings_all_that_it_asks_about(bench):
+    about = {"changes": [{"do": "new", "title": "A bench"}]}
+    bench.store.ask(bench.chat, "Make these?", kind="tickets", about=about, many=True, options=[{"id": "1", "label": "A bench"}])
+    (one,) = on_now(bench)["waits"]
+    assert one["about"] == about
+
+
+@pytest.mark.git
+def test_work_that_waits_for_an_answer_says_what_is_asked(bench):
+    _, (gate,) = stream(bench, "The garden", "The gate")
+    bench.propose("The gate", ticket=gate)
+    bench.goes_on()
+    bench.answer("work", "yes")
+    bench.goes_on()
+    (flight,) = row(bench)["flight"]
+    assert (flight["state"], flight["why"]) == ("waits", bench.question("merge")["question"])
+
+
+@pytest.mark.git
+def test_stopped_work_does_not_make_the_time_left_shorter(bench):
+    its, (a, b, c, d) = stream(bench, "The garden", "A", "B", "C", "D")
+    project = project_of(bench)["id"]
+    for ticket in "old-1", "old-2":
+        a_finished_piece(bench.store, project, bench.chat, its["id"], ticket, 30)
+    alone = row(bench)["left"]
+    for ticket in c, d:
+        task = bench.propose(ticket, ticket=ticket)
+        bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"])
+        bench.store.hold(task, "You stopped it.")
+    assert row(bench)["left"] == alone == 4 * 30 * 60
+
+
+@pytest.mark.git
+def test_the_chats_that_a_row_opens_come_with_it(bench):
+    its, (gate,) = stream(bench, "The garden", "The gate")
+    plan = bench.store.new_chat(project_of(bench)["id"], its["id"])["id"]
+    task = bench.propose("The gate", ticket=gate)
+    bench.works.answered(bench.store.answer(bench.store.ask_about(task, "work")["id"], ["yes"]))
+    bench.begins()
+    found = row(bench)
+    assert found["chats"] == [plan]
+    (talk,) = bench.store.state()["worker_conversations"]
+    assert found["flight"][0]["chat"] == talk["id"]
+
+
+def test_ending_ae_does_not_wait_for_a_look_that_now_began(bench, monkeypatch):
+    bench.chat
+    requests = web.Requests(bench.store, bench.works)
+    asked = []
+    monkeypatch.setattr(streams, "look", lambda store, project, tracker, stopping=None: asked.append(stopping))
+    requests.now()
+    requests.wait_for_looks()
+    assert not asked[0]()
+    requests.stop_looking()
+    assert asked[0]()
