@@ -46,6 +46,19 @@ def test_it_merges_once_and_is_kept_as_that_and_not_as_the_owners_answer(world, 
     assert workflow.merged_by_itself(world.work)  # what happened stays so
 
 
+def test_after_one_review_with_nothing_to_fix_it_merges_and_says_why_there_was_no_second(world):
+    world.finds = [[], []]
+    world.propose(sensitive=False)
+    rips(world)
+    world.goes_on()
+    world.answer("work", "yes")
+    world.goes_on()
+    world.is_merged_once(world.work.stages[-1]["sha"])
+    assert workflow.merged_by_itself(world.work) and not merges_asked(world)
+    assert [one["state"] for one in world.work.stages] == ["done", "done", "skipped", "skipped", "skipped", "done"]
+    assert world.work.stages[3]["why"] == workflow.LEFT_OUT and not world.work.stages[3]["skipped_by"]
+
+
 @LANDS
 def test_without_it_the_owner_is_asked_as_before(world, lands):
     world.at("merge", lands)

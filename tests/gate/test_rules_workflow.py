@@ -1,6 +1,7 @@
 """What can happen next to a piece of work, and what's refused whoever asks."""
 
 import copy
+import dataclasses
 
 import pytest
 
@@ -802,6 +803,90 @@ def test_a_merge_that_broke_off_is_looked_at_and_never_done_twice():
     refused(rules.why_not_start(made.work, TWO), "merged")
     assert made.next == ("finish", "done")
     assert rules.why_not_finish(made.work, "done", TWO) == ""
+
+
+# One review, if it finds nothing to fix.
+
+
+def one_read(sensitive=False, finds=(), passed=True):
+    """The first review is done, and so is the fix after it, or it was skipped as nobody had to do it."""
+    made = Made({**AGREED, **({} if sensitive is None else {"sensitive": sensitive})})
+    made.builds(ONE)
+    made.checked(passed=passed)
+    made.reviews(*finds)
+    if made.next == ("skip", "fix"):
+        made.over(state=rules.SKIPPED)
+    elif made.next == ("start", "fix"):
+        made.fixes(TWO)
+    return made
+
+
+@pytest.mark.parametrize("finds", [(), ("note",)])
+def test_after_a_review_that_found_nothing_to_fix_the_second_is_left_out(finds):
+    made = one_read(finds=finds)
+    assert made.next == ("skip", "second review") and rules.next_step(made.work).why == rules.LEFT_OUT
+    assert rules.why_not_skip(made.work, "second review") == ""
+    refused(rules.why_not_start(made.work, ONE), "found nothing to fix")
+    made.over(state=rules.SKIPPED)
+    assert made.next == ("skip", "final fixes")
+    made.over(state=rules.SKIPPED)
+    assert made.next == ("ask", "done") and rules.is_left_out(made.work)
+    asked = rules.question(made.work, "merge")
+    assert asked.endswith(rules.LEFT_OUT) and "skipped" not in asked and "Nobody reviewed" not in asked
+    assert rules.about(made.work, "merge")["skipped"] == []
+
+
+@pytest.mark.parametrize("sensitive, finds, passed", [
+    (True, (), True), (None, (), True),  # it touches money or the like, or nobody said that it doesn't, as before the update
+    (False, ("should fix",), True), (False, ("must fix",), True), (False, (), False),  # something had to be fixed
+])
+def test_otherwise_the_second_review_comes(sensitive, finds, passed):
+    made = one_read(sensitive, finds, passed)
+    assert made.next == ("start", "second review") and not rules.is_left_out(made.work)
+    refused(rules.why_not_skip(made.work, "second review"), "for you to decide")
+
+
+@pytest.mark.parametrize("sensitive", ["", "no", 0, None, "false"])
+def test_only_a_plain_no_counts_as_not_sensitive(sensitive):
+    made = one_read()
+    made.task["agreed"]["sensitive"] = sensitive
+    made.decisions[0]["about"]["agreed"]["sensitive"] = sensitive
+    assert made.next == ("start", "second review")
+    refused(rules.why_not_agreed({**AGREED, "sensitive": sensitive}), "money, data, security")
+
+
+def test_the_second_review_comes_if_the_owner_skipped_the_first_or_the_fix_or_something_changed_since():
+    made = one_read()
+    made.stages[2]["skipped_by"] = "d9"
+    assert made.next == ("start", "second review")
+    made = one_read()
+    made.stages[1].update(state=rules.SKIPPED, skipped_by="d9")
+    assert made.next == ("start", "second review")
+    made = one_read()
+    made.stages[1]["sha"] = BASE
+    assert made.next == ("start", "second review")
+
+
+def test_one_that_was_begun_already_is_not_left_out():
+    made = one_read(True)
+    made.began()
+    made.ended("stopped")
+    made.saw("look")
+    made.task["agreed"]["sensitive"] = made.decisions[0]["about"]["agreed"]["sensitive"] = False
+    assert made.next == ("start", "second review")
+
+
+def test_one_review_is_enough_to_merge_by_itself_only_if_the_second_was_left_out():
+    def ready(made):
+        for _ in range(2):
+            made.over(state=rules.SKIPPED)
+        return dataclasses.replace(made.work, rips={"id": "rip", "rev": 1})
+    assert rules.why_not_by_itself(ready(one_read())) == ""
+    refused(rules.why_not_by_itself(ready(one_read(True))), "both reviews")
+    refused(rules.why_not_by_itself(ready(one_read(None))), "both reviews")
+    made = one_read()
+    made.stages[3]["skipped_by"] = "d9"
+    refused(rules.why_not_by_itself(ready(made)), "skipped")
 
 
 # Asking the owner.

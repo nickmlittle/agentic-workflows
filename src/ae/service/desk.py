@@ -149,6 +149,9 @@ class Desk:
                         "one sentence"},
             "right": {"type": "array", "items": TEXT,
                       "description": "How anyone can see that it's right, one thing each"},
+            "sensitive": {"type": "boolean", "description": "Whether it touches money, data that's kept, security, sign-in or a live "
+                          "system. Say it each time. If you aren't sure, it's true. With false, the second review is left out if the first finds "
+                          "nothing to fix, and the owner sees that you said so"},
             "network": {"type": "boolean", "description": "Whether the agents need the network. Usually not"},
             "repo": {"type": "string", "description": "Which of the project's folders, if it has several"},
             "into": {"type": "string", "description": "The branch it goes into, if it isn't the main one"},
@@ -193,7 +196,7 @@ class Desk:
                                "Whether work stays on this laptop, or goes to GitHub as a pull request"},
                  }), self._offer_work, "offers", "checks"),
             Tool("propose_work", "Propose to have one ticket built. The owner approves exactly this. Then ae has it "
-                 "built, reviewed twice by agents that are new to it, checked, and merged once the owner says so. "
+                 "built, reviewed by agents that are new to it, checked, and merged once the owner says so. "
                  "Leave out what you don't know: ae fills in what the owner said yes to for this project, and tells you. For "
                  "several that can go side by side, give `pieces` and nothing of one by itself: they're one question to the owner.",
                  _object({
@@ -576,7 +579,7 @@ class Desk:
             "checked by nothing, as this project has no checks")
         design = f"built from {designs.which(agreed['design'])}, " if agreed.get("design") else ""
         return (f"{lead.short(made['id'])}: {design}built by {by['build']}, reviewed by {reviewers}, {checks}. It goes into "
-                f"{agreed['into']} and {where}.")
+                f"{agreed['into']} and {where}. {going.how_many_reviews(agreed)}")
 
     def _its_work(self, id: Any) -> str:
         found = [one["id"] for one in self._store.tasks(self._project["id"])
@@ -588,7 +591,7 @@ class Desk:
     def _agreed(self, given: Given, before: Row) -> Row:
         """What the owner is asked to approve. What isn't given stays, or is as they said for this project. How
         it's got ready and checked is only ever theirs to say, with `offer_work`."""
-        takes = ("what", "right", "not", "know", "changed", "network", "into", "lands")
+        takes = ("what", "right", "not", "know", "changed", "sensitive", "network", "into", "lands")
         main = self._repo(str(given.get("repo") or before.get("repo") or ""))
         repo = self._called(main)
         yes = self._store.switched(self._project["id"]).get(repo)
@@ -598,6 +601,8 @@ class Desk:
         usual = {name: about[name] for name in ("into", "lands", "network")}
         if about["lands"] == "laptop" and before.get("lands") == "github":  # the owner has changed that since
             before = {name: value for name, value in before.items() if name not in ("into", "lands")}
+        if before.get("sensitive") is False and any(name in given for name in ("what", "right", "not", "design")):
+            before = {name: value for name, value in before.items() if name != "sensitive"}  # that was said of something else
         agreed = {**usual, **before, **{name: given[name] for name in takes if name in given}}
         if type(agreed["network"]) is not bool:
             raise AeError("Say whether the agents need the network with true or false.")

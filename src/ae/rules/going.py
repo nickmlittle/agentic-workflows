@@ -323,7 +323,7 @@ def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
         since, seen = _main_of(work), work.stage["plan"].get("looks")
         if seen:
             return (
-                f"Two people reviewed it before you, as it was in commit {seen}. Something changed since, and nobody but its "
+                f"{'Someone' if workflow.is_left_out(work) else 'Two people'} reviewed it before you, as it was in commit {seen}. Something changed since, and nobody but its "
                 f"builder saw that: `git diff {seen} {given['commit']}`. Review that, and what it does to the rest. If you find "
                 f"nothing, it's merged as it is. All of the work is in `git diff {since}...{given['commit']}`: "
                 f"what isn't in there came from {into}. You're new to it, so look for yourself."
@@ -458,8 +458,10 @@ def _findings(findings: Sequence[Row]) -> str:
 
 
 def _reads_last(work: Work) -> bool:
-    """Whether this is a review with no other after it, as far as anyone knows now."""
+    """Whether this is a review with no other after it, as far as anyone knows now. Or it's the last if it finds nothing."""
     after = work.stages[[one["id"] for one in work.stages].index(work.stage["id"]) + 1:]
+    if workflow.may_need_no_second(work):
+        after = [one for one in after if one["name"] != workflow.REVIEWS[1]]
     return work.stage["plan"]["role"] == worker.REVIEWER and not any(
         one["plan"]["role"] == worker.REVIEWER and one["state"] != workflow.SKIPPED for one in after)
 
@@ -661,6 +663,15 @@ def _in_one_line(text: str) -> str:
     return text if len(text) <= LONGEST_REMARK else f"{text[:LONGEST_REMARK].rstrip()} (and more)"
 
 
+def how_many_reviews(agreed: Row) -> str:
+    """For the lead, as only what it says of the work lets one be left out."""
+    touches = "money, data, security, sign-in or a live system"
+    if agreed.get(workflow.SENSITIVE) is False:
+        return f"It has one review if that finds nothing to fix, as you said that it doesn't touch {touches}."
+    said = "you said that it touches, or may touch," if agreed.get(workflow.SENSITIVE) else "you didn't say whether it touches"
+    return f"It always has two reviews, as {said} {touches}."
+
+
 def described(work: Work) -> str:
     """All of one, with what was found and checked."""
     task, agreed = work.task, work.task["agreed"]
@@ -674,6 +685,7 @@ def described(work: Work) -> str:
         *([_listed("What isn't part of it:", agreed["not"])] if agreed.get("not") else []),
         f"ae checks it with: {agreed['checks'] or 'nothing, as the project has no command for it'}",
         *([f"What those checks leave out, so nobody checked it: {agreed['leaves_out']}"] if agreed.get("leaves_out") else []),
+        how_many_reviews(agreed),
         _listed("The stages:", [_stage(work, one) for one in work.stages]),
     ]
     if work.findings:

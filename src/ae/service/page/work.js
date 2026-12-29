@@ -224,7 +224,7 @@ const theRest = (key, { agreed }, branch) => opens(`${key}rest`, agreed.not?.len
 function whoFolded(decision, missing) {
   const key = `${decision.task}who`;
   if (missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); }
-  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, 'The stages: build, first review, fix, second review, final fixes, done. Both reviews always run.'))));
+  return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow, decision.about.agreed), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, 'The stages: build, first review, fix, second review, final fixes, done.'))), h('p', { class: 'muted' }, work.reviewsOf(decision.about.agreed)));
 }
 /** The AI tools that nothing holds in its folder here, of those that would do any of these. */
 const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => work.whoDoes(one.about.workflow)).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
@@ -266,6 +266,7 @@ function drawTogether(all) {
   const box = { id: all[0].outcome.together, pick: all.map((one) => one.task) }, on = page.ticks(box), these = all.filter((one) => on.has(one.task));
   for (const one of all) if (!ui.shown.has(one.id)) ui.shown.set(one.id, Date.now());
   const missing = these.map((one) => work.whoDoes(one.about.workflow).find((row) => gone(row.tool))).find(Boolean), rips = page.rips(all[0].project);
+  const reviews = work.reviewsOfAll(all.map((one) => one.about)); // before their yes, and not only once one is opened
   const start = async (chosen) => { for (const one of all) if (!await page.answer(one, [chosen.includes(one) ? work.START.yes.id : work.START.no.id])) return; };
   const name = missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : !these.length ? 'Nothing is ticked' : these.length === all.length ? `Start ${all.length === 2 ? 'both' : `all ${all.length}`}` : `Start ${these.length}, leave ${all.length - these.length}`;
   return h('div', { class: 'ask', role: 'group', 'aria-label': headOfAll(all) }, marked('●', 'you', h('h3', {}, headOfAll(all)), h('div', { class: 'body' },
@@ -274,6 +275,7 @@ function drawTogether(all) {
       h('div', { class: 'rest' }, opens(`${one.task}one`, work.firstLines(one.about.agreed.what).text.split('\n')[0].replace(/^[-*] /, ''), 'What exactly', h('div', { class: 'each' }, whatWas(one.about), h('div', {}, whoFolded(one, work.whoDoes(one.about.workflow).find((row) => gone(row.tool))), limits(one, true)), theRest(one.task, one.about))))))),
     all.some((one) => !one.about.agreed.checks) && h('p', { class: 'prose bad' }, NO_CHECKS), drawFree(freeIn(all)), // before their yes, and not only once it's opened
     h('div', { class: 'do' }, button(name, () => start(these), 'solid yes', { disabled: Boolean(!these.length || missing || ui.down), 'data-f': `${box.id}yes` }), button('None of them', () => start([]), 'solid', { disabled: Boolean(ui.down) })),
+    reviews && h('p', { class: 'muted' }, reviews),
     h('p', { class: 'muted' }, `They go side by side, as many at once as your settings allow. ${rips ? 'You let her rip here, so each is merged by itself if all is fine.' : 'Merging is asked separately, for each.'}`))));
 }
 
@@ -309,7 +311,7 @@ function drawMerge(decision, one) {
       asks.nobody.some((it) => it.said) && h('p', { class: 'muted' }, work.toldBy(asks.nobody))),
     asks.says.length > 0 && sec('What the agents say they looked at on a screen', facts(asks.says.map((it) => fact('-', '', h('b', {}, `${it.by}: `), it.text)))),
     sec(asks.works ? `ae checked, for ${asks.sha}` : 'ae checked nothing about how it works', drawChecks(asks.checked, decision.id)),
-    sec(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${count(found) ? many(count(found), 'thing') : 'nothing to fix'}` : 'There was no review', count(found) > 0 && opens(`${decision.id}found`, `${came}.`, 'Show each', drawFindings(one, found, decision.id))),
+    sec(reviews ? `The ${reviews === 1 ? 'review' : `${reviews} reviews`} found ${count(found) ? many(count(found), 'thing') : 'nothing to fix'}` : 'There was no review', count(found) > 0 && opens(`${decision.id}found`, `${came}.`, 'Show each', drawFindings(one, found, decision.id)), asks.leftOut && h('p', { class: 'muted' }, asks.leftOut)),
     asks.plain && h('div', { class: 'do' }, button(asks.yes.name, () => page.answer(decision, [asks.yes.id]), 'solid yes', { 'data-f': `${decision.id}yes`, disabled: Boolean(ui.down) }), button(asks.no.name, () => page.answer(decision, [asks.no.id]), 'solid', { disabled: Boolean(ui.down) })),
     choicesOf(decision, asks.plain ? asks.options.filter((it) => !['no', 'round'].includes(it.id)) : asks.options, asks.first), ownOf(decision, asks.first),
     h('p', { class: 'muted' }, `A yes is for ${asks.sha} only. If it changes, you're asked again.`)];
@@ -492,6 +494,7 @@ function testsParts(one, step, columns) {
 
 const WAITS = (one, stage) => {
   const tests = work.commandOf(one), before = work.reviewBefore(one, stage), last = one.stages[one.stages.indexOf(stage) - 1];
+  if (work.onlyIfNeeded(one, stage)) return `Only if the first review finds something to fix${tests ? ', or the tests fail' : ''}.`;
   if (stage.plan.shows.includes('review')) return `${last ? `After ${work.nameOf(last.name).replace(/^[A-Z]/, (c) => c.toLowerCase())}.` : ''}${tests ? ' ae runs all the tests at the same time.' : ''}`;
   return before && stage.plan.shows.includes('answered') ? `Only if the ${work.nameOf(before.name).toLowerCase()} finds something to fix${tests ? ', or the tests fail' : ''}.` : `${work.waitsFor(one, stage)}.`;
 };
@@ -523,7 +526,7 @@ function stageParts(one, step, columns) {
   const beside = work.besideOf(columns, step), now = work.stands(one, stage, more);
   if (!(how === 'asks' && !role && question?.kind === 'merge')) part('head', [how, last?.tool, last?.model, tries.length, stage.ended, more.until, now.words], () => h('div', { class: 'stagehead' }, h('h3', {}, step.name),
     role && last && h('p', { class: 'muted' }, `The ${role}: ${work.labelOf(last)} · ${done ? `took ${work.about(work.spent(one, stage))}` : `since ${when(Date.parse(tries[0].began))}`}${tries.length > 1 ? ` · try ${tries.length}` : ''}`),
-    how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ${role ? WAITS(one, stage) : one.rips ? 'You let her rip, so it\'s merged by itself once both reviews are done, nothing that must be fixed is open and the checks passed on exactly that commit. Otherwise you\'re asked.' : 'You\'re asked before anything is merged. The question names one exact commit, and says what nobody checked.'}`),
+    how === 'waiting' && h('p', { class: 'prose' }, `Hasn't started. ${role ? WAITS(one, stage) : one.rips ? 'You let her rip, so it\'s merged by itself once its reviews are done, nothing that must be fixed is open and the checks passed on exactly that commit. Otherwise you\'re asked.' : 'You\'re asked before anything is merged. The question names one exact commit, and says what nobody checked.'}`),
     how === 'turn' && h('p', { class: 'prose' }, `${now.words}.`),
     how === 'skipped' && h('p', { class: 'prose' }, `${stage.skipped_by ? '' : 'Not needed. '}${now.words.replace(/^Skipped\. /, '')}.`), how === 'refused' && h('p', { class: 'prose' }, 'You said no, so nothing was merged. The work waits, on its own branch.'),
     how === 'ended' && h('p', { class: 'prose' }, work.isDesign(one) ? 'You ended this. Nothing was built.' : 'You ended this work. Nothing was merged.', task.worktree && [' Its files are kept in ', h('code', {}, homeless(task.worktree)), ', on branch ', h('code', {}, task.branch), '.'])));

@@ -285,7 +285,7 @@ An example default development workflow is:
 
 This is an observable, reasonably fixed process. Each stage has an explicit state and outcome. Reviews should be independent of the original implementation where configured. A permitted stage skip, such as no fixes required, is explicitly recorded with its reason; mandatory stages cannot simply disappear.
 
-The second review provides a bounded quality gate. If significant problems remain, surface an exception for lead-led reassessment and user approval where necessary rather than entering an indefinite review loop. Final fixes still require the applicable verification and completion evidence.
+The second review provides a bounded quality gate. It's left out if the first review finds nothing to fix, with the reason recorded. Work that touches money, data, security, sign-in or a live system, or of which nobody said whether it does, always gets both. If significant problems remain, surface an exception for lead-led reassessment and user approval where necessary rather than entering an indefinite review loop. Final fixes still require the applicable verification and completion evidence.
 
 For Git-based delivery, distinguish implementation completion, review/validation outcomes, readiness for acceptance, merge or other integration approval, and cleanup. Do not represent a task as merged, accepted or safely cleaned up unless those actions are verified. Preserve worktree isolation, safe changes, and the user's control over consequential Git operations.
 

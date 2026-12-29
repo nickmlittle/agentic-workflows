@@ -22,6 +22,7 @@ Row = Mapping[str, Any]
 BUILDER, REVIEWER, AE, DESIGNER = "builder", "reviewer", "ae", "designer"
 AGENTS = (BUILDER, REVIEWER)  # those that a piece of building has
 REVIEWS = ("first review", "second review")  # each can have an AI tool of its own
+FIX = "fix"  # what comes between those
 
 # How a piece of work is
 PROPOSED, GOING, DONE, DROPPED = "proposed", "going", "done", "dropped"
@@ -43,6 +44,11 @@ NAMED = 5  # files, in a question
 TIDIED = ("yes", "kept")  # nothing more to do about its worktree
 TOLD = ("know", "changed")  # what a proposal tells the owner. Nothing is built from it.
 AS_OF = "as_of"  # how much had happened with a design as it was proposed to build it: see `designs.Idea`
+# Whether it touches money, data, security, sign-in or a live system, by the lead's word, which the owner approves with the rest.
+# Only a plain no lets the second review be left out. If nobody said, both come.
+SENSITIVE = "sensitive"
+LEFT_OUT = ("The first review found nothing to fix, and the lead says that this doesn't touch money, data, security, sign-in or "
+            "a live system.")
 DRAWN = "drawn"  # designs that this was to be built from before, each by its talk and its name. The store adds that
 REPAIRS = 2  # in a row, before the owner is asked
 LOOKS = 2  # at last changes that no reviewer saw, for work that merges by itself. Then the owner is asked too
@@ -100,7 +106,7 @@ def plan(agents: Mapping[str, Mapping[str, str]]) -> list[dict[str, Any]]:
         raise AeError(f"Say which AI tool and model it is for each of these: {', '.join(AGENTS)}.")
     first, second = REVIEWS
     stages = [
-        _build("build"), _review(first), _fix("fix"), _review(second), _fix("final fixes"),
+        _build("build"), _review(first), _fix(FIX), _review(second), _fix("final fixes"),
         _stage("done", AE, ["approval"], ["merged"]),
     ]
     return [_with_agent(one, agents) for one in stages]
@@ -243,6 +249,8 @@ def why_not_agreed(agreed: Row) -> str:
         return "Say what's worth knowing, and what changed, as text."
     if not isinstance(agreed.get("not", []), list) or not all(_says(one) for one in agreed.get("not", [])):
         return "Say what isn't part of it as a list."
+    if type(agreed.get(SENSITIVE, True)) is not bool:
+        return "Say with true or false whether it touches money, data, security, sign-in or a live system. If you aren't sure, it's true."
     if agreed.get("lands") not in LANDS:
         return f"Say where it lands: {' or '.join(LANDS)}."
     return ""
@@ -577,6 +585,8 @@ def question(work: Work, kind: str) -> str:
         count = len(now["findings"])
         said.append("1 finding wasn't fixed." if count == 1 else f"{count} findings weren't fixed.")
     said += [f"The {name} was skipped." for name in now["skipped"]]
+    if is_left_out(work):
+        said.append(f"The {REVIEWS[1]} was left out. {LEFT_OUT}")
     said += [one for one in [_what_came_of_first(work)] if one]
     said += [f"You said, as you let it go on: “{one.strip()}” No agent has done anything about that."
              for one in _said_at_the_merge(work)]
@@ -908,6 +918,8 @@ def why_not_start(work: Work, sha: str, carry_on: str | None = None) -> str:
         return "That isn't the commit that's there."
     if nothing_to_fix(work):
         return "Nothing has to be fixed."
+    if needs_no_second(work):
+        return LEFT_OUT
     # A review can begin before the checks have passed, as they run while it reads. A merge can't.
     why = _loose(work) if stage["plan"]["role"] == REVIEWER else _why_not_checked(work) if stage["plan"]["role"] == AE else ""
     if why:
@@ -964,7 +976,7 @@ def _why_ask(work: Work) -> str:
         return "You said something as you let it go on."
     if now["skipped"]:
         return f"The {now['skipped'][0]} was skipped."
-    if sum("review" in one["plan"]["shows"] and one["state"] == DONE for one in work.stages) < len(REVIEWS):
+    if sum("review" in one["plan"]["shows"] and one["state"] == DONE for one in work.stages) < len(REVIEWS) - is_left_out(work):
         return "It hasn't had both reviews."
     if any(one["stage"] in mine and one["weight"] == MUST and one["state"] != FIXED for one in work.findings):
         return "Something that must be fixed is still open."
@@ -1066,6 +1078,28 @@ def _failures(work: Work) -> list[Row]:
 def nothing_to_fix(work: Work) -> bool:
     """Whether this stage is a fix that nobody has to do. Checks that failed have to be put right too."""
     return _found_nothing(work) and not _known_to_fail(work)
+
+
+def may_need_no_second(work: Work) -> bool:
+    """Whether one review is enough if that finds nothing to fix. What was agreed says so, or it isn't so."""
+    return work.task["agreed"].get(SENSITIVE) is False
+
+
+def needs_no_second(work: Work) -> bool:
+    """Whether this stage is the second review and nobody has to do it: the first read exactly what's there now, and there
+    was nothing to fix. Not if the owner skipped one of those, or somebody began on this one."""
+    before = {one["name"]: one for one in work.stages if one["state"] in (DONE, SKIPPED)}
+    first, fix = before.get(REVIEWS[0]), before.get(FIX)
+    return bool(
+        may_need_no_second(work) and work.stage and work.stage["name"] == REVIEWS[1] and not work.tried and first and fix
+        and first["state"] == DONE and first["sha"] == work.sha and fix["state"] == SKIPPED and not fix["skipped_by"]
+        and not work.to_fix and not _known_to_fail(work))
+
+
+def is_left_out(work: Work) -> bool:
+    """Whether the second review was, as `needs_no_second` said, and not because the owner skipped it."""
+    return may_need_no_second(work) and any(
+        one["name"] == REVIEWS[1] and one["state"] == SKIPPED and not one["skipped_by"] for one in work.stages)
 
 
 def _found_nothing(work: Work) -> bool:
@@ -1179,9 +1213,14 @@ def why_not_skip(work: Work, name: str) -> str:
     if why:
         return why
     why = _why_not_looked_at(work)
-    if why or nothing_to_fix(work) or _chose(work, SKIP) == YES:
+    if why or why_skipped(work) or _chose(work, SKIP) == YES:
         return why
-    return "Only a fix with nothing to fix is skipped. Anything else is for you to decide."
+    return "Only a fix with nothing to fix is skipped, and a second review after that. Anything else is for you to decide."
+
+
+def why_skipped(work: Work) -> str:
+    """Why nobody has to do this stage, so that ae skips it by itself. Empty if somebody has to."""
+    return "Nothing had to be fixed." if nothing_to_fix(work) else LEFT_OUT if needs_no_second(work) else ""
 
 
 def why_not_round(work: Work) -> str:
@@ -1381,7 +1420,7 @@ def next_step(work: Work) -> Step:
     if why_not_here(work):
         return Step(OWNER, name, why_not_here(work))
     if not why_not_skip(work, name):
-        return Step(SKIP_IT, name, "" if _chose(work, SKIP) == YES else "Nothing had to be fixed.")
+        return Step(SKIP_IT, name, "" if _chose(work, SKIP) == YES else why_skipped(work))
     if not why_not_round(work):
         return Step(ADD_ROUND, name)
     if task["held"]:

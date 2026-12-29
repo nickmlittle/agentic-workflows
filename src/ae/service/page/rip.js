@@ -35,7 +35,7 @@ export function drawPanel(p) {
       fact('-', '', h('b', {}, 'Your yes in the conversation is enough. '), 'The lead then makes the tickets and starts the work, without a press. It says what it started, and one press there stops it. ae can\'t tell whether your words were a yes. That\'s up to the lead.'),
       fact('-', '', h('b', {}, 'The lead writes the project\'s notes. '), 'Only that one file, and ae keeps each version before.'),
       fact('-', '', h('b', {}, 'Builders and reviewers use the network. '), 'What they and the lead read can be sent out, and goes to the company of their AI tool.'),
-      fact('-', '', h('b', {}, 'Work that you agreed to is merged. '), 'Only once both reviews are done, nothing that must be fixed is open, and the checks passed on exactly that commit. Otherwise you\'re asked.'))),
+      fact('-', '', h('b', {}, 'Work that you agreed to is merged. '), 'Only once its reviews are done, nothing that must be fixed is open, and the checks passed on exactly that commit. Otherwise you\'re asked.'))),
     sec('What stays', facts(
       fact('✓', '', 'Only what you agreed to begins. How work is set up here, and whether it may leave this laptop, still takes your press.'),
       fact('✓', '', 'Files that usually hold secrets stay shut, by their names.'),

@@ -93,6 +93,25 @@ def test_a_proposal_is_filled_in_from_the_owners_yes_and_asked_as_a_question(off
     assert "built by Claude Code" in said and "reviewed by Codex" in said and "stays on this laptop" in said
 
 
+def test_the_lead_says_whether_it_is_sensitive_and_a_no_is_only_for_what_it_was_said_of(office, chat, on):
+    lead = office.lead(chat)
+    assert "It always has two reviews" in propose(lead)
+    task = office.question("work")["task"]
+    agreed = lambda: office.store.work(task).task["agreed"]  # noqa: E731
+    assert "sensitive" not in agreed()
+    worked, said = lead.uses("propose_work", work=task[:8], sensitive="no")
+    assert not worked and "money, data, security" in said
+    assert "It has one review if that finds nothing to fix" in lead.uses("propose_work", work=task[:8], sensitive=False)[1]
+    assert office.question("work")["about"]["agreed"]["sensitive"] is False
+    lead.uses("propose_work", work=task[:8], know="It takes a day.")
+    assert agreed()["sensitive"] is False  # the same is built
+    assert "It always has two reviews" in lead.uses("propose_work", work=task[:8], what="It asks for a card before it shuts.")[1]
+    assert "sensitive" not in agreed()
+    lead.uses("propose_work", work=task[:8], sensitive=True)
+    lead.uses("propose_work", work=task[:8], what="It asks for a card first.")
+    assert agreed()["sensitive"] is True
+
+
 def test_the_models_are_the_ones_from_the_settings(office, chat, on):
     from ae.settings import Choice, ToolSettings
 

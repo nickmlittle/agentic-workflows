@@ -49,7 +49,11 @@ export const waitsIn = ({ task: { turn } }, tests) => (turn && (turn.for === 'te
 /** Only ae's tests are going: whoever was at this stage is done. */
 export const onlyTests = (work) => Boolean(work.checking || waitsIn(work, true)) && work.attempts.at(-1)?.state !== 'going';
 export const nowDoing = (work, stage) => (onlyTests(work) ? 'Testing' : stage.plan.role === 'ae' ? (saidYes(work) || byItself(work) ? 'Merging' : 'Getting ready to merge') : NOW[stage.name] || (/^(fixes|changes) /.test(stage.name) ? 'Fixing' : stage.name.startsWith('repair') ? 'Repairing' : nameOf(stage.name)));
-export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast(reviews);
+/** The second review, if ae left it out: the first found nothing to fix, and what was agreed says that this is enough then. */
+const leftOut = (work) => work.stages.find((one) => one.name === 'second review' && one.state === 'skipped' && !one.skipped_by);
+export const reviewBefore = (work, stage) => work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => reviews(one) && one !== leftOut(work));
+/** Whether this is the second review, and it only comes if the first finds something to fix. */
+export const onlyIfNeeded = (work, stage) => stage.name === 'second review' && work.task.agreed.sensitive === false;
 const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choices?.[0]) && !merge.words.trim();
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
 export const saidYes = (work) => said(lastMerge(work));
@@ -92,7 +96,7 @@ function cameOfIt(work, stage) {
 }
 export function waitsFor(work, stage) {
   if (stage.plan.role === 'ae') return work.rips ? 'Merges by itself if all is fine' : 'Asks you before it merges';
-  if (answers(stage)) return 'Only if there\'s something to fix';
+  if (answers(stage) || onlyIfNeeded(work, stage)) return 'Only if there\'s something to fix';
   const before = work.stages[work.stages.indexOf(stage) - 1];
   return before ? `After ${small(nameOf(before.name))}` : 'Hasn\'t begun';
 }
@@ -397,7 +401,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '', te
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
-  if (how === 'waiting') return [step.kind === 'merge' ? (work.rips ? 'by itself' : 'asks you first') : stage && answers(stage) ? 'if needed' : ''];
+  if (how === 'waiting') return [step.kind === 'merge' ? (work.rips ? 'by itself' : 'asks you first') : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
   if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : landingOf(work).find((one) => one.how === 'going')?.short || (saidYes(work) ? 'going on' : 'getting ready')];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
@@ -582,6 +586,7 @@ export function mergeAsks(decision, work) {
   };
   return {
     design: about.design || null, look: about.design ? about.design.look : [], differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
+    leftOut: leftOut(work) ? `The second review was left out. ${leftOut(work).why}` : '',
     sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),
     options: ['unreviewed', 'round', 'no'].filter(has).map((id) => ({ id, label: label[id][0], detail: label[id][1] || '' })),
@@ -643,8 +648,22 @@ export function whoDoes(workflow) {
 }
 export const labelOf = ({ tool, model }) => `${TOOL[tool] || tool}, ${!model || model === 'auto' ? 'its usual model' : first(model)}`;
 export const toolName = (tool) => TOOL[tool] || tool;
-export function whoLine(workflow) {
+/** How many reviews there are, and why. The lead's word decides it, so the owner sees that before their yes. */
+const SENSITIVE = 'money, data, security, sign-in or a live system';
+export function reviewsOf({ sensitive }) {
+  if (sensitive === false) return `One review if it finds nothing to fix, as the lead says that this doesn't touch ${SENSITIVE}. If it does, tell the lead: then there are always two.`;
+  return `Always two reviews, as the lead ${sensitive ? `says that this touches ${SENSITIVE}, or may` : `didn't say whether this touches ${SENSITIVE}`}.`;
+}
+/** The same for several in one question, in one line. Empty if each always has two. */
+export function reviewsOfAll(abouts) {
+  const some = abouts.filter((one) => one.agreed.sensitive === false), one = some.length === 1;
+  if (!some.length) return '';
+  const all = some.length === abouts.length, whose = all ? 'Each has' : `${and(some.map(({ title }) => `"${title}"`))} ${one ? 'has' : 'have'}`;
+  return `${whose} one review if that finds nothing to fix, as the lead says that ${one && !all ? 'it doesn\'t' : 'they don\'t'} touch ${SENSITIVE}.${all ? '' : ' The rest always gets two.'}`;
+}
+export function whoLine(workflow, { sensitive } = {}) {
   const [build, one, two] = whoDoes(workflow).map(({ tool }) => toolName(tool));
+  if (sensitive === false) return `${build} builds it. ${one} reviews it, and ${one === two ? '' : `${two} `}once more if something had to be fixed.`;
   return `${build} builds it. ${one === two ? `${one} reviews it twice, new to it each time.` : `${one} does the first review, ${two} the second.`}`;
 }
 
