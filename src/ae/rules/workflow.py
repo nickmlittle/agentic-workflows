@@ -19,8 +19,8 @@ from ae.rules.decisions import DELETE, FIRST, FOLDER, HELD, KEEP, MERGE, NO, SKI
 
 Row = Mapping[str, Any]
 
-BUILDER, REVIEWER, AE = "builder", "reviewer", "ae"
-AGENTS = (BUILDER, REVIEWER)
+BUILDER, REVIEWER, AE, DESIGNER = "builder", "reviewer", "ae", "designer"
+AGENTS = (BUILDER, REVIEWER)  # those that a piece of building has
 REVIEWS = ("first review", "second review")  # each can have an AI tool of its own
 
 # How a piece of work is
@@ -37,7 +37,7 @@ UNFINISHED = "unfinished"  # the builder itself says so
 TOLD_MORE = "told more"  # the owner said something that it hadn't heard yet
 
 # What ae saw: the worktree, that only main came into it, what the agreed checks gave, that a
-# reviewer's or a builder's answer could be read, and whether main has the commit.
+# reviewer's or a builder's answer could be read or a designer's designs taken, and whether main has the commit.
 LOOK, MAIN, CHECKS, REVIEW, ANSWERS, MERGED = "look", "main", "checks", "review", "answers", "merged"
 NAMED = 5  # files, in a question
 TIDIED = ("yes", "kept")  # nothing more to do about its worktree
@@ -61,10 +61,13 @@ LANDS = ("laptop", "github")
 OFF_HERE = "Work is switched off in this project."
 STAYS_BY_NOW = ("Work in this project stays on this laptop by now, and this was agreed for GitHub. "
                 "Have the lead propose it again.")
+MOST_DESIGNS = 3
+DESIGNS_STAY = "What a designer was asked for doesn't change. Stop it, and have other designs made."
 BEING_TRIED = "The project's checks are being tried once, before anyone begins."
 TRIES = 3
 # Not every end counts as a try, such as a limit. But no stage begins more often than this without the owner.
 STARTS = 10
+COUNTS = (1, 3)  # designs to try at once. Two would be neither one that's good enough nor a real choice
 
 
 # The stages, as data.
@@ -99,6 +102,16 @@ def plan(agents: Mapping[str, Mapping[str, str]]) -> list[dict[str, Any]]:
         _stage("done", AE, ["approval"], ["merged"]),
     ]
     return [_with_agent(one, agents) for one in stages]
+
+
+def design_plan(agent: Mapping[str, str]) -> list[dict[str, Any]]:
+    """One stage and nothing after it. So nothing that a designer makes can be merged, and nothing here takes a yes."""
+    return [_with_agent(_stage("design", DESIGNER, ["agreed"], ["clean", "taken"]), {DESIGNER: agent})]
+
+
+def is_design(task: Row) -> bool:
+    """Whether it only makes designs to try. It goes by its stages, as those say what can come of it."""
+    return bool(task["workflow"]) and all(one["role"] == DESIGNER for one in task["workflow"])
 
 
 def another_round(work: Work) -> list[dict[str, Any]]:
@@ -167,7 +180,9 @@ def _with_agent(stage: dict[str, Any], agents: Mapping[str, Mapping[str, str]]) 
 
 
 def agents_now(work: Work) -> dict[str, dict[str, str]]:
-    """Who builds and who does each review, as it is now. The owner may have chosen another since."""
+    """Who builds and who does each review, as it is now. The owner may have chosen another since. Or who designs."""
+    if is_design(work.task):
+        return {DESIGNER: {name: work.stages[-1]["plan"][name] for name in ("tool", "model", "effort")}}
     building = [one["plan"] for one in work.stages if one["plan"]["role"] == BUILDER]
     reviews = {one["name"]: one["plan"] for one in work.stages if one["name"] in REVIEWS}
     return {
@@ -202,11 +217,11 @@ def still_about(work: Work, asked: Row) -> bool:
 
 
 def swapped(work: Work, asked: Row) -> dict[str, dict[str, Any]]:
-    """The plans that this answer changes, by their stage: one review, or all building that's left.
+    """The plans that this answer changes, by their stage: one review, the design, or all building that's left.
     What was agreed stays as it is, and so does every other stage."""
     (agent,) = [one["agent"] for one in asked["options"] if [one["id"]] == asked["choices"]]
     now = work.stage
-    left = [now] if now["plan"]["role"] == REVIEWER else [
+    left = [now] if now["plan"]["role"] != BUILDER else [
         one for one in work.stages if one["plan"]["role"] == BUILDER and one["state"] in (WAITING, GOING)]
     return {one["id"]: {**one["plan"], **agent, "chosen": asked["id"]} for one in left}
 
@@ -228,6 +243,27 @@ def why_not_agreed(agreed: Row) -> str:
         return "Say what isn't part of it as a list."
     if agreed.get("lands") not in LANDS:
         return f"Say where it lands: {' or '.join(LANDS)}."
+    return ""
+
+
+def why_not_more_designs(unfinished: int, since: int) -> str:
+    """Why a lead can't start another designer. It needs no yes for that, so this is what keeps it from going on by itself:
+    how many in the project aren't over, and how many it started since the owner last said something."""
+    if unfinished >= MOST_DESIGNS:
+        return "There are three designers in this project already that aren't done. Wait for one, or ask the owner which can be dropped."
+    if since >= MOST_DESIGNS:
+        return "You've started three designers since the owner last said something. Ask them whether they want more."
+    return ""
+
+
+def why_not_designed(asked: Row) -> str:
+    """What's missing in what a designer is asked for."""
+    if not _says(asked.get("what")):
+        return "Say what the designs are of, and what the owner wants from them."
+    if type(asked.get("count")) is not int or asked["count"] not in COUNTS:
+        return "Ask for one design, or for three."
+    if not _says(asked.get("repo")) or not _says(asked.get("into")):
+        return "Say which repo it's in, and which branch it begins from."
     return ""
 
 
@@ -532,27 +568,31 @@ def options(work: Work, kind: str, ways: Sequence[Row] = ()) -> list[dict[str, A
 def _ways_on(work: Work, ways: Sequence[Row]) -> list[dict[str, Any]]:
     """What the owner can choose when it can't go on by itself."""
     plan = work.stage["plan"]
-    found = [{"id": AGAIN, "label": "Ask me again" if to_ask_again(work) else "Carry on"}]
+    design = is_design(work.task)
+    on = "Ask me again" if to_ask_again(work) else "Try once more" if design and _failures(work) else "Carry on"
+    found: list[dict[str, Any]] = [{"id": AGAIN, "label": on}]
     if plan["role"] == AE and next_step(work).do != FINISH and _said_yes(work):
         found[0]["detail"] = "It's merged then, as you said yes to that. If you write anything, you're asked again first."
     if plan["role"] in AGENTS and _went_wrong(work) and not may_use_network(work):
         found.append({"id": NETWORK, "label": "Let this work use the network", "detail":
                       "The whole piece of work, from now on. The agent goes on where it was."})
-    if plan["role"] in AGENTS and approved(work):
+    if plan["role"] != AE and approved(work):
         found += [_another(work, one) for one in ways if one["tool"] != plan["tool"]]
     if not why_not_about(work, SKIP):
         found.append({"id": SKIP, "label": f"Skip the {work.stage['name']}", "detail": "You're asked once more."})
+    if design:
+        return [*found, {"id": DROP, "label": "Drop the idea", "detail": "Nothing was built. What the designer made so far stays in its folder."}]
     return [*found, {"id": DROP, "label": "Stop this work", "detail": "Its worktree and its branch stay."}]
 
 
 def _another(work: Work, way: Row) -> dict[str, Any]:
     """Another AI tool. Choosing it is the yes to it, so this says all that it changes."""
-    label = TOOLS[way["tool"]]
-    reviews = work.stage["plan"]["role"] == REVIEWER
-    what = (f"does the {work.stage['name']}, and only that one" if reviews
-            else "does all the building and fixing from now on")
+    label, role = TOOLS[way["tool"]], work.stage["plan"]["role"]
+    what = {REVIEWER: f"does the {work.stage['name']}, and only that one", DESIGNER: "makes these designs",
+            BUILDER: "does all the building and fixing from now on"}[role]
+    does = {REVIEWER: "do this review", DESIGNER: "do it", BUILDER: "build"}[role]
     return {
-        "id": f"{USE}{way['tool']}", "label": f"Have {label} {'do this review' if reviews else 'build'}",
+        "id": f"{USE}{way['tool']}", "label": f"Have {label} {does}",
         "detail": f"{label} ({way['model']}, {way['effort']}) {what}. Nothing else changes. {way['not_held']}".strip(),
         "agent": {name: way[name] for name in ("tool", "model", "effort")},
     }
@@ -567,7 +607,10 @@ def _went_wrong(work: Work) -> bool:
 
 def may_use_network(work: Work) -> bool:
     """Whether the owner let this work use it: when they approved it, or later when it was needed. What
-    is proposed after that says so itself. While they let her rip, all work there may."""
+    is proposed after that says so itself. While they let her rip, all building there may. A designer never may, as
+    nobody said yes to it."""
+    if is_design(work.task):
+        return False
     agreed = work.task["agreed"]
     return bool(work.rips) or agreed.get("network") is True or any(
         one["kind"] == HELD and one["choices"] == [NETWORK] and one["about"]["version"] == work.task["version"]
@@ -618,7 +661,8 @@ def what_of_folder(work: Work) -> str:
 
 
 def approved(work: Work) -> bool:
-    return _chose(work, WORK) == YES
+    """Whether nothing has to be asked before it begins. Designs take no yes, as nothing is built."""
+    return is_design(work.task) or _chose(work, WORK) == YES
 
 
 def why_not_ask(work: Work, kind: str) -> str:
@@ -630,7 +674,7 @@ def why_not_ask(work: Work, kind: str) -> str:
 
 
 def why_not_about(work: Work, kind: str) -> str:
-    if not work.switch and kind != FOLDER:
+    if is_off(work) and kind != FOLDER:
         return OFF_HERE
     if kind == WORK:
         if work.task["state"] != PROPOSED:
@@ -671,7 +715,7 @@ def _why_not_now(work: Work) -> str:
         return "That work is over."
     if work.going:
         return "An agent is going at it already."
-    if not work.switch:
+    if is_off(work):
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
@@ -682,8 +726,15 @@ def _why_not_now(work: Work) -> str:
     return ""
 
 
+def is_off(work: Work) -> bool:
+    """Whether work is switched off for it. That's about building, so a designer can begin where nothing may be built."""
+    return not work.switch and not is_design(work.task)
+
+
 def why_not_here(work: Work) -> str:
     """Why the project itself doesn't let it go on, also where it had begun already."""
+    if is_design(work.task):
+        return ""
     if not work.switch:
         return OFF_HERE
     if work.switch["about"].get("lands") == "laptop" and work.task["agreed"].get("lands") == "github":
@@ -696,7 +747,7 @@ def why_not_place(work: Work) -> str:
     otherwise an agent works, and only then it shows that nothing can pass."""
     if work.task["state"] in (DONE, DROPPED):
         return "That work is over."
-    if not work.switch:
+    if is_off(work):
         return OFF_HERE
     if not approved(work):
         return "You haven't approved exactly this work."
@@ -704,6 +755,8 @@ def why_not_place(work: Work) -> str:
         return why_not_here(work)
     if work.task["held"]:
         return work.task["held"]
+    if is_design(work.task):  # nothing is got ready or checked for it
+        return ""
     waits = why_not_yet(work.switch)
     if waits:
         return waits
@@ -980,6 +1033,13 @@ def _answered(work: Work, last: Row, sha: str) -> str:
     return "It says that something is fixed, but nothing changed." if fixed and sha == work.tried[0]["sha"] else ""
 
 
+def _taken(work: Work, last: Row, sha: str) -> str:
+    seen = work.seen(ANSWERS, attempt=last["id"])
+    if not seen or seen["sha"] != sha:
+        return "ae hasn't looked at the designs yet."
+    return "" if seen["passed"] else seen["data"].get("why") or "The designs couldn't be taken."
+
+
 def _is_merged(work: Work, last: Row, sha: str) -> str:
     there = work.seen(MERGED, attempt=last["id"])
     return "" if there and there["passed"] and there["sha"] == sha == last["sha"] else "It isn't merged."
@@ -987,7 +1047,8 @@ def _is_merged(work: Work, last: Row, sha: str) -> str:
 
 SHOWS: dict[str, Callable[[Work, Row, str], str]] = {
     "clean": _clean, "changed": _changed, "checks": _checked,
-    "fits": lambda work, last, sha: _why_not_fit(work), "unchanged": _unchanged, "review": _was_reviewed, "answered": _answered, "merged": _is_merged,
+    "fits": lambda work, last, sha: _why_not_fit(work), "unchanged": _unchanged, "review": _was_reviewed, "answered": _answered,
+    "taken": _taken, "merged": _is_merged,
 }
 
 
@@ -1095,8 +1156,8 @@ def why_not_evidence(
         if data.get("command") != work.task["agreed"]["checks"]:
             return "Those aren't the checks that were agreed."
         return "" if beside else _why_not_looked_at(work) or _loose(work)
-    takes = {REVIEW: "review", ANSWERS: "answered"}.get(kind)
-    if not takes or takes not in stage["plan"]["shows"] or not last or last["state"] != FINISHED:
+    takes = {REVIEW: {"review"}, ANSWERS: {"answered", "taken"}}.get(kind, set())
+    if not takes & set(stage["plan"]["shows"]) or not last or last["state"] != FINISHED:
         return "There's no such answer to be read now."
     return "That answer has been read." if work.seen(kind, attempt=last["id"], passed=True) else ""
 
@@ -1116,7 +1177,10 @@ def _left_by_the_checks(work: Work) -> bool:
 
 
 def _not_committed(work: Work) -> str:
-    """With which files and where, as sometimes only the owner can put that right."""
+    """With which files and where, as sometimes only the owner can put that right. For a designer it's what's wrong
+    with what it left, as ae commits that itself."""
+    if is_design(work.task):
+        return work.look["data"].get("why") or "ae couldn't take what's there."
     where = f" in {work.task['worktree']}" if work.task["worktree"] else ""
     return f"There are changes that aren't committed{where}. {work.look['data'].get('why') or ''}".strip()
 
@@ -1187,7 +1251,7 @@ def next_step(work: Work) -> Step:
         return Step(RUNNING, name)
     if last and last["role"] == AE and not why_not_finish(work, name, last["sha"]):
         return Step(FINISH, name)  # it's merged, whatever was changed since
-    if not work.switch:
+    if is_off(work):
         # It can have been on its way into main as they switched it off. Then they have to know whether it's there.
         landing = last and last["role"] == AE and _unknown(work) == LOOK_AT_IT
         return Step(LOOK_AT_IT, name) if landing else Step(OWNER, name if task["base"] else None, OFF_HERE)
@@ -1198,7 +1262,7 @@ def next_step(work: Work) -> Step:
             return Step(OWNER, None, task["held"])
         if why_not_here(work):
             return Step(OWNER, None, why_not_here(work))
-        waits = why_not_yet(work.switch)
+        waits = "" if is_design(work.task) else why_not_yet(work.switch)
         return Step(TRYING, None, waits) if waits else Step(PLACE)
     unknown = _unknown(work)
     if unknown == CHECK and task["held"]:
@@ -1227,7 +1291,7 @@ def next_step(work: Work) -> Step:
 
 def may_go_on(work: Work) -> bool:
     """Whether ae does anything for it by itself. Where work is off, it only sees what became of what had begun."""
-    return bool(work.switch) or next_step(work).do in (RUNNING, LOOK_AT_IT, FINISH)
+    return not is_off(work) or next_step(work).do in (RUNNING, LOOK_AT_IT, FINISH)
 
 
 def why_it_waits(work: Work) -> str:
@@ -1287,7 +1351,7 @@ def _unknown(work: Work) -> str:
         review = work.seen(REVIEW, attempt=last["id"])
         # They ran beside the review, unless ae was stopped in the middle of them.
         return READ if not review else CHECK if review["passed"] and not have_run(work) else ""
-    if last and "answered" in shows and not work.seen(ANSWERS, attempt=last["id"]):
+    if last and {"answered", "taken"} & set(shows) and not work.seen(ANSWERS, attempt=last["id"]):
         return READ
     return ""
 

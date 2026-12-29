@@ -27,8 +27,9 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 
 from ae import process, worktrees
 from ae.errors import AeError
+from ae.rules import designs as designs_rules
 from ae.rules import workflow
-from ae.service import checks, copies, shut, workers
+from ae.service import checks, copies, designs, drawn, shut, workers
 from ae.service.known import with_folders
 from ae.service.sharing import Locks, Tests
 from ae.service.store import Store
@@ -167,8 +168,9 @@ class Merging:
             if work.task["base"]:
                 return work.task
             _refuse(workflow.why_not_place(work))
-            main, setup = self._main(work.task), _setup(work.task)
-            _git_can_merge(main)
+            main, setup, design = self._main(work.task), _setup(work.task), workflow.is_design(work.task)
+            if not design:
+                _git_can_merge(main)
             worktrees._must_know_who(main)
             base = self._base(work.task, main)
             with self._git_of(main), timed(self.store, "worktree", task=task):
@@ -183,7 +185,33 @@ class Merging:
                 if after != sha or loose:
                     raise AeError(f"The setup changed the project itself. {loose or 'It committed something.'}",
                                   "Choose one that only installs what's needed.")
-            return self.store.placed(task, str(tree.folder), tree.name, sha)
+            return self.store.placed(task, str(tree.folder), tree.name, sha, drawn.folder_for(main, sha, tree.name) if design else "")
+
+    def room(self, task: str) -> list[Path]:
+        """The files that a designer writes, with the folder for them, just before it begins."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            agreed = work.task["agreed"]
+            return drawn.make_room(self._tree(work).folder, agreed["folder"], agreed["count"])
+
+    def take(self, task: str) -> Row:
+        """Take what a designer made, as ae committed it, into the talk. If it can't be, the records say why."""
+        with self._locks[task]:
+            work = self.store.work(task)
+            tree, last, agreed, sha = self._tree(work), work.last, work.task["agreed"], work.sha or ""
+            _refuse(workflow.why_not_evidence(work, workflow.ANSWERS, last and last["id"], sha, {}))
+            report = last["said"]
+            try:
+                files = [f"{agreed['folder']}/{name}" for name in designs_rules.files(agreed["count"])]
+                _refuse(drawn.why_not_only(tree.main, work.task["base"], sha, files))
+                made = designs.take(
+                    self.store, work.task["conversation"], name=work.task["title"], version=1, folder=tree.folder, commit=sha,
+                    designs=designs_rules.of_report(report["designs"], agreed["folder"]),
+                    pick=report["pick"] if agreed["count"] > 1 else "", says=report["why"], task=task,
+                )
+            except AeError as error:
+                return self.store.saw(task, workflow.ANSWERS, sha, False, {"why": str(error)}, last["id"])
+            return self.store.took_designs(last["id"], made["id"])
 
     def look(self, task: str) -> Row:
         """Look at what's there, or for the last stage whether it's merged."""
@@ -191,7 +219,7 @@ class Merging:
             work = self.store.work(task)
             if work.last and work.last["role"] == workflow.AE:
                 return self._look_for_merge(work)
-            return self._look(work)
+            return self._look_at_designs(work) if workflow.is_design(work.task) else self._look(work)
 
     def look_for_secrets(self, task: str) -> bool:
         """For work that ae last looked at before it did that. Whether it had to."""
@@ -350,6 +378,8 @@ class Merging:
             if work.task["state"] != workflow.DONE:
                 raise AeError("That work isn't merged yet, so its worktree stays.")
             main, tree = self._main(work.task), self._tree(work, there=False)
+            if workflow.is_design(work.task):
+                return self._tidy_designs(work, tree)
             base = self._base(work.task, main)
             with self._git_of(main):
                 if tree.folder.exists():
@@ -358,6 +388,18 @@ class Merging:
                     worktrees.finish(tree, self.tell, _nobody_to_ask, lambda: None, base)
                     return
                 self._delete_what_is_left(work, tree, base)
+
+    def _tidy_designs(self, work: workflow.Work, tree: Worktree) -> None:
+        """The folder goes, and the branch stays: it's what keeps the designs."""
+        with self._git_of(tree.main):
+            if not tree.folder.exists():
+                return
+            worktrees._must_be_ours(tree)
+            worktrees._nothing_git_overlooks(tree.folder)
+            if worktrees._nothing_left_over(tree) != (tree.name, work.stages[-1]["sha"]):
+                raise AeError(f"Something else is in {tree.folder} by now, so it stays.")
+            worktrees._wait_until_unused(tree.folder)
+            worktrees._remove(tree, self.tell)
 
     def _delete_what_is_left(self, work: workflow.Work, tree: Worktree, base: Base) -> None:
         """Its branch, if ae was stopped after the folder went."""
@@ -490,6 +532,20 @@ class Merging:
         seen = self.store.saw(task, workflow.LOOK, sha, not why, {"why": why, "secrets": secret}, _last(work))
         _begun(task).unlink(missing_ok=True)
         return seen
+
+    def _look_at_designs(self, work: workflow.Work) -> Row:
+        """What a designer left. Once it says that it's done, ae commits its files, if that's all there is."""
+        tree, agreed, last = self._tree(work), work.task["agreed"], work.last
+        with self._git_of(tree.main):
+            _, branch, sha = worktrees._where_it_is(tree)
+            if branch != tree.name:
+                why = f"Its folder is on {f'the branch {branch}' if branch else 'no branch'}, and not on {tree.name}."
+            elif last and last["state"] == workflow.FINISHED:
+                why = drawn.commit(tree.main, tree.folder, tree.name, work.task["base"], agreed["folder"], agreed["count"])
+                _, _, sha = worktrees._where_it_is(tree)
+            else:
+                why = self._there(tree)[1]
+        return self.store.saw(work.task["id"], workflow.LOOK, sha, not why, {"why": why, "secrets": []}, _last(work))
 
     def _cut_off(self, work: workflow.Work, sha: str, left: str, note: Mapping[str, str]) -> None:
         """Checks that ran beside a review, or right after it, and never got to their end. What they had there
@@ -757,14 +813,16 @@ def _setup(task: Row) -> str:
 
 
 def _name(task: Row) -> str:
-    """Its branch, such as 14-the-gate."""
-    words = re.findall(r"[^\W_]+", f"{task['ticket']} {task['title']}".lower())
+    """Its branch, such as 14-the-gate. With designs it's 14-the-gate-design. Without a ticket their name comes after "design",
+    as a number at the front would be taken for one."""
+    design = workflow.is_design(task)
+    words = re.findall(r"[^\W_]+", f"{task['ticket'] or 'design'} {task['title']}".lower())
     name = words[0] if words else "work"
     for word in words[1:]:
         if len(name) + len(word) >= LONGEST_NAME:
             break
         name += f"-{word}"
-    return name[:LONGEST_NAME]
+    return name[:LONGEST_NAME] + ("-design" if design and task["ticket"] else "")
 
 
 def _about(task: Row) -> str:

@@ -1,4 +1,4 @@
-"""What a builder and a reviewer can't do, in both AI tools: change, read or reach anything but their work.
+"""What a builder, a reviewer and a designer can't do, in both AI tools: change, read or reach anything but their work.
 
 The tools are stand-ins here. `scripts/try_worker.py` tries the same with the real ones, and `test_service_checks.py`
 what a Mac's sandbox really holds.
@@ -18,8 +18,11 @@ from session_contract import InProcess, soon
 from ae import sessions, settings
 from ae.errors import AeError
 from ae.rules import worker
-from ae.service import workers
+from ae.service import drawn, workers
 from ae.sessions import claude, codex, program
+
+
+DRAWS = "docs/drawings/the-gate"
 
 
 @pytest.fixture(params=sessions.NAMES)
@@ -44,6 +47,7 @@ def run(monkeypatch, tree, name):
 
     def run(asked, role="builder", tell=None, clock=None, **more):
         heard = []
+        more = {**to_draw(role, tree, more), **more}
         job = workers.Job(role, "shop-1-build", tree, asked, name, **more)
         one = workers.Worker(job, tell or heard.append, **({"clock": clock} if clock else {}))
         one.heard = heard
@@ -54,6 +58,10 @@ def run(monkeypatch, tree, name):
     for one in begun:
         one.stop()
     assert not program._running
+
+
+def to_draw(role, tree, given):
+    return {"makes": drawn.make_room(tree, DRAWS, 3)} if role == worker.DESIGNER and "makes" not in given else {}
 
 
 def heard(one, kind):
@@ -75,7 +83,8 @@ def start(tree, home, tmp_path):
     def start(role="builder", **more):
         temporary = tmp_path / "temporary"
         temporary.mkdir(exist_ok=True)
-        job = workers.Job(role, "shop-1-build", tree, "x", "claude", **more)
+        more = {"tool": "claude", **to_draw(role, tree, more), **more}
+        job = workers.Job(role, "shop-1-build", tree, "x", **more)
         return workers._start(job, temporary, sessions.Tool("report", "x", {}, str))
 
     return start
@@ -113,6 +122,60 @@ def test_a_reviewer_changes_nothing(start, tree):
     assert not limits.edits
     for path in (tree / "till.py", tree.parent / "shop/till.py", tree.parent / "shop/.git/refs/heads/task/one"):
         assert not limits.may_change(tree, str(path))
+
+
+@pytest.mark.parametrize("tool", sessions.NAMES)
+def test_a_designer_writes_only_its_drawings(start, tree, tool):
+    for name in ("docs/drawings/190/v1.html", "docs/drawings/the-gate/v1a.html"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text("<p>Here before", encoding="utf-8")
+    limits, common = start("designer", tool=tool).limits, tree.parent / "shop" / ".git"
+    for name in ("v1a.html", "v1b.html", "v1c.html"):
+        assert limits.may_change(tree, f"{DRAWS}/{name}"), name
+    for path in (tree / "till.py", tree / "docs/drawings/x.html", tree / "docs/drawings/190/v1.html", tree / DRAWS / "../190/v1.html",
+                 tree / ".git", tree / ".claude/settings.json", tree / "AGENTS.md", tree.parent / "shop/till.py",
+                 tree.parent / "shop" / DRAWS / "v1a.html", common / "objects/ab/cd", common / "refs/heads/task/one",
+                 common / "worktrees/shop-1/index", common / "worktrees/shop-1/ae-cache/uv/x", common / "config", common / "hooks/pre-push"):
+        assert not limits.may_change(tree, str(path)), path
+    # A file isn't a folder that more can go in, such as a repo of its own.
+    assert limits.may_change(tree, f"{DRAWS}/v1a.html/.git/config") == (tool == "codex")
+    # Codex's sandbox only takes a file that's there, so it gets the folder. ae takes nothing if there's more in it.
+    assert limits.may_change(tree, f"{DRAWS}/more.js") == (tool == "codex")
+    assert not limits.sandbox.localhost and not limits.sandbox.network and not limits.runs
+
+
+@pytest.mark.parametrize("wrong", [{"network": True}, {"makes": ()}])
+def test_a_designer_never_begins_with_the_network_or_without_a_folder_of_its_own(start, wrong):
+    with pytest.raises(AeError, match="no network"):
+        start("designer", **wrong)
+
+
+def test_a_designer_never_begins_with_files_in_the_main_folder_or_all_of_its_own(start, tree):
+    for makes in ([tree / "v1.html"], [tree.parent / "shop/docs/v1.html"], [tree / DRAWS / "v1.html", tree / "docs/v1.html"]):
+        with pytest.raises(AeError, match="a folder in its worktree"):
+            start("designer", makes=makes)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs more rights there")
+def test_a_designer_never_begins_on_a_link(start, tree):
+    makes = drawn.make_room(tree, DRAWS, 1)
+    (tree / "till.py").write_text("ours", encoding="utf-8")
+    makes[0].symlink_to(tree / "till.py")
+    with pytest.raises(AeError, match="a folder in its worktree"):
+        start("designer", makes=makes)
+    assert not drawn.make_room(tree, DRAWS, 1)[0].is_symlink()  # as ae does before each start
+    (tree / DRAWS).rmdir()
+    (tree / DRAWS).symlink_to(tree)
+    with pytest.raises(AeError):
+        drawn.make_room(tree, DRAWS, 1)
+
+
+def test_a_designer_with_claude_code_has_nothing_that_could_run(start, tmp_path):
+    """Its sandbox lets every command write in the folder it works in. So this one gets no commands."""
+    started = start("designer")
+    assert {"Bash", "PowerShell", "Task", "Agent"} <= set(claude._rules(started)["deny"])
+    command = claude._command(Path("claude"), started, "", "x", tmp_path)
+    assert set(command[command.index("--tools") + 1].split(",")) == {"Read", "Grep", "Glob", "Edit", "Write", claude.ASKS}
 
 
 def test_neither_reads_sign_ins_keys_or_what_ae_keeps(start, role, home, tree):
@@ -316,6 +379,8 @@ def test_a_cache_that_leads_elsewhere_is_not_used(start, tree, tmp_path):
 
 @pytest.mark.parametrize("network", [False, True])
 def test_the_owners_proxy_is_for_the_tool_and_not_for_what_it_runs(start, role, monkeypatch, network):
+    if network and role == worker.DESIGNER:
+        pytest.skip("it never has the network")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
     started = start(role, network=network)
     assert ("HTTPS_PROXY" in started.not_for_commands) == (not network)
@@ -324,6 +389,8 @@ def test_the_owners_proxy_is_for_the_tool_and_not_for_what_it_runs(start, role, 
 
 def test_network_only_if_the_work_says_so(start, role):
     assert not start(role).limits.sandbox.network and start(role).env["UV_OFFLINE"] == "1"
+    if role == worker.DESIGNER:
+        return
     assert start(role, network=True).limits.sandbox.network and "UV_OFFLINE" not in start(role, network=True).env
 
 
@@ -367,6 +434,16 @@ def test_a_builder_edits_in_its_worktree_without_asking_and_nowhere_else(run, tr
         one = run(f"edit {file}", role)
         assert soon(lambda: heard(one, "did"))
         assert heard(one, "did")[0].worked == may, file
+        assert not heard(one, "asks")
+        one.stop()
+
+
+def test_a_designer_draws_without_asking_and_runs_nothing(run, tree, name):
+    for asked, may in ((f"edit {DRAWS}/v1b.html", True), ("edit docs/drawings/other.html", False), (f"edit {DRAWS}/../v1b.html", False),
+                       ("run ls", name == "codex")):  # Codex can't read a file without one, and its sandbox holds it
+        one = run(asked, "designer")
+        assert soon(lambda: heard(one, "did"))
+        assert heard(one, "did")[0].worked == may, asked
         assert not heard(one, "asks")
         one.stop()
 

@@ -184,7 +184,8 @@ def uses(name):
 def test_nothing_that_the_page_or_a_lead_can_send_adds_a_design():
     """Every request and every tool of a lead leads to code in here, and none of it calls either of these."""
     assert uses("keep_designs") == {"service/designs.py"}
-    assert uses("take") == set()  # until something in the service makes designs
+    # A designer's, once ae has looked at what's in its commit. `Works._read` begins that for a report, and nothing else does.
+    assert uses("take") == {"service/merging.py", "service/work.py"}
     adding = [file for file in SOURCE.rglob("*.py") if "design_set" in file.read_text(encoding="utf-8")]
     assert {one.name for one in adding} == {"schema.py", "store.py"}
 

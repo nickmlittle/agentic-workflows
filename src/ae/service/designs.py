@@ -30,7 +30,7 @@ FILES = ("100644", "100755")  # and no link, as that leads to something else
 
 def take(
     store: Store, conversation: str, *, name: str, version: int, folder: Path | str, commit: str,
-    designs: Sequence[Mapping[str, Any]], pick: str = "", says: str = "",
+    designs: Sequence[Mapping[str, Any]], pick: str = "", says: str = "", task: str | None = None,
 ) -> Row:
     """Keep a version of a set, and put it in the talk with the lead. Refuses one that isn't right.
 
@@ -48,7 +48,7 @@ def take(
         raise AeError(f"Commit {commit[:7]} isn't in {main.name}.", "Commit the designs first.")
     return store.keep_designs(
         conversation, name.strip(), version, repo=str(main), sha=commit, designs=[rules.as_kept(one) for one in designs],
-        pick=pick, says=says.strip(),
+        pick=pick, says=says.strip(), task=task,
     )
 
 

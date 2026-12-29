@@ -67,6 +67,9 @@ class Runner:
         """What the owner should know of it before they say yes, as it is now."""
         return {}
 
+    def unopened(self, conversation: str) -> None:
+        """A design in this talk doesn't open on the owner's page. That's on record, for its lead to hear."""
+
     def anyway(self, decision: str) -> None:
         """Build there with the project's checks as they are, though they didn't pass when ae tried them."""
         raise AeError("No agent works here.")

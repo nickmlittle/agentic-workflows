@@ -12,7 +12,7 @@ import patience
 from simulated_leads import Simulated
 
 from ae import sessions, tickets
-from ae.rules import switch, workflow
+from ae.rules import designs, switch, workflow
 from ae.service import times
 from ae.service.desk import tickets_of
 from ae.service.store import Store, _now
@@ -27,6 +27,17 @@ AGENTS = {"builder": {"tool": "claude", "model": "big", "effort": "high"},
 BUILT = {"summary": "It shuts now.", "finished": True, "unchecked": [], "left": [], "answers": []}
 FINE = {"summary": "It's fine.", "findings": [], "unchecked": ["Whether it shuts in the wind."]}
 MUST = {"weight": "must fix", "place": "gate.txt:1", "text": "It squeaks.", "fix": "Oil it."}
+
+
+DESIGNER = {"tool": "claude", "model": "big", "effort": "high"}
+PAGE = "<!doctype html>\n<h1>The gate</h1>\n"
+
+
+def drew(count=1, **more):
+    """What a designer reports."""
+    designs = [{"name": f"Way {key}", "line": f"What {key} is.", "good": "Quick.", "bad": "Small.", "look": ["Press it."]} for key in "ABC"[:count]]
+    return {"summary": "They're drawn.", "finished": True, "designs": designs, "pick": "" if count == 1 else "B",
+            "why": "It's the quickest.", "unchecked": ["Nobody has seen it."], "left": [], **more}
 
 
 def switched_on(store, chat, agreed, **outcome):
@@ -143,6 +154,23 @@ class Bench:
         return task
 
     @property
+    def chat(self):
+        """The talk with the lead, in a project that's made for it."""
+        there = self.store.state()["conversations"]
+        return there[0]["id"] if there else self.store.make_project("Shop", [str(self.repo)])["conversation"]["id"]
+
+    def wants_designs(self, count=1, title="The gate", ticket="", **more):
+        """The lead asks for them. Nobody said yes to anything, and work needn't be on."""
+        agreed = {"what": "How the gate looks.", "count": count, "right": [], "checks": "", "setup": "", "repo": "shop", "into": "main",
+                  "lands": "laptop", **more}
+        self.task = self.store.ask_for_designs(self.chat, ticket=ticket, title=title, agreed=agreed, agent=DESIGNER)["id"]
+        return self.task
+
+    @property
+    def sets(self):
+        return self.store.state()["design_sets"]
+
+    @property
     def tickets(self):
         return tickets_of(self.store.state()["projects"][0])
 
@@ -184,6 +212,8 @@ class Bench:
         stage = self.at_work.stage["name"]
         if self.at_work.going["role"] == "builder":
             self.builds(session, stage)
+        elif self.at_work.going["role"] == "designer":
+            self.draws(session)
         else:
             self.reviews(session, stage)
 
@@ -192,6 +222,13 @@ class Bench:
         answers = [{"finding": str(number), "state": "fixed", "came": "Oiled it."}
                    for number, _ in enumerate(self.at_work.to_answer, 1)]
         self.reports(session, {**BUILT, "answers": answers, **report})
+
+    def draws(self, session, **report):
+        """It only writes. ae commits what it drew."""
+        agreed = self.at_work.task["agreed"]
+        for file in designs.files(agreed["count"]):
+            (session.start.folder / agreed["folder"] / file).write_text(f"{PAGE}<p>{file}</p>\n", encoding="utf-8")
+        self.reports(session, drew(agreed["count"], **report))
 
     def reviews(self, session, stage):
         number = sum(one["kind"] == "review" and one["passed"] for one in self.at_work.evidence)

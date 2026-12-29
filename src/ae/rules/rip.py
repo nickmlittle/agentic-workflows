@@ -107,6 +107,21 @@ def why_not_again(task: Row, about: Sequence[Row], said: Row) -> str:
     return ""
 
 
+def why_no_yes_with(designs: Row, ticket: str, said: Row) -> str:
+    """Why building this ticket takes the owner's press, as they had these designs made. ae can't tell whether “B is nice”
+    is a yes to building B, so for a ticket with designs no message is one. Designs of only a thought have no ticket, so
+    there it's what they wrote before a designer began on it: that can have been for this."""
+    if designs["state"] == workflow.DROPPED:
+        return ""
+    if designs["ticket"]:
+        return "" if designs["ticket"] != ticket else (
+            f"There are designs to try for ticket {ticket}, or a designer makes them, so building it takes the owner's press. Propose it "
+            "without `yes`, and they're asked.")
+    return "" if designs["made"] < said["said"] else (
+        f"The owner wrote that before a designer began on “{designs['title']}”, so it can have been for that and starts no building. Propose "
+        "it without `yes`, and they're asked.")
+
+
 def why_not_as_it_is(work: workflow.Work) -> str:
     """Why a yes starts nothing in work that there is, if nothing in it changes. Empty if it only waits for that yes."""
     if work.task["state"] in (workflow.DONE, workflow.DROPPED):
@@ -149,7 +164,9 @@ leave it until ae tells you that the other is merged. Then start it by yourself,
 - Say in one line what you started, and what waits for what and why. If there's something they should know about it, say that too. Then end your turn, so that they can go on talking.
 - One message starts a ticket once. If ae says that it did already, or that they decided something later, don't look for another message or another way: ask them.
 - These still take the owner's press, so say so when it comes to one: switching work on, or how it's set up and checked, letting work leave this laptop, a \
-folder to be opened, a skipped review, a merge that ae asks about, and going on with work that was stopped.
+folder to be opened, a skipped review, a merge that ae asks about, going on with work that was stopped, and building one of the designs they tried: that they like \
+it is no yes to that, so propose it without `yes`.
+- Designs are nothing that's built, so `start_designs` takes no `yes`, here or anywhere. A yes to having something designed is none to building it.
 - If you have `change_notes`, keep the project's notes up to date with it, without asking: what was decided, what comes in which order, how they want things done. \
 Short, and nothing that the tickets have already."""
 

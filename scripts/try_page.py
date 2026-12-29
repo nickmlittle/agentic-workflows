@@ -102,6 +102,9 @@ STATES = {
     "repair": "The work itself changed after your yes, and the builder repairs it",
     "fine": "Nothing to fix, so steps are skipped",
     "long": "A long line: you wanted something else first",
+    "designer": "A designer makes three designs, and then they're there. Open recipe-box. With --still it stays at it",
+    "designed": "The same, once they're there. One of them goes wrong once it runs",
+    "nodesign": "A designer that couldn't finish",
     "design": "One design to try. Open recipe-box, as for each of these",
     "designs": "Three designs to try: one at a time, side by side, in the whole window, at phone and laptop size",
     "versions": "A second version of three designs. The first still shows what it was, though its file is another one now",
@@ -303,6 +306,17 @@ class World:
         if extra:  # it's at it for as long as you look
             return [reads("README.md"), *([("ask", COMMAND, "It wants to look at the page in a real browser.")] if extra[3] else []),
                     ("say", "I know enough to begin."), ("stay",)]
+        if stage == "design":
+            folder = how["work"].task["agreed"]["folder"]
+            if self.state == "nodesign":
+                return [reads("src/list.js"), ("report", {"summary": "The list has no aisles yet.", "finished": False, "designs": [], "pick": "", "why": "",
+                                                          "left": ["Which aisles does your shop have? The project doesn't say."]})]
+            files = ["aisles", "broken" if self.state == "designed" else "meals", "one-by-one"]
+            made = [dict(zip(("name", "line", "good", "bad", "look"), DESIGNS[one])) for one in files]
+            drawn = [("write", f"{folder}/v1{key}.html", (REPO / "scripts/designs" / f"{one}.html").read_text(encoding="utf-8")) for key, one in zip("abc", files)]
+            return [reads("src/list.js"), reads("README.md"), ("say", "The list is in the order things were added. I'll try three other ways to walk it."),
+                    *drawn, ("report", {"summary": "Three ways to walk the list, each with the same made-up groceries.", "designs": made,
+                                        "pick": "A", "why": "I'd take the first. It's closest to how you shop.", "unchecked": ["Nobody has seen them on a screen."]})]
         ran = 'node --test tests/plastic.test.js'  # only what goes with it: ae runs all of them
         if stage == "build":
             return [
@@ -396,7 +410,7 @@ class World:
 
     def _where(self, session: SimulatedSession, stage: str, number: int) -> None:
         """Whether this is the moment that was asked for."""
-        want = {"talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
+        want = {"designer": ("design", 5), "talking": ("build", 6), "build": ("build", 6), "stopped": ("build", 6), "down": ("build", 6), "again": ("build", 6),
                 "first": ("first review", 5), "fix": ("fix", 5), "fails": ("fix", 2), "limit": ("fix", 5),
                 "serious": ("final fixes", 3), "rip": ("look 3", 3), "refused": ("build", 9), "found": ("fix", 5), "fixed": ("second review", 4),
                 "back": ("final fixes", 3), "repair": ("repair 1", 4), "long": ("review 3", 4),
@@ -483,7 +497,7 @@ class World:
             if self.state == "merge" and stage in LEFT_OUT:
                 report["unchecked"] = LEFT_OUT[stage]
             if any("finished" in one.takes["properties"] for one in session.start.tools if one.name == "report"):
-                report["finished"] = True
+                report.setdefault("finished", True)
             worked, told = session.uses("report", **report)
             if not worked:
                 raise AeError(told)
@@ -516,10 +530,11 @@ class World:
 
     def _leads(self, session: SimulatedSession, text: str) -> None:
         if "This just happened with the work:" in text:  # and after it, what you wrote
-            merged = "It's merged." in text
+            merged, drawn = "It's merged." in text, "shown in the talk" in text
             text = text.partition("comes next.")[2].strip()
             if not text:
                 return self._says(session, "**That's merged.** You can go on with what's next." if merged else
+                                  "**They're there to try.** I'd begin with the first." if drawn else
                                   "**One piece of work needs you.** The line at the top says what for.")
         said, project = text.lower(), session.start.folder.name
         if self.state == "limit" and project == "harbor-shop" and "limit" in self.once and "ready" not in said:
@@ -905,6 +920,19 @@ class Drives:
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
             self.until(lambda: len(self.open("permission")) == 2, "two leads that ask")
+        if state in ("designer", "designed", "nodesign"):
+            self.store.ask_for_designs(self.talk("recipe-box"), ticket="", title="The shopping list", agent=AGENTS["builder"], agreed={
+                "what": "The shopping list, in an order that you can walk through the shop with. You said: \"I keep walking back for the milk.\"\n\n"
+                        "Show it with ten things on it, with some ticked, and once with none.", "count": 3,
+                "right": [], "setup": "", "checks": "", "repo": "recipe-box", "into": "main", "lands": "laptop"})
+            self.runner.works.wake()
+            if state == "designer" and not self.world.held.wait(PATIENCE):
+                raise SystemExit("It never got there.")
+            if state == "designed":
+                self.until(lambda: self.tasks()[0]["tidied"], "the designs")
+            if state == "nodesign":
+                self.question("held")
+            return self.world.arrived()
         if state in SETS:
             show_designs(self.store, self.talk("recipe-box"), self.own / "projects" / "recipe-box", state)
         if state == "prototypes":

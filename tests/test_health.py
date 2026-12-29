@@ -175,6 +175,21 @@ def merges(store, clock, chat, day, ends="12:00", turn="lost"):  # noqa: F811
             store._db.execute("UPDATE span SET how = 'lost', ended = NULL WHERE kind = 'turn' AND session = ?", (talk,))
 
 
+def test_what_a_designer_made_is_no_piece_that_was_built(store, clock, garden):  # noqa: F811
+    chat = store.state()["conversations"][0]["id"]
+    store.over(store.begins("ae"), "finished")
+    clock.at("9:00")
+    agreed = {"what": "The gate.", "count": 1, "right": [], "setup": "", "checks": "", "repo": "garden", "into": "main", "lands": "laptop"}
+    task = store.ask_for_designs(chat, ticket="", title="The gate", agreed=agreed, agent={"tool": "claude", "model": "big", "effort": "high"})["id"]
+    store.placed(task, "/garden-design", "design-the-gate", World().sha, "docs/drawings/design-the-gate")
+    made = store.start(task, World().sha)
+    clock.at("10:00")
+    store.ended(made["id"], "finished", said={"summary": "It's drawn."})
+    with store._change():
+        store._db.execute("UPDATE task SET state = 'done', ended = ? WHERE id = ?", (clock(), task))
+    assert health.of(store, garden)["pieces"] == 0
+
+
 def test_work_with_times_that_nobody_knows_is_left_out_and_the_tests_of_an_older_one_are_not(store, clock, garden):  # noqa: F811
     chat = store.state()["conversations"][0]["id"]
     store.over(store.begins("ae"), "finished")

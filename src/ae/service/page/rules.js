@@ -122,8 +122,8 @@ export function tried({ about, outcome }) {
   return how.state === 'failed' && how.anyway ? 'anyway' : how.state || 'going';
 }
 
-export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
-export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', offers: 'Asked', notes: 'Notes', work: 'Work', ticks: 'Ticked', other: 'Used' };
+export const DOING = { think: 'Thinking', run: 'Running', read: 'Reading', edit: 'Changing', search: 'Looking for', web: 'Looking up', helper: 'Asking a helper:', records: 'Going over what\'s on record', tickets: 'Reading tickets', asks: 'Writing a question', writes: 'Writing down', proposes: 'Writing up', starts: 'Asking a designer for', offers: 'Writing a question', notes: 'Changing the project\'s notes:', work: 'Looking at the work', other: 'Using' };
+export const DID = { run: 'Ran', read: 'Read', edit: 'Changed', search: 'Searched', web: 'Looked up', helper: 'Helper', records: 'Records', tickets: 'Tickets', asks: 'Asked', writes: 'Kept', proposes: 'Proposed', starts: 'Designs', offers: 'Asked', notes: 'Notes', work: 'Work', ticks: 'Ticked', other: 'Used' };
 
 /** What a line of actions comes down to, such as "Read 2 files, ran 1 command". */
 export function sumUp(all) {
@@ -141,6 +141,7 @@ export function sumUp(all) {
   if (count('asks') + count('offers')) words.push('wrote a question');
   if (count('writes')) words.push('wrote down what you agreed');
   if (count('proposes')) words.push('wrote up a proposal');
+  if (count('starts')) words.push('asked a designer');
   if (count('notes')) words.push('changed the project\'s notes');
   if (count('work')) words.push('looked at the work');
   if (count('other')) words.push(`used ${many(count('other'), 'tool')}`);

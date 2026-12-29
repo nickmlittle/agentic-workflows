@@ -21,12 +21,13 @@ import sqlite3
 import threading
 
 import pytest
-from simulated_work import BUILT, FINE, Bench, Several
+from simulated_work import BUILT, FINE, PAGE, Bench, Several, drew
 from outside import commit, github, programs, ran  # noqa: F401
 
 from ae import process, sessions
-from ae.rules import workflow
-from ae.service import merging
+from ae.rules import designs, workflow
+from ae.service import designs as designs_shown
+from ae.service import merging, times
 
 pytestmark = pytest.mark.git
 
@@ -259,6 +260,43 @@ class Eventful(Killable):
         assert self.ticket.status == "done" and work.task["tidied"] == "yes" and not self.folder.exists()
 
 
+class Drawing(Killable):
+    """A designer that makes three designs to try. The owner is asked nothing."""
+
+    def draws(self, session, **report):
+        self.moments("a designer begins")
+        agreed = self.at_work.task["agreed"]
+        for file in designs.files(agreed["count"]):
+            (session.start.folder / agreed["folder"] / file).write_text(f"{PAGE}<p>{file}</p>\n", encoding="utf-8")
+            self.moments("a designer wrote a file")
+        self.reports(session, drew(agreed["count"]))
+        self.moments("a designer reported")
+
+    def goes_all_the_way(self):
+        self.goes_on()
+        assert not self.open_questions() and self.work.task["state"] == "done", workflow.next_step(self.work)
+
+    def times_are_right(self):
+        rows = times.read(self.path)
+        assert {"work", "stage", "try", "session", "turn", "worktree", "tidy"} <= {one["kind"] for one in rows}
+        assert not [one for one in rows if one["how"] == "going"]
+
+    def is_right(self):
+        work, git, (made,) = self.work, self.git, self.sets
+        assert (made["name"], made["version"], [one["key"] for one in made["designs"]]) == ("The gate", 1, ["A", "B", "C"])
+        shown = [one for one in self.store.conversation(self.chat)["entries"] if one["design_set"]]
+        assert [one["design_set"] for one in shown] == [made["id"]]
+        files = [one["file"] for one in made["designs"]]
+        assert git("diff", "--name-only", work.task["base"], made["sha"], cwd=self.repo).split() == files
+        for one in made["designs"]:
+            assert one["file"].rpartition("/")[2].encode() in designs_shown.read(self.store, made["id"], one["key"])
+        assert git("rev-parse", work.task["branch"], cwd=self.repo) == made["sha"]
+        assert git("log", "--format=%s", "main", cwd=self.repo).count("\n") == 0  # nothing went into main
+        assert not work.going and not work.task["held"] and not work.decisions and self.stages() == [("design", "done")]
+        assert work.task["tidied"] == "yes" and not self.folder.exists()
+        assert [one["what"] for one in self.store.news(self.chat)] == ["designs"]
+
+
 class Three(Several, Killable):
     """Two in one project and one in another. The owner says yes to all that's asked, at once."""
 
@@ -382,15 +420,15 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
 
     monkeypatch.setattr(sqlite3, "connect", lambda *args, **more: connect(*args, **{"factory": Watched, **more}))
 
-    def executed(args, *rest):
+    def executed(args, *rest, **more):
         moments(" ".join(args[:4]))
-        return execute(args, *rest)
+        return execute(args, *rest, **more)
 
     monkeypatch.setattr(process, "_execute", executed)
     monkeypatch.setattr(merging, "ASKS_EVERY", 0)  # the clock here goes by itself
     really = ran.does
     ran.does = lambda folder: (moments("the checks"), really(folder))
-    kind = Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
+    kind = Drawing if lands == "designs" else Ripping if lands.startswith("ripping") else Eventful if lands == "eventful" else Three if lands.startswith("three") else Killable
     bench = moments.bench = kind(home / "service" / "ae.db", repo, commit)
     for tool in bench.tools.each.values():
         def _open(start, session, opens=tool._open):
@@ -401,7 +439,7 @@ def killable(home, repo, commit, programs, ran, git, tmp_path, monkeypatch, land
     bench.close()
 
 
-def tried(killable, github, number_of, part, begins=lambda: None):  # noqa: F811
+def tried(killable, github, number_of, part, begins=lambda: None, at_least=200):  # noqa: F811
     """From each of these moments it has to get to the same end."""
     today = datetime.date.today().toordinal()
     moments = killable.moments
@@ -412,7 +450,7 @@ def tried(killable, github, number_of, part, begins=lambda: None):  # noqa: F811
     moments.on = False
     killable.is_right()
     killable.times_are_right()
-    assert len(moments.names) > 200
+    assert len(moments.names) > at_least
     wrong = []
     for number, what, outside in moments.taken:
         killable.close()
@@ -441,6 +479,15 @@ def test_killed_at_any_moment_it_goes_all_the_way(lands, part, killable, github,
     killable.begin("github" if "github" in lands else lands, github if "github" in lands else None)
     tried(killable, github, EVERY, part,
           lambda: killable.propose(lands="github" if "github" in lands else "laptop"))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(PARTS))
+@pytest.mark.parametrize("lands", ["designs"])
+def test_killed_at_any_moment_a_designers_work_is_there_once(lands, part, killable, github):  # noqa: F811
+    """There's less in it, so more of it is tried each day."""
+    killable.begin(lands, None)
+    tried(killable, github, min(EVERY, 8), part, lambda: killable.wants_designs(3), at_least=40)
 
 
 @pytest.mark.slow

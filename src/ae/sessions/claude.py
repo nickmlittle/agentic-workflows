@@ -62,6 +62,7 @@ OURS = "ae"  # what ae's own tools are kept under
 # owner's, as those could change something too.
 ONLY_LOOKS = ("Bash", "PowerShell", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent",
               "Skill", "TaskStop")
+ONLY_FILES = ("Read", "Grep", "Glob")  # for one that runs nothing
 WRITES = ("Edit", "Write")
 HELPERS = ("Task", "Agent")
 SHELLS = ("Bash", "PowerShell")
@@ -372,6 +373,8 @@ class ClaudeSession(Session):
         limits, folder = self._start.limits, self._start.folder
         if tool == ASKS:
             return None
+        if not limits.runs and (what == RUN or tool in HELPERS):
+            return "You run nothing here. To read, search and write files, use your tools for that."
         if what == EDIT:
             return "" if limits.may_change(folder, about) else "You can't change that file."
         if what in (READ, SEARCH):
@@ -547,6 +550,8 @@ def _command(
     if box:
         tools = [one for one in ONLY_LOOKS if box.network or one not in ON_THE_WEB]
         tools += [*WRITES, "NotebookEdit", ASKS] if start.limits.edits else []
+        if not start.limits.runs:
+            tools = [*ONLY_FILES, *(WRITES if start.limits.edits else ()), ASKS]
         command += ["--strict-mcp-config", "--tools", ",".join(tools)]
     elif not start.limits.edits:
         also = WRITES if start.limits.writes_in else ()
@@ -677,6 +682,7 @@ def _rules(start: Start, no_sandbox: bool = False, shut: Sequence[Path] = ()) ->
         deny += [f"Read({_place(_real(folder))}/**/{_any_case(name)})"
                  for folder in box.hides_in for name in box.hides_named]
         deny += [] if start.limits.edits else [*WRITES, "NotebookEdit"]
+        deny += [] if start.limits.runs else [*SHELLS, *HELPERS]
         # So that `_may_it` is asked, also about what the owner's own rules allow anywhere.
         ask = [*WRITES, "NotebookEdit", *HELPERS]
         if no_sandbox:

@@ -87,6 +87,7 @@ class Sandbox:
 
     # Folders and files, and nowhere else. What's named here can't be moved or deleted itself.
     writes: Sequence[Path] = ()
+    only_files: Sequence[Path] = ()  # which of those are a file, so it can't make a folder of that and write in there
     keeps: Sequence[Path] = ()  # what stays as it is in there, also if it isn't there yet
     hides: Sequence[Path] = ()  # what it can't read
     hides_named: Sequence[str] = ()  # and files called this, anywhere in `hides_in`. `*` stands for anything
@@ -97,7 +98,8 @@ class Sandbox:
     def may_change(self, path: Path) -> bool:
         place = _real(path)
         return any(_is_in(place, _real(one)) for one in self.writes) and not any(
-            _is_in(place, _real(one)) for one in self.keeps)
+            _is_in(place, _real(one)) for one in self.keeps) and not any(
+            _is_in(place.parent, _real(one)) for one in self.only_files)
 
     def may_read(self, path: Path) -> bool:
         place = _real(path)
@@ -125,6 +127,9 @@ class Limits:
     """
 
     edits: bool = True  # without, it gets no tool that changes files. A command still could
+    # Without, it gets no commands and no helpers, and only with a `sandbox`. Codex can't do without them: there the
+    # sandbox holds them to what it says.
+    runs: bool = True
     never: Sequence[str] = ()
     may_read: Sequence[Path] = ()  # files and folders besides its own, without asking
     writes_in: Path | None = None  # without `edits`, the one folder where it can, after a yes each time

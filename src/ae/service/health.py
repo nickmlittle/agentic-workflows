@@ -67,6 +67,7 @@ def _merged(rows: list[Row], project: str) -> list[Row]:
     """Its last merged pieces of work. Without those from before ae kept all of it, and those in which something ended that
     nobody knows the end of, such as a turn that ae was killed in: what's missing would look like something else."""
     unknown = {one["work"] for one in rows if one["kind"] in ("turn", "checks", "question", "wait") and one["seconds"] == ""}
+    unknown |= {one["work"] for one in rows if one["agent"] == workflow.DESIGNER}  # nothing was built in that, or merged
     done = [one for one in rows if one["kind"] == "work" and one["of"] == project and one["how"] == "done"
             and one["seconds"] != "" and times.BEFORE not in one["note"] and one["id"] not in unknown]
     return sorted(done, key=lambda one: one["ended"])[-rules.PIECES:]

@@ -29,6 +29,9 @@ export function nameOf(name) {
   if (kind === 'repair') return number > 1 ? `${NTH[number] || `${number}th`} repair` : 'Repair';
   return { fixes: 'Fixes after it', changes: 'What you wanted' }[kind] || (name === 'done' ? 'Merge' : first(name));
 }
+/** Whether it only makes designs to try. Nothing is built in it, so it has no yes, no tests and no merge. */
+export const isDesign = (work) => work.stages.every((one) => one.plan.role === 'designer');
+export const makes = (work) => `A designer makes ${work.task.agreed.count === 1 ? 'one' : NUMBERS[work.task.agreed.count]} to try`;
 export const over = (work) => ['done', 'dropped'].includes(work.task.state);
 export const isOver = (stage) => ['done', 'skipped'].includes(stage.state);
 /** The stage it's at. Once all are over, the last. */
@@ -40,7 +43,7 @@ export const triesOf = (work, stage) => work.attempts.filter((one) => one.stage 
 const seen = (work, kind, attempt) => work.evidence.findLast((one) => one.kind === kind && (!attempt || one.attempt === attempt.id));
 /** What ae saw in the last try at a stage. */
 const sawIn = (work, stage, kind) => work.evidence.findLast((one) => one.kind === kind && one.stage === stage.id);
-const NOW = { build: 'Building', fix: 'Fixing' };
+const NOW = { build: 'Building', fix: 'Fixing', design: 'Designing' };
 /** Only ae's tests are going: whoever was at this stage is done. */
 /** What it waits for besides the owner, in ae's words. Its tests can wait by themselves, while someone is at work. */
 export const waitsIn = ({ task: { turn } }, tests) => (turn && (turn.for === 'tests') === tests ? turn.words.replace(/^It waits/, 'Waits').replace(/\.$/, '') : '');
@@ -78,6 +81,7 @@ export function findingsOf(work, stage) {
   return from ? work.findings.filter((one) => one.stage === from.id) : [];
 }
 function cameOfIt(work, stage) {
+  if (isDesign(work)) return `${first(NUMBERS[work.task.agreed.count])} to try, in the talk`;
   if (stage.plan.role === 'ae') return ({ yes: 'Merged and tidied up', '': 'Merged. Tidying up', kept: 'Merged. You kept its folder' }[work.task.tidied] || 'Merged. One thing isn\'t tidied up').replace('Merged', byItself(work) ? 'Merged by itself' : 'Merged');
   const list = findingsOf(work, stage);
   if (reviews(stage)) return list.length ? `Found ${many(list.length, 'thing')}. ${list.filter((one) => one.weight === 'must fix').length} must be fixed` : 'Found nothing to fix';
@@ -102,7 +106,7 @@ export function stands(work, stage, { question, down, until } = {}) {
   if (stage !== current(work)) return { how: 'waiting', words: waitsFor(work, stage) };
   if (work.task.state === 'dropped') return { how: 'ended', words: 'You ended the work here' };
   if (down) return { how: 'cut', words: 'Stopped, as ae isn\'t running' };
-  if (work.switch === null) return { how: 'off', words: 'Stands still, as work is off in this project' };
+  if (work.switch === null && !isDesign(work)) return { how: 'off', words: 'Stands still, as work is off in this project' };
   if (work.next?.do === 'trying') return { how: 'turn', words: 'Waits until the project\'s checks have passed once' };
   if (question && !quiet(question, work)) return { how: 'asks', words: headOf(question, work) };
   const why = question?.kind === 'held' ? whyHeld(question, work) : work.task.held === STOPPED_BY_YOU ? 'stopped' : '';
@@ -128,6 +132,11 @@ export function checked(work, stage) {
     const left = there?.data.why && work.evidence.some((one) => one.kind === 'checks' && one.sha === last.sha && one.data.left === there.data.why), same = there?.sha === last.sha && (there.passed || left);
     if (there) add(same ? '✓' : '!', same ? 'It changed nothing' : 'The work changed during the review');
     if (same && left) add('!', oneLine(`The tests left something behind. ${there.data.why}`));
+    return list;
+  }
+  if (roleOf(stage) === 'designer') {
+    if (there?.passed && done) add('✓', 'It wrote its drawings and nothing else'), add('✓', `They're in commit ${short(there.sha)}, on a branch of their own`);
+    if (there && !there.passed) add('!', oneLine(there.data.why || 'What it made can\'t be shown.'));
     return list;
   }
   const from = triesOf(work, stage)[0].sha;
@@ -193,6 +202,7 @@ export const REFUSED = {
   'You can\'t read that.': 'That\'s shut for whoever works on this.',
   'A helper can only work here, without `isolation`.': 'A helper may only work in the same folder.',
   'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',
+  'You run nothing here. To read, search and write files, use your tools for that.': 'A designer only draws. It runs nothing on this laptop.',
   'The owner\'s add-ons aren\'t for you.': 'Your add-ons aren\'t for whoever works on this.',
 };
 /** Why ae refused a step, with the AI tool's own reason if that's there, or nothing if it didn't. */
@@ -461,7 +471,8 @@ export function headOf(decision, work, tools) {
   return decision.question;
 }
 function heldHead(decision, work, tools) {
-  const stage = current(work), name = small(nameOf(stage.name)), tool = TOOL[stage.plan.tool], why = whyHeld(decision, work, tools), times = NUMBERS[Number(/^It failed (\d+)/.exec(decision.about.why)?.[1])] || 'several';
+  const stage = current(work), name = isDesign(work) ? 'designer' : small(nameOf(stage.name)), tool = TOOL[stage.plan.tool], why = whyHeld(decision, work, tools), times = NUMBERS[Number(/^It failed (\d+)/.exec(decision.about.why)?.[1])] || 'several';
+  if (isDesign(work) && !['signed out', 'missing'].includes(why)) return 'The designer couldn\'t finish';
   return {
     'signed out': `${tool} is signed out, so the ${name} can't ${triesOf(work, stage).length > 1 ? 'go on' : 'start'}`, missing: `${tool} isn't on this laptop, so the ${name} can't start`,
     failed: failures(work, stage).length ? `The tests failed ${times} times. What now?` : `The ${name} failed ${times} times. What now?`,
@@ -471,6 +482,7 @@ function heldHead(decision, work, tools) {
 
 /** The question when it can't go on: the head, what's exact, why, and the choices as the engine offers them. */
 export function heldAsks(decision, work, tools = []) {
+  if (isDesign(work)) return designHeld(decision, work, tools);
   const stage = current(work), role = roleOf(stage), why = whyHeld(decision, work, tools), bad = failures(work, stage), about = decision.about.why;
   const builder = work.stages.find((one) => roleOf(one) === 'builder')?.plan.tool, tool = tools.find((one) => one.name === stage.plan.tool);
   // The press is the yes to it, so all that the engine says it changes is there.
@@ -489,6 +501,18 @@ export function heldAsks(decision, work, tools = []) {
     text: why === 'signed out' ? `Type \`${sign}\` in a terminal and sign in there. ae never sees your password.` : why === 'missing' ? tool.install : why === 'failed' && bad.length ? (role === 'builder' ? 'The builder said each time that it was done. ae\'s own run says it isn\'t.' : 'ae ran them itself.') : about,
     note: ['signed out', 'missing'].includes(why) ? `${before ? `The ${small(nameOf(before.name))} is finished${roleOf(before) === 'builder' && sawFor(work, before.sha)?.passed ? ' and checked' : ''}. ` : ''}Nothing is lost while it waits.` : '',
     own: role && decision.options.some((one) => one.id === 'again') && ['failed', 'unfinished', 'other'].includes(why) ? { id: 'again', name: `Tell the ${role} something`, label: 'What it should know. It then tries once more', go: 'Send it, and try again' } : null,
+  };
+}
+
+/** The same for a designer. There's nothing that could be merged, so little can go wrong. */
+function designHeld(decision, work, tools) {
+  const why = whyHeld(decision, work, tools), { tool } = current(work).plan, there = tools.find((one) => one.name === tool), CHECK = { 'signed out': 'I\'ve signed in. Check again', missing: 'It\'s there now. Check again' };
+  return {
+    why, head: heldHead(decision, work, tools), exact: '', broken: [],
+    text: why === 'signed out' ? `Type \`${tool}\` in a terminal and sign in there. ae never sees your password.` : why === 'missing' && there ? there.install : decision.about.why,
+    note: 'Nothing is lost, and nothing was built.',
+    options: decision.options.map(({ id, label, detail }) => ({ id, label: id === 'again' ? CHECK[why] || 'Try once more' : id.startsWith('use ') ? `Let ${TOOL[id.slice(4)] || id.slice(4)} do it` : label, detail: detail || '' })),
+    own: !CHECK[why] && decision.options.some((one) => one.id === 'again') ? { id: 'again', name: 'Tell the designer something', label: 'What it should know. It then tries once more', go: 'Send it, and try again' } : null,
   };
 }
 
@@ -592,7 +616,7 @@ export function result(decision, work) {
     return { no: 'Not merged. It waits, and nothing is thrown away.', round: 'Not merged yet. A new reviewer reads it first, and then you\'re asked again.', first: 'Not merged. What you wrote comes first, and then you\'re asked again.' }[id] || 'Not merged.';
   }
   if (kind === 'folder') return id === 'keep' ? 'You kept it, and its branch.' : 'You had it deleted.';
-  if (id === 'drop') return 'Stopped. Nothing is merged, and its files are kept.';
+  if (id === 'drop') return work && isDesign(work) ? 'You dropped the idea. Nothing was built.' : 'Stopped. Nothing is merged, and its files are kept.';
   if (id === 'again') return decision.words ? 'It has what you wrote, and tries once more.' : 'It goes on.';
   if (id === 'network') return 'This work may use the network from now on. It goes on where it was.';
   if (id?.startsWith('use ')) return `${TOOL[id.slice(4)] || id.slice(4)} goes on with it, as you chose.`;
@@ -617,12 +641,20 @@ export function whoLine(workflow) {
 export function line(work, { question, down, until, clock = String, seen: known } = {}) {
   const { task } = work, stage = current(work);
   const approved = work.decisions.filter((one) => one.kind === 'work').at(-1)?.choices?.[0] === 'yes'; // it has a line then, also where work was switched off since, or if they stopped it before it began
+  if (isDesign(work)) return lineOfDesign(work, stage, stands(work, stage, { question, down, until }), clock);
   if (task.state === 'dropped' || (task.state === 'proposed' && !task.base && !['place', 'trying'].includes(work.next.do) && !((work.switch === null || task.held) && approved))) return null;
   if (task.state === 'done') return known && ['yes', 'kept'].includes(task.tidied) ? null : { how: 'done', words: cameOfIt(work, work.stages.at(-1)), stage: work.stages.at(-1) };
   const now = stands(work, stage, { question, down, until }), tests = waitsIn(work, true);
   if (now.how === 'going' && tests && onlyTests(work)) return { how: 'turn', words: tests, stage };
   const words = { stopped: `${nameOf(stage.name)}, stopped by you`, limit: `${nameOf(stage.name)}, ${small(now.words)}`, refused: 'You said no to the merge', going: onlyTests(work) ? `Running all the tests, since ${clock((work.asked || 0) - work.checking.seconds * 1000)}` : `${nowDoing(work, stage)}${work.checking ? ' and the tests' : ''}${triesOf(work, stage).length ? `, since ${clock(Date.parse(stage.began || triesOf(work, stage)[0].began))}` : ''}${tests && `. ${tests}`}` }[now.how] || now.words;
   return { how: now.how, words, stage };
+}
+
+/** Once they're there, the talk itself has them, with a card for each. */
+function lineOfDesign(work, stage, { how, words }, clock) {
+  if (over(work)) return null;
+  const last = triesOf(work, stage).at(-1);
+  return { how, stage, words: { going: `${makes(work)}${last ? `, since ${clock(Date.parse(stage.began || last.began))}` : ''}`, stopped: 'The designer, stopped by you', limit: `The designer ${small(words)}` }[how] || words };
 }
 
 /** Lines of a change as git writes them, each with its sign. */

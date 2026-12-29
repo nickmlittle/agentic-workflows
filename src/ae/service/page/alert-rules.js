@@ -3,7 +3,7 @@
 // or an agent says is never in one, as an alert also shows on a locked screen.
 
 import { inOne, inOneLine, many, trouble, tried } from './rules.js';
-import { keyOf, nameOf, quiet, whyHeld } from './work-rules.js';
+import { isDesign, keyOf, nameOf, quiet, whyHeld } from './work-rules.js';
 
 /** The kinds, each with a switch of its own. `on` is how it begins. */
 export const KINDS = [
@@ -30,6 +30,7 @@ function asks(decision, work, role) {
   const { kind, about } = decision, title = work ? named(work.task.title) : '', who = role ? `The ${role}` : 'The lead';
   if (kind === 'work') return `Build ${named(about.title)}? It needs your yes.`;
   if (kind === 'merge') return mainBroke(decision) ? `The tests on main broke. ${title} waits for you.` : about.fits ? `${title} is ready to merge. It needs your yes.` : `${title} can't be merged as it is.`;
+  if (kind === 'held' && isDesign(work)) return `The designer of ${title} couldn't finish, and needs you.`;
   if (kind === 'held') return whyHeld(decision, work) === 'failed' ? `${title} failed several times, and needs you.` : `${title} can't go on, and needs you.`;
   if (kind === 'skip') return `May a stage of ${title} be skipped?`;
   if (kind === 'tickets') return `The lead proposes ${many(about.changes.length, 'ticket change')}.`;
@@ -53,9 +54,10 @@ export function happened({ projects, conversations, sessions, decisions, works, 
       add(`asks ${one.id}`, kind, work?.task.conversation || one.conversation, beside.length ? `Build ${beside.length} things? They need your yes.` : asks(one, work, roleOf(one)), { at: Date.parse(one.asked), task: one.kind === 'work' ? '' : task, key: keyOf(one), open: true });
     } else if (one.kind === 'switch' && one.choices?.[0] === 'yes' && tried(one) === 'failed') add(`tried ${one.id} ${one.outcome.try.at}`, 'stuck', one.conversation, 'The project\'s checks failed when ae tried them. No new work can begin.', { at: Date.parse(one.outcome.try.at) });
   }
-  for (const { task, stages } of works.values()) {
+  for (const work of works.values()) {
+    const { task, stages } = work;
     const at = (when, stage = '') => ({ at: Date.parse(when), task: task.id, stage, over: true }), title = named(task.title);
-    if (task.state === 'done') add(`merged ${task.id}`, 'merge', task.conversation, `${title} is merged.`, at(task.ended));
+    if (task.state === 'done' && !isDesign(work)) add(`merged ${task.id}`, 'merge', task.conversation, `${title} is merged.`, at(task.ended));
     for (const one of stages) {
       if (one.plan.role === 'ae') continue; // the merge has alerts of its own
       if (one.began) add(`began ${one.id}`, 'stages', task.conversation, `${title}: ${stageName(one)} has begun.`, at(one.began, one.name));
