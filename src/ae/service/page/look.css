@@ -1542,6 +1542,7 @@ svg.bar .of { fill: var(--fill); }
 #asteps .mark { margin-inline-end: 5px; font-size: 12px; }
 #about1 { overflow-y: auto; max-height: 56vh; padding: 12px var(--gutter); border-bottom: 1px solid var(--fill); overflow-wrap: anywhere; scrollbar-color: var(--line) transparent; }
 #about1 > .part + .part { margin-top: 10px; }
+#about1:has(.ask) { max-height: none; } /* what's asked matters more than what was done */
 #about1 .stand p, #about1 .prose { font: var(--term); }
 #about1 .ask, #about1 .wrong { margin: 0; }
 #about1 .ask .said { padding: 0; }
