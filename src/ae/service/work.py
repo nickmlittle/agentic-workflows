@@ -26,7 +26,7 @@ from ae.rules import commands, decisions, going, streams, switch, worker, workfl
 from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
-from ae.service.merging import MainNow, Merging
+from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
 from ae.service.trying import Trials
@@ -58,6 +58,8 @@ class Lane:
         self.note_at = 0.0  # when to try its ticket again, after a line couldn't be added
         self.ticket_at = 0.0  # when to try its ticket again
         self.main_at = 0.0  # when to look again whether main is still broken
+        self.review_at = 0.0  # when to look again whether somebody has reviewed it on GitHub
+        self.review = ""  # and what it waits for until then, in words
         self.could_not = ""  # what it's held for, if ae itself couldn't go on
         self.touches: str | None = None  # what its ticket says that it changes, once that was needed
         # Only `Works._deciding` changes these.
@@ -382,7 +384,7 @@ class Works:
                 self._send(self._lane(task))
 
     def _patience(self) -> float | None:
-        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at) if at]
+        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at, lane.note_at, lane.review_at) if at]
         waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
         return max(0.05, min(waits)) if waits else None
 
@@ -394,7 +396,7 @@ class Works:
         """Work that waited for a time which has come. That needs no other reminder."""
         found = set()
         for lane in self._all_lanes():
-            for kept in ("ready_at", "ticket_at", "main_at", "note_at"):
+            for kept in ("ready_at", "ticket_at", "main_at", "note_at", "review_at"):
                 if 0 < getattr(lane, kept) <= self.clock():
                     setattr(lane, kept, 0)
                     found.add(lane.task)
@@ -526,7 +528,7 @@ class Works:
         if agent:
             return agent.asks() == OPEN
         could_not = work.task["held"] and work.task["held"] == lane.could_not and not work.going
-        return lane.limited or bool(could_not) or bool(lane.paused)
+        return lane.limited or bool(could_not) or bool(lane.paused) or self.clock() < lane.review_at
 
     def _held_back(self, work: workflow.Work) -> str:
         """Why ae begins nothing in it, as it's paused and would otherwise. Empty if it isn't, or if what's next only
@@ -574,6 +576,8 @@ class Works:
         """On record, so that the page hears of it."""
         turn = lane.turn
         why = {"for": turn.what, "words": turn.words} if turn and not turn.goes else lane.tests
+        if self.clock() < lane.review_at:
+            why = {"for": going.REVIEW_WAIT, "words": lane.review}
         if lane.paused:
             why = {"for": going.PAUSE, "words": lane.paused}
         if why != lane.told:
@@ -866,7 +870,7 @@ class Works:
 
     def _carry_on(self, lane: Lane) -> None:
         task, merging = lane.task, self._merging(lane)
-        lane.could_not, lane.ready_at, lane.touches = "", 0, None
+        lane.could_not, lane.ready_at, lane.review_at, lane.touches = "", 0, 0, None
         self.store.carry_on(task)
         work = self.store.work(task)
         if not work.task["base"]:
@@ -914,7 +918,10 @@ class Works:
                 if why:
                     return self.store.ask_about(task, decisions.MERGE, also=why)
             try:
-                return (merging.merge(task, red) if red else merging.merge(task)) or True
+                merged = merging.merge(task, red) if red else merging.merge(task)
+                if not merged and (last := self.store.work(task).last) and last["how"] == NEEDS_REVIEW:
+                    lane.review_at, lane.review = self.clock() + MAIN_AGAIN, last["why"]
+                return True
             except checks.Stopped:
                 raise
             except AeError:

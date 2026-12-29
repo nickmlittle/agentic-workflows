@@ -40,6 +40,7 @@ MOST = 6  # pieces of work at once over all projects, whatever the owner's setti
 MOST_TESTS = 2  # runs of a project's checks at once, over all projects. One in each
 PLACE, TOUCHES, LANDING, TESTS = "place", "touches", "merge", "tests"  # what one waits for, besides the owner
 PAUSE = "paused"  # or for their Continue
+REVIEW_WAIT = "review"  # or for somebody else's review on GitHub
 WRITE = (worker.BUILDER, worker.DESIGNER)  # those that change something in their folder
 COUNTED = ("no", "one", "two", "three", "four", "five", "six")
 

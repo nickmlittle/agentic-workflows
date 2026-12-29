@@ -361,7 +361,7 @@ def test_tidying_up_runs_nothing_of_a_repo_that_was_planted(here, git, home):
     (lambda github: github.pulls[1].update(state="CLOSED"), "closed"),
     (lambda github: github.pulls[1].update(baseRefName="other"), "goes into other"),
     (lambda github: github.pulls[1].update(isDraft=True), "draft"),
-    (lambda github: github.pulls[1].update(reviewDecision="REVIEW_REQUIRED"), "review"),
+    (lambda github: github.pulls[1].update(reviewDecision="CHANGES_REQUESTED"), "asked for changes"),
     (lambda github: setattr(github, "state", "BLOCKED"), "doesn't let"),
     (lambda github: setattr(github, "down", "pr view"), "no network"),
 ])
@@ -372,6 +372,19 @@ def test_says_why_github_would_not_merge_it(how, says, there, github):
     assert there.merging.merge(there.task) is False
     assert says in there.held and github.tip("main") == before
     assert workflow.next_step(there.work).do == "owner"
+
+
+def test_where_somebody_else_has_to_review_it_ae_waits_for_that_and_holds_nothing(there, github):
+    """The project's own rules ask for it, so it's no failure and no question."""
+    there.approved()
+    github.each_look = [lambda: github.pulls[1].update(reviewDecision="REVIEW_REQUIRED")]
+    before = github.tip("main")
+    assert there.merging.merge(there.task) is False
+    assert (there.held, github.merges, github.tip("main"), there.work.last["how"]) == ("", 0, before, merging.NEEDS_REVIEW)
+    assert "review pull request 1" in there.work.last["why"] and not [one for one in there.work.decisions if one["state"] == "open"]
+    github.pulls[1].update(reviewDecision="APPROVED")
+    assert there.merging.merge(there.task)
+    assert there.work.task["state"] == "done" and len(github.pulls) == 1
 
 
 def test_main_that_moves_while_the_checks_run_is_asked_about_again(there, github, colleague, git, commit):

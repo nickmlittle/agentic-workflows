@@ -424,6 +424,24 @@ def test_if_github_cannot_say_how_main_is_nothing_merges_until_it_can(world, git
     world.is_merged_once(world.work.stages[-1]["sha"])
 
 
+def test_it_waits_for_somebody_elses_review_looks_again_and_merges_once_it_is_there(world, github):
+    ready(world, "github")
+    before = world.main()
+    github.each_look = [lambda: [one.update(reviewDecision="REVIEW_REQUIRED") for one in github.pulls.values()]]
+    world.answer("work", "yes")
+    goes(world)
+    assert world.main() == before and not world.work.task["held"] and not world.open_questions()
+    assert "review" in world.work.task["turn"]["words"]
+    tries = len(world.work.attempts)
+    world.goes_on()
+    assert len(world.work.attempts) == tries  # it doesn't ask GitHub over and over
+    for one in github.pulls.values():
+        one.update(reviewDecision="APPROVED")
+    world.now += MAIN_AGAIN + 1
+    world.goes_on()
+    world.is_merged_once(world.work.stages[-1]["sha"])
+
+
 def test_an_answer_that_comes_while_ae_looks_at_main_counts(world, github):
     ready(world, "github")
     github.main = [[on_main(RED)]]
