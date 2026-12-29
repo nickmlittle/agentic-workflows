@@ -234,9 +234,10 @@ const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => work.whoDoe
 const drawFree = (free) => free.map((one) => h('p', { class: 'prose' }, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`));
 /** What the workers may reach. Only said when it can't be held to: that it stays in its folder. */
 function limits(decision, open, on = Boolean(decision.about.agreed.network)) {
-  const rips = page.rips(decision.project);
+  const rips = page.rips(decision.project), own = !on && !rips && work.goesOnline(decision.about.workflow, tools);
   const flip = async (e) => { if (!await page.tell('network', { task: decision.task, on: e.target.checked })) page.changed(true); };
-  return [rips ? h('p', { class: 'muted' }, 'They may use the network, as you let her rip here.') : open ? h('div', { class: 'changes net' }, h('label', {}, h('input', { type: 'checkbox', checked: on, 'data-f': `${decision.task}net`, onchange: flip }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, 'They may use the network'), h('span', { class: 'muted' }, on ? ' · on, for everyone who works on this' : ' · off, as nothing here needs it')))) : h('p', { class: 'muted' }, on ? 'They may use the network.' : 'They can\'t use the network.'),
+  return [rips ? h('p', { class: 'muted' }, 'They may use the network, as you let her rip here.') : open ? h('div', { class: 'changes net' }, h('label', {}, h('input', { type: 'checkbox', checked: on, 'data-f': `${decision.task}net`, onchange: flip }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, 'They may use the network'), h('span', { class: 'muted' }, on ? ' · on, for everyone who works on this' : own ? ' · off, but for the builder' : ' · off, as nothing here needs it')))) : h('p', { class: 'muted' }, on ? 'They may use the network.' : own ? 'Only the builder may use the network.' : 'They can\'t use the network.'),
+    own && h('p', { class: 'muted' }, `On this laptop ${own}'s own auto mode judges what the builder runs, and that may go online.`),
     drawFree(freeIn([decision]))];
 }
 /** An AI tool that isn't here, of those that would do it. */

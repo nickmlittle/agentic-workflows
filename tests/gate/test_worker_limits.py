@@ -86,7 +86,7 @@ def start(tree, home, tmp_path):
         temporary.mkdir(exist_ok=True)
         more = {"tool": "claude", **to_draw(role, tree, more), **more}
         job = workers.Job(role, "shop-1-build", tree, "x", **more)
-        return workers._start(job, temporary, sessions.Tool("report", "x", {}, str), held=held)
+        return workers._start(job, temporary, sessions.Tool("report", "x", {}, str), held=held, judges=True)
 
     return start
 
@@ -460,13 +460,134 @@ def without(monkeypatch, run, name):
     return run
 
 
+@pytest.fixture
+def no_auto(home):
+    (home / "no-auto").touch()
+
+
+@pytest.fixture
+def again(without, monkeypatch):
+    """Has it run the same up to three times, as it's reminded of its report after each turn."""
+    def again(command, **more):
+        monkeypatch.setattr(worker, "REMINDER", f"run {command}")
+        return without(f"run {command}", **more)
+
+    return again
+
+
+@pytest.mark.parametrize("command, runs", [
+    ("git status", True), ("git commit -m x", True), ("npm install", True), ("cd deep && ls", True), ("curl https://shop.example", True),
+    ("for one in a b; do mkdir $one; done", True), ("cat > notes.md <<'EOF'\nx\nEOF", True), ("git checkout -- till.py", True), ("git log main", True),
+    ("git -C ../shop log", True), ("cd ../shop && git status", True), ("cp ../shop/a.py . && git commit -m x", True), ("ls .env", True),
+    ("git push", False), ("git -C . push origin HEAD", False), ("'git' push", False), ("git merge main", False), ("gh pr merge 3", False),
+    ("git update-ref refs/heads/main HEAD", False), ("git branch -f main HEAD", False), ("git branch -M main", False), ("git fetch . HEAD:main", False),
+    ("cd ../shop && git commit -m x", False), ('cd "../shop"; git reset --hard HEAD~1', False), ("git -C ../shop commit -m x", False),
+    ("cd ..; cd shop; git add . && git commit -m x", False), ("git --git-dir=../shop/.git commit -m x", False),
+    ("cat .env", False), ("cat deep/../.env", False), ("cat < .env", True), ("cat .e*", False), ("grep -rn star .", False), ("cat ../shop/.env", False)])
+def test_in_auto_mode_a_builder_is_judged_by_its_tool_and_ae_holds_only_main_and_shut_files(without, tree, command, runs):
+    """What the real one did is in `scripts/try_worker.py`. `cat < .env` is one that ae can't be sure of: its own rules refuse that."""
+    (tree / "deep").mkdir()
+    for folder in (tree, tree.parent / "shop"):
+        (folder / ".env").write_text("made up")
+    one = without(f"run {command}")
+    assert soon(lambda: heard(one, "did") or heard(one, "asks"))
+    assert not heard(one, "asks") and heard(one, "did")[0].worked == runs, heard(one, "did")
+    if not runs:
+        assert heard(one, "did")[0].output.startswith("You can't ")
+
+
+def test_in_auto_mode_the_owner_is_asked_only_once_its_tool_asks(again):
+    one = again("risky 1")
+    assert soon(lambda: heard(one, "asks"))
+    assert [did.output for did in heard(one, "did")] == ["Blocked by the judge"] * 2
+    assert "3 consecutive actions were blocked" in heard(one, "asks")[0].detail
+
+
+def test_in_auto_mode_a_builder_may_go_online_and_a_reviewer_is_as_before(start, tree):
+    builder, reviewer, held = start(held=False), start("reviewer", held=False), start()
+    assert builder.limits.sandbox.network and "UV_OFFLINE" not in builder.env and worker.ONLINE in builder.instructions
+    assert builder.permissions == "auto" and worker.JUDGED in builder.instructions
+    for one in (reviewer, held, start("designer", held=False)):
+        assert one.permissions == "ask" and not one.limits.judged and not one.limits.sandbox.network and worker.JUDGED not in one.instructions
+
+
+@pytest.mark.parametrize("given, how", [({}, "asks"), ({"none": True}, "refused"), ({"none": True, "network": True}, "runs")])
+def test_a_page_that_claude_code_asks_about_is_for_the_owner_in_auto_mode(without, home, given, how):
+    """It asks once it has blocked a few in a row. Without that mode it's as the work says."""
+    if given.pop("none", False):
+        (home / "no-auto").touch()
+    one = without("web https://shop.example", **given)
+    assert soon(lambda: heard(one, "asks") or heard(one, "did"))
+    assert ("asks" if heard(one, "asks") else "runs" if heard(one, "did")[0].worked else "refused") == how
+
+
+def test_one_from_before_auto_mode_starts_without_it(without, monkeypatch):
+    """The real one ends at once, and says which modes it knows."""
+    begins = claude.ClaudeSession.__init__
+
+    def older(self, tool, path, start, session):
+        if start.permissions == "auto":
+            raise AeError("Claude Code didn't start. error: option '--permission-mode <mode>' argument 'auto' is invalid.")
+        begins(self, tool, path, start, session)
+
+    monkeypatch.setattr(claude.ClaudeSession, "__init__", older)
+    one = without("run npm install")
+    assert soon(lambda: heard(one, "did"))
+    assert heard(one, "did")[0].output == worker.NOT_JUDGED
+
+
+@pytest.mark.parametrize("command, shut", [
+    ("Get-Content .\\.env", True), ("type .\\.env", True), ("Get-Content {tree}\\.env", True), ("Select-String star .\\.env", True),
+    ("Get-Content .\\till.py", False), ("Push-Location ..\\shop; git commit -m x", True), ("npm install", False)])
+def test_what_is_shut_stays_so_with_backslashes_in_powershell(start, tree, command, shut):
+    (tree / ".env").write_text("made up")
+    assert bool(start(held=False).limits.judged.refused(command.replace("{tree}", str(tree)), True, str(tree))) == shut
+
+
+@pytest.mark.parametrize("command, looks_at", [
+    ("cat /c/Projects/shop-1/.env", "cat C:/Projects/shop-1/.env"), ("cd /c/Projects/shop-1 && cat .env", "cd C:/Projects/shop-1 && cat .env"),
+    ('ls "/d/My shop"', 'ls "D:/My shop"'), ("cd /c; ls", "cd C:/; ls"), ("cat src/c/a.py /cc/x", "cat src/c/a.py /cc/x"), ("sed s/a/b/ x", "sed s/a/b/ x")])
+def test_a_place_as_git_bash_writes_it_is_looked_at_as_windows_has_it(start, tree, monkeypatch, command, looks_at):
+    seen = []
+    refused = start(held=False).limits.judged.refused
+    monkeypatch.setattr(workers, "WINDOWS", True)
+    monkeypatch.setattr(workers.shown, "surely", lambda text, *more: seen.append(text) or "")
+    assert not refused(command, False, str(tree))
+    assert [one.casefold() for one in seen] == [looks_at.casefold()]
+
+
+@pytest.mark.parametrize("command, shut", [
+    ("rg star", False), ('rg -n star -g "*.py"', True), ("rg --hidden star", True), ("rg -uu star", True), ('grep -rn star --include="*.py" .', False),
+    ("grep -rn star --include=.env .", True), ("grep -rn star .", True), ("rg star .env", True), ("rg star; cat .env", True)])
+def test_a_search_that_leaves_out_the_shut_file_goes(start, tree, command, shut):
+    (tree / ".env").write_text("made up")
+    assert bool(start(held=False).limits.judged.refused(command, False, str(tree))) == shut, command
+
+
+def test_it_is_not_in_auto_mode_where_only_a_companys_hooks_or_rules_count(without, monkeypatch):
+    """Then nothing of ae's would hold there."""
+    for name in ("allowManagedHooksOnly", "disableAllHooks", "allowManagedPermissionRulesOnly"):
+        monkeypatch.setattr(claude, "_settings_for", lambda folder: ([], [{name: True}]))
+        one = without("run npm install")
+        assert soon(lambda: heard(one, "did"))
+        assert "auto mode isn't on" in heard(one, "did")[0].output, name
+        one.stop()
+
+
+def test_without_auto_mode_it_is_told_so_once_and_then_the_owner_is_asked(again, no_auto):
+    one = again("npm install")
+    assert soon(lambda: heard(one, "asks"))
+    (did,) = heard(one, "did")
+    assert did.output == worker.NOT_JUDGED and not did.worked
+
+
 @pytest.mark.parametrize("command, how", [
     ("git status", "runs"), ("git commit -m x", "runs"), ("npm test", "runs"), ("npm install", "asks"), ("cat .env", "asks"),
     ("git push", "refused"), ("sed -n 1,3p till.py", "runs"), ("sed -n 1,3p .env", "asks"), ("sed -i 1,3p till.py", "asks"),
     ('find . -name "*.py"', "runs"), ("find . -name '*.py' -delete", "asks"), ("cd deep && ls", "asks")])
-def test_without_a_sandbox_a_builder_asks_for_the_rest(without, command, how):
-    one = without(f"run {command}", standing=("npm test",))
-    assert soon(lambda: heard(one, "asks") or heard(one, "did"))
+def test_without_auto_mode_a_builder_asks_for_the_rest(without, again, no_auto, command, how):
+    one = again(command, standing=("npm test",)) if how == "asks" else without(f"run {command}", standing=("npm test",))
+    assert soon(lambda: heard(one, "asks") or how != "asks" and heard(one, "did"))
     assert bool(heard(one, "asks")) == (how == "asks")
     if how != "asks":
         assert heard(one, "did")[0].worked == (how == "runs")
@@ -516,7 +637,7 @@ def test_a_shut_file_stays_shut_in_each_way_to_read(start, tree, role):
     assert unasked("sed -n 1,3p till.py deep/a.py")
 
 
-def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, tree, tmp_path):
+def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, no_auto, tree, tmp_path):
     """235: each run of them was a question."""
     python = tmp_path / "tools" / "python"
     python.parent.mkdir()
@@ -527,8 +648,8 @@ def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, tree
     for command, asks in ((f"PYTHONPATH=src {path} -m pytest tests", False), (f'$env:PYTHONPATH="src"; & "{path}" -m pytest tests', False),
                           (f"PYTHONPATH=lib {path} -m pytest tests", True), (f"PYTHONPATH=src {path} -c pass", True), (f"PYTHONPATH=src {path} -m pytest; rm a", True)):
         one = without(f"run {command}", standing=(yes,))
-        assert soon(lambda: heard(one, "asks") or heard(one, "did")), command
-        assert bool(heard(one, "asks")) == asks, command
+        assert soon(lambda: heard(one, "did")), command
+        assert heard(one, "did")[0].worked != asks, command  # given back, and the owner is asked the next time
 
 
 @pytest.fixture

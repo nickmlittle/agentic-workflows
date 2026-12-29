@@ -197,8 +197,9 @@ def ticket_status(work: Work) -> str:
 # What an agent is asked.
 
 
-def asked(work: Work, more: Sequence[str] = ()) -> str:
-    """All that a new agent has to know for this stage. `more` is what the owner has said since."""
+def asked(work: Work, more: Sequence[str] = (), online: bool = False) -> str:
+    """All that a new agent has to know for this stage. `more` is what the owner has said since, and `online` whether it
+    may go online without the work saying so."""
     given, stage = workflow.given(work), work.stage
     agreed = given["agreed"]
     if stage["plan"]["role"] == worker.DESIGNER:
@@ -215,7 +216,7 @@ def asked(work: Work, more: Sequence[str] = ()) -> str:
     if given["words"]:
         parts.append(_listed("The owner added, and it counts as much:", given["words"]))
     parts.append(_checks_told(work))
-    if stage["plan"]["role"] == worker.BUILDER and not workflow.may_use_network(work):
+    if stage["plan"]["role"] == worker.BUILDER and not online and not workflow.may_use_network(work):
         parts.append(NO_NETWORK)
     parts.append(_what_to_do(work, given))
     parts += [_to_put_together(work)] if _reads_last(work) and _unchecked_before(work) else []

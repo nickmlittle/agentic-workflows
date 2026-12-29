@@ -9,6 +9,7 @@ from test_page_rules import NODE
 from test_page_work import AGREED, MAIN, OLDER, SHA, attempt, finding, question, r, saw, work
 
 from ae import sessions
+from ae.rules import worker
 from ae.rules.counting import Counting
 from ae.service import work as engine
 from ae.sessions import claude
@@ -282,7 +283,7 @@ def refusals():
     for name in ("claude.py", "never.py"):
         text = (Path(sessions.__file__).parent / name).read_text(encoding="utf-8")
         words |= set(re.findall(r'"((?:You can\'t|You only read|You run nothing|A helper can|The owner\'s add-ons aren\'t)[^"]*)"', text))
-    return words
+    return words | {worker.NOT_JUDGED}
 
 
 def test_the_page_knows_each_way_in_which_ae_refuses_something():
@@ -290,6 +291,13 @@ def test_the_page_knows_each_way_in_which_ae_refuses_something():
     assert len(refusals()) >= 7
     assert {words for words in refusals() if not any(one in words for one in known)} == set()
     assert {one for one in known if not any(one in words for words in refusals())} == set()
+
+
+def test_says_who_goes_online_where_its_tool_judges_what_it_runs():
+    tools = [{"name": "claude", "label": "Claude Code", "goes_online": True}, {"name": "codex", "label": "Codex", "goes_online": False}]
+    for builder, reviewer, said in (("claude", "codex", "Claude Code"), ("codex", "claude", "")):
+        plan = [{"name": "build", "tool": builder, "model": "auto"}, {"name": "first review", "tool": reviewer, "model": "auto"}]
+        assert r("w.goesOnline(plan, tools)", plan=plan, tools=tools) == said
 
 
 def acts(*steps):

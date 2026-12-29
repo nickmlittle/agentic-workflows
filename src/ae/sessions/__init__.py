@@ -120,6 +120,18 @@ def _is_in(path: Path, folder: Path) -> bool:
 
 
 @dataclass(frozen=True)
+class Judged:
+    """For a tool without a sandbox on this system that judges by itself what may run. ae asks about nothing then, and only
+    refuses what's in here. If the tool turns out not to do that here, it's as without this."""
+
+    # Why ae refuses a command, whatever the tool thinks of it. Empty if it doesn't. As in `Limits.unasked`, and the last is
+    # the folder that it begins in.
+    refused: Callable[[str, bool, str], str]
+    otherwise: str  # what the agent is told once if the tool doesn't judge here, in place of the first question
+    network: bool = False  # whether it has that then too. While the tool judges, it does
+
+
+@dataclass(frozen=True)
 class Limits:
     """What an agent can't do, whatever it's told. Without a `sandbox`, this only catches slips.
 
@@ -144,6 +156,7 @@ class Limits:
     shut_folders: Sequence[str] = ()
     # For a tool without one on this system: the commands that need no question. The second is whether it's for PowerShell.
     unasked: Callable[[str, bool], bool] = lambda command, powershell=False: False
+    judged: Judged | None = None
 
     def may_change(self, folder: Path, *files: str) -> bool:
         """Whether it may change these, or ask to. They can be written from `folder` on."""
@@ -520,6 +533,7 @@ class SessionTool(Module):
     """An AI tool that can be run this way."""
 
     command: str
+    judges = False  # whether it can judge by itself what may run: see `Judged`
     runs_instead = False  # whether a yes to a command can have another run in its place: see `Answer.instead`
 
     def no_sandbox(self) -> str:

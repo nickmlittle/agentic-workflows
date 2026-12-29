@@ -442,7 +442,7 @@ Turning it off counts from the next step on, also for a merge that hasn't begun.
 
 ### What holds an agent that `ae` runs for one piece of work
 
-A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither of them may use the network unless the work you approved says so or you let her rip, or read your sign-ins, keys, files that usually hold secrets or what `ae` keeps.
+A **builder** may write and commit in its own worktree and nowhere else. A **reviewer** only reads. Neither may push, merge or change a ticket. Only a builder that has to settle a conflict with main may merge that into its own branch. Neither of them may use the network unless the work you approved says so or you let her rip, but for a builder with Claude Code on Windows. Nor may they read your sign-ins, keys, files that usually hold secrets or what `ae` keeps.
 
 A **designer** may only write the drawings it was asked for, in a folder of `docs/drawings` that's new, in a worktree of its own. It never has the network, also when you let her rip, and it can't commit. With Claude Code it runs no commands at all: it only reads, searches and writes those files. Codex can't read a file without a command, so there its sandbox holds it, to that folder. In both, `ae` looks at everything in the worktree afterwards and commits exactly the drawings. If there's anything else, such as another file or a link, it takes none of them, and says why. What it draws is code, and runs only [shut in](designs-shut-in.md).
 
@@ -453,9 +453,16 @@ What makes sure of that depends on the AI tool and the laptop:
 | | On a Mac | On Windows |
 | --- | --- | --- |
 | **Codex** | Its own sandbox. | Its own sandbox, once someone has set it up as an administrator. `ae` doesn't start one without it. |
-| **Claude Code** | Its own sandbox. | **It has no sandbox there, so nothing holds what it runs.** `ae` goes by how a command is written: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. A reviewer gets no questions, only those that look. That catches slips. It isn't a wall. |
+| **Claude Code** | Its own sandbox. | **It has no sandbox there, so nothing holds what it runs.** A builder runs in Claude Code's own auto mode, which judges each command, as when you run it yourself. See below. For a reviewer `ae` goes by how a command is written: only what looks goes, and you get no questions. That catches slips. It isn't a wall. |
 
 On Windows, choose Codex for work where that matters.
+
+**A builder with Claude Code on Windows** runs in Claude Code's auto mode. A second model there judges what isn't surely harmless, and blocks what looks risky. The builder is told, and goes on in another way. You're asked only once Claude Code asks itself, after three blocks in a row.
+
+- **What `ae` still refuses,** if the command says it plainly: a push, a merge, a change to main or another branch, and showing a file that usually holds a secret. Its tool for editing only changes files in its worktree.
+- **What `ae` leaves to auto mode,** where it asked you before: the network, installing, writing or deleting outside the worktree, new branches and tags, git's settings and hooks, how AI tools are set up, and whatever a script does inside. When this was tried, auto mode let a plain command write and delete in the project's main folder and add a git hook. It blocked scripts that read a file with secrets, but that's a judgement each time.
+- **If auto mode isn't there,** as a company can turn it off and older models don't have it, `ae` goes by how a command is written, as it did before: it lets through what only looks, commits, and the checks you've allowed, and asks you about the rest. The first time, it gives the command back to the builder and says so. You see that in its steps. It does the same if your company lets only its own hooks or permission rules count, as `ae`'s wouldn't then, or if your Claude Code is from before auto mode.
+- **It was tried with the real Claude Code on a Mac without its sandbox,** and not yet on Windows, nor with PowerShell.
 
 On a Mac, the sandboxes also hold these, for a builder and a reviewer:
 
@@ -488,7 +495,7 @@ What a sandbox leaves open:
 - **Your company's own hooks** in Claude Code or Codex. `ae` can't switch those off, and they run outside the sandbox.
 - **Keys in variables that don't look like one.** `ae` takes away those whose name says so, such as `SHOP_TOKEN`, and addresses with a password in them, but not a proxy's. What Claude Code or Codex itself signs in with stays, so its commands can read that too. If a program of yours fetches a key for Claude Code (`apiKeyHelper`) and needs a variable for that, name the variable in that setting.
 - **Keys in the terminal where you start `ae`.** On a Mac, a command in the sandbox can still look at what a running program was started with. So don't start `ae` from a terminal with a GitHub token or another key set.
-- **Files with secrets on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are. Claude Code has no sandbox there: its own tools for files refuse them, and you're asked about a command that names one, but a script that it runs can read them.
+- **Files with secrets on Windows** are shut in the worktree and the project's main folder. Elsewhere only the folders with sign-ins and keys are. Claude Code has no sandbox there: its own tools for files refuse them, and so does `ae` if a command plainly shows one, but a script that it runs can read them.
 - **What browsers, shells and AI tools keep, with Codex on Windows.** Only Codex's and Claude Code's sign-ins are shut there. Codex's sandbox needs some of Codex's own folder, and nobody could try yet what it does without the rest.
 - **Linux.** Nobody tried any of this there, with either tool. Codex may also miss something of its own folder, which is shut there.
 - **What an AI tool keeps somewhere else,** if you moved its folder with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.

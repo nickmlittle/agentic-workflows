@@ -41,6 +41,10 @@ AS_WRITTEN = re.compile(r"(This command requires approval|.*can't be checked bef
 NOBODY_ANSWERS = (
     "That wasn't done. ae couldn't keep the question open for the owner after the turn ended, and nobody said no to it. "
     "Go on without it, or say what you couldn't do and why.")
+NOT_YOURS = (
+    "You can't do that yourself. It names something that only ae does, such as a push or a merge. Nothing was run. If it only has the words "
+    "for that in it, such as in a commit's message, write those differently.")
+CANT_LOOK = "ae couldn't look whether this may run."
 LONGEST_REASON = 300  # letters. The page takes something much longer for output, and not for a refusal
 
 # Its tools: what each does, and what it's given that says so.
@@ -86,6 +90,7 @@ class Claude(SessionTool):
     name = "claude"
     label = "Claude Code"
     command = "claude"
+    judges = True  # its auto mode
     runs_instead = True
     how_to_install = "See https://code.claude.com/docs/en/setup"
 
@@ -100,17 +105,27 @@ class Claude(SessionTool):
                 f"This laptop couldn't load what ae needs for Claude Code: {error}",
                 "Install ae again. If the laptop refuses it, ask whoever manages it.",
             ) from error
-        return ClaudeSession(self, path, start, session)
+        try:
+            return ClaudeSession(self, path, start, session)
+        except AeError as error:
+            if start.permissions != "auto" or not start.limits.judged or "--permission-mode" not in str(error):
+                raise
+            return ClaudeSession(self, path, replace(start, permissions="ask"), session)  # it's from before auto mode
 
 
 class ClaudeSession(Session):
     label = Claude.label
+    _is_judged = False  # its commands, by Claude Code itself, as far as it last said
+    _told_otherwise = False
 
     def __init__(self, tool: Claude, path: Path, start: Start, session: str) -> None:
         super().__init__()
         # Without this, Python prints what the SDK logs.
         logging.getLogger("claude_agent_sdk").addHandler(logging.NullHandler())
         self._tool = tool
+        if start.permissions == "auto" and start.limits.judged and any(_only_a_companys(start.folder, one) for one in (
+                "allowManagedHooksOnly", "disableAllHooks", "allowManagedPermissionRulesOnly")):
+            start = replace(start, permissions="ask")  # or nothing of ae's would hold there
         self._start = start
         self._waiting: dict[str, asyncio.Future] = {}  # questions
         self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
@@ -194,6 +209,8 @@ class ClaudeSession(Session):
         if self._start.limits.secrets_in:
             # Claude Code runs much that only looks without asking ae. This it always asks, also for its helpers.
             options.hooks = {"PreToolUse": [HookMatcher("|".join(CAN_SHOW), [self._before])]}
+        elif self._start.limits.judged and self._start.permissions == "auto":
+            options.hooks = {"PreToolUse": [HookMatcher("|".join((*SHELLS, *ON_THE_WEB)), [self._before_judging])]}
         if self._start.tools:
             options.mcp_servers = {OURS: _server(self._start.tools)}
         self._client = ClaudeSDKClient(options, self._transport)
@@ -314,6 +331,30 @@ class ClaudeSession(Session):
             "hookEventName": "PreToolUse", "permissionDecision": "deny" if held.no else "ask",
             "permissionDecisionReason": held.no or held.asks}}
 
+    async def _before_judging(self, told: Mapping[str, Any], id: str | None, _: Any) -> dict[str, Any]:
+        """Before each command and page in auto mode, also a helper's. There Claude Code lets most go without asking `_may_it`.
+
+        It says that it begins in auto mode also if that isn't there, such as for an older model or as a company turned it
+        off. What it tells here is how it really is.
+        """
+        limits, command = self._start.limits, str(told["tool_input"].get("command") or "")
+        self._is_judged = told.get("permission_mode") == "auto"
+        if told["tool_name"] not in SHELLS:
+            return {}
+        how, why = "ask", ""  # as without that mode
+        if self._is_judged:
+            try:
+                why = NOT_YOURS if commands.is_one_of(command, limits.never) else await asyncio.wait_for(
+                    asyncio.to_thread(limits.judged.refused, command, told["tool_name"] == "PowerShell",
+                                      str(told.get("cwd") or self._start.folder)), LOOKS_WITHIN)
+                if not why:
+                    return {}
+                how = "deny"
+            except Exception:
+                why = CANT_LOOK
+        reason = {"permissionDecisionReason": why} if why else {}
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": how, **reason}}
+
     async def _could_show(self, tool: str, given: Mapping[str, Any], at: str) -> shown.Held:
         what, about = _action(tool, given)
         folders = self._start.limits.secrets_in
@@ -390,11 +431,15 @@ class ClaudeSession(Session):
             return "" if limits.sandbox.may_read(folder / place) else "You can't read that."
         if tool in HELPERS:
             return "A helper can only work here, without `isolation`." if given.get("isolation") else ""
-        if what == WEB and limits.sandbox.network:
-            return ""
+        judged = None if self._is_judged else limits.judged
+        if what == WEB and limits.sandbox.network and (not judged or judged.network):
+            return None if limits.judged and self._is_judged else ""  # then Claude Code asks only after it blocked some
         if what == RUN and self._tool.no_sandbox():
             if limits.unasked(about, tool == "PowerShell"):
                 return ""
+            if judged and not self._told_otherwise:
+                self._told_otherwise = True
+                return judged.otherwise
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
         return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))
 
@@ -716,7 +761,7 @@ def _rules(start: Start, no_sandbox: bool = False, shut: Sequence[Path] = ()) ->
         deny += [] if start.limits.runs else [*SHELLS, *HELPERS]
         # So that `_may_it` is asked, also about what the owner's own rules allow anywhere.
         ask = [*WRITES, "NotebookEdit", *HELPERS]
-        if no_sandbox:
+        if no_sandbox and start.permissions != "auto":  # in that mode they'd all be a question, and ae's hook is asked instead
             ask += SHELLS
         return {"allow": allow, "deny": deny, "ask": ask}
     if not start.limits.edits:
