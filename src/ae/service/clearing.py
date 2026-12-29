@@ -22,7 +22,7 @@ from ae import worktrees
 from ae.commands import worktrees as tidying
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import shut
+from ae.service import merging
 from ae.service.checks import Stopped
 from ae.service.known import with_folders
 from ae.service.store import Store
@@ -55,15 +55,21 @@ class Clearing:
         until = time.monotonic() + MEASURES_WITHIN
         with ThreadPoolExecutor(AT_ONCE) as pool:
             sizes = list(pool.map(lambda one: _size(one.found.tree.folder, until), found))
-        shown, rows = {}, []
+        shown, rows, homes = {}, [], self._homes()
         for one, (size, whole) in zip(found, sizes):
+            try:
+                why = self._why_not(one, homes)
+            except (AeError, OSError) as error:  # such as one that went meanwhile
+                problems.append({"name": one.found.tree.folder.name, "why": str(error)})
+                continue
             word = secrets.token_urlsafe(16)
-            shown[word], why = one, self._why_not(one)
+            shown[word] = one
             rows.append({
                 "id": word, "name": one.found.tree.folder.name, "branch": one.found.state.branch, "changed": one.found.state.changed,
                 "size": size, "whole": whole, "kind": one.found.kind, "pull": one.found.pull.number if one.found.pull else None, "why": why,
                 "ticked": not why and one.found.kind == worktrees.MERGED,  # one with nothing in it may be about to be used
-                "branch_goes": one.found.branch_goes, "origin_goes": one.found.origin_goes, "agents": len(one.agents),
+                "branch_goes": one.found.branch_goes, "origin_goes": one.found.origin_goes,
+                "origin_stays": bool(one.found.on_origin) and not one.found.origin_goes, "agents": len(one.agents),
             })
         self._shown[project] = shown
         rows.sort(key=lambda one: (bool(one["why"]), not one["ticked"], one["changed"]))
@@ -93,22 +99,32 @@ class Clearing:
     def _clear(self, one: tidying.Listed) -> tidying.Deleted:
         with self._runner.alone_in(one.found.tree.main):
             _is_safe_to_look_at(one.found.tree)
-            why = self._why_not(replace(one, agents=tidying._doing_in(one.found)))
+            why = self._why_not(replace(one, agents=tidying._doing_in(one.found)), self._homes())
             if why:
                 raise AeError(why)
             return tidying.delete([one], lambda line: None)
 
     def _mains(self, project: str) -> list[Path]:
-        about = with_folders([self._store.project(project)])[0][0]
-        mains = (shut.main_of(Path(one["path"])) for one in about["folders"] if one["repository"])
-        return list(dict.fromkeys(main for main in mains if main))
+        """The main checkouts of its repos, as Tidy up finds them. By another path, such as past a link, the project's settings
+        and what they say of its branches wouldn't be found."""
+        (about,), problem = with_folders([self._store.project(project)])
+        if problem:
+            raise AeError(problem)
+        folders = [Path(one["path"]) for one in about["folders"] if one["repository"]]
+        return [main for main in (worktrees._repos_here()[0] if folders else ()) if any(_same(main, folder) for folder in folders)]
 
-    def _why_not(self, one: tidying.Listed) -> str:
+    def _homes(self) -> list[Path]:
+        """Each project's own folders. One can be a worktree of another's repo."""
+        return [Path(one["path"]) for project in with_folders(self._store.state()["projects"])[0] for one in project["folders"]]
+
+    def _why_not(self, one: tidying.Listed, homes: list[Path]) -> str:
         """Why it can't be cleared here. Empty if it can."""
         found, state = one.found, one.found.state
-        ticket = self._works_in(found.tree.folder)
+        ticket = self._works_in(found.tree)
         if ticket is not None:
             return f"ae isn't done with it: it's for ticket {ticket}." if ticket else "ae isn't done with it."
+        if any(_same(place, found.tree.folder) for home in homes for place in (home, *home.parents)):
+            return "It's the folder of a project in ae, or has one in it."
         if one.at_work:
             return "An agent is at work there."
         if any(doing == UNKNOWN for _, doing, _ in one.agents):
@@ -131,11 +147,13 @@ class Clearing:
             return f"It isn't merged: {_many(own, 'commit')} of it {'is' if own == 1 else 'are'} not on main."
         return ""
 
-    def _works_in(self, folder: Path) -> str | None:
-        """The ticket of ae's own work there that isn't over. None if there's none."""
+    def _works_in(self, tree: worktrees.Worktree) -> str | None:
+        """The ticket of ae's own work there that isn't over. None if there's none. While ae gets a worktree ready, only the
+        mark in it says whose it is."""
+        mark = merging._read(merging._own(tree) / merging.MARK)
         for task in self._store.tasks():
             over = task["state"] == workflow.DROPPED or task["state"] == workflow.DONE and task["tidied"] in workflow.TIDIED
-            if task["worktree"] and not over and _same(Path(task["worktree"]), folder):
+            if not over and (task["id"] == mark or task["worktree"] and _same(Path(task["worktree"]), tree.folder)):
                 return task["ticket"]
         return None
 

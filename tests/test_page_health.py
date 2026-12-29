@@ -115,7 +115,7 @@ def test_what_is_typed_while_a_limit_is_being_set_stays():
 def tree(id, why="", **more):
     kind = "merged" if not why else "unmerged"
     return {"id": id, "name": f"shop-{id}", "branch": id, "changed": 1767225600, "size": 340_000_000, "whole": True, "kind": kind, "pull": 7 if not why else None,
-            "why": why, "ticked": not why, "branch_goes": not why, "origin_goes": not why, "agents": 0, **more}
+            "why": why, "ticked": not why, "branch_goes": not why, "origin_goes": not why, "origin_stays": False, "agents": 0, **more}
 
 
 TREES = {"worktrees": [tree("fix"), tree("later", kind="empty", pull=None, ticked=False), tree("search", "It isn't merged: 2 commits of it are not on main.", size=2_400_000_000, whole=False)],
@@ -164,4 +164,25 @@ def test_if_they_cannot_be_looked_at_it_says_so_and_can_be_tried_again():
 
 
 def test_without_any_it_says_so():
-    assert "There are none." in shows_trees("await show(); out.push(panel().textContent);", {"worktrees": [], "problems": []})[0]
+    assert "There are none of this project in your projects folder." in shows_trees("await show(); out.push(panel().textContent);", {"worktrees": [], "problems": []})[0]
+
+
+def test_what_they_unticked_stays_unticked_in_a_newer_list():
+    got = shows_trees("""
+        const ticks = () => boxes().map((one) => 'checked' in one.attrs), sets_ = async (on) => { const box = boxes()[0]; box.checked = on; box.onchange(); await settle(); };
+        const newer = () => { trees_ = { worktrees: [{ ...given_.worktrees[0], id: `again${treelooks.length}` }], problems: [] }; };
+        await show(); await sets_(false); newer(); await click('Look again', panel()); out.push(ticks());
+        await sets_(true); newer(); await click('Look again', panel()); out.push(ticks());
+    """)
+    assert got == [[False], [True]]
+
+
+@pytest.mark.parametrize("more, words", [
+    ({"branch_goes": False, "origin_goes": False}, "Its branch stays."),
+    ({"origin_goes": False}, "Its branch goes too."),
+    ({"origin_goes": False, "origin_stays": True}, "Its branch here goes too. The one on GitHub stays."),
+    ({"agents": 1}, "An agent that's done is still open there, and closed with it."),
+    ({"size": 20, "whole": False}, "too big to measure quickly"),
+])
+def test_what_goes_with_one_is_said(more, words):
+    assert words in shows_trees("await show(); out.push(panel().textContent);", {"worktrees": [tree("fix", **more)], "problems": []})[0]

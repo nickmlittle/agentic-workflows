@@ -1,8 +1,11 @@
 """Clearing worktrees from the page never loses anything: only what's on main already goes, and only as it was shown."""
 
 import json
+import shutil
+import threading
 import time
 
+import patience
 import pytest
 from test_panel import LOCAL, hear, quick_hands, terminal  # noqa: F401
 from test_tidying_loses_nothing import CHANGES, _locked, _overlooked, _repo_inside, _submodule, merged_then_not  # noqa: F401
@@ -10,13 +13,14 @@ from tidy_tools import branches, commit, github, new_repo, new_tree, on_github, 
 
 from ae import agents, worktrees
 from ae.commands import terminals as opening
+from ae.commands import worktrees as tidying
 from ae.errors import AeError
 from ae.service import Runner
 from ae.service.clearing import Clearing
 from ae.service.store import Store
-from ae.settings import save_project
-
-pytestmark = pytest.mark.night_on_windows
+from ae.service.work import Team
+from ae.settings import ProjectSettings, save_project, settings_path
+from ae.status import UNKNOWN
 
 
 class Page:
@@ -92,7 +96,7 @@ def test_one_that_has_changed_since_it_was_shown_stays(shop, merged, git, commit
 def test_one_that_cannot_go_stays_also_if_the_page_asks_for_it(shop, new_tree, github, git):  # noqa: F811
     repo, page = shop
     tree = new_tree(repo, "fix")
-    assert "aren't" not in page.look()["shop-fix"]["why"]
+    page.look()
     done = page.clear("shop-fix")
     assert done["gone"] == [] and "It isn't merged" in done["stuck"][0]["why"]
     assert tree.exists() and "fix" in branches(git, repo)
@@ -176,7 +180,7 @@ def agent(shop, merged, terminal):  # noqa: F811
     opening.quick_task("shop", "other", print)
     path = agents.record_path("shop-other")
     path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "folder": str(merged)}), encoding="utf-8")
-    save_project("shop", LOCAL.__class__())
+    save_project("shop", ProjectSettings())
     return "shop-other"
 
 
@@ -231,3 +235,166 @@ def test_a_folder_that_takes_long_to_measure_is_at_least_that_big(shop, merged, 
 
     monkeypatch.setattr(clearing, "MEASURES_WITHIN", -time.monotonic())
     assert shop[1].look()["shop-fix"]["whole"] is False
+
+
+# The same as in Tidy up, whatever way leads to the project.
+
+
+@pytest.fixture(params=["the link", "where it leads"])
+def linked(request, new_repo, home, store):  # noqa: F811
+    """The repo is somewhere else, and only a link in the projects folder leads to it."""
+    link, real = new_repo("shop"), home / "Disk" / "shop-code"
+    real.parent.mkdir()
+    shutil.move(str(link), str(real))
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("Windows makes no links here")
+    return link, Page(store, link if request.param == "the link" else real)
+
+
+def test_work_that_stays_on_this_laptop_keeps_its_branch_on_github_also_past_a_link(linked, new_tree, squash, git):  # noqa: F811
+    repo, page = linked
+    tree = new_tree(repo, "fix", pushed=True)
+    squash(tree, 7)
+    save_project("shop", ProjectSettings(local_main="main"))
+    assert not page.look()["shop-fix"]["ticked"] and page["shop-fix"]["why"]
+    assert page.clear("shop-fix")["gone"] == [] and stays(repo, tree, git)
+
+
+def test_a_branch_that_others_share_is_kept_also_past_a_link(linked, new_tree, squash, commit, git):  # noqa: F811
+    repo, page = linked
+    tree = new_tree(repo, "fix", commits=0)
+    git("switch", "--no-track", "-c", "shared-with-robin", cwd=tree)
+    commit(tree, "a.txt")
+    git("push", "--quiet", "origin", "shared-with-robin", cwd=tree)
+    squash(tree, 7)
+    assert page.look()["shop-fix"]["ticked"] and not page["shop-fix"]["branch_goes"]
+    assert page.clear("shop-fix")["gone"] == [{"name": "shop-fix", "branch": False}]
+    assert "shared-with-robin" in branches(git, repo) and "shared-with-robin" in on_github(git, repo)
+
+
+def test_a_projects_own_folder_is_never_cleared(shop, merged, store):
+    repo, page = shop
+    page.look()
+    own = Page(store, merged)  # added after they looked
+    assert own.look().shown["worktrees"] == []  # and it can't clear its siblings
+    assert page.clear("shop-fix")["gone"] == [] and merged.exists()
+    assert "the folder of a project" in page.look()["shop-fix"]["why"]
+
+
+def test_a_folder_with_a_projects_folder_in_it_is_never_cleared(shop, new_tree, github, git, store):  # noqa: F811
+    repo, page = shop
+    tree = new_tree(repo, "later", commits=0)
+    inside = tree / "node_modules" / "web"
+    inside.mkdir(parents=True)
+    page.look()
+    store.make_project("Web", [str(inside)])
+    assert page.clear("shop-later")["gone"] == [] and inside.exists()
+
+
+def test_one_that_ae_is_getting_ready_stays(shop, new_tree, github, git, store):  # noqa: F811
+    """It's on record only once its setup is over. Until then, only a mark says whose it is."""
+    repo, page = shop
+    tree = new_tree(repo, "later", commits=0)
+    page.look()
+    a_task(store, store.state()["conversations"][0]["id"], "", "going")
+    mark = git("rev-parse", "--absolute-git-dir", cwd=tree)
+    with open(f"{mark}/ae-task", "w", encoding="utf-8") as file:
+        file.write("t")
+    assert page.clear("shop-later")["gone"] == [] and tree.exists()
+    assert "ticket 14" in page.look()["shop-later"]["why"]
+
+
+def test_commits_that_no_branch_keeps_stay(shop, new_tree, github, commit, git):  # noqa: F811
+    repo, page = shop
+    tree = new_tree(repo, "fix", commits=0)
+    git("switch", "--detach", cwd=tree)
+    commit(tree, "a.txt")
+    page.look()
+    assert page["shop-fix"]["why"] == "It has 1 commit that no branch keeps."
+    assert page.clear("shop-fix")["gone"] == [] and tree.exists()
+
+
+def test_one_with_an_open_pull_request_stays(shop, new_tree, github, git):  # noqa: F811
+    repo, page = shop
+    tree = new_tree(repo, "fix", pushed=True)
+    github.add(8, "fix", git("rev-parse", "HEAD", cwd=tree), state="OPEN")
+    assert page.look()["shop-fix"]["why"] == "Its pull request, #8, is open."
+    assert page.clear("shop-fix")["gone"] == [] and stays(repo, tree, git)
+
+
+def test_one_stays_if_github_cannot_say_whether_it_is_merged(shop, merged, github, git):  # noqa: F811
+    repo, page = shop
+    github.is_out_of_reach()
+    assert page.look()["shop-fix"]["why"].startswith("ae can't tell whether it's merged.")
+    assert page.clear("shop-fix")["gone"] == [] and stays(repo, merged, git)
+
+
+def test_an_agent_that_ae_cannot_tell_about_keeps_it_also_if_it_came_after_they_looked(shop, merged, monkeypatch):
+    _, page = shop
+    page.look()
+    monkeypatch.setattr(tidying, "_doing_in", lambda found: (("shop-other", UNKNOWN, 0.0),))
+    done = page.clear("shop-fix")
+    assert done["gone"] == [] and "can't tell what it's doing" in done["stuck"][0]["why"] and merged.exists()
+    assert "can't tell what it's doing" in page.look()["shop-fix"]["why"]
+
+
+def test_it_says_if_the_branch_on_github_stays(shop, new_tree, github, git):  # noqa: F811
+    repo, page = shop
+    new_tree(repo, "later", commits=0, pushed=True)
+    assert page.look()["shop-later"]["branch_goes"] and page["shop-later"]["origin_stays"]
+    assert page.clear("shop-later")["gone"] and "later" in on_github(git, repo)
+
+
+def test_settings_that_cannot_be_read_are_no_empty_list(shop, merged, store):
+    save_project("shop", ProjectSettings())
+    store.know(["shop"])
+    known = next(one["id"] for one in store.state()["projects"] if one["settings"] == "shop")
+    settings_path().write_text("{ no", encoding="utf-8")
+    with pytest.raises(AeError, match="config.json"):
+        shop[1].clearing.of(known)
+
+
+def test_two_presses_come_one_after_the_other(shop, merged, monkeypatch):
+    _, page = shop
+    page.look()
+    id, delete, (began, go), came = page["shop-fix"]["id"], tidying.delete, (threading.Event(), threading.Event()), []
+
+    def slowly(*given):
+        began.set()
+        go.wait(60)
+        return delete(*given)
+
+    def press():
+        try:
+            came.append(page.clearing.clear(page.id, [id])["gone"])
+        except AeError as error:
+            came.append(str(error))
+
+    monkeypatch.setattr(tidying, "delete", slowly)
+    first, second = threading.Thread(target=press), threading.Thread(target=press)
+    first.start()
+    assert patience.comes(began)
+    second.start()
+    threading.Event().wait(0.3)
+    assert came == []  # the second waits, and then the list it's about is used up
+    go.set()
+    patience.ends(first)
+    patience.ends(second)
+    assert came[0] == [{"name": "shop-fix", "branch": True}] and "nothing was cleared" in came[1]
+
+
+def test_nothing_is_cleared_while_ae_changes_that_repo_itself(shop, merged, store):
+    repo, page = shop
+    team = Team(store, runs=False)
+    page.clearing = Clearing(store, team)
+    page.look()
+    came = []
+    one = threading.Thread(target=lambda: came.append(page.clear("shop-fix")["gone"]))
+    with team.works.merging._git_of(repo):
+        one.start()
+        threading.Event().wait(0.5)
+        assert came == [] and merged.exists()
+    patience.ends(one)
+    assert came[0] and not merged.exists()

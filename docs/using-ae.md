@@ -219,7 +219,7 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 - **It speaks up** only once that's sure, and then the button says `health: slow tests`: each of the last five runs took longer than usual and the middle one half as long again, or the middle one is over a limit that you set there. Or the last 10 pieces of work together, and most of them, took more time for tests than for building. One slow run says nothing. It says so if other tests ran at the same time, or that it can't tell why.
 - **"Have the lead look into it"** asks the lead to find out and to propose a ticket. Nothing else comes of it.
 
-**Clearing worktrees** is below that, in the same place: how many the project has, how big they are, when each last changed, and whether it can go. The rules are those of Tidy up in the terminal.
+**Clearing worktrees** is below that, in the same place: how many the project has in your projects folder, how big they are, when each last changed, and whether it can go. The rules are those of Tidy up in the terminal.
 
 - **Those that are merged are ticked for you.** One with nothing in it yet can be ticked too, but isn't: someone may be about to begin there.
 - **One with work in it that's nowhere else can't be cleared here**, and it says why: it isn't merged, has a file that nobody committed, or has a `.env` that isn't the same in the main folder. `ae` says only that file's name. Tidy up in the terminal can do more about those.
