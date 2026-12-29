@@ -494,6 +494,7 @@ def test_epics_come_in_one_go_and_a_slow_github_is_not_waited_for(store, github,
     monkeypatch.setattr(process, "run", lambda *args, timeout=None, **more: waited.append(timeout) or run(*args, timeout=timeout, **more))
     assert [one.title for one in store.epics()] == ["Shop"]
     assert len(github.calls) == 1 and 0 < waited[0] <= 4
+    assert store.glance("1").title == "Shop" and len(github.calls) == 2 and 0 < waited[1] <= 4
 
 
 def test_epics_on_many_pages_are_given_up_on_when_the_time_is_over(store, github, monkeypatch):

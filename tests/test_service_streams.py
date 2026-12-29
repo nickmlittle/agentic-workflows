@@ -209,6 +209,28 @@ def test_what_a_ticket_is_part_of_just_now_goes_before_what_was_seen_earlier(sho
     assert shop.work(vans, epic="")["stream"] is None
 
 
+def test_a_small_fix_taken_out_of_an_epic_that_is_closed_stays_one(shop):
+    epic, vans = shop.epic("Delivery", "", "Vans")
+    shop.look()
+    shop.tracker.set_status(epic, "done")
+    shop.look()
+    shop.tracker.edit(vans, tickets.Changes(no_parent=True))
+    work = shop.work(vans, epic="")
+    shop.look()
+    assert shop.store.work(work["id"]).task["stream"] is None
+
+
+def test_nothing_more_is_asked_once_ae_is_stopping(shop, monkeypatch):
+    epic, = shop.epic("Delivery")
+    shop.look()
+    asked = []
+    monkeypatch.setattr(shop.tracker, "epics", lambda: asked.append("epics") or [])
+    monkeypatch.setattr(shop.tracker, "glance", lambda ticket: asked.append(ticket))
+    assert streams.look(shop.store, shop.project, shop.tracker, lambda: True) and asked == []
+    streams.look(shop.store, shop.project, shop.tracker, lambda: bool(asked))  # it begins, and then ae is ended
+    assert asked == ["epics"]
+
+
 def test_a_look_that_began_earlier_is_never_saved_over_a_later_one(shop, monkeypatch):
     delivery, vans = shop.epic("Delivery", "", "Vans")
     prices, = shop.epic("Prices")

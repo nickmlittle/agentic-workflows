@@ -123,6 +123,10 @@ class Store(ABC):
     @abstractmethod
     def show(self, ticket: str) -> Ticket: ...
 
+    def glance(self, ticket: str) -> Ticket:
+        """The same, but its comments may be left out. It gives up rather than wait long."""
+        return self.show(ticket)
+
     @abstractmethod
     def new(self, draft: Draft) -> Ticket: ...
 

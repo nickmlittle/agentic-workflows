@@ -316,7 +316,12 @@ class Lead:
 
     def look(self) -> None:
         """Have the project's streams go by its tickets again, once those may have changed. Nobody waits for it."""
-        self._run(lambda: None if self._closing else streams.look(self._store, self._project()["id"], tickets_of(self._project())))
+        def run() -> None:
+            if not self._closing:
+                project = self._project()
+                streams.look(self._store, project["id"], tickets_of(project), lambda: self._closing)
+
+        self._run(run)
 
     def closing(self) -> None:
         with self._new:

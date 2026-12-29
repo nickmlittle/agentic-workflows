@@ -225,6 +225,9 @@ class GitHubIssues(tickets.Store):
         found.comments = _comments(comments)
         return found
 
+    def glance(self, ticket: str) -> tickets.Ticket:
+        return _ticket(self._find(ticket, within=A_LOOK))
+
     def new(self, draft: tickets.Draft) -> tickets.Ticket:
         draft.check()
         links = [(SET_PARENT, draft.parent)] if draft.parent else []
@@ -380,10 +383,10 @@ class GitHubIssues(tickets.Store):
             raise AeError(problem)
         return repository
 
-    def _find(self, ticket: str) -> dict[str, Any]:
+    def _find(self, ticket: str, within: float | None = None) -> dict[str, Any]:
         if not re.fullmatch(r"[1-9][0-9]{0,8}", ticket):
             raise self._no_ticket(ticket)
-        return self._ask(ONE_ISSUE, number=int(ticket))["issue"]
+        return self._ask(ONE_ISSUE, within=within, number=int(ticket))["issue"]
 
     def _no_ticket(self, ticket: object) -> AeError:
         return AeError(

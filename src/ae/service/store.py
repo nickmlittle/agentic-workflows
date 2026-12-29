@@ -1509,8 +1509,11 @@ class Store:
         if not ticket:
             return talk["stream"]
         if epic is not None:
-            its = self._all("stream", "project = ? AND epic = ? AND state != ?", talk["project"], epic, streams.DROPPED)
-            return its[0]["id"] if its else None
+            found = self._all("stream", "project = ? AND epic = ? AND state != ?", talk["project"], epic, streams.DROPPED)
+            its = found[0]["id"] if found else None
+            for one in self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket):
+                self._put_if_new("stream_ticket", one, stream=its)  # or a look would go by what was seen earlier
+            return its
         its = self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket)
         return its[0]["stream"] if its else None
 
