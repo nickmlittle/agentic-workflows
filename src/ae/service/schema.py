@@ -386,6 +386,19 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """ALTER TABLE conversation ADD COLUMN once TEXT""",
         """CREATE UNIQUE INDEX conversation_once ON conversation (once)""",
     ),
+    (
+        # A stream's plan, as it's made and after: `ae.rules.planning`. What the owner was asked about is in that decision.
+        # `conversation` is the one that it was changed in last.
+        """CREATE TABLE plan (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            conversation TEXT NOT NULL REFERENCES conversation (id),
+            stream TEXT REFERENCES stream (id),
+            content TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
+    ),
 )
 
 

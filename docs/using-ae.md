@@ -260,6 +260,8 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 
 **What can't run there is written down with them,** such as tests in a real browser, which crash in the sandbox on a Mac. It stands under "Nobody checked" each time you're asked about a merge.
 
+**Something bigger can become a stream.** While you talk it through, the lead writes a plan: what you'll have, roughly how long it takes, the tickets and what's still open. Only what you decided stands under "Agreed", and the lead asks before it changes that. "Agree and start" is one yes to all of it: `ae` makes an epic and its tickets, and builds those that wait for nothing open without asking about each. Work that's built from a design, or lands somewhere else, still takes its own yes. So does a ticket added later.
+
 **"/fresh" starts a fresh lead** when a conversation gets long. Everything said so far stays on the page. The new lead is told what's on record, and can look up the rest. It says so when something isn't recorded.
 
 **A project can be only a conversation**, without a folder or git, such as for moving house. `ae` then keeps a folder for it, and the lead may write notes there if you say yes.

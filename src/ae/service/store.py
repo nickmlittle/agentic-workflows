@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
-from ae.rules import backlog, commands, decisions, designs, going, prototypes, rip, streams, switch, workflow
+from ae.rules import backlog, commands, decisions, designs, going, planning, prototypes, rip, streams, switch, workflow
 from ae.service import schema
 
 Row = dict[str, Any]
@@ -53,6 +53,7 @@ TOLD = {
         "made", "began", "ended", "rev",
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
+    "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
         "skipped_by", "tried_from", "began", "ended", "rev",
@@ -78,6 +79,7 @@ LISTS = {
     "tasks": "task",
     "streams": "stream",
     "stream_tickets": "stream_ticket",
+    "plans": "plan",
     "stages": "stage",
     "attempts": "attempt",
     "evidence": "evidence",
@@ -95,7 +97,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after",
+    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -506,6 +508,8 @@ class Store:
             if decisions.replaces(answered):
                 for other in self._all("decision", "state = 'open' AND replaces = ?", asked["replaces"]):
                     self.withdraw(other["id"], "What it would replace has been replaced.")
+            if asked["kind"] == decisions.QUESTION and "changes" in (asked["about"] or {}):
+                self._change_agreed(answered)
             if asked["kind"] == decisions.SWITCH:
                 if before != self._switched(asked["project"]):  # the lead hears of the new one, and not of the old
                     self._nobody_waits_for(before.get(asked["about"]["repo"]))
@@ -1517,6 +1521,188 @@ class Store:
         its = self._all("stream_ticket", "project = ? AND ticket = ?", talk["project"], ticket)
         return its[0]["stream"] if its else None
 
+    # A stream's plan, while it's made and after: `ae.rules.planning`. The yes to it is a decision.
+
+    def plans(self, project: str) -> list[Row]:
+        """All of a project's, the one that was changed last first."""
+        with self._reading():
+            return self._all("plan", "project = ?", project, order="rev DESC, rowid DESC")
+
+    def plan(self, id: str) -> Row:
+        with self._reading():
+            return self._one("plan", id)
+
+    def change_plan(
+        self, conversation: str, given: Mapping[str, Any], *, plan: str = "", epic: str = "", another: bool = False,
+    ) -> Row:
+        """What the lead adds to a plan in this talk, or changes. The owner is asked once that takes their yes: what's
+        agreed only by their own words, and a change to it only by their answer.
+
+        Which plan it is: the one that's named, the one of the `epic` that's there already, or else the one that was changed
+        in this talk last. With `another`, or if there's none, a new one."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            if talk["attempt"]:
+                raise AeError("A plan is made in the conversation with the lead.")
+            its = None if another else self.plan_in(conversation, plan, epic)
+            stream = self.stream_of(talk["project"], epic) if epic else None
+            if epic and not stream:
+                raise AeError(f"There's no stream with the epic {epic}.", "It's an epic that's open. Look with `tickets`.")
+            content = its["content"] if its else planning.new((stream or {}).get("outcome", ""), epic)
+            given = dict(given)
+            for name in ("agreed", "settled"):
+                given[name] = [self._owners(conversation, one) for one in given.get(name) or ()]
+            content, against = planning.change(content, given, conversation, _now())
+            if its:
+                its = self._put_if_new("plan", its, content=content, conversation=conversation)
+            else:
+                its = self._add("plan", project=talk["project"], conversation=conversation, content=content,
+                                stream=stream["id"] if stream else None, made=_now())
+            if against:
+                self._ask_to_change(its, against)
+            self._ask_to_agree(its)
+            return its
+
+    def plan_in(self, conversation: str, plan: str = "", epic: str = "") -> Row | None:
+        """The one that `change_plan` would change in this talk."""
+        with self._reading():
+            talk = self._one("conversation", conversation)
+            all = self.plans(talk["project"])
+            if plan:
+                found = [one for one in all if len(plan) >= 8 and one["id"].startswith(plan)]
+                if len(found) != 1:
+                    raise AeError(f"There's no plan {plan}.")
+                return found[0]
+            if epic:
+                return next((one for one in all if one["content"]["epic"] == epic), None)
+            return (next((one for one in all if one["conversation"] == talk["id"]), None)
+                    or next((one for one in all if talk["stream"] and one["stream"] == talk["stream"]), None))
+
+    def _owners(self, conversation: str, given: Mapping[str, Any]) -> Row:
+        """What's given as agreed, once it's sure that the owner decided it."""
+        given = dict(given)
+        if given.get("decision"):
+            project = self._one("conversation", conversation)["project"]
+            made = self._all("decision", "project = ?", project)
+            found = [one for one in made if len(str(given["decision"])) >= 8 and one["id"].startswith(str(given["decision"]))]
+            if (len(found) != 1 or found[0]["kind"] not in (decisions.QUESTION, decisions.SAID)
+                    or decisions.standing(made)[found[0]["id"]] != decisions.COUNTS):
+                raise AeError(f"{given['decision']} isn't a decision of the owner's that counts now.")
+            return {**given, "decision": found[0]["id"]}
+        quote = str(given.get("quote") or "")
+        said = decisions.really_said(quote, self._all(
+            "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done'", conversation, order="place"))
+        if said is None:
+            raise AeError("Only what the owner decided is agreed, and they didn't say that in this conversation, word for word.",
+                          "Quote them exactly, give the id of the question they answered, or keep it open.")
+        if decisions.is_a_question(quote, said["text"]):
+            raise AeError("The owner asked that. A question of theirs decides nothing.", "Answer them, and keep it open until they decide.")
+        return given
+
+    def _ask_to_change(self, plan: Row, changes: list[Row]) -> None:
+        """One question for all that would change what's agreed, also what was asked about before and isn't answered."""
+        for one in self._open_about(plan, decisions.QUESTION):
+            changes = [*(each for each in one["about"]["changes"] if each["agreed"] not in {new["agreed"] for new in changes}), *changes]
+            self.withdraw(one["id"], "The lead asks about it together with more.")
+        said = [f"“{one['was']}” becomes “{one['to']}”" if one["to"] else f"“{one['was']}” goes" for one in changes]
+        question = (f"You agreed: {changes[0]['was']}. {'Change that?' if changes[0]['to'] else 'Take that out?'}"
+                    if len(changes) == 1 else f"This goes against {len(changes)} things that you agreed. Change them?")
+        self.ask(plan["conversation"], question, about={"plan": plan["id"], "changes": changes}, options=[
+            {"id": decisions.YES, "label": "Change it" if len(changes) == 1 else "Change them", "detail": "; ".join(said)},
+            {"id": decisions.KEEP, "label": "Keep what was agreed", "detail": "; ".join(one["why"] for one in changes)},
+        ])
+
+    def _change_agreed(self, answered: Row) -> None:
+        if answered["choices"] != [decisions.YES]:
+            return
+        plan = self._one("plan", answered["about"]["plan"])
+        content = planning.apply(plan["content"], answered["about"]["changes"], answered["conversation"], _now())
+        self._ask_to_agree(self._put_if_new("plan", plan, content=content))
+
+    def _open_about(self, plan: Row, kind: str) -> list[Row]:
+        return [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'open'", plan["project"], kind)
+                if one["about"].get("plan") == plan["id"]]
+
+    def _answered_to(self, plan: Row) -> tuple[Row | None, Row | None]:
+        """What the owner last agreed to, and what they last said not now to, if that was after it."""
+        answered = self._all("decision", "project = ? AND kind = ? AND state = 'answered'", plan["project"], decisions.PLAN,
+                             order="answered, rowid")
+        yes = no = None
+        for one in answered:
+            if one["about"]["plan"] == plan["id"]:
+                yes, no = (one, None) if one["choices"] == [decisions.YES] else (yes, one)
+        return yes, no
+
+    def _ask_to_agree(self, plan: Row) -> None:
+        """So that the question that's open, if one, is about the plan as it is."""
+        content, asked = plan["content"], self._open_about(plan, decisions.PLAN)
+        yes, no = self._answered_to(plan)
+        needed = not planning.why_not_ask(content) and planning.needs_yes(content, yes and yes["about"], no and no["about"])
+        last = (asked[-1:] or [no or yes])[0]
+        about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
+        same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new")
+        for one in asked:
+            if not same or one is not asked[-1]:
+                self.withdraw(one["id"], "The plan changed since.")
+        if not needed or same:
+            return
+        stream = plan["stream"] and self._one("stream", plan["stream"])
+        if stream and stream["status"] == going.IN_PROGRESS and stream["state"] == streams.PLANNED:
+            about["elsewhere"] = True  # begun on another laptop, as far as its epic says
+        start = "Agree" if yes else "Agree and start"
+        self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=[
+            {"id": decisions.YES, "label": start}, {"id": decisions.NO, "label": "Not now"}])
+
+    def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None) -> Row:
+        """What ae has made of it, noted as soon as it's there, so that nothing is made twice."""
+        with self._change():
+            plan = self._one("plan", id)
+            content = {**plan["content"], "epic": epic or plan["content"]["epic"]}
+            content["tickets"] = [{**one, "ticket": tickets[one["id"]]} if one["id"] in (tickets or {}) else one
+                                  for one in content["tickets"]]
+            return self._put_if_new("plan", plan, content=content, **({"stream": stream} if stream else {}))
+
+    def start_agreed(self, task: str) -> tuple[bool, str]:
+        """Start a piece of work on the owner's yes to its stream's plan. Whether that was one for it, and if it was but
+        something else stands in the way, what that is."""
+        with self._change():
+            work = self._work(task)
+            covering = self._covering(work.task["project"], work.task["ticket"])
+            if not covering:
+                return False, ""
+            yes, plan = covering
+            said = {"entry": yes["id"], "words": yes["question"], "said": yes["answered"], "plan": plan}
+            try:
+                self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
+                _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
+                _refuse(workflow.why_not_about(work, decisions.WORK))
+            except AeError as error:
+                return False, str(error)
+            asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
+                          and one["about"] == workflow.about(work, decisions.WORK)), None) or self.ask_about(task, decisions.WORK)
+            self._taken_for_yes(asked, [decisions.YES], said)
+            return True, ""
+
+    def free_tickets(self, plan: str) -> list[str]:
+        """Those that the yes to this plan covers, and that have no work yet."""
+        with self._reading():
+            its = self._one("plan", plan)
+            has = {task["ticket"] for task in self._all("task", "project = ?", its["project"])}
+            tickets = [one["ticket"] for one in its["content"]["tickets"] if one.get("ticket") and one["ticket"] not in has]
+            return [one for one in tickets if (self._covering(its["project"], one) or (None, ""))[1] == plan]
+
+    def _covering(self, project: str, ticket: str) -> tuple[Row, str] | None:
+        for plan in self.plans(project):
+            if not plan["stream"] or self._one("stream", plan["stream"])["state"] != streams.UNDER_WAY:
+                continue
+            made = [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", project,
+                                             decisions.PLAN, order="answered, rowid")
+                    if one["about"]["plan"] == plan["id"] and one["choices"] == [decisions.YES]
+                    and one["outcome"].get("made", {}).get("state") == backlog.MADE]
+            if made and planning.covers(made[-1]["about"], made[-1]["outcome"]["made"]["tickets"], plan["content"], ticket):
+                return made[-1], plan["id"]
+        return None
+
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 
     def propose(
@@ -2093,6 +2279,7 @@ class Store:
                 "tasks": self._all("task"),
                 "streams": self._all("stream", order="place, rowid"),
                 "stream_tickets": self._all("stream_ticket"),
+                "plans": self._all("plan"),
                 # Of work that isn't over, so that a page knows whose question it is.
                 "attempts": self._all("attempt", UNDER_WAY),
                 "worker_conversations": self._all(
