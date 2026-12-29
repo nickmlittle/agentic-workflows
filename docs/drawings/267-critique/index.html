@@ -20,14 +20,16 @@ iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%
 </style>
 <header>
   <div class="line">
-    <p class="big"><b>v1</b>: the first list, from three skills and their answers to each other.</p>
-    <div class="end"><label for="case">Look at</label><select id="case"></select><button type="button" id="mode"></button></div>
+    <label for="version">Version</label><select id="version"><option value="v2">v2, newest</option><option value="v1">v1</option></select>
+    <p class="big" id="changed"></p>
+    <div class="end"><span id="cases"><label for="case">Look at</label> <select id="case"></select></span><button type="button" id="mode"></button></div>
   </div>
 </header>
-<div id="room"><iframe title="The list of changes" allow="clipboard-write"></iframe></div>
+<div id="room"><iframe title="The page of this version" allow="clipboard-write"></iframe></div>
 <script>
 'use strict';
-// Version 1. Once handed over, a version is never changed.
+// Newest first. Once handed over, a version is never changed.
+const CHANGED = { v2: 'The 30 changes you liked, drawn into the screens, with how to see each.', v1: 'The first list, from three skills and their answers to each other.' };
 const CASES = [
   ['mine', 'My answers'],
   ['empty-end', 'Example: nothing answered'],
@@ -37,14 +39,16 @@ const CASES = [
   ['failed', 'Example: copying fails'],
 ];
 const $ = (id) => document.getElementById(id), frame = document.querySelector('iframe');
-let mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', look = 'mine';
+let mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark', look = 'mine', version = 'v2';
 const tell = (words) => frame.contentWindow?.postMessage(words, '*');
 const label = () => { $('mode').textContent = mode === 'light' ? 'Dark' : 'Light'; };
 CASES.forEach(([id, name]) => $('case').append(new Option(name, id)));
 $('case').onchange = (e) => { look = e.target.value; tell({ look }); };
 $('mode').onclick = () => { mode = mode === 'light' ? 'dark' : 'light'; label(); tell({ mode }); };
-frame.onload = () => { tell({ mode }); if (look !== 'mine') tell({ look }); };
+frame.onload = () => { tell({ mode }); if (version === 'v1' && look !== 'mine') tell({ look }); };
+function open() { $('version').value = version; $('changed').textContent = CHANGED[version]; $('cases').hidden = version !== 'v1'; frame.src = `${version}.html`; }
+$('version').onchange = (e) => { version = e.target.value; open(); };
 label();
-frame.src = 'v1.html';
+open();
 </script>
 </html>

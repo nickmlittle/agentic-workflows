@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ae, the liked changes drawn in</title>
+<style>
+/* ae's own colours, as in version 1. Blue only marks the change you're looking at. */
+:root {
+  color-scheme: dark;
+  --page: #000000; --side: #0f0f0d; --bright: #ffffff; --ink: #eeece2; --quiet: #adab9d;
+  --edge: #88877b; --line: #3f3f39; --own: #262623; --hover: #1a1a17; --here: #38a8ff; --behind: #2a2a27;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+:root[data-mode="light"] {
+  color-scheme: light;
+  --page: #ffffff; --side: #f6f5f1; --bright: #000000; --ink: #1c1b17; --quiet: #5f5d53;
+  --edge: #77756a; --line: #d3d1c7; --own: #ecebe5; --hover: #eeede7; --here: #0066cc; --behind: #cfccc0;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template: minmax(0, 1fr) / 370px minmax(0, 1fr); height: 100dvh; background: var(--page); color: var(--ink); font: 14px/20px var(--sans); -webkit-text-size-adjust: 100%; }
+h1, h2, p, ol { margin: 0; padding: 0; } ol { list-style: none; }
+button, select { font: inherit; color: inherit; cursor: pointer; }
+button { border: 0; background: none; padding: 0; text-align: start; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+a { color: inherit; }
+.btn, select { min-height: 32px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--page); white-space: nowrap; text-align: center; }
+select { padding: 0 6px; }
+#list { min-height: 0; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--side); }
+#list header, #list footer { padding: 14px 16px; }
+#list h1 { font-size: 18px; line-height: 24px; color: var(--bright); margin-bottom: 4px; }
+#list header p, #list footer { color: var(--quiet); }
+#list footer { border-top: 1px solid var(--line); } #list footer h2 { font-size: 14px; color: var(--ink); margin-bottom: 4px; } #list footer li { display: grid; grid-template-columns: 28px 1fr; }
+#rows li { border-top: 1px solid var(--line); }
+#rows button { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 4px; width: 100%; padding: 8px 16px; }
+#rows button:hover { background: var(--hover); }
+#rows b { font-variant-numeric: tabular-nums; color: var(--bright); }
+#rows .t { font-weight: 600; color: var(--bright); }
+#rows .s, #rows .h, #rows .note { grid-column: 2; color: var(--quiet); font-size: 13px; line-height: 18px; }
+#rows .note { color: var(--ink); padding-top: 3px; }
+#rows .h { display: none; color: var(--ink); padding-top: 3px; }
+#rows [aria-current] { background: var(--own); box-shadow: inset 3px 0 var(--here); } #rows [aria-current] .h { display: block; }
+#stage { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+#what { flex: 1 1 12em; min-width: 0; color: var(--quiet); } #what b { color: var(--bright); }
+#words { display: none; flex-basis: 100%; }
+#room { position: relative; overflow: hidden; background: var(--behind); }
+iframe { position: absolute; top: 0; left: 0; display: block; border: 0; background: var(--page); transform-origin: 0 0; }
+#back, .short { display: none; }
+@media (max-width: 899px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  .btn, select { min-height: 40px; padding: 0 9px; } #bar { gap: 6px; } #words { line-height: 18px; }
+  .long { display: none; } .short { display: inline; } #prev, #next { min-width: 40px; }
+  #stage { display: none; } body.showing #stage { display: grid; } body.showing #list { display: none; }
+  #list { border: 0; } #back { display: block; } #words { display: block; } #what { flex: 1 1 60%; line-height: 18px; }
+}
+</style>
+<nav id="list" aria-label="The changes">
+  <header><h1>The 30 changes you liked, drawn in</h1><p>Pick one to see it. It opens fresh each time, and you can press things in it. <a href="../255-directions/backlog2.html">Open the whole drawing</a></p></header>
+  <ol id="rows"></ol>
+  <footer><h2>Left out, as you didn't like them</h2><ol id="left"></ol></footer>
+</nav>
+<main id="stage">
+  <div id="bar">
+    <button type="button" class="btn" id="back">The list</button>
+    <p id="what" role="status"></p>
+    <button type="button" class="btn" id="prev" aria-label="Previous"><span class="long">Previous</span><span class="short" aria-hidden="true">←</span></button><button type="button" class="btn" id="next" aria-label="Next"><span class="long">Next</span><span class="short" aria-hidden="true">→</span></button>
+    <select id="size" aria-label="Size of the screen"><option value="l">Laptop</option><option value="p">Phone</option><option value="w">Big screen</option></select>
+    <button type="button" class="btn" id="mode"></button><button type="button" class="btn" id="again">Start again</button>
+    <p id="words"></p>
+  </div>
+  <div id="room"></div>
+</main>
+<script>
+'use strict';
+// Version 2. Once handed over, a version is never changed.
+const ITEMS = [
+ {
+  "n": 1,
+  "screen": "Everywhere",
+  "title": "Keep \"Stop all work\" when Claude can't be reached",
+  "look": "downnow",
+  "size": "l",
+  "how": "\"Stop all work\" is at the bottom left. Press it: the line at the top says work stays stopped."
+ },
+ {
+  "n": 2,
+  "screen": "Everywhere",
+  "title": "\"Go on\" becomes a \"Continue all work\" button",
+  "look": "stopped",
+  "size": "l",
+  "how": "In the line at the top."
+ },
+ {
+  "n": 3,
+  "screen": "Everywhere",
+  "title": "Pin \"Stop all work\" to the bottom of the list",
+  "look": "eight",
+  "size": "l",
+  "how": "Scroll the list on the left: \"Finished\" and \"Stop all work\" stay."
+ },
+ {
+  "n": 4,
+  "screen": "Now",
+  "title": "Say how many tickets were added to a stream",
+  "look": "streams",
+  "size": "l",
+  "how": "Under Buy without an account: \"8 of 14, 2 added\"."
+ },
+ {
+  "n": 5,
+  "screen": "Now",
+  "title": "Make \"6 done since you left\" open the list",
+  "look": "since",
+  "size": "l",
+  "how": "The list is open. Press the words to close it and open it."
+ },
+ {
+  "n": 6,
+  "screen": "Decided without you",
+  "title": "Mark what changed on \"Decided without you\"",
+  "look": "did",
+  "size": "l",
+  "how": "Press Keep to go through the six. Each picture marks its change."
+ },
+ {
+  "n": 7,
+  "screen": "Now",
+  "title": "Say what \"Not now\" means before you answer",
+  "look": "streams",
+  "size": "l",
+  "how": "In both amber questions, after \"If not\"."
+ },
+ {
+  "n": 8,
+  "screen": "A chat, on a phone",
+  "title": "On a phone, show the \"wait\" count in amber",
+  "look": "page",
+  "size": "p",
+  "how": "Top right."
+ },
+ {
+  "n": 9,
+  "screen": "Now, on a phone",
+  "title": "Shorter ticket blocks on a phone",
+  "look": "streams",
+  "size": "p",
+  "how": "One line and a thin strip for each ticket, then the question."
+ },
+ {
+  "n": 10,
+  "screen": "Now",
+  "title": "Quieter frames around tickets that are fine",
+  "look": "streams",
+  "size": "l",
+  "how": "Grey frames. Red and amber stand out."
+ },
+ {
+  "n": 11,
+  "screen": "Now, all done",
+  "title": "Don't say \"All of it is done\" while a plan is open",
+  "look": "finished",
+  "size": "l",
+  "how": "The heading, and the line that names Winter sale prices."
+ },
+ {
+  "n": 12,
+  "screen": "Now, Claude out of reach",
+  "title": "Keep the bank's fault in sight while Claude is away",
+  "look": "downnow",
+  "size": "l",
+  "how": "Pay with a phone, in red.",
+  "note": "The words are \"Bank busy, waits in Build\", not \"paused\": by 13, \"Paused\" is only for what you paused."
+ },
+ {
+  "n": 13,
+  "screen": "Now, Claude out of reach",
+  "title": "Say \"Waits\" and not \"Paused\" when Claude is away",
+  "look": "downnow",
+  "size": "l",
+  "how": "The ticket blocks."
+ },
+ {
+  "n": 18,
+  "screen": "Now, big screen",
+  "title": "On a big screen, keep the answers by their question",
+  "look": "streams",
+  "size": "w",
+  "how": "Both amber questions."
+ },
+ {
+  "n": 20,
+  "screen": "Now, all stopped",
+  "title": "Keep why nothing is being built",
+  "look": "stopped",
+  "size": "l",
+  "how": "The row Share a walk."
+ },
+ {
+  "n": 22,
+  "screen": "A plan with a question",
+  "title": "Don't hide tickets behind the plan's question",
+  "look": "clash",
+  "size": "l",
+  "how": "All six tickets show. Make the window lower and it says \"more tickets\" instead."
+ },
+ {
+  "n": 23,
+  "screen": "A builder's page, on a phone",
+  "title": "On a phone, show the built page at phone size",
+  "look": "page",
+  "size": "p",
+  "how": "The Page tab. For a page that only has a picture of the big screen: press \"Buy without an account\" at the top, open its Plan, then the ticket \"Track an order by link\"."
+ },
+ {
+  "n": 24,
+  "screen": "A plan with a question",
+  "title": "The start button says what really starts",
+  "look": "clash",
+  "size": "l",
+  "how": "Below the question, on the right."
+ },
+ {
+  "n": 25,
+  "screen": "Planning, on a phone",
+  "title": "On a phone, put the plan's question in the talk",
+  "look": "plan",
+  "size": "p",
+  "how": "Above the box you type in."
+ },
+ {
+  "n": 26,
+  "screen": "Planning, on a phone",
+  "title": "On a phone, lead from the talk to the open question",
+  "look": "plan",
+  "size": "p",
+  "how": "The tab says \"Plan, 1 question\", and the lead's words about the question are a link."
+ },
+ {
+  "n": 27,
+  "screen": "A builder with no page",
+  "title": "Show a few examples when there's no page",
+  "look": "plain",
+  "size": "l",
+  "how": "Under \"Changed 140 recipes, on a copy\"."
+ },
+ {
+  "n": 28,
+  "screen": "A stream under way, big screen",
+  "title": "On a big screen, put the question higher",
+  "look": "under",
+  "size": "w",
+  "how": "On the right, right under the plan."
+ },
+ {
+  "n": 29,
+  "screen": "An analyst's chat",
+  "title": "Hold back \"Send\" while a draft is being changed",
+  "look": "updating",
+  "size": "l",
+  "how": "Under the draft, \"Send\" waits and says why."
+ },
+ {
+  "n": 30,
+  "screen": "New",
+  "title": "Say on New what \"Start\" starts",
+  "look": "empty",
+  "size": "l",
+  "how": "The button under the box."
+ },
+ {
+  "n": 31,
+  "screen": "Backlog",
+  "title": "Bubbles say how far, and whether work is held up",
+  "look": "bturn",
+  "size": "l",
+  "how": "\"Waiting for you\" on the solid bubble. In \"Backlog, five streams\": \"Build, 8 of 14\" with \"Answer a question\" under it."
+ },
+ {
+  "n": 32,
+  "screen": "Backlog, on a phone",
+  "title": "On a phone, show that the rows open",
+  "look": "bmap",
+  "size": "p",
+  "how": "A small arrow on each row. It turns when the row is open."
+ },
+ {
+  "n": 33,
+  "screen": "Backlog",
+  "title": "Give a wide map a way back",
+  "look": "bmany",
+  "size": "l",
+  "how": "Press \"3 more\" at the bottom right of the map: a button back stands beside it."
+ },
+ {
+  "n": 34,
+  "screen": "Backlog, a design",
+  "title": "Say that \"Looks good\" also approves the start",
+  "look": "bmap",
+  "size": "l",
+  "how": "Open the row \"Send it as a gift\": \"Approve design\", and the grey line above it."
+ },
+ {
+  "n": 35,
+  "screen": "Backlog",
+  "title": "Give all bubbles on the map one height",
+  "look": "bmap",
+  "size": "l",
+  "how": "The map."
+ },
+ {
+  "n": 36,
+  "screen": "Backlog",
+  "title": "Name where a line goes when it leaves the screen",
+  "look": "bmany",
+  "size": "l",
+  "how": "Names at the edge of the map. Press one to go there."
+ }
+];
+const LEFT = [
+ [
+  14,
+  "On a phone, name what waits under the count"
+ ],
+ [
+  15,
+  "Keep Undo on Now after an answer closes"
+ ],
+ [
+  16,
+  "Show all the decisions before \"Keep all\""
+ ],
+ [
+  17,
+  "Move \"6 decided without you\" next to what's new"
+ ],
+ [
+  19,
+  "Give a waiting draft or plan a real button"
+ ],
+ [
+  21,
+  "Say when a lined-up ticket waits for your answer"
+ ]
+];
+const SIZES = { l: ['Laptop, 1366 x 650', 1366, 650], p: ['Phone, 360', 360, 740], w: ['Big screen, 1920 x 1080', 1920, 1080] };
+const $ = (id) => document.getElementById(id), KEEP = 'ae-267-v2';
+const narrow = matchMedia('(max-width: 899px)'), light = matchMedia('(prefers-color-scheme: light)');
+let at = { n: ITEMS[0].n, mode: '' };
+try { at = { ...at, ...JSON.parse(localStorage.getItem(KEEP) || '{}') }; } catch { /* it begins with the first */ }
+let size = 'l', frame = null;
+const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(at)); } catch { /* it forgets */ } };
+const mode = () => at.mode || (light.matches ? 'light' : 'dark');
+const item = () => ITEMS.find((x) => x.n === at.n) || ITEMS[0];
+const tell = (words) => frame?.contentWindow?.postMessage(words, '*');
+function dress() { document.documentElement.dataset.mode = mode(); $('mode').textContent = mode() === 'light' ? 'Dark' : 'Light'; }
+function fit() {
+  if (!frame) return;
+  const room = $('room').getBoundingClientRect(); if (!room.width) return;
+  const [, wide, high] = SIZES[size], scale = Math.min(1, room.width / wide, room.height / high);
+  Object.assign(frame.style, { width: `${wide}px`, height: `${high}px`, transform: `translate(${(room.width - wide * scale) / 2}px, ${(room.height - high * scale) / 2}px) scale(${scale})` });
+  const x = item(), shown = scale < 0.995 ? `, shown at ${Math.round(scale * 100)}%` : '';
+  const hint = narrow.matches && scale < 0.5 ? '. Pinch to zoom in, or choose Phone' : '';
+  $('what').innerHTML = `<b>${x.n}</b> ${x.title}<br>${SIZES[size][0]}${shown}${hint}`;
+}
+// A new frame each time: nothing left over from the change before.
+function load() {
+  const x = item(), f = document.createElement('iframe');
+  f.title = 'The drawing'; f.onload = () => tell({ mode: mode() }); f.src = `../255-directions/backlog2a.html#${x.look}`;
+  $('room').replaceChildren(f); frame = f; $('size').value = size; $('words').textContent = x.how;
+  $('prev').disabled = x === ITEMS[0]; $('next').disabled = x === ITEMS[ITEMS.length - 1];
+  fit();
+}
+function pick(n, open) {
+  at.n = n; size = item().size; keep();
+  for (const b of $('rows').querySelectorAll('button')) b.toggleAttribute('aria-current', Number(b.dataset.n) === n);
+  if (open) document.body.classList.add('showing');
+  if (!narrow.matches || document.body.classList.contains('showing')) load();
+}
+const step = (by) => { const x = ITEMS[ITEMS.indexOf(item()) + by]; if (x) { pick(x.n); $('rows').querySelector(`[data-n="${x.n}"]`).scrollIntoView({ block: 'nearest' }); } };
+for (const x of ITEMS) {
+  const li = document.createElement('li');
+  li.innerHTML = `<button type="button" data-n="${x.n}"><b>${x.n}</b><span class="t">${x.title}</span><span class="s">${x.screen}</span>${x.note ? `<span class="note">${x.note}</span>` : ''}<span class="h">${x.how}</span></button>`;
+  $('rows').append(li);
+}
+for (const [n, title] of LEFT) { const li = document.createElement('li'); li.innerHTML = `<span>${n}</span><span>${title}</span>`; $('left').append(li); }
+$('rows').onclick = (e) => { const b = e.target.closest('button'); if (b) pick(Number(b.dataset.n), true); };
+$('back').onclick = () => { document.body.classList.remove('showing'); $('room').replaceChildren(); frame = null; $('rows').querySelector(`[data-n="${at.n}"]`).scrollIntoView({ block: 'center' }); };
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('size').onchange = (e) => { size = e.target.value; fit(); };
+$('again').onclick = load;
+$('mode').onclick = () => { at.mode = mode() === 'light' ? 'dark' : 'light'; keep(); dress(); tell({ mode: at.mode }); };
+addEventListener('message', (e) => { const d = e.data || {}; if (d.mode === 'light' || d.mode === 'dark') { at.mode = d.mode; dress(); tell({ mode: d.mode }); } });
+light.addEventListener('change', () => { dress(); tell({ mode: mode() }); });
+new ResizeObserver(fit).observe($('room'));
+narrow.addEventListener('change', () => { if (!narrow.matches && !frame) load(); });
+// Inside the page of versions, its button does this.
+if (window.parent !== window) $('mode').hidden = true;
+dress(); pick(at.n);
+$('rows').querySelector('[aria-current]').scrollIntoView({ block: 'nearest' });
+</script>
+</html>
