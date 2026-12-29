@@ -75,3 +75,33 @@ def test_a_chat_keeps_its_plan_to_open_once_nothing_in_it_waits():
     assert not js(ask, it={})
     assert not js(ask, it={"plan": plan, "stream": done})
     assert not js(ask, it={"task": {"id": "t"}, "plan": plan})
+
+
+@needs_node
+def test_the_pane_shows_the_plan_that_was_asked_for():
+    asks = [{"decision": "d1"}, {"decision": "d2"}]
+    assert js("r.asked(a, 'd2')", a=asks) == {"decision": "d2"}
+    assert js("r.asked(a, '')", a=asks) == {"decision": "d1"}
+    assert js("r.asked(a, 'gone')", a=asks) == {"decision": "d1"}
+    assert js("r.asked([], 'd1')") is None
+
+
+@needs_node
+def test_a_builders_continue_ends_only_a_pause_of_its_own():
+    ask = "r.pauses({ paused: own }, { state }, stopped)"
+    assert js(ask, own=None, state="under way", stopped=False) == {"press": "Pause", "note": ""}
+    assert js(ask, own="x", state="under way", stopped=False) == {"press": "Continue", "note": ""}
+    assert js(ask, own=None, state="paused", stopped=False) == {"press": "", "note": "Paused with its stream"}
+    assert js(ask, own="x", state="under way", stopped=True) == {"press": "Continue", "note": "Paused with all work"}
+
+
+@needs_node
+def test_a_builder_that_has_finished_is_told_nothing():
+    assert js("r.finished(a)", a={"state": "finished"}) is True
+    assert js("r.finished(a)", a={"state": "going"}) is False
+    assert js("r.finished(undefined)") is False
+
+
+@needs_node
+def test_earlier_goes_back_from_the_first_place_on_screen():
+    assert js("r.firstPlace(e)", e=[{"place": 512}, {"place": 500}, {"place": 530}]) == 500

@@ -50,6 +50,19 @@ def wait(kind="question", options=("a", "b"), many=False, about=None, question="
 
 
 @needs_node
+def test_a_question_with_choices_still_takes_words_of_their_own():
+    assert js("r.takesWords(w)", w=wait()) is True
+    assert js("r.takesWords(w)", w=wait(many=True)) is False
+    assert js("r.takesWords(w)", w=wait("permission")) is False
+
+
+@needs_node
+def test_a_press_meant_for_what_was_there_before_is_not_taken():
+    assert js("r.settled(1000, 1600)") is True
+    assert js("r.settled(1000, 1100)") is False
+
+
+@needs_node
 def test_the_heading_says_what_waits():
     assert js("r.heading(a)", a=now([stream()], waits=[wait(), wait()])) == "2 wait for you"
     assert js("r.heading(a)", a=now([stream()], waits=[wait()])) == "1 waits for you"
@@ -137,6 +150,8 @@ def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
     assert js("r.work('t 1')") == "../index.html#work/t%201"
     assert js("r.lookAt(w)", w=wait()) == "../index.html#c1"
     assert js("r.lookAt(w)", w={**wait(), "task": "t 1"}) == "../index.html#work/t%201"
+    # Work that's only proposed has no screen of its own yet: it's answered in the lead's talk.
+    assert js("r.lookAt(w)", w={**wait("work"), "task": "t 1"}) == "../index.html#c1"
 
 
 def test_the_files_hold_to_the_content_policy():
@@ -183,3 +198,13 @@ def test_the_new_page_imports_only_what_is_there():
             for name in re.findall(rf"(?<![\w$.'/-]){re.escape(space)}\.([A-Za-z_$][\w$]*)", text):
                 if name != "js":  # a file's name in a comment
                     assert name in there, f"{one.name} uses {space}.{name}, not in {source}"
+
+
+@needs_node
+def test_a_paused_stream_can_be_stopped_at_once_while_steps_still_finish():
+    def stream(state, *flights):
+        return {"state": state, "flight": [{"state": one} for one in flights]}
+
+    assert js("r.finishing(s)", s=stream("paused", "waits", "working")) is True
+    assert js("r.finishing(s)", s=stream("paused", "waits", "paused")) is False
+    assert js("r.finishing(s)", s=stream("under way", "working")) is False

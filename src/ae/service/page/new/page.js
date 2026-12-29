@@ -224,7 +224,8 @@ function stream(s) {
         h('span', { class: 'strips', 'aria-hidden': 'true' }, whole.map((kind) => h('span', { class: `strip ${kind}` }))),
         h('div', { class: 'far' },
           done.length ? opener(doneKey, 'quiet', words.join(', ')) : h('span', {}, words.join(', ')),
-          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'))),
+          !ui.down && press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
+          !ui.down && says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
       flights(s.flight),
       lined(nextKey, s.next)),
     done.length > 0 && listed(doneKey, 'done-list', done.map((one) => one.title)),
@@ -296,6 +297,7 @@ function draw() {
   chat.draw();
   redraw($('tabs'), tabs());
   redraw($('more'), sheet());
+  asking.drawn();
   document.title = now?.waits.length ? `(${now.waits.length}) ae` : 'ae';
 }
 

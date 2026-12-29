@@ -5,9 +5,8 @@ import * as api from '../api.js';
 import { h } from '../kit.js';
 import * as says from './now-rules.js';
 
-const SETTLES = 500; // ms in which a press was meant for what was there before
 const TOLD = 6000; // ms that what was just answered stays
-const born = new Map(), before = new Map(), sending = new Set(), told = new Map();
+const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), told = new Map();
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
 export function fresh() {
@@ -25,11 +24,24 @@ function since(w) {
   born.set(w.decision, now);
 }
 
+/** Call once a page is drawn: a card that has moved may now be under a finger that was on its way to another. */
+export function drawn() {
+  const now = new Map();
+  for (const el of document.querySelectorAll('[data-ask]')) {
+    const id = el.dataset.ask, top = Math.round(el.getBoundingClientRect().top + scrollY), one = born.get(id);
+    if (one && placed.has(id) && placed.get(id) !== top) one.at = Date.now();
+    now.set(id, top);
+  }
+  placed.clear();
+  for (const [id, top] of now) placed.set(id, top);
+}
+
+/** Whether all of the button can be seen and nothing lies over it, a sheet or the edge of what scrolls. */
 function inSight(el) {
-  const box = el.getBoundingClientRect();
-  if (box.top >= 0 && box.bottom <= innerHeight) return true;
-  el.scrollIntoView({ block: 'center' });
-  return false;
+  const box = el.getBoundingClientRect(), mid = box.left + box.width / 2;
+  const clear = [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(mid, y)));
+  if (!clear) el.scrollIntoView({ block: 'center' });
+  return clear;
 }
 /** A held key mustn't press again. */
 const held = (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
@@ -62,7 +74,7 @@ export function card(w, { down, tell, draw, here = '', full = false }) {
   const pick = w.options.find((one) => w.pick.includes(one.id));
   const answer = (option) => async (e) => {
     const it = born.get(w.decision);
-    if (down || sending.has(w.decision) || !it || Date.now() - it.at < SETTLES || !inSight(e.currentTarget)) return;
+    if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
     const done = await tell(async () => {
       await api.post('answer', { decision: w.decision, choices: [option.id] });
@@ -82,6 +94,7 @@ export function card(w, { down, tell, draw, here = '', full = false }) {
       answers
         ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down, onkeydown: held, onclick: answer(one) }, one.label))
         : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
+      answers && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
       answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it')));
 }
 

@@ -45,3 +45,17 @@ export function planFor(conv, plans) {
   if (conv.attempt) return null;
   return plans.find((one) => (conv.stream ? one.stream === conv.stream : one.conversation === conv.id)) || null;
 }
+
+/** The one of the plans waiting here that's beside the chat. Only that one can be agreed to. */
+export const asked = (planAsks, picked) => planAsks.find((one) => one.decision === picked) || planAsks[0] || null;
+
+/** The button and the words of a builder's header. A Continue here ends only the piece of work's own pause. */
+export function pauses(task, stream, stopped) {
+  const note = stopped ? 'Paused with all work' : stream?.state === 'paused' ? 'Paused with its stream' : '';
+  return { press: task.paused ? 'Continue' : note ? '' : 'Pause', note };
+}
+
+export const finished = (attempt) => attempt?.state === 'finished';
+
+/** Where what's already loaded begins: what was said before it is asked for by this. */
+export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));

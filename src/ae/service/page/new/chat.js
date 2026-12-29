@@ -13,7 +13,7 @@ const MOST = 100; // entries fetched at a time
 const talks = new Map(); // conversation -> what was said in it
 const once = new Map(); // conversation -> the key of what's being sent, so that a second try isn't a second message
 const open = new Set();
-let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false;
+let ctx = null, id = '', parts = null, seenAt = new Map(), sheet = false, picked = '';
 
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
 
@@ -45,6 +45,7 @@ export async function show(conversation, context) {
   if (!changed && talks.get(id)?.there) return draw();
   if (changed) {
     sheet = false;
+    picked = '';
     asking.stir();
     build();
     parts.box.value = drafts[id] || '';
@@ -96,14 +97,15 @@ function look() {
   const task = attempt && ctx.kept.tasks.get(attempt.task);
   const session = [...ctx.kept.sessions.values()].filter((one) => one.conversation === id).at(-1);
   const flight = task && ctx.now?.projects.flatMap((p) => [...p.streams, p.fixes || {}]).flatMap((s) => s.flight || []).find((f) => f.task === task.id);
-  const working = !ctx.down && (session?.state === 'working' || flight?.state === 'working');
+  // A builder's own chat goes by its own agent: the work may be at another's step by now.
+  const working = !ctx.down && (session?.state === 'working' || (!conv.attempt && flight?.state === 'working'));
   const stream = conv.stream && ctx.kept.streams.get(conv.stream);
   const shown = conv.stream && ctx.now?.projects.flatMap((p) => p.streams).find((s) => s.id === conv.stream);
   const conversations = [...ctx.kept.conversations.values()];
   const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations) : [];
   const plans = says.planFor(conv, [...ctx.kept.plans.values()]);
   return {
-    conv, talk, entries, decisions, task, flight, working, stream, shown, conversations, waits, plan: plans,
+    conv, talk, entries, decisions, task, attempt, flight, working, stream, shown, conversations, waits, plan: plans,
     trouble: rules.trouble(entries),
     list: rules.items(entries, decisions, working),
     // The plan's own question is pinned beside the talk, the rest are under it.
@@ -111,7 +113,7 @@ function look() {
   };
 }
 
-const canSend = (it) => !ctx.down && (!it.trouble || it.trouble.how === 'limit');
+const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble || it.trouble.how === 'limit');
 
 /* ---- the header ---- */
 
@@ -119,7 +121,7 @@ function header(it) {
   const { conv } = it;
   const tabs = says.tabs(conv, it.conversations);
   const name = it.task ? it.task.title : it.stream ? it.stream.title : conv.title || (says.canPutAway(conv, it.conversations) ? 'New chat' : ctx.kept.projects.get(conv.project)?.name || 'Lead');
-  const pausedTask = it.flight?.paused;
+  const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   return [
     h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
     h('h1', {}, it.task && it.stream && h('a', { class: 'crumb', href: says.talk(it.conversations.find((c) => c.stream === it.stream.id && !c.attempt)?.id || id), 'data-f': 'crumb' }, `${it.stream.title} ›`), ' ', name),
@@ -127,10 +129,19 @@ function header(it) {
     it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, conv.stream), 'plus', h('span', { 'aria-hidden': 'true' }, '+'), h('span', { class: 'unseen' }, 'Another chat about this')),
     h('span', { class: 'gap' }),
     says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
-    it.task && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pausedTask ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pausedTask ? 'Continue' : 'Pause'),
+    pause?.note && h('span', { class: 'muted' }, pause.note),
+    pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
     says.canPutAway(conv, it.conversations) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
     h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
+}
+
+/** Opens the pane on the plan that was asked for. */
+function showPlan(decision) {
+  picked = decision;
+  sheet = true;
+  asking.stir();
+  draw();
 }
 
 /* ---- the talk ---- */
@@ -145,7 +156,7 @@ function question(it, one) {
     // One that `now` doesn't have is put in today's page only.
     if (!it.waits.some((w) => w.decision === d.id)) return elsewhere(it, about);
     const planned = d.kind === 'plan' && !it.task;
-    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => { sheet = true; asking.stir(); draw(); }, 'underlined needs', 'needs you') : 'waits below');
+    return h('p', { class: 'quietline' }, about, ' · ', planned ? press(`needs:${d.id}`, () => showPlan(d.id), 'underlined needs', 'needs you') : 'waits below');
   }
   if (d.state === 'withdrawn') return h('p', { class: 'quietline' }, `Not answered: ${about}`);
   return h('p', { class: 'quietline' }, about, h('b', {}, ` ${rules.answered(d)}`));
@@ -175,7 +186,7 @@ function item(it, one) {
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   return h('div', { class: 'column' },
-    it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, it.talk.earlier)), 'underlined', 'Earlier'),
+    it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     it.list.map((one) => item(it, one)),
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
@@ -216,7 +227,7 @@ function foot() {
   const it = look();
   if (!it) return;
   const to = it.task ? 'To the builder' : 'To the lead';
-  parts.box.placeholder = canSend(it) ? 'Say something' : 'You can write. It can\'t be sent yet';
+  parts.box.placeholder = canSend(it) ? 'Say something' : says.finished(it.attempt) ? 'This agent is done. Tell the lead instead' : 'You can write. It can\'t be sent yet';
   redraw(parts.foot, h('span', {}, to), press('send', send, 'btn yes', 'Send'));
   parts.foot.querySelector('button').disabled = !canSend(it) || !parts.box.value.trim();
 }
@@ -229,9 +240,9 @@ function beside(it) {
   document.body.classList.toggle('planned', has);
   box.classList.toggle('open', has && sheet);
   redraw(box, has ? pane({
-    plan: it.plan, stream: it.shown || null, waits: it.planAsks,
+    plan: it.plan, stream: it.shown || null, waits: it.planAsks, shown: says.asked(it.planAsks, picked),
     mine: (w) => w.kind === 'plan' && w.conversation === it.planAsks[0]?.conversation,
-  }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); } })) : []);
+  }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
 }
 
 /* ---- drawing it ---- */
@@ -249,6 +260,7 @@ export function draw() {
   redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(it.waits.filter((w) => !it.planAsks.includes(w)), (w) => w.conversation === id, ctx.forCards(id)));
   foot();
   beside(it);
+  asking.drawn();
   if (stuck) parts.talk.scrollTop = parts.talk.scrollHeight;
   const last = it.entries.at(-1)?.place || 0;
   if (last > (seenAt.get(id) ?? it.conv.seen) && !document.hidden && !ctx.down) {

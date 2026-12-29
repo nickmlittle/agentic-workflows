@@ -1,6 +1,7 @@
 // What Now says, from the answer of /api/now. No page in here: see `tests/test_page_now.py`.
 
 const NAMES = 8; // of files that a yes would delete, that fit in a question
+const SETTLES = 500; // ms in which a press was meant for what was there before
 
 const open = (stream) => stream.total - stream.done;
 const busy = (p) => p.streams.some((s) => open(s) > 0 || s.flight.length) || Boolean(p.fixes && (p.fixes.flight.length || p.fixes.next.length));
@@ -28,6 +29,9 @@ export function strips(s) {
   return Array.from({ length: s.total }, (_, i) => (i < s.done - since ? 'done' : i < s.done ? 'since' : 'open'));
 }
 
+/** A stream's Pause lets the step that's running finish. While one still is, the stream can be stopped at once. */
+export const finishing = (s) => s.state === 'paused' && Boolean(s.flight?.some((f) => f.state === 'working'));
+
 export function flight(f) {
   const kind = f.state === 'stuck' || f.state === 'stopped' ? f.state : '';
   const says = f.state === 'waits' ? 'Waits for you' : f.why || f.name;
@@ -45,6 +49,12 @@ export function answersHere(wait) {
   if (wait.kind === 'permission' && (what === 'edit' || opens || shows || plainly?.outside?.length)) return false;
   return ['question', 'permission', 'trust', 'held', 'skip'].includes(wait.kind);
 }
+
+/** Whether the owner can answer in words of their own too, which is done in today's page. */
+export const takesWords = (wait) => wait.kind === 'question' && !wait.many && wait.options.length > 0;
+
+/** Whether a press at `at` can have been meant for a card that has been where it is since `since`. */
+export const settled = (since, at) => at - since >= SETTLES;
 
 /** Which control all work has: `continue` when the owner stopped it, `stop` while there's something listed, or none. */
 export function allWork({ stopped, projects }) {
@@ -71,4 +81,5 @@ export const today = (conversation = '') => `../index.html${conversation ? `#${e
 /** Today's page opens only a lead's talk by its own id, so a worker's goes by its piece of work. */
 export const work = (task) => `../index.html#work/${encodeURIComponent(task)}`;
 /** Where a question with no shape here is answered: in today's page. */
-export const lookAt = (wait) => (wait.task ? work(wait.task) : today(wait.conversation));
+// Work that's only proposed has no screen of its own there yet: its question is in the lead's talk.
+export const lookAt = (wait) => (wait.task && wait.kind !== 'work' ? work(wait.task) : today(wait.conversation));
