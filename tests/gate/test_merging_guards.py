@@ -8,7 +8,7 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import checks, merging
 
-pytestmark = pytest.mark.night_on_windows
+pytestmark = [pytest.mark.night_on_windows, pytest.mark.usefixtures("asks_first")]
 
 
 def test_never_picks_up_a_branch_or_worktree_that_is_there(here, git, repo, commit):
@@ -46,11 +46,10 @@ def test_sees_what_no_commit_has(how, here, git):
     assert not seen["passed"] and seen["data"]["why"]
 
 
-@pytest.mark.parametrize("agreed", [True, False])
-def test_the_checks_have_the_network_only_if_that_was_agreed(engine, ran, agreed):
-    engine.propose(network=agreed)
+def test_the_checks_have_the_network(engine, ran):
+    engine.propose()
     engine.go("start second review")
-    assert ran.networks == [agreed]
+    assert ran.networks == [True]
 
 
 def test_checks_that_leave_something_behind_fail_and_say_what(here, ran, git):

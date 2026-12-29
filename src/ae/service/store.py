@@ -486,7 +486,7 @@ class Store:
         if (kind in decisions.ABOUT_WORK) != bool(task):
             raise AeError("What's asked about a piece of work comes from its records.")
         if kind == decisions.RIPS:
-            raise AeError("Nobody can ask for that. Only the owner's own press turns it on.")
+            raise AeError("Nobody can ask for that. It's only on record from before.")
         if replaces and not any(option.get("id") == decisions.KEEP for option in options):
             options = [*options, {"id": decisions.KEEP, "label": "Keep it as it is"}]
         ids = [option.get("id") for option in options]
@@ -627,36 +627,7 @@ class Store:
         return decisions.opened(self._all(
             "decision", "project = ? AND kind IN (?, ?)", project, decisions.PERMISSION, decisions.READS))
 
-    # "Let her rip": see `ae.rules.rip`.
-
-    def ripping(self, project: str) -> Row | None:
-        """The owner's press that counts now, if it's on. Whoever goes by it asks here each time."""
-        with self._reading():
-            return self._ripping(project)
-
-    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
-        """The owner's own button, and the only thing that turns it on. Never call this for anyone else.
-
-        `seen` is the last press that the page showed. So a yes that comes late never undoes an off that they pressed since.
-        """
-        with self._change():
-            self._one("project", project)
-            if on and self._ripping(project):
-                return  # sent again. An off is kept each time, so that a yes from before it comes too late
-            if on and (last := self._last_press(project)) and last["id"] != seen:
-                raise AeError("You pressed this since, maybe on another page.", "Look at how it is now, and press it again if you want to.")
-            now, lead = _now(), self._all("conversation", f"project = ? AND {A_LEADS['conversation']}", project)[0]
-            ends = [one["id"] for one in self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)
-                    if one["choices"] == [decisions.YES]]
-            choice = decisions.YES if on else decisions.OFF
-            self._add(
-                "decision", project=project, conversation=lead["id"], kind=decisions.RIPS,
-                question=rip.ON if on else rip.OFF_AGAIN, about={} if on else {"ends": ends},
-                options=[{"id": choice, "label": "Let her rip" if on else "Turn it off", "detail": ""}], many=False, pick=[],
-                pick_why="", state="answered", why="", choices=[choice], words="", asked=now, answered=now, told=now,
-            )
-
-    # A yes in the talk, while that's on. The lead only says which message it was: see `ae.rules.rip`.
+    # A yes in the talk. The lead only says which message it was: see `ae.rules.rip`.
 
     def propose_together(self, conversation: str, pieces: Sequence[Mapping[str, Any]], yes: str = "") -> list[Row]:
         """Pieces of work, each as `propose` takes it: all of them or none. Each has a question of its own, as a yes is
@@ -693,7 +664,7 @@ class Store:
         """Raises if `start_on` would once the work is changed to that."""
         with self._reading():
             work = self._work(task)
-            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
+            said = self._yes(work.task["conversation"], yes)
             self._still_counts(work.task["project"], work.task["ticket"], said, agreed)
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
 
@@ -701,7 +672,7 @@ class Store:
         """The owner agreed to this in the talk, says the lead. So it's approved exactly as it's proposed now."""
         with self._change():
             work = self._work(task)
-            said = self._yes(work.task["conversation"], yes, small=not work.task["stream"])
+            said = self._yes(work.task["conversation"], yes)
             self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
             _refuse(workflow.why_not_about(work, decisions.WORK))
@@ -755,13 +726,12 @@ class Store:
             asked = self.ask(conversation, name, kind=decisions.TICKETS, many=True, about=about, options=options)
             return self._taken_for_yes(asked, [one["id"] for one in options], said, told=False), replaced
 
-    def _yes(self, conversation: str, message: str, small: bool = False) -> Row:
-        """The owner's message that it names, as it's kept with what it starts. `small`: see `rip.why_no_yes`."""
-        press = self._ripping(self._one("conversation", conversation)["project"])
+    def _yes(self, conversation: str, message: str) -> Row:
+        """The owner's message that it names, as it's kept with what it starts."""
         mine = "conversation = ? AND kind = 'message' AND by = 'owner'"
         lead = not self._one("conversation", conversation)["attempt"] and len(message) >= rip.SHORTEST
         found = self._all("entry", f"{mine} AND substr(id, 1, ?) = ?", conversation, len(message), message) if lead else []
-        _refuse(rip.why_no_yes(press, found, small))
+        _refuse(rip.why_no_yes(found))
         return {"entry": found[0]["id"], "words": found[0]["text"][:LONGEST_YES], "said": found[0]["made"]}
 
     def _taken_for_yes(self, asked: Row, choices: list[str], said: Row, told: bool = True) -> Row:
@@ -769,12 +739,6 @@ class Store:
         now = _now()
         return self._put("decision", asked["id"], state="answered", choices=choices, words="", answered=now,
                          told=now if told else None, outcome={**asked["outcome"], "yes": said})
-
-    def _last_press(self, project: str) -> Row | None:
-        return next(reversed(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS)), None)
-
-    def _ripping(self, project: str) -> Row | None:
-        return decisions.ripping(self._all("decision", "project = ? AND kind = ?", project, decisions.RIPS))
 
     def anyway(self, decision: str) -> Row:
         """The owner takes a project's checks as they are, though they didn't pass when they were tried."""
@@ -873,15 +837,6 @@ class Store:
             asked = self._all("decision", "session = ? AND ask = ?", session, ask)
             answered = asked and all(one["state"] == "answered" for one in asked)
             return asked if answered else None
-
-    def needs_none(self, session: str, ask: str) -> bool:
-        """Nobody needs the owner's answer to that any more. False if they gave one already: then theirs counts."""
-        with self._change():
-            asked = self._all("decision", "session = ? AND ask = ?", session, ask)
-            if not asked or any(one["state"] != "open" for one in asked) or not self._ripping(asked[0]["project"]):
-                return False
-            self._nobody_waits(session, "It goes on by itself, as you let her rip.", ask, _now())
-            return True
 
     def asked_by(self, session: str) -> list[Row]:
         """What it asked that isn't settled: it waits for the owner, or for what they answered."""
@@ -1915,9 +1870,7 @@ class Store:
             before = work.task
             _refuse(workflow.is_design(before) and workflow.DESIGNS_STAY)
             title = before["title"] if title is None else title
-            # The network may have been opened since. A new yes is for how it really is.
-            open_now = {**before["agreed"], "network": True} if workflow.may_use_network(work) else before["agreed"]
-            agreed = open_now if agreed is None else agreed
+            agreed = before["agreed"] if agreed is None else agreed
             # So may another AI tool have been chosen.
             chosen = any("chosen" in one["plan"] for one in work.stages)
             there = not any(one["name"] == "build" for one in before["workflow"])  # also once it has begun
@@ -1929,13 +1882,13 @@ class Store:
                 workflow.agent_of(one, stages).items() <= one["plan"].items() for one in work.stages
                 if one["plan"]["role"] != workflow.AE and one["state"] in (workflow.WAITING, workflow.GOING)
             )
-            if same and (title, agreed, stages) == (before["title"], open_now, stages_now):
+            if same and (title, agreed, stages) == (before["title"], before["agreed"], stages_now):
                 return before
             _refuse(workflow.why_not_change(work))
             _refuse(before["base"] and agreed.get(workflow.BRANCH) != before["agreed"].get(workflow.BRANCH)
                     and "It has begun, so it can't go over to another branch or to newer commits. Propose that as other work, once this is over.")
             built = workflow.is_there({**before, "agreed": agreed})  # what's agreed anew once it has begun isn't
-            if not workflow.same_work(agreed, open_now) and built == any(one["name"] == "build" for one in stages):
+            if not workflow.same_work(agreed, before["agreed"]) and built == any(one["name"] == "build" for one in stages):
                 stages = workflow.plan(agents or workflow.agents_now(work), built)
             if before["state"] == workflow.GOING and work.idea and agreed.get("design") == before["agreed"]["design"]:
                 agreed = {**agreed, workflow.AS_OF: work.idea.happened}  # what came of it since changed nothing for this. The new yes is from now on
@@ -1951,7 +1904,7 @@ class Store:
                 "task", task, title=title, agreed=agreed, workflow=stages, version=version,
                 state=workflow.PROPOSED, held="",
             )
-            if not workflow.same_work(agreed, open_now):
+            if not workflow.same_work(agreed, before["agreed"]):
                 why = "What was agreed changed."
                 for one in work.stages:
                     if one["state"] in (workflow.WAITING, workflow.GOING):
@@ -2039,8 +1992,7 @@ class Store:
 
         For the last stage that's the merge. An agent's attempt has a conversation of its own.
         `carry_on` is an earlier attempt, whose conversation with the AI tool this one goes on with.
-        `ours` is what ae has to say of a merge that goes by itself. Then it's kept as that, with the owner's press that lets
-        it, and never as a yes of theirs to this.
+        `ours` is what ae has to say of a merge that goes by itself. Then it's kept as that, and never as a yes of theirs to this.
         `told` is `workflow.code_of` what the agent is about to be told. If that isn't what's agreed any more, nobody begins.
         """
         with self._change():
@@ -2053,7 +2005,7 @@ class Store:
             before = [self._one("attempt", carry_on)["sessions"][-1]] if carry_on else []
             now, said = _now(), {}
             if plan["role"] == workflow.AE and ours is not None and workflow.goes_by_itself(work):
-                said = {**ours, "by_itself": work.rips["id"]}
+                said = {**ours, "by_itself": True}
             attempt = self._add(
                 "attempt", task=task, stage=stage["id"], number=len(work.tried) + 1, role=plan["role"],
                 tool=plan["tool"], model=plan["model"], effort=plan["effort"], sha=sha,
@@ -2406,7 +2358,6 @@ class Store:
                 # Where work can be built, and how it's got ready and checked there.
                 "switches": [yes for one in self._all("project") for yes in self._switched(one["id"]).values()],
                 "opened": [yes for one in self._all("project") for yes in self._opened(one["id"]).values()],
-                "rips": [last for one in self._all("project") if (last := self._last_press(one["id"]))],  # also if that was off
                 "tasks": self._all("task"),
                 "streams": self._all("stream", order="place, rowid"),
                 "stream_tickets": self._all("stream_ticket"),
@@ -2611,7 +2562,6 @@ class Store:
                 for name, table in LISTS.items() if name in ("attempts", "evidence", "findings", "decisions")
             },
             switch=self._switched(found["project"]).get(found["agreed"].get("repo")),
-            rips=self._ripping(found["project"]),
             idea_dropped=workflow.is_design(found) and any(one["dropped"] for one in self._versions(found["conversation"], found["title"])[-1:]),
             idea=self._idea(its["conversation"], chosen["name"]) if its else None,
             drawn=[name for _, name in self._drawn_for(found["project"], found["ticket"], open=True)]

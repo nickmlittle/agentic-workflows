@@ -419,6 +419,10 @@ STEPS: tuple[tuple[str, ...], ...] = (
             rev INTEGER NOT NULL
         )""",
     ),
+    (
+        # Work merges by itself now, with no switch. What was asked about a merge before that stays the owner's to answer.
+        """UPDATE decision SET outcome = json_set(coalesce(outcome, '{}'), '$.waits', json('true')) WHERE kind = 'merge' AND state = 'open'""",
+    ),
 )
 
 

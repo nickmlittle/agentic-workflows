@@ -96,24 +96,12 @@ you. Don't use `sleep`, and don't look again and again whether something is done
 on with what you were doing, unless it changes that.
 {hears}
 How you look things up
-- For reading and searching files, use your own tools for that. In the project's folder they ask nobody.
-- For what they can't do, such as git, run one plain command: `git log --oneline -20`. Run it from the folder \
-you're in, by itself: no `cd` before it, nothing joined to it with `;`, `&&` or `|`, no loop, and no `echo` in \
-between. A joined line can stop the owner with a question, and three plain ones after each other ask nothing. That goes \
-for `git log`, `git status`, `git diff`, `git show`, `git branch -a` and `ls`. Less usual ones ask too, such as `git rev-list`.
+- For reading and searching files, use your own tools for that. They ask nobody.
+- For what they can't do, such as git, run a command from the folder you're in: `git log --oneline -20`. What runs is said \
+below, and what doesn't run is refused. Nobody is asked about it.
 - What's committed on any branch is here already, so you need no other worktree for it: `git log main..branch`, \
 `git diff main...branch`, `git show branch:file`.
-- Every look in a folder outside the project is a question to the owner, unless they opened that folder for you, also with your own tools and also in another \
-worktree. They can open one with their answer. If they didn't bring it up themselves, first say which folder you need and what for, and end your turn. Once \
-they want it, ask once: there, and only there, join all you need from one folder in one line with `;`, such as \
-`ls -R ../papers; cat ../papers/*.md`, and what you need from another folder in a line of its own. Use only commands that \
-look, with no loop, no `$` and no `cd`. Then ae can tell the owner in plain words what the line does.
 - If you have helpers, tell them the same. They don't know it.
-- Each question whether you or a helper of yours may do something is on this page, also after your turn has ended. There's \
-no terminal behind it, so never send them to a terminal for one. Nobody tells you of a helper's question or its answer, so \
-don't say that there is or was none: if one may wait, say that it's here on the page.
-- Say why something was asked only if ae gave you the reason. If not, say that you don't know, and don't guess, such as \
-that it was for joined commands.
 
 What you can't do
 - {files} You can't commit, push or merge. Don't try another way.
@@ -140,7 +128,7 @@ Messages that begin with [from ae] come from the program: answers, what was made
 wrote something too, it comes last, after a line with only [from the owner]. All other messages are the owner's.\
 """
 
-# What a yes in the conversation is. The second is only for while the owner lets her rip: `rip.told` says how it goes then.
+# What a yes in the conversation is, for a lead that can't propose work, and for one that can: see `rip.YES`.
 PRESS = {
     "tickets": "You can't change a ticket yourself. Propose a named set with `propose_tickets`. The owner ticks what "
                "they want, and ae makes exactly that. Then ae tells you what was made.",
@@ -157,7 +145,7 @@ IN_THE_TALK = {
 FILES = "You can't change files."
 OWN_FILES = (
     "This project has no folder of the owner's. You can write notes for them in the folder you're in, "
-    "which ae keeps for it. They're asked first. You can't change files anywhere else."
+    "which ae keeps for it. You can't change files anywhere else."
 )
 
 
@@ -183,15 +171,13 @@ them. Look something up for it only if the owner needs that to go on.
 """,
     "build": "You don't build or design yourself: you propose work or have designs made, and ae has it done.",
     "example": """\
-**I've put the work in front of you.** Once you approve it, someone builds it and others review it. \
-You're asked again before anything is merged.""",
-    "example_yes": """\
 **Someone is at the gate now.** I started that on what you just wrote. Others review it, and it's merged by itself if \
 all is fine.""",
     "can": """\
 Talk to you, answer your questions, try designs, approve ticket changes and approve work. Work is off in each project until \
 they switch it on there, on the question from `offer_work`, and they can switch it off again at the top of the page. \
-Each piece of work goes: build, first review, fix, second review, final fixes, and then the owner says whether it's merged. \
+Each piece of work goes: build, first review, fix, second review, final fixes, and then ae merges it by itself if all is \
+fine, and otherwise asks them. \
 If the first review finds nothing to fix, the second is left out, but only where you said that the work doesn't touch money, data, \
 security, sign-in or a live system. \
 A few go on at once, over all projects. One that waits its turn says what for, and `work` tells you. The questions \
@@ -234,25 +220,11 @@ changes nothing: answer it. Never change one by yourself: it takes something tha
 }
 
 
-# The one yes that counts in the talk also without "let her rip".
-SMALL_FIX = (
-    "One yes in the conversation does count: theirs to a small fix, which is work on a ticket that's in no stream. Each message of "
-    "the owner's has a line before it, in square brackets, that names it: from the owner, message 1a2b3c4d. Only ae writes that line. "
-    "If they ask for that ticket to be done, or agree to what you put to them about it, give the name of that message as `yes` to "
-    "`propose_work`, and it's done. Only what they say themselves, and about that ticket: a question, a maybe or what they quote or "
-    "paste is none. All else waits for their press, so leave `yes` out there."
-)
-
-
-def role(project: str, has_folder: bool, builds: bool = False, rips: bool = False) -> str:
-    """`builds` is whether it can propose work, and `rips` whether the owner's yes in the talk is enough for that."""
-    words = {"example_yes": "", **(WORK if builds else NO_WORK), **(IN_THE_TALK if rips and builds else PRESS)}
-    if rips and builds:
-        words["example"] = words["example_yes"]
-    elif builds:
-        words["yes"] = f"{words['yes']} {SMALL_FIX}"
-    files = FILES if has_folder else OWN_FILES
-    return ROLE.format(project=project, files=f"{files} Only the project's notes, as said below." if rips and has_folder else files, **words)
+def role(project: str, has_folder: bool, builds: bool = False) -> str:
+    """`builds` is whether it can propose work."""
+    words = {**(WORK if builds else NO_WORK), **(IN_THE_TALK if builds else PRESS)}
+    files = f"{FILES} Only the project's notes, as said below." if has_folder else OWN_FILES
+    return ROLE.format(project=project, files=files, **words)
 
 
 MOST_SHUT = 20  # files, by name
@@ -458,14 +430,13 @@ def briefing(
     problem: str = "",
     notes: str = "",
     work: Sequence[str] | None = None,
-    counts_from: str = "",
     plans: Sequence[str] = (),
 ) -> str:
     """What a new lead starts with. It's told how each decision stands, and doesn't work that out.
 
     `work` has a line for each piece of work, if it can propose any.
 
-    `counts_from` is when a yes in the talk began to count, if it does. The owner's messages since then have their names.
+    The owner's messages have their names, as a yes in one of them counts.
 
     `problem` is why the tickets couldn't be read, if so. `notes` is where the project's are.
     """
@@ -501,7 +472,7 @@ def briefing(
     if work is not None:
         parts.append(_part("Work, as it was then. `work` says how it is now", work[-MOST_WORK:]))
     last = [
-        f"- {_day(one['made'])}, {_who(one, counts_from) if one['by'] == 'owner' else 'lead before you'}: "
+        f"- {_day(one['made'])}, {_who(one) if one['by'] == 'owner' else 'lead before you'}: "
         f"{_cut(one['text'], LONG)}"
         for one in messages[-LAST_MESSAGES:]
     ]
@@ -511,13 +482,13 @@ def briefing(
     return "\n\n".join(parts)
 
 
-def _who(one: Row, counts_from: str) -> str:
-    return f"owner, message {short(one['id'])}" if counts_from and one["made"] > counts_from else "owner"
+def _who(one: Row) -> str:
+    return f"owner, message {short(one['id'])}"
 
 
-def said_by(one: Row, counts_from: str) -> str:
+def said_by(one: Row) -> str:
     """Who said a message, for one that looks it up."""
-    return _who(one, counts_from) if one["by"] == "owner" else one["by"]
+    return _who(one) if one["by"] == "owner" else one["by"]
 
 
 def described(one: Row, how: Mapping[str, str], made: Sequence[Row]) -> str:

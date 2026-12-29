@@ -13,6 +13,8 @@ from ae.rules import workflow as rules
 from ae.service import schema
 from ae.service.store import Store
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 AGREED = {
     "what": "The gate shuts by itself.", "right": ["Let go of it, and it shuts."], "checks": "make check",
     "repo": "garden", "into": "main", "lands": "laptop",

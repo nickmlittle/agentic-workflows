@@ -188,7 +188,7 @@ function general() {
     text(LAPTOP, 'agents_at_once', NAMES.agents_at_once, `How many pieces of work go on at once, over all projects. More than ${most} counts as ${most} here. It counts at once, and nothing that goes on is stopped. In a terminal it's for each project.`, { inputmode: 'numeric' })),
   box('What\'s elsewhere', h('dl', {},
     h('dt', {}, 'Alerts on your desktop'), h('dd', {}, 'At the top right of the first page. Each browser keeps its own.'),
-    h('dt', {}, 'Whether work is on, and "let her rip"'), h('dd', {}, 'At the top of each project.'),
+    h('dt', {}, 'Whether work is on'), h('dd', {}, 'At the top of each project.'),
     h('dt', {}, 'cmux, VS Code and other terminals'), h('dd', {}, 'In a terminal: ', code('ae setup'), '. It changes the same settings as these pages, but doesn\'t know Codex.'))))];
 }
 
@@ -216,7 +216,7 @@ function drawTool(tool) {
   const permissions = `${tool.name}.permissions`;
   return box(`${tool.label}${tool.there ? '' : ' (not on this laptop)'}`, rows(['everyday', 'reviews']),
     hint(`With auto, ${tool.label} chooses itself.${tool.models.length === 1 ? ' ae can\'t look up which models it has, so there\'s nothing else to choose.' : ''}`),
-    tool.terminal && terminalOnly('No agent of this app goes by these. They ask you, unless you let her rip in a project.', rows(['risky']),
+    tool.terminal && terminalOnly('No agent of this app goes by these.', rows(['risky']),
       choose(LAPTOP, permissions, 'Permissions', [['ask', 'ask me'], ['auto', 'auto']], valueOf(LAPTOP, permissions) === 'auto' ? 'It decides what is safe, and asks about the rest.' : 'It asks before it changes files or runs commands.')));
 }
 
@@ -230,7 +230,7 @@ function drawProject(id) {
   if (!at) return box(name, trouble ? hint(trouble) : h('p', { class: 'muted' }, spin(), ' Looking at it.'));
   if (at.why_not) return box(name, hint(at.why_not));
   const stays = valueOf(id, 'stays') === 'yes', github = valueOf(id, 'tickets') === 'github', on = onIn(id)?.about;
-  const only = stays ? 'While its work stays here, you approve every merge.' : !at.has_gh ? 'The lead can\'t merge without gh.' : 'In this app it changes nothing. Here that\'s "let her rip", at the top of the project.';
+  const only = stays ? 'While its work stays here, you approve every merge.' : !at.has_gh ? 'The lead can\'t merge without gh.' : 'In this app it changes nothing: here ae merges what is reviewed and checked.';
   return box(name,
     at.answered === false && h('div', { class: 'first' }, h('p', {}, 'These have no answers from you yet. What\'s here is a suggestion.'), !edits.has(id) && button('Use them as they are', () => { edits.set(id, {}); saved = null; forgetForm(); page.changed(); }, 'solid')),
     on && h('div', { class: 'first' }, h('p', {}, h('b', {}, 'Work is on here, and goes by your yes from then: '), on.lands === 'laptop' ? 'it stays on this laptop' : 'it goes to GitHub', `, into ${on.into}, `, on.checks ? ['checked with ', code(on.checks)] : 'without checks', on.setup ? [', got ready with ', code(on.setup)] : ', with nothing to get it ready', '. What you change here about its work, its main branch, its checks or its dependencies counts once you switch work off and on again, at the top of the project. Only one thing counts at once: if it stays on this laptop, ae pushes nothing.')),
@@ -274,7 +274,6 @@ export function draw() {
   if (fresher('prefs', [unsaved(), Boolean(ui.settings)])) { press.textContent = unsaved() ? 'settings: not saved' : 'settings'; press.setAttribute('aria-current', ui.settings ? 'page' : 'false'); }
   if (!ui.settings) { saved = null; return; }
   const { tab, project } = ui.settings, scope = tab === 'projects' ? project : LAPTOP;
-  $('setrips').hidden = !page.rips();
   $('setview').inert = saving; // what's typed while it saves would be lost
   drawTabs(); drawBar();
   const typed = (all) => Object.fromEntries(Object.entries(all || {}).filter(([field]) => !TYPED.includes(field)));

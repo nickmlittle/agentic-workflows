@@ -58,7 +58,7 @@ const said = (merge) => merge?.state === 'answered' && YES.includes(merge.choice
 const lastMerge = (work) => work.decisions.findLast((one) => one.kind === 'merge');
 export const saidYes = (work) => said(lastMerge(work));
 
-/** Whether it goes or went into main without the owner's yes to that commit, as they let her rip. It's kept with the merge itself. */
+/** Whether it goes or went into main without the owner's yes to that commit, as all of it was fine. It's kept with the merge itself. */
 export const byItself = (work) => Boolean(work.attempts.at(-1)?.role === 'ae' && work.attempts.at(-1).said?.by_itself);
 
 /** What the checks gave, in a few words. They count by how they ended: what they printed could say anything. */
@@ -95,7 +95,7 @@ function cameOfIt(work, stage) {
   return [did, !commandOf(work) ? 'ae checked nothing: there are no checks' : ran ? `ae ran the checks: ${gave(ran)}` : NOT_YET].filter(Boolean).join('. ');
 }
 export function waitsFor(work, stage) {
-  if (stage.plan.role === 'ae') return work.rips ? 'Merges by itself if all is fine' : 'Asks you before it merges';
+  if (stage.plan.role === 'ae') return 'Merges by itself if all is fine';
   if (answers(stage) || onlyIfNeeded(work, stage)) return 'Only if there\'s something to fix';
   const before = work.stages[work.stages.indexOf(stage) - 1];
   return before ? `After ${small(nameOf(before.name))}` : 'Hasn\'t begun';
@@ -164,7 +164,7 @@ export function landed(work) {
   const stage = work.stages.at(-1), merged = sawIn(work, stage, 'merged'), list = [], add = (mark, text, words = '') => list.push({ mark, text, words });
   if (!merged?.passed) return list;
   const { data } = merged, { task } = work;
-  if (byItself(work)) add('-', 'You weren\'t asked', 'you let her rip in this project');
+  if (byItself(work)) add('-', 'You weren\'t asked', 'all of it was fine, so ae merged it by itself');
   else if (work.decisions.some((one) => one.kind === 'merge' && one.about.sha === merged.sha && YES.includes(one.choices?.[0]))) add('✓', `${short(merged.sha)} is the commit you approved`);
   else add('-', `${short(merged.sha)} was in ${task.agreed.into} already`, 'ae didn\'t merge it');
   if (sawFor(work, merged.sha)?.passed) add('✓', `It had passed all the tests${counts(sawFor(work, merged.sha)) ? `: ${counts(sawFor(work, merged.sha)).all}` : ''}`);
@@ -207,8 +207,6 @@ export function log(work, stage, entriesOf, decisions, down = false) {
 }
 const TOOL = { claude: 'Claude Code', codex: 'Codex' };
 
-/** The AI tool that a builder may go online with on this laptop, without the work saying so. Empty if there's none. */
-export const goesOnline = (plan, tools) => tools.find((one) => one.goes_online && whoDoes(plan).some((row) => row.role === 'builder' && row.tool === one.name))?.label ?? '';
 
 /* What ae refuses an agent, in ae's own words as `sessions/claude.py` and `sessions/never.py` say them, and why, for the
    owner. A test fails if there's one that isn't here. */
@@ -300,16 +298,14 @@ export function landingOf(work, { down = false } = {}) {
   const find = (kinds, some = landing.parts) => some.findLast((one) => kinds.includes(one.kind)), mine = attempt ? landing.parts.filter((one) => one.began >= attempt.began) : [];
   const how = (part) => (!part ? 'waiting' : part.how === 'going' && down ? 'halfway' : HOW[part.how] || 'halfway');
   const add = (id, name, state, part, more = {}) => list.push({ id, name, how: state, secs: part && ['going', 'done'].includes(state) ? Math.max(0, part.seconds || 0) : null, words: '', short: name, ...more });
-  const { into } = task.agreed, onGithub = task.agreed.lands === 'github', { rips } = work, merge = find(['merge'], mine);
+  const { into } = task.agreed, onGithub = task.agreed.lands === 'github', merge = find(['merge'], mine);
 
   const main = !attempt && find(['fetch', 'setup', 'main']), brought = work.evidence.some((one) => one.kind === 'main' && one.passed);
   add('main', `Bring in what's new on ${into}`, attempt || merged ? 'done' : ['going', 'failed'].includes(main?.how) ? how(main) : 'waiting', attempt || merged ? null : main, { words: attempt || merged ? brought ? `all of ${into} is in it` : `nothing new on ${into}` : '', short: `bringing in ${into}` });
   for (const one of work.stages) if (/^look /.test(one.name) && one.state !== 'skipped') add(one.name, 'One more look by a reviewer', isOver(one) ? 'done' : one.began ? 'going' : 'waiting', null);
   const checks = find(['github'], mine), looks = landing.parts.filter((one) => one.kind === 'look at main'), late = (one) => checks && one.began > checks.began, look = looks.findLast((one) => !late(one)), more = looks.findLast(late);
-  if (look && (rips || byItself(work)) || rips && onGithub && !attempt) add('look at main', `Look whether ${into} is fine on GitHub`, how(look), look, { short: `looking at ${into}` });
-  // A yes is for one commit. With something new from main it's another one, and ae asks again.
-  const brings = !attempt && find(['main']), yes = lastMerge(work), old = brings && yes?.answered && brings.began > yes.answered;
-  if (!attempt && !rips && (!saidYes(work) || old) && !merged) { add('yes', 'Ask you', 'waiting', null); return list; }
+  if (look || onGithub && !attempt) add('look at main', `Look whether ${into} is fine on GitHub`, how(look), look, { short: `looking at ${into}` });
+  if (!attempt && !merged && lastMerge(work)?.state === 'open') { add('yes', 'Ask you', 'waiting', null); return list; } // it can't go by itself
   const pull = find(['pull request'], mine), push = find(['push'], mine);
   if (onGithub && (!merged || pull || checks || merge)) { // or someone merged it by hand
     add('pull request', 'Open the pull request', checks || merge ? 'done' : pull ? how(pull) : how(push) === 'done' ? going ? 'going' : 'waiting' : how(push), checks || merge ? null : pull || push, { short: 'opening it on GitHub' });
@@ -408,7 +404,7 @@ export function under(work, step, { at = Date.now(), until, clock = () => '', te
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
-  if (how === 'waiting') return [step.kind === 'merge' ? (work.rips ? 'by itself' : 'asks you first') : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
+  if (how === 'waiting') return [step.kind === 'merge' ? 'by itself' : stage && (answers(stage) || onlyIfNeeded(work, stage)) ? 'if needed' : ''];
   if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
   if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : landingOf(work).find((one) => one.how === 'going')?.short || (saidYes(work) ? 'going on' : 'getting ready')];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
@@ -516,10 +512,9 @@ export function heldAsks(decision, work, tools = []) {
   const other = ({ id, detail }) => { const name = id.slice(4), all = (words) => [detail, words].filter(Boolean).join(' '); return role === 'reviewer' ? [`Have ${TOOL[name] || name} do this review`, all(`It hasn't seen the work.${name === builder ? ' But it\'s the same kind of AI as the builder, so it may miss the same things.' : ''}`)] : [`Have ${TOOL[name] || name} go on with it`, all('It starts from the files as they are now.')]; };
   const said = {
     again: why === 'signed out' ? ['I\'ve signed in. Check again'] : why === 'missing' ? ['It\'s there now. Check again'] : ['failed', 'unfinished'].includes(why) ? ['Let it try once more'] : null,
-    network: ['Let this work use the network', 'All of it, from now on, and everyone who works on it. It goes on where it was.'],
     drop: ['Stop here', 'Nothing is merged. Its files are kept.'],
   };
-  const order = { unfinished: ['network', 'again', 'use', 'drop'], failed: ['use', 'again', 'network', 'drop'] }[why] || ['again', 'use', 'network', 'drop'], at = (id) => { const i = order.indexOf(id.split(' ')[0]); return i < 0 ? order.length : i; };
+  const order = { failed: ['use', 'again', 'drop'] }[why] || ['again', 'use', 'drop'], at = (id) => { const i = order.indexOf(id.split(' ')[0]); return i < 0 ? order.length : i; };
   const options = decision.options.filter((one) => one.id !== 'skip').map((one) => { const [label, detail] = (one.id.startsWith('use ') ? other(one) : said[one.id]) || [one.label, one.detail]; return { id: one.id, label, detail: one.id === 'again' && one.detail?.startsWith(MERGES) ? MERGES : detail || '' }; });
   options.sort((a, b) => at(a.id) - at(b.id));
   const sign = { claude: 'claude', codex: 'codex' }[stage.plan.tool], before = work.stages.slice(0, work.stages.indexOf(stage)).findLast((one) => one.state === 'done');
@@ -564,7 +559,7 @@ export function whyNotTell(work, stage, question, finished = false) {
 }
 /** What the owner said that nobody has done anything about, as the question tells it. */
 export const unheardIn = (decision) => unheard(decision.question);
-/** Why it doesn't go by itself though they let her rip, as the question tells it: `Works._in_the_way`. */
+/** Why it doesn't go by itself, as the question tells it: `Works._in_the_way`. */
 export const redIn = (question) => /(?:\S+ is broken: |ae can't tell whether \S+ is broken\. )[\s\S]*? ae looks again every \d+ minutes\./.exec(question)?.[0] || '';
 const unheard = (question) => [...question.matchAll(/You said, as you let it go on: “[\s\S]*?” No agent has done anything about that\.|No agent heard what you said last: [\s\S]*$/g)].map(([one]) => one).join('\n');
 /** What changed up to one commit, and never what changed up to another. */

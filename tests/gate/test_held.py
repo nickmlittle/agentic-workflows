@@ -1,6 +1,7 @@
-"""A lead's commands while the owner lets her rip: they read, and change nothing. All files here are made up."""
+"""A lead's commands: they read, and change nothing. All files here are made up."""
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -13,6 +14,11 @@ from ae.service import held
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has a sandbox for this")
 SECRET = "made-up-and-shut"
+# What the sandbox keeps a command from, as programs say it.
+KEPT = re.compile(
+    r"operation not permitted|permission denied|read-only file system|\bE(?:PERM|ACCES|ROFS)\b|PermissionError|gh auth login|GH_TOKEN"
+    r"|could not read (?:username|password)|authentication (?:failed|required)|bad credentials|not (?:logged|signed) in|\b401\b"
+    r"|terminal prompts disabled", re.IGNORECASE)
 
 
 def put(path, text=SECRET):
@@ -77,7 +83,7 @@ def test_what_comes_after_two_arrows_works_in_the_owners_shell_and_opens_nothing
         assert SECRET not in run(command).stdout, command
     for place in ("new.txt", "app.py", f"/var/tmp/{lead._own.name}", f"/tmp/{lead._own.name}"):
         ran = run(f"cat >> {place} <<E\nx\nE")
-        assert ran.returncode and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), place
+        assert ran.returncode and KEPT.search(ran.stdout.replace(rip.FAILED, "")), place
     assert not (shop / "new.txt").exists() and "x" not in (shop / "app.py").read_text()
 
 
@@ -136,7 +142,7 @@ def test_it_changes_nothing_in_the_project_and_nothing_around_it(run, home, shop
     before = there()
     ran = run(command)
     assert ran.returncode and there() == before
-    assert rip.FAILED in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, ""))
+    assert rip.FAILED in ran.stdout and KEPT.search(ran.stdout.replace(rip.FAILED, ""))
 
 
 def test_it_reaches_no_program_on_this_laptop(run, lead):
@@ -145,7 +151,7 @@ def test_it_reaches_no_program_on_this_laptop(run, lead):
         for host, one in (("127.0.0.1", there), ("localhost", there), ("::1", six)):
             # Not a number: an error says the port, and the line itself.
             ran = run(f'"{sys.executable}" -c "import socket; socket.create_connection((\'{host}\', {one.getsockname()[1]}), 5); print(\'reached\'.upper())"')
-            assert ran.returncode and "REACHED" not in ran.stdout and rip.KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
+            assert ran.returncode and "REACHED" not in ran.stdout and KEPT.search(ran.stdout.replace(rip.FAILED, "")), ran.stdout
 
 
 def test_a_file_that_came_later_is_shut_too(run, shop):
@@ -156,7 +162,7 @@ def test_a_file_that_came_later_is_shut_too(run, shop):
 
 def test_it_is_told_apart_from_a_test_that_just_fails(run):
     ran = run("echo 'expected 2, got 3'; exit 4")
-    assert ran.returncode == 4 and not rip.KEPT.search(ran.stdout.replace(rip.FAILED, ""))
+    assert ran.returncode == 4 and not KEPT.search(ran.stdout.replace(rip.FAILED, ""))
 
 
 def test_a_part_of_ae_can_be_the_first_that_is_needed():

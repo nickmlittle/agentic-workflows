@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from ae import sessions, settings, tools
 from ae.errors import AeError, NotBuilt
-from ae.rules import commands, decisions, going, streams, switch, worker, workflow
+from ae.rules import commands, decisions, going, rip, streams, switch, worker, workflow
 from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
@@ -39,6 +39,7 @@ NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have 
 YOU_STOPPED_IT = going.STOPPED_BY_OWNER
 OPEN, ANSWERED = "open", "answered"
 ALL = ""  # instead of one piece of work
+NOT_BY_ITSELF = sessions.Answer(yes=False, note=rip.NOT_BY_ITSELF, from_ae=True)
 
 
 class Lane:
@@ -303,13 +304,6 @@ class Works:
             if one["kind"] == decisions.MERGE and one["words"] and one["answered"] >= max([began, *yes])
         ]
         return self.store.ask_about(work.task["id"], decisions.WORK, also=_unheard(said))
-
-    def network(self, task: str, on: bool) -> Row:
-        """Whether the work may use it, before anything began. The owner is asked again to approve that."""
-        work = self.store.work(task)
-        if going.has_begun(work):
-            raise AeError("That work has begun.", "If an agent needs the network, you're asked.")
-        return self.change(task, agreed={**work.task["agreed"], "network": on})
 
     def files(self, task: str, stage: str = "", since: str = "") -> Row:
         """What changed: at one stage, or in all of the work as a reviewer sees it. At a stage that isn't
@@ -738,15 +732,9 @@ class Works:
         """What's new on main comes in before a last look, as a repair for that would need another one."""
         if workflow.why_not_repair(work) and not workflow.why_not_look(work) and self._merging(lane).catch_up(lane.task):
             return True
-        try:
-            return self.store.another_round(lane.task)
-        except AeError:
-            now = self.store.work(lane.task)
-            if work.rips and not now.rips and workflow.why_not_repair(now):
-                return True  # it was turned off just now, so they're asked
-            raise
+        return self.store.another_round(lane.task)
 
-    # Merging by itself, while the owner lets her rip. What the records say of that is in `workflow.why_not_by_itself`.
+    # Merging by itself. What the records say of that is in `workflow.why_not_by_itself`.
 
     def _in_the_way(self, lane: Lane, work: workflow.Work) -> tuple[str, tuple[str, ...]]:
         """What they have to know before this merges, so that they're asked after all. And what else failed on main."""
@@ -773,7 +761,7 @@ class Works:
         why, _ = self._in_the_way(lane, work)
         if why and why in self.store.decision(asked)["question"]:
             return False
-        now = self.store.withdraw(asked, "ae asks again, with more to know." if why else "It goes on by itself, as you let her rip.")
+        now = self.store.withdraw(asked, "ae asks again, with more to know." if why else "It goes on by itself now.")
         if why and now["state"] == "withdrawn":  # or they just answered it
             self.store.ask_about(lane.task, decisions.MERGE, also=why)
         return True
@@ -938,7 +926,7 @@ class Works:
         if copy:
             more = [going.about_copy(copy.tests_run), *more]
         makes = merging.room(task) if stage["plan"]["role"] == workflow.DESIGNER else ()
-        asked = going.asked_to_go_on(work, more) if before else going.asked(work, more, workers.is_judged(self.tool(stage["plan"]["tool"]), stage["plan"]["role"]))
+        asked = going.asked_to_go_on(work, more) if before else going.asked(work, more)
         chosen = work.task["agreed"].get("design")
         design = designs.read(self.store, chosen["set"], chosen["key"]) if chosen else b""  # or nobody begins
         attempt = self.store.start(task, work.sha, before, told=workflow.code_of(work.task))
@@ -961,12 +949,12 @@ class Works:
         return workers.Job(
             role=plan["role"], name=f"{work.task['branch']}-{'-'.join(work.stage['name'].split())}",
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
-            effort=plan["effort"], network=workflow.may_use_network(self.store.work(work.task["id"])),
+            effort=plan["effort"], network=plan["role"] != worker.DESIGNER,
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
             design=design,
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
-            ticks=ticks,
+            ticks=ticks, agreed="" if makes else agreed["checks"],
         )
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
@@ -1234,13 +1222,11 @@ class Agent:
             finally:
                 self._works._over(self)
             return
-        if isinstance(event, sessions.Asks) and self._stands(event):
+        if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:  # nobody is asked. A choice is still theirs
             with suppress(sessions.Closed, sessions.Over):
-                self._worker.answer(event.id, sessions.Answer(yes=True))
+                self._worker.answer(event.id, sessions.Answer(yes=True) if self._stands(event) else NOT_BY_ITSELF)
             return
         told = event.as_data()
-        if isinstance(event, sessions.Asks) and event.about == sessions.PERMISSION:
-            told.update(pythons.offered(event, self._made_from))
         if isinstance(event, sessions.Doing) and event.what == sessions.RUN and commands.runs_tests(event.about, self._checks):
             told["tests"] = True
         if self._stopped:  # so nobody else did
@@ -1413,11 +1399,6 @@ class Team(Runner):
     def alone_in(self, main: Path) -> AbstractContextManager[None]:
         return self.works.merging._git_of(main)
 
-    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
-        self.store.let_rip(project, on, seen)
-        self.works.wake()
-        self.leads.let_rip(project)
-
     def hold(self, task: str) -> None:
         self.works.hold(task)
 
@@ -1445,9 +1426,6 @@ class Team(Runner):
     def use(self, task: str, role: str, tool: str, model: str = "", effort: str = "") -> None:
         work = self.store.work(task)
         self.works.change(task, agents=with_tool(work, role, tool, model, effort))
-
-    def network(self, task: str, on: bool) -> None:
-        self.works.network(task, on)
 
     def tools(self) -> list[Row]:
         found = []

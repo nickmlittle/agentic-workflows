@@ -17,7 +17,7 @@ from outside import commit, github, programs, ran  # noqa: F401
 from ae.errors import AeError
 from ae.service.web import Requests
 
-pytestmark = [pytest.mark.git, pytest.mark.skipif(not NODE, reason="needs Node")]
+pytestmark = [pytest.mark.git, pytest.mark.skipif(not NODE, reason="needs Node"), pytest.mark.usefixtures("asks_first")]
 
 
 def told(bench):  # noqa: F811

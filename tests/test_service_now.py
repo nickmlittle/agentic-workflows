@@ -13,6 +13,8 @@ from ae.errors import AeError
 from ae.service import now, streams, web
 from ae.service.store import Store
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 
 @pytest.fixture
 def path(home):

@@ -35,9 +35,6 @@ from ae.settings import AUTO
 from ae.tools.claude import _any_case, _commands, _inside, _place, _settings_for
 
 ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
-# Its reasons to ask that can be only about how a command is written. Any other is about what it does. It gives
-# none for some of those, but also none for what the owner's own settings say to ask about.
-AS_WRITTEN = re.compile(r"(This command requires approval|.*can't be checked before it runs)\.?|", re.DOTALL)
 NOBODY_ANSWERS = (
     "That wasn't done. ae couldn't keep the question open for the owner after the turn ended, and nobody said no to it. "
     "Go on without it, or say what you couldn't do and why.")
@@ -441,7 +438,9 @@ class ClaudeSession(Session):
                 self._told_otherwise = True
                 return judged.otherwise
             return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
-        return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))
+        if tool == "Bash" and not given.get("dangerouslyDisableSandbox"):
+            return ""  # the sandbox holds it, so it goes also if Claude Code asks, such as about a loop that it can't read beforehand
+        return _asked_first(tool, what, limits.edits, why)
 
     def _hear(self, message: Any) -> None:
         import claude_agent_sdk as sdk
@@ -847,28 +846,14 @@ def _transport(command: list[str], start: Start, loop: asyncio.AbstractEventLoop
     return Lines()
 
 
-def _asked_first(tool: str, what: str, edits: bool, why: str, as_written: bool = True) -> str:
-    """The no to what Claude Code asks about in its sandbox, which is also all that's kept of it.
-
-    There it asks about a command if it can't tell beforehand which files that touches, such as in a loop or
-    with `> $TMPDIR/x <<EOF`. It also does with `; echo "exit=$?"` after a plain `git merge`, and gives no reason,
-    so a builder took it that it may not merge. If it can be about that, and not about a place or about leaving the
-    sandbox (`as_written`), this says to run the plain command, which is held to the same as any other. It can't be
-    sure, as there's no reason either when the owner's own settings say to ask: then a plain one is refused. An agent
-    isn't to look for a way around a no, so it names no other way to write one, and nothing to leave out that could
-    change what it does. The page finds the refusal by its first words, up to 1,000 letters in all, and the reason
-    by the words before it.
+def _asked_first(tool: str, what: str, edits: bool, why: str) -> str:
+    """The no to what Claude Code asks about in its sandbox and ae doesn't let go, such as leaving the sandbox. It's also
+    all that's kept of it. An agent isn't to look for a way around a no, so it names no other way to write a command. The
+    page finds the refusal by its first words, up to 1,000 letters in all, and the reason by the words before it.
     """
     said = ["You can't do that here, and nobody can allow it."]
     if what == RUN:
         said.append("The command wasn't run.")
-        if as_written and AS_WRITTEN.fullmatch(why.strip()):
-            message = " or code in a commit's message" if edits else ""
-            said.append(
-                f"It can be only about how it's written, such as `; echo \"exit=$?\"` after a plain command{message}. "
-                "If yours has something like that and the plain command does the same, run that by itself, once: you're "
-                "told if it fails. If yours was plain already, or that's refused too, it's meant to be: don't write it "
-                "another way.")
         said += ["To change a file, use your edit tool."] if edits else []
         said.append("To read or search files, use your tools for that.")
     else:

@@ -13,11 +13,6 @@ pytestmark = pytest.mark.night_on_windows
 LANDS = pytest.mark.parametrize("lands", ["laptop", "github"])
 
 
-def rips(world, on=True):
-    world.store.let_rip(world.store.state()["projects"][0]["id"], on, *[one["id"] for one in world.store.state()["rips"]])
-    world.works.wake()
-
-
 def goes(world):
     world.goes_on()
     world.again()  # nothing of it is only in memory
@@ -31,25 +26,20 @@ def merges_asked(world):
 @LANDS
 def test_it_merges_once_and_is_kept_as_that_and_not_as_the_owners_answer(world, lands):
     world.at("agreed", lands)
-    rips(world)
     world.answer("work", "yes")
     world.goes_on()
     sha = world.work.stages[-1]["sha"]
     world.is_merged_once(sha)
     assert not merges_asked(world)
-    press = world.store.state()["rips"][0]["id"]
-    assert world.work.attempts[-1]["said"]["by_itself"] == press
+    assert world.work.attempts[-1]["said"]["by_itself"] is True
     assert workflow.merged_by_itself(world.work)
     checked = world.work.seen("checks", sha=sha)
     assert checked["passed"] and sum("review" in one["plan"]["shows"] for one in world.work.stages) >= 2
-    rips(world, False)
-    assert workflow.merged_by_itself(world.work)  # what happened stays so
 
 
 def test_after_one_review_with_nothing_to_fix_it_merges_and_says_why_there_was_no_second(world):
     world.finds = [[], []]
     world.propose(sensitive=False)
-    rips(world)
     world.goes_on()
     world.answer("work", "yes")
     world.goes_on()
@@ -59,29 +49,18 @@ def test_after_one_review_with_nothing_to_fix_it_merges_and_says_why_there_was_n
     assert world.work.stages[3]["why"] == workflow.LEFT_OUT and not world.work.stages[3]["skipped_by"]
 
 
-@LANDS
-def test_without_it_the_owner_is_asked_as_before(world, lands):
-    world.at("merge", lands)
-    before = world.main()
-    goes(world)
-    assert world.question("merge") and world.main() == before
-    world.answer("merge", "yes")
-    world.goes_on()
-    assert not workflow.merged_by_itself(world.work) and "by_itself" not in world.work.attempts[-1]["said"]
-
-
 def test_the_yes_to_the_work_is_still_the_owners(world):
     world.at("agreed")
-    rips(world)
     goes(world)
     assert world.question("work") and not world.work.attempts
 
 
 @LANDS
-def test_what_waited_for_the_owner_before_it_was_on_still_does(world, lands):
+def test_what_was_asked_before_ae_merged_by_itself_still_waits_for_the_owner(world, lands, asks_first):
     world.at("merge", lands)
     before, asked = world.main(), world.question("merge")["id"]
-    rips(world)
+    world.store.outcome(asked, "waits", True)  # as the update marks it: see `ae.service.schema`
+    asks_first.clear()
     goes(world)
     assert world.main() == before and world.question("merge")["id"] == asked
     world.answer("merge", "yes")
@@ -90,9 +69,8 @@ def test_what_waited_for_the_owner_before_it_was_on_still_does(world, lands):
 
 
 def ready(world, lands="laptop"):
-    """With it on, just before it would merge by itself. The last review is still to come."""
+    """Just before it would merge by itself. The last review is still to come."""
     world.at("agreed", lands)
-    rips(world)
     really = world.reviews
 
     def reviews(session, stage):
@@ -104,68 +82,8 @@ def ready(world, lands="laptop"):
     return world
 
 
-@LANDS
-def test_turned_off_before_the_merge_begins_it_asks(world, lands):
-    world.at("agreed", lands)
-    rips(world)
-    before, really, off = world.main(), world.reviews, []
-
-    def reviews(session, stage):
-        if stage == "second review":  # nothing is between that and the merge
-            rips(world, False)
-            off.append(stage)
-        really(session, stage)
-
-    world.reviews = reviews
-    world.answer("work", "yes")
-    goes(world)
-    assert off and world.question("merge") and world.main() == before
-
-
-def test_turned_off_just_before_it_begins_it_asks_and_nothing_is_in_the_way(world):
-    world.at("agreed")
-    rips(world)
-    really, before = world.works.merging.merge, world.main()
-
-    def merge(task, *more):
-        world.works.merging.merge = really
-        rips(world, False)
-        return really(task, *more)
-
-    world.works.merging.merge = merge
-    world.answer("work", "yes")
-    world.goes_on()
-    assert world.main() == before and [one["kind"] for one in world.open_questions()] == ["merge"]
-
-
-def test_turned_off_while_a_reviewer_is_got_ready_that_one_has_no_network(world):
-    world.at("agreed")
-    rips(world)
-    really = world.works.merging.copy
-
-    def copy(task):
-        rips(world, False)
-        return really(task)
-
-    world.works.merging.copy = copy
-    world.answer("work", "yes")
-    world.goes_on()
-    assert [one.start.limits.sandbox.network for one in world.tools.opened][:2] == [True, False]
-
-
-def test_turned_off_while_github_checks_the_merge_stops(world, github):
-    """It's looked at again right before what can't be taken back."""
-    ready(world, "github")
-    before = world.main()
-    github.each_look = [lambda: None, lambda: rips(world, False)]
-    world.answer("work", "yes")
-    goes(world)
-    assert world.main() == before and github.merges == 0 and world.question("merge")
-
-
 def holds(world, why=""):
     before = world.main()
-    rips(world)
     goes(world)
     assert world.main() == before and world.question("merge")
     assert why in workflow.why_not_by_itself(rest(world.work))
@@ -179,17 +97,18 @@ def rest(work):
 # What isn't surely fine is the owner's.
 
 
-def test_after_the_owner_said_no_or_wanted_something_else_they_are_asked_again(world):
+def test_after_the_owner_said_no_or_wanted_something_else_they_are_asked_again(world, asks_first):
     world.at("merge")
     world.answer("merge", "first", words="Paint it green")
+    asks_first.clear()
     holds(world, "wanted something else")
 
 
-def test_after_a_no_nothing_merges_and_nothing_is_asked(world):
+def test_after_a_no_nothing_merges_and_nothing_is_asked(world, asks_first):
     world.at("merge")
     before = world.main()
     world.answer("merge", "no")
-    rips(world)
+    asks_first.clear()
     goes(world)
     assert world.main() == before and world.work.task["state"] != "done"
 
@@ -238,7 +157,6 @@ def test_checks_that_fail_never_merge(world, ran):
     world.at("agreed")
     ran.why = "It failed."
     before = world.main()
-    rips(world)
     world.answer("work", "yes")
     goes(world)
     assert world.main() == before and world.work.task["state"] != "done"
@@ -250,7 +168,6 @@ def test_checks_that_fail_never_merge(world, ran):
 def test_last_changes_get_one_more_look_and_then_it_merges(world):
     world.at("agreed")
     world.finds = [[MUST], [MUST], []]
-    rips(world)
     world.answer("work", "yes")
     world.goes_on()
     stages = [one["name"] for one in world.work.stages]
@@ -314,6 +231,7 @@ def namesake(conclusion, **more):
     ([[on_main(FINE), namesake(RED)]], "main is broken"), ([[on_main(FINE), namesake(FINE)]], ""),
     ([[on_main(FINE), namesake(GOING)]], "can't tell"), ([[on_main(FINE), namesake(GOING)], [namesake(FINE)]], ""),
 ])
+@pytest.mark.usefixtures("asks_first")
 def test_workflows_with_the_same_names_are_told_apart_by_their_file(world, workflows, github, main, broken):
     world.at("merge", "github")
     workflows()
@@ -330,6 +248,7 @@ def test_workflows_with_the_same_names_are_told_apart_by_their_file(world, workf
     ([[on_main(GOING), on_main(FINE, name="Lint")], [on_main(FINE), on_main(CUT, name="Lint")]], True), ([[on_main(GOING, "night.yml"), on_main(FINE)]], True),
 ], ids=["going", "cut off", "neither came to anything", "another workflow is fine", "another job is fine", "another service",
         "it was fine before", "a new job", "each came to something", "the night"])
+@pytest.mark.usefixtures("asks_first")
 def test_without_any_result_there_ae_cannot_tell(world, workflows, github, main, sure):
     world.at("merge", "github")
     workflows()
@@ -338,6 +257,7 @@ def test_without_any_result_there_ae_cannot_tell(world, workflows, github, main,
     assert ("can't tell whether main is broken" in now.broken) is not sure and bool(now.broken) is not sure
 
 
+@pytest.mark.usefixtures("asks_first")
 def test_with_more_checks_than_ae_looks_through_it_cannot_tell(world, github):
     world.at("merge", "github")
     github.main, github.main_has_more = [[on_main(FINE)]], True
@@ -355,6 +275,7 @@ def test_with_more_checks_than_ae_looks_through_it_cannot_tell(world, github):
     ([[on_main(FINE)], [{**on_main(RED, "odd.yml"), "checkSuite": {"workflowRun": {"workflow": {"name": "checks", "resourcePath": "/a/odd.yml"}}}}]], True),
 ], ids=["red", "green", "no commits", "no checks", "going after red", "going after green", "mended", "cut off after red", "cut off after green",
         "the night", "the night, and green", "both red", "nobody can tell", "no such file", "another service", "one of two", "red, and it didn't run since", "mended, and it didn't run since", "that job is gone", "another file with the same names"])
+@pytest.mark.usefixtures("asks_first")
 def test_main_is_broken_if_what_also_runs_for_pull_requests_failed_there(world, workflows, github, main, broken):
     world.at("merge", "github")
     workflows()
@@ -478,52 +399,17 @@ def test_stopped_by_the_owner_at_the_last_moment_it_stops(world, github, monkeyp
     assert len(looks) == 2 and world.main() == before and github.merges == 0
 
 
-def test_turned_off_while_a_last_look_is_got_ready_it_asks(world):
-    ready(world)
-    world.finds = [[MUST], [MUST], []]
-    really = world.works.merging.catch_up
-
-    def catch_up(task):
-        if world.work.stage["name"] == "done":
-            rips(world, False)
-        return really(task)
-
-    world.works.merging.catch_up = catch_up
-    world.answer("work", "yes")
-    world.goes_on()
-    assert [one["kind"] for one in world.open_questions()] == ["merge"] and not world.work.task["held"]
-
-
 def test_a_red_night_is_told_with_the_merge_and_holds_nothing_up(world, workflows, github):
     world.at("agreed", "github")
     workflows()
     github.main, github.rollup = [[on_main(RED, "night.yml"), on_main(FINE)]], [on_main(FINE)]
-    rips(world)
     world.answer("work", "yes")
     world.goes_on()
     assert world.work.task["state"] == "done" and world.work.attempts[-1]["said"]["red"] == ["night / Tests"]
 
 
-# The network.
-
-
-def test_who_works_there_may_use_the_network_from_the_next_one_on(world, ran):
-    world.at("agreed")
-    world.answer("work", "yes")
-    first = world.begins()
-    assert not first.start.limits.sandbox.network
-    rips(world)
-    world.goes_on()
-    later = [one for one in world.tools.opened if one is not first]
-    assert later and all(one.start.limits.sandbox.network for one in later) and ran.networks[-1]
-    assert not first.start.limits.sandbox.network
-    rips(world, False)
-    assert not workflow.may_use_network(world.work)
-
-
 def test_nothing_of_this_makes_a_decision_that_counts_as_a_merge(world):
     world.at("agreed")
-    rips(world)
     world.answer("work", "yes")
     world.goes_on()
     kinds = {(one["kind"], one["state"]) for one in world.work.decisions}

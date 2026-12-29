@@ -1,11 +1,11 @@
-"""A lead's commands in the Mac's own sandbox, for while the owner lets her rip.
+"""A lead's commands in the Mac's own sandbox.
 
-A lead has none: what holds its commands otherwise is the owner's yes to each. In here a command can read nearly
+A lead has none of its own, and the owner isn't asked about its commands. In here a command can read nearly
 everything and use the network, but it changes nothing outside a folder of its own, not even in the project. What usually
 holds a secret is shut to it by the system itself, wherever that is and however a command gets there. It also has none of the owner's
 sign-ins, and can't talk to their other programs.
 
-What can't be held this way isn't let through without a question: see `Lead._ripped`.
+What can't be held this way only goes if it surely only looks: see `Lead._may_run`.
 """
 
 from __future__ import annotations

@@ -19,6 +19,7 @@ from ae.errors import AeError
 from ae.rules.counting import Counting
 from ae.service import web
 
+
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
 
 
@@ -64,9 +65,6 @@ class StandIn(service.Runner):
     def switch_off(self, project):
         self._note("switch_off", project)
 
-    def let_rip(self, project, on, seen=""):
-        self._note("let_rip", project, on, seen)
-
     def carry_on(self, task):
         self._note("carry_on", task)
 
@@ -90,9 +88,6 @@ class StandIn(service.Runner):
 
     def use(self, task, role, tool, model="", effort=""):
         self._note("use", task, role, tool, model, effort)
-
-    def network(self, task, on):
-        self._note("network", task, on)
 
     def tools(self):
         return [{"name": "claude", "label": "Claude Code", "there": True, "install": "", "models": ["auto", "opus", "sonnet"],
@@ -211,7 +206,6 @@ EVERY_REQUEST = [
     ("POST", "anyway", {"decision": "{decision}"}),
     ("POST", "switch_off", {"project": "{project}"}),
     ("POST", "close_folder", {"project": "{project}", "folder": "/ours/papers"}),
-    ("POST", "let_rip", {"project": "{project}", "on": True}),
     ("POST", "hold", {"task": "{task}"}),
     ("POST", "carry_on", {"task": "{task}"}),
     ("POST", "pause", {"task": "{task}"}),
@@ -219,7 +213,6 @@ EVERY_REQUEST = [
     ("POST", "new_chat", {"project": "{project}", "once": "c1", "title": "A thought"}),
     ("POST", "put_away", {"conversation": "{chat}", "away": True}),
     ("POST", "drop", {"task": "{task}"}),
-    ("POST", "network", {"task": "{task}", "on": True}),
     ("POST", "use", {"task": "{task}", "role": "reviewer", "tool": "claude"}),
     ("GET", "design?set={set}&key=A", None),
     ("GET", "prototypes?project={project}", None),
@@ -958,7 +951,7 @@ def test_all_of_a_piece_of_work_is_told_with_what_comes_next(served, chat):
     task = propose(served, chat)
     status, told = api(served, f"work?id={task}")
     assert status == 200 and told["work"]["task"]["title"] == "The gate"
-    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "rips", "idea_dropped", "idea", "drawn", "no_words", "unread", "broken"}
+    assert set(told["work"]) == {"task", "stages", "attempts", "evidence", "findings", "decisions", "switch", "idea_dropped", "idea", "drawn", "no_words", "unread", "broken"}
     assert told["next"] == {"do": "ask", "stage": None, "why": ""} and told["waits"] == ""
     assert (told["doing"], told["worker_conversations"]) == ("Running the checks.", [])
     assert api(served, "work?id=nothing")[0] == 400

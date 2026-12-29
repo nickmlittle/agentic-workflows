@@ -307,7 +307,7 @@ class Merging:
         try:
             with timed(self.store, "checks", task=task) as took:
                 ran = checks.run(
-                    command, tree.folder, workers.cache_of(tree.folder), network=workflow.may_use_network(work),
+                    command, tree.folder, workers.cache_of(tree.folder), network=True,
                     stop=stop,
                 )
                 took.how = "passed" if ran.passed else "failed"
@@ -712,8 +712,8 @@ class Merging:
         return None
 
     def _must_be_on(self, task: str) -> None:
-        """Right before what can't be taken back, as the owner can have switched work off since it began, or let her rip no
-        longer."""
+        """Right before what can't be taken back, as the owner can have switched work off since it began, or what made it
+        fine to merge by itself can have changed."""
         work = self.store.work(task)
         why = workflow.why_not_here(work) or (work.task["held"] or workflow.why_not_by_itself(work) if _by_itself(work) else "")
         if why:

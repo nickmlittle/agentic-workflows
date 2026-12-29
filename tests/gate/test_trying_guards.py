@@ -19,9 +19,9 @@ def test_it_runs_on_main_in_a_folder_of_its_own_that_is_gone_afterwards(desk, re
     (repo / "loose.txt").write_text("the owner's")
     seen = []
     ran.does = lambda folder: seen.append((folder.name, sorted(one.name for one in folder.iterdir())))
-    asked, how = tries(desk, setup="make ready", network=False)
+    asked, how = tries(desk, setup="make ready")
     assert how["state"] == "passed" and how["sha"] == git("rev-parse", "main", cwd=repo).strip()
-    assert [one for one, _ in ran.commands] == ["make ready", "make check"] and ran.networks == [True, False]
+    assert [one for one, _ in ran.commands] == ["make ready", "make check"] and ran.networks == [True, True]
     assert {name for name, _ in seen} == {"shop-trying-checks"} and all("loose.txt" not in files for _, files in seen)
     assert not beside(repo).exists() and "trying" not in git("worktree", "list", cwd=repo)
     assert "trying" not in git("branch", "--list", cwd=repo) and (repo / "loose.txt").read_text() == "the owner's"

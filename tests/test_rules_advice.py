@@ -96,7 +96,7 @@ def test_the_button_for_a_design_says_that_it_also_starts_the_build():
 
 
 def test_the_lead_is_told_to_give_no_pick_and_has_the_full_reason_on_record():
-    assert "your pick" not in next(line for line in lead.role("Shop", True, True, False).split("\n") if "`ask_owner`" in line)
+    assert "your pick" not in next(line for line in lead.role("Shop", True, True).split("\n") if "`ask_owner`" in line)
     one = {"id": "1" * 32, "kind": "question", "question": "Which?", "state": "open", "about": {"reason": "It's less work."},
            "options": [{"id": "1", "label": "Add it", "detail": ""}], "pick": ["1"], "pick_why": "Less work.", "words": "",
            "choices": None, "replaces": None, "replaces_why": "", "asked": "2030-01-01T10:00:00Z", "answered": None, "outcome": {}}

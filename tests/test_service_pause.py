@@ -11,6 +11,8 @@ from ae.errors import AeError
 from ae.rules import workflow
 from ae.service import now, streams
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 
 @pytest.fixture
 def bench(home, repo, commit, programs, ran):  # noqa: F811

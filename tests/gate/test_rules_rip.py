@@ -1,32 +1,8 @@
-""""Let her rip": only the owner's own press turns it on, and it says exactly how far it goes."""
+"""What a lead runs as it is, with the owner's sign-in."""
 
 import pytest
 
-from ae.rules import decisions, rip
-
-
-def row(id, choice, *ends, **more):
-    return {"id": id, "kind": decisions.RIPS, "state": "answered", "choices": [choice], "about": {"ends": list(ends)},
-            "words": "", "replaces": None, "question": "", "answered": "2026-01-01", **more}
-
-
-# What counts as on.
-
-
-@pytest.mark.parametrize("made", [
-    [], [row("a", "yes", state="open")], [row("a", "yes", state="withdrawn")], [row("a", "no")], [row("a", "yes", choices=[])],
-    [row("a", "yes", kind="question")], [row("a", "yes", kind="permission")], [row("a", "yes", kind="switch", about={"repo": "x"})],
-    [row("a", "yes"), row("b", "off", "a")], [row("b", "off", "a", answered="2020-01-01"), row("a", "yes")],
-], ids=["never", "open", "withdrawn", "no", "nothing chosen", "a question", "a permission", "work", "off again", "the clock went back"])
-def test_nothing_else_than_the_press_counts(made):
-    assert decisions.ripping(made) is None
-
-
-def test_the_last_press_counts():
-    made = [row("a", "yes"), row("b", "off", "a"), row("c", "yes")]
-    assert decisions.ripping(made)["id"] == "c"
-    how = decisions.standing(made)
-    assert (how["a"], how["c"]) == (decisions.REPLACED, decisions.COUNTS)
+from ae.rules import rip
 
 
 # What runs as it is, with the owner's sign-in: what only looks, and nothing that could be more than that.

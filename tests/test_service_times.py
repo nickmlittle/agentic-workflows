@@ -21,6 +21,8 @@ from ae.service import checks, merging, schema, times, work
 from ae.service import store as stores
 from ae.service.store import Store
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 DAY = datetime.datetime(2027, 3, 1)
 
 

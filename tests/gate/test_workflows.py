@@ -83,7 +83,7 @@ def test_only_these_wait_for_the_night_on_windows():
         assert len(single) + len(re.findall(r"^pytestmark = .*night_on_windows", text, re.M)) == text.count("night_on_windows"), path.name
         marked |= {f"{path.name}::{name}" for name in single} or ({path.name} if "night_on_windows" in text else set())
     assert marked == {f"test_{name}.py" for name in (
-        "engine_guards", "finish_loses_nothing", "let_rip", "merge_steps", "merges_by_itself", "merging_guards", "only_what_was_approved_is_merged",
+        "engine_guards", "finish_loses_nothing", "never_asks", "merge_steps", "merges_by_itself", "merging_guards", "only_what_was_approved_is_merged",
         "page_permission", "page_to_agents", "tidying_loses_nothing", "trying_guards")
     } | {"test_update_loses_nothing.py::test_the_real_scripts_from_an_ae_that_was_installed_before_they_existed"}
 

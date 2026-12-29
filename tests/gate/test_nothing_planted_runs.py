@@ -4,6 +4,8 @@ import os
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("asks_first")
+
 HOOKS = ("post-index-change", "post-merge", "reference-transaction", "post-checkout", "pre-push", "pre-commit", "post-commit")
 
 

@@ -22,10 +22,6 @@ Row = Mapping[str, Any]
 IN_PROGRESS, IN_REVIEW, DONE = "in progress", "in review", "done"
 STATUSES = ("", IN_PROGRESS, IN_REVIEW, DONE)
 
-NO_NETWORK = (
-    "If it can't be done without the network, don't make do with something else. Report that it isn't finished, and "
-    "say in `left` what it needs the network for: the owner can open it."
-)
 LONGEST_CHECKS = 8_000  # letters of what the checks said, from the end
 TICKS = (
     "As soon as you're done with one, say so with `tick`, by its number. Then the owner sees how far you are. It doesn't "
@@ -199,9 +195,8 @@ def ticket_status(work: Work) -> str:
 # What an agent is asked.
 
 
-def asked(work: Work, more: Sequence[str] = (), online: bool = False) -> str:
-    """All that a new agent has to know for this stage. `more` is what the owner has said since, and `online` whether it
-    may go online without the work saying so."""
+def asked(work: Work, more: Sequence[str] = ()) -> str:
+    """All that a new agent has to know for this stage. `more` is what the owner has said since."""
     given, stage = workflow.given(work), work.stage
     agreed = given["agreed"]
     if stage["plan"]["role"] == worker.DESIGNER:
@@ -218,8 +213,6 @@ def asked(work: Work, more: Sequence[str] = (), online: bool = False) -> str:
     if given["words"]:
         parts.append(_listed("The owner added, and it counts as much:", given["words"]))
     parts.append(_checks_told(work))
-    if stage["plan"]["role"] == worker.BUILDER and not online and not workflow.may_use_network(work):
-        parts.append(NO_NETWORK)
     parts.append(_what_to_do(work, given))
     parts += [_to_put_together(work)] if _reads_last(work) and _unchecked_before(work) else []
     parts += [_failed(given["checks"])] if "checks" in given and stage["plan"]["role"] == worker.BUILDER else []
@@ -309,8 +302,6 @@ def asked_to_go_on(work: Work, more: Sequence[str] = ()) -> str:
         parts.append(_findings(work.to_answer))
     if "wanted" in given:
         parts.append(f"What the owner wants: {given['wanted'].strip()}")
-    if workflow.may_use_network(work):
-        parts.append("This work may use the network from now on.")
     if given["words"]:
         parts.append(_listed("What the owner added to a yes, so far:", given["words"]))
     return "\n\n".join([*parts, *more])
@@ -603,7 +594,7 @@ def _now(work: Work) -> str:
         return "done, and shown in the talk. Nothing was built" + (
             ". The idea was dropped since, so don't bring it up unless the owner does" if work.idea_dropped else "")
     if task["state"] == workflow.DONE:
-        return "done and merged" + (". It merged by itself, as the owner let her rip" if workflow.merged_by_itself(work) else "")
+        return "done and merged" + (". ae merged it by itself" if workflow.merged_by_itself(work) else "")
     if task["state"] == workflow.DROPPED:
         return f"stopped. {task['why']}".strip()
     if workflow.is_off(work):
