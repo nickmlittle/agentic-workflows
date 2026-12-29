@@ -261,7 +261,9 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 
 **What can't run there is written down with them,** such as tests in a real browser, which crash in the sandbox on a Mac. It stands under "Nobody checked" each time you're asked about a merge.
 
-**Something bigger can become a stream.** While you talk it through, the lead writes a plan: what you'll have, roughly how long it takes, the tickets and what's still open. Only what you decided stands under "Agreed", and the lead asks before it changes that. "Agree and start" is one yes to all of it: `ae` makes an epic and its tickets, and builds those that wait for nothing open without asking about each. Work that's built from a design, or lands somewhere else, still takes its own yes. So does a ticket added later.
+**Something bigger can become a stream.** While you talk it through, the lead writes a plan: what you'll have, roughly how long it takes, the tickets and what's still open. Only what you decided stands under "Agreed", and the lead asks before it changes that. "Agree and start" is one yes to all of it: `ae` makes an epic and its tickets, and builds those that wait for nothing open without asking about each. Work that's built from a design, or lands somewhere else, still takes its own yes.
+
+**The stream then goes on without you.** The lead adds small tickets as they come up, and `ae` makes them and they're built. You're asked again only when much changes: the outcome, more than a quarter and at least an hour more time than you last agreed to, or a ticket that costs money or can't be undone. Time and those two marks are the lead's own estimate. What you said "Not now" to isn't added. Each thing that was added or decided without you is kept on record, with what it takes to undo it.
 
 **"/fresh" starts a fresh lead** when a conversation gets long. Everything said so far stays on the page. The new lead is told what's on record, and can look up the rest. It says so when something isn't recorded.
 
@@ -514,7 +516,7 @@ A project's tests may need what's shut, such as looking at other programs or ope
 
 `ae` runs the project's own checks on each piece of work, as an agent's word that they passed counts for nothing. An agent wrote some of what runs then, such as a test. So the checks, and the command that gets a worktree ready, don't get your sign-ins and keys from `ae`, nor its own settings and data.
 
-**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, the same files with secrets as an agent (also not once they or their folder were moved), any `.env` file elsewhere but an example, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They reach nothing beyond this laptop, and don't get your proxy, unless the work you approved says that it needs the network. The command that gets the worktree ready always has the network.
+**On a Mac a sandbox holds them.** They write only in the worktree, a temporary folder and a cache of the worktree's own. They can't read your keychain, the same files with secrets as an agent (also not once they or their folder were moved), any `.env` file elsewhere but an example, the usual places for sign-ins and keys, or what browsers, shells and AI tools keep. They can't use your open terminals, or have another program do something for them. They use the network, as does the command that gets the worktree ready.
 
 **On Windows and Linux nothing holds them.** A test that an agent wrote can do whatever you can, so it can also read every file with secrets. `ae` keeps that with each result.
 
@@ -531,7 +533,7 @@ Some of what git does with a project isn't held either, as `ae` runs git itself:
 
 If your checks need something that's shut, they fail and say so. If that can be because of a file that usually holds secrets, `ae` names it. That also goes for one that your tests left in the project the last time, such as a key that they made: have them make it in the temporary folder. The same goes for a private package server that you sign in to, and `ps`. Files that they leave behind have to be ignored by git, or they count as failed.
 
-When something new comes onto main with a new package, `ae` gets that ready in a copy of main. Tools that keep packages in the worktree itself, such as npm in `node_modules`, don't have it there yet. Then the checks fail, and the work needs the network to go on. The same goes for uv if the setup uses another version of Python than the checks, so give both the same one.
+When something new comes onto main with a new package, `ae` gets that ready in a copy of main. Tools that keep packages in the worktree itself, such as npm in `node_modules`, don't have it there yet, so the checks fail unless their command installs it. The same goes for uv if the setup uses another version of Python than the checks, so give both the same one.
 
 ### How finished work lands
 

@@ -5,7 +5,7 @@ from planning_tools import WINTER, Talk
 from simulated_work import AGENTS, AGREED, a_moment_later
 
 from ae.errors import AeError
-from ae.rules import going
+from ae.rules import decisions, going
 
 
 @pytest.fixture
@@ -48,14 +48,86 @@ def test_what_they_decide_about_what_was_open_frees_the_ticket_that_waited(agree
     assert started and agreed.approved(task)
 
 
-def test_a_ticket_that_came_into_the_plan_later_takes_another_yes(agreed):
+BANNER = {"title": "A banner", "text": "On top.", "why": "The sale isn't seen without one."}
+
+
+def decided(talk):
+    return [(one["what"], one["why"], one["back"]) for one in talk.store.records_of_now()["decided"]]
+
+
+def test_a_small_ticket_that_is_added_later_is_made_and_starts_without_asking(agreed):
+    told = agreed.plan(hours=4.5, tickets=[BANNER])
+    banner = agreed.titled("A banner")
+    assert agreed.open_questions() == [] and banner.parent == agreed.stream["epic"] and banner.status == "ready"
+    assert f"ae added {banner.id}" in told and "Free to start" in told and banner.id in told
+    task, started, _ = agreed.work(banner.id)
+    assert started and agreed.approved(task)
+    assert decided(agreed) == [(f"Added ticket {banner.id} to the stream: A banner", "The sale isn't seen without one.",
+                                f"Close ticket {banner.id}, and stop its work if it has begun.")]
+    agreed.plan()
+    assert len(agreed.all_tickets()) == 4 and len(decided(agreed)) == 1  # once
+
+
+def test_one_from_the_backlog_is_taken_into_the_stream_without_asking(agreed):
     later = agreed.in_the_backlog("A banner")
-    agreed.plan(tickets=[{"ticket": later}])
-    assert not agreed.work(later)[1]
-    assert agreed.asked()["options"][0]["label"] == "Agree"
+    agreed.plan(hours=4, tickets=[{"ticket": later}])
+    assert agreed.open_questions() == [] and agreed.tracker.show(later).parent == agreed.stream["epic"]
+    assert agreed.work(later)[1]
+
+
+def test_an_added_ticket_comes_with_the_new_total_of_hours(agreed):
+    with pytest.raises(AeError, match="rough time"):
+        agreed.plan(tickets=[BANNER])
+    assert [one["title"] for one in agreed.content["tickets"]] == ["Start and end by date", "Sale price in the basket"]
+
+
+@pytest.mark.parametrize("much", [{"costs_money": True}, {"cant_be_undone": True}])
+def test_what_costs_money_or_cannot_be_undone_takes_their_yes(agreed, much):
+    agreed.plan(hours=4, tickets=[{**BANNER, **much}])
+    assert agreed.asked()["options"][0]["label"] == "Agree" and "A banner" in agreed.asked()["options"][0]["detail"]
+    assert "A banner" not in [one.title for one in agreed.tracker.open_tickets()] and decided(agreed) == []
     agreed.agrees()
     a_moment_later()
-    assert agreed.store.work(agreed.store.tasks()[-1]["id"]).task["ticket"] == later
+    assert agreed.work(agreed.titled("A banner").id)[1]
+
+
+def test_much_more_time_takes_their_yes_before_anything_is_added(agreed):
+    agreed.plan(hours=9, tickets=[BANNER])
+    assert agreed.asked() and "A banner" not in [one.title for one in agreed.tracker.open_tickets()]
+    agreed.press("no")
+    agreed.plan(hours=4)
+    assert "A banner" not in [one.title for one in agreed.tracker.open_tickets()] and decided(agreed) == []
+
+
+def test_nothing_is_added_while_they_are_asked_to_change_what_is_agreed(talk):
+    talk.says("It ends by itself.")
+    talk.plan(**WINTER, agreed=[{"what": "It ends by itself", "quote": "it ends by itself"}])
+    talk.agrees()
+    talk.plan(hours=4, tickets=[BANNER], change=[{"agreed": "a1", "to": "Somebody ends it", "why": "Simpler."}])
+    assert "A banner" not in [one.title for one in talk.tracker.open_tickets()]
+    talk.press("keep", decisions.QUESTION)
+    talk.plan()
+    assert talk.titled("A banner")
+
+
+def test_what_could_not_be_added_is_said_and_added_at_the_next_look(agreed, monkeypatch):
+    def fails(*given):
+        raise AeError("GitHub didn't answer.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(agreed.tracker), "new", fails)
+        told = agreed.plan(hours=4, tickets=[BANNER])
+    assert "GitHub didn't answer." in told and decided(agreed) == []
+    agreed.plan()
+    assert agreed.titled("A banner") and len(decided(agreed)) == 1
+
+
+def test_what_the_lead_decides_by_itself_is_on_record(agreed):
+    agreed.plan(decided=[{"what": "Dates are in the shop's time", "why": "That's what the list shows.", "back": "Change the one setting."}])
+    assert decided(agreed) == [("Dates are in the shop's time", "That's what the list shows.", "Change the one setting.")]
+    assert agreed.open_questions() == []
+    with pytest.raises(AeError):
+        agreed.plan(decided=[{"what": "Something", "why": "Because."}])
 
 
 def test_a_yes_to_one_outcome_starts_nothing_for_another(agreed):
@@ -77,7 +149,7 @@ def test_work_that_they_stopped_stays_stopped_after_a_later_yes_about_something_
     task, started, _ = agreed.work(free)
     agreed.store.drop(task, "Not like that.")
     a_moment_later()
-    agreed.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    agreed.plan(hours=4, tickets=[{"title": "A banner", "text": "On top.", "costs_money": True}])
     agreed.agrees()
     a_moment_later()
     again, started, why = agreed.work(free)

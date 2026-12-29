@@ -139,7 +139,7 @@ def test_not_now_makes_nothing_and_asks_again_only_once_the_plan_is_another(talk
     assert talk.asked()["options"][0]["label"] == "Agree and start 1 ticket"
 
 
-def test_after_the_yes_a_new_ticket_is_asked_about_and_what_they_decide_is_not(talk):
+def test_after_the_yes_neither_a_small_new_ticket_nor_what_they_decide_is_asked_about(talk):
     talk.plan(**WINTER)
     talk.agrees()
     talk.says("Yes, the basket shows it too.")
@@ -147,9 +147,8 @@ def test_after_the_yes_a_new_ticket_is_asked_about_and_what_they_decide_is_not(t
     assert talk.open_questions() == []
     assert f"Free to start, on their yes to the plan: {talk.titled('Start and end by date').id}" in told
     assert talk.titled("Sale price in the basket").id in told
-    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
-    assert talk.asked()["options"][0]["label"] == "Agree"
-    talk.agrees()
+    talk.plan(hours=4, tickets=[{"title": "A banner", "text": "On top."}])
+    assert talk.open_questions() == []
     assert len(talk.all_tickets()) == 4  # the epic and three, none twice
     assert "- The basket too" in talk.tracker.show(talk.stream["epic"]).text
 
@@ -249,7 +248,7 @@ def test_a_statement_from_before_a_point_was_open_does_not_settle_it(talk):
 def test_after_not_now_to_an_addition_they_are_not_asked_again_about_what_they_agreed_to(talk):
     talk.plan(**WINTER)
     talk.agrees()
-    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    talk.plan(hours=4, tickets=[{"title": "A banner", "text": "On top.", "costs_money": True}])
     talk.press("no")
     talk.plan(drop=["t3"], open=["Which colour?"])
     assert talk.open_questions() == []
@@ -373,7 +372,7 @@ def test_an_open_plan_says_what_is_so_once_work_is_switched_off_or_on(talk):
 def test_in_a_paused_stream_a_yes_does_not_say_that_anything_starts(talk):
     talk.plan(**WINTER)
     talk.agrees()
-    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    talk.plan(hours=4, tickets=[{"title": "A banner", "text": "On top.", "costs_money": True}])
     before = talk.asked()["options"]
     assert "starts too" in before[0]["detail"]
     talk.store.change_stream(talk.its["stream"], state=streams.PAUSED)  # their Pause, with the question already open

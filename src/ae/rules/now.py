@@ -49,7 +49,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "projects": projects,
         "waits": _waits(records),
         "done": _done(tasks, since),
-        "decided": [],  # ae doesn't record yet what it decides without the owner
+        "decided": _decided(records["decided"], since),
     }
 
 
@@ -179,6 +179,12 @@ def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
              "title": one["title"], "ended": one["ended"]}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
+
+
+def _decided(rows: Sequence[Row], since: str) -> list[dict[str, Any]]:
+    """What was added or decided without the owner since they were last here, the latest first."""
+    return [{name: one[name] for name in ("project", "stream", "what", "why", "back", "made")}
+            for one in sorted(rows, key=lambda one: one["made"], reverse=True) if since and one["made"] > since]
 
 
 def _new(task: Row, since: str) -> bool:

@@ -56,6 +56,7 @@ TOLD = {
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
+    "decided": ("id", "project", "stream", "what", "why", "back", "made", "rev"),
     "stage": (
         "id", "task", "version", "place", "name", "plan", "state", "why", "sha", "added_by",
         "skipped_by", "tried_from", "began", "ended", "rev",
@@ -1565,7 +1566,10 @@ class Store:
             opened = {one["id"]: one["added"] for one in content["open"]}
             for name in ("agreed", "settled"):
                 given[name] = [self._owners(conversation, one, opened.get(one.get("open"), "")) for one in given.get(name) or ()]
+            had = {one["id"] for one in content["tickets"]}
             content, against = planning.change(content, given, conversation, _now())
+            if its and "hours" not in given and self._answered_to(its)[0] and any(one["id"] not in had for one in content["tickets"]):
+                raise AeError("They agreed to a rough time, and this adds a ticket.", "Say in `hours` how long all of it takes now.")
             if its:
                 its = self._put_if_new("plan", its, content=content, conversation=conversation)
             else:
@@ -1691,14 +1695,36 @@ class Store:
         start = "Agree and start" if options[0]["label"].startswith("Agree and start") else "Agree"
         self.ask(plan["conversation"], f"{start}: {content['outcome']}", kind=decisions.PLAN, about=about, options=options)
 
-    def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None) -> Row:
+    def plan_made(self, id: str, *, epic: str = "", tickets: Mapping[str, str] | None = None, stream: str | None = None,
+                  own: str = "") -> Row:
         """What ae has made of it, noted as soon as it's there, so that nothing is made twice."""
         with self._change():
             plan = self._one("plan", id)
             content = {**plan["content"], "epic": epic or plan["content"]["epic"]}
             content["tickets"] = [{**one, "ticket": tickets[one["id"]]} if one["id"] in (tickets or {}) else one
                                   for one in content["tickets"]]
+            if own:  # one that ae added without asking
+                content["own"] = list(dict.fromkeys([*content.get("own", ()), own]))
             return self._put_if_new("plan", plan, content=content, **({"stream": stream} if stream else {}))
+
+    def ae_adds(self, plan: str) -> list[Row]:
+        """The tickets of a stream under way that ae adds to it now, without asking. None while the owner is asked to change
+        what's agreed, as they may be for that."""
+        with self._reading():
+            its = self._one("plan", plan)
+            yes, no = self._answered_to(its)
+            stream = its["stream"] and self._one("stream", its["stream"])
+            if (not stream or stream["state"] not in (streams.UNDER_WAY, streams.PAUSED) or self._open_about(its, decisions.QUESTION)
+                    or not yes or yes["outcome"].get("made", {}).get("state") != backlog.MADE):
+                return []
+            return planning.adds(its["content"], yes["about"], no and no["about"])
+
+    def record_decided(self, conversation: str, what: str, why: str, back: str, stream: str | None = None) -> Row:
+        """Something that was added or decided without the owner, with what it takes to undo it."""
+        with self._change():
+            talk = self._one("conversation", conversation)
+            return self._add("decided", project=talk["project"], stream=stream or talk["stream"], what=what, why=why,
+                             back=back, made=_now())
 
     def start_agreed(self, task: str) -> tuple[bool, str]:
         """Start a piece of work on the owner's yes to its stream's plan. Whether that was one for it, and if it was but
@@ -1736,7 +1762,8 @@ class Store:
                 continue
             made = [one for one in self._plan_yeses(plan) if one["outcome"].get("made", {}).get("state") == backlog.MADE]
             if made and planning.covers(made[-1]["about"], made[-1]["outcome"]["made"]["tickets"], plan["content"], ticket):
-                return next(one for one in made if ticket in one["outcome"]["made"]["tickets"].values()), plan["id"]
+                first = next((one for one in made if ticket in one["outcome"]["made"]["tickets"].values()), made[-1])
+                return first, plan["id"]
         return None
 
     def _plan_yeses(self, plan: Row) -> list[Row]:
@@ -2377,6 +2404,7 @@ class Store:
             state = self.state()
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
+                "decided": self._all("decided"),
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},

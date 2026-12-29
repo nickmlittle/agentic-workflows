@@ -91,6 +91,26 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
     return store.decision(decision)
 
 
+def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:
+    """Make the tickets that are ae's to add to a stream without asking the owner, and put each on record."""
+    its = store.plan(plan)
+    done = []
+    for item in store.ae_adds(plan):
+        number, fresh = item.get("ticket"), False
+        if not number:  # one that was made just before ae was ended, or before an answer got lost, is found again
+            number, fresh = _new(tracker, its["content"]["epic"], item, True)
+        if not fresh:
+            _into(tracker, its["content"]["epic"], number)
+        store.plan_made(plan, tickets={item["id"]: number}, own=item["id"])
+        store.record_decided(its["conversation"], f"Added ticket {number} to the stream: {item['title']}",
+                             item.get("why") or "The lead added it while the stream ran.",
+                             f"Close ticket {number}, and stop its work if it has begun.", its["stream"])
+        done.append({**item, "ticket": number})
+    if done:
+        looking.look(store, its["project"], tracker)
+    return done
+
+
 def _title(outcome: str) -> str:
     title = outcome.rstrip(".")
     return title if len(title) <= LONGEST_TITLE else f"{title[:LONGEST_TITLE].rsplit(' ', 1)[0]}…"

@@ -422,6 +422,17 @@ STEPS: tuple[tuple[str, ...], ...] = (
     (
         # Work merges by itself now, with no switch. What was asked about a merge before that stays the owner's to answer.
         """UPDATE decision SET outcome = json_set(coalesce(outcome, '{}'), '$.waits', json('true')) WHERE kind = 'merge' AND state = 'open'""",
+        # What was added or decided without the owner, with what it takes to undo it.
+        """CREATE TABLE decided (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL REFERENCES project (id),
+            stream TEXT REFERENCES stream (id),
+            what TEXT NOT NULL,
+            why TEXT NOT NULL,
+            back TEXT NOT NULL,
+            made TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        )""",
     ),
 )
 

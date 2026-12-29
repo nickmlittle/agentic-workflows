@@ -132,7 +132,11 @@ class Desk:
                  }, "name", "changes"), self._propose, "proposes", "name"),
             Tool("plan", "The plan of a stream, while you talk it through: the outcome, a rough time, what's agreed, its tickets and what's still open. "
                  "Give only what's new or changes, and ae keeps the rest. It answers with the whole plan. Once there's an outcome, a time and a ticket, "
-                 "the owner sees it with “Agree and start”. With nothing given, it only shows the plan.",
+                 "the owner sees it with “Agree and start”. With nothing given, it shows the plan.\n"
+                 "After their yes the stream goes on without them: a ticket that you add is made and started, without asking, "
+                 "unless the outcome changes, all of it takes over a quarter and at least an hour more than they agreed to, or "
+                 "the ticket costs money or can't be undone. Say the new total of `hours` with every ticket that you add, and "
+                 "mark those two kinds. What you decide for them that they'd want to know, put in `decided`.",
                  _object({
                      "outcome": {"type": "string", "description": "What they'll have, in one sentence"},
                      "hours": {"type": "number", "description": "Roughly how long all of it takes, in hours"},
@@ -142,12 +146,19 @@ class Desk:
                                      "title": TEXT, "text": {"type": "string", "description": "For a new one: the whole text"},
                                      "type": {"type": "string", "enum": [one for one in tickets.TYPES if one != stream_rules.EPIC]},
                                      "waits": {"type": "array", "items": TEXT, "description": "The open points that it can't start without"},
+                                     "why": {"type": "string", "description": "For one that you add after their yes: why, in a sentence"},
+                                     "costs_money": {"type": "boolean", "description": "Doing it costs money"},
+                                     "cant_be_undone": {"type": "boolean", "description": "What it does can't be taken back"},
                                  })},
                      "open": {"type": "array", "items": TEXT, "description": "What isn't decided yet, each in a line"},
                      "agreed": {"type": "array", "description": "Only what the owner decided", "items": _object(POINT, "what")},
                      "settled": {"type": "array", "description": "Open points that they decided since",
                                  "items": _object({"open": {"type": "string", "description": "Its id in the plan"}, **POINT}, "open", "what")},
                      "drop": {"type": "array", "items": TEXT, "description": "The ids of tickets and open points to take out"},
+                     "decided": {"type": "array", "description": "What you decided without the owner, which goes on record",
+                                 "items": _object({"what": TEXT, "why": {"type": "string", "description": "In a sentence"},
+                                                   "back": {"type": "string", "description": "What it takes to undo it"}},
+                                                  "what", "why", "back")},
                      "change": {"type": "array", "description": "What would go against something agreed. It isn't changed: the owner is asked",
                                 "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
                                                   "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},
@@ -424,23 +435,44 @@ class Desk:
         its = None if another else self._store.plan_in(self._conversation, plan, epic)
         if again:
             return self._make_again(its)
+        decided = [planning.decided(one) for one in given.pop("decided", None) or () if isinstance(one, Mapping)]
         if not given:
+            noted = self._note(decided, its)
             if not its:
-                return "There's no plan in this talk yet."
-            return self._planned(its)
+                return noted or "There's no plan in this talk yet."
+            added = self._add_own(its)
+            return "\n".join(filter(None, [noted, self._planned(self._store.plan(its["id"])), added]))
         if given.get("tickets"):
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
         agreed = its and its["content"]["agreed"]
         changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another,
                                           advice=self._on_the_change(its, given))
-        told = self._planned(changed)
+        noted, added = self._note(decided, changed), self._add_own(changed)
+        told = "\n".join(filter(None, [noted, self._planned(self._store.plan(changed["id"])), added]))
         if changed["stream"] and changed["content"]["agreed"] != agreed:
             try:
                 service_planning.write_agreed(self._store, tickets_of(self._project), changed["id"])
             except AeError as error:
                 told += f"\nThe epic's text couldn't be brought up to date: {error}"
         return told
+
+    def _note(self, decided: list[Row], plan: Row | None) -> str:
+        """What the lead decided by itself goes on record."""
+        for one in decided:
+            self._store.record_decided(self._conversation, **one, stream=plan and plan["stream"])
+        return "On record, as decided without them." if decided else ""
+
+    def _add_own(self, plan: Row) -> str:
+        if not plan["stream"]:
+            return ""
+        try:
+            added = service_planning.add(self._store, tickets_of(self._project), plan["id"])
+        except AeError as error:
+            return f"ae couldn't add all of the new tickets to the stream: {error} It tries again at your next `plan`."
+        if not added:
+            return ""
+        return f"ae added {', '.join(one['ticket'] for one in added)} to the stream without asking, and it's on record."
 
     def _on_the_change(self, plan: Row | None, given: Given) -> Row | None:
         """What's recommended on a change to what's agreed, which the owner is about to be asked about."""
