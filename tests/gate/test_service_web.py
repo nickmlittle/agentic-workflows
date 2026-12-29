@@ -200,6 +200,7 @@ EVERY_REQUEST = [
     ("POST", "shelve", {"project": "{project}", "id": "kept:{chat}:Beds", "archived": True}),
     ("GET", "health?project={project}", None),
     ("GET", "worktrees?project={project}", None),
+    ("POST", "clear", {"project": "{project}", "ids": []}),
     ("POST", "test_limit", {"project": "{project}", "seconds": 60}),
     ("POST", "design_opened", {"set": "{set}", "key": "A", "opened": False, "words": "Oh"}),
 ]

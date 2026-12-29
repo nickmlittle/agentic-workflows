@@ -69,6 +69,35 @@ class Clearing:
         rows.sort(key=lambda one: (bool(one["why"]), not one["ticked"], one["changed"]))
         return {"worktrees": rows, "problems": problems}
 
+    def clear(self, project: str, ids: list[str]) -> Row:
+        """Clear these. Each is looked at again first, and stays if anything about it is different."""
+        with self._lock:
+            shown = self._shown.get(project, {})
+            if any(id not in shown for id in ids):
+                raise AeError("This list is an older one, so nothing was cleared.", "Look at the new one.")
+            gone, stuck, notes = [], [], []
+            for id in dict.fromkeys(ids):
+                one = shown.pop(id)  # it was looked at for this once
+                name = one.found.tree.folder.name
+                try:
+                    done = self._clear(one)
+                except (AeError, OSError, Stopped) as error:
+                    why = f"{error} {getattr(error, 'next_step', '') or ''}".strip()
+                    stuck.append({"name": name, "why": why or "ae is stopping."})
+                    continue
+                gone += [{"name": name, "branch": went} for _, went in done.gone]
+                stuck += [{"name": name, "why": why} for _, why in done.stuck]
+                notes += done.notes
+            return {"gone": gone, "stuck": stuck, "notes": notes}
+
+    def _clear(self, one: tidying.Listed) -> tidying.Deleted:
+        with self._runner.alone_in(one.found.tree.main):
+            _is_safe_to_look_at(one.found.tree)
+            why = self._why_not(replace(one, agents=tidying._doing_in(one.found)))
+            if why:
+                raise AeError(why)
+            return tidying.delete([one], lambda line: None)
+
     def _mains(self, project: str) -> list[Path]:
         about = with_folders([self._store.project(project)])[0][0]
         mains = (shut.main_of(Path(one["path"])) for one in about["folders"] if one["repository"])

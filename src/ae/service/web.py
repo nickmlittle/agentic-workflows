@@ -102,6 +102,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "network": ({"task": TEXT, "on": SWITCH}, {}),
     "use": ({"task": TEXT, "role": TEXT, "tool": TEXT}, {"model": TEXT, "effort": TEXT}),
     "shelve": ({"project": TEXT, "id": TEXT, "archived": SWITCH}, {}),
+    "clear": ({"project": TEXT, "ids": TEXTS}, {}),
     "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
 }
@@ -308,6 +309,10 @@ class Requests:
 
     def worktrees(self, project: str) -> dict:
         return self._clearing().of(project)
+
+    def clear(self, project: str, ids: list[str]) -> dict:
+        """The owner's press on what they ticked. Nothing else in ae clears one from here."""
+        return self._clearing().clear(project, ids)
 
     def _clearing(self) -> Any:
         from ae.service.clearing import Clearing  # it needs what's in this package, and that needs this

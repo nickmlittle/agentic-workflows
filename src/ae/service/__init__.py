@@ -6,7 +6,7 @@ no agents: whoever does gives it a `Runner`.
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -74,6 +74,10 @@ class Runner:
     def switch_off(self, project: str) -> None:
         """Nothing is built there any more, and what goes on is stopped. All that's there stays."""
         raise AeError("No agent works here.")
+
+    def alone_in(self, main: Path) -> AbstractContextManager[None]:
+        """Nobody else changes the branches and worktrees of the repo with this main checkout meanwhile."""
+        return nullcontext()
 
     # For one piece of work, by its id. What the owner does to its worker's conversation is above.
 
