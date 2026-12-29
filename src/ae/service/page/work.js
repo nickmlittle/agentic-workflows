@@ -199,7 +199,8 @@ function whoDoes(decision, open) {
   const rows = work.whoDoes(decision.about.workflow);
   return h('ul', { class: 'who' }, rows.map((row) => pickTool(decision, row, open, row.role !== 'builder' && row.tool === rows[0].tool)));
 }
-const whatWas = ({ agreed }) => [agreed.changed && h('p', { class: 'prose' }, h('b', {}, 'Changed: '), agreed.changed), sec('What you\'ll have', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), !agreed.checks && h('p', { class: 'prose bad' }, 'This project has no checks, so ae can\'t check the work itself. Only the reviewers look at it.')];
+const NO_CHECKS = 'This project has no checks, so ae can\'t check the work itself. Only the reviewers look at it.';
+const whatWas = ({ agreed }) => [agreed.changed && h('p', { class: 'prose' }, h('b', {}, 'Changed: '), agreed.changed), sec('What you\'ll have', prose(agreed.what)), sec('It\'s right when', bullets(agreed.right)), agreed.know && sec('Worth knowing', prose(agreed.know)), !agreed.checks && h('p', { class: 'prose bad' }, NO_CHECKS)];
 const theRest = (key, { agreed }, branch) => opens(`${key}rest`, agreed.not?.length ? 'What\'s left out, and where it goes' : 'Where it goes, and what ae checks', 'Show', h('div', { class: 'brief' }, agreed.not?.length > 0 && h('section', {}, h('h3', {}, 'Not in it'), bullets(agreed.not)),
   h('section', {}, h('h3', {}, 'Where it goes'), h('p', {}, 'Built on a branch of its own', branch && [', ', h('code', {}, branch)], `. It goes into ${agreed.into} ${agreed.lands === 'github' ? 'on GitHub' : 'on this laptop'}, and only after your yes.`)),
   agreed.setup && h('section', {}, h('h3', {}, 'What gets a fresh copy ready'), h('p', {}, h('code', {}, agreed.setup))),
@@ -209,13 +210,15 @@ function whoFolded(decision, missing) {
   if (missing && !ui.opened.has(`${key}!`)) { ui.opened.add(key); ui.opened.add(`${key}!`); }
   return h('section', { class: 'sec' }, h('h4', {}, 'Who does it'), opens(key, missing ? h('span', { class: 'bad' }, `${work.toolName(missing.tool)} isn't on this laptop, so it can't ${missing.role === 'builder' ? 'build' : 'review'}. Choose who does.`) : work.whoLine(decision.about.workflow), 'Choose', h('div', {}, whoDoes(decision, true), h('p', { class: 'muted' }, 'The stages: build, first review, fix, second review, final fixes, done. Both reviews always run.'))));
 }
+/** The AI tools that nothing holds in its folder here, of those that would do any of these. */
+const freeIn = (decisions) => [...new Set(decisions.flatMap((one) => work.whoDoes(one.about.workflow)).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
+const drawFree = (free) => free.map((one) => h('p', { class: 'prose' }, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`));
 /** What the workers may reach. Only said when it can't be held to: that it stays in its folder. */
 function limits(decision, open, on = Boolean(decision.about.agreed.network)) {
   const rips = page.rips(decision.project);
-  const free = [...new Set(work.whoDoes(decision.about.workflow).map((one) => one.tool))].map((tool) => tools.find((one) => one.name === tool)).filter((one) => one?.there && one.not_held);
   const flip = async (e) => { if (!await page.tell('network', { task: decision.task, on: e.target.checked })) page.changed(true); };
   return [rips ? h('p', { class: 'muted' }, 'They may use the network, as you let her rip here.') : open ? h('div', { class: 'changes net' }, h('label', {}, h('input', { type: 'checkbox', checked: on, 'data-f': `${decision.task}net`, onchange: flip }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', { class: 'what' }, h('b', {}, 'They may use the network'), h('span', { class: 'muted' }, on ? ' · on, for everyone who works on this' : ' · off, as nothing here needs it')))) : h('p', { class: 'muted' }, on ? 'They may use the network.' : 'They can\'t use the network.'),
-    free.map((one) => h('p', { class: 'prose' }, `On this laptop, ae can't hold ${one.label} inside its folder. It's told to stay there, but nothing stops it.`))];
+    drawFree(freeIn([decision]))];
 }
 function drawPropose(decision) {
   const missing = work.whoDoes(decision.about.workflow).find((row) => gone(row.tool)), key = work.keyOf(decision), { START } = work, yes = (words = '') => page.answer(decision, [START.yes.id], words);
@@ -235,7 +238,9 @@ function drawTogether(all) {
   const name = missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : !these.length ? 'Nothing is ticked' : these.length === all.length ? `Start ${all.length === 2 ? 'both' : `all ${all.length}`}` : `Start ${these.length}, leave ${all.length - these.length}`;
   return h('div', { class: 'ask', role: 'group', 'aria-label': headOfAll(all) }, marked('●', 'you', h('h3', {}, headOfAll(all)), h('div', { class: 'body' },
     h('ul', { class: 'changes' }, all.map((one) => h('li', { class: on.has(one.task) ? '' : 'off' }, page.tickBox(box, one.task, h('b', {}, one.about.title), ` ticket ${one.about.ticket}`),
+      one.about.agreed.know && h('div', { class: 'rest' }, h('b', {}, 'Worth knowing: '), one.about.agreed.know),
       h('div', { class: 'rest' }, opens(`${one.task}one`, work.firstLines(one.about.agreed.what).text.split('\n')[0].replace(/^[-*] /, ''), 'What exactly', h('div', { class: 'each' }, whatWas(one.about), h('div', {}, whoFolded(one, work.whoDoes(one.about.workflow).find((row) => gone(row.tool))), limits(one, true)), theRest(one.task, one.about))))))),
+    all.some((one) => !one.about.agreed.checks) && h('p', { class: 'prose bad' }, NO_CHECKS), drawFree(freeIn(all)), // before their yes, and not only once it's opened
     h('div', { class: 'do' }, button(name, () => start(these), 'solid yes', { disabled: Boolean(!these.length || missing || ui.down), 'data-f': `${box.id}yes` }), button('None of them', () => start([]), 'solid', { disabled: Boolean(ui.down) })),
     h('p', { class: 'muted' }, `They go side by side, as many at once as your settings allow. ${rips ? 'You let her rip here, so each is merged by itself if all is fine.' : 'Merging is asked separately, for each.'}`))));
 }

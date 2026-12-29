@@ -103,6 +103,17 @@ def test_all_of_them_start_with_one_press_and_what_is_not_ticked_is_left():
     assert left == [["t1-q-work-open", ["yes"]], ["t2-q-work-open", ["no"]], ["t3-q-work-open", ["yes"]]]
 
 
+def test_what_they_should_know_before_a_yes_is_there_without_opening_anything():
+    works = three()
+    works[1]["decisions"][0]["about"]["agreed"] = {**AGREED, "know": "It costs money.", "checks": ""}
+    [rows, whole] = seen("""
+        out.push($$('view').querySelectorAll('.rest').map((one) => one.textContent).filter((one) => one.startsWith('Worth knowing')));
+        out.push($$('view').querySelector('.ask').querySelector('.body').childNodes.map((one) => one.textContent));
+    """, *works, at="#inbox")
+    assert rows == ["Worth knowing: It costs money."]
+    assert any(one.startswith("This project has no checks") for one in whole)
+
+
 def test_work_that_began_on_their_words_says_so_and_one_press_stops_it():
     [words, held] = seen("""
         out.push($$('view').textContent);
