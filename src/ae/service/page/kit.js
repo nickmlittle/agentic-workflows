@@ -5,8 +5,9 @@ import * as rules from './rules.js';
 export const $ = (id) => document.getElementById(id);
 export const small = matchMedia('(max-width: 699px)');
 
-/* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox, `design` what's tried */
-export const ui = { view: '', desk: null, design: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
+/* What only this page knows. `view` is the conversation on screen, `desk` the work or the inbox, `design` what's tried,
+   `settings` the part of the settings that's open */
+export const ui = { view: '', desk: null, design: null, settings: null, visit: new Set(), whint: '', ending: false, follow: true, stuck: true, news: 0, placed: '', opened: new Set(), hint: '', down: '', trying: '', ready: false, adding: false, panel: '', other: '', typed: '', folders: [], ticked: new Map(), shown: new Map(), own: {} };
 
 export const remembered = (name, usual) => { try { return JSON.parse(localStorage.getItem(name)) || usual; } catch { return usual; } };
 export const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* a private window: it forgets */ } };
