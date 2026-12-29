@@ -17,6 +17,7 @@ from ae.rules import plainly, reading, worker
 
 MOST = 5_000  # files and folders that ae goes through before a search
 # Where a system keeps keys, besides what's in the home folder, and where a Mac has the whole disk by another name.
+KEYS = ("/Library/Keychains", "/private/var/db/dslocal", "/private/etc/ssh")
 SYSTEMS = ("/etc", "/private/etc", "/Library/Keychains", "/System", "/.vol")
 
 
@@ -74,6 +75,25 @@ def may_read(asks: sessions.Asks, folders: Sequence[str], built_in: Sequence[str
     if not alone and any(_is_built_in(Path(path), built_in) for one in zip(named, found) for path in (one[0], one[1].place)):
         return Answer(reading.ASK)
     return Answer(reading.YES, found[0].place if alone else "")
+
+
+def shut_anywhere(path: Path, ours: Iterable[Path]) -> str:
+    """The name of what's shut on the way to this real place, for a lead that may read everywhere. Empty if nothing is.
+
+    In the project, `ours`, its session keeps the shut files itself. Raises if it can't be told.
+    """
+    home = Path.home()
+    apart = [settings.config_dir(), settings.data_dir(), *map(Path, (*KEYS, "/.vol")),
+             *(home / name for name in (*worker.SIGN_INS, *worker.REMEMBERS))]
+    ours = [one.resolve() for one in ours]
+    if any(one in (path, *path.parents) for one in ours):
+        return ""
+    there = _on_disk(path)
+    for one in apart:
+        real = one.resolve()
+        if real in (path, *path.parents) or one in (path, *path.parents) or one.exists() and _on_disk(one)[0] in there:
+            return path.name
+    return reading.shut(path.parts[1:])
 
 
 def _is_built_in(path: Path, worktrees: Sequence[str]) -> bool:

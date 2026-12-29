@@ -26,7 +26,7 @@ from ae.rules import commands, decisions, going, switch, workflow
 from ae.service import Runner, building, changed, checks, copies, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
-from ae.service.merging import Merging
+from ae.service.merging import MainNow, Merging
 from ae.service.store import Store, _now
 from ae.service.times import FAILED, FINISHED, LIMIT, OTHER_WORK, timed
 from ae.service.trying import Trials
@@ -34,6 +34,7 @@ from ae.service.trying import Trials
 Row = dict[str, Any]
 
 TICKET_AGAIN = 15 * 60  # seconds, after a ticket couldn't be changed
+MAIN_AGAIN = 10 * 60  # seconds, before ae looks again whether main is still broken
 NUMBER_AGAIN = 2.0  # seconds. While work waits for a place, the owner may have changed how many there are
 YOU_STOPPED_IT = going.STOPPED_BY_OWNER
 OPEN, ANSWERED = "open", "answered"
@@ -55,6 +56,7 @@ class Lane:
         self.doing = ""  # what ae does itself, in words
         self.ready_at = 0.0  # when a limit is over
         self.ticket_at = 0.0  # when to try its ticket again
+        self.main_at = 0.0  # when to look again whether main is still broken
         self.could_not = ""  # what it's held for, if ae itself couldn't go on
         self.touches: str | None = None  # what its ticket says that it changes, once that was needed
         # Only `Works._deciding` changes these.
@@ -324,7 +326,7 @@ class Works:
                 self._send(self._lane(task))
 
     def _patience(self) -> float | None:
-        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at) if at]
+        waits = [at - self.clock() for lane in self._all_lanes() for at in (lane.ready_at, lane.ticket_at, lane.main_at) if at]
         waits += [NUMBER_AGAIN] if self._waits_for_a_place() else []
         return max(0.05, min(waits)) if waits else None
 
@@ -336,7 +338,7 @@ class Works:
         """Work that waited for a time which has come. That needs no other reminder."""
         found = set()
         for lane in self._all_lanes():
-            for kept in ("ready_at", "ticket_at"):
+            for kept in ("ready_at", "ticket_at", "main_at"):
                 if 0 < getattr(lane, kept) <= self.clock():
                     setattr(lane, kept, 0)
                     found.add(lane.task)
@@ -540,7 +542,7 @@ class Works:
             return False
         if not going.has_begun(work) and self._proposed(work):
             return True
-        if self._as_chosen(lane, work):
+        if self._as_chosen(lane, work) or self._need_not_ask(lane, work):
             return True
         self._know_touches(lane, work)
         turn, work = self._decide(lane, begins=True)
@@ -593,7 +595,7 @@ class Works:
             workflow.START: lambda work: self._start(lane, work), workflow.SKIP_IT: lambda work: self.store.skip(task, now.stage),
             workflow.LOOK_AT_IT: lambda work: merging.look(task),
             workflow.CHECK: lambda work: merging.check(task), workflow.READ: self._read,
-            workflow.FINISH: self._finish, workflow.ADD_ROUND: lambda work: self.store.another_round(task),
+            workflow.FINISH: self._finish, workflow.ADD_ROUND: lambda work: self._add_round(lane, work),
             workflow.RUNNING: lambda work: self._running(lane, work),
         }[now.do]
         try:
@@ -629,6 +631,50 @@ class Works:
             return True
         # No agent comes after this by itself, such as when they skipped the one that they said it to.
         return self.store.ask_about(lane.task, decisions.MERGE, also=_unheard(self._not_heard(work)[0]))
+
+    def _add_round(self, lane: Lane, work: workflow.Work) -> Any:
+        """What's new on main comes in before a last look, as a repair for that would need another one."""
+        if workflow.why_not_repair(work) and not workflow.why_not_look(work) and self._merging(lane).catch_up(lane.task):
+            return True
+        try:
+            return self.store.another_round(lane.task)
+        except AeError:
+            now = self.store.work(lane.task)
+            if work.rips and not now.rips and workflow.why_not_repair(now):
+                return True  # it was turned off just now, so they're asked
+            raise
+
+    # Merging by itself, while the owner lets her rip. What the records say of that is in `workflow.why_not_by_itself`.
+
+    def _in_the_way(self, lane: Lane, work: workflow.Work) -> tuple[str, tuple[str, ...]]:
+        """What they have to know before this merges, so that they're asked after all. And what else failed on main."""
+        if unheard := _unheard(self._not_heard(work)[0]):
+            return unheard, ()
+        try:
+            now = self._merging(lane).how_main_is(lane.task)
+        except checks.Stopped:
+            raise
+        except AeError as error:
+            now = MainNow(f"ae can't tell whether {work.task['agreed']['into']} is broken. {error}")
+        if now.broken:
+            with self._new:  # it may sleep by now, without a time to wait for
+                lane.main_at = self.clock() + MAIN_AGAIN
+                self._new.notify_all()
+            return f"{now.broken} So it doesn't merge by itself. ae looks again every {MAIN_AGAIN // 60} minutes.", ()
+        return "", now.red
+
+    def _need_not_ask(self, lane: Lane, work: workflow.Work) -> bool:
+        """An open question about a merge that goes by itself by now, since main is fine again."""
+        asked = "" if lane.main_at else workflow.needs_no_answer(work)
+        if not asked:
+            return False
+        why, _ = self._in_the_way(lane, work)
+        if why and why in self.store.decision(asked)["question"]:
+            return False
+        now = self.store.withdraw(asked, "ae asks again, with more to know." if why else "It goes on by itself, as you let her rip.")
+        if why and now["state"] == "withdrawn":  # or they just answered it
+            self.store.ask_about(lane.task, decisions.MERGE, also=why)
+        return True
 
     def _ask_what_to_do(self, work: workflow.Work) -> bool:
         if not workflow.why_not_ask(work, decisions.HELD):
@@ -758,7 +804,24 @@ class Works:
     def _start(self, lane: Lane, work: workflow.Work) -> Any:
         task, stage, merging = lane.task, work.stage, self._merging(lane)
         if stage["plan"]["role"] == workflow.AE:
-            return merging.look_for_secrets(task) or merging.merge(task) or True
+            if merging.look_for_secrets(task):
+                return True
+            red: tuple[str, ...] = ()
+            if workflow.goes_by_itself(work):
+                if merging.catch_up(task):
+                    return True
+                why, red = self._in_the_way(lane, work)
+                if why:
+                    return self.store.ask_about(task, decisions.MERGE, also=why)
+            try:
+                return (merging.merge(task, red) if red else merging.merge(task)) or True
+            except checks.Stopped:
+                raise
+            except AeError:
+                now = self.store.work(task)
+                if workflow.goes_by_itself(work) and not now.going and not workflow.goes_by_itself(now):
+                    return True  # it was turned off just before it began, so they're asked
+                raise
         before = self._goes_on_from(work)
         waiting, answers = self._not_heard(work)
         more = [*(going.told_by_owner(one["text"]) for one in waiting), *(_answer_told(one) for one in answers)]
@@ -784,7 +847,7 @@ class Works:
         return workers.Job(
             role=plan["role"], name=f"{work.task['branch']}-{'-'.join(work.stage['name'].split())}",
             folder=copy.folder if copy else Path(work.task["worktree"]), asked=asked, tool=plan["tool"], model=plan["model"],
-            effort=plan["effort"], network=workflow.may_use_network(work),
+            effort=plan["effort"], network=workflow.may_use_network(self.store.work(work.task["id"])),
             session=attempt["sessions"][-1] if attempt["sessions"] else "",
             standing=[*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"],
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
@@ -1173,7 +1236,7 @@ class Team(Runner):
         self.leads.retry(decision, part)
 
     def building(self, project: str) -> Row:
-        return building.seen(self.store.project(project))
+        return {**building.seen(self.store.project(project)), "lead_held": self.leads.can_hold(project)}
 
     def anyway(self, decision: str) -> None:
         self.store.anyway(decision)
@@ -1181,6 +1244,11 @@ class Team(Runner):
 
     def switch_off(self, project: str) -> None:
         self.works.switch_off(project)
+
+    def let_rip(self, project: str, on: bool, seen: str = "") -> None:
+        self.store.let_rip(project, on, seen)
+        self.works.wake()
+        self.leads.let_rip(project)
 
     def hold(self, task: str) -> None:
         self.works.hold(task)

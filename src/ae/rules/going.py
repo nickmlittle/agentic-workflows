@@ -234,6 +234,14 @@ def told_before(said: Sequence[tuple[str, str]]) -> str:
                    [f"At the {stage}: {words.strip()}" for stage, words in said])
 
 
+def _said_fixed(work: Work) -> str:
+    """What the last review found and the builder says is fixed. Nobody else saw that it is."""
+    before = [one for one in work.stages if one["place"] < work.stage["place"] and "review" in one["plan"]["shows"]]
+    found = [one for one in work.findings if before and one["stage"] == before[-1]["id"] and one["state"] == FIXED]
+    said = "\n".join(f"- ({one['weight']}{' at ' + one['place'] if one['place'] else ''}) {one['text']}" for one in found)
+    return f"\n\nThe builder says that these are fixed. Look whether each really is, and if not, report it again:\n\n{said}" if said else ""
+
+
 def told_by_owner(words: str) -> str:
     return f"The owner says: {words.strip()}"
 
@@ -241,7 +249,15 @@ def told_by_owner(words: str) -> str:
 def _what_to_do(work: Work, given: Mapping[str, Any]) -> str:
     into = given["agreed"]["into"]
     if work.stage["plan"]["role"] == worker.REVIEWER:
-        since = _main_of(work)
+        since, seen = _main_of(work), work.stage["plan"].get("looks")
+        if seen:
+            return (
+                f"Two people reviewed it before you, as it was in commit {seen}. Something changed since, and nobody but its "
+                f"builder saw that: `git diff {seen} {given['commit']}`. Review that, and what it does to the rest. If you find "
+                f"nothing, it's merged as it is. All of the work is in `git diff {since}...{given['commit']}`: "
+                f"what isn't in there came from {into}. You're new to it, so look for yourself."
+                f"{_said_fixed(work)}"
+            )
         return (
             f"Review it, as it is in commit {given['commit']}. What it changes is in "
             f"`git diff {since}...{given['commit']}`, and it's meant for {into}. You're new to it, so look for yourself."
@@ -461,7 +477,7 @@ def in_a_line(work: Work) -> str:
 def _now(work: Work) -> str:
     task = work.task
     if task["state"] == workflow.DONE:
-        return "done and merged"
+        return "done and merged" + (". It merged by itself, as the owner let her rip" if workflow.merged_by_itself(work) else "")
     if task["state"] == workflow.DROPPED:
         return f"stopped. {task['why']}".strip()
     if not work.switch:

@@ -79,7 +79,8 @@ def test_only_these_wait_for_the_night_on_windows():
     marked = {path.name for path in Path(__file__).parent.glob("test_*.py")
               if path != Path(__file__) and "night_on_windows" in path.read_text(encoding="utf-8")}
     assert marked == {f"test_{name}.py" for name in (
-        "engine_guards", "finish_loses_nothing", "merging_guards", "page_permission", "page_to_agents", "tidying_loses_nothing", "trying_guards")}
+        "engine_guards", "finish_loses_nothing", "let_rip", "merges_by_itself", "merging_guards", "page_permission", "page_to_agents",
+        "tidying_loses_nothing", "trying_guards")}
 
 
 def test_what_fails_makes_its_job_fail():
