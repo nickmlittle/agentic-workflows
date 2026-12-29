@@ -9,6 +9,7 @@ import * as switches from './switch.js';
 import * as folders from './folders.js';
 import * as designs from './designs.js';
 import * as prototypes from './prototypes.js';
+import * as alerts from './alerts.js';
 import * as work from './work.js';
 
 const FIRST = 100; // entries of each conversation
@@ -82,10 +83,10 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); alerts.notice(); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
+      if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); alerts.notice(); }
     } catch (error) {
       if (mine !== round) return;
       ui.ready = false;
@@ -499,7 +500,7 @@ function changed(all) {
   $('app').dataset.view = current ? 'talk' : ui.desk ? ui.desk.what : ui.design ? 'trying' : 'home';
   $('talk').hidden = !current; $('desk').hidden = !ui.desk; $('trying').hidden = !ui.design;
   if (!current && drawn.size) { drawn = new Map(); $('log').replaceChildren(); } // the designs in it stop too
-  drawPlaces(every);
+  drawPlaces(every); alerts.draw();
   if (ui.desk) work.drawDesk(all);
   if (current) { work.drawStrip(current.id); drawDock(current); switches.drawPanel(current); folders.drawPanel(current); prototypes.drawPanel(current); drawLog(current, all); noteSeen(); }
   designs.follow(all);
@@ -594,6 +595,7 @@ after.toggled = () => { if (current) measure(); else work.toggled(); };
 folders.begin({ kept, tell, changed, homeless, say });
 designs.begin({ kept, go, goDesign, backTo: prototypes.backTo });
 prototypes.begin({ kept, tell, changed, goDesign, say });
+alerts.begin({ kept, entriesOf, go, goDesk, changed });
 switches.begin({ kept, tell, answer, send, changed });
 work.begin({ sigOfSwitch: (decision) => decision.kind === 'switch' && switches.sigOf(decision.project), kept, keep, talks, entriesOf, fetchPart, earlierOf, tell, answer, go, goDesk, noteAddress, changed, look, wrong, say, draw: (kind, it, p, its) => DRAW[kind](it, p, its) });
 work.wire();

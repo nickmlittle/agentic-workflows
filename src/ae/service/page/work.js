@@ -87,6 +87,8 @@ export function standing(conversation) {
 }
 /** Where what has begun there and isn't over is to land. */
 export const begunIn = (project) => [...works.values()].filter((one) => one.task.project === project && one.task.base && !work.over(one)).map((one) => one.task.agreed.lands);
+export const loaded = () => works;
+export const roleOf = (decision) => attemptOf(decision.conversation)?.role || '';
 export const goingOn = () => [...works.values()].some((one) => one.task.base && !work.over(one));
 
 /* ---- what waits for the owner, across projects. What's answered keeps its place until they leave ---- */
