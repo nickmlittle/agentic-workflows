@@ -16,6 +16,7 @@ from simulated_work import AGENTS, AGREED, switched_on
 
 from ae import service, settings
 from ae.errors import AeError
+from ae.rules.counting import Counting
 from ae.service import web
 
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
@@ -945,11 +946,17 @@ def test_how_far_the_tests_are_is_told_with_what_they_took_the_last_time(served,
     row = {**served.store.work(task).task, "worktree": str(tmp_path)}
     monkeypatch.setattr(checks, "running", lambda folder: checks.Now("make check", 42.0, "[3/9]") if folder == tmp_path else None)
     monkeypatch.setattr(served.store, "last_pass", lambda project, kind, command: (
-        {"data": {"seconds": 170.2, "said": "x" * 9_000 + "612 passed"}} if (project, kind, command) == (row["project"], "checks", "make check") else None))
+        {"data": {"seconds": 170.2, "said": "x" * 9_000 + "\n612 passed"}} if (project, kind, command) == (row["project"], "checks", "make check") else None))
     told = web.Requests(served.store, served.runner)._checks(row)
-    assert told["checking"] == {"seconds": 42.0, "said": "[3/9]"}
+    assert told["checking"] == {"seconds": 42.0, "said": "[3/9]", "count": None}
     assert told["last_checks"]["seconds"] == 170.2 and told["last_checks"]["said"].endswith("612 passed")
     assert len(told["last_checks"]["said"]) == checks.SHOWN
+
+    # How many have run is counted from the lines as they came, as their end alone doesn't say it.
+    counting = Counting()
+    counting.hear("[300/616]")
+    monkeypatch.setattr(checks, "running", lambda folder: checks.Now("make check", 42.0, "", counting))
+    assert web.Requests(served.store, served.runner)._checks(row)["checking"]["count"] == {"n": 300, "all": 616, "about": False}
 
     # What gets the worktree ready runs in there too, and isn't the tests.
     monkeypatch.setattr(checks, "running", lambda folder: checks.Now("make ready", 1.0, ""))

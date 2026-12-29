@@ -39,6 +39,8 @@ HERE = "127.0.0.1"
 WAIT = 20  # seconds, for something to change
 BIGGEST = 1_000_000  # bytes in a request
 LINGER = 1.0  # seconds, for one that's refused to stop sending
+# What a merge consists of, as its times are kept
+MERGE_PARTS = ("fetch", "setup", "main", "look at main", "push", "pull request", "github", "merge", "tidy")
 
 KINDS = {
     ".html": "text/html; charset=utf-8",
@@ -337,7 +339,19 @@ class Requests:
             "work": asdict(work), "worker_conversations": self.store.talks(id),
             "next": {"do": now.do, "stage": now.stage, "why": now.why}, "waits": workflow.why_it_waits(work),
             "doing": doing, "network": workflow.may_use_network(work), **self._checks(work.task),
+            "landing": self._landing(work),
         }
+
+    def _landing(self, work: workflow.Work) -> dict | None:
+        """How far its merge is, from the first look at main until it's tidied up. None before and after that."""
+        task, stage = work.task, work.stage or (work.stages[-1] if work.stages else None)
+        ends = task["state"] == workflow.DONE and not task["tidied"]
+        if not stage or not task["base"] or not ends and (task["state"] != workflow.GOING or stage["plan"]["role"] != workflow.AE):
+            return None
+        github = self.runner.on_github(task["id"])
+        before = max((one["ended"] for one in work.stages if one["id"] != stage["id"] and one["ended"]), default="")
+        return {"parts": [one for one in self.store.took(task["id"], MERGE_PARTS) if one["began"] >= before],
+                "github": {"passed": github[0], "all": github[1]} if github else None}
 
     def _checks(self, task: dict) -> dict:
         """How far the agreed checks are, if they run now, and what they took the last time they passed.
@@ -347,9 +361,12 @@ class Requests:
         command = task["agreed"]["checks"]
         now = checks.running(Path(task["worktree"])) if command and task["worktree"] else None
         last = self.store.last_pass(task["project"], workflow.CHECKS, command) if command else None
+        said = str(last["data"].get("said") or "") if last else ""
+        runs = now and now.command == command
+        far = now.counting.far(last["data"].get("tests") or () if last else (), said) if runs else None
         return {
-            "checking": {"seconds": now.seconds, "said": now.said} if now and now.command == command else None,
-            "last_checks": {"seconds": last["data"]["seconds"], "said": str(last["data"].get("said") or "")[-checks.SHOWN:]}
+            "checking": {"seconds": now.seconds, "said": now.said, "count": asdict(far) if far else None} if runs else None,
+            "last_checks": {"seconds": last["data"]["seconds"], "said": said[-checks.SHOWN:]}
             if last and "seconds" in last["data"] else None,
         }
 

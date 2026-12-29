@@ -65,11 +65,11 @@ def test_2_how_far_the_tests_are():
     shows only the time so far, and never a guess."""
     look = "out.push([under('tests after build'), step('tests after build').querySelectorAll('.bar').length, view.querySelector('.far').textContent]);"
     last = {"seconds": 170, "said": "612 passed"}
-    timed, counted, first = (screen(look, reading(checking=running(42, said), last_checks=before))[0] for said, before in (
+    timed, counted, first = (screen(look, reading(checking=running(42, said, before), last_checks=before))[0] for said, before in (
         ("", last), ("[300/616] <b>shop</b>", last), ("[300/616]", None)))
-    assert timed == ["0:42 of ~2:50", 1, "42 s so far. The last run took 2 min 50 s."]
-    assert counted == ["300 of 616", 1, "300 tests have run, in 42 s. There were 612 in the last run."]
-    assert first == ["0:42 so far", 0, "42 s so far. It's the first time that ae runs them here, so nobody knows how long they take."]
+    assert timed == ["0:42 of ~2:50", 1, "42 s so far. The last run took 2 min 50 s. It goes by time, as they don't say how many have run."]
+    assert counted == ["300 of 616", 1, "300 of 616 tests have run, in 42 s. Counted from what the tests print."]
+    assert first == ["0:42 so far", 0, "42 s so far. They don't say how many have run, and ae hasn't seen them pass here before. So nobody knows how long they take."]
 
 
 def test_3_every_finding_has_its_label_in_the_same_place_and_only_an_outline_once_it_is_fixed():
@@ -196,3 +196,52 @@ def test_an_answer_lets_the_pane_go_on_only_until_they_are_busy_again(busy):
     assert quiet == [1, "first review", ""]
     assert screen(f"{answer} {busy} await goesOn(2); out.push(on(), bar());", asks, *after) == [
         "build", "First review has begun. You're still here, as you were busy with this"]
+
+
+def part(kind, how="finished", seconds=2.0):
+    """A part of a merge, as `GET work` tells of it."""
+    return {"kind": kind, "how": how, "seconds": seconds, "began": "2026-03-01T10:16:00Z", "ended": None if how == "going" else "2026-03-01T10:16:02Z"}
+
+
+def merging(*parts, github=None, state="going", **more):
+    return {**work("done", [attempt("done", state=state, began="2026-03-01T10:15:30Z")],
+                   decisions=[question("merge", "answered", ["yes"], sha=SHA)], **more),
+            "landing": {"parts": list(parts), "github": github}, "waits": ""}
+
+
+STEPS = """out.push([under('done'), ...view.querySelectorAll('.landing li').map((one) => [one.querySelector('.ring') ? 'turns' : one.querySelector('.mark').textContent, one.children[1].textContent])]);"""
+
+
+def test_the_steps_of_the_merge_tick_as_it_goes_on():
+    got = screen(f"{STEPS} await goesOn(1); {STEPS} await goesOn(2); {STEPS}",
+                 merging(part("push"), part("pull request", "going", 1.0)),
+                 merging(part("push"), part("pull request"), part("github", "going", 130), github={"passed": 3, "all": 6}),
+                 merging(part("push"), part("pull request"), part("github", seconds=150), part("merge", "going", 1.0)))
+    waits, tidy = ["#", "Merge it into main: not started "], ["#", "Tidy up: not started "]
+    main = ["✓", "Bring in what's new on main: done, nothing new on main "]
+    assert got[0] == ["opening it on GitHub", main, ["turns", "Open the pull request: going on now for 1 s"],
+                      ["#", "Wait for GitHub's checks: not started "], waits, tidy]
+    assert got[1] == ["GitHub: 3 of 6", main, ["✓", "Open the pull request: done "],
+                      ["turns", "Wait for GitHub's checks: going on now, 3 of 6 passed for 2 min 10 s"], waits, tidy]
+    assert got[2][3:] == [["✓", "Wait for GitHub's checks: done 2 min 30 s"], ["turns", "Merge it into main: going on now for 1 s"], tidy]
+
+
+def test_without_a_count_from_github_it_says_none_and_what_was_cut_off_is_not_shown_as_going():
+    got = screen(STEPS, merging(part("push"), part("pull request"), part("github", "lost", 60), state="lost"))[0]
+    assert got[3][1].endswith(", cut off ") and "passed" not in got[3][1]
+    assert not [one for one in got[1:] if one[0] == "turns"]
+
+
+def test_tests_that_the_builder_runs_itself_are_named_with_how_long_and_without_a_count():
+    own = {"id": "e", "conversation": "c", "session": "s", "seq": 1, "kind": "activity", "state": "going", "text": "make check",
+           "data": {"what": "run", "tests": True}, "made": "NOW", "rev": 1}
+    one = work("build", [attempt("build", state="going")])
+    one["waits"] = ""
+    got = screen("""
+        answers.conversation = () => ({ conversation: { id: 'c', rev, seen: 0 }, entries: [{ ...shown_.entry, rev, made: new Date(Date.now() - 95_000).toISOString() }], more: false });
+        hears.then({ ...none(), rev: ++rev, tasks: [task()], attempts: [{ id: 'build-1', task: 't', stage: 'build', state: 'going', rev }],
+                     worker_conversations: [{ id: 'c', attempt: 'build-1', task: 't', rev, seen: 0 }],
+                     worker_entries: [{ ...shown_.entry, rev, made: new Date(Date.now() - 95_000).toISOString() }] }); await settle();
+        out.push([under('build'), view.querySelector('.own')?.closest('p').textContent, view.querySelectorAll('.far .bar').length]);
+    """, {**one, "entry": {**own, "place": 1}, "worker_conversations": [{"id": "c", "attempt": "build-1", "task": "t", "rev": 1, "seen": 0}]})[0]
+    assert got == ["tests, 1:35", " The builder runs tests itself, for 1 min 35 s. ae can't see how far those are.", 0]

@@ -71,6 +71,7 @@ class Job:
     session: str = ""  # the conversation to go on with
     copy_of: Path | None = None  # the worktree, for a reviewer whose folder is a copy: see `copies`
     python_path: Sequence[Path] = ()  # what has to be found in that copy, and not in the worktree
+    ticks: Callable[[Mapping[str, Any]], str] | None = None  # hears of each finding that a builder is done with
     standing: Sequence[str] = ()  # commands the owner has a standing yes for, as `ae.rules.commands` knows them
 
 
@@ -204,9 +205,14 @@ class Worker:
 
     def _run(self, temporary: Path) -> Outcome:
         job, tool = self.job, self._tool(self.job.tool)
-        start = _start(job, temporary, sessions.Tool(
+        gets = [sessions.Tool(
             "report", "Say what you did, once you're done. Then end your turn.", worker.form(job.role),
-            self._reports, "report", "summary"))
+            self._reports, "report", "summary")]
+        if job.ticks:
+            gets.append(sessions.Tool(
+                "tick", "Say that you're done with one of the findings you were given, right after you are. Then go on.",
+                worker.TICK, job.ticks, "ticks", "finding"))
+        start = _start(job, temporary, *gets)
         with self._lock:
             if self._ending:
                 return Outcome(self._ending, self._why, session=self._id)
@@ -328,7 +334,7 @@ class Worker:
 # What it starts with.
 
 
-def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
+def _start(job: Job, temporary: Path, *gets: sessions.Tool) -> sessions.Start:
     folder = job.folder.resolve()
     writes, keeps = _places(folder) if job.role == worker.BUILDER else ((), ())
     # Its folder, and for a reviewer in a copy also the worktree, where links in the copy lead.
@@ -360,7 +366,7 @@ def _start(job: Job, temporary: Path, report: sessions.Tool) -> sessions.Start:
     return sessions.Start(
         name=job.name, folder=folder, trusted=(folder,), model=job.model, effort=job.effort,
         permissions="ask",  # whatever the owner's settings say
-        instructions=worker.told(job.role, job.network, job.merges), tools=(report,),
+        instructions=worker.told(job.role, job.network, job.merges), tools=gets,
         limits=sessions.Limits(
             edits=job.role == worker.BUILDER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked),
         env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),

@@ -237,25 +237,62 @@ export function brokenIn(ran) {
   const names = (ran.data.said || '').split('\n').map((line) => /^\s*(?:[✗✖×]|not ok \d+(?: -)?|FAILED)\s+(\S.*?)\s*$/.exec(line)?.[1]).filter(Boolean);
   return [...new Set(names)];
 }
-/** A count that the tests print as they go on: "[300/616]", or numbered lines as in TAP. Other things count too, such as
- *  the steps of an install. So it only counts if it's about as many as there were `before`. */
-function counted(said, before) {
-  for (const line of before ? said.split('\n').reverse() : []) {
-    const [, n, all] = /[[(]\s*(\d+)\/(\d+)\s*[\])]/.exec(line) || /^(?:not )?ok (\d+)(?: - .*)?\s*$/.exec(line) || [];
-    if (n && (!all || (Number(n) <= Number(all) && all >= before / 2 && all <= before * 2))) return { n: Number(n), all: Number(all) || 0 };
-  }
-  return null;
-}
-/** How far ae's run of the tests is: by their own count, by what the last run took, or only the time so far. It's never
- *  a guess. `now` is when that's asked, by the clock that `asked` is from. */
+/** "4,433". */
+const number = (n) => n.toLocaleString('en-GB');
+const plus = (work, now) => ((now - work.asked) || 0) / 1000;
+/** How far ae's run of the tests is: by the count that ae made of what they print, by what the last run took, or only the
+ *  time so far. It's never a guess, and `by` says which of these it is. `now` is when that's asked, by the clock that `asked` is from. */
 export function far(work, now = work.asked) {
-  const { checking, last_checks: last } = work, gone = checking.seconds + ((now - work.asked) || 0) / 1000;
-  if (!last) return { part: null, short: `${tight(gone)} so far`, long: `${long(gone)} so far.`, by: 'It\'s the first time that ae runs them here, so nobody knows how long they take.' };
-  const before = counts({ passed: true, data: last })?.all || Number(/^[#ℹ] tests (\d+)\s*$/m.exec(last.said)?.[1]) || 0, ran = counted(checking.said, before), all = ran && (ran.all || before);
-  if (all) return { part: Math.min(1, ran.n / all), short: `${ran.n} of ${ran.all ? '' : '~'}${all}`, long: `${many(ran.n, 'test has', 'tests have')} run, in ${long(gone)}.`, by: `There were ${before} in the last run.` };
-  if (gone > last.seconds) return { part: 1, short: `${tight(gone)}, slow`, long: `${long(gone)} so far, which is longer than the last run.`, by: `That took ${long(last.seconds)}.` };
-  return { part: gone / last.seconds, short: `${tight(gone)} of ~${tight(last.seconds)}`, long: `${long(gone)} so far.`, by: `The last run took ${long(last.seconds)}.` };
+  const { checking: { count, seconds }, last_checks: last } = work, gone = seconds + plus(work, now);
+  if (count) return { part: count.all ? count.n / count.all : 0, short: `${number(count.n)} of ${count.about ? '~' : ''}${number(count.all)}`, long: `${number(count.n)} of ${count.about ? 'about ' : ''}${number(count.all)} tests have run, in ${long(gone)}.`, by: `Counted from what the tests print.${count.about ? ' How many there are is from the last run.' : ''}` };
+  if (!last) return { part: null, short: `${tight(gone)} so far`, long: `${long(gone)} so far.`, by: 'They don\'t say how many have run, and ae hasn\'t seen them pass here before. So nobody knows how long they take.' };
+  if (gone > last.seconds) return { part: 1, short: `${tight(gone)}, slow`, long: `${long(gone)} so far, which is longer than the last run.`, by: `That took ${long(last.seconds)}. It goes by time, as they don't say how many have run.` };
+  return { part: gone / last.seconds, short: `${tight(gone)} of ~${tight(last.seconds)}`, long: `${long(gone)} so far.`, by: `The last run took ${long(last.seconds)}. It goes by time, as they don't say how many have run.` };
 }
+
+/** Tests that an agent runs itself, by what's in its conversation: since when, or 0 if there are none now. How far they are can't be known. */
+export function ownTests(attempt, entries) {
+  const one = attempt?.state === 'going' && entries.findLast((each) => each.kind === 'activity' && each.state === 'going' && each.data.tests);
+  return one ? Date.parse(one.made) : 0;
+}
+
+/* ---- the merge, step by step. Each goes by what ae kept of it as it went, so it's the same after ae was started again ---- */
+const HOW = { going: 'going', finished: 'done', failed: 'failed' }; // all else was cut off
+const merges = (stage) => stage.plan.role === 'ae';
+/** Whether ae merges it, gets it ready for that or tidies up. No change says how far that is, so it has to be asked. */
+export const landingNow = (work) => (work.task.state === 'done' ? !work.task.tidied : work.task.state === 'going' && merges(current(work)) && work.next.do !== 'owner');
+/** The steps: [{ id, name, how, words, secs, short }]. `secs` is how long it took, or has taken when that was asked. */
+export function landingOf(work, { down = false } = {}) {
+  const { task, landing } = work, stage = work.stages.at(-1);
+  if (!landing || !merges(stage)) return [];
+  const last = work.attempts.findLast((one) => one.role === 'ae' && one.stage === stage.id), merged = task.state === 'done';
+  const attempt = last?.how === 'main moved on' ? null : last, going = attempt?.state === 'going', { github } = landing, list = [];
+  const find = (kinds, some = landing.parts) => some.findLast((one) => kinds.includes(one.kind)), mine = attempt ? landing.parts.filter((one) => one.began >= attempt.began) : [];
+  const how = (part) => (!part ? 'waiting' : part.how === 'going' && down ? 'halfway' : HOW[part.how] || 'halfway');
+  const add = (id, name, state, part, more = {}) => list.push({ id, name, how: state, secs: part && ['going', 'done'].includes(state) ? Math.max(0, part.seconds || 0) : null, words: '', short: name, ...more });
+  const { into } = task.agreed, onGithub = task.agreed.lands === 'github', { rips } = work, merge = find(['merge'], mine);
+
+  const main = !attempt && find(['fetch', 'setup', 'main']), brought = work.evidence.some((one) => one.kind === 'main' && one.passed);
+  add('main', `Bring in what's new on ${into}`, attempt || merged ? 'done' : main?.how === 'going' ? how(main) : 'waiting', attempt || merged ? null : main, { words: attempt || merged ? brought ? `all of ${into} is in it` : `nothing new on ${into}` : '', short: `bringing in ${into}` });
+  for (const one of work.stages) if (/^look /.test(one.name) && one.state !== 'skipped') add(one.name, 'One more look by a reviewer', isOver(one) ? 'done' : one.began ? 'going' : 'waiting', null);
+  const look = find(['look at main']);
+  if (look && (rips || byItself(work)) || rips && onGithub && !attempt) add('look at main', `Look whether ${into} is fine on GitHub`, how(look), look, { short: `looking at ${into}` });
+  if (!attempt && !rips && !saidYes(work) && !merged) { add('yes', 'Ask you', 'waiting', null); return list; }
+  const checks = find(['github'], mine);
+  if (onGithub) {
+    const push = find(['pull request'], mine) || find(['push'], mine);
+    add('pull request', 'Open the pull request', checks || merge || merged ? 'done' : push && going && how(push) === 'done' ? 'going' : how(push), checks || merge ? null : push, { short: 'opening it on GitHub' });
+    const count = github?.all && how(checks) === 'going' ? `${github.passed} of ${github.all}` : '';
+    add('github', 'Wait for GitHub\'s checks', merge || merged ? 'done' : how(checks), checks, { words: count && `${count} passed`, short: count ? `GitHub: ${count}` : 'GitHub\'s checks' });
+  }
+  const begun = !onGithub || how(checks) === 'done';
+  add('merge', `Merge it into ${into}`, merged ? 'done' : merge ? how(merge) : going && begun && !down && !(find(['look at main'], mine)?.how === 'going') ? 'going' : 'waiting', merge, { short: 'merging' });
+  const tidy = merged && find(['tidy']);
+  add('tidy', 'Tidy up', !merged ? 'waiting' : task.tidied === 'yes' ? 'done' : task.tidied === 'kept' ? 'skipped' : task.tidied ? 'failed' : down ? 'halfway' : 'going', tidy || null, { short: 'tidying up' });
+  return list;
+}
+/** How long a step of the merge took, or has taken by now. Empty if that isn't known. */
+export const lasted = (work, step, now = work.asked) => (step.secs === null ? '' : step.how === 'going' ? `for ${long(step.secs + plus(work, now))}` : step.secs >= 1 ? long(step.secs) : '');
 
 const builds = (stage) => stage.plan.role === 'builder';
 const stageOf = (work, id) => work.stages.find((one) => one.id === id);
@@ -332,14 +369,17 @@ export const spent = (work, stage) => triesOf(work, stage).reduce((sum, one) => 
 /** Whether whoever fixes what this review found is done, and only the tests aren't. */
 const handedIn = (work, stage) => { const now = current(work); return onlyTests(work) && answers(now) && reviewBefore(work, now) === stage; };
 /** The few words under a step's name: [words, how]. `at` is now. */
-export function under(work, step, { at = Date.now(), until, clock = () => '' } = {}) {
+export function under(work, step, { at = Date.now(), until, clock = () => '', tests = 0 } = {}) {
   const { how, stage } = step, fixed = { asks: ['Needs you', 'you'], stopped: ['Stopped'], cut: ['Stopped'], ended: ['Ended here'], refused: ['You said no'], limit: [until ? `Until ${until}` : 'Waits'], turn: ['Waits its turn'] }[how];
   if (fixed) return fixed;
   if (how === 'skipped') return [stage?.skipped_by ? 'skipped' : 'not needed'];
   if (how === 'waiting') return [step.kind === 'merge' ? (work.rips ? 'by itself' : 'asks you first') : stage && answers(stage) ? 'if needed' : ''];
   if (step.kind === 'tests') return how === 'going' ? [far(work, work.asked === undefined ? undefined : at).short] : how === 'failed' ? [`${counts(step.last)?.failed ? `${counts(step.last).failed} failed` : 'failed'}${step.fails > 1 ? `, ${step.fails} times` : ''}`, 'bad'] : [gave(step.last)];
-  if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : saidYes(work) ? 'going on' : 'getting ready'];
+  if (step.kind === 'merge') return [how === 'done' ? clock(Date.parse(work.task.ended || stage.ended)) : landingOf(work).find((one) => one.how === 'going')?.short || (saidYes(work) ? 'going on' : 'getting ready')];
   const tries = triesOf(work, stage), again = tries.length > 1 ? `, try ${tries.length}` : '';
+  if (how === 'going' && tests) return [`tests, ${tight(Math.max(0, at - tests) / 1000)}`];
+  const ticked = how === 'going' && answers(stage) ? toFix(work, stage) : [], done = ticked.filter((one) => tickOf(work, one)).length;
+  if (done) return [`says ${done} of ${ticked.length} done`];
   if (how === 'going') return [tries.length ? `${about(Math.max(0, at - Date.parse(tries.at(-1).began)) / 1000)}${again}` : 'starting'];
   if (reviews(stage)) { const found = findingsOf(work, stage).filter((one) => one.weight !== 'note'); return [!found.length ? 'nothing to fix' : found.some((one) => !cameOf(work, one).over) && !handedIn(work, stage) ? `${found.length} to fix` : `found ${found.length}`]; }
   return [`${about(spent(work, stage))}${again}`];
@@ -359,6 +399,12 @@ export const mended = (work, stage) => { const ran = gotBroken(work, stage); ret
 /* How serious something is. The word is always there, so that nobody needs the colour */
 const WEIGHTS = { 'must fix': ['Must fix', 'must'], 'should fix': ['Should fix', 'should'], note: ['Observation', ''] };
 export const weightOf = (weight) => WEIGHTS[weight] || [weight, ''];
+const toFix = (work, stage) => findingsOf(work, stage).filter((one) => one.weight !== 'note');
+/** What the builder said of a finding while it's still at the fix. It's only its word: nothing is settled by it. */
+export function tickOf(work, finding) {
+  const { ticked } = finding, by = ticked && finding.state === 'open' && work.attempts.find((one) => one.id === ticked.attempt);
+  return by && by.stage === current(work)?.id ? ticked : null;
+}
 /** What came of a finding: whether it's `over`, and that in words. That something was fixed is what the builder says. */
 export function cameOf(work, finding) {
   const by = work.attempts.find((one) => one.id === finding.settled_by), its = by && stageOf(work, by.stage);
@@ -369,6 +415,8 @@ export function cameOf(work, finding) {
     return { over: true, head: 'Fixed', text: [finding.came, read && `The ${read} has read it since.`].filter(Boolean).join(' ') };
   }
   if (finding.state === 'left') return { over: true, head: 'Left as it is', text: finding.came };
+  const tick = tickOf(work, finding);
+  if (tick) return { over: false, head: '', text: `The builder says that ${tick.state === 'fixed' ? 'it\'s fixed' : 'it leaves this as it is'}. ${tick.came}`.trim() };
   const now = current(work), at = answers(now) && !isOver(now) && triesOf(work, now).length && reviewBefore(work, now)?.id === finding.stage;
   return { over: false, head: '', text: finding.weight === 'note' ? 'Too small to have it fixed.' : at ? (triesOf(work, now).at(-1).state === 'finished' ? 'The builder is done. What came of it is shown after the tests.' : 'The builder is at it now.') : 'Nothing has been done about it yet.' };
 }
