@@ -245,3 +245,32 @@ def test_tests_that_the_builder_runs_itself_are_named_with_how_long_and_without_
         out.push([under('build'), view.querySelector('.own')?.closest('p').textContent, view.querySelectorAll('.far .bar').length]);
     """, {**one, "entry": {**own, "place": 1}, "worker_conversations": [{"id": "c", "attempt": "build-1", "task": "t", "rev": 1, "seen": 0}]})[0]
     assert got == ["tests, 1:35", " The builder runs tests itself, for 1 min 35 s. ae can't see how far those are.", 0]
+
+
+# A question of the builder's is in view, with its answers
+
+
+ASKED = {**question("permission"), "options": [{"id": "yes", "label": "Yes"}, {"id": "always", "label": "Always"}, {"id": "no", "label": "No"}], "question": "May it?", "about": {"command": "ls"}, "pick": [], "many": False, "context": "", "rev": 1}
+ASKING = work("build", [attempt("build", state="going")], decisions=[ASKED], do="owner")
+
+
+def test_the_steps_fold_only_while_the_step_on_screen_asks_something():
+    got = screen("const asks = () => $$('desk').attrs['data-asks']; out.push(asks()); await goesOn(1); out.push(asks()); await go('first review'); out.push(asks()); await go('build'); out.push(asks()); await goesOn(2); out.push(asks());", BUILDING, ASKING, {**BUILDING, "decisions": [{**ASKED, "rev": 9, "state": "answered", "choices": ["yes"]}]})
+    assert got == ["false", "true", "false", "true", "false"]
+
+
+@pytest.mark.parametrize("reads, stays", [("", False), ("view.scrollTop = 200; view.hears_scroll();", True)])
+def test_a_question_that_comes_is_in_view_unless_they_read_further_up(reads, stays):
+    """It's above what the builder did, and whoever follows that is at its end."""
+    got = screen(f"view.scrollHeight = 900; view.clientHeight = 300; view.scrollTop = 600; view.hears_scroll(); {reads} await goesOn(1); out.push(view.scrollTop); view.scrollTop = 40; await goesOn(1); out.push(view.scrollTop);", BUILDING, ASKING)
+    assert got == [200 if stays else 0, 40]  # only as it comes
+
+
+def test_no_says_how_many_answers_are_still_below_on_a_laptop_too():
+    got = screen("""
+        await goesOn(1); const rows = view.querySelectorAll('.opts button'), at = (i, bottom) => { rows[i].getBoundingClientRect = () => ({ top: bottom - 25, bottom }); };
+        at(0, 540); at(1, 700); at(2, 545); await goesOn(1); const more = view.querySelector('.further'); out.push(more.textContent, more.hidden);
+        at(0, 510); more.getBoundingClientRect = () => ({ height: 26 }); await goesOn(1); out.push(more.textContent); // that line itself lies over the first
+        at(0, 400); at(1, 425); at(2, 450); await goesOn(1); out.push(more.textContent, more.hidden);
+    """, BUILDING, ASKING)
+    assert got == ["2 more answers below", False, "2 more answers below", "", True]
