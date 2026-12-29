@@ -38,6 +38,9 @@ ANSWERS_WITHIN = 10  # seconds, to a message or an interrupt
 # Its reasons to ask that can be only about how a command is written. Any other is about what it does. It gives
 # none for some of those, but also none for what the owner's own settings say to ask about.
 AS_WRITTEN = re.compile(r"(This command requires approval|.*can't be checked before it runs)\.?|", re.DOTALL)
+NOBODY_ANSWERS = (
+    "That wasn't done. ae couldn't keep the question open for the owner after the turn ended, and nobody said no to it. "
+    "Go on without it, or say what you couldn't do and why.")
 LONGEST_REASON = 300  # letters. The page takes something much longer for output, and not for a refusal
 
 # Its tools: what each does, and what it's given that says so.
@@ -112,6 +115,7 @@ class ClaudeSession(Session):
         self._waiting: dict[str, asyncio.Future] = {}  # questions
         self._given: dict[str, Mapping[str, Any]] = {}  # what came with them
         self._looked: dict[str, shown.Held] = {}  # what each step of this turn could show, by its own id
+        self._helpers: dict[str, tuple[str, str]] = {}  # at work now: the step that started each, and what it's for
         self._shut: Sequence[Path] = ()  # what its rules keep shut from the start on
         self._message = ""  # the one it's writing
         self._writing: dict[str, list[str]] = {}  # message -> its texts that aren't whole yet
@@ -259,10 +263,10 @@ class ClaudeSession(Session):
 
     def _interrupt(self) -> None:
         with self._lock:
-            if not self._at_work:
+            if self._in_turn and not self._at_work:
                 self._interrupt_next = True
                 return
-            self._interrupted = True
+            self._interrupted = self._at_work  # without a turn, it's only for its helpers
         self._in_loop(self._client.interrupt())
 
     def _answer(self, asked: Asks, answer: Answer) -> None:
@@ -355,6 +359,8 @@ class ClaudeSession(Session):
         if looked.asks:  # which came as Claude Code's reason too
             own = str(given.get("description") or "") if question.detail == looked.asks else question.detail
             question = replace(question, note=looked.asks, detail=own)
+        if helper := getattr(context, "agent_id", None):
+            question = replace(question, helper=self._helpers.get(helper, ("", ""))[1])
         self._ask(question)
         try:
             return await waiting
@@ -428,7 +434,17 @@ class ClaudeSession(Session):
         elif isinstance(message, sdk.UserMessage):
             for block in message.content if isinstance(message.content, list) else []:
                 if isinstance(block, sdk.ToolResultBlock):
-                    self._did(block.tool_use_id, not block.is_error, _words(block.content))
+                    if not block.is_error and any(block.tool_use_id == step for step, _ in self._helpers.values()):
+                        self._aside.add(block.tool_use_id)  # it has only begun, and says so itself when it's over
+                    else:
+                        self._did(block.tool_use_id, not block.is_error, _words(block.content))
+        elif isinstance(message, sdk.TaskStartedMessage):
+            if message.task_type == "local_agent":
+                self._helpers[message.task_id] = message.tool_use_id or "", message.description or ""
+        elif isinstance(message, (sdk.TaskUpdatedMessage, sdk.TaskNotificationMessage)):  # there may be only one of the two
+            if message.status in sdk.TERMINAL_TASK_STATUSES and (over := self._helpers.pop(message.task_id, None)):
+                if over[0] in self._aside:
+                    self._did(over[0], message.status == "completed")
         elif isinstance(message, sdk.SystemMessage) and message.subtype == "init":
             self._begins(str(message.data.get("session_id") or ""))
             self._runs_on(message.data.get("model"))
@@ -507,6 +523,7 @@ class ClaudeSession(Session):
             ))
             self._writing.clear()
             self._looked.clear()
+            self._refuse_the_rest()
             self._at_work = self._interrupted = self._interrupt_next = False
             if interrupted:
                 self._turn_ends(INTERRUPTED)
@@ -518,6 +535,18 @@ class ClaudeSession(Session):
                 self._turn_ends(LIMIT, why, self._until)
             else:
                 self._turn_ends(FAILED, why)
+
+
+    def _refuse_the_rest(self) -> None:
+        """The questions that the owner can't answer once the turn is over, as nothing says that a helper waits for them.
+        If something does all the same, it goes on."""
+        from claude_agent_sdk import PermissionResultDeny
+
+        for id, waiting in list(self._waiting.items()):
+            if id in self._questions and self._questions[id].helper is None:
+                self._drop(id)
+                if not waiting.done():
+                    waiting.set_result(PermissionResultDeny(message=NOBODY_ANSWERS))
 
 
 def _command(

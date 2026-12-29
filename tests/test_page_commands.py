@@ -281,3 +281,17 @@ def test_the_box_says_which_list_it_has():
     html = RULES.with_name("index.html").read_text(encoding="utf-8")
     assert re.search(r'<textarea id="say"[^>]* aria-autocomplete="list"', html)
     assert re.search(r'<form id="line">\s*<div id="commands" hidden></div>', html)
+
+
+def test_a_helper_that_is_at_work_after_the_turn_is_shown_and_can_be_stopped():
+    got = play("""
+        const helps = async (state) => {
+          hears.then({ ...none(), rev: ++rev, sessions: [{ id: 's', rev, conversation: 'talk', state: 'ready', tool: 'claude' }], entries: [{ ...one, conversation: 'talk', rev, state }] }); await settle();
+          out.push([$$('lead').textContent.trim(), $$('stop').hidden, log.textContent.includes('Asking a helper: Check the tides')]);
+        };
+        await helps('going'); $$('stop').onclick(); await settle(); out.push(posts.splice(0)); await helps('failed');
+    """, one=entry(1, "activity", "lead", "Check the tides", what="helper"))
+    at_work, posted, over = got
+    assert at_work[0].endswith("lead: has a helper at work") and at_work[1:] == [False, True]
+    assert posted == ["stop"]
+    assert over[0].endswith("lead: ready") and over[1:] == [True, False]

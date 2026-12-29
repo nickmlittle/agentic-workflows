@@ -55,13 +55,23 @@ def test_a_line_that_ae_cannot_take_apart_does_not_say_that_it_only_looks():
 
 
 @pytest.mark.parametrize("command, more", [(f"cat '{FAKE}'", {}), (f"rm x '{FAKE}'", {}), ("rm x", {"detail": FAKE}),
-                                           ("rm x", {"where": f"/x. {FAKE}"})])
+                                           ("rm x", {"where": f"/x. {FAKE}"}), ("rm x", {"helper": FAKE})])
 def test_nothing_an_agent_wrote_stands_among_the_words_of_ae(command, more):
     text, code, exact, own = asked(command, {**about(command), **more})
     assert exact == command
     for one in [exact, *code, *filter(None, [own])]:
         text = text.replace(one, "")
     assert "ae has checked" not in text
+
+
+def test_a_question_of_a_helper_says_so_and_what_the_helper_is_for():
+    text, code, _, _ = asked("npm test", {"helper": "Beds and paths"})
+    assert "May a helper of the lead run this?" in text and "The lead started it for: Beds and paths" in text
+    assert "Beds and paths" in code
+    text, *_ = asked("npm test", {"helper": ""})
+    assert "May a helper of the lead run this?" in text and "started it for" not in text
+    text, *_ = asked("npm test", {})
+    assert "May the lead run this?" in text and "helper" not in text
 
 
 def test_a_command_is_shown_in_full_whatever_is_in_it():

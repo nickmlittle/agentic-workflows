@@ -361,7 +361,8 @@ class Lead:
         if self._held_until not in (0, UNTIL_ASKED):
             ends.append(self._held_until)
         if self._session and not self._busy:
-            ends.append(self._since + self._idle_for())
+            if not self._session.has_helpers():
+                ends.append(self._since + self._idle_for())
             ends.extend(since + NOT_HEARD for since in self._unheard.values())
         if self._tell_at > self._looked:  # if it was past by then, whatever kept it from being told has its own end
             ends.append(self._tell_at)
@@ -387,7 +388,7 @@ class Lead:
             self._end_session()  # and what it may still have in line goes with it, so the next one gets it once
         project = self._project()
         folder = self._folder(project)
-        if self._session and not self._busy and self._open_for != frozenset(self._opened(project)):
+        if self._session and not self._busy and self._other_folders(self._opened(project)):
             self._end_session()  # it takes what's shut in them only when it's started
             with self._lock:
                 self._wanted = self._tell_open = True
@@ -416,7 +417,13 @@ class Lead:
             self._open(project, folder, row)
             self.wake()
         elif self._session and not self._busy and self._leads.clock() - self._since >= self._idle_for():
-            self._end_session()
+            if not self._session.has_helpers():  # it's told by itself when they're done. The page shows them, with Stop
+                self._end_session()
+
+    def _other_folders(self, folders: Sequence[str]) -> bool:
+        """Whether its session has to be started again for the folders that are open now. Not while a helper is at work, as
+        that would end it. Until then it's as in the turn in which one is opened: ae answers for each look in there."""
+        return self._session is not None and self._open_for != frozenset(folders) and not self._session.has_helpers()
 
     def _send(self, news: list[Row]) -> None:
         told = [lead.answer_told(one) for one in news]
@@ -427,7 +434,7 @@ class Lead:
             if self._session is None or not (words or news or work or self._cut_off):
                 return
             folders = self._opened(self._project())
-            if self._open_for != frozenset(folders):  # the owner opened or closed one just now, before these words
+            if self._other_folders(folders):  # the owner opened or closed one just now, before these words
                 self.wake()
                 return
             if self._tell_open:  # its instructions say so too, but what it did before weighs more
@@ -730,6 +737,9 @@ class Lead:
                 self._told = Told(*(had + more for had, more in zip(self._told, told)))
         elif isinstance(event, (sessions.Saying, sessions.Said, sessions.Doing)):
             self._spoke = True
+        elif isinstance(event, sessions.Did) and not self._busy:  # a helper that went on after the turn is over
+            self._since = self._leads.clock()
+            self.wake()
         elif isinstance(event, sessions.TurnEnded):
             self._busy, self._since = False, self._leads.clock()
             for id in self._passed:

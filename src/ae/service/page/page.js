@@ -45,6 +45,7 @@ function look(id) {
   p.queue = rules.waiting(entries);
   p.asks = rules.open(list);
   p.working = session?.state === 'working' && !ui.down;
+  p.helped = !ui.down && rules.helped(entries);
   p.starting = !p.working && !p.trouble && !ui.down && session?.state === 'starting';
   p.fresh = ui.view === id && !covered() ? 0 : rules.unread(entries, chat.seen);
   return p;
@@ -368,7 +369,7 @@ function drawAsk(it, p, its = {}) {
   const choose = decision.many ? drawTicks(decision) : h('div', { class: 'choices' }, decision.options.map((one) => h('button', { type: 'button', 'data-f': `${decision.id}${one.id}`, onclick: () => answer(decision, [one.id]) }, h('span', {}, label(one), decision.pick.includes(one.id) && h('span', { class: 'pick' }, ' · the lead\'s pick'), detail(one) && h('small', {}, detail(one)), decision.pick.includes(one.id) && decision.pick_why && h('small', {}, decision.pick_why)))),
     kind === 'question' && !decision.replaces && decision.options.length > 0 && h('button', { type: 'button', 'data-f': `${decision.id}own`, 'aria-expanded': String(turned(decision.id)), onclick: () => { ui.own[decision.id] = !turned(decision.id); changed(); document.querySelector(`[data-f="${askKey(decision.id)}words"]`)?.focus(); } }, h('span', {}, 'Something else')));
   const words = kind === 'question' && !decision.replaces && (turned(decision.id) || !decision.options.length) && ownWords(askKey(decision.id), 'Your answer', 'Answer', (text) => answer(decision, null, text), true);
-  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
+  return h('div', { class: 'ask', role: 'group', 'aria-label': head }, marked('●', 'you', h('h3', {}, head), h('div', { class: 'body' }, about.helper && h('p', { class: 'prose' }, `${(its.who || 'the lead').replace(/^t/, 'T')} started it for: `, h('code', {}, about.helper)), exact && h('pre', { class: 'exact' }, exact, writes && about.detail && [`\n`, about.detail.split('\n').map(line)]), kind === 'permission' && !writes && drawPlainly(about), kind === 'permission' && !writes && about.note && h('p', { class: 'prose' }, about.note), elsewhere && h('p', { class: 'prose' }, h('b', {}, 'In another folder: '), h('code', {}, homeless(elsewhere))), kind === 'permission' && !writes && about.detail && h('p', { class: 'prose' }, 'What came with it: ', h('q', {}, about.detail)), kind === 'trust' && h('p', { class: 'prose' }, 'The lead reads what\'s in it. Files there can also tell Claude Code what to do, and what to run.'), before, where && h('p', { class: 'muted' }, where), choose, words)));
 }
 /** What a command does, in ae's words. What's from the command itself looks like code, so that it can't pass for ae's. */
 function drawPlainly({ what, plainly, may_show: shows }) {
@@ -544,13 +545,13 @@ const STATES = { down: 'not running', locked: 'not running', missing: 'can\'t st
 const inWay = (how) => STATES[how.how] || (until(how) ? `waits until ${until(how)}` : 'waits');
 function drawDock(p) {
   const how = ui.down ? { how: ui.down } : p.trouble, limit = how?.how === 'limit', asks = Boolean(p.asks);
-  const state = how ? inWay(how) : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'thinking' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
+  const state = how ? inWay(how) : asks ? 'waits for you' : p.starting ? 'getting ready' : p.working ? 'thinking' : p.helped ? 'has a helper at work' : !p.refused && ['ready', 'working'].includes(p.session?.state) ? 'ready' : 'not started';
   if (fresher('head', [p.id, p.name, state, p.folder])) {
     $('name').textContent = p.name;
     const last = p.folder.search(/[\\/][^\\/]*$/); // what's before it gives way when there's no room
     $('kind').title = p.folder;
     $('kind').replaceChildren(...(last > 0 ? [h('span', {}, p.folder.slice(0, last)), h('span', {}, p.folder.slice(last))] : [h('span', {}, p.folder || 'no repository')]));
-    $('lead').replaceChildren(...[(p.working && !asks) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
+    $('lead').replaceChildren(...[(p.working && !asks) || (p.helped && !asks && !how) || p.starting ? [spin(), ' '] : [], small.matches ? '' : 'lead: ', state].flat());
     $('lead').className = how && !limit ? 'bad' : asks && !how ? 'you' : '';
   }
   const goes = limit ? (until(how) ? `goes at ${until(how)}` : 'goes when that\'s over') : how ? 'goes once that\'s put right' : p.trust?.state === 'open' || p.refused ? 'waits for a yes to the folder' : p.starting || !p.working ? 'goes when it\'s ready' : asks ? 'the lead reads it after your answer' : 'the lead reads it at its next step';
@@ -559,7 +560,7 @@ function drawDock(p) {
   if (fresher('above', [p.id, how, ui.trying, p.queue.map((one) => one.id), goes, passed, p.starting, freshens])) redraw($('above'), how && wrong(how), p.starting && !p.queue.length && h('div', { class: 'waits' }, h('span', {}, freshens ? 'A fresh lead is reading what\'s on record. You can go on writing.' : 'The lead is getting ready. You can already write.')),
     p.queue.map((one) => h('div', { class: 'waits' }, h('span', {}, `> ${one.text}`), h('span', {}, goes), !passed && button('Take it back', () => takeBack(one), 'plain', { 'data-f': one.id }))));
   const can = canSend(p);
-  $('stop').hidden = !p.working || Boolean(ui.down);
+  $('stop').hidden = !(p.working || p.helped) || Boolean(ui.down);
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything, or type /' : `Say anything to ${p.name}'s lead`;
   if (fresher('keys', [ui.hint, p.working && !asks, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, p.working && !asks ? 'Esc stops it' : `${ALT}+↓ opens the next agent`));

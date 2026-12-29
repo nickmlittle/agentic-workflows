@@ -2,7 +2,7 @@
 // touches nothing outside itself. The words are ae's own, with the project's name and the title of the work. What a file
 // or an agent says is never in one, as an alert also shows on a locked screen.
 
-import { inOne, inOneLine, many, trouble, tried } from './rules.js';
+import { helperOf, inOne, inOneLine, many, trouble, tried } from './rules.js';
 import { isDesign, keyOf, nameOf, quiet, whyHeld } from './work-rules.js';
 
 /** The kinds, each with a switch of its own. `on` is how it begins. */
@@ -27,7 +27,7 @@ export const mainBroke = (decision) => decision.kind === 'merge' && / is broken:
 
 /** What a question is, without any of its own words. */
 function asks(decision, work, role) {
-  const { kind, about } = decision, title = work ? named(work.task.title) : '', who = role ? `The ${role}` : 'The lead';
+  const { kind, about } = decision, title = work ? named(work.task.title) : '', who = helperOf(decision, `the ${role || 'lead'}`).replace(/^./, (first) => first.toUpperCase());
   if (kind === 'work') return `Build ${named(about.title)}? It needs your yes.`;
   if (kind === 'merge') return mainBroke(decision) ? `The tests on main broke. ${title} waits for you.` : about.fits ? `${title} is ready to merge. It needs your yes.` : `${title} can't be merged as it is.`;
   if (kind === 'held' && isDesign(work)) return `The designer of ${title} couldn't finish, and needs you.`;
