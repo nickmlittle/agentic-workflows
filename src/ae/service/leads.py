@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import sys
 import threading
 import time
 import traceback
@@ -20,7 +21,7 @@ from typing import Any, Callable, NamedTuple, Sequence
 from ae import agents, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, decisions, going, lead, plainly, reading, rip, secrets, worker
-from ae.service import Runner, held, making, opened, pythons, shown, streams
+from ae.service import Runner, held, making, opened, planning, pythons, shown, streams
 from ae.service.desk import Desk, as_row, in_lines, tickets_of
 from ae.service.known import aliases, with_folders
 from ae.service.notes import Notes
@@ -82,10 +83,7 @@ class Leads(Runner):
         self._closed = False
         state = store.state()
         for conversation in state["conversations"]:
-            unfinished = [
-                one["id"] for one in store.untold(conversation["id"])
-                if one["kind"] == decisions.TICKETS and not making.is_finished(one)
-            ]
+            unfinished = [one["id"] for one in store.untold(conversation["id"]) if not _is_finished(one)]
             if (
                 unfinished or store.waiting(conversation["id"]) or store.untold(conversation["id"])
                 or store.news(conversation["id"])
@@ -254,7 +252,9 @@ class Lead:
             return self._store.take_back(entry)
 
     def answered(self, one: Row) -> None:
-        if one["kind"] == decisions.TICKETS:
+        if one["kind"] == decisions.QUESTION and "changes" in (one["about"] or {}) and one["choices"] == [decisions.YES]:
+            self._run(lambda: self._write_agreed(one["about"]["plan"]))
+        if one["kind"] == decisions.TICKETS or one["kind"] == decisions.PLAN and one["choices"] == [decisions.YES]:
             return self.make(one["id"])
         if one["kind"] == decisions.TRUST:
             self._store.told(one["id"])
@@ -290,11 +290,24 @@ class Lead:
         def run() -> None:
             with self._making:  # one set after another
                 if not self._closing:
-                    making.make(self._store, tickets_of(self._project()), decision)
+                    self._make(decision)
             self.wake(again=True)
             self.look()
 
         self._run(run)
+
+    def _write_agreed(self, plan: str) -> None:
+        try:
+            planning.write_agreed(self._store, tickets_of(self._project()), plan)
+        except AeError as error:  # the next change writes all of it
+            print(f"ae couldn't write what's agreed into the epic: {error}", file=sys.stderr)
+
+    def _make(self, decision: str) -> Row:
+        """What the owner approved: a set of ticket changes, or a stream's plan."""
+        tracker = tickets_of(self._project())
+        if self._store.decision(decision)["kind"] == decisions.PLAN:
+            return planning.start(self._store, tracker, decision, lambda: self._closing)
+        return making.make(self._store, tracker, decision)
 
     def _make_now(self, decision: str) -> Row:
         """For its own tool, which waits for it. If ae ends in between, the next start makes the rest and tells the lead."""
@@ -304,7 +317,9 @@ class Lead:
             with self._making:
                 if self._closing:
                     raise AeError("ae is stopping.", "What's left is made once it's back, and you're told.")
-                made = making.make(self._store, tickets_of(self._project()), decision)
+                made = self._make(decision)
+                if not _is_finished(made):
+                    raise AeError("ae is stopping.", "What's left is made once it's back, and you're told.")
             with self._lock:
                 self._store.told(decision)
             return made
@@ -576,7 +591,7 @@ class Lead:
             passed = {id for one in self._passed.values() for id in one.answers}
             return [
                 one for one in self._store.untold(self._conversation)
-                if one["id"] not in passed and one["id"] not in self._in_hand and (one["kind"] != decisions.TICKETS or making.is_finished(one)) and one["ask"] not in self._asks
+                if one["id"] not in passed and one["id"] not in self._in_hand and _is_finished(one) and one["ask"] not in self._asks
                 and not (one["kind"] == decisions.SWITCH and one["choices"] == [decisions.YES]
                          and decisions.tried(one) == decisions.TRYING)  # it's told with what came of it
             ]
@@ -655,7 +670,15 @@ class Lead:
             self._store.messages(self._conversation, lead.LAST_MESSAGES), problem, notes,
             in_lines(self._store, project["id"]) if self._leads.works else None,
             (self._store.ripping(project["id"]) or {}).get("answered", ""),
+            self._plans(project),
         )
+
+    def _plans(self, project: Row) -> list[str]:
+        """Each stream's plan in a line, the one changed last first."""
+        states = {one["id"]: one["state"] for one in self._store.streams(project["id"])}
+        return [f"- {lead.short(one['id'])} {one['content']['outcome'] or 'no outcome yet'} "
+                f"({states.get(one['stream'], 'not agreed yet')})" for one in self._store.plans(project["id"])
+                if states.get(one["stream"]) not in ("done", "dropped")]
 
     def _end_session(self) -> None:
         with self._lock:
@@ -1045,6 +1068,13 @@ class Lead:
                 options=[{"id": decisions.YES, "label": "Yes, I trust it"},
                          {"id": decisions.NO, "label": "No, don't start a lead here"}],
             )
+
+
+def _is_finished(decision: Row) -> bool:
+    """Whether there's nothing that ae still has to make of the owner's answer, so that the lead can be told of it."""
+    if decision["kind"] == decisions.TICKETS:
+        return making.is_finished(decision)
+    return decision["kind"] != decisions.PLAN or planning.is_finished(decision)
 
 
 def _no(why: str) -> sessions.Answer:
