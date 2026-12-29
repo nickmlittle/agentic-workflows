@@ -10,7 +10,7 @@ here without their answer. An open point that a ticket waits for only goes by th
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from typing import AbstractSet as Set, Any, Mapping
 
 from ae.errors import AeError
 
@@ -20,6 +20,7 @@ PARTS = ("agreed", "tickets", "open")
 MOST = 40  # of each part
 LONGEST_OUTCOME, LONGEST_LINE, LONGEST_TEXT = 300, 300, 4_000  # letters
 MOST_HOURS = 1_000
+LONGEST_TITLE = 250  # of a new ticket: GitHub takes 256
 HEADING = "**Agreed**"  # over what ae writes into an epic's text
 
 
@@ -94,8 +95,10 @@ def asked_about(content: Mapping[str, Any], before: Mapping[str, Any] | None) ->
 def needs_yes(content: Mapping[str, Any], yes: Mapping[str, Any] | None, no: Mapping[str, Any] | None) -> bool:
     """Whether the owner is asked, or asked again. `yes` is what they last agreed to, and `no` what they last said not now to,
     if that was later. After a yes, it takes another outcome, a ticket that wasn't in it, or much more time."""
-    if no:
+    if no and not yes:
         return any(content[name] != no[name] for name in ("outcome", "hours", *PARTS))
+    if no and all(content[name] == no[name] for name in ("outcome", "hours", "tickets")):
+        return False
     if not yes:
         return True
     ids, numbers = {one["id"] for one in yes["tickets"]}, {one.get("ticket") for one in yes["tickets"]} - {None}
@@ -114,15 +117,24 @@ def covers(yes: Mapping[str, Any], made: Mapping[str, str], content: Mapping[str
     return set(then["waits"]) | set(now["waits"]) | set(content["out"].get(ticket, ())) <= set(content["settled"])
 
 
-def epic_text(old: str, content: Mapping[str, Any]) -> str:
-    """The epic's text: the outcome first, then what was there already, then what's agreed."""
-    kept, skips = [], False
-    for part in old.strip().split("\n\n")[1:]:
-        skips = part.startswith(HEADING)
-        if not skips:
-            kept.append(part)
-    agreed = "\n".join(f"- {one['what']}" for one in content["agreed"])
-    return "\n\n".join(filter(None, [content["outcome"], *kept, agreed and f"{HEADING}\n{agreed}"]))
+def epic_text(old: str, content: Mapping[str, Any], wrote: Set[str] = frozenset()) -> str:
+    """The epic's text: the outcome first, then what was there already, then what's agreed. `wrote` is what ae has written
+    there for this plan before. Only that goes: what somebody else wrote there stays."""
+    parts, agreed = [], [one["what"] for one in content["agreed"]]
+    for part in old.strip().split("\n\n"):
+        if part.startswith(HEADING):
+            lines = [line.strip().removeprefix("- ") for line in part.split("\n")[1:] if line.strip()]
+            agreed = [*(line for line in lines if line not in wrote and line not in agreed), *agreed]
+        elif part:
+            parts.append(part)
+    first = " ".join(parts[0].split()) if parts else ""
+    top = content["outcome"]
+    if first == top:
+        top = parts.pop(0)  # as it was written
+    elif first in wrote:
+        parts.pop(0)
+    listed = "\n".join(f"- {one}" for one in agreed)
+    return "\n\n".join(filter(None, [top, *parts, listed and f"{HEADING}\n{listed}"]))
 
 
 def described(content: Mapping[str, Any]) -> str:
@@ -198,6 +210,10 @@ def _add_ticket(content: Row, given: Mapping[str, Any], chat: str, now: str) -> 
     waits = [_point(content, one) for one in given.get("waits") or ()]
     same = next((one for one in content["tickets"] if (one.get("ticket") == number if number else one["title"].casefold() == title.casefold())), None)
     row = {"title": title, "waits": list(dict.fromkeys(waits))}
+    if not number and len(title) > LONGEST_TITLE:
+        raise AeError(f"A new ticket's title is up to {LONGEST_TITLE} characters.")
+    if same and same.get("ticket") and "text" in same and "text" in given and _text(given["text"]) != same["text"]:
+        raise AeError(f"Ticket {same['ticket']} is made already, so the plan doesn't have its text any more.", "Change it with `propose_tickets`.")
     if number:
         row["ticket"] = number
     elif same is None or "text" in given:

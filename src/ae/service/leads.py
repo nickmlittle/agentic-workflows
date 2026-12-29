@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import sys
 import threading
 import time
 import traceback
@@ -251,6 +252,8 @@ class Lead:
             return self._store.take_back(entry)
 
     def answered(self, one: Row) -> None:
+        if one["kind"] == decisions.QUESTION and "changes" in (one["about"] or {}) and one["choices"] == [decisions.YES]:
+            self._run(lambda: self._write_agreed(one["about"]["plan"]))
         if one["kind"] == decisions.TICKETS or one["kind"] == decisions.PLAN and one["choices"] == [decisions.YES]:
             return self.make(one["id"])
         if one["kind"] == decisions.TRUST:
@@ -292,6 +295,12 @@ class Lead:
             self.look()
 
         self._run(run)
+
+    def _write_agreed(self, plan: str) -> None:
+        try:
+            planning.write_agreed(self._store, tickets_of(self._project()), plan)
+        except AeError as error:  # the next change writes all of it
+            print(f"ae couldn't write what's agreed into the epic: {error}", file=sys.stderr)
 
     def _make(self, decision: str) -> Row:
         """What the owner approved: a set of ticket changes, or a stream's plan."""

@@ -408,7 +408,8 @@ def _plan_told(one: Row) -> str:
     return "\n".join([
         f"The owner agreed to the plan “{about['outcome']}”, and it's a stream under way, with the epic {made['epic']}.", *lines,
         "Now propose the work of those that wait for nothing with `propose_work`, several at once in `pieces`: their yes covers them, so they "
-        "aren't asked. Ask them what the others wait for, and put what they decide in `plan` as `settled`."])
+        "aren't asked. For one that has work proposed already, give that as `work`. Ask them what the others wait for, and put what "
+        "they decide in `plan` as `settled`."])
 
 
 def _set_told(one: Row) -> str:

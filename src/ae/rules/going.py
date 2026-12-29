@@ -763,7 +763,11 @@ def _designs_described(work: Work) -> list[str]:
 
 def _answered(one: Row) -> str:
     said = taken_for_yes(one)
-    return f"They didn't press anything. It was started on their message: “{' '.join(said['words'].split())}”" if said else answer_to(one)
+    if not said:
+        return answer_to(one)
+    how = ("They pressed yes to the plan of its stream, and it was started on that"
+           if said.get("plan") else "They didn't press anything. It was started on their message")
+    return f"{how}: “{' '.join(said['words'].split())}”"
 
 
 def _stage(work: Work, stage: Row) -> str:

@@ -38,6 +38,8 @@ def test_a_backlog_ticket_goes_by_its_own_title_and_what_is_new_shows_with_its_c
     old = talk.in_the_backlog("Old price crossed out")
     talk.plan(**WINTER)
     first = talk.asked()
+    a_moment_later()
+    talk.says("And the old price?")
     talk.plan(tickets=[{"ticket": old, "title": "Something else"}])
     again = talk.asked()
     assert again["id"] != first["id"] and again["about"]["new"] == ["t3"]
@@ -165,10 +167,6 @@ def test_an_epic_that_is_there_already_keeps_its_text_and_gets_what_is_agreed(ta
     assert len(talk.tracker.epics()) == 1
 
 
-class Stops(Exception):
-    """ae is ended: nothing after it runs."""
-
-
 def test_what_was_made_before_ae_was_ended_is_not_made_again(talk, monkeypatch):
     talk.plan(**WINTER)
     decision = talk.press()["id"]
@@ -228,6 +226,109 @@ def test_a_ticket_that_was_made_in_part_is_not_made_again(talk, monkeypatch):
     talk.plan(again=True)
     assert len(talk.tracker.open_tickets()) == 3
     assert [one.parent for one in talk.tracker.open_tickets() if one.type != "epic"] == [talk.stream["epic"]] * 2
+
+
+def test_what_is_just_added_stays_marked_until_they_have_written_again(talk):
+    talk.plan(**WINTER)
+    a_moment_later()
+    talk.says("And a banner.")
+    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    talk.plan(open=["Which colour?"])
+    assert talk.asked()["about"]["new"] == ["o2", "t3"]
+
+
+def test_a_statement_from_before_a_point_was_open_does_not_settle_it(talk):
+    talk.says("I like how the basket looks today.")
+    a_moment_later()
+    talk.plan(**WINTER)
+    with pytest.raises(AeError):
+        talk.plan(settled=[{"open": "o1", "what": "The basket shows it", "quote": "how the basket looks"}])
+    assert talk.content["open"]
+
+
+def test_after_not_now_to_an_addition_they_are_not_asked_again_about_what_they_agreed_to(talk):
+    talk.plan(**WINTER)
+    talk.agrees()
+    talk.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    talk.press("no")
+    talk.plan(drop=["t3"], open=["Which colour?"])
+    assert talk.open_questions() == []
+
+
+def test_the_text_of_a_ticket_that_is_made_does_not_change_in_the_plan_without_a_word(talk):
+    talk.plan(**WINTER)
+    talk.agrees()
+    with pytest.raises(AeError, match="made already"):
+        talk.plan(tickets=[{"title": "Start and end by date", "text": "With three dates."}])
+
+
+def test_what_they_decide_after_the_yes_reaches_the_epic(talk):
+    talk.says("Yes, end it by itself.")
+    talk.plan(**WINTER, agreed=[{"what": "It ends by itself", "quote": "end it by itself"}])
+    talk.agrees()
+    a_moment_later()
+    talk.says("The basket shows it too.")
+    talk.plan(settled=[{"open": "o1", "what": "The basket too", "quote": "The basket shows it too"}])
+    epic = talk.stream["epic"]
+    assert talk.tracker.show(epic).text.endswith("**Agreed**\n- It ends by itself\n- The basket too")
+    talk.plan(change=[{"agreed": "a1", "to": "Somebody ends it", "why": "Simpler."}])
+    talk.press(kind=decisions.QUESTION)
+    planning.write_agreed(talk.store, talk.tracker, talk.its["id"])
+    assert talk.tracker.show(epic).text.endswith("**Agreed**\n- Somebody ends it\n- The basket too")
+
+
+@pytest.mark.parametrize("lost", ["epic", "Start and end by date"])
+def test_something_whose_answer_got_lost_is_not_made_again(talk, monkeypatch, lost):
+    talk.plan(**WINTER)
+    decision = talk.press()["id"]
+    new = talk.tracker.new
+
+    def loses_the_answer(draft):
+        made = new(draft)
+        if lost in (made.type, made.title):
+            raise AeError("It may have gone through, but GitHub's answer got lost.")
+        return made
+
+    monkeypatch.setattr(talk.tracker, "new", loses_the_answer)
+    assert talk.make(decision)["outcome"]["made"]["state"] == "failed"
+    monkeypatch.undo()
+    talk.plan(again=True)
+    assert len(talk.tracker.open_tickets()) == 3
+
+
+def test_a_ticket_that_could_not_be_made_can_be_taken_out_and_the_rest_is_made(talk):
+    old = talk.in_the_backlog("Old price crossed out")
+    talk.plan(**WINTER)
+    talk.plan(tickets=[{"ticket": old}])
+    decision = talk.press()["id"]
+    theirs = talk.in_the_backlog("Delivery", type="epic")
+    talk.tracker.link(old, theirs)  # it went into another stream meanwhile
+    assert talk.make(decision)["outcome"]["made"]["state"] == "failed"
+    talk.plan(drop=["t3"])
+    assert "stream under way" in talk.plan(again=True)
+    with pytest.raises(AeError, match="type"):
+        talk.plan(tickets=[{"title": "New", "text": "One.", "type": "task"}])
+
+
+def test_ae_ended_during_a_second_try_goes_on_with_it(talk, monkeypatch):
+    talk.plan(**WINTER)
+    decision = talk.press()["id"]
+    monkeypatch.setattr(talk.tracker, "new", lambda draft: (_ for _ in ()).throw(AeError("GitHub didn't answer.")))
+    talk.make(decision)
+    talk.store.told(decision)  # the lead heard of it
+    talk.store.make_again(decision)
+    talk.again()
+    assert [one["id"] for one in talk.store.untold(talk.chat) if one["kind"] == decisions.PLAN] == [decision]
+    assert not planning.is_finished(talk.store.decision(decision))
+
+
+def test_ending_ae_while_it_waits_to_see_the_epic_is_no_failure(talk, monkeypatch):
+    talk.plan(**WINTER)
+    decision = talk.press()["id"]
+    monkeypatch.setattr(planning.looking, "look", lambda *given: "")
+    stopping = []
+    made = planning.start(talk.store, talk.tracker, decision, lambda: len(talk.tracker.open_tickets()) == 3 and bool(stopping.append(1) or len(stopping) > 2))
+    assert made["outcome"]["made"]["state"] == "going"
 
 
 # With the lead at work.

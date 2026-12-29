@@ -35,43 +35,55 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
         return one
     about, plan = one["about"], store.plan(one["about"]["plan"])
     epic = before.get("epic") or plan["content"]["epic"] or about["epic"]
-    made, tried = dict(before.get("tickets", {})), before.get("trying", "")
-    doing = ""  # what's being made new just now: "epic", or the id of a ticket in the plan
+    made = dict(before.get("tickets", {}))
+    # What may be there without ae knowing: "epic", or the id of a ticket in the plan. It stays noted until its number is,
+    # also after a failure, as an answer from GitHub can get lost after it made something.
+    trying = before.get("trying", "")
 
-    def note(state: str, why: str = "", trying: str = "") -> None:
+    def note(state: str, why: str = "") -> None:
         store.outcome(decision, "made", {"state": state, "why": why, "epic": epic, "tickets": made, "trying": trying})
 
     try:
         if not epic:
-            doing = "epic"
-            note(backlog.GOING, trying=doing)
-            epic = _epic(tracker, about, tried == doing)
+            tried, trying = trying == "epic", "epic"
+            note(backlog.GOING)
+            epic = _epic(tracker, about, tried)
             store.plan_made(plan["id"], epic=epic)
-        known = {item["id"]: item["ticket"] for item in plan["content"]["tickets"] if item.get("ticket")}
+        if trying == "epic":
+            trying = ""
+        now = {item["id"]: item for item in plan["content"]["tickets"]}
         for item in about["tickets"]:
             if stopping():
                 return store.decision(decision)  # the next start goes on from here
             id = item["id"]
-            number = made.get(id) or item.get("ticket") or known.get(id)
+            if id not in now:  # taken out of the plan since, such as one that couldn't be made
+                continue
+            number, fresh = made.get(id) or item.get("ticket") or now[id].get("ticket"), False
             if not number:
-                doing = id
-                note(backlog.GOING, trying=doing)
-                number = _new(tracker, epic, item, tried == id)
+                tried, trying = trying == id, id
+                note(backlog.GOING)
+                kind = {name: now[id][name] for name in ("text", "type") if name in now[id]}  # as corrected, after a failure
+                number, fresh = _new(tracker, epic, {**item, **kind}, tried)
+            if trying == id:
+                trying = ""
             made[id] = number
             store.plan_made(plan["id"], tickets={id: number})
             note(backlog.GOING)
-            _into(tracker, epic, number)
-        _write(tracker, epic, about)
-        _under_way(store, tracker, one, plan["id"], epic, stopping)
+            if not fresh:  # one that was made just now is as it should be, and GitHub may not show it yet
+                _into(tracker, epic, number)
+        _write(tracker, epic, about, store.plan_wrote(plan["id"]))
+        if not _under_way(store, tracker, one, plan["id"], epic, stopping):
+            return store.decision(decision)
         note(backlog.MADE)
     except AeError as error:
-        if isinstance(error, MadeInPart):  # it's there, so a second try doesn't make it again
-            if doing == "epic":
+        if isinstance(error, MadeInPart) and trying:  # it's there, so a second try doesn't make it again
+            if trying == "epic":
                 epic = error.made
                 store.plan_made(plan["id"], epic=epic)
             else:
-                made[doing] = error.made
-                store.plan_made(plan["id"], tickets={doing: error.made})
+                made[trying] = error.made
+                store.plan_made(plan["id"], tickets={trying: error.made})
+            trying = ""
         note(backlog.FAILED, f"{error} {error.next_step}".strip())
     except Exception as error:
         traceback.print_exc()
@@ -93,12 +105,13 @@ def _epic(tracker: tickets.Store, about: Row, tried: bool) -> str:
     return tracker.new(tickets.Draft(title, text, streams.EPIC, status="in progress")).id
 
 
-def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool) -> str:
+def _new(tracker: tickets.Store, epic: str, item: Row, tried: bool) -> tuple[str, bool]:
+    """Its number, and whether it was made just now."""
     if tried:
         for one in tracker.open_tickets():
             if (one.title, one.text.strip()) == (item["title"], item["text"]) and one.parent in (epic, ""):
-                return one.id
-    return tracker.new(tickets.Draft(item["title"], item["text"], item["type"], status="ready", parent=epic)).id
+                return one.id, False
+    return tracker.new(tickets.Draft(item["title"], item["text"], item["type"], status="ready", parent=epic)).id, True
 
 
 def _into(tracker: tickets.Store, epic: str, number: str) -> None:
@@ -117,23 +130,40 @@ def _into(tracker: tickets.Store, epic: str, number: str) -> None:
         tracker.set_status(number, "ready")
 
 
-def _write(tracker: tickets.Store, epic: str, about: Row) -> None:
+def _write(tracker: tickets.Store, epic: str, about: Row, wrote: set[str]) -> None:
     now = tracker.show(epic)
-    text = planning.epic_text(now.text, about)
+    text = planning.epic_text(now.text, about, wrote)
     if text != now.text.strip():
         tracker.edit(epic, tickets.Changes(text=text))
     if now.status != "in progress":
         tracker.set_status(epic, "in progress")
 
 
-def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: str, stopping: Callable[[], bool]) -> None:
+def write_agreed(store: Store, tracker: tickets.Store, plan: str) -> None:
+    """What's agreed is the epic's. So once there's one, what they decide later goes there too."""
+    its = store.plan(plan)
+    yes = its["stream"] and store.plan_yes(plan)
+    if not yes:
+        return
+    epic = its["content"]["epic"]
+    now = tracker.show(epic)
+    about = {"outcome": yes["about"]["outcome"], "agreed": its["content"]["agreed"]}  # another outcome takes another yes
+    text = planning.epic_text(now.text, about, store.plan_wrote(plan))
+    if text != now.text.strip():
+        tracker.edit(epic, tickets.Changes(text=text))
+
+
+def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: str, stopping: Callable[[], bool]) -> bool:
+    """False if ae is stopping, and the next start goes on with it."""
     project = one["project"]
     for again in range(LOOKS):
         why = looking.look(store, project, tracker, stopping)
         stream = store.stream_of(project, epic)
         if stream:
             break
-        if stopping() or again == LOOKS - 1:
+        if stopping():
+            return False
+        if again == LOOKS - 1:
             raise AeError(f"ae made the epic {epic}, and doesn't see it yet. {why}".strip(), "Try again in a moment.")
         time.sleep(WAITS)
     phases = [phase for phase in streams.PHASES if phase in (*stream["phases"], streams.PLAN, streams.BUILD)]
@@ -142,3 +172,4 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
     talk = next(each for each in store.state()["conversations"] if each["id"] == one["conversation"])
     if not talk["stream"]:
         store.tie(talk["id"], stream["id"])
+    return True

@@ -689,7 +689,7 @@ class Store:
             return rip.why_no_yes_for_them(its[0][1])
         if name := self._can_be_a_new_one_for(project, ticket):
             return rip.why_no_yes_yet(name, ticket)
-        if said is None:
+        if said is None or said.get("plan"):  # a press on a plan names its tickets, so it's no vague word
             return ""
         for task in self._all("task", "project = ?", project):
             if workflow.is_design(task) and (why := rip.why_no_yes_before(task, said)):
@@ -1551,8 +1551,9 @@ class Store:
                 raise AeError(f"There's no stream with the epic {epic}.", "It's an epic that's open. Look with `tickets`.")
             content = its["content"] if its else planning.new((stream or {}).get("outcome", ""), epic)
             given = dict(given)
+            opened = {one["id"]: one["added"] for one in content["open"]}
             for name in ("agreed", "settled"):
-                given[name] = [self._owners(conversation, one) for one in given.get(name) or ()]
+                given[name] = [self._owners(conversation, one, opened.get(one.get("open"), "")) for one in given.get(name) or ()]
             content, against = planning.change(content, given, conversation, _now())
             if its:
                 its = self._put_if_new("plan", its, content=content, conversation=conversation)
@@ -1579,8 +1580,9 @@ class Store:
             return (next((one for one in all if one["conversation"] == talk["id"]), None)
                     or next((one for one in all if talk["stream"] and one["stream"] == talk["stream"]), None))
 
-    def _owners(self, conversation: str, given: Mapping[str, Any]) -> Row:
-        """What's given as agreed, once it's sure that the owner decided it."""
+    def _owners(self, conversation: str, given: Mapping[str, Any], since: str = "") -> Row:
+        """What's given as agreed, once it's sure that the owner decided it. What settles an open point they wrote `since`
+        it was one."""
         given = dict(given)
         if given.get("decision"):
             project = self._one("conversation", conversation)["project"]
@@ -1589,10 +1591,15 @@ class Store:
             if (len(found) != 1 or found[0]["kind"] not in (decisions.QUESTION, decisions.SAID)
                     or decisions.standing(made)[found[0]["id"]] != decisions.COUNTS):
                 raise AeError(f"{given['decision']} isn't a decision of the owner's that counts now.")
+            words = found[0]["words"].strip()
+            if not found[0]["choices"] and (not words or decisions.is_a_question(words, words)):
+                raise AeError("The owner took none of the choices there, or asked something back. That decides nothing.",
+                              "Answer them, and keep it open until they decide.")
             return {**given, "decision": found[0]["id"]}
         quote = str(given.get("quote") or "")
         said = decisions.really_said(quote, self._all(
-            "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done'", conversation, order="place"))
+            "entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND state = 'done' AND made >= ?", conversation, since,
+            order="place"))
         if said is None:
             raise AeError("Only what the owner decided is agreed, and they didn't say that in this conversation, word for word.",
                           "Quote them exactly, give the id of the question they answered, or keep it open.")
@@ -1642,6 +1649,10 @@ class Store:
         last = (asked[-1:] or [no or yes])[0]
         about = {**planning.asked_about(content, last and last["about"]), "plan": plan["id"]}
         same = needed and asked and all(asked[-1]["about"][name] == about[name] for name in about if name != "new")
+        if asked and not self._all("entry", "conversation = ? AND by = 'owner' AND kind = 'message' AND made > ?",
+                                   plan["conversation"], asked[-1]["asked"]):
+            still = {one["id"] for name in planning.PARTS for one in about[name]}  # they haven't been back to see those
+            about["new"] = [id for id in dict.fromkeys([*about["new"], *asked[-1]["about"]["new"]]) if id in still]
         for one in asked:
             if not same or one is not asked[-1]:
                 self.withdraw(one["id"], "The plan changed since.")
@@ -1671,7 +1682,7 @@ class Store:
             covering = self._covering(work.task["project"], work.task["ticket"])
             if not covering:
                 return False, ""
-            yes, plan = covering
+            yes, plan = covering  # the first that had it, so that what they stopped since stays stopped
             said = {"entry": yes["id"], "words": yes["question"], "said": yes["answered"], "plan": plan}
             try:
                 self._still_counts(work.task["project"], work.task["ticket"], said, work.task["agreed"])
@@ -1696,13 +1707,39 @@ class Store:
         for plan in self.plans(project):
             if not plan["stream"] or self._one("stream", plan["stream"])["state"] != streams.UNDER_WAY:
                 continue
-            made = [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", project,
-                                             decisions.PLAN, order="answered, rowid")
-                    if one["about"]["plan"] == plan["id"] and one["choices"] == [decisions.YES]
-                    and one["outcome"].get("made", {}).get("state") == backlog.MADE]
+            made = [one for one in self._plan_yeses(plan) if one["outcome"].get("made", {}).get("state") == backlog.MADE]
             if made and planning.covers(made[-1]["about"], made[-1]["outcome"]["made"]["tickets"], plan["content"], ticket):
-                return made[-1], plan["id"]
+                return next(one for one in made if ticket in one["outcome"]["made"]["tickets"].values()), plan["id"]
         return None
+
+    def _plan_yeses(self, plan: Row) -> list[Row]:
+        return [one for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", plan["project"],
+                                         decisions.PLAN, order="answered, rowid")
+                if one["about"]["plan"] == plan["id"] and one["choices"] == [decisions.YES]]
+
+    def plan_yes(self, plan: str) -> Row | None:
+        """The owner's last yes to this plan."""
+        with self._reading():
+            return next(reversed(self._plan_yeses(self._one("plan", plan))), None)
+
+    def plan_wrote(self, plan: str) -> set[str]:
+        """What ae can have written into the epic's text for this plan, also what's since been changed."""
+        with self._reading():
+            its = self._one("plan", plan)
+            wrote = set()
+            for one in self._plan_yeses(its):
+                wrote |= {one["about"]["outcome"], *(each["what"] for each in one["about"]["agreed"])}
+            for one in self._all("decision", "project = ? AND kind = ? AND state = 'answered'", its["project"], decisions.QUESTION):
+                if (one["about"] or {}).get("plan") == plan and one["choices"] == [decisions.YES]:
+                    wrote |= {each["was"] for each in one["about"]["changes"]}
+            return wrote
+
+    def make_again(self, decision: str) -> Row:
+        """Once more what couldn't be made. Until the lead has heard how it went, the next start goes on with it."""
+        with self._change():
+            one = self._one("decision", decision)
+            how = {**one["outcome"]["made"], "state": backlog.GOING, "why": ""}
+            return self._put("decision", decision, told=None, outcome={**one["outcome"], "made": how})
 
     # Pieces of work. `ae.rules.workflow` decides what can be done, and nothing here does it anyway.
 

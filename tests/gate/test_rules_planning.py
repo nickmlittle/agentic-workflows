@@ -122,8 +122,10 @@ def test_the_epic_gets_the_outcome_and_what_is_agreed_and_keeps_the_rest():
     content = plan(**WINTER)
     assert planning.epic_text("", content) == ("Winter sale prices show in the shop.\n\n**Agreed**\n- The sale ends by itself")
     old = "Cheap things in winter.\n\nNotes that somebody wrote.\n\n**Agreed**\n- Old point\n\nMore notes."
-    assert planning.epic_text(old, content) == (
+    assert planning.epic_text(old, content, {"Cheap things in winter.", "Old point"}) == (
         "Winter sale prices show in the shop.\n\nNotes that somebody wrote.\n\nMore notes.\n\n**Agreed**\n- The sale ends by itself")
+    assert planning.epic_text("Goal:\n- cheap\n\n**Agreed**\n- Sundays only", content) == (  # none of it is ae's
+        "Winter sale prices show in the shop.\n\nGoal:\n- cheap\n\n**Agreed**\n- Sundays only\n- The sale ends by itself")
 
 
 def test_a_question_of_theirs_is_no_decision():

@@ -2,9 +2,10 @@
 
 import pytest
 from planning_tools import WINTER, Talk
-from simulated_work import a_moment_later
+from simulated_work import AGENTS, AGREED, a_moment_later
 
 from ae.errors import AeError
+from ae.rules import going
 
 
 @pytest.fixture
@@ -69,6 +70,38 @@ def test_the_yes_starts_a_ticket_once(agreed):
     agreed.store.drop(task, "Not like that.")
     again, started, why = agreed.work(free)
     assert not started and why and not agreed.approved(again)
+
+
+def test_work_that_they_stopped_stays_stopped_after_a_later_yes_about_something_else(agreed):
+    free = agreed.titled("Start and end by date").id
+    task, started, _ = agreed.work(free)
+    agreed.store.drop(task, "Not like that.")
+    a_moment_later()
+    agreed.plan(tickets=[{"title": "A banner", "text": "On top."}])
+    agreed.agrees()
+    a_moment_later()
+    again, started, why = agreed.work(free)
+    assert not started and why and not agreed.approved(again)
+    assert agreed.work(agreed.titled("A banner").id)[1]
+
+
+def test_a_design_begun_elsewhere_does_not_take_the_yes_away(agreed):
+    agreed.store.ask_for_designs(agreed.chat, ticket="", title="Newsletter look", agreed={**AGREED, "count": 3}, agent=AGENTS["builder"])
+    assert agreed.work(agreed.titled("Start and end by date").id, designs="none")[1]
+
+
+@pytest.mark.parametrize("typed", ["What would that cost?", ""])
+def test_a_question_typed_back_settles_nothing(agreed, typed):
+    asked = agreed.store.ask(agreed.chat, "Does the basket show it?", options=[{"id": "a", "label": "Yes"}], many=not typed)
+    agreed.store.answer(asked["id"], None if typed else [], typed)
+    with pytest.raises(AeError):
+        agreed.plan(settled=[{"open": "o1", "what": "The basket shows it", "decision": asked["id"][:8]}])
+    assert not agreed.work(agreed.titled("Sale price in the basket").id)[1]
+
+
+def test_work_on_the_plans_yes_says_that_they_pressed_it():
+    said = going._answered({"outcome": {"yes": {"plan": "p", "words": "Agree and start: Sale prices show."}}})
+    assert said == "They pressed yes to the plan of its stream, and it was started on that: “Agree and start: Sale prices show.”"
 
 
 def test_a_stream_that_is_paused_starts_nothing(agreed):

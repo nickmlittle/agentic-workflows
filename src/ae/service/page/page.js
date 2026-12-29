@@ -397,7 +397,8 @@ function drawAsk(it, p, its = {}) {
   if (decision.state === 'answered') {
     const no = decision.choices?.[0] === 'no';
     if (kind === 'trust' && no) return marked('-', '', h('div', { class: 'note' }, `You don't trust ${folder}, so there's no lead here. What you write is kept.`, p.trust === decision && button('Ask me again', again)));
-    const line = kind === 'plan' ? `${no ? 'Not now' : 'You agreed'}: ${about.outcome}` : kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
+    const made = decision.outcome?.made, short = made?.state === 'failed' && ` · ae couldn't make all of it: ${made.why}`;
+    const line = kind === 'plan' ? `${no ? 'Not now' : 'You agreed'}: ${about.outcome}${short || ''}` : kind === 'trust' ? `You trust ${folder}` : kind === 'permission' ? `${{ yes: 'Yes', always: 'Yes, and always here', opens: 'Yes, and from now on in its folder', no: 'No' }[decision.choices[0]]}: ${rules.inOneLine(exact)}` : `${head} ${rules.answered(decision)}`;
     return marked(no ? '-' : '✓', '', opens(it.id, line, 'Show', h('div', { class: 'did' }, h('p', {}, head), kind === 'plan' && drawPlan(decision), exact && h('pre', {}, exact), about.detail && h('pre', {}, about.detail), decision.words && h('p', {}, `You wrote: ${decision.words}`), before, about.opens && decision.choices?.[0] === 'opens' && h('p', { class: 'muted' }, 'The folder: ', h('code', {}, homeless(about.opens))), decision.pick_why && h('p', { class: 'muted' }, `Its reason for its pick: ${decision.pick_why}`), where && h('p', { class: 'muted' }, where))));
   }
   const writes = about.what === 'edit', permits = kind === 'permission', looks = permits && !writes;
@@ -426,7 +427,7 @@ function drawPlan({ about, conversation }) {
   const waits = (one) => one.waits.filter((id) => open.has(id)).map((id) => `waits for: ${open.get(id)}`);
   return [
     part('Agreed', about.agreed, (one) => one.what),
-    part(many(about.tickets.length, 'ticket'), about.tickets, (one) => one.title, (one) => [one.ticket ? `#${one.ticket}, from the backlog` : 'new', ...waits(one)]),
+    part(many(about.tickets.length, 'ticket'), about.tickets, (one) => one.title, (one) => [!one.ticket ? 'new' : one.text ? `#${one.ticket}` : `#${one.ticket}, from the backlog`, ...waits(one)]),
     part('Still open', about.open, (one) => one.what),
     h('p', {}, `About ${many(about.hours, 'hour')}.`, about.tickets.some((one) => waits(one).length) && ' What waits starts once you\'ve decided it.'),
     about.elsewhere && h('p', { class: 'why' }, 'Its epic says it\'s in progress, though not from here. Look that nobody else is at it.'),

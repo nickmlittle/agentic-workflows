@@ -29,6 +29,14 @@ def test_all_that_a_yes_is_to_stands_over_the_answers_and_what_is_new_is_marked(
     assert [one.split("Agree and start")[-1] for one in answers][0] == "" and "Not now" in answers[1]
 
 
+def test_tickets_that_ae_made_are_not_said_to_be_from_the_backlog_and_a_failure_shows():
+    about = {**PLAN["about"], "tickets": [{"id": "t1", "ticket": "8", "title": "Banner", "text": "On top.", "waits": [], "chat": "talk"}], "new": []}
+    said, = talk("await comes(d); out.push(log.textContent);", d={**PLAN, "about": about})
+    assert "Banner · #8" in said and "from the backlog" not in said
+    failed = {**PLAN, "state": "answered", "choices": ["yes"], "outcome": {"made": {"state": "failed", "why": "GitHub didn't answer."}}}
+    assert "couldn't make all of it: GitHub didn't answer." in talk("await comes(d); out.push(log.textContent);", d=failed)[0]
+
+
 def test_one_that_was_replaced_by_a_newer_one_is_not_left_in_the_talk():
     old = {**PLAN, "state": "withdrawn", "why": "The plan changed since."}
     assert talk("await comes(d); out.push(log.textContent.includes('Not answered'), log.querySelectorAll('.ask').length);", d=old) == [False, 0]

@@ -14,7 +14,7 @@ from ae.errors import AeError
 from ae.rules import backlog, decisions, designs, going, lead, planning, rip, streams as stream_rules, switch, workflow
 from ae.sessions import Tool
 from ae.service import designs as drawings
-from ae.service import shut, streams
+from ae.service import planning as service_planning, shut, streams
 from ae.service.known import with_folders
 from ae.service.merging import branch_to_take, how_far_behind
 from ae.service.notes import Notes
@@ -393,12 +393,23 @@ class Desk:
         if given.get("tickets"):
             of = its["content"]["epic"] if its else epic
             given["tickets"] = [self._of_the_backlog(one, of) for one in given["tickets"] if isinstance(one, Mapping)]
-        return self._planned(self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another))
+        agreed = its and its["content"]["agreed"]
+        changed = self._store.change_plan(self._conversation, given, plan=plan, epic=epic, another=another)
+        told = self._planned(changed)
+        if changed["stream"] and changed["content"]["agreed"] != agreed:
+            try:
+                service_planning.write_agreed(self._store, tickets_of(self._project), changed["id"])
+            except AeError as error:
+                told += f"\nThe epic's text couldn't be brought up to date: {error}"
+        return told
 
     def _of_the_backlog(self, one: Given, epic: str) -> Row:
         """A ticket that's there already goes by the title that it has. It has to be free for this stream."""
         number = str(one.get("ticket") or "").strip().lstrip("#")
         if not number:
+            kinds = [kind for kind in tickets.TYPES if kind != stream_rules.EPIC]
+            if one.get("type") and one["type"] not in kinds:
+                raise AeError(f"A ticket's type is one of: {', '.join(kinds)}.")
             return dict(one)
         store = tickets_of(self._project)
         ticket = store.show(number)
@@ -434,7 +445,7 @@ class Desk:
         how = made[-1]["outcome"].get("made", {}) if made else {}
         if how.get("state") != backlog.FAILED:
             raise AeError("There's nothing of a plan that failed.")
-        self._store.outcome(made[-1]["id"], "made", {**how, "state": backlog.GOING, "why": ""})
+        self._store.make_again(made[-1]["id"])
         return lead.answer_told(self._make(made[-1]["id"]))
 
     def _say_what_for(self, rows: list[Row], changes: list[Given]) -> None:
