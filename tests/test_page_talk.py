@@ -111,8 +111,10 @@ def test_space_chooses_nothing_where_the_page_itself_put_the_keyboard():
     got = talk("""
         await comes(d); time += 1000; out.push(await hit(' '), late()); time += 1000; out.push(await hit(' '), given.length);
         time += 1000; await hit('ArrowDown'); out.push(await hit(' '));
+        const [there] = log.querySelectorAll('.opts'), up = (key) => { let went = false; there.onkeyup({ key, preventDefault() { went = true; } }); return went; }; out.push(up(' '));
+        box.focus(); await comes({ ...d, id: 'd3', rev: 70 }); const [next] = log.querySelectorAll('.opts').slice(-1); let went = false; next.onkeyup({ key: ' ', preventDefault() { went = true; } }); out.push(went);
     """)
-    assert got == [True, ["Space chooses nothing here. Press Enter or a number."], True, 0, False]
+    assert got == [True, ["Space chooses nothing here. Press Enter or a number."], True, 0, False, False, True]
 
 
 def test_a_number_chooses_nothing_while_two_questions_are_in_view():
@@ -134,12 +136,23 @@ def test_a_press_right_after_an_answer_never_reaches_the_next_question_and_it_sa
     assert got == [["d"], ["That came too soon, so nothing is chosen yet. Press once more."], ["d", "d2"]]
 
 
+def test_stop_works_right_after_an_answer():
+    """That's when someone takes back a yes."""
+    got = talk("""
+        const plain_ = globalThis.fetch; globalThis.fetch = async (path, how) => path !== '/api/answer' ? plain_(path, how) : ({ ok: true, status: 200, json: async () => ({ decision: { ...d, rev: 30, state: 'answered', choices: ['yes'] } }) });
+        const through = (id) => { let goes = true; $$('talk').hears_click({ target: $$(id), stopPropagation() { goes = false; }, preventDefault() {} }); return goes; };
+        const its = document.createElement('button'); its.setAttribute('id', 'stop'); $$('stop').remove(); $$('talk').append(its); await comes(d); time += 1000; await rows()[0].onclick({ detail: 1 }); time += 150; out.push(through('stop'), through('keys'));
+    """)
+    assert got == [True, False]
+
+
 def test_on_a_phone_no_says_how_many_answers_are_still_below():
     got = talk("""
         await comes(d); const at = (i, bottom) => { rows()[i].getBoundingClientRect = () => ({ top: bottom - 40, bottom }); }, tells = () => { heard.scroll(); const one = log.querySelector('.further'); return one.hidden ? '' : one.textContent; };
         at(3, 600); at(0, 650); at(1, 700); at(2, 750); out.push(tells()); at(0, 400); at(1, 450); out.push(tells()); at(2, 550); out.push(tells());
+        $$('scroll').getBoundingClientRect = () => ({ top: 0, bottom: 620 }); at(1, 545); at(2, 700); heard.scroll(); log.querySelector('.last').childNodes[0].getBoundingClientRect = () => ({ top: 530, bottom: 560, height: 30 }); Object.defineProperty(rows()[3], 'previousSibling', { value: log.querySelector('.further') }); time += 2000; await rows()[1].onclick({ detail: 1 }); out.push(given.length, late().length);
     """, before="globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });")
-    assert got == ["3 more answers below", "1 more answer below", ""]
+    assert got == ["3 more answers below", "1 more answer below", "", 0, 1]  # what that line lies over isn't in view either
 
 
 def test_nothing_chooses_what_can_not_all_be_seen():

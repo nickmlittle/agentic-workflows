@@ -41,7 +41,7 @@ export function answers(key, rows, { about = null, box = true } = {}) {
     if (sending.has(key)) return; // the second of two presses
     if (Date.now() - Math.max(since, born.get(key).at) < SETTLES) { notYet(i, TOO_SOON); return; }
     if (!inView(buttons[i], buttons.at(-1))) { notYet(i, HIDDEN); buttons[i].scrollIntoView({ block: 'nearest' }); return; }
-    mark(i); unsay();
+    mark(i); unsay(); given = '';
     if (rows[i].off) return;
     sending.add(key);
     try { await rows[i].then(); } finally { sending.delete(key); }

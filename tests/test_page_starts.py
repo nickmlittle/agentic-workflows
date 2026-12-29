@@ -94,9 +94,10 @@ def test_a_number_answers_in_the_inbox_but_not_while_something_is_written():
         const heard = {}; document.addEventListener = (name, run) => { heard[name] = run; }; const clock = Date.now;
         const { deskKey } = await import(WORK), hit = (key, more = {}) => { let went = false; deskKey({ key, ...more, preventDefault() { went = true; } }); return went; }, ticked = () => $$('view').querySelectorAll('.opts button').filter((one) => one.textContent.includes('[x]')).length;
         Date.now = () => clock() + 5000; document.activeElement = document.body; out.push(ticked(), hit('1', { repeat: true })); await settle(); out.push(ticked(), hit('1')); await settle(); out.push(ticked());
+        document.activeElement = $$('deskname'); Date.now = () => clock() + 7000; out.push(hit('1')); await settle(); out.push(ticked());
         const box = document.createElement('textarea'); $$('view').append(box); document.activeElement = box; Date.now = () => clock() + 9000; out.push(hit('2')); await settle(); out.push(ticked());
     """.replace("WORK", repr(RULES.with_name("work.js").as_uri())), *three(), at="#inbox")
-    assert got == [3, True, 3, True, 2, False, 2]
+    assert got == [3, True, 3, True, 2, True, 3, False, 3]  # from its title too
 
 
 def test_all_of_them_start_with_one_press_and_what_is_not_ticked_is_left():

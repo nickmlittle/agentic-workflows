@@ -612,7 +612,7 @@ function drawDock(p) {
   drawLive();
   $('send').disabled = !can;
   $('say').placeholder = !can ? (small.matches ? 'Can\'t be sent yet' : 'You can write. It can\'t be sent yet') : asks ? (small.matches ? 'Or say something else' : 'Say something else, and answer above') : small.matches ? 'Say anything, or type /' : `Say anything to ${p.name}'s lead`;
-  if (fresher('keys', [ui.hint, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, name, ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, `${ALT}+↓ opens the next agent`));
+  if (fresher('keys', [ui.hint, p.id, small.matches])) redraw($('keys'), ui.hint && h('p', { id: 'hint', class: 'loud', role: 'status' }, ui.hint), COMMANDS.map(([name, few, words, run]) => h('button', { type: 'button', 'data-f': name, title: words, onclick: () => { hint(''); run().then(() => changed()); } }, h('b', {}, name), ' ', h('span', {}, few))), !ui.hint && h('span', { id: 'hint' }, `${ALT}+↓ opens the next agent`));
 }
 /* What goes on, for how long, and that it can be stopped: one line, right above the box */
 const goingSince = new Map(); // conversation -> since when it has been at it, without what the owner took to answer
@@ -707,7 +707,7 @@ function shut() {
 }
 box.onblur = () => { if (menu.names && document.activeElement !== box) { shut(); menu.gone = 0; } }; // not when they only went to another window. A press beside the list counts
 // The list lies over the conversation. So the second press of two would answer a question behind it, such as a merge
-for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
+for (const id of ['talk', 'agent', 'desk']) $(id).addEventListener('click', (e) => { if (['stop', 'astop', 'wstop'].includes(e.target?.closest?.('button')?.id)) return; if (Date.now() - Math.max(answeredAt, id === 'talk' ? menu.gone : 0) < JUST_GONE) { e.stopPropagation(); e.preventDefault(); asks.tooSoon(e.target, answeredTo); } }, true);
 $('line').onmousedown = (e) => { if (menu.names && e.target !== box) e.preventDefault(); }; // or the list would be gone before the press counts
 $('line').onsubmit = async (e) => {
   e.preventDefault();
@@ -752,8 +752,9 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') { bar.hideTip(); if (ui.beside) go(ui.view, false, { stays: true }); else { if (current.working && !(current.waits && el.closest('.opts'))) stop(); toBox(); } return; } // from a question it only goes to the box
+  // The line in the bar that opened a piece of work counts as part of it
   if (move && el.closest('#agent .opts')) { e.preventDefault(); if (move > 0) beside.focusBox(); return; }
-  if (!inBox && !box.value && !$('asay').value && (el === document.body ? asks.takesNumber(e, $('app')) : $('scroll').contains(el) ? asks.takesNumber(e, $('scroll')) : $('about1').contains(el) || $('ahead').contains(el) ? asks.takesNumber(e, $('about1')) : false)) return;
+  if (!inBox && !box.value && !$('asay').value && (el === document.body ? asks.takesNumber(e, $('app')) : $('scroll').contains(el) ? asks.takesNumber(e, $('scroll')) : $('about1').contains(el) || $('ahead').contains(el) || ui.beside && el.dataset?.key === ui.beside ? asks.takesNumber(e, $('about1')) : false)) return;
   const list = choices(), i = list.indexOf(el);
   if (move && i >= 0) { e.preventDefault(); (list[i + move] || (move > 0 ? box : el)).focus(); return; }
   if (e.key.length === 1 && e.key !== ' ' && !inBox && box.offsetParent !== null) box.focus({ preventScroll: true }); // typing always lands in the box

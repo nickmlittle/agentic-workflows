@@ -786,7 +786,7 @@ export function wire() {
 }
 export function deskKey(e) {
   const el = document.activeElement, writing = /^(TEXTAREA|SELECT|INPUT)$/.test(el.tagName) && el !== said, move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-  if (!writing && !e.defaultPrevented && !said?.value && (el === document.body || $('view').contains(el)) && asks.takesNumber(e, $('view'))) return;
+  if (!writing && !e.defaultPrevented && !said?.value && (el === document.body || el === $('deskname') || $('view').contains(el)) && asks.takesNumber(e, $('view'))) return;
   if (e.key === 'Escape') { if (!writing && ui.desk.what === 'work') $('deskback').onclick(); return; } // back to where it was opened. Only its button stops anyone
   const steps = [...$('steps').querySelectorAll('.step')], i = steps.indexOf(el), to = steps[i + { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]];
   if (i >= 0 && to) { e.preventDefault(); to.focus(); to.scrollIntoView({ inline: 'nearest', block: 'nearest' }); return; }
