@@ -675,6 +675,7 @@ export function drawDesk(all) {
     const at = keepUp(one, columns);
     step = stepOn(one, columns);
     listenTo(one, step?.stage);
+    $('desk').dataset.asks = String(step?.id === at.id && at.how === 'asks'); // in a low window the steps fold then, so before they're measured
     drawSteps(one, columns, step?.id || 'agreed', at);
     drawMeanwhile(one, columns, at);
     $('deskrips').hidden = !page.rips(one.task.project); $('deskrips').textContent = 'rip: on';
@@ -696,9 +697,10 @@ export function drawDesk(all) {
     const it = items.find((each) => each.key === desk.item);
     parts = it || !small.matches || !items.length ? [{ id: `one${desk.item}`, sig: JSON.stringify([it && [it.decision, it.open, sigOfAsk(it.decision), page.sigOfSwitch(it.decision), ui.own[it.decision.id], turned(it.decision.id), [...(ui.ticked.get(it.decision.id) || [])], page.look(it.conversation).working, it.one?.task.turn], !it?.open && items.find((each) => each.open)?.key, ui.down]), make: () => drawInboxItem(it, items) }] : [];
   } else parts = !one ? [] : !step ? agreedParts(one) : step.kind === 'tests' ? testsParts(one, step, columns) : stageParts(one, step, columns);
+  const comes = !inboxed && ui.follow && !openOnes() && parts.some((each) => each.id.startsWith('ask') && !partDrawn.has(each.id)); // it's above the log, and they may be at the end of that
   const stays = held(view), grew = keyed(view, partDrawn, parts, (each) => (each.it ? drawIt(each.it) : each.make()));
   drawBox(one, step); // first, as it takes some of the pane's height
-  if (stage && step.how === 'going' && stage === work.current(one) && !openOnes() && grew && ui.follow && parts.filter((each) => each.it).length > 1) scrollTo(view.scrollHeight); else stays();
+  if (stage && step.how === 'going' && stage === work.current(one) && !openOnes() && grew && ui.follow && parts.filter((each) => each.it).length > 1) scrollTo(view.scrollHeight); else if (comes) scrollTo(0); else stays();
   if (one) tick();
   $('refused').hidden = !ui.hint; $('refused').textContent = ui.hint;
 }

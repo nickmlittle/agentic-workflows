@@ -78,7 +78,7 @@ function choose(list, number) {
   const one = list.buttons[number - 1];
   if (one) { one.focus({ preventScroll: true }); list.press(number - 1); }
 }
-/** Whether all of an answer can be seen, or nothing chooses it: on a phone the last one, "No", lies over what's behind it. */
+/** Whether all of an answer can be seen, or nothing chooses it: the last one, "No", may lie over what's behind it. */
 function inView(el, last) {
   const box = ['scroll', 'about1', 'cards', 'view', 'about'].map($).find((one) => one?.contains(el));
   if (!box) return true;
@@ -106,12 +106,14 @@ export function focusIn(box, last = false) {
 export function tooSoon(el, but) {
   for (const [key, { buttons, tooSoon: no }] of lists) { const i = buttons.findIndex((one) => one.contains(el)); if (i >= 0 && key !== but) no(i); }
 }
-/** On a phone "No" lies over what's behind it, so it says there how many answers are still to come. */
+/** On a phone, and on the page with work or the inbox, "No" lies over what's behind it, so it says there how many answers are still to come. */
 function countBelow() {
   for (const { buttons, further } of lists.values()) {
     if (!buttons.length) continue;
-    const end = buttons.at(-1).getBoundingClientRect().top, n = small.matches ? buttons.slice(0, -1).filter((one) => one.getBoundingClientRect().bottom > end + MOVED).length : 0;
-    further.hidden = !n; further.textContent = n ? `${n} more ${n === 1 ? 'answer' : 'answers'} below` : '';
+    const end = buttons.at(-1).getBoundingClientRect().top, lies = small.matches || $('view').contains(buttons[0]), below = (from) => (lies ? buttons.slice(0, -1).filter((one) => one.getBoundingClientRect().bottom > from + MOVED).length : 0);
+    const tells = (n) => { further.hidden = !n; further.textContent = n ? `${n} more ${n === 1 ? 'answer' : 'answers'} below` : ''; };
+    tells(below(end));
+    if (!further.hidden) tells(below(end - (further.getBoundingClientRect().height || 0))); // it lies over some of them itself
   }
 }
 
