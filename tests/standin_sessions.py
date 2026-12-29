@@ -35,6 +35,7 @@ class Agent:
     vanish
     odd             helper          loud            recall          env
     deaf            told            tools           use TOOL {...}
+    aside COMMAND   forget COMMAND  forgotten       (Claude Code: a helper that asks as the turn ends)
     With a sandbox it runs a command without asking, as the real ones do. What the sandbox then keeps it
     from is up to them, and isn't simulated. For a file it is.
     always COMMAND  (Codex: one that the owner's own rules allow, so it doesn't ask)
@@ -497,12 +498,58 @@ class Claude(Agent):
     def do_helper(self, _):
         id, own = self.new("action"), self.new("action")
         self.uses(id, "Agent", {"description": "Look around", "prompt": "Look"})
+        self.put({"type": "system", "subtype": "task_started", "task_id": f"a{id}", "tool_use_id": id,
+                  "description": "Look around", "task_type": "local_agent"})
         self.put({"type": "assistant", "parent_tool_use_id": id, "message": {
             "id": "msg_h", "model": "standin", "role": "assistant", "content": [
                 {"type": "text", "text": "a helper's own words"},
                 {"type": "tool_use", "id": own, "name": "Read", "input": {"file_path": "x"}}]}})
         self.used_it(own, "", parent=id)
+        # In the real one, 2.1.358, its end comes before what it gave back.
+        self.put({"type": "system", "subtype": "task_updated", "task_id": f"a{id}", "patch": {"status": "completed"}})
         self.used_it(id, [{"type": "text", "text": "looked"}])
+
+    def do_aside(self, command):
+        """A helper that goes on after the turn, and has asked by then. Seen in the real one, 2.1.358."""
+        id, helper, asked = self.new("action"), "a" + uuid.uuid4().hex[:16], threading.Event()
+        self.uses(id, "Agent", {"description": "Look around", "prompt": "Look", "run_in_background": True})
+        self.put({"type": "system", "subtype": "task_started", "task_id": helper, "tool_use_id": id,
+                  "description": "Look around", "task_type": "local_agent"})
+        self.used_it(id, "Async agent launched successfully.")
+
+        def goes_on():
+            request = str(uuid.uuid4())
+
+            def asks():
+                self.put({"type": "control_request", "request_id": request, "request": {
+                    "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": command},
+                    "tool_use_id": self.new("action"), "agent_id": helper}})
+                asked.set()
+
+            try:
+                answer = self.ask(request, asks)
+            except Stopped:  # an interrupt ends it, also after the turn, and nothing more is said of it
+                return self.put({"type": "system", "subtype": "task_updated", "task_id": helper, "patch": {"status": "killed"}})
+            self.put({"type": "system", "subtype": "task_updated", "task_id": helper, "patch": {"status": "completed"}})
+            self.put({"type": "system", "subtype": "init", "model": "standin", "tools": [], "cwd": "."})
+            self.says(f"helper: {answer['behavior']}")
+            self.result(result="", origin={"kind": "task-notification"})
+
+        threading.Thread(target=goes_on, daemon=True).start()
+        asked.wait()
+        self.says("started")
+
+    def do_forget(self, command):
+        """It ends its turn with a question open, and doesn't say that it's a helper's."""
+        id = str(uuid.uuid4())
+        self.waiting[id] = threading.Event()
+        self.put({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": command}, "tool_use_id": self.new("action")}})
+        self.says("started")
+        self.forgot = id
+
+    def do_forgotten(self, _):
+        self.says(json.dumps(self.answers[self.forgot]))
 
 
 class Codex(Agent):

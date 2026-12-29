@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import patience
 import pytest
 import standin_sessions
-from session_contract import InProcess, SessionContract
+from session_contract import InProcess, SessionContract, agent_only
 
 from ae import sessions
 from ae.errors import AeError
@@ -54,6 +54,58 @@ class TestClaude(SessionContract):
         chosen = args(model="haiku", effort="low", permissions="auto")
         for option, value in (("--model", "haiku"), ("--effort", "low"), ("--permission-mode", "auto")):
             assert chosen[chosen.index(option) + 1] == value
+
+    @pytest.mark.parametrize("yes, how", [(True, "allow"), (False, "deny")])
+    def test_a_helpers_question_says_so_and_can_be_answered_after_the_turn(self, open, yes, how):
+        agent = open()
+        agent.session.send("aside mkdir made")
+        asks = agent.until("asks")
+        assert (asks.text, asks.helper) == ("mkdir made", "Look around")
+        assert agent.until("turn_ended").how == "finished" and agent.session.has_helpers()
+        assert agent.hears("say hello") == "hello"  # nor does the end of another turn close it
+        assert "settled" not in [event.kind for event in agent.heard]
+        agent.session.answer(asks.id, sessions.Answer(yes=yes))
+        assert agent.until("said").text == f"helper: {how}"
+        assert not agent.session.has_helpers()
+        doing, did = agent_only(agent.heard, "doing"), agent_only(agent.heard, "did")
+        kinds = [event.kind for event in agent.heard]
+        assert did == sessions.Did(doing.id, True) and kinds.index("did") > kinds.index("settled")  # it's over when the helper is
+
+    def test_a_helper_that_goes_on_after_the_turn_can_be_stopped(self, open):
+        agent = open()
+        agent.session.send("aside mkdir made")
+        asks = agent.until("asks")
+        agent.until("turn_ended")
+        agent.session.interrupt()
+        assert agent.until("settled") == sessions.Settled(asks.id, "dropped")
+        assert not agent.until("did").worked and not agent.session.has_helpers()
+        assert agent.hears("say hello") == "hello"
+        ends = [event.how for event in agent.heard if event.kind == "turn_ended"]
+        assert ends == ["finished", "finished"]  # so the next turn isn't stopped for it
+
+    def test_a_helper_is_over_when_its_session_is(self, open):
+        agent = open()
+        agent.session.send("aside mkdir made")
+        agent.until("turn_ended")
+        agent.session.stop()
+        assert [event.kind for event in agent.rest()][-3:] == ["settled", "did", "ended"]
+
+    def test_a_helper_that_it_waits_for_gives_back_what_it_found_and_is_over_then(self, open):
+        agent = open()
+        did = agent_only(agent.turn("helper"), "did")
+        assert did.worked and did.output == "looked" and not agent.session.has_helpers()
+
+    def test_its_own_question_is_from_no_helper(self, open):
+        assert agent_only(open().turn("run echo one"), "asks").helper is None
+
+    def test_what_nobody_can_answer_after_the_turn_is_refused_at_once_and_says_why(self, open):
+        agent = open()
+        agent.session.send("forget mkdir made")
+        asks = agent.until("asks")
+        assert agent.until("settled") == sessions.Settled(asks.id, "dropped")
+        assert agent.until("turn_ended").how == "finished"
+        told = json.loads(agent.hears("forgotten"))
+        assert told["behavior"] == "deny" and "wasn't done" in told["message"] and "The owner said no" not in told["message"]
 
     def test_one_that_may_not_edit_has_no_tool_for_it(self, open, folder):
         notes = folder / "notes.txt"

@@ -394,7 +394,7 @@ class Store:
                                    else "It was settled without your answer.", id, _now())
             elif kind == "turn_ended":
                 how = event.get("how") or "failed"
-                self._stopped(session, "done" if how == "finished" else "cut off", _now())
+                self._stopped(session, "done" if how == "finished" else "cut off", _now(), helpers=False)
                 self._put("session", session, state="ready")
                 if how in ("limit", "signed out"):  # it lasts, and is over when a session says so
                     self.trouble(conversation, how, event.get("why") or "", event.get("until") or "",
@@ -2212,6 +2212,8 @@ class Store:
         unclear = "The agent asks something, but not what."
         text = _first(event.get("text"), event.get("what"), unclear)
         about = {"what": event.get("what") or "", "detail": event.get("detail") or ""}
+        if event.get("helper") is not None:  # it's from one of the agent's helpers, and says what that one is for
+            about["helper"] = event["helper"]
         if event.get("about") == "permission":
             options = YES_OR_NO
             about.update({name: event[name] for name in ("note", "where", "may_show") if event.get(name)})
@@ -2247,16 +2249,20 @@ class Store:
         if attempt:
             self._is_news(self._one("task", self._one("attempt", attempt)["task"]), going.ASKS, asked["id"])
 
-    def _nobody_waits(self, session: str, why: str, ask: str | None = None, when: str | None = None) -> None:
+    def _nobody_waits(
+        self, session: str, why: str, ask: str | None = None, when: str | None = None, helpers: bool = True
+    ) -> None:
         for one in self._all("decision", "state = 'open' AND session = ?", session):
-            if ask in (None, one["ask"]):
+            if ask in (None, one["ask"]) and (helpers or "helper" not in one["about"]):
                 self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=when)
 
-    def _stopped(self, session: str, state: str, when: str | None = None) -> None:
-        """`when` is None if nobody knows."""
+    def _stopped(self, session: str, state: str, when: str | None = None, helpers: bool = True) -> None:
+        """`when` is None if nobody knows. Without `helpers`, those that are still at work go on, and so do their
+        questions: a session says of each helper itself when it's over."""
         for one in self._all("entry", "state = 'going' AND session = ?", session):
-            self._put("entry", one["id"], state=state, ended=when)
-        self._nobody_waits(session, "The turn ended before you answered.", when=when)
+            if helpers or one["data"].get("what") != "helper":
+                self._put("entry", one["id"], state=state, ended=when)
+        self._nobody_waits(session, "The turn ended before you answered.", when=when, helpers=helpers)
 
     def _settle_what_was_going_on(self) -> None:
         """No session outlives the service. So what one was doing when it was killed has stopped."""

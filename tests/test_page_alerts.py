@@ -83,9 +83,11 @@ def test_a_question_of_the_lead_without_any_of_its_words():
         await asks(ask('t', { kind: 'tickets', about: { name: 'SECRET', changes: [{ id: '1' }, { id: '2' }] } })); await passes(3000); out.push(told());
         await asks(ask('w', { kind: 'work', task: 't9', about: { title: 'A till', agreed: {} } })); await passes(3000); out.push(told());
         await asks(ask('r', { kind: 'permission', about: { what: 'run', detail: 'SECRET' } })); await passes(3000); out.push(told());
+        await asks(ask('h', { kind: 'permission', about: { what: 'run', detail: 'SECRET', helper: 'SECRET' } })); await passes(3000); out.push(told());
     """)
     assert got == [[["shop", "The lead has a question."]], [["shop", "The lead proposes 2 ticket changes."]],
-                   [["shop", "Build “A till”? It needs your yes."]], [["shop", "The lead asks whether it may do something."]]]
+                   [["shop", "Build “A till”? It needs your yes."]], [["shop", "The lead asks whether it may do something."]],
+                   [["shop", "A helper of the lead asks whether it may do something."]]]
 
 
 def test_the_answer_of_the_lead_once_it_is_done_and_not_what_it_says_by_itself():
