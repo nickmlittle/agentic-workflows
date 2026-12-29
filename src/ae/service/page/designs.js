@@ -26,7 +26,7 @@ const untold = new Map(); // design -> how it went, until ae has taken it
 const takers = new Set(); // designs that took the keyboard in the talk. They don't run there again
 
 const sets = () => [...page.kept.design_sets.values(), ...olds.values()];
-const setOf = (id) => page.kept.design_sets.get(id) || olds.get(id);
+export const setOf = (id) => page.kept.design_sets.get(id) || olds.get(id);
 const newestOf = (set) => rules.newest(sets(), set);
 const FINE = ['opening', 'opened'];
 /** Why it doesn't open, or null if nothing says that. A failure that ae kept counts until the design said that it
@@ -52,7 +52,7 @@ async function mount(holder, set, one, thumb) {
   verdicts.set(rules.idOf(set, one.key), { how: 'opening', words: '' });
   follow();
   let told;
-  try { told = await (set.before ? api.get('prototype', { project: set.project, id: set.before, version: set.version, key: one.key }) : api.get('design', { set: set.id, key: one.key })); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
+  try { told = await (set.before ? api.get('prototype', { project: set.project, id: set.before, version: set.version, key: one.key, sha: one.sha }) : api.get('design', { set: set.id, key: one.key })); } catch (error) { if (lives.get(holder) === live) became(live, error instanceof api.Down || error instanceof api.Locked ? 'down' : 'gone', error.message); return; }
   if (lives.get(holder) !== live) return; // it was closed or opened anew meanwhile
   if (told.problem) { became(live, 'gone', told.problem); return; }
   // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
@@ -224,7 +224,7 @@ function tick(set, one, i) {
   } }), h('span', { class: 'box', 'aria-hidden': 'true' }, on ? '[x]' : '[ ]'), h('span', {}, one.look[i])));
 }
 /** One that ae doesn't keep. Nobody wrote down what's good about it, or what to look at. */
-const drawBefore = (set, one) => [h('p', { class: 'muted' }, `${set.why}.`), h('p', { class: 'muted' }, 'It\'s from the project itself: ', h('code', {}, one.file), `, as commit ${one.sha.slice(0, 7)} has it. What you do in it isn't kept, and changes nothing.`)];
+const drawBefore = (set, one) => [h('p', { class: 'muted' }, `${set.why}.`), h('p', { class: 'muted' }, 'It\'s from the project itself: ', h('code', {}, one.file), `, as commit ${one.sha.slice(0, 7)} has it. It's shown without the files beside it. What you do in it isn't kept, and changes nothing.`)];
 function drawAbout(set, one) {
   const last = newestOf(set), wrong = wrongWith(set, one.key), two = beside(set), others = set.designs.length - badIn(set), went = verdicts.get(rules.idOf(set, one.key));
   const goOn = !others ? '' : ` ${others === 1 ? 'The other one does' : 'The others do'}, so you can go on with ${others === 1 ? 'that' : 'those'}.`;

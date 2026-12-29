@@ -72,7 +72,7 @@ def test_one_from_before_opens_at_its_newest_version_and_says_what_is_known_of_i
         out.push(opened.at(-1), el('about').textContent.includes('This is version 1. Version 2 is ready.'));
         await pressed('Escape'); out.push(list().hidden, document.activeElement.textContent.startsWith('Refunds'));
     """, [], [before(versions=(1, 2))])
-    where = {"project": "p", "id": "shop/docs/drawings/12-refund", "key": "A"}
+    where = {"project": "p", "id": "shop/docs/drawings/12-refund", "key": "A", "sha": "abcdef0123"}
     assert got[0] == [{**where, "version": "2"}] and got[1] == "allow-scripts" and got[2] == "Refunds"
     for words in ("Ticket 12 is ready", "docs/drawings/12-refund/v2.html", "abcdef0", "changes nothing"):
         assert words in got[3], words
@@ -106,10 +106,40 @@ def test_moving_one_to_the_archive_and_back():
 
 def test_one_in_the_archive_opens_too_and_leads_back_to_it():
     got = shows("""
-        await show(); await click('Refunds', list()); out.push(names());
-        await pressed('Escape'); out.push(document.activeElement.textContent.startsWith('Refunds'), 'open' in list().querySelector('details').attrs);
+        const shut = () => !('open' in list().querySelector('details').attrs); await show(); out.push(shut());
+        list().querySelector('details').querySelector('summary').onclick(); await settle();
+        await click('Refunds', list()); out.push(names());
+        await pressed('Escape'); out.push(document.activeElement.textContent.startsWith('Refunds'), shut());
     """, [], [before(archived=True)])
-    assert got == [["A"], True, True]
+    assert got == [True, ["A"], True, False]
+
+
+def test_the_browser_s_own_back_leads_to_its_line_too():
+    got = shows("""
+        await show(); await click('Refunds', list()); location.hash = '#talk'; for (const run of heard.popstate) run(); await settle();
+        out.push(el('trying').hidden, list().hidden, document.activeElement.textContent.startsWith('Refunds'), 'open' in list().querySelector('details').attrs);
+    """, [], [before(archived=True)])
+    assert got == [True, False, True, True]
+
+
+def test_the_list_is_asked_for_again_once_ae_is_back():
+    got = shows("""
+        await show(); told_ = { prototypes: [{ ...all[0], why: 'Ticket 12 is done', archived: true }], problem: '' };
+        answers.state = ((was) => () => { const all = was(); return { ...all, projects: all.projects.map((one) => ({ ...one, folders: [{ path: '/ours/shop', repository: true, there: true }] })) }; })(answers.state);
+        await stops(); await passes(1600); await settle(); out.push(looks.length, list().textContent);
+    """, [], [before()])
+    assert got[0] == 2 and "Ticket 12 is done" in got[1]
+
+
+def test_a_new_list_leaves_the_one_that_is_open_as_it_is():
+    """A design was added to its version meanwhile. The one on the screen has no place for it."""
+    got = shows("""
+        told_ = { prototypes: all.slice(0, 1), problem: '' }; await show(); let come; answers.prototypes = () => new Promise((then) => { come = then; });
+        await click('Close', list()); await show(); await click('Refunds', list());
+        come({ prototypes: all.slice(1), problem: '' }); await settle(); out.push(el('trying').hidden, names(), el('tools').querySelectorAll('button').some((one) => one.textContent.startsWith('B')));
+        await pressed('Escape'); answers.prototypes = () => ({ prototypes: all.slice(1), problem: '' }); el('protos').onclick(); await show(); await click('Refunds', list()); out.push(el('about').textContent.includes('Design A'));
+    """, [], [before(), before(keys="AB")])
+    assert got == [False, ["A"], False, True]
 
 
 def test_an_empty_list_one_that_is_on_its_way_and_one_that_did_not_come():
@@ -133,3 +163,19 @@ def test_the_address_of_one_from_before_opens_it_again():
                  "location.hash = `#designs/${encodeURIComponent(all[0].sets[0].id)}/A`; await stops(); await passes(1600); for (const run of heard.popstate) run(); await settle();"
                  "out.push(el('trying').hidden, opened.length, el('tryname').textContent);", [], all=[before()])
     assert got == [False, 1, "Refunds"]
+
+
+def test_someone_who_went_elsewhere_while_it_was_looked_for_stays_there():
+    got = played("let come; answers.prototypes = () => new Promise((then) => { come = then; }); let there = '';"
+                 "Object.defineProperty(location, 'hash', { get: () => there, set: (to) => { there = to; }, configurable: true });"
+                 "there = `#designs/${encodeURIComponent(all[0].sets[0].id)}/A`; for (const run of heard.popstate) run(); await settle();"
+                 "there = '#talk'; come({ prototypes: all, problem: '' }); await settle(); out.push(el('trying').hidden, there);", [], all=[before()])
+    assert got == [True, "#talk"]
+
+
+def test_one_that_was_opened_by_its_address_leads_back_to_the_list_as_it_is_only_there():
+    got = played("answers.prototypes = () => ({ prototypes: all, problem: '' }); answers.prototype = () => ({ problem: '', address: '/design/old-A-word' });"
+                 "hears.then({ ...none(), rev: ++rev, projects: [{ id: 'p', rev, name: 'shop', folders: [{ path: '/ours/shop', repository: true, there: true }], settings: '' }] }); await settle();"
+                 "location.hash = `#designs/${encodeURIComponent(all[0].sets[0].id)}/A`; for (const run of heard.popstate) run(); await settle();"
+                 "await pressed('Escape'); out.push(el('trying').hidden, el('prototypes').hidden, document.activeElement.textContent.startsWith('Refunds'));", [], all=[before()])
+    assert got == [True, False, True]

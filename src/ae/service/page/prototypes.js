@@ -19,13 +19,15 @@ function look(project) {
   const mine = api.get('prototypes', { project }).then((all) => {
     if (asking.get(project) !== mine) return;
     const talk = [...page.kept.conversations.values()].find((one) => one.project === project)?.id;
-    for (const one of all.prototypes) for (const set of one.sets) olds.set(set.id, { ...set, conversation: talk, why: one.why });
+    for (const one of all.prototypes) for (const set of one.sets) if (ui.design?.set !== set.id || !olds.has(set.id)) olds.set(set.id, { ...set, conversation: talk, why: one.why }); // the one that's open stays as it is
     told.set(project, all);
   }, (error) => { if (asking.get(project) === mine) told.set(project, { wrong: error.message || 'ae isn\'t running.' }); })
     .then(() => { if (asking.get(project) !== mine) return; asking.delete(project); page.changed(); });
   asking.set(project, mine);
   return mine;
 }
+/** ae was away. What's known of them may be old by now, or that they couldn't be read. */
+export const back = () => { for (const project of [...told.keys()]) if (page.kept.projects.has(project)) look(project); else told.delete(project); };
 /** For an address with one from before, which only ae's list knows. */
 export const find = (id) => { const project = BEFORE.exec(id)?.[1]; return project && !olds.has(id) && page.kept.projects.has(project) ? look(project) : null; };
 
@@ -72,8 +74,9 @@ export function drawPanel(p) {
               old.length > 0 && opens(archiveOf(project), `Archive: ${old.length}`, 'Show', list(old))]]);
 }
 
-/** Where the keyboard goes after trying one that was opened from the list: to its line there. */
+/** Where the keyboard goes after trying one that was opened from the list: to its line there. One from before is only there. */
 export function backTo(set) {
+  if (set.before && ui.view === set.conversation) { ui.panel = panelOf(set.conversation); page.changed(); }
   if (ui.panel !== panelOf(set.conversation)) return null;
   const project = page.kept.conversations.get(set.conversation)?.project, one = told.get(project)?.prototypes?.find((each) => each.kept.includes(set.id) || each.id === set.before);
   if (!one) return null;

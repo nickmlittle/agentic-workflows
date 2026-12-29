@@ -58,7 +58,8 @@ def stands(folder: str, files: Iterable[str], ticket: Mapping[str, Any] | None, 
     named = re.compile(rf"(?<![\w-])drawings/{re.escape(folder)}/(?:{files})(?![\w-])") if folder and files else None
     builds = [one["id"] for one in others if named and any(named.search(text) for text in (one["text"], *one["comments"]))]
     if builds:
-        return {"archived": False, "why": f"Still to be built, by ticket{'s' if len(builds) > 1 else ''} {_and(builds)}"}
+        own = f"Ticket {ticket['id']} {_is(ticket['status'])}, still" if ticket else "Still"
+        return {"archived": False, "why": f"{own} to be built by ticket{'s' if len(builds) > 1 else ''} {_and(builds)}"}
     if ticket:
         return {"archived": True, "why": f"Ticket {ticket['id']} {_is(ticket['status'])}"}
     return {"archived": False, "why": "No ticket says whether it's built"}

@@ -31,7 +31,7 @@ The page's own scripts are held as before: only `ae`'s files, no HTML from text,
 
 **What the page takes from a design** is one of two words, `opened` or `failed`, once, and only from the frame it's about. The page right around it passes only those on, and says itself if the design left or was stopped on its way. Text that comes with `failed` is shortened and shown as text, as what the design said. A design can lie about itself, so the words change only what's shown for that design. The page never sends a design anything.
 
-**A prototype from before** is only in the project's git, and `ae` didn't check it when it was made. It's sent in the same way, with all of the above. The page can't ask for a file or a commit: it names one from the list that `ae` made, and `ae` looks for that in git again. The list only has pages right in a folder of `docs/drawings` or `drawings`, as a commit has them. A link isn't followed, and what's only in a folder isn't shown. How it went is not kept.
+**A prototype from before** is only in the project's git, and `ae` didn't check it when it was made. It's sent in the same way, with all of the above. The page can only ask for one that was in the list `ae` made, and gets it from the commit that the list said, also if it was changed since. The list only has pages right in a folder of `docs/drawings` or `drawings`, as a commit has them. A link isn't in it, and neither is what's only in a folder. If a clone left a file out, `ae` says that it can't read it, and has git fetch nothing. How it went is not kept.
 
 ## What a browser can't be made to stop
 

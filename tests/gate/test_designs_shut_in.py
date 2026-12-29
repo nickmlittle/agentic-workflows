@@ -99,18 +99,22 @@ def test_one_from_before_is_as_shut_in_and_only_what_ae_lists_can_be_opened(serv
     git("commit", "-qm", "Drawings", cwd=repo)
     project = served.store.make_project("Shop", [str(repo)])["project"]["id"]
 
-    def told(id, version="1", key="A"):
-        given = urlencode({"project": project, "id": f"{repo.name}/{id}", "version": version, "key": key})
-        return json.loads(ask(served, f"/api/prototype?{given}", X_AE_Key=key_of(served))[2])
+    def asks(what, **given):
+        return json.loads(ask(served, f"/api/{what}?{urlencode({'project': project, **given})}", X_AE_Key=key_of(served))[2])
 
-    its = told("docs/drawings/12-refund")
+    one, = asks("prototypes")["prototypes"]
+    sha, there = one["sets"][0]["designs"][0]["sha"], one["id"].split("/")[0]
+    its = asks("prototype", id=one["id"], version=1, key="A", sha=sha)
     status, headers, body = ask(served, its["address"], **FRAMED)
     assert (its["problem"], status) == ("", 200) and design_in(body).endswith(f"</script>{PAGE}")
     assert headers["Content-Security-Policy"] == shut_in.policy(served.url.split("/#")[0])
     assert ask(served, its["address"])[0] == 403  # in a tab of its own
-    for other in (("secret",), ("docs/drawings/12-refund/../../../secret",), ("docs/drawings/12-refund/notes.html",), ("docs/drawings",),
-                  ("docs/drawings/12-refund", "2"), ("docs/drawings/12-refund", "1", "B")):
-        assert told(*other) == {"problem": "There's no such prototype any more.", "address": ""}
+    for id, version, key, at in (
+        (f"{there}/secret", 1, "A", sha), (f"{one['id']}/../../../secret", 1, "A", sha), (f"{one['id']}/notes.html", 1, "A", sha), (there, 1, "A", sha),
+        (one["id"], 2, "A", sha), (one["id"], 1, "B", sha), (one["id"], 1, "A", "HEAD"), (one["id"], 1, "A", sha[:7]), (one["id"], 1, "A", "--help"),
+    ):
+        told = asks("prototype", id=id, version=version, key=key, sha=at)
+        assert told["address"] == "" and "isn't in the list" in told["problem"]
 
 
 @pytest.mark.parametrize("what_for", [None, "document", "empty", "script", "embed", "object", "frame", "IFRAME", "iframe, document"])

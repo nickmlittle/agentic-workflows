@@ -3,13 +3,14 @@
 It says which are in play and which are in the archive, by the tickets and by what the owner moved. It only reads. What
 the owner moved is all that's kept, in ae's own records.
 
-One from before is a file in a commit, never what's in a folder now. The page names it by what `Prototypes.of` told, and
-it's looked for in git again. So nothing can be opened that isn't in that list. It's shown like any other design: see
-`ae.service.shut_in`.
+One from before is a file in a commit, never what's in a folder now. The page names it by what `Prototypes.of` told, with
+that commit, and gets exactly that one or none. So nothing can be opened that isn't in that list. It's shown like any
+other design: see `ae.service.shut_in`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from ae import process
 from ae.errors import AeError
 from ae.rules import designs as shows
 from ae.rules import prototypes as rules
@@ -30,6 +30,8 @@ Row = dict[str, Any]
 
 BRANCHES = 100  # the ones that changed last
 AT_ONCE = 8  # looked up at the same time
+TREE = "040000"  # a folder, to git
+AT_A_TIME = 200  # folders asked for in one command, as that can only be so long
 TITLE = re.compile(r"<title(?:\s[^>]*)?>([^<]*)", re.I)
 TITLE_WITHIN = 20_000  # bytes, from the beginning of the file
 BEFORE = "before"  # what the id of a version begins with that ae doesn't keep
@@ -69,42 +71,43 @@ class Prototypes:
     def __init__(self, store: Store) -> None:
         self.store = store
         self._closed: dict[tuple[str, str], Row] = {}  # tickets that aren't open. One that is again is in that list
+        self._told: dict[tuple[str, str, int, str, str], Place] = {}  # each one from before that was in a list, until ae stops
 
     def of(self, project: str) -> Row:
         """All of them, and what's wrong if the tickets can't be read."""
         about = self.store.project(project)
         with ThreadPoolExecutor(AT_ONCE) as pool:
             asked = pool.submit(self._open_tickets, about)
-            folders, kept = self._from_before(about), self.store.designs_of(project)
+            kept = self.store.designs_of(project)
+            folders = self._not_kept(about, kept)
             sets: dict[tuple[str, str], list[Row]] = {}
             for one in kept:
                 sets.setdefault((one["conversation"], one["name"]), []).append(one)
-            covered = {(one["repo"], each["file"]) for one in kept for each in one["designs"]}
-            folders = [one for one in folders if not all((str(place.repo), place.file) in covered
-                                                         for name, place in one.files.items() if name in one.shown)]
             titles = list(pool.map(_title, folders))
             opened, problem = asked.result()
-            numbers = {rules.ticket_of(each["file"]) for all_ in sets.values() for each in all_[-1]["designs"]}
-            numbers |= {rules.ticket_of(one.path) for one in folders}
+            numbers = {rules.ticket_of(all_[-1]["designs"][0]["file"]) for all_ in sets.values()} | {rules.ticket_of(one.path) for one in folders}
             known = self._tickets(pool, about, numbers - {""}, opened)
-            opened = opened and {**opened, **self._parents(pool, about, known, opened)}
         found = [self._kept(key, all_, known, opened) for key, all_ in reversed(sets.items())]
         found += [self._before(project, one, title, known, opened) for one, title in zip(folders, titles)]
         hand = self.store.shelved(project)
         for one in found:
-            archived, forget = rules.moved(one["archived"], hand.get(one["id"]))
-            if forget and opened is not None:  # or its ticket may say something else
-                self.store.shelve(project, one["id"], None)
-            one.update(archived=archived, by_hand=one["id"] in hand and not (forget and opened is not None))
+            place, made = hand.get(one["id"], (None, ""))
+            sure = opened is not None and (not one["ticket"] or one["ticket"] in known)  # or its ticket may say something else
+            archived, forget = rules.moved(one["archived"], place)
+            if place and forget and sure:
+                self.store.unshelve(project, one["id"], place, made)
+            one.update(archived=archived, by_hand=bool(place) and not (forget and sure))
         return {"prototypes": found, "problem": problem}
 
-    def place(self, project: str, id: str, version: int, key: str) -> Place:
-        """Where one from before is. Refuses any that `of` doesn't list."""
-        folder = next((one for one in self._from_before(self.store.project(project)) if one.id == id), None)
-        name = dict(folder.versions.get(version, ())).get(key) if folder else None
-        if name is None:
-            raise AeError("There's no such prototype any more.")
-        return folder.files[name]
+    def place(self, project: str, id: str, version: int, key: str, sha: str) -> Place:
+        """Where one from before is, in the commit that the page shows. Refuses any that isn't in the list."""
+        asked = (project, id, version, key, sha)
+        if asked not in self._told:  # ae has been stopped since
+            about = self.store.project(project)
+            self._remember(project, self._not_kept(about, self.store.designs_of(project)))
+        if asked not in self._told:
+            raise AeError("This one isn't in the list any more, or has changed since. Go back and look at the list again.")
+        return self._told[asked]
 
     def move(self, project: str, id: str, archived: bool) -> None:
         """The owner puts it in the archive or takes it out again. Nothing of the prototype itself changes."""
@@ -116,16 +119,28 @@ class Prototypes:
 
     # What's in git.
 
+    def _not_kept(self, project: Row, kept: list[Row]) -> list[Folder]:
+        """The ones from before, without those that ae keeps all versions of."""
+        covered = {(one["repo"], each["file"]) for one in kept for each in one["designs"]}
+        return [one for one in self._from_before(project)
+                if not all((str(one.files[name].repo), one.files[name].file) in covered for name in one.shown)]
+
+    def _remember(self, project: str, folders: Iterable[Folder]) -> None:
+        for one in folders:
+            for number, files in one.versions.items():
+                for key, file in files:
+                    self._told[(project, one.id, number, key, one.files[file].sha)] = one.files[file]
+
     def _from_before(self, project: Row) -> list[Folder]:
         """The newest ticket first. All are looked for each time, as a commit can bring one at any moment."""
         found: list[Folder] = []
-        called: dict[str, Path] = {}
+        looked = set()
         for one in with_folders([project])[0][0]["folders"]:
             main = shut.main_of(Path(one["path"])) if one["repository"] else None
-            if not main or main in called.values():
+            if not main or main in looked:
                 continue
-            name = main.name if main.name not in called else f"{main.name}~{len(called) + 1}"
-            called[name] = main
+            looked.add(main)
+            name = f"{main.name}-{hashlib.sha256(str(main).encode('utf-8', 'surrogateescape')).hexdigest()[:8]}"  # another can have that name too
             found += [Folder(f"{name}/{path}", path, files) for path, files in _folders_in(main).items() if rules.versions(files)]
         return sorted(found, key=lambda one: (-int(rules.ticket_of(one.path) or 0), one.path))
 
@@ -133,19 +148,18 @@ class Prototypes:
 
     def _open_tickets(self, project: Row) -> tuple[dict[str, Row] | None, str]:
         try:
-            return {one.id: as_row(one) for one in tickets_of(project).open_tickets()}, ""
+            return {one.id: as_row(one) for one in tickets_of(project).open_with_comments()}, ""
         except AeError as error:
             return None, f"ae can't read the tickets now, so it can't tell which of these are built. {error}"
 
-    def _tickets(self, pool: ThreadPoolExecutor, project: Row, numbers: Iterable[str], opened: dict[str, Row] | None, keep: bool = True,
-                 ) -> dict[str, Row | None]:
+    def _tickets(self, pool: ThreadPoolExecutor, project: Row, numbers: Iterable[str], opened: dict[str, Row] | None) -> dict[str, Row | None]:
         """Each of these tickets, or None if there's none. One that couldn't be read is left out."""
         if opened is None:
             return {}
         numbers = list(numbers)
-        return {number: one for number, one in zip(numbers, pool.map(lambda one: self._ticket(project, one, opened, keep), numbers)) if one != {}}
+        return {number: one for number, one in zip(numbers, pool.map(lambda one: self._ticket(project, one, opened), numbers)) if one != {}}
 
-    def _ticket(self, project: Row, number: str, opened: dict[str, Row], keep: bool = True) -> Row | None:
+    def _ticket(self, project: Row, number: str, opened: dict[str, Row]) -> Row | None:
         at = (project["id"], number)
         if number in opened:
             self._closed.pop(at, None)
@@ -155,16 +169,10 @@ class Prototypes:
                 one = as_row(tickets_of(project).show(number))
             except AeError as error:
                 return None if str(error).startswith("There's no ticket") else {}
-            if one["status"] not in rules.CLOSED or not keep:
+            if one["status"] not in rules.CLOSED:
                 return one
             self._closed[at] = one
         return self._closed[at]
-
-    def _parents(self, pool: ThreadPoolExecutor, project: Row, known: dict[str, Row | None], opened: dict[str, Row]) -> dict[str, Row]:
-        """The open tickets that a closed one is part of, with their comments: what was agreed often stands in one there.
-        A list of tickets may come without comments, and looking up every open one would take too long."""
-        numbers = {one["parent"] for one in known.values() if one and one["status"] in rules.CLOSED} & set(opened)
-        return {number: one for number, one in self._tickets(pool, project, numbers, {}, keep=False).items() if one}
 
     def _stands(self, path: str, files: Iterable[str], known: dict[str, Row | None], opened: dict[str, Row] | None) -> Row:
         number = rules.ticket_of(path)
@@ -186,6 +194,7 @@ class Prototypes:
 
     def _before(self, project: str, one: Folder, title: str, known: dict[str, Row | None], opened: dict[str, Row] | None) -> Row:
         """Its versions look like those that ae keeps, for the page. What nobody wrote down is empty."""
+        self._remember(project, [one])
         name, versions = title or rules.called(one.name), one.versions
         sets = [{
             "id": f"{BEFORE}:{project}:{number}:{one.id}", "before": one.id, "project": project, "name": name, "version": number,
@@ -221,8 +230,7 @@ def _folders_in(main: Path) -> dict[str, dict[str, Place]]:
     said = designs.said(main, "for-each-ref", "--sort=-committerdate", f"--count={BRANCHES}", "--format=%(objectname)", "refs/heads")
     shas = list(dict.fromkeys([designs.said(main, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").strip(), *said.split()]))
     asked = [(sha, place) for sha in shas if sha for place in rules.PLACES]
-    trees = process.run([*designs.GIT, "cat-file", "--batch-check"], cwd=main, timeout=designs.WITHIN,
-                        text="".join(f"{sha}:{place}\n" for sha, place in asked)).stdout.splitlines()
+    trees = designs.said(main, "cat-file", "--batch-check", text="".join(f"{sha}:{place}\n" for sha, place in asked)).splitlines()
     found: dict[str, dict[str, Place]] = {}
     seen = set()  # most branches have the same drawings
     for (sha, place), about in zip(asked, trees):
@@ -230,11 +238,19 @@ def _folders_in(main: Path) -> dict[str, dict[str, Place]]:
         if not kind.startswith("tree ") or (tree, place) in seen:
             continue
         seen.add((tree, place))
-        for name in designs.said(main, "ls-tree", "-r", "-z", "--name-only", tree).split("\0"):
-            folder, _, file = name.partition("/")
-            if file.lower().endswith(".html") and "/" not in file and name.isprintable():
-                found.setdefault(f"{place}/{folder}", {}).setdefault(file, Place(main, sha, f"{place}/{name}"))
+        inside = [name for kind, name in _listed(main, tree) if kind == TREE]
+        for start in range(0, len(inside), AT_A_TIME):  # only what's right in each, however much is below
+            for how, name in _listed(main, tree, *(f"{one}/" for one in inside[start:start + AT_A_TIME])):
+                folder, _, file = name.partition("/")
+                if how in designs.FILES and file.lower().endswith(".html") and name.isprintable():
+                    found.setdefault(f"{place}/{folder}", {}).setdefault(file, Place(main, sha, f"{place}/{name}"))
     return found
+
+
+def _listed(main: Path, tree: str, *inside: str) -> list[tuple[str, str]]:
+    """The mode and the name of each thing right in a folder, or right in these folders of it."""
+    lines = designs.said(main, "ls-tree", "-z", tree, "--", *inside).split("\0")
+    return [(about.split(" ")[0], name) for about, _, name in (line.partition("\t") for line in lines) if name]
 
 
 def _title(folder: Folder) -> str:

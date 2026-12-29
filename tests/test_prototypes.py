@@ -1,7 +1,7 @@
 """The prototypes of a project: which there are, which of them are in play, and opening one from before."""
 
+import subprocess
 from contextlib import closing
-from dataclasses import replace
 
 import pytest
 from designs_tools import a_design
@@ -63,9 +63,9 @@ def test_in_play_while_a_ticket_that_is_open_goes_by_it():
     others = [a_ticket("21", text=text) for text in ("In docs/drawings/12-refund/, as in 12-refund", "drawings/112-refund/v2.html",
                                                      "drawings/12-refund/v2.html5", "drawings/12-refund/v3.html", "12-refund/v2.html")]
     done = a_ticket(status="done")
-    assert rules.stands("12-refund", ["v1.html", "v2.html"], done, [*others, builds]) == {"archived": False, "why": "Still to be built, by ticket 20"}
+    assert rules.stands("12-refund", ["v1.html", "v2.html"], done, [*others, builds]) == {"archived": False, "why": "Ticket 12 is done, still to be built by ticket 20"}
     said = a_ticket("22", comments=("Go by drawings/12-refund/v1.html.",))
-    assert rules.stands("12-refund", ["v1.html", "v2.html"], done, [builds, said])["why"] == "Still to be built, by tickets 20 and 22"
+    assert rules.stands("12-refund", ["v1.html", "v2.html"], done, [builds, said])["why"] == "Ticket 12 is done, still to be built by tickets 20 and 22"
     assert rules.stands("12-refund", ["v1.html", "v2.html"], done, others)["archived"]
 
 
@@ -122,19 +122,21 @@ class Tracker:
     """Its tickets, and how often each was looked up."""
 
     def __init__(self):
-        self.all, self.shown, self.down = {}, [], False
+        self.all, self.shown, self.down, self.half_down = {}, [], False, False
 
     def add(self, id, status="in progress", text="", parent="", comment=""):
         said = [tickets.Comment(comment, "2026-03-01T10:00:00Z")] if comment else []
         self.all[id] = tickets.Ticket(f"Ticket {id}", text, status=status, id=id, parent=parent, comments=said)
 
-    def open_tickets(self):
+    def open_with_comments(self):
         if self.down:
             raise AeError("GitHub can't be reached.")
-        return [replace(one, comments=[]) for one in self.all.values() if one.status not in tickets.CLOSED]  # as from GitHub
+        return [one for one in self.all.values() if one.status not in tickets.CLOSED]
 
     def show(self, id):
         self.shown.append(id)
+        if self.half_down:
+            raise AeError("GitHub can't be reached.")
         if id not in self.all:
             raise AeError(f"There's no ticket {id}.")
         return self.all[id]
@@ -150,6 +152,13 @@ def tracker(monkeypatch):
 @pytest.fixture
 def shelf(store):
     return prototypes.Prototypes(store)
+
+
+def opened(shelf, project, one, version=1, key="A"):
+    """What the page gets when it opens one out of this list."""
+    its = next(each for each in one["sets"] if each["version"] == version)
+    design = next(each for each in its["designs"] if each["key"] == key)
+    return prototypes.read(shelf.place(project, one["id"], version, key, design["sha"]))
 
 
 def by_name(told):
@@ -172,12 +181,12 @@ def test_those_from_before_are_in_the_right_half(shelf, project, draws, tracker)
     assert not any(one["by_hand"] for one in told["prototypes"])
 
 
-def test_what_was_agreed_in_a_comment_of_the_ticket_it_is_part_of_counts_too(shelf, project, draws, tracker):
+def test_what_was_agreed_in_a_comment_of_any_open_ticket_counts_too(shelf, project, draws, tracker):
     draws({"docs/drawings/12-refund/v1.html": "one", "docs/drawings/13-till/v1.html": "two"})
     tracker.add("10", "ready", comment="**The version:** v1, `docs/drawings/12-refund/v1.html`")
-    tracker.add("12", "done", parent="10"), tracker.add("13", "done", parent="10")
+    tracker.add("12", "done"), tracker.add("13", "done")
     found = by_name(shelf.of(project))
-    assert (found["12-refund"]["archived"], found["12-refund"]["why"]) == (False, "Still to be built, by ticket 10")
+    assert (found["12-refund"]["archived"], found["12-refund"]["why"]) == (False, "Ticket 12 is done, still to be built by ticket 10")
     assert found["13-till"]["archived"]
     tracker.add("10", "done")
     assert by_name(shelf.of(project))["12-refund"]["archived"]
@@ -193,8 +202,8 @@ def test_one_that_is_only_on_a_branch_shows_too_and_main_s_own_files_come_first(
     assert set(found) == {"12-refund", "13-till"}
     first, second = [one["designs"][0] for one in found["12-refund"]["sets"]]
     assert first["sha"] != on_branch and second["sha"] == on_branch
-    assert b"main's" in prototypes.read(shelf.place(project, found["12-refund"]["id"], 1, "A"))
-    assert b"newer" in prototypes.read(shelf.place(project, found["12-refund"]["id"], 2, "A"))
+    assert b"main's" in opened(shelf, project, found["12-refund"])
+    assert b"newer" in opened(shelf, project, found["12-refund"], 2)
 
 
 def test_a_and_b_are_two_designs_of_one_version(shelf, project, draws, tracker):
@@ -202,43 +211,125 @@ def test_a_and_b_are_two_designs_of_one_version(shelf, project, draws, tracker):
     one, = shelf.of(project)["prototypes"]
     assert [(each["key"], each["file"]) for each in one["sets"][0]["designs"]] == [
         ("A", "drawings/12-refund/v1a.html"), ("B", "drawings/12-refund/v1b.html")]
-    assert b"<h1>b</h1>" in prototypes.read(shelf.place(project, one["id"], 1, "B"))
+    assert b"<h1>b</h1>" in opened(shelf, project, one, 1, "B")
 
 
-def test_opening_one_shows_what_the_commit_has_and_changes_nothing(shelf, store, project, draws, tracker, repo, git, home):
+def everything_in(folder):
+    return {str(one.relative_to(folder)): one.read_bytes() for one in folder.rglob("*") if one.is_file()}
+
+
+def test_opening_one_shows_what_the_commit_has_and_changes_nothing(store, project, draws, tracker, repo):
+    """Not in the project, git's own folder included, and not in ae's records."""
     draws({"docs/drawings/12-refund/v1.html": "committed"})
     (repo / "docs/drawings/12-refund/v1.html").write_text("only in the folder", encoding="utf-8")
     (repo / "docs/drawings/12-refund/v2.html").write_text(PAGE.format("x", "not in git"), encoding="utf-8")
-    one, = shelf.of(project)["prototypes"]
-    was, state = git("status", "--porcelain", cwd=repo), store.state()
+    asks = Requests(store, None)
+    asks.shelve(project, asks.prototypes(project)["prototypes"][0]["id"], True)
+    one, = asks.prototypes(project)["prototypes"]
+    was = everything_in(repo), store.state(), store.shelved(project)
     assert one["version"] == 1
-    assert b"committed" in prototypes.read(shelf.place(project, one["id"], 1, "A"))
-    assert git("status", "--porcelain", cwd=repo) == was and store.state() == state
+    told = asks.prototype(project, one["id"], 1, "A", one["sets"][0]["designs"][0]["sha"])
+    assert told["problem"] == "" and b"committed" in asks.page_of(asks.addresses.design(told["address"]))
+    assert (everything_in(repo), store.state(), store.shelved(project)) == was
 
 
-@pytest.mark.parametrize("id, version, key", [
-    ("{repo}/docs/drawings/12-refund", 2, "A"), ("{repo}/docs/drawings/12-refund", 1, "B"), ("{repo}/docs/drawings/12-refund/../../..", 1, "A"),
-    ("{repo}/docs", 1, "A"), ("{repo}/secret", 1, "A"), ("other/docs/drawings/12-refund", 1, "A"), ("", 1, "A"), ("--help", 1, "A"),
+def test_one_opens_as_the_list_has_it_also_after_it_was_changed(shelf, store, project, draws, tracker):
+    file = "docs/drawings/12-refund/v1.html"
+    draws({file: "as listed"})
+    old, = shelf.of(project)["prototypes"]
+    draws({file: "changed"})
+    assert b"as listed" in opened(shelf, project, old)
+    new, = shelf.of(project)["prototypes"]
+    assert b"changed" in opened(shelf, project, new) and b"as listed" in opened(shelf, project, old)
+    again = prototypes.Prototypes(store)  # ae was stopped, and knows of no list
+    assert b"changed" in opened(again, project, new)
+    with pytest.raises(AeError, match="changed since"):
+        opened(again, project, old)
+
+
+@pytest.mark.parametrize("id, version, key, sha", [
+    ("{id}", 2, "A", "{sha}"), ("{id}", 1, "B", "{sha}"), ("{id}/../../..", 1, "A", "{sha}"), ("{place}/docs", 1, "A", "{sha}"),
+    ("{place}/secret", 1, "A", "{sha}"), ("other/docs/drawings/12-refund", 1, "A", "{sha}"), ("", 1, "A", "{sha}"), ("--help", 1, "A", "{sha}"),
+    ("{id}", 1, "A", "HEAD"), ("{id}", 1, "A", ""), ("{id}", 1, "A", "--help"), ("{id}", 1, "A", "{older}"),
 ])
-def test_only_what_ae_lists_itself_can_be_opened(shelf, project, draws, tracker, repo, id, version, key):
+def test_only_what_ae_lists_itself_can_be_opened(shelf, project, draws, tracker, id, version, key, sha):
+    older = draws({"docs/drawings/12-refund/v1.html": "an older one"})
     draws({"docs/drawings/12-refund/v1.html": "one", "secret/v1.html": "no drawing", "docs/v1.html": "neither"})
+    one, = shelf.of(project)["prototypes"]
+    known = {"id": one["id"], "place": one["id"].split("/")[0], "sha": one["sets"][0]["designs"][0]["sha"], "older": older}
+    assert shelf.place(project, one["id"], 1, "A", known["sha"])
     with pytest.raises(AeError):
-        shelf.place(project, id.format(repo=repo.name), version, key)
+        shelf.place(project, id.format(**known), version, key, sha.format(**known))
 
 
-def test_a_link_and_what_is_no_page_are_not_opened(shelf, project, draws, tracker, repo, tmp_path):
+def test_a_link_is_not_listed_and_what_is_no_page_is_not_opened(shelf, project, draws, tracker, repo, tmp_path):
     (tmp_path / "secret.html").write_text(PAGE.format("s", "secret"), encoding="utf-8")
-    folder = repo / "docs/drawings/12-refund"
-    folder.mkdir(parents=True)
+    draws({"docs/drawings/12-refund/v1.html": "one", "docs/drawings/12-refund/v2.html": b"no page in here"})
     try:
-        (folder / "v1.html").symlink_to(tmp_path / "secret.html")
+        (repo / "docs/drawings/12-refund/v3.html").symlink_to(tmp_path / "secret.html")
+        (repo / "docs/drawings/13-till").symlink_to(tmp_path)
     except OSError:
         pytest.skip("needs links")
-    draws({"docs/drawings/12-refund/v2.html": b"no page in here"})
+    draws({})
     one, = shelf.of(project)["prototypes"]
-    for version, why in ((1, "ordinary"), (2, "no page")):
-        with pytest.raises(AeError, match=why):
-            prototypes.read(shelf.place(project, one["id"], version, "A"))
+    assert one["version"] == 2
+    assert b"one" in opened(shelf, project, one)
+    with pytest.raises(AeError, match="no page"):
+        opened(shelf, project, one, 2)
+
+
+def test_only_what_is_right_in_a_folder_is_looked_at(shelf, project, draws, tracker, monkeypatch):
+    draws({"docs/drawings/12-refund/v1.html": "one", "docs/drawings/12-refund/node_modules/deep/v2.html": "x", "docs/drawings/v3.html": "x",
+           "docs/drawings/13-till/v1.html": "two", "docs/drawings/14-stock/v1.html": "three"})
+    monkeypatch.setattr(prototypes, "AT_A_TIME", 2)
+    told, said = [], designs.said
+    monkeypatch.setattr(designs, "said", lambda *args, **more: told.append(said(*args, **more)) or told[-1])
+    assert {name: one["version"] for name, one in by_name(shelf.of(project)).items()} == {"12-refund": 1, "13-till": 1, "14-stock": 1}
+    assert not any("deep" in one for one in told)
+
+
+def test_git_asks_no_server_for_a_file_that_is_not_here(shelf, store, git, repo, draws, tracker, tmp_path):
+    """Some clones leave files out, and git gets each one as soon as it's read. That would run what the clone is set up with."""
+    draws({"docs/drawings/12-refund/v1.html": "one"})
+    git("config", "uploadpack.allowFilter", "true", cwd=repo)
+    git("clone", "-q", "--no-checkout", "--filter=blob:none", repo.as_uri(), str(tmp_path / "part"), cwd=tmp_path)
+    project = store.make_project("Part", [str(tmp_path / "part")])["project"]["id"]
+    one, = shelf.of(project)["prototypes"]
+    was = everything_in(tmp_path / "part")
+    with pytest.raises(AeError, match="git can't read"):
+        opened(shelf, project, one)
+    assert everything_in(tmp_path / "part") == was
+    git("cat-file", "blob", "HEAD:docs/drawings/12-refund/v1.html", cwd=tmp_path / "part")  # git by itself does get it
+    assert everything_in(tmp_path / "part") != was
+
+
+def test_a_tag_in_the_place_of_a_file_is_not_followed(git, repo):
+    """It's small itself, and what it leads to can have any size."""
+    git("commit", "-q", "--allow-empty", "-m", "x", cwd=repo)
+    page = repo / "page"
+    page.write_text(PAGE.format("x", "x"), encoding="utf-8")
+    blob = git("hash-object", "-w", "page", cwd=repo)
+    git("tag", "-a", "-m", "x", "it", blob, cwd=repo)
+    tag = git("rev-parse", "it", cwd=repo)
+    raw = b"100644 v1.html\0" + bytes.fromhex(tag)
+    made = subprocess.run(["git", "hash-object", "-w", "-t", "tree", "--literally", "--stdin"], cwd=repo, input=raw, capture_output=True, check=True)
+    commit = git("commit-tree", "-m", "x", made.stdout.decode().strip(), cwd=repo)
+    with pytest.raises(AeError, match="git can't read"):
+        designs.content(repo, commit, "v1.html")
+
+
+def test_two_repos_with_one_name_stay_apart_in_any_order(store, project, draws, tracker, repo, git, tmp_path):
+    draws({"docs/drawings/12-refund/v1.html": "ours"})
+    other = tmp_path / "other" / repo.name
+    other.mkdir(parents=True)
+    git("clone", "-q", str(repo), str(other), cwd=tmp_path)
+    ids = []
+    for folders in ([repo, other], [other, repo]):
+        both = store.make_project("Both", [str(one) for one in folders])["project"]["id"]
+        told = prototypes.Prototypes(store).of(both)["prototypes"]
+        ids.append({one["id"] for one in told})
+        assert len(ids[-1]) == 2
+    assert ids[0] == ids[1]
 
 
 # Those that ae keeps itself
@@ -290,6 +381,38 @@ def test_the_owner_moves_one_and_back_and_it_stays_so_after_ae_was_closed(store,
         assert (now["archived"], now["by_hand"]) == (False, False)
         tracker.add("12", "done")  # and from then on its ticket counts again
         assert by_name(shelf.of(project))["12-refund"]["archived"]
+
+
+def test_what_they_moved_is_kept_while_its_own_ticket_can_not_be_read(store, project, draws, tracker):
+    draws({"docs/drawings/12-refund/v1.html": "one"})
+    tracker.add("12", "done")
+    shelf = prototypes.Prototypes(store)
+    shelf.move(project, shelf.of(project)["prototypes"][0]["id"], False)
+    tracker.half_down, shelf = True, prototypes.Prototypes(store)  # ae was stopped, and GitHub gives the list but not this one
+    one, = shelf.of(project)["prototypes"]
+    assert (one["archived"], one["by_hand"], one["why"]) == (False, True, "ae can't read its ticket now")
+    tracker.half_down = False
+    one, = shelf.of(project)["prototypes"]
+    assert (one["archived"], one["by_hand"]) == (False, True)
+
+
+def test_one_that_is_moved_while_the_list_is_made_stays_where_it_was_put(store, project, draws, tracker, monkeypatch):
+    draws({"docs/drawings/12-refund/v1.html": "one"})
+    tracker.add("12", "done")
+    shelf = prototypes.Prototypes(store)
+    id = shelf.of(project)["prototypes"][0]["id"]
+    shelf.move(project, id, True)  # as its ticket says, so the next list forgets it
+    read = store.shelved
+
+    def and_then_it_is_moved(project):
+        found = read(project)
+        shelf.move(project, id, False)
+        return found
+
+    monkeypatch.setattr(store, "shelved", and_then_it_is_moved)
+    shelf.of(project)
+    monkeypatch.setattr(store, "shelved", read)
+    assert not shelf.of(project)["prototypes"][0]["archived"]
 
 
 def test_only_one_that_is_there_can_be_moved(shelf, store, project, tracker):

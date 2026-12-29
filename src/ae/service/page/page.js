@@ -82,7 +82,7 @@ async function listen() {
   const mine = ++round;
   while (mine === round) {
     try {
-      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
+      if (!ui.ready) { await load(); ui.ready = true; if (ui.down) { ui.down = ''; prototypes.back(); say('It\'s back.'); } if (!ui.view && !ui.desk && !ui.design) toAddress(); else if ((ui.desk && !work.fits(ui.desk)) || (ui.design && !designs.fits(ui.design))) go('', true); else changed(true); }
       const before = rev, changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
       if (changes.rev !== before) { await work.follow(changes); if (mine !== round) return; announce(changes); merge(changes); changed(); }
@@ -186,7 +186,7 @@ async function toAddress() {
     if (!work.fits(desk) && kept.tasks.has(one)) await work.fetchWork(one).catch(() => {});
     if (work.fits(desk)) return goDesk(desk, true);
   }
-  if (what === 'designs') await prototypes.find(one);
+  if (what === 'designs') { const at = location.hash; await prototypes.find(one); if (location.hash !== at) return null; } // they went elsewhere meanwhile
   if (what === 'designs' && designs.fits({ set: one, key: stage })) return goDesign({ set: one, key: stage });
   return go(kept.conversations.has(what) ? what : '', true);
 }
@@ -229,7 +229,12 @@ function go(id, stay) {
   $('say').value = drafts[id] || ''; grow();
   (small.matches ? $('name') : $('say')).focus({ preventScroll: true });
 }
-addEventListener('popstate', () => { if (location.hash.slice(1) !== addressOf()) toAddress(); });
+addEventListener('popstate', async () => {
+  if (location.hash.slice(1) === addressOf()) return;
+  const left = ui.design && designs.setOf(ui.design.set);
+  await toAddress();
+  if (left && ui.view === left.conversation) prototypes.backTo(left)?.focus();
+});
 
 /** What's really on the screen has been seen. ae keeps how far. */
 function noteSeen() {

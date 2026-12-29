@@ -11,7 +11,7 @@ import json
 import re
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterator
 
 from ae import files, process, tickets
@@ -53,6 +53,7 @@ OPEN_ISSUES = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }""" % ISSUE
+OPEN_WITH_COMMENTS = OPEN_ISSUES.replace(ISSUE, ISSUE + "    comments(last: 100) { nodes { body createdAt } }\n")
 ONE_ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) { %s } }
 }""" % ISSUE
@@ -182,14 +183,16 @@ class GitHubIssues(tickets.Store):
         issues = self._every(OPEN_ISSUES, lambda repository: repository["issues"])
         return [_ticket(issue) for issue in issues]
 
+    def open_with_comments(self) -> list[tickets.Ticket]:
+        issues = self._every(OPEN_WITH_COMMENTS, lambda repository: repository["issues"])
+        return [replace(_ticket(issue), comments=_comments(issue["comments"]["nodes"])) for issue in issues]
+
     def show(self, ticket: str) -> tickets.Ticket:
         found = _ticket(self._find(ticket))
         comments = self._every(
             COMMENTS, lambda repository: repository["issue"]["comments"], number=int(ticket)
         )
-        found.comments = [
-            tickets.Comment(_unix(comment["body"]), comment["createdAt"]) for comment in comments
-        ]
+        found.comments = _comments(comments)
         return found
 
     def new(self, draft: tickets.Draft) -> tickets.Ticket:
@@ -447,6 +450,10 @@ def _ticket(issue: dict[str, Any]) -> tickets.Ticket:
             _reference(issue, other) for other in issue["blockedBy"]["nodes"] if other
         ),
     )
+
+
+def _comments(nodes: list[dict[str, Any]]) -> list[tickets.Comment]:
+    return [tickets.Comment(_unix(one["body"]), one["createdAt"]) for one in nodes]
 
 
 def _what_changes(issue: dict[str, Any], changes: tickets.Changes) -> dict[str, Any]:
