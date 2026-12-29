@@ -32,10 +32,11 @@ with service.start(Path(service.__file__).with_name("page"), port=0) as running:
 """
 # An agent of Claude Code, but for Claude Code itself: its settings and its record, as `ae open` makes them.
 AGENT = """
-import json, sys
+import json
 from pathlib import Path
 from ae import agents, installed, tools
 folder = Path.home()
+agents.folder().mkdir(parents=True)
 opened = tools.get("claude").start(tools.Start("garden-lead", folder)).command
 agents._save(agents.Agent("garden-lead", str(folder), str(folder), "claude", "vscode", run="1", hooks=str(installed.called())))
 settings = json.loads(Path(opened[opened.index("--settings") + 1]).read_text(encoding="utf-8"))
@@ -102,7 +103,8 @@ class Trip:
 
     def opens_an_agent(self):
         """It reads its hooks now, and never again."""
-        python = self.program() / ("Scripts/python.exe" if WINDOWS else "bin/python")
+        self.opened_by = self.program()
+        python = self.opened_by / ("Scripts/python.exe" if WINDOWS else "bin/python")
         done = subprocess.run([str(python), "-I", "-c", AGENT], env=self.env, stdout=subprocess.PIPE, text=True, check=True)
         self.hooks = json.loads(done.stdout)
 
@@ -180,7 +182,8 @@ def main(place):
     (kept,) = [one for one in (trip.service.parent / "updates").glob("*/data/ae.db")
                if "after" in sqlite3.connect(one).execute("SELECT group_concat(text) FROM entry").fetchone()[0]]
     expect(kept.exists(), "the newer data is kept")
-    trip.hears_the_agent("after going back, which removed the ae that opened it")
+    expect(not trip.opened_by.exists(), "the ae that opened the agent is gone")
+    trip.hears_the_agent("after going back")
     trip.closes(trip.opens("again"))
     state = json.loads((trip.service.parent / "updates" / "state.json").read_text(encoding="utf-8"))
     expect((state["last"], state["doing"]) == (None, None), "and nothing is left to do")
