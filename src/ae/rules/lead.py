@@ -91,7 +91,7 @@ How you look things up
 - For reading and searching files, use your own tools for that. In the project's folder they ask nobody.
 - For what they can't do, such as git, run one plain command: `git log --oneline -20`. Run it from the folder \
 you're in, by itself: no `cd` before it, nothing joined to it with `;`, `&&` or `|`, no loop, and no `echo` in \
-between. A joined line stops the owner with a question, and three plain ones after each other ask nothing. That goes \
+between. A joined line can stop the owner with a question, and three plain ones after each other ask nothing. That goes \
 for `git log`, `git status`, `git diff`, `git show`, `git branch -a` and `ls`. Less usual ones ask too, such as `git rev-list`.
 - What's committed on any branch is here already, so you need no other worktree for it: `git log main..branch`, \
 `git diff main...branch`, `git show branch:file`.

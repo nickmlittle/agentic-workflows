@@ -29,6 +29,7 @@ def judged(bench, lead, ours):  # noqa: F811
 def test_joined_commands_that_only_look_ask_nothing(bench, judged):  # noqa: F811
     for command in (
         "git status --short; git log -3 --format='%h %s'", 'git status --short; git log -3 --format="%h %an: %s"', "git log -3 --pretty='format:%h|%s' && git status -sb",
+        'git log -3 --pretty=format:"%h %s"; git status', "git log -3 --format=tformat:'%h|%s'; ls",
         "git log --oneline -5 && git diff --stat | tail -5", "ls docs; cat README.md | head -20", "grep -n 'Beans' docs/beans.md | head -5",
         "sed -n '1,30p' README.md; wc -l README.md", "echo '---'; git show HEAD --stat 2>&1 | head -40", "find docs -name '*.md' | head",
     ):
@@ -44,13 +45,13 @@ def test_joined_commands_that_only_look_ask_nothing(bench, judged):  # noqa: F81
     # Another thing to each shell.
     "type README.md; ls",
     # git starts a program for these.
-    "git log -3 --format='%h %G?'; ls", "git diff --ext-diff; ls", "git -c core.pager=x log; ls", "git log --output=x; ls",
+    "git log -3 --format='%h %G?'; ls", 'git log -3 --pretty=format:"%G?"; ls', 'git log --output=format:"x"; ls', "git diff --ext-diff; ls", "git -c core.pager=x log; ls", "git log --output=x; ls",
     # Outside the project.
     "ls; cat ../papers/list.md", "ls; ls ..", "ls; cat ~/papers/list.md", "ls; cat /etc/hosts", "ls; cat C:/papers/list.md", "git status; git -C ../papers log",
     # What comes after it would run elsewhere, and so would the next one.
     "cd docs && ls", "cd docs; git status", "ls && cd docs",
     # PowerShell hands on what's in the files.
-    "ls docs | cat", "ls; ls docs | cat", "head '@README.md'; ls", "ls; wc -l @README.md", "ls; grep -n '@README.md' docs/beans.md",
+    "ls docs | cat", "ls; ls docs | cat", "ls docs\n| cat", "ls docs\n\n| cat", "head '@README.md'; ls", "ls; wc -l @README.md", "ls; grep -n '@README.md' docs/beans.md",
 ])
 def test_all_else_is_still_the_owners(judged, command):
     assert judged(command) is None
