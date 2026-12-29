@@ -150,7 +150,7 @@ def test_a_change_starts_no_building_for_a_ticket_of_designs(three):
     three.wants_changed(three.owner_says(MIX))
     task = three.work.task
     assert workflow.is_design(task) and [one["role"] for one in task["workflow"]] == ["designer"]
-    assert "takes the owner's press" in three.store._why_no_words(task["project"], "7", {"designs": "none"})
+    assert "starts no building" in three.store._why_no_words(task["project"], "7", {"designs": "none"}, {"said": task["made"]})
     assert not workflow.may_use_network(three.work)
 
 

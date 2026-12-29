@@ -135,6 +135,16 @@ def why_no_yes_for_them(name: str) -> str:
             "without `yes`: with `design` for the version that they want, or with `\"designs\": \"none\"` if they want it without.")
 
 
+def why_no_yes_yet(name: str, ticket: str) -> str:
+    """The same while ae doesn't know which number a new ticket for these designs got."""
+    return (f"A ticket for the designs “{name}” was being made, and ae doesn't know its number, so it can't tell whether it's {ticket}. Building {ticket} "
+            "takes the owner's press for now: propose it without `yes`. It's settled once that ticket change is tried again and made.")
+
+
+ALSO_CALLED_NONE = ("There are designs in this project that are called “none” themselves, so ae can't tell whether this is for them. It takes the owner's "
+                    "press: propose it without `yes`.")
+
+
 def why_not_as_it_is(work: workflow.Work) -> str:
     """Why a yes starts nothing in work that there is, if nothing in it changes. Empty if it only waits for that yes."""
     if work.task["state"] in (workflow.DONE, workflow.DROPPED):

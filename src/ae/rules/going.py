@@ -589,6 +589,7 @@ STOPPED_BY_OWNER = "You stopped it."  # what work is held for then, as the page 
 MERGED, ASKS = "merged", "asks"
 DESIGNED, UNOPENED = "designs", "unopened"  # the second with the key of the design, such as "unopened B"
 IDEA_DROPPED, PICKED_UP = "dropped", "picked"  # by the owner's own press
+UNSAID = "unsaid"  # whether work that was proposed before is built from the designs that its ticket has by now
 ASKED = {
     MERGE: "The owner is asked whether it may be merged.", SKIP: "The owner is asked whether that may be skipped.",
     HELD: "The owner is asked what should happen.", FOLDER: "The owner is asked what should happen to its folder.",
@@ -597,6 +598,9 @@ ASKED = {
               "first. No agent has seen them. `work` has what each one is.",
     IDEA_DROPPED: "The owner dropped this idea themselves, with the button. Nothing comes of it, and the designs stay. It can't be built until they "
                   "pick it up again. Do nothing for it, and don't ask why.",
+    UNSAID: "Its ticket has designs by now, and this doesn't say whether it's built from one. So a yes that the owner gave to it doesn't count any more, and they "
+            "can't be asked again as it is. Send it again with `propose_work`: its id as `work`, and `design` for the version that they want, or "
+            "`\"designs\": \"none\"` if they want it without. If they haven't said which, ask them in the talk.",
     PICKED_UP: "The owner had dropped this idea, and picked it up again just now. The designs are as they were, and a version "
                "that was being made when it was dropped is begun again by itself.",
 }

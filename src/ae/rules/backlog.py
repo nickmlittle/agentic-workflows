@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from ae.errors import AeError
+from ae.rules import designs
 
 Row = dict[str, Any]
 Tickets = Mapping[str, Mapping[str, Any]]
@@ -64,6 +65,18 @@ def covered(rows: Iterable[Row], choices: Iterable[str] | None) -> list[Row]:
 def to_make(rows: Iterable[Row], choices: Iterable[str] | None, outcome: Mapping[str, Row]) -> list[Row]:
     """What's left of them."""
     return [row for row in covered(rows, choices) if outcome.get(row["id"], {}).get("state") != MADE]
+
+
+def may_be_for_designs(row: Row) -> bool:
+    """Whether a ticket that this makes is for designs, or can turn out to be: what it's split from can have some."""
+    return row["kind"] == SPLIT or row.get("designs") not in (None, designs.NONE)
+
+
+def may_have_made(row: Row, how: Mapping[str, Any]) -> bool:
+    """Whether the tracker can have a new ticket of this that ae has no number of: it was asked for one, and hasn't said."""
+    at, steps = how.get("step"), row.get("steps") or []
+    return at is not None and how["state"] != MADE and at < len(steps) and steps[at]["do"] == "new" and (
+        len(how.get("made") or ()) <= sum(one["do"] == "new" for one in steps[:at]))
 
 
 def made_before(rows: Iterable[Row], earlier: Iterable[Mapping[str, Any]]) -> str:

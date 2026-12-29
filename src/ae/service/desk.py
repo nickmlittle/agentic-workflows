@@ -339,10 +339,10 @@ class Desk:
             name = _line(one.get("designs") or "")
             if row["kind"] != backlog.ADD or not (unbuilt or name):
                 continue
-            if name in there:
-                row.update(designs=name, then=f"{row['then']}\nFor the designs “{name}”.")
-            elif name.casefold() == designs.NONE:
+            if name.casefold() == designs.NONE:
                 row.update(designs=designs.NONE, beside=unbuilt)
+            elif name in there:
+                row.update(designs=name, then=f"{row['then']}\nFor the designs “{name}”.")
             elif name:
                 raise AeError(f"There are no designs called {name} that the owner could want.", f"There are: {', '.join(there)}." if there else "Leave `designs` out.")
             else:
@@ -527,7 +527,7 @@ class Desk:
         since = workflow.why_not_this_design(work)
         if since and not (given.get("design") or given.get("designs")):
             raise AeError(f"Something happened with its design, so that isn't what the owner would get. What they see: {since}",
-                          "Give `design` with the version that they want now, and all that's still loose in it.")
+                          "Give `design` with the version that they want now, and all that's still loose in it. If they want it built without, give `\"designs\": \"none\"`.")
         asked, title = self._asked_to_start(task), _line(given.get("title") or before["title"])
         agreed = self._agreed(given, before["agreed"])
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):

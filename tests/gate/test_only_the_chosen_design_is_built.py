@@ -5,9 +5,11 @@ import pytest
 from simulated_work import AGREED, DESIGNER, a_moment_later
 from test_a_yes_in_the_talk import Talk
 
-from ae.errors import AeError
+from ae.errors import AeError, MadeInPart
 from ae.rules import designs, going, workflow
+from ae.service import making
 from ae.service.desk import Desk
+from ae.tickets import Ticket
 
 NAME = "The list"
 
@@ -526,6 +528,141 @@ def test_and_what_has_nothing_to_do_with_designs_starts_without_a_press(talk, wh
     if when == "after the words":
         NO_LINK[what](talk)
     assert talk.begins(made["id"])
+
+
+class Tracker:
+    """It makes the ticket, and what comes after that can fail."""
+
+    def __init__(self, fails=None):
+        self.there, self.fails, self.calls = [Ticket("A ticket", id="1"), Ticket("Another", id="3"), Ticket("One more", id="5")], fails, []
+
+    def open_tickets(self):
+        if self.fails == "reading":
+            raise AeError("GitHub doesn't answer.")
+        return list(self.there)
+
+    def show(self, id):
+        return next(one for one in self.open_tickets() if one.id == id)
+
+    def new(self, draft):
+        self.calls.append(draft.title)
+        self.there.append(Ticket(draft.title, text=draft.text, id="7"))
+        if self.fails == "after it was made":
+            raise MadeInPart("Ticket 7 was made, but something after that failed.", "", "7")
+        if self.fails == "without a word":
+            raise AeError("GitHub doesn't answer.")
+        return self.there[-1]
+
+
+def new_one(talk, tracker, **row):
+    """A change that makes a ticket, as the owner approved it, by the code that really makes it."""
+    draft = {"title": "It counts", "text": "", "type": "feature", "priority": "medium", "status": "ready", "parent": "", "blocked_by": [], "touches": ""}
+    return changes_for_real(talk, tracker, {"steps": [{"do": "new", "draft": draft}], "saw": {}, **row})
+
+
+def changes_for_real(talk, tracker, row):
+    one = talk.store.ask(talk.chat, "Changes", kind="tickets", many=True, pick=[], about={"name": "Changes", "changes": [{"id": "0", **row}]}, options=[{"id": "0", "label": "This"}])
+    talk.store.answer(one["id"], ["0"])
+    making.make(talk.store, tracker, one["id"])
+    return one["id"]
+
+
+FOR_DESIGNS = {"named": {"kind": "add", "designs": NAME}, "split from one that has them": {"kind": "split", "of": "5"}}
+
+
+@pytest.mark.parametrize("row", FOR_DESIGNS)
+def test_a_new_ticket_for_designs_that_failed_right_after_it_was_made_is_known_to_be_for_them(talk, row):
+    talk.draws(ticket="5")
+    talk.rips()
+    tracker = Tracker("after it was made")
+    made = new_one(talk, tracker, **FOR_DESIGNS[row])
+    no_words_start(talk, "7")
+    talk.starts(talk.piece("3", agreed=NOT_FOR_THEM), yes=talk.says("And do 3"))
+    tracker.fails = None
+    making.again(talk.store, made, "0")
+    making.make(talk.store, tracker, made)
+    how = talk.store.decision(made)["outcome"]["0"]
+    assert how["state"] == "made" and how["made"] == ["7"] and tracker.calls == ["It counts"]  # and it isn't made twice
+    no_words_start(talk, "7")
+
+
+@pytest.mark.parametrize("row", FOR_DESIGNS)
+def test_while_its_number_is_not_known_no_words_start_any_ticket_that_can_be_it(talk, row):
+    talk.draws(ticket="5")
+    talk.rips()
+    tracker = Tracker("without a word")
+    made = new_one(talk, tracker, **FOR_DESIGNS[row])
+    no_words_start(talk, "7", match="doesn't know its number")
+    talk.starts(talk.piece("3", agreed=NOT_FOR_THEM), yes=talk.says("And do 3"))  # that was there before, so it can't be
+    (one,) = talk.starts(talk.piece("7", agreed=NOT_FOR_THEM), yes="")  # and the button starts it
+    talk.presses(one["id"])
+    assert talk.may_begin(one["id"])
+    tracker.fails = None
+    making.again(talk.store, made, "0")
+    making.make(talk.store, tracker, made)
+    assert tracker.calls == ["It counts"]
+    talk.starts(talk.piece("8", agreed=NOT_FOR_THEM), yes=talk.says("And do 8"))
+
+
+def test_nor_in_the_moment_in_which_it_is_made(talk):
+    talk.draws(ticket="5")
+    talk.rips()
+    tracker, really = Tracker(), Tracker.new
+
+    def new(draft):
+        made = really(tracker, draft)
+        no_words_start(talk, "7", match="doesn't know its number")
+        return made
+
+    tracker.new = new
+    new_one(talk, tracker, kind="add", designs=NAME)
+    no_words_start(talk, "7")
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_join_that_failed_while_it_was_read_is_none(talk, again):
+    talk.asks("5")
+    talk.rips()
+    tracker = Tracker("reading")
+    made = changes_for_real(talk, tracker, {**JOIN, "of": "5", "into": "3", "saw": {"3": {"title": "Another"}}, "steps": [{"do": "comment", "ticket": "5", "text": "Joined."}]})
+    assert talk.store.decision(made)["outcome"]["0"]["state"] == "failed"
+    if again:
+        making.again(talk.store, made, "0")
+    talk.starts(talk.piece("3", agreed=NOT_FOR_THEM), yes=talk.says("Do 3"))
+
+
+@pytest.mark.parametrize("name", ["none", "None", " NONE "])
+def test_designs_can_not_be_called_what_says_that_there_are_none(talk, name):
+    with pytest.raises(AeError, match="can't be called"):
+        talk.asks("", name)
+
+
+def test_with_some_that_were_called_that_before_no_words_start_what_can_be_for_them(talk, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(designs, "NONE", "")
+        talk.draws(name="none")
+    talk.rips()
+    tickets(talk, designs="none", yes=talk.says("Make a ticket for it"))
+    no_words_start(talk, "7", match="called “none” themselves")
+    assert talk.starts(talk.piece("7", agreed=NOT_FOR_THEM), yes="")
+
+
+@pytest.mark.parametrize("then", ["a design", "none"])
+def test_the_lead_hears_what_to_say_when_work_that_was_agreed_gets_designs(talk, then):
+    """ae can't ask that again by itself, as it doesn't know whether it's built from one."""
+    talk.rips()
+    (made,) = talk.starts(talk.piece("3"), yes=talk.says("Do 3"))
+    task = made["id"]
+    asked = talk.asks("3")
+    talk.draws(asked=asked)
+    assert [one["what"] for one in talk.store.news(talk.chat)].count(going.UNSAID) == 1  # once, whatever else happens with them
+    told = going.news([(talk.store.work(task), going.UNSAID)], [])
+    assert "`propose_work`" in told and '`"designs": "none"`' in told and "as `work`" in told
+    talk.store.change(task, agreed=talk.of() if then == "a design" else NOT_FOR_THEM)
+    assert going.UNSAID not in [one["what"] for one in talk.store.news(talk.chat)]
+    assert workflow.next_step(talk.store.work(task)).do in (workflow.ASK, workflow.OWNER)
+    talk.store.answer((talk.question(task) or talk.store.ask_about(task, "work"))["id"], ["yes"])
+    assert talk.may_begin(task)
 
 
 def test_while_an_older_one_is_built_the_newer_one_is_still_to_be_built(drawn):

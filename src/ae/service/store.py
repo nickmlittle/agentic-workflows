@@ -675,11 +675,15 @@ class Store:
         its = self._drawn_for(project, ticket)
         if its:
             return rip.why_no_yes_for_them(its[0][1])
+        if name := self._can_be_a_new_one_for(project, ticket):
+            return rip.why_no_yes_yet(name, ticket)
         if said is None:
             return ""
         for task in self._all("task", "project = ?", project):
             if workflow.is_design(task) and (why := rip.why_no_yes_before(task, said)):
                 return why
+        if any(name.casefold() == designs.NONE for _, name in self._ideas(project)):  # from before that was refused
+            return rip.ALSO_CALLED_NONE
         if agreed.get("designs") == designs.NONE or self._said_to_be_for_none(project, ticket):
             return ""
         why = rip.why_name_them(self._unbuilt(project), "beside its `ticket`")
@@ -778,7 +782,10 @@ class Store:
         """How far ae is with a part of what the owner approved."""
         with self._change():
             before = self._one("decision", decision)
-            return self._put("decision", decision, outcome={**before["outcome"], part: how})
+            now = self._put("decision", decision, outcome={**before["outcome"], part: how})
+            if before["kind"] == decisions.TICKETS:
+                self._ask_anew(before["project"])  # a ticket can be for designs by this
+            return now
 
     def decision(self, id: str) -> Row:
         with self._reading():
@@ -1136,9 +1143,20 @@ class Store:
 
     def _something_happened(self, conversation: str, name: str) -> None:
         """In the same go as that: what's asked about building one of these isn't what the owner would get any more."""
-        for task in self._all("task", "project = ? AND state = ?", self._one("conversation", conversation)["project"], workflow.PROPOSED):
-            if not workflow.is_design(task):
-                self._close_questions(task["id"])
+        self._ask_anew(self._one("conversation", conversation)["project"])
+
+    def _ask_anew(self, project: str) -> None:
+        """Closes each question about work that isn't what they'd get any more. ae can ask some again by itself. For one whose ticket has
+        designs by now it can't, before the lead says whether it's built from them. So the lead hears that, once for each question."""
+        for task in self._all("task", "project = ? AND state = ?", project, workflow.PROPOSED):
+            if workflow.is_design(task):
+                continue
+            work = self._work(task["id"])
+            asked = next((one for one in reversed(work.decisions) if one["kind"] == decisions.WORK), None)
+            self._close_questions(task["id"])
+            if work.drawn and asked and (asked["state"] == "open" or asked["choices"] == [decisions.YES]) and not self._all(
+                    "news", "task = ? AND what = ? AND made >= ?", task["id"], going.UNSAID, asked["asked"]):
+                self._is_news(task, going.UNSAID)
 
     def _drawn_for(self, project: str, ticket: str, open: bool = False) -> list[tuple[str, str]]:
         """The designs that are for this ticket, each by its talk and its name: they were asked for it, it was made for them, or
@@ -1191,7 +1209,22 @@ class Store:
         that failed before its first step changed nothing."""
         return [(row, one["outcome"][row["id"]].get("made") or [], one["conversation"])
                 for one in self._all("decision", "project = ? AND kind = ?", project, decisions.TICKETS)
-                for row in one["about"].get("changes", ()) if (how := (one["outcome"] or {}).get(row["id"])) and ("step" in how or how["state"] != backlog.FAILED)]
+                for row in one["about"].get("changes", ()) if (how := (one["outcome"] or {}).get(row["id"])) and ("step" in how or how["state"] == backlog.MADE)]
+
+    def _can_be_a_new_one_for(self, project: str, ticket: str) -> str:
+        """The designs that this ticket can be for without ae knowing it, by name: the tracker was asked for a new one for them, and ae has
+        no number of it. Not if this was there before that, or came of something else that ae made."""
+        changes = self._ticket_changes(project)
+        if ticket in {id for _, made, _ in changes for id in made}:
+            return ""
+        for one in self._all("decision", "project = ? AND kind = ?", project, decisions.TICKETS):
+            for row in one["about"].get("changes", ()):
+                how = (one["outcome"] or {}).get(row["id"])
+                if how and backlog.may_be_for_designs(row) and backlog.may_have_made(row, how) and ticket not in how.get("there", ()):
+                    its = [(one["conversation"], row["designs"])] if row.get("designs") else self._drawn_for(project, row["of"])
+                    if its:
+                        return its[0][1]
+        return ""
 
     def _said_to_be_for_none(self, project: str, ticket: str) -> bool:
         """The lead said so as the ticket was made, of all designs that weren't built by then."""
@@ -1372,6 +1405,7 @@ class Store:
         stages = workflow.design_plan(agent)
         _must_have_a_title(title)
         _refuse(len(title) > designs.LONGEST["name"] and f"Give the designs a name of up to {designs.LONGEST['name']} letters.")
+        _refuse(title.strip().casefold() == designs.NONE and f"Designs can't be called {title.strip()}: that word says that something is for no designs.")
         _refuse(workflow.why_not_designed(agreed))
         with self._change():
             found = self._one("conversation", conversation)
@@ -1386,7 +1420,9 @@ class Store:
             if before or self._all("design_set", "conversation = ? AND name = ?", conversation, title):
                 raise AeError(f"There are designs called {title} already, and what's there never changes.", "To change them, use `change_designs`. For something else, give it another name.")
             _refuse(self._why_not_more(conversation))
-            return self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once)
+            made = self._new_task(found, ticket, title, {**agreed, **self._unread(conversation)}, stages, once)
+            self._ask_anew(found["project"])
+            return made
 
     def _unread(self, conversation: str) -> Row:
         """What the owner said that no lead has had yet as designs are begun. It can't have been for those."""
@@ -1762,10 +1798,11 @@ class Store:
         """What happened with the work that its lead doesn't know yet, in order. Only what's still so: a question
         that's closed or answered by now is none any more. An agent can ask several at once, and waits for all."""
         with self._reading():
-            return self._all(
+            return [one for one in self._all(
                 "news", "told IS NULL AND conversation = ? AND (decision IS NULL OR decision IN "
                 "(SELECT one.id FROM decision one JOIN decision still ON still.id = one.id "
                 "OR (still.session = one.session AND still.ask = one.ask) WHERE still.state = 'open'))", conversation)
+                if one["what"] != going.UNSAID or self._work(one["task"]).drawn]
 
     def heard_news(self, id: str) -> None:
         with self._change():
