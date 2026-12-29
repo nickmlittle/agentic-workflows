@@ -216,6 +216,7 @@ export const REFUSED = {
   'You can\'t read that.': 'That\'s shut for whoever works on this.',
   'A helper can only work here, without `isolation`.': 'A helper may only work in the same folder.',
   'You only read. One plain command that looks is fine, such as `git diff`.': 'A reviewer only looks.',
+  'You can\'t run that as it is.': 'ae told it how to do this without asking you.',
   'You run nothing here. To read, search and write files, use your tools for that.': 'A designer only draws. It runs nothing on this laptop.',
   'The owner\'s add-ons aren\'t for you.': 'Your add-ons aren\'t for whoever works on this.',
 };

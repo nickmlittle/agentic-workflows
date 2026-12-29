@@ -292,7 +292,7 @@ class SessionContract(Opens):
     def test_without_such_files_the_question_is_as_it_was(self, open, folder):
         plain, held = (open(limits=limits).one("run grep -r KEY .", "asks") for limits in (
             sessions.Limits(edits=False), sessions.Limits(edits=False, secrets_in=(folder,))))
-        assert replace(held, id=plain.id) == plain
+        assert replace(held, id=plain.id, begins="") == plain
 
     def test_one_that_may_write_in_one_folder_asks_there_and_is_refused_elsewhere(self, open, folder):
         (folder / "notes").mkdir()

@@ -47,7 +47,9 @@ WITH_PASSWORD = re.compile(r"://[^/\s:@]*:[^/\s@]+@")
 # Commands that only look, by themselves and in the project. For git it's the word after it, and only
 # with options that are named here: others can write a file or run a program.
 LOOKS = frozenset("cat head tail wc ls pwd grep dir type get-content get-childitem select-string".split())
-GIT_LOOKS = frozenset("status log show diff blame ls-files rev-parse merge-base shortlog grep".split())
+GIT_LOOKS = frozenset("status log show diff blame ls-files rev-parse merge-base shortlog grep check-ignore".split())
+WHERE_IS = frozenset("which where.exe get-command command".split())  # where a program is. `command` only with `-v`
+A_NAME = re.compile(r"\w[\w.+-]*")
 GIT_OPTIONS = frozenset(
     "-- --oneline --stat --name-only --name-status --cached --staged --graph --all --decorate --short --no-color "
     "--no-pager --numstat --shortstat --patch --reverse --porcelain --abbrev-ref --show-toplevel --verify --follow "
@@ -272,12 +274,19 @@ UNHELD = UNHELD_STARTS + """, so ae goes by how a command is written:
 With anything else, such as in `grep -n "load(" model.js`, `grep -nE "runs|today" model.js` or `git grep -n "a.*b"`, use your own search. The \
 same goes for rarer options, such as in `grep -C 3 "runs" model.js` or `git log --since=yesterday`.
 - Joining them with `|`, `&&` or `;` is fine. But if one part doesn't go by itself, the whole line doesn't.
-- These don't: `cd docs && ls`, so name the path instead, as in `ls docs`. `grep -rn "star" .` or `--include`, as that opens every file: \
+- You're in this folder already, so leave out the `cd` to it. If you need one, to here or into a folder in here, it goes with what comes after \
+it, as in `cd docs && ls`.
+- A script in the command never goes by itself, such as `python -c "print(1)"`, `node -e "1"`, one with `<<EOF` or a loop, as nobody can tell what it \
+does before it runs.
+- These don't either: `grep -rn "star" .` or `--include`, as that opens every file: \
 use your own search or `git grep`. Nor does a `*` without quotes, `$(...)`, `>`, or a path that begins elsewhere. Only a file that ae \
 gave you can be read by its whole path: write that just as you got it, in quotes."""
 UNHELD_FOR = {
-    BUILDER: {"otherwise": "What doesn't go by itself stops the owner, who has to say yes to it first. So write it in a way that does, if there's one.",
+    BUILDER: {"otherwise": "What doesn't go by itself is given back to you once, with what's in the way. If you run the same again, that stops the owner, who "
+                           "has to say yes to it first. So write it in a way that goes, if there's one.",
               "more": """
+- So does `mkdir`, also with `-p`, in this folder.
+- Write files with your edit tool, which asks nobody, and not with `cat > notes.md`. Put code that has to run in a test.
 - So do `git add` and `git commit` with one `-m` or more, such as `git commit -m "Count beans" -m "It's what the till shows"`. Within \
 the quotes there can be more than one line, but no backtick, `$`, `\\`, curly quote or other double quote. A commit with a heredoc, `-F` or `-C` doesn't \
 go by itself, nor one that's joined to something that doesn't. In PowerShell a longer message can also go like this: `@'` right after \
@@ -336,24 +345,67 @@ def is_kept_back(name: str, value: str, network: bool) -> bool:
 def needs_no_yes(
     role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
     handed: Sequence[str] = (), made_from: Callable[[str], str | None] | None = None, powershell: bool = False,
+    may_make: Callable[[str], bool] = lambda place: False, git: bool = True,
 ) -> bool:
     """Where no sandbox holds it: whether a worker may run this unasked.
 
-    Each part of it only looks, or for a builder it commits, or the owner has a standing yes for it.
+    Each part of it only looks, or for a builder it commits or makes a folder, or the owner has a standing yes for it.
     All else is asked about, which does no harm. It goes by how a command is written, so it's no wall.
     `handed` are the files outside the project that ae gave it to read, by their whole paths. `made_from` is as for
-    `commands.may_stand`, and `powershell` is whether it's surely for that.
+    `commands.may_stand`, and `powershell` is whether it's surely for that. `may_make` is for a folder that it makes, and `git`
+    is whether git uses the project's own repo there.
     """
+    return in_the_way(role, command, standing, may_read, handed, made_from, powershell, may_make, git) == []
+
+
+def in_the_way(
+    role: str, command: str, standing: Sequence[str] = (), may_read: Callable[[str], bool] = lambda place: True,
+    handed: Sequence[str] = (), made_from: Callable[[str], str | None] | None = None, powershell: bool = False,
+    may_make: Callable[[str], bool] = lambda place: False, git: bool = True,
+) -> list[str] | None:
+    """The parts of it that aren't so, without their quotes. None if ae can't take it apart."""
     front, rest = commands.in_front(command)
     parts = _parts(rest, handed, powershell)
     if not parts:
-        return False
+        return None
+    stuck = []
     if any(front):  # that's only for tests, and only what comes right after it is what the yes names
-        if role != BUILDER or not _stands(parts.pop(0), standing, made_from, str(front)):
-            return False
+        first = parts.pop(0)
+        if role != BUILDER or not _stands(first, standing, made_from, str(front)):
+            stuck.append(" ".join([str(front), *first]))
         standing = ()
-    return all(
-        _looks(part, may_read, handed) or role == BUILDER and (_is_commit(part) or _stands(part, standing, made_from)) for part in parts)
+    return stuck + [" ".join(part) for part in parts if part[0] == "git" and not git or not (
+        _looks(part, may_read, handed) or role == BUILDER and (
+            _is_commit(part) or _makes_folders(part, may_make) or _stands(part, standing, made_from)))]
+
+
+# What a builder is told the first time that a command of its doesn't go by itself, in place of a question to the owner.
+# `sessions.claude` begins it.
+WRITES = re.compile(r">(?!&)")
+NO_FILE = re.compile(r"\d?>(?:&\d|[ ]?/dev/null)|\"[^\"]*\"|'[^']*'")
+MOST_NAMED, LONGEST_PART = 3, 160
+
+
+def another_way(command: str, stuck: Sequence[str] | None, root: str = "") -> str:
+    """`stuck` is what `in_the_way` gave. `root` is its own folder, if its shell is in another one by now."""
+    said = ["Nothing was run."]
+    if stuck:
+        named = ", ".join(f"`{one if len(one) <= LONGEST_PART else one[:LONGEST_PART] + '…'}`" for one in stuck[:MOST_NAMED])
+        said.append(f"In the way: {named}{' and more' if len(stuck) > MOST_NAMED else ''}. What else there is in it goes by itself, so run that without this.")
+    if WRITES.search(NO_FILE.sub("", command)):
+        said.append("Write files with your own tool for that, which asks nobody.")
+    said.append(
+        "To read or search, use your own tools. Otherwise run one plain command at a time, written out: without a loop, a variable or a script in it. Code "
+        "that has to run belongs in a test.")
+    if root:
+        said.append(f"Your shell isn't in the project's own folder by now. Tests are run from there, so go back first, with `cd \"{root}\"`.")
+    said.append("If you need exactly this one all the same, run it once more as it was, and the owner is asked.")
+    return " ".join(said)
+
+
+def asked_at_once(command: str, made_from: Callable[[str], str | None]) -> bool:
+    """Whether there's no other way to write it: it installs something, or the owner could say yes to it for good."""
+    return commands.installs(command) or bool(commands.may_stand(command, made_from))
 
 
 def _parts(command: str, handed: Sequence[str] = (), powershell: bool = False) -> list[list[str]]:
@@ -404,6 +456,9 @@ def _looks(words: Sequence[str], may_read: Callable[[str], bool], handed: Sequen
     program, rest = words[0], list(words[1:])
     if program == "echo":
         return True
+    if program.lower() in WHERE_IS and (program != "command" or rest[:1] == ["-v"]):
+        named = rest[1:] if program == "command" else rest
+        return bool(named) and all(A_NAME.fullmatch(word) for word in named)
     if program == "find":
         return _finds(rest, may_read)
     if program == "sed":
@@ -473,6 +528,15 @@ def _is_commit(words: Sequence[str]) -> bool:
         elif not SIMPLE.fullmatch(word) or not _is_here(word):
             return False
     return True
+
+
+def _makes_folders(words: Sequence[str], may_make: Callable[[str], bool]) -> bool:
+    """Not in a repo's own folder, nor in what sets up an AI tool. Windows drops a dot at the end of a name."""
+    places = words[2:] if words[1:2] == ["-p"] else words[1:]
+    return words[0] == "mkdir" and bool(places) and all(
+        _is_a_place(place) and may_make(place) and not any(
+            part in (".git", *SETS_UP_TOOLS) or part.endswith(".") and part != "." for part in place.casefold().split("/"))
+        for place in places)
 
 
 def _is_here(word: str) -> bool:

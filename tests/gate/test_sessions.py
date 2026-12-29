@@ -489,7 +489,7 @@ class TestClaude(SessionContract):
 
     def test_without_a_sandbox_the_owner_is_asked_unless_it_only_reads(self, held, monkeypatch):
         monkeypatch.setattr(claude, "WINDOWS", True)
-        unasked = {"unasked": lambda command, powershell: command == "git diff" and not powershell}
+        unasked = {"unasked": lambda command, powershell, begins: command == "git diff" and not powershell}
         for command, builder, reviewer in (("git diff", True, True), ("rm a", None, False)):
             for edits, may in ((True, builder), (False, reviewer)):
                 said = held("Bash", {"command": command}, edits=edits, **unasked)

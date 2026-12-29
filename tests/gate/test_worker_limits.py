@@ -463,9 +463,16 @@ def without(monkeypatch, run, name):
 @pytest.mark.parametrize("command, how", [
     ("git status", "runs"), ("git commit -m x", "runs"), ("npm test", "runs"), ("npm install", "asks"), ("cat .env", "asks"),
     ("git push", "refused"), ("sed -n 1,3p till.py", "runs"), ("sed -n 1,3p .env", "asks"), ("sed -i 1,3p till.py", "asks"),
-    ('find . -name "*.py"', "runs"), ("find . -name '*.py' -delete", "asks"), ("cd deep && ls", "asks")])
-def test_without_a_sandbox_a_builder_asks_for_the_rest(without, command, how):
+    ('find . -name "*.py"', "runs"), ("find . -name '*.py' -delete", "asks"), ("cd deep && ls", "runs"), ("cd .. && ls", "asks")])
+def test_without_a_sandbox_a_builder_asks_for_the_rest(without, tree, command, how):
+    (tree / "deep").mkdir(exist_ok=True)
     one = without(f"run {command}", standing=("npm test",))
+    if how == "asks" and command != "npm install":  # that can be written no other way
+        assert soon(lambda: heard(one, "did")) and not heard(one, "asks")
+        assert not heard(one, "did")[0].worked and "You can't run that as it is. Nothing was run." in heard(one, "did")[0].output
+        one = without(f"twice {command}", standing=("npm test",))
+        assert soon(lambda: heard(one, "asks")) and len(heard(one, "did")) == 1
+        return
     assert soon(lambda: heard(one, "asks") or heard(one, "did"))
     assert bool(heard(one, "asks")) == (how == "asks")
     if how != "asks":
@@ -528,7 +535,8 @@ def test_a_builder_runs_tests_by_a_python_somewhere_else_as_agreed(without, tree
                           (f"PYTHONPATH=lib {path} -m pytest tests", True), (f"PYTHONPATH=src {path} -c pass", True), (f"PYTHONPATH=src {path} -m pytest; rm a", True)):
         one = without(f"run {command}", standing=(yes,))
         assert soon(lambda: heard(one, "asks") or heard(one, "did")), command
-        assert bool(heard(one, "asks")) == asks, command
+        at_once = "lib" in command  # the owner could say yes to that for good
+        assert bool(heard(one, "asks")) == at_once and (at_once or heard(one, "did")[0].worked != asks), command
 
 
 @pytest.fixture

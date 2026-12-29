@@ -278,6 +278,46 @@ def test_one_with_slashes_needs_no_quotes_on_windows():
     assert not worker.needs_no_yes("builder", "cat C:\\Temp\\design.html", handed=(file, "C:/Temp/design.html"))  # bash drops them
 
 
+def test_where_a_program_is_and_what_git_leaves_out_need_no_yes():
+    for command in ("which chrome google-chrome msedge 2>&1 | head", "command -v node", "where.exe node", "Get-Command node", "git check-ignore -v tmp/x a.png"):
+        assert worker.needs_no_yes("reviewer", command), command
+    for command in ("command rm a", "command", "which", "which -a x", "which ../x", "git check-ignore --stdin", "git check-ignore ../x"):
+        assert not worker.needs_no_yes("builder", command), command
+
+
+def test_a_builder_makes_folders_where_it_may_write():
+    may = {"may_make": lambda place: place != "shut"}
+    for command in ("mkdir docs", "mkdir -p docs/design/a b", "mkdir -p a && ls a"):
+        assert worker.needs_no_yes("builder", command, **may), command
+        assert not worker.needs_no_yes("reviewer", command, **may) and not worker.needs_no_yes("builder", command), command
+    for command in ("mkdir", "mkdir -p", "mkdir shut", "mkdir ../a", "mkdir /a", "mkdir -m 777 a", "mkdir .git/a", "mkdir -p a/.GIT/b", "mkdir a/.git./b",
+                    "mkdir .claude", "mkdir -p a/.Codex", "mkdir GIT~1", "mkdir a:b", "mkdir $a"):
+        assert not worker.needs_no_yes("builder", command, **may), command
+
+
+@pytest.mark.parametrize("command, goes", [
+    ("cd docs && ls", ("docs", "ls")), ("cd docs; ls | head", ("docs", "ls | head")), ("cd 'my docs'\nls", ("my docs", "ls")), ("cd docs", ("docs", "")),
+    ('cd "C:\\shop\\a" && ls', ("C:\\shop\\a", "ls")), ("cd /c/shop; ls", ("/c/shop", "ls")), ("cd C:/shop; ls", ("C:/shop", "ls")),
+    ("cd C:\\shop; ls", None), ("cd docs || ls", None), ("cd docs | ls", None), ("cd docs & ls", None), ("cd -", None), ("cd ~ && ls", None), ("cd", None),
+    ("cd $a && ls", None), ("cd a b && ls", None), ("cd *; ls", None), ('cd "$(rm a)" && ls', None), ('cd "a`rm b`" && ls', None), ('cd "a\\"; ls', None),
+    ("cd 'a'b && ls", None), ("ls && cd docs", None), ("cdx a; ls", None), ("Set-Location docs; ls", None), ("cd a > b; ls", None)])
+def test_which_folder_a_cd_in_front_goes_to(command, goes):
+    assert commands.goes_into(command) == goes
+
+
+def test_which_folder_a_cd_in_powershell_goes_to():
+    for begins in ("cd C:\\shop\\a;", "Set-Location C:\\shop\\a;", "set-location -LiteralPath 'C:\\shop\\a'\n"):
+        assert commands.goes_into(f"{begins} ls", True) == ("C:\\shop\\a", "ls"), begins
+    assert commands.goes_into("cd 'a[b]'; ls", True) is None  # there it's a wildcard, also in quotes
+
+
+def test_what_has_no_other_way_is_asked_at_once():
+    for command in ("npm install", "npm install --save-dev vite", "python -m pip install x", "uv sync", "npm test", "python -m pytest tests"):
+        assert worker.asked_at_once(command, lambda python: ""), command
+    for command in ("npm install && rm a", "npm install $x", "npm run build", "rm a", "curl localhost:1", 'python -c "import pytest"'):
+        assert not worker.asked_at_once(command, lambda python: ""), command
+
+
 @pytest.mark.parametrize("role", [worker.BUILDER, worker.REVIEWER])
 def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
     told = worker.told(role, False, held=False)
@@ -285,8 +325,8 @@ def test_without_a_sandbox_it_is_told_what_goes_by_itself(role):
     goes = [one for one in said if " " in one and worker.needs_no_yes(role, one)]
     stops = [one for one in said if " " in one and not worker.needs_no_yes(role, one)]
     assert {"sed -n '1,30p' model.js", 'grep -n "runs\\|today" model.js', 'find docs -name "*.md"', 'git grep -n "star"'} <= set(goes)
-    assert stops == ['grep -n "load(" model.js', 'grep -nE "runs|today" model.js', 'git grep -n "a.*b"', 'grep -C 3 "runs" model.js',
-                     "git log --since=yesterday", "cd docs && ls", 'grep -rn "star" .']  # so nothing is named as fine that isn't
+    assert stops == [*(["cat > notes.md"] if role == worker.BUILDER else []), 'grep -n "load(" model.js', 'grep -nE "runs|today" model.js', 'git grep -n "a.*b"', 'grep -C 3 "runs" model.js',
+                     "git log --since=yesterday", "cd docs && ls", 'python -c "print(1)"', 'node -e "1"', 'grep -rn "star" .']  # so nothing is named as fine that isn't
     assert ("stops the owner" in told) == (role == worker.BUILDER)
     assert worker.UNHELD_STARTS not in worker.told(role, False)
 

@@ -194,6 +194,8 @@ class ClaudeSession(Session):
         if self._start.limits.secrets_in:
             # Claude Code runs much that only looks without asking ae. This it always asks, also for its helpers.
             options.hooks = {"PreToolUse": [HookMatcher("|".join(CAN_SHOW), [self._before])]}
+        elif self._start.limits.sandbox and self._tool.no_sandbox():  # only to know which folder its shell is in
+            options.hooks = {"PreToolUse": [HookMatcher("|".join(SHELLS), [self._before])]}
         if self._start.tools:
             options.mcp_servers = {OURS: _server(self._start.tools)}
         self._client = ClaudeSDKClient(options, self._transport)
@@ -334,8 +336,10 @@ class ClaudeSession(Session):
         if commands.is_one_of(command, self._start.limits.never):
             return PermissionResultDeny(message="You can't do that yourself.")
         what, about = _action(tool, given)
+        its = str(getattr(context, "tool_use_id", "") or "")
         if self._start.limits.sandbox:
-            settled = self._held(tool, what, about, given, str(context.decision_reason or ""), str(context.blocked_path or ""))
+            begins = self._looked.get(its, (None, ""))[1] if self._tool.no_sandbox() else ""
+            settled = self._held(tool, what, about, given, str(context.decision_reason or ""), str(context.blocked_path or ""), begins)
             if settled is not None:
                 if settled:
                     return PermissionResultDeny(message=settled)
@@ -347,7 +351,7 @@ class ClaudeSession(Session):
             if given.get("isolation"):
                 return PermissionResultDeny(message="A helper can only work here, without `isolation`.")
             return PermissionResultAllow(updated_input=given)
-        looked, at = self._looked.pop(str(getattr(context, "tool_use_id", "") or ""), (None, ""))
+        looked, at = self._looked.pop(its, (None, ""))
         if looked is None:  # such as when a company lets no hooks run but its own
             looked = await self._could_show(tool, given, str(self._start.folder))
         if looked.no:
@@ -372,11 +376,12 @@ class ClaudeSession(Session):
             self._drop(id)
 
     def _held(
-        self, tool: str, what: str, about: str, given: Mapping[str, Any], why: str = "", blocked: str = ""
+        self, tool: str, what: str, about: str, given: Mapping[str, Any], why: str = "", blocked: str = "", begins: str = ""
     ) -> str | None:
         """For one with a sandbox: why it can't do this, empty if it can, and None if that's for the owner.
 
-        `why` is Claude Code's own reason to ask, and `blocked` the place that it asks about, if it's about one.
+        `why` is Claude Code's own reason to ask, and `blocked` the place that it asks about, if it's about one. `begins` is
+        the folder that its shell is in.
         """
         limits, folder = self._start.limits, self._start.folder
         if tool == ASKS:
@@ -393,9 +398,12 @@ class ClaudeSession(Session):
         if what == WEB and limits.sandbox.network:
             return ""
         if what == RUN and self._tool.no_sandbox():
-            if limits.unasked(about, tool == "PowerShell"):
+            if limits.unasked(about, tool == "PowerShell", begins):
                 return ""
-            return None if limits.edits else "You only read. One plain command that looks is fine, such as `git diff`."
+            if not limits.edits:
+                return "You only read. One plain command that looks is fine, such as `git diff`."
+            told = limits.instead(about, tool == "PowerShell", begins)
+            return f"You can't run that as it is. {told}" if told else None
         return _asked_first(tool, what, limits.edits, why, not (blocked or given.get("dangerouslyDisableSandbox")))
 
     def _hear(self, message: Any) -> None:

@@ -142,8 +142,11 @@ class Limits:
     shut_in: Sequence[Path] = ()
     shut_files: Sequence[str] = ()
     shut_folders: Sequence[str] = ()
-    # For a tool without one on this system: the commands that need no question. The second is whether it's for PowerShell.
-    unasked: Callable[[str, bool], bool] = lambda command, powershell=False: False
+    # For a tool without one on this system: the commands that need no question. The second is whether it's for PowerShell, and
+    # the third the folder that its shell is in, or empty if the tool doesn't say.
+    unasked: Callable[[str, bool, str], bool] = lambda command, powershell=False, begins="": False
+    # And what it's told in place of a question about any other. Empty if the owner is to be asked.
+    instead: Callable[[str, bool, str], str] = lambda command, powershell=False, begins="": ""
 
     def may_change(self, folder: Path, *files: str) -> bool:
         """Whether it may change these, or ask to. They can be written from `folder` on."""

@@ -144,6 +144,23 @@ def test_a_command_that_the_owner_said_yes_to_for_good_is_not_asked_again(approv
     assert session.answered[1][:2] == ("make test", True) and not approved.open_questions()
 
 
+def test_a_yes_for_good_to_tests_after_a_cd_is_for_the_projects_own_folder(approved):
+    session, folder = works_on(approved), approved.folder
+    (folder / "src").mkdir()
+    session.asks(f"cd {folder.as_posix()}; make test", begins=str(folder / "src"))
+    approved.until(lambda: approved.open_questions())
+    assert approved.question("permission")["options"][1]["label"] == "Yes, and stop asking about make test here"
+    approved.answer("permission", "always")
+    for command, begins in (("make test", folder), (f'cd "{folder.as_posix()}" && make test', folder / "src")):
+        count = len(session.answered)
+        session.asks(command, begins=str(begins))
+        approved.until(lambda: len(session.answered) > count)
+        assert session.answered[-1][1] is True and not approved.open_questions()
+    session.asks("make test", begins=str(folder / "src"))  # that's another one
+    approved.until(lambda: approved.open_questions())
+    assert len(session.answered) == 3
+
+
 @pytest.fixture
 def python(tmp_path):
     """One outside the project, by its path."""

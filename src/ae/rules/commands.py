@@ -89,6 +89,17 @@ IN_FRONT = re.compile(rf"""
 UNSURE_FOLDER = re.compile(r"(?:^|;)[A-Za-z]:|(?:^|[/:;])\.\.(?:[/:;]|$)")
 UNSURE_PATH = re.compile(r"^[ -]|^[A-Za-z]:(?![/\\])|^(?![A-Za-z]:).*:|^..+:|[/\\]{2}|(?:^|[/\\])\.\.[/\\]")
 MADE_FROM = " (made from "
+# A `cd` in front of the rest. There's nothing in the folder's name that a shell would make more of.
+GOES_INTO = re.compile(r"""
+    \s*(?:cd|(?P<powershell>(?i:set-location)(?:[ \t]+-(?i:literalpath|path))?))[ \t]+
+    (?:(?P<quote>["'])(?P<quoted>[\w./](?:[\w ./:@%+=,()-]|\\(?=[\w.]))*)(?P=quote)|(?P<bare>[\w./](?:[\w./:@%+=-]|\\(?=[\w.]))*))
+    [ \t]*(?:(?:&&|;|\n)\s*(?P<rest>.*)|$)
+""", re.VERBOSE | re.DOTALL)
+# What brings in a program or a package. There's no other way to write that.
+INSTALLS = re.compile(
+    r"(?:(?:npm|pnpm|yarn|bun) (?:install|i|ci|add|update|upgrade)|(?:(?:python3?|py) -m |uv )?pip3? install|uv (?:sync|add|lock|tool install)"
+    r"|poetry (?:install|add|update)|pipx install|cargo (?:install|add|fetch)|go (?:install|get|mod download)|gem install|bundle install"
+    r"|dotnet (?:restore|add|tool install)|(?:brew|winget|choco|scoop|apt|apt-get) install)(?: .*)?")
 
 
 class Front(NamedTuple):
@@ -226,6 +237,21 @@ def in_front(command: str) -> tuple[Front, str]:
     if re.match(r"[A-Za-z]:\\", python):  # the same place, whichever way the slashes go
         python = python.replace("\\", "/")
     return Front(folders, python), rest
+
+
+def goes_into(command: str, powershell: bool = False) -> tuple[str, str] | None:
+    """The folder that a `cd` in front goes to, and what comes after it. None if there's none that's surely plain. If that
+    folder is there, the `cd` doesn't fail, so the rest runs there."""
+    found = GOES_INTO.match(command)
+    # Without quotes bash drops each backslash.
+    if not found or not powershell and (found["powershell"] or "\\" in (found["bare"] or "")):
+        return None
+    return found["quoted"] or found["bare"], found["rest"] or ""
+
+
+def installs(command: str) -> bool:
+    """Whether it's one plain command that does that and nothing else."""
+    return bool(INSTALLS.fullmatch(command.strip())) and bool(_words(command.strip()))
 
 
 def may_stand(command: str, made_from: Callable[[str], str | None] = _where_it_is) -> str:

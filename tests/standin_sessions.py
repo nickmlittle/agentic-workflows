@@ -148,6 +148,10 @@ class Agent:
         else:
             self.says("not done")
 
+    def do_twice(self, command):
+        self.do_run(command)
+        self.do_run(command)
+
     def do_told(self, _):
         self.says(self.instructions())
 
@@ -454,6 +458,7 @@ class Claude(Agent):
                 return True
             self.used_it(id, "Permission denied", bad=True)
             return False
+        self.hooked("Bash", {"command": command, "description": "Try it"}, id)
         answer = self.may("Bash", {"command": command, "description": "Try it"}, id)
         if answer["behavior"] == "allow":
             assert answer["updatedInput"]["command"] == command

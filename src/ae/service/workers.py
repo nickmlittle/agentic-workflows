@@ -20,7 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ae import process, sessions, settings
 from ae.errors import AeError
 from ae.rules import commands, going, secrets, worker
-from ae.service import pythons, shut
+from ae.service import here, pythons, shut
 from ae.service.known import aliases
 from ae.sessions.program import WINDOWS
 from ae.settings import AUTO
@@ -382,10 +382,27 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
     # One can be for a Python that isn't there in this worktree, or is another by now.
     stand = [one for one in job.standing if commands.stands(commands.ways_to_write(one)[0], [one], made_from)]
 
-    def unasked(command: str, powershell: bool = False) -> bool:
-        return worker.needs_no_yes(
-            job.role, command, job.standing, lambda place: box.may_read(folder / place), called,
-            made_from, powershell)
+    def stuck(found: here.Stand, powershell: bool) -> list[str] | None:
+        # A standing yes is for the project's own folder.
+        return worker.in_the_way(
+            job.role, found.command, job.standing if found.at == found.root else (), lambda place: box.may_read(found.at / place), called,
+            made_from, powershell, lambda place: box.may_change(found.at / place), found.is_ours())
+
+    def unasked(command: str, powershell: bool = False, begins: str = "") -> bool:
+        found = here.stand(command, begins, folder, powershell)
+        return bool(found) and box.may_read(found.at) and (not found.command.strip() or stuck(found, powershell) == [])
+
+    told: set[str] = set()
+
+    def instead(command: str, powershell: bool = False, begins: str = "") -> str:
+        """The first time. The same once more is for the owner, also with or without its `cd`."""
+        found = here.stand(command, begins, folder, powershell)
+        its, away = (found.command, found.at != found.root) if found else (command, False)
+        same = " ".join(its.split())
+        if same in told or not away and worker.asked_at_once(its, made_from):
+            return ""
+        told.add(same)
+        return worker.another_way(its, stuck(found, powershell) if found else None, folder.as_posix() if away else "")
 
     never = worker.never(job.role, job.merges)
     back = [name for name, value in os.environ.items() if worker.is_kept_back(name, value, job.network)]
@@ -394,7 +411,7 @@ def _start(job: Job, temporary: Path, *gets: sessions.Tool, held: bool = True) -
         permissions="ask",  # whatever the owner's settings say
         instructions=worker.told(job.role, job.network, job.merges, held, stand), tools=gets,
         limits=sessions.Limits(
-            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked,
+            edits=job.role != worker.REVIEWER, never=(*never, *aliases(folder, never)), sandbox=box, unasked=unasked, instead=instead,
             runs=job.role != worker.DESIGNER, may_read=handed),
         env={**_environment(temporary, job.network, cache_of(folder) if job.role == worker.BUILDER else temporary),
              **_found_first(job.python_path)},
