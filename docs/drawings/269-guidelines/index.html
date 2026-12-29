@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ae design guidelines</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: #111827; color: #eef2fb; font: 13px/1.4 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; }
+h1 { margin: 0; font-size: 13px; }
+button { min-height: 30px; padding: 0 10px; border: 1px solid #6e7fa8; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+button[aria-pressed=true] { background: #eef2fb; border-color: #eef2fb; color: #14203a; font-weight: 600; }
+:focus-visible { outline: 2px solid #9db8ff; outline-offset: 2px; }
+p { margin: 0; color: #b9c5e3; }
+iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+@media (max-width: 899px) { button { min-height: 44px; } h1 { display: none; } }
+</style>
+<header>
+  <h1>ae design guidelines</h1>
+  <div id="which" role="group" aria-label="Versions"></div>
+  <p id="what"></p>
+</header>
+<iframe id="frame" title="The chosen version"></iframe>
+<script>
+'use strict';
+// The newest first. None has been chosen yet.
+const VERSIONS = [
+  { file: 'v1.html', name: 'Version 1', what: 'The first proposal: cool greys, Inter, Linear\'s movement, and a bar at the bottom of the phone. Nothing is chosen yet.' },
+];
+const frame = document.getElementById('frame');
+function show(i) {
+  const v = VERSIONS[i];
+  if (frame.getAttribute('src') !== v.file) frame.src = v.file;
+  document.getElementById('what').textContent = v.what;
+  [...document.getElementById('which').children].forEach((b, n) => b.setAttribute('aria-pressed', String(n === i)));
+}
+VERSIONS.forEach((v, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = v.name; b.onclick = () => show(i); document.getElementById('which').append(b); });
+show(0);
+</script>
+</html>
