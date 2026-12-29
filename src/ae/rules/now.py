@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from ae.rules import streams, workflow
-from ae.rules.decisions import HELD, QUESTION, TICKETS
+from ae.rules.decisions import HELD, PLAN, QUESTION, TICKETS
 from ae.rules.going import STOPPED_BY_OWNER
 
 Row = Mapping[str, Any]
@@ -152,8 +152,8 @@ def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
     for one in sorted(records["decisions"], key=lambda one: one["asked"]):
         task = tasks.get(_task_of(one, records) or "")
         stream = by_id.get((task or talks.get(one["conversation"]) or {}).get("stream") or "")
-        # A question in a chat of a stream that nobody has begun is about its plan.
-        plan = not task and bool(stream) and stream["state"] == streams.PLANNED and one["kind"] in (QUESTION, TICKETS)
+        # A plan to agree to, and any question in a chat of a stream that nobody has begun, which is about its plan.
+        plan = one["kind"] == PLAN or (not task and bool(stream) and stream["state"] == streams.PLANNED and one["kind"] in (QUESTION, TICKETS))
         title = task["title"] if task else stream["title"] if stream else (talks.get(one["conversation"]) or {}).get("title", "")
         found.append({
             **{name: one[name] for name in ("kind", "project", "conversation", "question", "about", "options", "pick", "pick_why",

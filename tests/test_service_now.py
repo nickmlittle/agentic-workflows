@@ -8,6 +8,7 @@ from outside import commit, programs, ran  # noqa: F401
 from simulated_work import AGREED, BUILT, Bench
 
 from ae import tickets
+from ae.rules import decisions
 from ae.errors import AeError
 from ae.service import now, streams, web
 from ae.service.store import Store
@@ -241,6 +242,14 @@ def a_finished_piece(store, project, chat, stream, ticket, minutes):
         )):
             store._add("stage", task=task["id"], version=1, place=place, name=name, plan={}, state="done", why="",
                        tried_from=0, began=began, ended=ended)
+
+
+def test_a_plan_to_agree_to_says_that_it_is_one_also_before_there_is_a_stream(bench):
+    content = {"outcome": "Beds all year.", "hours": 2, "tickets": [{"title": "Kale"}]}
+    bench.store.ask(bench.chat, "Agree and start: Beds all year.", kind=decisions.PLAN, about={**content, "plan": "p"},
+                    options=[{"id": "yes", "label": "Agree and start"}])
+    (found,) = [one for one in on_now(bench)["waits"] if one["kind"] == decisions.PLAN]
+    assert (found["plan"], found["stream"], found["about"]["outcome"]) == (True, None, "Beds all year.")
 
 
 def test_the_time_left_is_told_from_how_long_finished_work_took_without_the_wait_at_the_merge(bench):
