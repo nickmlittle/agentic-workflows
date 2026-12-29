@@ -194,3 +194,61 @@ def test_one_that_waits_for_another_can_be_stopped_too_and_goes_on_from_there(of
     assert work.task["held"] and not work.task["base"] and workflow.next_step(work).do == workflow.OWNER
     office.team.carry_on(waits)
     assert not office.store.work(waits).task["held"] and workflow.approved(office.store.work(waits))
+
+
+def test_what_is_refused_has_stopped_nobody_and_changed_nothing(office, chat, lead):
+    rips(office)
+    assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
+    office.worker()
+    (task,) = office.store.tasks()
+    yes = says(office, chat, lead, "Put it into other")
+    worked, told = lead.uses("propose_work", work=task["id"], into="other", yes=yes)
+    assert not worked and "press" in told
+    now = office.store.work(task["id"]).task
+    assert (now["version"], now["agreed"]["into"], now["held"]) == (task["version"], "main", "")
+    assert workflow.approved(office.store.work(task["id"]))
+
+
+def test_work_that_goes_on_is_changed_on_a_newer_message(office, chat, lead):
+    rips(office)
+    assert lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **GATE)[0]
+    (task,) = office.store.tasks()
+    a_moment_later()
+    yes = says(office, chat, lead, "Make it a wooden one")
+    worked, told = lead.uses("propose_work", work=task["id"], what="A wooden gate.", yes=yes)
+    assert worked and "approved" in told, told
+    work = office.store.work(task["id"])
+    assert workflow.approved(work) and work.task["agreed"]["what"] == "A wooden gate."
+
+
+def test_what_they_should_know_is_for_the_lead_to_say_as_nobody_asked_them(office, chat, lead):
+    rips(office)
+    _, told = lead.uses("propose_work", yes=says(office, chat, lead, "Do it"), **{**GATE, "know": "It squeaks."})
+    assert "tell them this" in told and "It squeaks." in told
+
+
+def test_a_set_that_waits_for_them_stays_unless_what_they_agreed_to_is_in_it(office, chat, lead):
+    lead.uses("propose_tickets", name="Later", changes=[{"kind": "add", "title": "A fence", "why": "x"}])
+    waits = office.question("tickets")["id"]
+    rips(office)
+    lead.uses("propose_tickets", **three_tickets(says(office, chat, lead, "Do them all")))
+    assert office.store.decision(waits)["state"] == "open"
+    lead.uses("propose_tickets", name="Fence", yes=says(office, chat, lead, "And the fence"),
+              changes=[{"kind": "add", "title": "A fence", "why": "x"}])
+    assert office.store.decision(waits)["state"] == "withdrawn"
+
+
+def test_what_its_own_tool_is_making_is_not_told_as_news_too(office, chat, lead, monkeypatch):
+    """Something else wakes it, just after the changes were made and before that's marked as told."""
+    from ae.service import making
+    rips(office)
+    yes, leads, really = says(office, chat, lead, "Do them all"), office.team.leads._of(chat), making.make
+
+    def make(*given):
+        made = really(*given)
+        assert made["id"] not in [one["id"] for one in leads._news()]
+        return made
+
+    monkeypatch.setattr(making, "make", make)
+    worked, told = lead.uses("propose_tickets", **three_tickets(yes))
+    assert worked, told

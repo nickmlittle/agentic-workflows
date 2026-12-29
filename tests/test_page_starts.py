@@ -3,9 +3,11 @@
 The real page runs in Node with the stand-ins of `test_page_copy`.
 """
 
+import json
+
 import pytest
 from test_page_copy import page
-from test_page_rules import NODE, entry, js
+from test_page_rules import NODE, RULES, entry, js
 from test_page_several import SETUP, one
 from test_page_work import AGENTS, AGREED, attempt, question, r
 
@@ -130,7 +132,6 @@ def test_work_that_they_pressed_for_says_nothing_of_that():
 
 
 def test_one_alert_for_the_one_question():
-    from test_page_rules import RULES
     works = three()
     found = js(f"""await (async () => {{ const a = await import({RULES.with_name('alert-rules.js').as_uri()!r});
         return a.happened({{ projects: new Map([['p', {{ name: 'shop' }}]]), conversations: new Map([['lead', {{ id: 'lead', project: 'p' }}]]), sessions: new Map(),
@@ -149,3 +150,37 @@ def test_work_that_was_stopped_before_it_began_still_has_a_line_and_can_carry_on
         buttons('Carry on')[0].onclick(); await settle(); out.push(posted('carry_on'));
     """, stopped)
     assert line[0][:2] == ["A bell", "Build, stopped by you"] and carries == [{"task": "t1"}]
+
+
+def test_stop_is_in_the_talk_too_where_the_lead_started_it():
+    begun = asked("t1", "A bell", "answered", ["yes"], YES)
+    [words, held] = seen("""
+        await says({ ...line, conversation: 'lead' });
+        $$('places').querySelectorAll('.place').at(-1).onclick(); await settle();
+        const stop = () => log.querySelectorAll('button').filter((one) => one.textContent === 'Stop it');
+        out.push(log.textContent); stop()[0].onclick(); await settle(); out.push(posted('hold'));
+    """, begun, setup=TOLD + f"const line = {json.dumps(entry(1, 'question', decision=begun['decisions'][0]['id']))};")
+    assert "Started: A bell" in words and "On your: “Here are three small things" in words and "You approved" not in words
+    assert held == [{"task": "t1"}]
+
+
+def test_none_starts_while_one_that_is_ticked_has_nobody_to_build_it():
+    gone = """answers.tools = () => ({ tools: [{ name: 'claude', label: 'Claude Code', there: true, install: '', not_held: '' },
+        { name: 'codex', label: 'Codex', there: false, install: '', not_held: '' }] });"""
+    [first] = seen("""
+        const start = $$('view').querySelector('.do').querySelector('button'); out.push([start.textContent, 'disabled' in start.attrs || start.disabled === true]);
+    """, *three(), at="#inbox", setup=TOLD + gone)
+    assert first == ["Choose who reviews first", True]
+
+
+def test_tickets_made_on_their_message_are_no_answer_of_theirs_that_the_lead_replies_to():
+    """Or the same reply would be an alert twice: once for the message, and once for the tickets."""
+    its = {"id": "d", "kind": "tickets", "state": "answered", "choices": ["1"], "outcome": YES, "conversation": "lead",
+           "answered": "2026-03-01T10:00:05Z", "asked": "2026-03-01T10:00:05Z", "about": {"changes": []}}
+    said = [{**entry(1, "message", by="owner", text="Do it", state="done"), "made": "2026-03-01T10:00:00Z", "rev": 1},
+            {**entry(2, "message", by="lead", text="Started", state="done"), "made": "2026-03-01T10:00:09Z", "rev": 2}]
+    found = js(f"""await (async () => {{ const a = await import({RULES.with_name('alert-rules.js').as_uri()!r});
+        return a.happened({{ projects: new Map([['p', {{ name: 'shop' }}]]), conversations: new Map([['lead', {{ id: 'lead', project: 'p' }}]]),
+          sessions: new Map([['s', {{ conversation: 'lead', state: 'ready' }}]]), decisions: new Map([['d', d]]), works: new Map(), entriesOf: () => es,
+          taskOf: () => '', roleOf: () => '' }}).map((one) => one.id); }})()""", d=its, es=said)
+    assert found == [f"said {said[0]['id']}"]

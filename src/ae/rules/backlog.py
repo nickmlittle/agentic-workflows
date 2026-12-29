@@ -83,6 +83,13 @@ def made_before(rows: Iterable[Row], earlier: Iterable[Mapping[str, Any]]) -> st
     return ""
 
 
+def in_both(rows: Iterable[Row], others: Iterable[Row]) -> bool:
+    """Whether two sets are partly for the same: a new ticket of the same title, or a change to the same one."""
+    first, second = ({step["draft"]["title"] if step["do"] == "new" else (step["ticket"],) for row in each for step in row["steps"]}
+                     for each in (rows, others))
+    return bool(first & second)
+
+
 def _new_in(row: Row) -> list[tuple[str, ...]]:
     """What would be there twice if it was done twice."""
     return [("new", step["draft"]["title"]) if step["do"] == "new" else ("comment", step["ticket"], step["text"])

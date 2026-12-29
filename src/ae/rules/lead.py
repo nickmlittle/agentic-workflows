@@ -194,7 +194,8 @@ def role(project: str, has_folder: bool, builds: bool = False, rips: bool = Fals
     words = {"example_yes": "", **(WORK if builds else NO_WORK), **(IN_THE_TALK if rips and builds else PRESS)}
     if rips and builds:
         words["example"] = words["example_yes"]
-    return ROLE.format(project=project, files=FILES if has_folder else OWN_FILES, **words)
+    files = FILES if has_folder else OWN_FILES
+    return ROLE.format(project=project, files=f"{files} Only the project's notes, as said below." if rips and has_folder else files, **words)
 
 
 MOST_SHUT = 20  # files, by name
@@ -295,16 +296,18 @@ def next_step(now: Now) -> str:
 
 FROM_AE, OWNERS = "[from ae]", "[from the owner]"
 LIKE_OWNERS = re.compile(r"\[\s*from\s+the\s+owner", re.IGNORECASE)
+LIKE_OURS = re.compile(r"\[\s*from(?=\s+(the\s+owner|ae)\b)", re.IGNORECASE)
 
 
 def together(waiting: Iterable[str], news: Iterable[str], names: Sequence[str] = ()) -> str:
     """One message for the lead: what ae has to tell first, then what the owner wrote. With both, it says where the
     owner's words begin. Nothing in what ae tells can look like that, as others wrote parts of it.
 
-    `names` are the ids of the owner's messages, for while a yes in one of them counts. Then each begins with its own."""
+    `names` are the ids of the owner's messages, for while a yes in one of them counts. Then each begins with its own, and
+    nothing that they pasted can look like another one, or like something from ae."""
     told, words = [f"{FROM_AE} {LIKE_OWNERS.sub('(from the owner', one)}" for one in news], list(waiting)
     if names:
-        words = [f"{OWNERS[:-1]}, message {short(name)}]\n{one}" for name, one in zip(names, words)]
+        words = [f"{OWNERS[:-1]}, message {short(name)}]\n{LIKE_OURS.sub('(from', one)}" for name, one in zip(names, words)]
     return "\n\n".join([*told, *([OWNERS] if told and words and not names else []), *words])
 
 

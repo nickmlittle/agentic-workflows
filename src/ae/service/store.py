@@ -610,7 +610,7 @@ class Store:
         with self._change():
             made = []
             for piece in pieces:
-                self._no_work_yet(self._one("conversation", conversation)["project"], piece["ticket"], yes)
+                self._no_work_yet(self._one("conversation", conversation)["project"], piece["ticket"])
                 made.append(self.propose(conversation, **piece))
             together = uuid.uuid4().hex
             for one in made:
@@ -621,35 +621,32 @@ class Store:
                     self.outcome(asked["id"], "together", together)
             return made
 
-    def _no_work_yet(self, project: str, ticket: str, yes: str) -> None:
+    def _no_work_yet(self, project: str, ticket: str) -> None:
         its = self._all("task", "project = ? AND ticket = ?", project, ticket)
         going = next((one for one in its if one["state"] in (workflow.PROPOSED, workflow.GOING)), None)
         if going:
             raise AeError(f"Ticket {ticket} has work already: {going['id'][:8]}.", "To change that, give its id as `work`.")
-        if yes:
-            self._not_on_that_before(its, yes)
 
-    def _not_on_that_before(self, tasks: Iterable[Row], yes: str) -> None:
-        """One message starts a ticket once, also after a restart in the middle, or after they stopped it."""
-        for task in tasks:
-            for one in self._all("decision", "task = ? AND kind = ?", task["id"], decisions.WORK):
-                said = decisions.taken_for_yes(one)
-                if said and said["entry"].startswith(yes):
-                    raise AeError(f"That message started work on ticket {task['ticket']} already: {task['id'][:8]}.",
-                                  "Look with `work` how it's doing. To begin it again, or with something else, the owner has to say so.")
+    def _still_counts(self, project: str, ticket: str, said: Row) -> None:
+        """One message starts a ticket once, also after a restart in the middle or by way of other work on it. And what the
+        owner decided about it later goes before what they had written."""
+        for task in self._all("task", "project = ? AND ticket = ?", project, ticket):
+            about = self._all("decision", "task = ?", task["id"])
+            _refuse(rip.why_not_again(task, about, said))
 
-    def why_not_start_on(self, task: str, yes: str) -> None:
-        """Raises if `start_on` would, whatever of it is changed first."""
+    def why_not_start_on(self, task: str, yes: str, agreed: Row) -> None:
+        """Raises if `start_on` would once the work is changed to that."""
         with self._reading():
-            self._yes(self._one("task", task)["conversation"], yes)
-            self._not_on_that_before([self._one("task", task)], yes)
+            work = self._work(task)
+            self._still_counts(work.task["project"], work.task["ticket"], self._yes(work.task["conversation"], yes))
+            _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(agreed, work.switch))
 
     def start_on(self, task: str, yes: str) -> Row:
         """The owner agreed to this in the talk, says the lead. So it's approved exactly as it's proposed now."""
         with self._change():
             work = self._work(task)
             said = self._yes(work.task["conversation"], yes)
-            self._not_on_that_before([work.task], yes)
+            self._still_counts(work.task["project"], work.task["ticket"], said)
             _refuse(workflow.OFF_HERE if not work.switch else rip.why_a_press(work.task["agreed"], work.switch))
             _refuse(workflow.why_not_about(work, decisions.WORK))
             asked = next((one for one in work.decisions if one["kind"] == decisions.WORK and one["state"] == "open"
@@ -1193,8 +1190,12 @@ class Store:
         if not why.strip():
             raise AeError("Say why it's held.")
         with self._change():
-            _refuse_if_over(self._work(task))
+            work = self._work(task)
+            _refuse_if_over(work)
             held = self._put("task", task, held=why)
+            asked = [one for one in work.decisions if one["kind"] == decisions.WORK]
+            if asked:  # when, as what the owner wrote before that can't start it again: see `rip.why_not_again`
+                self.outcome(asked[-1]["id"], "stopped", _now())
             self._close_questions(task)
             return held
 

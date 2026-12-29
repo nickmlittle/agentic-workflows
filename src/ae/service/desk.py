@@ -251,7 +251,8 @@ class Desk:
             made = self._store.ask(self._conversation, name, kind=decisions.TICKETS, many=True, pick=[row["id"] for row in rows],
                                    about=about, options=options)
         for one in self._store.decisions(self._project["id"]):
-            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"]:
+            if one["kind"] == decisions.TICKETS and one["state"] == "open" and one["id"] != made["id"] and (
+                    not yes or backlog.in_both(rows, one["about"]["changes"])):  # what they agreed to can be beside it
                 self._store.withdraw(one["id"], "A newer set took its place.")
         if yes:
             return lead.answer_told(self._make(made["id"]))
@@ -347,15 +348,14 @@ class Desk:
 
     def _started(self, tasks: list[str]) -> str:
         """Each with whether it begins now or what it waits for, as the owner wants to know that too."""
-        how = self._works.how_they_go(tasks)
+        how, its = self._works.how_they_go(tasks), [self._store.work(task).task for task in tasks]
         return "\n".join([
-            "On the owner's message, this is approved:",
-            *(f"- {self._as_proposed(self._store.work(task).task)} {how[task]}" for task in tasks),
+            "On the owner's message, this is approved:", *(f"- {self._as_proposed(one)} {how[one['id']]}" for one in its),
+            *(f"They weren't asked, so tell them this about {lead.short(one['id'])}: {one['agreed']['know']}"
+              for one in its if one["agreed"].get("know")),
             "ae does the rest, and tells you what comes of it. Say in a line what you started, and what waits for what."])
 
     def _change_work(self, task: str, given: Given, yes: str = "") -> str:
-        if yes:
-            self._store.why_not_start_on(task, yes)  # before anyone is stopped for it
         work = self._store.work(task)
         before = {**work.task, "agreed": {**work.task["agreed"], "network": workflow.may_use_network(work)}}
         now, reviewer = workflow.agents_now(work), given.get("reviewer")
@@ -370,6 +370,8 @@ class Desk:
         agreed = self._agreed(given, before["agreed"])
         if "changed" not in given and (agents or (title, agreed) != (before["title"], before["agreed"])):
             agreed.pop("changed", None)  # that was about the time before
+        if yes:
+            self._store.why_not_start_on(task, yes, agreed)  # before anyone is stopped for it, and anything changed
         made = self._works.change(task, title=title, agreed=agreed, agents=agents)
         if yes:
             self._store.start_on(task, yes)
