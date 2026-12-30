@@ -218,9 +218,15 @@ class _Records:
         self._stages = self._by_id("SELECT id, task, name, state, began, ended FROM stage")
         self._attempts = self._by_id(
             "SELECT id, task, stage, number, role, tool, model, effort, state, how, why, began, ended FROM attempt")
-        self._talks = self._by_id("SELECT id, project, attempt FROM conversation")
-        self._sessions = self._by_id("SELECT id, conversation, tool, state, why, began, ended FROM session")
+        # With those of chats that were cleared away, whose times stay.
+        self._talks = self._by_id(
+            "SELECT id, project, attempt FROM conversation UNION ALL SELECT id, project, NULL FROM gone_chat")
+        self._sessions = self._by_id(
+            "SELECT id, conversation, tool, state, why, began, ended FROM session "
+            "UNION ALL SELECT id, conversation, tool, state, why, began, ended FROM gone_session")
         self._spans = self._by_id("SELECT * FROM span ORDER BY rowid")
+        for one in self._spans.values():
+            one["session"] = one["session"] or one["was"]
         self._since = min((one["began"] for one in self._spans.values() if one["kind"] == "ae"), default="~")
         self._ran: dict[str, list[Row]] = {}  # attempt -> what each of its turns ran with
         for one in self._spans.values():
@@ -298,7 +304,10 @@ class _Records:
         """An agent's actions, but not those that were over by then. While one asks the owner first, that's in its time too."""
         for one in self._db.execute(
             "SELECT id, conversation, session, text, data, state, made, ended FROM entry WHERE kind = 'activity' "
-            "AND (made >= ? OR ended > ?)", (since, since)
+            "AND (made >= ? OR ended > ?) UNION ALL "
+            "SELECT id, conversation, session, '', json_object('what', what, 'output', CASE WHEN went_on THEN ? ELSE '' END), "
+            "state, made, ended FROM gone_step WHERE made >= ? OR ended > ?",
+            (since, since, IN_BACKGROUND[0], since, since)
         ):
             whose, data = self._of_talk(one["conversation"]), json.loads(one["data"])
             what, went_on = data.get("what") or "other", _went_on(str(data.get("output") or ""))
