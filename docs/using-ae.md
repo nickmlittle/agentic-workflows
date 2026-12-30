@@ -294,6 +294,11 @@ A design is code that an agent wrote, so it's [shut in](designs-shut-in.md): it 
 - **A turn** has its tokens, how much of your allowance was gone by then, and the model and effort it really ran with. Claude Code doesn't say its effort if you leave that to it.
 - **`ae` as a kind** is `ae` itself running, so you can tell a wait from a night in which it was off. If the laptop sleeps, that counts as time.
 
+**Projects no longer have a lead chat of their own**, only streams with their chats, and quick chats. To delete what's left from before, stop `ae` and run `ae app --clear-old`. It deletes each project's old lead chat, with what was said there, and each stream that was made from an epic and never got a plan. It keeps every ticket, decision and piece of work. An old lead chat stays if it has any of those, a plan, designs, a message that's still waiting, or is a chat of a stream with a plan, and `ae` says which stayed and why. A stream that's deleted comes back the next time `ae` looks, if its epic is still open and one of its tickets has had work.
+
+- **A copy of all of it is made first**, and `ae` says where: in `service/older` in `ae`'s data folder, such as `~/.local/share/ae`. If the copy can't be made, nothing is deleted.
+- **To go back**, stop `ae`, delete `ae.db-wal` and `ae.db-shm` in `service` if they're there, and copy that file over `ae.db`. What happened since the copy is gone then.
+
 If `ae` is killed outright instead of stopped, on a Mac what an agent had started may go on running. The next `ae app` ends what it finds. It can miss one of macOS's own programs, such as `tail`, that went off by itself. Windows ends all of it at once.
 
 ## Commands

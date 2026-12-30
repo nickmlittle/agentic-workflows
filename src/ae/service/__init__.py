@@ -6,7 +6,7 @@ no agents: whoever does gives it a `Runner`.
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, ExitStack, nullcontext
+from contextlib import AbstractContextManager, ExitStack, closing, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -194,6 +194,22 @@ class Service:
 
     def __exit__(self, *_: Any) -> None:
         self.close()
+
+
+def clear_old() -> dict[str, Any] | None:
+    """`Store.clear_old`, only while ae isn't running. None if nothing was ever kept."""
+    folder = settings.data_dir() / "service"
+    if not (folder / "ae.db").is_file():
+        return None
+    with files.lock(folder / "lock", PATIENCE) as held:
+        if not held:
+            raise AeError("ae is running.", "Press Ctrl-C in its window, then run `ae app --clear-old` again.")
+        # Or the newer database that was just put away would be changed.
+        if installed.was_left():
+            raise AeError("You went back to the ae from before the update, and this is still the newer one.",
+                          "Run `ae app --clear-old` again.")
+        with closing(Store(folder / "ae.db")) as store:
+            return store.clear_old()
 
 
 def start(

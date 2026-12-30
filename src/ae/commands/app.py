@@ -25,12 +25,18 @@ def app(
     times: Annotated[Optional[Path], typer.Option(
         "--times", metavar="FILE",
         help="Only write how long everything took to this file, as a table (CSV). Also while ae runs.")] = None,
+    old: Annotated[bool, typer.Option(
+        "--clear-old",
+        help="Only delete the old lead chats of your projects and the streams without a plan, after a copy of all. "
+             "Not while ae runs.")] = False,
 ) -> None:
     """Talk to your projects' leads in the browser. It runs until you press Ctrl-C.
 
     If it's running already, this opens one more page.
     """
     owner.must_be_here("Only the owner can open ae's page.", "Run `ae app` in a terminal of your own.")
+    if old:
+        return clear_old()
     if times is not None:
         return take_out_times(times)
     if open_another():
@@ -79,6 +85,22 @@ def take_out_times(file: Path) -> None:
     count = times.take_out(settings.data_dir() / "service" / "ae.db", file)
     rows = f"{count:,} row{'' if count == 1 else 's'}"
     print(f"Wrote {file.absolute()}, with {rows}: what took time, when it began and ended, and how.")
+
+
+def clear_old() -> None:
+    from ae import service
+
+    done = service.clear_old()
+    if done is None or not done["copy"]:
+        print("There's nothing to delete.")
+    else:
+        print(f"A copy of all of it, as it was before, is in {done['copy']}")
+        for name, those in (("old lead chat", done["chats"]), ("stream without a plan", done["streams"])):
+            for one in those:
+                title = f" “{one['title']}”" if "title" in one else ""
+                print(f"Deleted the {name}{title} of {one['project']}.")
+    for one in (done or {}).get("kept", []):
+        print(f"Kept the old lead chat of {one['project']}, as {one['why']}.")
 
 
 def open_another() -> bool:

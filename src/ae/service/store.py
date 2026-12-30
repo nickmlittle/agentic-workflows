@@ -1532,6 +1532,75 @@ class Store:
                 raise AeError("That stream is another project's.")
             return self._put_if_new("conversation", talk, stream=stream or None)
 
+    # What's left from before a project had only streams with their chats, and quick chats.
+
+    def clear_old(self) -> Row:
+        """Delete the projects' old lead chats, and the streams that never got a plan. Tickets, decisions, work and its
+        records all stay, as does a chat with anything of those. A copy of all of it is made first, and without one
+        nothing is deleted.
+
+        It gives the `chats` and `streams` that it deleted, the old lead chats that it `kept` and `why`, and where the
+        `copy` is, if there was anything to delete."""
+        with self._changed:
+            with self._reading():
+                projects = {one["id"]: one["name"] for one in self._all("project")}
+                plans, every = self._all("plan"), self._all("stream", order="place, rowid")
+                gone = [one for one in every if not streams.plans_of(one, plans)]
+                planned = {one["id"] for one in every} - {one["id"] for one in gone}
+                chats, kept = [], []
+                # A project's lead chat was made in one go with it, so the two have the very same time. A quick chat
+                # has its own, and the `once` of the press that made it.
+                for chat in self._all("conversation", "attempt IS NULL AND once IS NULL AND title = '' AND made = "
+                                      "(SELECT made FROM project WHERE project.id = conversation.project)"):
+                    why = self._why_keep(chat, planned)
+                    if why:
+                        kept.append({"project": projects[chat["project"]], "why": why})
+                    else:
+                        chats.append(chat)
+            copy = schema.keep_a_copy(self._db, self.path) if chats or gone else None
+            with self._change():
+                for chat in chats:
+                    self._delete_chat(chat["id"])
+                for stream in gone:
+                    self._delete_stream(stream)
+            return {
+                "chats": [{"project": projects[one["project"]]} for one in chats],
+                "streams": [{"project": projects[one["project"]], "title": one["title"]} for one in gone],
+                "kept": kept, "copy": copy,
+            }
+
+    def _why_keep(self, chat: Row, planned: set[str]) -> str:
+        """Why an old lead chat stays. Empty if nothing needs it."""
+        for table, why in (
+            ("decision", "it has questions or decisions"), ("task", "it has work"), ("plan", "it has a plan"),
+            ("design_set", "it has designs"), ("news", "it has news of work"), ("aside", "it has work"),
+        ):
+            if self._all(table, "conversation = ?", chat["id"]):
+                return why
+        if chat["stream"] in planned:
+            return "it's a chat of a stream with a plan"
+        if self.waiting(chat["id"]):
+            return "a message in it still waits for its lead"
+        if self.cut_off_until(chat["id"]) is not None:
+            return "a usage limit cut its lead off, which goes on later"
+        return ""
+
+    def _delete_chat(self, id: str) -> None:
+        """With what was said in it. How long its lead took stays on record."""
+        theirs = "SELECT id FROM session WHERE conversation = ?"
+        self._db.execute(f"UPDATE span SET session = NULL WHERE session IN ({theirs})", (id,))
+        for table, column in (("entry", "conversation"), ("session", "conversation"), ("conversation", "id")):
+            self._db.execute(f"DELETE FROM {table} WHERE {column} = ?", (id,))
+
+    def _delete_stream(self, stream: Row) -> None:
+        """Only the stream itself. What was of it stays, as of no stream."""
+        for table in ("conversation", "task", "stream_ticket", "decided"):
+            for one in self._all(table, "stream = ?", stream["id"]):
+                self._put(table, one["id"], stream=None)
+        for other in self._streams(stream["project"]):
+            self._put_if_new("stream", other, comes_after=[one for one in other["comes_after"] if one != stream["id"]])
+        self._db.execute("DELETE FROM stream WHERE id = ?", (stream["id"],))
+
     def put_away(self, conversation: str, away: bool) -> Row:
         """Out of the way, with all that was said kept. Saying something there brings it back, whether it's the owner or
         its lead, and so does news for its lead."""

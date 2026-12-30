@@ -490,7 +490,15 @@ def _version(db: sqlite3.Connection, path: Path) -> int:
     return version
 
 
-def _keep_a_copy(db: sqlite3.Connection, path: Path, version: int) -> None:
+def keep_a_copy(db: sqlite3.Connection, path: Path) -> Path:
+    """A copy of all of it, as it is now, for before something is deleted. Where it is."""
+    try:
+        return _keep_a_copy(db, path, len(STEPS))
+    except (sqlite3.Error, OSError) as error:
+        raise AeError(f"Couldn't keep a copy of {path}: {error}", "Nothing was deleted.") from error
+
+
+def _keep_a_copy(db: sqlite3.Connection, path: Path, version: int) -> Path:
     folder = path.parent / "older"
     folder.mkdir(exist_ok=True, mode=0o700)
     half = folder / "half"
@@ -502,7 +510,9 @@ def _keep_a_copy(db: sqlite3.Connection, path: Path, version: int) -> None:
     finally:
         copy.close()
     now = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-    os.replace(half, folder / f"{path.stem}-{version}-{now}.db")
+    made = folder / f"{path.stem}-{version}-{now}.db"
+    os.replace(half, made)
+    return made
 
 
 def _bring_up_to_date(db: sqlite3.Connection, version: int) -> None:
