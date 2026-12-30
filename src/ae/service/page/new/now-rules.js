@@ -1,5 +1,7 @@
 // What Now says, from the answer of /api/now. No page in here: see `tests/test_page_now.py`.
 
+import { whoDoes } from '../work-rules.js';
+
 const NAMES = 8; // of files that a yes would delete, that fit in a question
 const SETTLES = 500; // ms in which a press was meant for what was there before
 
@@ -41,9 +43,34 @@ export function flight(f) {
 
 export const fileNames = (about) => (about.files || []).map((file) => file.name ?? file);
 
-/** Whether all that a yes would cover is in what /api/now says. Otherwise it's answered in today's page, which shows it. */
-export function answersHere(wait) {
-  if (wait.many || !wait.options.length || wait.about.designs || wait.options.some((one) => one.id === 'keep' && wait.kind === 'question')) return false;
+/** Who has something to do in a piece of work. Everyday work has no second review. */
+export const doing = ({ workflow, agreed }) => whoDoes(workflow).filter((row) => agreed.level !== 'everyday' || row.role !== 'second review');
+
+// What `covered.js` shows of what's agreed for a piece of work. `drawn` is only ae's own note of earlier designs. With
+// anything else in there, such as a design, the card doesn't have all of it.
+const SHOWN = new Set(['what', 'right', 'not', 'know', 'changed', 'into', 'lands', 'repo', 'setup', 'checks', 'leaves_out', 'designs', 'level', 'sensitive', 'branch', 'drawn']);
+
+/** All of it, and every AI tool that would do something is on this laptop. Another one is chosen in today's page. */
+function allOfWork({ agreed, workflow }, tools) {
+  if (!agreed || !workflow?.length || !Object.keys(agreed).every((key) => SHOWN.has(key)) || (agreed.designs && agreed.designs !== 'none')) return false;
+  return doing({ agreed, workflow }).every((row) => tools.some((one) => one.name === row.tool && one.there));
+}
+
+/** Each change in full, and each with a choice of its own. */
+function allOfChanges({ about, options }) {
+  const rows = about.changes;
+  return Array.isArray(rows) && rows.length > 0 && rows.length === options.length
+    && rows.every((row) => options.some((one) => one.id === row.id) && ['what', 'title', 'now', 'then'].every((part) => typeof row[part] === 'string'));
+}
+
+/** Whether all that a yes would cover is in what /api/now says, with `tools` from /api/tools. Otherwise it's answered in
+ *  today's page, which shows it. */
+export function answersHere(wait, tools = []) {
+  if (!wait.options.length || wait.about.designs) return false;
+  if (wait.kind === 'tickets') return allOfChanges(wait);
+  if (wait.many || wait.options.some((one) => one.id === 'keep' && wait.kind === 'question')) return false;
+  if (wait.kind === 'work') return allOfWork(wait.about, tools);
+  if (wait.kind === 'plan') return typeof wait.about.outcome === 'string' && ['agreed', 'tickets', 'open'].every((part) => Array.isArray(wait.about[part]));
   if (wait.kind === 'folder') return fileNames(wait.about).length <= NAMES;
   const { what, opens, may_show: shows, plainly } = wait.about;
   if (wait.kind === 'permission' && (what === 'edit' || opens || shows || plainly?.outside?.length)) return false;

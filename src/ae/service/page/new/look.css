@@ -94,6 +94,21 @@ pre { max-height: 240px; overflow: auto; padding: var(--space-sm); background: v
 .btn.yes:hover:not(:disabled) { background: var(--needs-hover); }
 .btn.quiet { border-color: transparent; background: none; color: var(--quiet); }
 .answered { margin-left: 220px; padding: var(--space-xs) 0; color: var(--quiet); overflow-wrap: anywhere; }
+/* A card with all that its yes covers: the buttons come after it, and nothing in it scrolls by itself. */
+.asked.whole { grid-template-columns: minmax(0, 1fr); }
+.asked.whole .do { justify-content: flex-start; max-width: none; }
+.covered { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); margin-top: var(--space-sm); }
+.covered h3 { margin-top: var(--space-sm); color: var(--quiet); font-weight: var(--fw-read); font-size: var(--fs-small); }
+.covered pre { max-height: none; }
+.covered .points p, .covered .points dl { margin-top: var(--space-xs); }
+.covered dt { color: var(--quiet); font-size: var(--fs-small); }
+.covered dd { margin: 0 0 var(--space-xs); white-space: pre-wrap; }
+.tick { display: flex; align-items: flex-start; gap: var(--space-sm); cursor: pointer; }
+.tick input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--needs); }
+.bad { color: var(--bad); }
+.planned-line { padding-top: 7px; color: var(--quiet); overflow-wrap: anywhere; }
+.planned-line a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.planned-line a:hover { color: var(--ink-strong); }
 
 /* a chat, and the plan beside it */
 .chat, .plan, .back { display: none; }
@@ -204,6 +219,10 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .answered, .list { margin-left: 0; }
   .btn, a.stream, .far button, .next button, a.block { min-height: 44px; }
   a.stream { display: inline-flex; align-items: center; }
+  .tick, .planned-line a { display: flex; min-height: 44px; align-items: center; }
+  .tick input { margin-top: 0; }
+  .covered .tick + p, .covered .tick + dl { margin-top: 0; }
+  .planned-line { padding-top: 0; }
 
   .tabs { display: block; }
   .bar { position: fixed; z-index: 4; left: 14px; right: 80px; bottom: calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px; background: var(--overlay); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-float); }

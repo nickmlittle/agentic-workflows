@@ -14,6 +14,7 @@ const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessio
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 const ui = { down: '', open: new Set(), more: false, pick: false, hint: '' };
 let now = null, rev = 0, round = 0;
+let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
 
 /* ---- asking ae ---- */
 
@@ -26,6 +27,13 @@ async function load() {
   for (const map of Object.values(kept)) map.clear();
   merge(state); rev = state.rev;
   now = await api.get('now');
+  fetchTools(); // not waited for, as only a question about work needs them
+}
+
+/** Until they're known, a question about work is answered in today's page. */
+async function fetchTools() {
+  try { ({ tools } = await api.get('tools')); } catch { tools = []; }
+  draw();
 }
 
 async function listen() {
@@ -36,7 +44,11 @@ async function listen() {
       if (!ready) { await load(); ready = true; ui.down = ''; chat.forget(); draw(); open(); }
       const changes = await api.get('changes', { after: rev });
       if (mine !== round) return;
-      if (changes.rev !== rev) { rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw(); }
+      if (changes.rev !== rev) {
+        rev = changes.rev; merge(changes); chat.merge(changes); now = await api.get('now'); draw();
+        // A tool may have come or gone since the page was opened.
+        if (changes.decisions.some((one) => ['work', 'switch'].includes(one.kind) && one.state === 'open')) fetchTools();
+      }
     } catch (error) {
       if (mine !== round) return;
       ready = false;
@@ -84,7 +96,7 @@ const context = {
   get hinted() { return ui.hint; },
   hint(words) { ui.hint = words; if (words) say(words); },
   building: (s) => [flights(s.flight), s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))]],
-  forCards: (here, more) => ({ kept, tell, draw, here, down: Boolean(ui.down), building: context.building, ...more }),
+  forCards: (here, more) => ({ kept, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
 };
 
 /** The chat in the address, if it names one. */
@@ -252,6 +264,19 @@ function project(p) {
     p.streams.map(stream), fixes(p), asks((w) => w.project === p.project && !ids.has(w.stream))));
 }
 
+/** The projects with nothing under way or paused: what's only planned there, and what waits, each under its name. */
+function others(shown) {
+  const planned = now.planned || [];
+  const ids = new Set([...planned, ...now.waits].map((one) => one.project).concat([...kept.projects.keys()]));
+  return [...ids].filter((id) => !shown.has(id)).map((id) => {
+    const its = planned.find((one) => one.project === id), inside = asks((w) => w.project === id).flat();
+    if (!its && !inside.length) return null;
+    return h('section', { class: 'proj' }, h('h2', {}, its?.name || kept.projects.get(id)?.name || ''), h('div', { class: 'rows' },
+      its && h('p', { class: 'planned-line' }, h(its.chat ? 'a' : 'span', { href: its.chat ? says.talk(its.chat) : null, 'data-f': `planned:${id}` }, `${its.title} · Not started`)),
+      inside));
+  });
+}
+
 function main() {
   if (ui.down === 'locked') return h('p', { class: 'trouble' }, 'This page has no key. Open ae again with `ae`, or from a page of it that works.');
   if (!now) return h('p', { class: 'trouble' }, ui.down ? 'ae isn\'t running.' : '');
@@ -261,9 +286,8 @@ function main() {
     header(),
     ui.hint && h('p', { class: 'trouble' }, ui.hint),
     now.projects.map(project),
-    // A question in a project that has nothing else to show.
-    asks((w) => !shown.has(w.project)),
-    !now.projects.length && !now.waits.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
+    others(shown),
+    !now.projects.length && !now.waits.length && !now.planned?.length && h('p', { class: 'muted' }, 'Nothing is under way.'),
   ];
 }
 

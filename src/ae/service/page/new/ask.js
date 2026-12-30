@@ -3,10 +3,11 @@
 
 import * as api from '../api.js';
 import { h } from '../kit.js';
+import { covered } from './covered.js';
 import * as says from './now-rules.js';
 
 const TOLD = 6000; // ms that what was just answered stays
-const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), told = new Map();
+const born = new Map(), before = new Map(), placed = new Map(), sending = new Set(), told = new Map(), ticked = new Map();
 
 /** Call before a page is drawn: a card that wasn't drawn last time is a new one. */
 export function fresh() {
@@ -17,8 +18,8 @@ export function fresh() {
 /** Call when something else moved under the pointer, such as another screen or a sheet. */
 export function stir() { born.clear(); before.clear(); }
 
-function since(w) {
-  const sig = JSON.stringify([w.question, w.about, w.options, w.pick, w.many]);
+function since(w, answers) {
+  const sig = JSON.stringify([w.question, w.about, w.options, w.pick, w.many, answers]);
   const had = born.get(w.decision) || before.get(w.decision);
   const now = had?.sig === sig ? had : { sig, at: Date.now() };
   born.set(w.decision, now);
@@ -65,34 +66,63 @@ function facts(w) {
   ];
 }
 
+/** The ticks of a set of ticket changes. All are ticked until the owner takes one off. */
+function ticksOf(w, draw) {
+  if (!ticked.has(w.decision)) ticked.set(w.decision, new Set(w.options.map((one) => one.id)));
+  const on = ticked.get(w.decision);
+  return { on, turn: (id) => { if (!on.delete(id)) on.add(id); draw(); } };
+}
+
+/** What can be pressed under a question, each with what it sends. A set of changes goes by its ticks, and waits while
+ *  the lead is still at it. */
+function presses(w, ticks, busy) {
+  if (w.kind !== 'tickets') {
+    return [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id))
+      .map((one) => ({ id: one.id, label: one.label, yes: w.pick.includes(one.id), choices: [one.id], said: `You chose “${one.label}”` }));
+  }
+  const chosen = w.options.map((one) => one.id).filter((id) => ticks.on.has(id));
+  const all = w.options.length, left = all - chosen.length;
+  const approve = !chosen.length ? 'Nothing is ticked' : !left ? (all === 1 ? 'Approve it' : `Approve all ${all}`) : `Approve ${chosen.length}, leave ${left} out`;
+  return [
+    { id: '+yes', label: approve, yes: true, off: !chosen.length || busy, choices: chosen, said: `You approved ${chosen.length} of ${all}` },
+    { id: '+none', label: 'None of them', choices: [], said: 'You chose “None of them”' },
+  ];
+}
+
 /** A question as a card. `tell` does what's asked of ae and draws again. `here` is the chat it's drawn in, if any, and
  *  `full` says that all of a plan is on the screen beside it. */
-export function card(w, { down, tell, draw, here = '', full = false }) {
-  since(w);
+export function card(w, ctx) {
+  const { down, tell, draw, here = '', full = false, tools = [] } = ctx;
   const exact = w.kind === 'permission';
-  const answers = says.answersHere(w) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
-  const pick = w.options.find((one) => w.pick.includes(one.id));
-  const answer = (option) => async (e) => {
+  const answers = says.answersHere(w, tools) || (full && w.kind === 'plan' && !w.many && w.options.length > 0);
+  since(w, answers);
+  const ticks = answers && w.kind === 'tickets' && ticksOf(w, draw);
+  const all = answers && !full && covered(w, ctx, ticks);
+  const busy = Boolean(ticks) && [...ctx.kept.sessions.values()].filter((one) => one.conversation === w.conversation).at(-1)?.state === 'working';
+  const pick = !ticks && w.options.find((one) => w.pick.includes(one.id));
+  const answer = (press) => async (e) => {
     const it = born.get(w.decision);
     if (down || sending.has(w.decision) || !it || !says.settled(it.at, Date.now()) || !inSight(e.currentTarget)) return;
     sending.add(w.decision);
     const done = await tell(async () => {
-      await api.post('answer', { decision: w.decision, choices: [option.id] });
-      told.set(w.decision, { wait: w, words: `You chose “${option.label}”: ${w.title || w.question}` });
+      await api.post('answer', { decision: w.decision, choices: press.choices });
+      told.set(w.decision, { wait: w, words: `${press.said}: ${w.title || w.question}` });
     });
     sending.delete(w.decision);
     if (done) setTimeout(() => { told.delete(w.decision); draw(); }, TOLD);
   };
-  return h('div', { class: 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
+  return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
       h('h3', {}, exact ? 'May it do this?' : w.question),
       exact && h('pre', {}, w.question),
       facts(w),
       pick && answers && h('p', {}, h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`),
-      answers && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`))),
+      all,
+      answers && !ticks && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
+      busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
     h('div', { class: 'do' },
       answers
-        ? [...w.options].sort((a, b) => w.pick.includes(b.id) - w.pick.includes(a.id)).map((one) => h('button', { type: 'button', class: `btn${w.pick.includes(one.id) ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down, onkeydown: held, onclick: answer(one) }, one.label))
+        ? presses(w, ticks, busy).map((one) => h('button', { type: 'button', class: `btn${one.yes ? ' yes' : ''}`, 'data-f': `${w.decision}:${one.id}`, disabled: down || one.off, onkeydown: held, onclick: answer(one) }, one.label))
         : h('a', { class: 'btn', href: says.lookAt(w), 'data-f': `look:${w.decision}` }, 'Look and answer'),
       answers && says.takesWords(w) && h('a', { class: 'btn quiet', href: says.lookAt(w), 'data-f': `own:${w.decision}` }, 'Something else'),
       answers && w.conversation !== here && h('a', { class: 'btn quiet', href: says.talk(w.conversation), 'data-f': `talk:${w.decision}` }, 'Talk about it')));

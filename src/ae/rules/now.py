@@ -1,7 +1,7 @@
 """What Now shows: all of it in one answer, so that the page only draws it.
 
-A row for each stream that's under way or paused, one for each project's small fixes, what waits for the owner, what was
-done since they were last here, and what was decided without them.
+A row for each stream that's under way or paused, one for each project's small fixes, a line for a project whose epics
+are only planned, what waits for the owner, what was done since they were last here, and what was decided without them.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
     flights = {one["id"]: _flight(one, stages.get(one["id"], []), records) for one in going}
     took = {one["id"]: seconds for one in tasks if one["state"] == workflow.DONE and (seconds := _took(stages.get(one["id"], [])))}
 
-    projects = []
+    projects, planned = [], []
     for project in records["projects"]:
         its = [one for one in records["tasks"] if one["project"] == project["id"]]
         rows = [_stream(one, its, records, flights, took) for one in records["streams"]
@@ -43,15 +43,31 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         fixes = _fixes([one for one in its if not one["stream"] and not workflow.is_design(one)], flights, since)
         if rows or fixes:
             projects.append({"project": project["id"], "name": project["name"], "streams": rows, "fixes": fixes})
+        elif line := _planned(project, records):
+            planned.append(line)
 
     return {
         "since": since,
         "projects": projects,
+        "planned": planned,  # apart from `projects`, as nothing of theirs has started
         "waits": _waits(records),
         "done": _done(tasks, since),
         "decided": _decided(records["decided"], since),
         "stopped": records["stopped"],  # all work, by the owner
     }
+
+
+def _planned(project: Row, records: Mapping[str, Any]) -> dict[str, Any] | None:
+    """For a project whose streams are only planned: one line, so that it doesn't look empty. One plan has its own name and
+    chat. Several are counted, and the line goes to the lead's chat."""
+    mine = [one for one in records["streams"] if one["project"] == project["id"] and one["state"] == streams.PLANNED]
+    if not mine:
+        return None
+    chats = sorted((one for one in records["conversations"] if one["project"] == project["id"]), key=lambda one: one["made"])
+    own = [one["id"] for one in chats if len(mine) == 1 and one["stream"] == mine[0]["id"]]
+    title = mine[0]["title"] if len(mine) == 1 else f"{len(mine)} plans"
+    return {"project": project["id"], "name": project["name"], "title": title,
+            "chat": next(iter([*own, *(one["id"] for one in chats)]), None)}
 
 
 def _in_flight(task: Row, records: Mapping[str, Any]) -> bool:
