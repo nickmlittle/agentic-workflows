@@ -111,6 +111,14 @@ def test_the_chat_that_planned_a_stream_is_its_main_one():
 
 
 @needs_node
+def test_a_phones_plan_tab_counts_the_plans_questions_and_no_work_to_start():
+    plan, asked = {**wait("plan"), "decision": "a"}, {**wait("question"), "decision": "b"}
+    start = {**wait("work"), "decision": "c"}
+    assert js("r.planCount(a, p)", a=[plan], p=[plan, asked, start]) == 2
+    assert js("r.planCount(a, p)", a=[], p=[start]) == 0
+
+
+@needs_node
 def test_a_typed_yes_is_never_taken_for_an_answer():
     assert js("r.refusesYes('yes', w)", w=[wait()]) is True
     assert js("r.refusesYes('yes, but first the harbour', w)", w=[wait()]) is False

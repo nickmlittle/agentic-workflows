@@ -4,6 +4,7 @@
 import * as api from '../api.js';
 import { clock, draft, drafts, h, prose, redraw, when } from '../kit.js';
 import * as rules from '../rules.js';
+import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
 import { today, work } from './now-rules.js';
@@ -207,17 +208,41 @@ function header(it) {
   // A chat in which a new stream is being planned goes by the plan's outcome, as in the list.
   const name = it.task ? it.task.title : it.stream ? it.stream.title : (it.plan && !it.plan.stream && it.plan.content.outcome) || says.namesApart(it.conversations, [...ctx.kept.streams.values()]).get(conv.id) || conv.title || 'New chat';
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
-  return [
-    h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹'),
-    h('h1', {}, it.home && [h('a', { class: 'crumb', href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
-    tabs.length > 1 && h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'))),
-    it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
-      tabs.length > 1 ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat')),
-    h('span', { class: 'gap' }),
-    says.hasPane(it) && press('planopen', () => { sheet = true; asking.stir(); draw(); }, 'underlined planopen', 'The plan'),
+  const back = h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹');
+  const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
+  const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'));
+  const nav = (inside) => h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, inside);
+  // On a phone the one "+" says nothing more, as the tabs stand beside it.
+  const plus = it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
+    links || narrow.matches ? h('span', { class: 'unseen' }, 'Another chat about this') : h('span', {}, ' Side chat'));
+  const planOpen = (cls, ...words) => press('planopen', () => { sheet = true; asking.stir(); draw(); }, cls, ...words);
+  const tools = [
     pause?.note && h('span', { class: 'muted' }, pause.note),
     pause?.press && !ctx.down && press('pausetask', () => ctx.tell(() => api.post(pause.press === 'Continue' ? 'resume' : 'pause', { task: it.task.id })), 'underlined', pause.press),
     says.canPutAway(conv, it.conversations, it.allPlans) && !ctx.down && press('away', () => ctx.tell(() => api.post('put_away', { conversation: id, away: !conv.away })), 'underlined', conv.away ? 'Bring back' : 'Put away'),
+  ].filter(Boolean);
+  if (narrow.matches) {
+    // As drawn for a phone: the name and how many wait, then where it's from and what can be done, then the tabs.
+    const waiting = ctx.now?.waits.length || 0;
+    const asks = says.planCount(it.planAsks, it.pinned);
+    return [
+      h('div', { class: 'headrow' }, back, h('h1', {}, name),
+        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'mark', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`))),
+      (up || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), h('span', { class: 'tools' }, tools)),
+      (links || plus || says.hasPane(it)) && h('div', { class: 'headrow tabrow' },
+        nav(links || h('a', { href: says.talk(id), 'data-f': `tab:${id}`, 'aria-current': 'page' }, 'Talk')),
+        plus,
+        says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'mark', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'))),
+    ];
+  }
+  return [
+    back,
+    h('h1', {}, up && [h('a', { class: 'crumb', ...up }, it.home.title), h('span', { class: 'sep', 'aria-hidden': 'true' }, ' › ')], name),
+    links && nav(links),
+    plus,
+    h('span', { class: 'gap' }),
+    says.hasPane(it) && planOpen('underlined planopen', 'The plan'),
+    tools,
     h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
   ];
 }
@@ -276,6 +301,8 @@ function item(it, one) {
 function talkOf(it) {
   const waiting = rules.waiting(it.entries);
   return h('div', { class: 'column' },
+    // A phone's header has no room for it, so it stands over the talk.
+    narrow.matches && h('a', { class: 'underlined todays', href: it.task ? work(it.task.id) : today(id), 'data-f': 'todays' }, 'Today\'s page'),
     it.talk?.more && press('earlier', () => ctx.tell(() => fetchTalk(id, says.firstPlace(it.entries))), 'underlined', 'Earlier'),
     !it.talk?.there && h('p', { class: 'quietline' }, ctx.down ? 'ae isn\'t running.' : ''),
     says.inShort(it.list).map((one) => item(it, one)),
@@ -362,7 +389,7 @@ export function draw() {
   redraw(parts.asks, ctx.hinted && h('p', { class: 'trouble' }, ctx.hinted), asking.cards(
     it.waits.filter((w) => !it.planAsks.includes(w) && !(atSide && it.pinned.includes(w))),
     (w) => it.answeredHere.includes(w) && !talked.has(w.decision) && !(atSide && (it.isPlans(w) || it.pinnedSaid.includes(w))),
-    ctx.forCards(id)));
+    ctx.forCards(id, { phone: narrow.matches })));
   foot();
   beside(it);
   asking.drawn();

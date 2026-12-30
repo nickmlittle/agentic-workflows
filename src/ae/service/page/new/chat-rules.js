@@ -85,6 +85,10 @@ export function pinned(waits, here, conv, shown) {
   return here.filter((w) => !w.stream || w.stream === shown);
 }
 
+/** How many wait behind a phone's plan tab: the plan's own questions, and the lead's pinned with it. A piece of work
+ *  to start, or another yes, isn't a question. */
+export const planCount = (planAsks, beside) => new Set([...planAsks, ...beside.filter((w) => w.kind === 'question')].map((w) => w.decision)).size;
+
 /** A typed "yes" isn't an answer: only a press on the answer's own button is. */
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 

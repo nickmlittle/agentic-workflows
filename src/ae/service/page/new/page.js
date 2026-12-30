@@ -503,7 +503,14 @@ const shutSheet = () => { ui.more = ui.pick = false; asking.stir(); draw(); };
 const sheet = () => ui.more && [
   press('scrim', shutSheet, 'scrim', h('span', { class: 'unseen' }, 'Close')),
   h('div', { class: 'sheet', role: 'dialog', 'aria-label': ui.pick ? 'New chat' : 'More' },
-    ui.pick ? picking() : [held('more'), stopControls('more'), link(says.today(), 'moretoday', '', 'Settings, backlog and the rest')]),
+    ui.pick ? picking() : [
+      press('moredecided', () => go('decided'), '', 'Decided without you'),
+      held('more'),
+      stopControls('more'),
+      // A phone's Chats has no Projects menu, so what was in it is here.
+      press('moreproject', () => { go('chats'); openAdd(); }, '', 'New project'),
+      link(says.today(), 'moretoday', '', 'Settings, backlog and the rest'),
+    ]),
 ];
 
 function draw() {
