@@ -275,6 +275,14 @@ def test_the_phones_backlog_is_the_current_projects_or_else_the_first():
 
 
 @needs_node
+def test_a_chats_project_stays_current_under_chats_and_ends_at_now():
+    assert js("r.projectAt('chat', 'p2', '')") == "p2"
+    assert js("r.projectAt('chats', '', 'p2')") == "p2"
+    assert js("r.projectAt('chat', undefined, 'p2')") == "p2"  # a chat that isn't known yet
+    assert js("r.projectAt('now', '', 'p2')") == ""
+
+
+@needs_node
 def test_a_new_project_needs_a_name_that_isnt_taken():
     projects = [{"name": "Harbour"}]
     assert js("r.refusedName('  ', p)", p=projects) == "It needs a name."

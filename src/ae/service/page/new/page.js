@@ -16,7 +16,7 @@ const kept = Object.fromEntries(['projects', 'streams', 'conversations', 'sessio
 // What builders say and run comes apart from the lead's, and is the same to look at.
 const ALSO = { conversations: 'worker_conversations', sessions: 'worker_sessions' };
 // `menu` is the "…" menu that's open, by 'projects' or a project's id. `adding` is the form for a new project.
-// `project` is the one whose chat was open last.
+// `project` is the one whose chat was open last, until they go to Now.
 const ui = { down: '', open: new Set(), more: false, pick: false, hint: '', menu: '', adding: null, toBox: false, project: '' };
 let now = null, rev = 0, round = 0;
 let tools = []; // the AI tools on this laptop, which a yes to a piece of work goes by
@@ -540,7 +540,7 @@ function draw() {
   asking.fresh();
   const at = route(location.hash);
   document.body.dataset.view = at.view;
-  if (at.view === 'chat') ui.project = kept.conversations.get(at.id)?.project || ui.project;
+  ui.project = says.projectAt(at.view, at.view === 'chat' ? kept.conversations.get(at.id)?.project : '', ui.project);
   redraw($('side'), side());
   redraw($('main'), route(location.hash).view === 'chat' ? [] : main());
   chat.draw();
