@@ -103,7 +103,7 @@ const context = {
   get down() { return Boolean(ui.down); },
   get hinted() { return ui.hint; },
   hint(words) { ui.hint = words; if (words) say(words); },
-  building: (s) => [flights(s.flight), s.next.length > 0 && [h('h3', {}, `${s.next.length} lined up`), h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))]],
+  building,
   forCards: (here, more) => ({ kept, tell, draw, here, tools, down: Boolean(ui.down), building: context.building, ...more }),
 };
 
@@ -197,6 +197,25 @@ function stopControl(where) {
   return press(`${which}:${where}`, () => { ui.more = false; tell(run); }, 'underlined', which === 'stop' ? 'Stop all work' : 'Continue all work');
 }
 
+/* ---- how a stream's items are getting on, beside its chat ---- */
+
+/** A piece of work that's done: it opens its builder's chat, or the work in today's page if there's none. */
+const doneLink = (one, f) => (one.task ? h('a', { class: 'underlined', href: one.chat ? says.talk(one.chat) : says.work(one.task), 'data-f': f }, one.title) : one.title);
+
+/** Each item of a stream: done, being built with its step, and lined up. */
+function building(s) {
+  const doneKey = `pane-done:${s.id}`, nextKey = `pane-next:${s.id}`;
+  const bar = (kinds) => h('span', { class: 'strips', 'aria-hidden': 'true' }, kinds.map((kind) => h('span', { class: `strip ${kind}` })));
+  return [
+    bar(says.strips(s)),
+    s.finished.length > 0 && h('div', { class: 'items' }, opener(doneKey, 'quiet', 'Done'),
+      ui.open.has(doneKey) && h('ul', { class: 'points' }, s.finished.map((one) => h('li', {}, doneLink(one, `item:${one.ticket}`))))),
+    flights(s.flight),
+    s.next.length > 0 && h('div', { class: 'items' }, bar(s.next.map(() => 'open')), opener(nextKey, 'quiet', `${s.next.length} lined up`),
+      ui.open.has(nextKey) && h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))),
+  ];
+}
+
 /* ---- Now ---- */
 
 /** A stream's name, which opens its chat and plan. One with no chat yet gets one when it's pressed. */
@@ -217,7 +236,7 @@ function header() {
   return h('header', {},
     h('h1', {}, now.waits.length ? press('jump', jump, 'jump', words) : words),
     now.done.length > 0 && h('div', { class: 'since' }, opener('since', 'quiet', h('span', { class: 'strip since', 'aria-hidden': 'true' }), `${now.done.length} done since you left`),
-      ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.titles.map((title) => h('li', {}, title))))))));
+      ui.open.has('since') && h('div', { class: 'pop' }, says.doneBy(now).map((group) => h('section', {}, h('h3', {}, group.name), h('ul', {}, group.done.map((one) => h('li', {}, doneLink(one, `pop:${one.task}`)))))))));
 }
 
 /** The builder's chat of a piece of work, or the work in today's page while there's none. */
@@ -261,7 +280,7 @@ function stream(project, s) {
           !ui.down && says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
       flights(s.flight),
       lined(nextKey, s.next)),
-    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => one.title)),
+    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => doneLink(one, `was:${one.task}`))),
     listed(nextKey, 'next-list', s.next.map((one) => one.title)),
     asks((w) => w.stream === s.id));
 }

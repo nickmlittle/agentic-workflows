@@ -58,7 +58,7 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "planned": planned,  # apart from `projects`, as nothing of these has started
         "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records),
-        "done": _done(tasks, since),
+        "done": _done(tasks, since, records["built"]),
         "decided": _decided(records["decided"], since),
         "stopped": records["stopped"],  # all work, by the owner
     }
@@ -103,15 +103,20 @@ def _stream(stream: Row, tasks: Sequence[Row], records: Mapping[str, Any], fligh
         if one["ticket"] in busy:
             continue
         if one["status"] == streams.DONE or (one["ticket"] in finished and one["ticket"] not in proposed):
-            done.append(one["ticket"])
+            done.append(one)
         else:
             lined.append({"ticket": one["ticket"], "title": one["title"]})
     recent = {one["ticket"] for one in work if _new(one, records["since"])}
+    # The work that finished each ticket, the latest if there were more. None if it was done by hand.
+    by = {one["ticket"]: one["id"] for one in sorted(work, key=lambda one: one["ended"] or "") if one["state"] == workflow.DONE}
+    finished_items = [{"ticket": one["ticket"], "title": one["title"], "task": by.get(one["ticket"]),
+                       "chat": records["built"].get(by.get(one["ticket"]))} for one in done]
 
     return {
         "id": stream["id"], "epic": stream["epic"], "title": stream["title"], "outcome": stream["outcome"],
         "state": stream["state"], "phase": stream["phase"], "phases": stream["phases"],
-        "total": total, "done": len(done), "done_since": len(recent & set(done)),
+        "total": total, "done": len(done), "done_since": len(recent & {one["ticket"] for one in done}),
+        "finished": finished_items,
         "chats": [one["id"] for one in records["conversations"] if one["stream"] == stream["id"]],
         "flight": flight, "next": lined, "held_off": [],  # nothing can be held off yet
         "left": None if records["stopped"] else _left(stream, work, total - len(done), flight, took),
@@ -199,10 +204,10 @@ def _waits(records: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
+def _done(tasks: Sequence[Row], since: str, built: Mapping[str, str]) -> list[dict[str, Any]]:
     """The latest first."""
     return [{"task": one["id"], "project": one["project"], "stream": one["stream"], "ticket": one["ticket"],
-             "title": one["title"], "ended": one["ended"]}
+             "title": one["title"], "ended": one["ended"], "chat": built.get(one["id"])}
             for one in sorted((one for one in tasks if _new(one, since)), key=lambda one: one["ended"], reverse=True)]
 
 

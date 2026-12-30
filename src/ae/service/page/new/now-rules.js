@@ -100,9 +100,9 @@ export function doneBy({ projects, done }) {
   for (const one of done) {
     const name = names.get(one.stream) || `${projects.find((p) => p.project === one.project)?.name || ''}, ${one.stream ? 'another stream' : 'small fixes'}`;
     if (!found.has(name)) found.set(name, []);
-    found.get(name).push(one.title);
+    found.get(name).push(one);
   }
-  return [...found].map(([name, titles]) => ({ name, titles }));
+  return [...found].map(([name, its]) => ({ name, done: its }));
 }
 
 /** A chat's own screen, with a `plan` to show beside it if it isn't just the chat's own. */

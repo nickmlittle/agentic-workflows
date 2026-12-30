@@ -184,7 +184,7 @@ def test_done_since_by_stream():
     done = [{"task": "a", "project": "p1", "stream": "s1", "ticket": "1", "title": "One", "ended": "2"},
             {"task": "b", "project": "p1", "stream": "", "ticket": "2", "title": "Two", "ended": "1"}]
     assert js("r.doneBy(a)", a=now([stream()], done=done)) == [
-        {"name": "Harbour", "titles": ["One"]}, {"name": "tides, small fixes", "titles": ["Two"]}]
+        {"name": "Harbour", "done": done[:1]}, {"name": "tides, small fixes", "done": done[1:]}]
 
 
 @needs_node

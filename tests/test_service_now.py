@@ -252,6 +252,23 @@ def test_what_was_done_since_they_were_last_here(bench):
     assert row(bench)["done_since"] == 1 and on_now(bench)["decided"] == []
 
 
+@pytest.mark.git
+def test_finished_work_still_opens_its_builders_chat(bench):
+    _, (gate, fence) = stream(bench, "The garden", "The gate", "The fence")
+    task = bench.propose("The gate", ticket=gate)
+    bench.goes_all_the_way()
+    bench.tickets.set_status(fence, "done")  # by hand: ae did no work on it
+    look(bench)
+    first, second = sorted(row(bench)["finished"], key=lambda one: one["ticket"] != gate)
+    assert (first["title"], first["task"]) == ("The gate", task) and first["chat"]
+    assert (second["ticket"], second["task"], second["chat"]) == (fence, None, None)
+    # Its chat says whose it is, as the page isn't told about work that's over.
+    said = bench.store.conversation(first["chat"])
+    assert [one["id"] for one in said["of"]["tasks"]] == [task]
+    assert said["of"]["attempts"][0]["role"] == "builder" and said["of"]["conversations"][0]["id"] == first["chat"]
+    assert "of" not in bench.store.conversation(bench.chat)
+
+
 def test_what_was_decided_without_them_since_they_were_last_here(bench):
     its, _ = stream(bench, "The garden", "The gate")
     say = lambda what: bench.store.record_decided(bench.chat, what, "It was needed.", "Take it out again.", its["id"])

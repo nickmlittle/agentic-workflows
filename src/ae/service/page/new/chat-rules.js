@@ -1,6 +1,7 @@
 // What the chat screens show where, and what they refuse to send. No DOM here, so that it can be tried by itself.
 
 import { likeAnAnswer } from '../rules.js';
+import * as work from '../work-rules.js';
 export { talk } from './now-rules.js';
 
 export function route(hash) {
@@ -61,11 +62,26 @@ export const asked = (planAsks, picked, wanted = '') => planAsks.find((one) => o
 
 /** The button and the words of a builder's header. A Continue here ends only the piece of work's own pause. */
 export function pauses(task, stream, stopped) {
+  if (['done', 'dropped'].includes(task.state)) return { press: '', note: '' };
   const note = stopped ? 'Paused with all work' : stream?.state === 'paused' ? 'Paused with its stream' : '';
   return { press: task.paused ? 'Continue' : note ? '' : 'Pause', note };
 }
 
 export const finished = (attempt) => attempt?.state === 'finished';
+
+/** The steps above a builder's chat: the same ones, with the same words, as the piece of work has in today's page.
+ *  `one` is its /api/work, and `more` is what `work-rules.js` needs besides. ae's runs of the tests aren't segments of
+ *  their own: one that goes on, or failed, is told by itself. Null for work that only makes designs. */
+export function steps(one, more = {}) {
+  if (work.isDesign(one)) return null;
+  const all = work.stepsOf(one, more).flat(), at = work.over(one) ? null : work.current(one);
+  const said = (step) => { const [words = '', cls = ''] = work.under(one, step, more); return { words, cls }; };
+  const tests = all.find((step) => step.kind === 'tests' && ['going', 'cut', 'turn', 'failed'].includes(step.how));
+  return {
+    list: all.filter((step) => step.kind !== 'tests').map((step) => ({ id: step.id, name: step.name, how: step.how, current: step.stage === at, ...said(step) })),
+    tests: tests ? { name: work.called(tests), ...said(tests) } : null,
+  };
+}
 
 /** Where what's already loaded begins: what was said before it is asked for by this. */
 export const firstPlace = (entries) => Math.min(...entries.map((one) => one.place));
