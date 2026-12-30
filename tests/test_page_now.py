@@ -219,6 +219,24 @@ def test_a_chat_has_a_screen_here_and_the_rest_is_in_todays_page():
     assert js("r.lookAt(w)", w={**wait("work"), "task": "t 1"}) == "../index.html#c1"
 
 
+@needs_node
+def test_a_projects_menu_goes_to_todays_settings_and_backlog():
+    assert js("r.settingsOf('p 1')") == "../index.html#settings/projects/p%201"
+    # The backlog is asked for in the project's first chat, whatever order they come in, and never a worker's.
+    chats = [{"id": "c3", "project": "p1", "made": "3", "attempt": None}, {"id": "a", "project": "p1", "made": "1", "attempt": "a1"},
+             {"id": "c2", "project": "p1", "made": "2", "attempt": None}, {"id": "o", "project": "p2", "made": "0", "attempt": None}]
+    assert js("r.backlogOf('p1', c)", c=chats) == "../index.html#c2"
+    assert js("r.backlogOf('p9', c)", c=chats) == ""  # no chat yet, so pressing it makes one
+
+
+@needs_node
+def test_a_new_project_needs_a_name_that_isnt_taken():
+    projects = [{"name": "Harbour"}]
+    assert js("r.refusedName('  ', p)", p=projects) == "It needs a name."
+    assert js("r.refusedName(' harbour ', p)", p=projects) == "There's already a harbour."
+    assert js("r.refusedName('Tides', p)", p=projects) == ""
+
+
 def test_the_files_hold_to_the_content_policy():
     """No script or style written into the page, no HTML from text, and nothing from outside the laptop."""
     html = (NEW / "index.html").read_text("utf-8")
