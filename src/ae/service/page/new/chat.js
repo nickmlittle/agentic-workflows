@@ -7,6 +7,7 @@ import * as rules from '../rules.js';
 import { many } from '../rules.js';
 import { flat, landingNow, over, testsBeside } from '../work-rules.js';
 import * as says from './chat-rules.js';
+import { bring, working } from './moves.js';
 import { today, work } from './now-rules.js';
 import * as asking from './ask.js';
 import { pane } from './plan.js';
@@ -214,6 +215,8 @@ const canSend = (it) => !ctx.down && !says.finished(it.attempt) && (!it.trouble 
 
 /* ---- the header ---- */
 
+const atWork = (conversation) => !ctx.down && [...ctx.kept.sessions.values()].filter((one) => one.conversation === conversation).at(-1)?.state === 'working';
+
 function header(it) {
   const { conv } = it;
   // The tabs are of the chat's own stream, so there are none while it's read for another.
@@ -223,7 +226,9 @@ function header(it) {
   const pause = it.task && says.pauses(it.task, ctx.kept.streams.get(it.task.stream), ctx.now?.stopped);
   const back = h('a', { class: 'back', href: '#chats', 'data-f': 'back', 'aria-label': 'Chats' }, '‹');
   const up = it.home && { href: says.talk(says.mainChat(it.home.id, it.conversations, it.allPlans)?.id || id), 'data-f': 'crumb' };
-  const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, n === 0 ? 'Main' : one.title || 'Side chat'));
+  // The open chat says it in its talk.
+  const label = (one, n) => [one.id !== id && atWork(one.id) && [working(), h('span', { class: 'unseen' }, 'At work: ')], n === 0 ? 'Main' : one.title || 'Side chat'];
+  const links = tabs.length > 1 && tabs.map((one, n) => h('a', { href: says.talk(one.id), 'data-f': `tab:${one.id}`, 'aria-current': one.id === id ? 'page' : null }, label(one, n)));
   const nav = (inside) => h('nav', { class: 'chattabs', 'aria-label': 'Chats of this stream' }, inside);
   // On a phone the one "+" says nothing more, as the tabs stand beside it.
   const plus = it.stream && !it.task && !ctx.down && press('plus', () => ctx.start(conv.project, it.stream.id), 'plus', h('span', { 'aria-hidden': 'true' }, '+'),
@@ -248,16 +253,16 @@ function header(it) {
       draw();
       if (shot) parts.talk.scrollTop = parts.talk.scrollHeight;
     };
-    const tab = (one, label) => h('a', { href: says.talk(one), 'data-f': `tab:${one}`, 'aria-current': one === id && !viewing ? 'page' : null, onclick: one === id ? toTalk : null }, label);
-    const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'mark', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
+    const tab = (one, words) => h('a', { href: says.talk(one), 'data-f': `tab:${one}`, 'aria-current': one === id && !viewing ? 'page' : null, onclick: one === id ? toTalk : null }, words);
+    const opener = says.hasPane(it) && planOpen('planopen', asks > 0 && h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, asks ? `Plan, ${many(asks, 'question')}` : 'Plan'));
     if (opener && sheet) opener.setAttribute('aria-current', 'page');
     const pageTab = shot && h('button', { type: 'button', 'data-f': 'page', 'aria-current': onPage ? 'page' : null, onclick: () => { onPage = true; asking.stir(); draw(); } }, 'Page');
     return [
       h('div', { class: 'headrow' }, back, h('h1', {}, name),
-        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'mark', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`))),
+        waiting > 0 && h('a', { class: 'nwait', href: '#now','data-f': 'waiting' }, h('span', { class: 'reddot', 'aria-hidden': 'true' }), h('span', {}, `${waiting} wait`))),
       (up || tools.length > 0) && h('div', { class: 'headrow where' }, up && h('a', { class: 'up', ...up }, it.home.title), h('span', { class: 'tools' }, tools)),
       (links || plus || shot || opener) && h('div', { class: `headrow tabrow${shot ? ' paged' : ''}` },
-        nav([links ? tabs.map((one, n) => tab(one.id, n === 0 ? 'Main' : one.title || 'Side chat')) : tab(id, 'Talk'), pageTab]),
+        nav([links ? tabs.map((one, n) => tab(one.id, label(one, n))) : tab(id, 'Talk'), pageTab]),
         plus,
         opener),
     ];
@@ -336,7 +341,7 @@ function talkOf(it) {
     it.trouble && h('div', { class: 'troubled' }, h('p', {}, it.trouble.text), h('a', { href: it.task ? work(it.task.id) : today(id), 'data-f': 'trouble' }, 'See to it in today\'s page')),
     waiting.map((entry) => h('div', { class: 'me waiting' }, h('p', {}, entry.text),
       h('span', { class: 'quietline' }, 'Waiting to be read. ', press(`take:${entry.id}`, () => takeBack(entry), 'underlined', 'Take back')))),
-    it.working && !ctx.down && h('p', { class: 'quietline' }, 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
+    it.working && !ctx.down && h('p', { class: 'quietline' }, working(), 'At work. ', press('stop', () => ctx.tell(() => api.post('stop', { conversation: id })), 'underlined', 'Stop')));
 }
 
 async function takeBack(entry) {
@@ -390,11 +395,18 @@ function beside(it) {
   const under = narrow.matches && has && sheet;
   document.getElementById('chat').classList.toggle('sided', under);
   if (under) box.style.setProperty('--under', `${parts.head.getBoundingClientRect().bottom}px`);
+  // Drawing it again makes a new element to scroll, which is put where the one before it was, for the same plan.
+  const of = `${id}:${it.asked?.about.plan || it.plan?.id}`, at = box.querySelector(':scope > .planned')?.scrollTop;
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: it.asked, here: id,
     mine: (w) => it.isPlans(w) && !talked.has(w.decision),
     streams: paned(it) ? { waits: it.pinned, said: (w) => it.pinnedSaid.includes(w) && !it.isPlans(w) && !talked.has(w.decision) } : null,
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
+  const scrolls = box.querySelector(':scope > .planned');
+  if (!scrolls) return;
+  if (box.dataset.of === of && at) scrolls.scrollTop = at;
+  box.dataset.of = of;
+  bring(scrolls, matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
 const talkedIn = (it) => new Set(it.list.map((one) => one.decision?.id));

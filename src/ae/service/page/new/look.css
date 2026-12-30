@@ -17,8 +17,32 @@ button:disabled { cursor: default; opacity: .6; }
 .quiet:hover { color: var(--ink-strong); }
 .underlined { color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .underlined:hover { color: var(--ink-strong); text-decoration-color: currentColor; }
-/* The font draws it low in its line, so it's lifted to stand beside the words. */
-.chev { display: inline-block; white-space: pre; transform: translateY(-2px); color: var(--quiet); }
+.chev { display: inline-block; width: 10px; height: 10px; margin-left: 6px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--quiet); }
+[aria-expanded="true"] > .chev, details[open] > summary > .chev { rotate: 180deg; }
+.since .chev { margin-left: 0; }
+.mark { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; color: var(--quiet); }
+/* Its animation turns the drawing inside, so the delay it was given goes to that. */
+.mark svg { display: block; width: 12px; height: 12px; overflow: visible; animation-delay: inherit; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+
+/* What moves. `moves.js` says how far along each one is. If the computer asks for less movement, none of it is there. */
+@media (prefers-reduced-motion: no-preference) {
+  .mark.work svg { animation-name: turn; animation-duration: 1.6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+  .just { animation-name: arrive; animation-duration: var(--t-arrive); animation-timing-function: var(--ease-out); }
+  .chev { transition: rotate var(--t-fade) var(--ease-move); }
+  .chev.opening { animation-name: opening; animation-duration: var(--t-fade); animation-timing-function: var(--ease-move); }
+  .chev.shutting { animation-name: shutting; animation-duration: var(--t-fade); animation-timing-function: var(--ease-move); }
+  /* The pane stays where it is while what's in it is drawn again, so it slides only when it comes. */
+  body[data-view="chat"].planned .plan { animation: slide-in .32s var(--ease-out); }
+}
+@keyframes turn { to { rotate: 1turn; } }
+@keyframes arrive {
+  from { opacity: 0; translate: 0 -8px; background: var(--selected); box-shadow: -8px 0 var(--selected), 8px 0 var(--selected); }
+  30% { opacity: 1; translate: 0 0; background: var(--selected); box-shadow: -8px 0 var(--selected), 8px 0 var(--selected); }
+  to { background: transparent; box-shadow: -8px 0 transparent, 8px 0 transparent; }
+}
+@keyframes opening { from { rotate: 0deg; } }
+@keyframes shutting { from { rotate: 180deg; } }
+@keyframes slide-in { from { opacity: 0; translate: 20px 0; } }
 .ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .told-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -86,7 +110,6 @@ a.stream, button.stream { text-decoration: underline; text-decoration-color: var
 .done-bar { align-self: stretch; text-align: left; }
 .of { font-size: var(--fs-small); line-height: 18px; }
 .of b { color: var(--ink-strong); font-weight: var(--fw-find); }
-.of .chev { margin-left: 2px; }
 .far { font-size: var(--fs-small); line-height: 18px; margin-top: 3px; }
 .goes { grid-column: 3; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; padding-top: 3px; font-size: var(--fs-small); line-height: 18px; }
 /* With both of them, what's lined up starts below them. */
@@ -229,8 +252,6 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
 .plan h3 { color: var(--quiet); font-size: var(--fs-small); }
 .plan summary { cursor: pointer; list-style: none; color: var(--quiet); }
 .plan summary::-webkit-details-marker { display: none; }
-.plan summary .chev::after { content: " ⌄"; white-space: pre; }
-.plan details[open] > summary .chev::after { content: " ⌃"; }
 .plan details > :not(summary) { margin-top: var(--space-sm); }
 .plan .planned h3 { margin-bottom: -8px; }
 .plan .planned details h3 { margin-bottom: 0; }
@@ -368,7 +389,7 @@ body[data-view="chat"].planned .plan { display: flex; flex-direction: column; po
   .headrow { display: flex; flex: 1 0 100%; min-width: 0; align-items: center; gap: var(--space-sm); min-height: 44px; }
   .nwait { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 44px; min-height: 44px; color: var(--needs); font-weight: var(--fw-find); }
   .nwait > :last-child { text-decoration: underline; text-underline-offset: 3px; }
-  .mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
+  .reddot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
   .where { flex-wrap: wrap; row-gap: 0; }
   .up { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
   .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-md); margin-left: auto; }

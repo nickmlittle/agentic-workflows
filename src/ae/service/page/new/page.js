@@ -6,7 +6,9 @@ import { $, draft, h, redraw, say } from '../kit.js';
 import * as asking from './ask.js';
 import * as chat from './chat.js';
 import { loose, namesApart, route } from './chat-rules.js';
+import { alreadyThere } from './covered.js';
 import * as decided from './decided.js';
+import { arrivals, chevron, moving } from './moves.js';
 import * as says from './now-rules.js';
 import * as stopping from './stop.js';
 
@@ -31,6 +33,7 @@ async function load() {
   const state = await api.get('state');
   for (const map of Object.values(kept)) map.clear();
   merge(state); rev = state.rev;
+  alreadyThere(kept.plans.values()); // before the wait, so that nothing is drawn first
   now = await askNow() || now;
   fetchTools(); // not waited for, as only a question about work needs them
 }
@@ -244,8 +247,16 @@ function icon(name) {
 }
 const link = (href, f, cls, ...inside) => h('a', { href, 'data-f': f, class: cls }, ...inside);
 const press = (f, run, cls, ...inside) => h('button', { type: 'button', 'data-f': f, class: cls, onclick: run }, ...inside);
-const toggle = (key) => () => { if (!ui.open.delete(key)) ui.open.add(key); draw(); };
-const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': key, class: cls, 'aria-expanded': String(ui.open.has(key)), onclick: toggle(key) }, ...inside, h('span', { class: 'chev', 'aria-hidden': 'true' }, ui.open.has(key) ? ' ⌃' : ' ⌄'));
+const turned = new Map(); // by key, when it was last opened or shut, for its chevron
+const toggle = (key) => () => { if (!ui.open.delete(key)) ui.open.add(key); turned.set(key, Date.now()); draw(); };
+const opener = (key, cls, ...inside) => h('button', { type: 'button', 'data-f': key, class: cls, 'aria-expanded': String(ui.open.has(key)), onclick: toggle(key) }, ...inside, chevron(ui.open.has(key), turned.get(key)));
+
+/** The rows of what's lined up in a `list`, with what was just added lit up. Called also while the list is shut, so
+ *  that what's added meanwhile isn't taken for new when it's opened later. */
+function queued(list, next) {
+  const key = (one) => one.ticket || one.title, since = arrivals(`next:${list}`, next.map(key));
+  return next.map((one) => moving(h('li', {}, one.title), 'just', since(key(one))));
+}
 
 /* ---- the list on the left ---- */
 
@@ -341,13 +352,14 @@ function building(s) {
   const rest = s.state === 'done' ? 'left in the backlog' : 'lined up';
   const doneKey = `pane-done:${s.id}`, nextKey = `pane-next:${s.id}`;
   const bar = (kinds) => h('span', { class: 'strips', 'aria-hidden': 'true' }, kinds.map((kind) => h('span', { class: `strip ${kind}` })));
+  const next = queued(s.id, s.next);
   return [
     bar(says.strips(s)),
     s.finished.length > 0 && h('div', { class: 'items' }, opener(doneKey, 'quiet', 'Done'),
       ui.open.has(doneKey) && h('ul', { class: 'points' }, s.finished.map((one) => h('li', {}, doneLink(one, `item:${one.ticket}`))))),
     flights(s.flight),
     s.next.length > 0 && h('div', { class: 'items' }, bar(s.next.map(() => 'open')), opener(nextKey, 'quiet', `${s.next.length} ${rest}`),
-      ui.open.has(nextKey) && h('ul', { class: 'points' }, s.next.map((one) => h('li', {}, one.title)))),
+      ui.open.has(nextKey) && h('ul', { class: 'points' }, next)),
   ];
 }
 
@@ -399,7 +411,7 @@ function lined(key, next) {
     opener(key, 'quiet', h('span', { class: 'strips', 'aria-hidden': 'true' }, next.slice(0, 8).map(() => h('span', { class: 'strip open' }))), `${next.length} lined up`),
   );
 }
-const listed = (key, cls, items) => ui.open.has(key) && h('ol', { class: `list ${cls}` }, items.map((words) => h('li', {}, words)));
+const listed = (key, cls, rows) => ui.open.has(key) && h('ol', { class: `list ${cls}` }, rows);
 
 /** A stream's line, as `says.line` has it, with how many are done in bold. */
 function progress(s) {
@@ -427,19 +439,21 @@ function stream(project, s) {
       !ui.down && h('div', { class: paused ? 'goes on' : 'goes' },
         press(`pause:${s.id}`, () => tell(() => api.post(paused ? 'resume' : 'pause', { stream: s.id })), 'underlined', paused ? 'Continue' : 'Pause'),
         says.finishing(s) && press(`stopnow:${s.id}`, () => tell(() => api.post('pause', { stream: s.id, now: true })), 'underlined', 'Stop now'))),
-    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => doneLink(one, `was:${one.ticket}`))),
-    listed(nextKey, 'next-list', s.next.map((one) => one.title)),
+    done.length > 0 && listed(doneKey, 'done-list', done.map((one) => h('li', {}, doneLink(one, `was:${one.ticket}`)))),
+    listed(nextKey, 'next-list', queued(s.id, s.next)),
     asks((w) => w.stream === s.id));
 }
 
 function fixes(p) {
   const its = p.fixes, key = `next:fixes:${p.project}`;
+  // A project with none yet is told of too, so that its first one is new.
+  if (!its) arrivals(`next:fixes:${p.project}`, []);
   return its && h('section', { class: 'goal flat' },
     h('div', { class: 'bar-of' },
       h('div', { class: 'stem' }, h('span', { class: 'stream' }, 'Small fixes'), its.done_since > 0 && h('span', { class: 'far' }, `${its.done_since} done since you left`)),
       its.flight.length ? flights(its.flight) : h('p', { class: 'idle' }, its.next.length ? 'Starts when a builder is free' : ''),
       lined(key, its.next)),
-    listed(key, 'next-list', its.next.map((one) => one.title)));
+    listed(key, 'next-list', queued(`fixes:${p.project}`, its.next)));
 }
 
 /** The questions that belong here, and what was just answered here. */
