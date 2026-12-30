@@ -78,6 +78,7 @@ header h1 { color: var(--ink-strong); font-size: var(--fs-headline); font-weight
 .stream { color: var(--ink-strong); font-size: var(--fs-title); font-weight: var(--fw-find); line-height: 21px; overflow-wrap: anywhere; }
 a.stream, button.stream { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 .stem .strips { margin: 8px 0 7px; }
+.done-bar { align-self: stretch; text-align: left; }
 .of { font-size: var(--fs-small); line-height: 18px; }
 .of b { color: var(--ink-strong); font-weight: var(--fw-find); }
 .of .chev { margin-left: 2px; }

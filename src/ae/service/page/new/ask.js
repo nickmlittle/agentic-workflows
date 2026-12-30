@@ -148,16 +148,18 @@ export function card(w, ctx) {
     });
     sending.delete(w.decision);
   };
-  // What it means for them and what's recommended are one paragraph.
+  // What it means for them, what happens otherwise and what's recommended are one paragraph. In a chat, where there's
+  // room, each choice's detail is told by itself.
+  const short = !here && answers ? says.consequences(w) : { words: w.about.means, rest: w.options.filter((one) => one.detail) };
   const advised = pick && answers && [h('b', {}, `Recommended: ${pick.label}`), w.pick_why && `, ${w.pick_why}`];
-  const cost = (w.about.means || advised) && h('p', {}, w.about.means, w.about.means && advised && ' ', advised);
+  const cost = (short.words || advised) && h('p', {}, short.words, short.words && advised && ' ', advised);
   return h('div', { class: all ? 'asked whole' : 'asked', 'data-ask': w.decision, tabindex: '-1', role: 'group', 'aria-label': w.question },
     h('div', { class: 'what' },
       h('h3', {}, exact ? 'May it do this?' : w.question),
       exact && h('pre', {}, w.question),
       facts(w, cost),
       all,
-      answers && !ticks && w.options.filter((one) => one.detail).map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
+      answers && !ticks && short.rest.map((one) => h('p', { class: 'muted' }, `${one.label}: ${one.detail}`)),
       busy && h('p', { class: 'muted' }, 'They can be approved once the lead has finished.')),
     h('div', { class: 'do' },
       answers

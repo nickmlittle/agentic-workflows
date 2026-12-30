@@ -247,7 +247,7 @@ function side() {
   const talks = [...kept.conversations.values()].filter((c) => !c.attempt);
   const row = (id, f, name, tail, needs, current = id === at.id, make, plan) => h('li', {}, h(id ? 'a' : 'button', { type: id ? null : 'button', class: `row${needs ? ' needs' : ''}${id && current ? ' on' : ''}`, 'data-f': f, href: id ? says.talk(id, plan) : null, onclick: id ? null : make, title: name },
     needs && h('span', { class: 'dot', role: 'img', 'aria-label': 'waits for you' }), h('span', { class: 'name' }, name), tail && h('span', { class: 'tail' }, tail)));
-  const names = namesApart(talks);
+  const names = namesApart(talks, [...kept.streams.values()]);
   const chatName = (c) => names.get(c.id) || c.title || 'New chat';
   const chatRow = (c, name = chatName(c), tail = '') => row(c.id, `c:${c.id}`, name, tail, waiting.has(c.id));
   const streamRow = (s, f, tail, needs) => {
@@ -387,12 +387,13 @@ function stream(project, s) {
   const done = s.finished.map((one) => ({ ...since.get(one.task), ...one }));
   const paused = s.state === 'paused';
   const idle = s.total > 0 && s.done === s.total ? 'All done' : s.state === 'under way' && s.next.length ? 'Nothing is being built' : '';
+  // With something done, the bar and its line are one button that lists it.
+  const bar = h('span', { class: 'strips', 'aria-hidden': 'true' }, says.strips(s).map((kind) => h('span', { class: `strip ${kind}` })));
   return h('section', { class: 'goal' },
     h('div', { class: 'bar-of' },
       h('div', { class: 'stem' },
         opens(project, s.id, 'stream', `open:${s.id}`, s.title),
-        h('span', { class: 'strips', 'aria-hidden': 'true' }, says.strips(s).map((kind) => h('span', { class: `strip ${kind}` }))),
-        done.length ? opener(doneKey, 'of', progress(s)) : h('span', { class: 'of' }, progress(s))),
+        done.length ? opener(doneKey, 'of done-bar', bar, progress(s)) : [bar, h('span', { class: 'of' }, progress(s))]),
       s.flight.length ? flights(s.flight) : h('p', { class: 'idle' }, idle),
       lined(nextKey, s.next),
       // In the empty top of the right column. Pause shows once the stream is pointed at or has the keyboard.
