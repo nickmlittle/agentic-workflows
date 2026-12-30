@@ -75,9 +75,10 @@ def test_an_edited_try_gets_a_chat_of_its_own_and_going_back_gets_the_first_one(
 
 @pytest.mark.parametrize("phone", [True, False])
 def test_new_is_drawn_without_waiting_for_the_read_receipt(phone):
-    drawn, focused, asked = page("""
+    before, on, focused, asked = page("""
+        out.push(document.body.dataset.view);
         location.hash = '#new';
         heard.hashchange[0]({ oldURL: 'http://ae/new/index.html' }); await settle();
-        out.push(Boolean(parts().box), document.activeElement === parts()?.box, posted.map(([name]) => name));
+        out.push(document.body.dataset.view, document.activeElement === parts().box, posted.map(([name]) => name));
     """, at="", phone=phone)
-    assert drawn and focused is not phone and asked == ["here"]
+    assert (before, on) == ("now", "new") and focused is not phone and asked == ["here"]
