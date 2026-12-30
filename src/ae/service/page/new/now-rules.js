@@ -177,6 +177,8 @@ export function backlogOf(project, conversations) {
   const first = conversations.filter((c) => c.project === project && !c.attempt).sort((a, b) => (a.made < b.made ? -1 : 1))[0];
   return first ? today(first.id) : '';
 }
+/** Whose backlog the phone's tab opens: the project of the chat they had open last, or else the first of the list. */
+export const currentProject = (last, projects) => (projects.includes(last) ? last : projects[0] || '');
 /** Why a new project can't be called this, or nothing. */
 export function refusedName(name, projects) {
   if (!name.trim()) return 'It needs a name.';
