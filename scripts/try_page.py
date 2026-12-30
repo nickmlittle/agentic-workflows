@@ -63,6 +63,7 @@ STATES = {
     "github": "The same for a project that goes to GitHub, and whose checks need the network",
     "stuck": "Work is on, and the project's checks didn't pass when ae tried them",
     "none": 'No work yet. Write "build the plastic one"',
+    "busy": "A busy day: streams in several projects, work being built, and questions that wait. No agent is at it, so nothing moves",
     "propose": 'The lead proposes something. Change who reviews, or write "leave out the email"',
     "talking": "Talking while it's built",
     "build": "The builder at work. Tell it something, stop it, carry on",
@@ -796,7 +797,8 @@ def make_projects(own: Path, state: str) -> None:
     save_settings(Settings(tool="claude", projects_folder=str(own / "projects"), tools={
         "claude": ToolSettings(everyday=Choice("opus", "auto"), reviews=Choice("opus", "auto"))}))
     for name, files in (("harbor-shop", SHOP), ("tide-tables", {"README.md": "# Tide tables\n"}), ("recipe-box", {
-            "README.md": "# Recipes\n", **({"check.py": 'print("41 passed, 0 failed")\n', "src/list.js": "export const list = [];\n"} if state in CHOSEN else {})})):
+            "README.md": "# Recipes\n", **({"check.py": 'print("41 passed, 0 failed")\n', "src/list.js": "export const list = [];\n"} if state in CHOSEN else {})}),
+            *([("seed-swap", {"README.md": "# Seed swap\n"})] if state == "busy" else [])):
         folder = own / "projects" / name
         if state in PACES and "check.py" in files:
             at, seconds, _, counts, _ = PACES[state]
@@ -830,6 +832,15 @@ TALKS = {
     "recipe-box": [("Round the grams, nobody weighs 237 of anything.", "**To the nearest 5, then.** Below 20 it stays exact.")],
     "house-move": [("Third price is in: Quayside, $860, on a Tuesday.", "**That's the lowest so far.** They asked about the stairs.")],
 }
+
+
+def was_said(store, talk: str, number: int, words: str, back: str) -> None:
+    """The owner wrote something there before, and the lead answered."""
+    entry = store.say(talk, words, f"{talk}-{number}")
+    row = store.begin_session(talk, "claude")["id"]
+    store.given(entry["id"], row)
+    for event in ({"kind": "began", "session": f"before-{talk}-{number}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
+        store.record(row, event)
 
 
 def switch_on(store, talk: str, state: str, repo: str = "harbor-shop") -> None:
@@ -880,11 +891,7 @@ def make_talks(store, state_of: str) -> None:
             store.answer(asked["id"], [decisions.YES])
             store.told(asked["id"])
         for number, (words, back) in enumerate(TALKS[project["name"]]):
-            entry = store.say(talk, words, f"{talk}-{number}")
-            row = store.begin_session(talk, "claude")["id"]
-            store.given(entry["id"], row)
-            for event in ({"kind": "began", "session": f"before-{talk}"}, {"kind": "said", "id": "1", "text": back}, {"kind": "ended", "why": ""}):
-                store.record(row, event)
+            was_said(store, talk, number, words, back)
         if project["name"] == "harbor-shop" and state_of not in SWITCHES or state_of == "several" and project["settings"] or state_of in CHOSEN and project["name"] == "recipe-box":
             switch_on(store, talk, state_of, project["settings"])
         store.see(talk, store.conversation(talk)["entries"][-1]["place"])
@@ -935,6 +942,139 @@ def show_from_before(folder: Path) -> None:
             made = store.new(tickets.Draft(f"Try it: {title or path}", status="ready"))
             store.drop(made.id, "Nobody shares one.") if status == "dropped" else store.set_status(made.id, status)
     store.new(tickets.Draft("Plan a week of meals", text="As agreed: `docs/drawings/2-week-of-meals/v1a.html`.", status="ready"))
+
+
+# ---- The busy day
+
+# By project, its streams: what it's for, the tickets that are done, those being built with the step that each is at, and those
+# lined up. As with ae, what it's for is also the stream's name, so keep it to what fits in one: 120 letters.
+BUSY_STREAMS = {
+    "harbor-shop": [
+        ("Every order can leave without plastic: asked for at the checkout, seen by whoever packs, and said in the order email.",
+         ["A tick box at the checkout", "The packing list says it", "The order email repeats it", "Paper tape in the list of supplies",
+          "Old orders still print", "Say it on the second box too", "A line on the product page", "Count what's left of paper bags",
+          "Warn when paper bags run low", "Glass jars for the soap", "No sticker on unwrapped bars", "Wrap the brushes in paper",
+          "A label that peels off in one piece", "Say it in the buyer's language", "Show it on the phone checkout",
+          "Keep the choice when payment fails", "A note for gift orders"],
+         [("Name what can't come without plastic", 1), ("Ask the maker for paper sleeves", 3)],
+         ["Returns without a plastic bag", "A page about how it's packed", "Refill pouches that go back", "Weigh parcels with paper fill",
+          "Choose it once for a standing order", "Tell the courier not to wrap it", "A filter for plastic-free things",
+          "Print smaller packing lists", "Thank them on the card", "A yearly count of what was saved", "Ask how the parcel arrived"]),
+        ("Paying takes one page instead of four, and someone who has bought before types nothing but the card.",
+         ["One page for address and payment", "Fill in the town from the postcode", "Keep the basket for a week",
+          "Buy without an account", "Show the delivery price sooner"],
+         [("Remember the last address", 3)],
+         ["Pay with the phone's wallet"]),
+    ],
+    "tide-tables": [
+        ("The harbours that someone looks at most are at the top, in their own order, also without a connection.",
+         ["A star beside each harbour", "Favourites at the top", "Keep them in the order added", "Drag to reorder",
+          "Keep them without a connection", "Say when there are none"], [], []),
+    ],
+    "recipe-box": [
+        ("The shopping list is in the order that you walk through the shop, so that nobody goes back for the milk.",
+         ["Know the aisle of each thing", "Group the list by aisle", "Tick a thing off"], [],
+         ["Put the aisles in your own order", "Leave a meal out", "Keep ticks after closing", "Add a thing by hand", "Say what's in two meals"]),
+    ],
+}
+# By project, its chats that are tied to nothing: the name, what was asked there and what came back
+BUSY_CHATS = {
+    "harbor-shop": [("Gift cards", "Could we sell gift cards?", "**Yes, as a product with no parcel.** The money side needs a look first.")],
+    "tide-tables": [("The moon", "Would showing the moon help?", "**For spring tides it would.** It's one small mark beside the date.")],
+    "recipe-box": [("Printing", "Recipes print on three pages.", "**The photo takes one.** Without it they fit on one or two.")],
+    "house-move": [("Boxes", "How many boxes did we count?", "**Thirty-four,** and the books aren't packed yet.")],
+}
+
+
+def show_busy(store, own: Path) -> None:
+    """Much going on, only as far as the records go: no agent is started, so two looks at it see the same."""
+    from datetime import datetime, timedelta, timezone
+
+    from ae.rules import decisions, workflow
+    from ae.service import streams
+
+    store.know(["seed-swap"])  # it has no chat
+    ids = {one["name"]: one["id"] for one in store.state()["projects"]}
+    first = {name: next(one["id"] for one in store.state()["conversations"] if one["project"] == id)
+             for name, id in ids.items() if name != "seed-swap"}
+    for name in ("tide-tables", "recipe-box"):
+        switch_on(store, first[name], "busy", name)
+    for id in first.values():
+        store.see(id, store.conversation(id)["entries"][-1]["place"])
+    chats = {}
+    for name, its in BUSY_CHATS.items():
+        for title, words, back in its:
+            chats[title] = store.new_chat(ids[name], title=title, once=f"busy-{title}")["id"]
+            was_said(store, chats[title], 0, words, back)
+
+    def agreed(project: str, what: str, **more) -> dict:
+        return {"what": what, "right": ["Open it, and look."], "checks": WORK["checks"], "leaves_out": "", "lands": "laptop",
+                "repo": project, "into": "main", workflow.LEVEL: tickets.EVERYDAY, **more}  # as its ticket says
+
+    def built(chat: str, project: str, ticket: str, title: str, step: int, state: str = "going") -> None:
+        """Work that was approved, with the steps before `step` behind it."""
+        task = store.propose(chat, ticket=ticket, title=title, agents=AGENTS, agreed=agreed(project, f"- {title}."))["id"]
+        asked = store.ask_about(task, decisions.WORK)
+        store.answer(asked["id"], ["yes"])
+        store.told(asked["id"])
+        start = datetime.now(timezone.utc) - timedelta(days=2)
+
+        def at(minutes: int) -> str:
+            return f"{start + timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%S}.000Z"
+
+        with store._change():
+            store._db.execute("UPDATE task SET state = ?, ended = ? WHERE id = ?", (state, at(step * 12) if state == "done" else None, task))
+            for place in range(1, step):
+                store._db.execute("UPDATE stage SET state = 'done', began = ?, ended = ? WHERE task = ? AND place = ?",
+                                  (at(place * 12 - 12), at(place * 12), task, place))
+            if state == "done":  # everyday work had one review, so ae left out what comes with a second
+                for name, why in ((workflow.REVIEWS[1], workflow.EVERYDAY_LEFT_OUT), ("final fixes", "Nothing had to be fixed.")):
+                    store._db.execute("UPDATE stage SET state = ?, began = NULL, why = ? WHERE task = ? AND name = ?",
+                                      (workflow.SKIPPED, why, task, name))
+
+    local = settings.ProjectSettings(local_main="main")
+    for project, its in BUSY_STREAMS.items():
+        tracker = tickets.open_store(project, local)
+        for outcome, done, going, lined in its:
+            title = outcome.rstrip(".")
+            epic = tracker.new(tickets.Draft(title, outcome, "epic")).id
+            made = {one: tracker.new(tickets.Draft(one, parent=epic)).id for one in [*done, *(name for name, _ in going), *lined]}
+            for one in done:
+                tracker.set_status(made[one], "done")
+            for one, _ in going:
+                tracker.set_status(made[one], "in progress")
+            streams.look(store, ids[project], tracker, wanted=epic)
+            stream = store.stream_of(ids[project], epic)["id"]
+            store.change_stream(stream, state="under way", phases=["plan", "build", "qa"], phase="build")
+            chat = store.new_chat(ids[project], stream=stream, title=title, once=f"busy-{project}-{epic}")["id"]
+            was_said(store, chat, 0, "How far is it?", f"**{len(done)} of {len(made)} are done.** The rest goes in the order of the tickets.")
+            for one in done[:2]:  # how long these took is what the time left goes by
+                built(chat, project, made[one], one, 7, "done")
+            for one, step in going:
+                built(chat, project, made[one], one, step)
+            if "Returns without a plastic bag" in made:
+                asks = made["Returns without a plastic bag"]
+                task = store.propose(chat, ticket=asks, title="Returns without a plastic bag", agents=AGENTS, agreed=agreed(
+                    project, "- The return label comes with a paper envelope, not a plastic bag.\n- The returns page says which envelope to use.",
+                    right=["Ask for a return: the label names the paper envelope.", "Open the returns page: it says the same.",
+                           "A return that was asked for earlier still works."],
+                    changed="The envelope is paper now, not a reused box."))["id"]
+                store.ask_about(task, decisions.WORK)
+
+    fix = tickets.open_store("tide-tables", local).new(tickets.Draft("Times are an hour off after the clocks change")).id
+    built(first["tide-tables"], "tide-tables", fix, "Times are an hour off after the clocks change", 2)
+
+    looks = store.new_chat(ids["recipe-box"], title="Shopping list looks", once="busy-looks")["id"]
+    was_said(store, looks, 0, "Show me some ways the list could look.", "**Three to try.** Each has the same made-up groceries.")
+    show_designs(store, looks, own / "projects" / "recipe-box", "designs")
+    store.ask(looks, "Which shopping list should I build?", about={"designs": MIXED["name"], "means": "It decides what you see in the shop."},
+              options=[{"id": str(number), "label": label} for number, label in enumerate(("A, by aisle", "B, by meal", "C, one thing at a time"), 1)])
+    store.ask(chats["The moon"], "Should the moon show on every day, or only at spring tides?",
+              options=[{"id": "1", "label": "Every day"}, {"id": "2", "label": "Only at spring tides"}])
+    store.change_plan(chats["Boxes"], {
+        "outcome": "Everything is in the new house by Saturday, and nothing is looked for twice", "hours": 3,
+        "tickets": [{"title": "A list of what's in each box", "text": "A number on the box, and the list by number.", "waits": []},
+                    {"title": "Which box goes to which room", "text": "The room is written beside the number.", "waits": []}]})
 
 
 def small_piece(title: str, id: str) -> dict:
@@ -1105,6 +1245,9 @@ class Drives:
         return bool(now) and now.seconds > PACES[state][2]
 
     def goes_to(self, state: str) -> None:
+        if state == "busy":
+            show_busy(self.store, self.own)
+            return self.world.arrived()
         if state in ("start", "inbox"):
             self.says("tide-tables", "Check every harbour, please.")
             self.says("house-move", "Put the three prices side by side.")
@@ -1307,7 +1450,8 @@ def main(argv: list[str] | None = None) -> int:
     page, world = Path(service.__file__).with_name("page"), World(given.state, given.still)
 
     def starts():
-        return service.start(page, lambda store: work.Team(store, world.tools.__getitem__), given.port)
+        # The busy day is only records. An agent that went at them would change what's on the screen.
+        return service.start(page, lambda store: work.Team(store, world.tools.__getitem__, runs=given.state != "busy"), given.port)
 
     running = starts()
     try:
