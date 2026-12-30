@@ -3,11 +3,11 @@
 
 import * as api from './api.js';
 import * as asks from './asks.js';
-import { shutFrame } from './designs.js';
 import { $, after, askKey, bullets, button, clock, draft, drafts, forget, fresher, h, hasSeen, homeless, marked, noteSeenWork, opens, ownWords, patch, prose, redraw, ring, narrow, small, spin, turned, ui, when, wide } from './kit.js';
 import { drawLooks, ticksOf } from './looked.js';
 import * as rules from './rules.js';
 import { many } from './rules.js';
+import * as trying from './trying.js';
 import * as work from './work-rules.js';
 
 let page; // what `page.js` gives: kept, entriesOf, fetchPart, talks, tell, answer, go, changed, look, draw, wrong, say, again
@@ -17,7 +17,7 @@ export const begin = (given) => { page = given; };
 const works = new Map(); // task -> all of it
 let tools = [];
 const loading = new Map(), files = new Map();
-export const clear = () => { works.clear(); files.clear(); shots.clear(); designed.clear(); showing.clear(); };
+export const clear = () => { works.clear(); files.clear(); shots.clear(); showing.clear(); trying.clear(); };
 
 const again = new Map();
 export async function fetchWork(task) {
@@ -297,7 +297,7 @@ const lookId = (one) => `built/${one.task.id}`;
 /** As no agent can see a screen. */
 const lookWords = (one, pictured, blind) => {
   if (pictured) return ['Look at it yourself', 'ae took pictures of it for the agents, and can\'t tell what they made of them.'];
-  if (work.isClaimed(one)) return ['An agent says that it saw how it looks', 'ae can\'t tell whether it did, so look yourself.'];
+  if (!blind && work.isClaimed(one)) return ['An agent says that it saw how it looks', 'ae can\'t tell whether it did, so look yourself.'];
   return ['No agent has seen this', blind || 'On this laptop you look yourself.'];
 };
 const drawLookNow = (one, look, words, pictured = false, blind = '') => {
@@ -314,7 +314,6 @@ function drawDiffers(design, list, earlier, show, pictured = false) {
 
 /* ---- what ae saw of it ---- */
 const shots = new Map(); // task and picture -> its address, '' if it's gone, null while it's fetched
-const designed = new Map(); // set and key -> what `design` told of it, null while it's asked
 const showing = new Map(); // decision -> which picture, and for what difference
 /** Asks once, and draws again when it's there. */
 function once(kept, id, ask) {
@@ -324,39 +323,37 @@ function once(kept, id, ask) {
   }
   return kept.get(id);
 }
-const sawOf = (task) => [[...shots].filter(([id]) => id.startsWith(task)).map(([id, url]) => [id, url !== null]), [...designed].map(([id, told]) => [id, told && (told.problem || told.address)])];
-/** The chosen design, to try, shut in as on its own screen. */
-function chosenFrame(design) {
-  const id = `${design.set}${design.key}`, told = once(designed, id, () => api.get('design', { set: design.set, key: design.key }));
-  if (!told) return h('p', { class: 'muted' }, 'Opening the design.');
-  if (told.problem) return h('p', {}, told.problem);
-  let loads = 0, its = null;
-  // It loads once. If it does so again where it stands, the design led it somewhere, or tried to.
-  const loaded = (e) => {
-    if (e.target.contentWindow !== its) { its = e.target.contentWindow; loads = 0; } // the page itself moved it
-    if (++loads > 1) { designed.set(id, { problem: 'The design went to another address, or began again by itself, so ae closed it.' }); page.changed(); }
-  };
-  return shutFrame(told.address, `${rules.which(design)}, to try`, loaded);
+const sawOf = (task) => [...shots].filter(([id]) => id.startsWith(task)).map(([id, url]) => [id, url !== null]);
+/** Opens the finished screen, and the chosen design if there is one. With `picture`, at its size and in its state. */
+function tryOut(decision, design, picture) {
+  for (const side of design ? ['built', 'chosen'] : ['built']) {
+    trying.start(`${decision.id}${side}`, { task: decision.task, side, sha: decision.about.sha, ...(picture && { name: picture }) }, () => page.changed());
+  }
 }
-/** The finished screen, as ae pictured it, beside the chosen design if there is one. */
+/** The finished screen beside the chosen design if there is one, each to try. Until they ask, ae's last picture. */
 function drawSaw(decision, one, its) {
-  const { pictures, design } = its, chosen = showing.get(decision.id);
-  const at = pictures.find((each) => each.picture === chosen?.picture) || pictures.at(-1), task = one.task.id;
-  const url = once(shots, `${task}${at.picture}`, async () => (await api.get('picture', { task, name: at.picture })).url);
+  const { pictures, design } = its, chosen = showing.get(decision.id), task = one.task.id, redrawn = () => page.changed();
+  // A difference that has no picture of its own isn't shown with another one's.
+  const at = chosen?.what && !chosen.picture ? null : pictures.find((each) => each.picture === chosen?.picture) || pictures.at(-1);
+  const url = at && once(shots, `${task}${at.picture}`, async () => (await api.get('picture', { task, name: at.picture })).url);
   const says = (each) => `${each.width}×${each.height} of ${each.path}, for the ${each.by}${each.current ? '' : ', before the last change'}`;
-  const screen = h('figure', {}, h('figcaption', {}, h('b', {}, 'As it was built. '), says(at)),
-    url ? h('img', { src: url, alt: `The screen at ${says(at)}` }) : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.'));
+  const built = `${decision.id}built`, chose = `${decision.id}chosen`, ran = trying.running(built);
+  const picture = at && h('div', {}, h('p', { class: 'muted' }, `ae's picture: ${says(at)}`), url ? h('img', { src: url, alt: `The screen at ${says(at)}` }) : h('p', { class: 'muted' }, url === '' ? 'ae doesn\'t have this picture any more.' : 'Getting the picture.'));
+  const screen = h('figure', {}, h('figcaption', {}, h('b', {}, 'As it was built. ')), trying.view(built, 'The finished screen', redrawn), !ran && (picture || h('p', { class: 'muted' }, 'No picture to show.')));
+  const beside = design && h('figure', {}, h('figcaption', {}, h('b', {}, 'What you chose. '), rules.which(design)),
+    trying.view(chose, rules.which(design), redrawn) || h('p', { class: 'muted' }, 'It runs when you ask for it.'));
   return h('section', { class: 'sec saw', id: `saw${decision.id}` }, h('h4', {}, design ? 'The finished screen, beside what you chose' : 'What ae pictured for the agents'),
-    chosen?.what && h('p', { class: 'prose' }, h('b', {}, chosen.what), chosen.found ? '' : ' No picture was taken of this one, so this is the last that was.'),
-    h('div', { class: design ? 'pair' : '' }, screen, design && h('figure', {}, h('figcaption', {}, h('b', {}, 'What you chose. '), rules.which(design)), chosenFrame(design))),
-    pictures.length > 1 && h('p', {}, pictures.map((each, i) => [button(`${i + 1}. ${says(each)}`, () => { showing.set(decision.id, { picture: each.picture }); page.changed(); }, 'plain', { 'data-f': `${decision.id}shot${i}`, 'aria-pressed': String(each === at) }), ' '])),
-    h('p', { class: 'muted' }, 'A picture shows what the page\'s own code drew, with made-up data. ae can\'t tell what the agents made of it.'));
+    chosen?.what && h('p', { class: 'prose' }, h('b', {}, chosen.what), chosen.picture ? (design ? ' The design opens at its start, so go to the same place on it yourself.' : '') : ' No picture shows this one, so ae doesn\'t know how to get to it. Both open at their start.'),
+    h('div', { class: design ? 'pair' : '' }, screen, beside),
+    h('p', {}, button(design ? 'Try both side by side' : 'Try it', () => tryOut(decision, design, at?.picture), 'plain', { 'data-f': `${decision.id}try` })),
+    pictures.length > 1 && h('p', {}, pictures.map((each, i) => [button(`${i + 1}. ${says(each)}`, () => { trying.close(built, redrawn); showing.set(decision.id, { picture: each.picture }); page.changed(); }, 'plain', { 'data-f': `${decision.id}shot${i}`, 'aria-pressed': String(each === at) }), ' '])),
+    h('p', { class: 'muted' }, 'Both run shut off from the internet and from your files, with made-up data. You see what they draw, and it follows your clicks, keys and scrolling. ae can\'t tell what the agents made of it.'));
 }
-/** Puts the picture of one difference in front of them. */
-const showOn = (decision, pictures) => (point) => {
-  const found = work.pictureOf(pictures, point);
-  showing.set(decision.id, { picture: (found || pictures.at(-1)).picture, what: point.head || point.text, found: Boolean(found) });
-  page.changed();
+/** Puts one difference in front of them: both open, the finished screen as it was for the picture of this one. */
+const showOn = (decision, design, pictures) => (point) => {
+  const found = work.pictureOf(pictures, point)?.picture || '';
+  showing.set(decision.id, { picture: found, what: point.head || point.text });
+  tryOut(decision, design, found);
   requestAnimationFrame(() => $(`saw${decision.id}`)?.scrollIntoView({ block: 'nearest' }));
 };
 function drawMerge(decision, one) {
@@ -367,9 +364,9 @@ function drawMerge(decision, one) {
   return [its.secret.length > 0 && facts(its.secret.map((it) => fact('!', 'bad', h('b', {}, `${it.names.slice(0, 20).join(', ')}${it.names.length > 20 ? ` and ${it.names.length - 20} more` : ''}. `), it.text))),
     h('pre', { class: 'exact' }, `${its.sha}  into  ${agreed.into}`), its.broken && h('p', { class: 'prose' }, h('b', {}, its.broken)), its.unheard && its.unheard.split('\n').map((one) => h('p', { class: 'prose' }, one)),
     its.since && h('section', { class: 'sec' }, h('h4', {}, its.head), h('p', { class: 'prose' }, its.since), its.answered && [h('p', { class: 'muted' }, 'The builder says:'), prose(its.answered)], since?.files.length > 0 && drawFiles(`${decision.id}since`, since)),
-    its.pictures.length > 0 && drawSaw(decision, one, its),
-    its.look.length > 0 && drawLookNow(one, its.look, 'Look at these before you merge:', its.pictures.length > 0, its.blind),
-    its.design && drawDiffers(its.design, its.differs, its.differed, its.pictures.length > 0 && showOn(decision, its.pictures), its.pictures.length > 0),
+    (its.pictures.length > 0 || its.design) && drawSaw(decision, one, its),
+    its.look.length > 0 && drawLookNow(one, its.look, 'Look at these before you merge:', its.current, its.blind),
+    its.design && drawDiffers(its.design, its.differs, its.differed, showOn(decision, its.design, its.pictures), its.current),
     sec('What changes', h('div', { class: 'agreed' }, prose(what.text)), what.more && opens(`${decision.id}what`, h('span', { class: 'muted' }, 'It goes on.'), 'Show all of it', h('div', { class: 'whole' }, prose(agreed.what))),
       added && h('p', {}, `You added: "${added}"`), h('p', { class: 'muted' }, rules.onYour(approvalOf(one)) ? `Started ${rules.onYour(approvalOf(one))}` : 'As you approved it.'),
       opens(`${decision.id}files`, 'What\'s different in it', all && !all.problem ? work.sum(all) : 'Show', h('div', { class: 'whole' }, drawFiles(`${decision.id}each`, all)))),
@@ -407,7 +404,7 @@ export function drawProposed(it) {
   return marked(its ? '>' : '-', '', opens(it.id, line, 'Show', h('div', { class: 'brief' }, whatWas(decision.about), decision.words && h('p', {}, `You added: "${decision.words}"`), sec('Who does it', whoDoes(decision), howMany(decision.about)))), its && h('div', { class: 'note' }, mine && `${mine.charAt(0).toUpperCase()}${mine.slice(1)} `, how, mine && canStop(one) && stopButton(one, it.id), button('See the work', () => seeWork(decision.task), 'plain', { 'data-f': `${it.id}see` })));
 }
 /** Whatever a drawing of that decision depends on. */
-export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision), all = togetherWith(decision); return [all, [...(ui.ticked.get(decision.outcome?.together) || [])], one && ticksOf(lookId(one)), one?.task.held, one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, told && (told.problem || `${told.to} ${work.sum(told)}`)]), showing.get(decision.id), one && sawOf(one.task.id)]; };
+export const sigOfAsk = (decision) => { const one = works.get(decision.task), key = work.keyOf(decision), all = togetherWith(decision); return [all, [...(ui.ticked.get(decision.outcome?.together) || [])], one && ticksOf(lookId(one)), one?.task.held, one && [one.task.rev, one.task.state, one.next, one.evidence.length, one.findings.map((f) => f.state), one.decisions.length], ui.own[key], turned(key), tools, ui.down, one && [...files].filter(([name]) => name.startsWith(one.task.id)).map(([name, { sig, told }]) => [name, sig, told && (told.problem || `${told.to} ${work.sum(told)}`)]), showing.get(decision.id), one && sawOf(one.task.id), trying.sigOfTries()]; };
 export async function seeWork(task, stage = '') {
   if (!works.has(task)) { try { await fetchWork(task); } catch { return; } }
   page.goDesk({ what: 'work', task, stage });

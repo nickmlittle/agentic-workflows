@@ -18,7 +18,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ae.errors import AeError
 from ae.rules import backlog, commands, decisions, designs, going, planning, prototypes, rip, streams, switch, workflow
@@ -123,6 +123,15 @@ OLD_LEAD = """attempt IS NULL AND once IS NULL AND title = ''
     AND rowid = (SELECT MIN(rowid) FROM conversation AS first WHERE first.project = conversation.project)
     AND EXISTS (SELECT 1 FROM project WHERE project.id = conversation.project AND project.made = conversation.made
         AND (project.made < ? OR project.once IS NOT NULL OR project.rev = conversation.rev))"""
+
+
+def with_pictures(shared: dict, count: Callable[[str], int]) -> dict:
+    """A `state` or `changes` answer, with how many pictures ae took of each set's work, where it took any. So the page
+    doesn't say that no agent saw a set when one did. It only reads."""
+    if "design_sets" not in shared:
+        return shared
+    taken = [(one, count(one["task"]) if one.get("task") else 0) for one in shared["design_sets"]]
+    return {**shared, "design_sets": [{**one, "pictures": many} if many else one for one, many in taken]}
 
 
 class Store:

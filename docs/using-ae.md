@@ -375,9 +375,9 @@ Agents that design, build and review a screen can get a picture of it, so they c
 
 1. Run `ae screens set-up` once, with Docker running. It makes an image with a browser in it, and fetches from the internet for that.
 2. In the page's settings, choose "How agents look at a screen": only take screenshots, or steer the browser.
-3. In a project's settings, say how its page is started with made-up data: the command, and the address where it then answers, such as `http://127.0.0.1:8000/`. It starts without network, with the project's files and Python's standard library only.
+3. In a project's settings, say how its page is started with made-up data: the command, the address where it then answers, such as `http://127.0.0.1:8000/`, and the files it needs, such as `demo.py, web`. It starts without network, with only those of the named files that git tracks, and Python's standard library.
 
-The question about a merge then shows what the agents saw, beside the chosen design if there is one. Where nothing could be looked at, it says "No agent has seen this".
+The question about a merge then shows what the agents saw. You can try the finished screen there, beside the chosen design if there is one. Where nothing of the files as they are now was looked at, it says "No agent has seen this".
 
 ## What agents are told
 

@@ -587,8 +587,9 @@ export function mergeAsks(decision, work) {
   if (!read) nobody.push({ head: 'The last changes.', text: about.reviewed ? `No reviewer has read what came after ${short(about.reviewed)}.` : 'No reviewer has read it.' });
   if (!works) nobody.push({ head: 'Whether it works.', text: about.checked ? 'The checks haven\'t passed for this commit.' : 'This project has no checks, so ae checked nothing.' });
   for (const name of about.skipped || []) nobody.push({ head: `The ${name}.`, text: 'You said that it can be skipped.' });
-  const pictures = about.pictures || [];
-  if (!about.seen?.length && !about.design && !pictures.length) nobody.push({ head: 'How it looks.', text: about.blind ? `No agent has seen this: ${about.blind}` : 'No agent has seen this. If it changes a screen, look first at what it was to change, under What changes.' });
+  // Older pictures are there to compare with, and say nothing about what's merged.
+  const pictures = about.pictures || [], current = pictures.some((each) => each.current), blind = current ? '' : about.blind || '';
+  if (!current && !about.design && (!about.seen?.length || blind)) nobody.push({ head: 'How it looks.', text: blind ? `No agent has seen this: ${blind} Look first at what it was to change, under What changes.` : 'No agent has seen this. If it changes a screen, look first at what it was to change, under What changes.' });
   if (about.leaves_out) nobody.push({ head: 'What the checks leave out.', text: about.leaves_out });
   nobody.push(...together(work, about.unchecked || []));
   const secret = [false, true].map((gone) => [gone, (about.secrets || []).filter((one) => one.gone === gone).map((one) => one.name)]).filter(([, names]) => names.length)
@@ -609,7 +610,7 @@ export function mergeAsks(decision, work) {
     round: about.fits ? ['Have it reviewed again first', `Another review${reader ? `, by ${reader}` : ''}. You're asked again afterwards.`] : ['Have it repaired, and reviewed again', 'Then you\'re asked again.'],
   };
   return {
-    design: about.design || null, look: about.design ? about.design.look : [], pictures, blind: pictures.length ? '' : about.blind || '',differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
+    design: about.design || null, look: about.design ? about.design.look : [], pictures, current, blind, differs: together(work, (about.differs || []).filter((one) => !one.earlier), false), differed: together(work, (about.differs || []).filter((one) => one.earlier), false),
     leftOut: leftOut(work) ? `The second review was left out. ${leftOut(work).why}` : '',
     sha, plain, works, secret, before: short(before), changedSince: before || asked && !same && asked.about.sha || '', since, answered, nobody, checked: checks, broken: redIn(decision.question.replace(answered, '')), unheard: unheard(decision.question.replace(answered, '')),
     says: (about.seen || []).map((one) => ({ by: first(byline(work.stages.find((each) => each.name === one.stage))), text: one.text })),

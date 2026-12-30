@@ -983,9 +983,10 @@ class Works:
         here = (settings.load_project(project["settings"]) if project["settings"] else None) or settings.ProjectSettings()
         drawings = [one.relative_to(Path(work.task["worktree"])).as_posix() for one in makes]
         given: dict[str, Any] = {}
-        if drawings or (here.page_command and here.page_address):
-            given["looks"] = looking.Looks(
-                mode, folder, settings.data_dir(), work.task["id"], role, here.page_command, here.page_address, drawings)
+        files = looking.declared(here.page_files)
+        if drawings or (here.page_command and here.page_address and files):
+            given["looks"] = looking.Looks(mode, folder, settings.data_dir(), work.task["id"], role, here.page_command,
+                                           here.page_address, drawings, files)
         if role == workflow.REVIEWER:
             given["shown"] = looking.for_a_reviewer(settings.data_dir(), work.task["id"])
         return given

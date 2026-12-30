@@ -32,11 +32,12 @@ The code that makes a page is an agent's, so the question isn't only what the br
 **On a Mac, a container with no network does.** The page's server and the browser both run inside one container:
 
 - `--network none`: it has only its own loopback. No internet, no other computer, and no server on the laptop, `ae`'s included.
-- No folder of the Mac goes in, so no file of the owner's, no tabs, no sign-ins, no key and none of `ae`'s data. What goes in is sent through its input: the files of the agent's folder that git doesn't ignore and that don't usually hold secrets. No link is followed, and a file with a second name elsewhere is left out.
+- No folder of the Mac goes in, so no tabs, no sign-ins, no key and none of `ae`'s data. What goes in is sent through its input: only the files and folders that the owner named for the project's page, and of those only what git tracks. A data file that's only on the laptop stays there, also under an ordinary name. Files that usually hold secrets are left out, no link is followed, and so is a file with a second name elsewhere.
 - It can't write to its own system, has no rights to gain, runs as a plain user, and has limits on memory and processes.
-- It's removed once the picture is taken, or after 150 seconds.
+- It's removed once the picture is taken, or after 150 seconds. One that the owner has open for a merge question is removed when they close it, after 15 minutes with nothing done on it, or when `ae` ends.
+- It runs on this Mac. `ae` only uses Docker Desktop's own socket, whatever Docker context or `DOCKER_HOST` the owner has chosen, as those can name another machine. Where it can't find Docker Desktop there, it says so and takes no picture.
 
-This is only as strong as Docker's own walls, and Docker has no label on what it lets through beyond those flags.
+This is only as strong as Docker's own walls, and Docker has no label on what it lets through beyond those flags. Whoever can change what's at that socket on the Mac can also change where it leads.
 
 **On Windows, there's nothing yet.** Docker can't be had on the laptop this is for. A browser can start there, but nothing that was tried holds it and the page's server off the network and the owner's files. A sandbox of Windows' own (an AppContainer, or Windows Sandbox) may do it, but none of that was tried. So on Windows `ae` says it can't look. The same on Linux.
 
@@ -44,12 +45,14 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 
 ## What was built
 
-- **A setting per laptop, "How agents look at a screen":** none, only take screenshots, or steer the browser. It's none until you choose. With none, no agent has anything to look with, and `ae` doesn't even ask whether Docker is there.
-- **Per project, how its page is started with made-up data:** a command, and the address on the container's own loopback where it then answers. Said once, in the project's settings. Without both, there's nothing to look at. A designer can still look at the drawing it's making, which is a single file.
+- **A setting per laptop, "How agents look at a screen":** none, only take screenshots, or steer the browser. It's none until you choose. With none, no agent has anything to look with, and `ae` doesn't even ask whether Docker is there. It's asked again at each look, so a change also holds for an agent that's already at work.
+- **Per project, how its page is started with made-up data:** a command, the address on the container's own loopback where it then answers, and the files it needs for that, made-up data included. Said once, in the project's settings. Without all three, there's nothing to look at. A look that names no path opens the address as it's given. Where the page's server answers with an error, there's no picture. A designer can still look at the drawing it's making, which is a single file.
 - **`ae screens set-up`** makes the image, on a Mac. It's the only step that fetches from the internet, and only you can run it. Once you've chosen a way to look, `ae doctor` says whether pictures can be taken.
 - **A `look` tool** for designers, builders and reviewers, when the setting is on. It takes a width, a height and a path. With "steer", also up to 20 steps: click, fill in, press a key. `ae` takes the picture, keeps it in its own data folder and gives the agent a copy to read.
 - **A reviewer** also gets the last six pictures that others took for the work.
-- **The question about a merge** shows the pictures. For work built from a chosen design, the finished screen is beside the design, and each difference has a "Show it". Where no picture was taken, `ae` says "No agent has seen this" and what to look at first.
+- **The question about a merge** shows the pictures. Where none of them is of the files as they are now, `ae` also says "No agent has seen this" and what to look at first.
+- **For work built from a chosen design**, that question has the finished screen beside the design, and you can try both. Each runs in a shut container of its own that stays open, the finished one from the files of the commit that you're asked about. Your browser only gets pictures of them, and sends your clicks, keys and scrolling. So none of an agent's code runs on the laptop. Without a design, you can try the finished screen the same way.
+- **"Show it"** on a difference opens the finished screen at the size and path of the agent's picture of that difference, and does its steps again. The design opens at its start, as it can't be told how to get there. Where no picture shows the difference, `ae` says so and opens both at their start.
 
 ## What a picture can't tell you
 
@@ -60,7 +63,8 @@ This is only as strong as Docker's own walls, and Docker has no label on what it
 
 ## Not done
 
-- **The finished screen is only a picture.** You can use the chosen design beside it, but not the finished screen. That would mean running the agent's code on your laptop or opening the container's network. Start the project yourself to use it.
+- **Trying a screen at a merge question was never run.** No Docker and no browser were to be had where it was built. It needs the setting to be other than none, and a Mac with Docker: without them there's no screen to try.
+- **It's a screen through pictures,** not the page itself. You can't select or copy text, hovering shows nothing, and each click takes a moment.
 - **The container only has Python's standard library.** A page that needs Node, or packages that aren't part of Python, doesn't start in there, and the agent is told what the server said. Running a project's own tools in Docker is [ticket 167](https://github.com/nickmlittle/agentic-workflows/issues/167).
 - **Whether Codex reads the picture** from its file wasn't tried.
 - **Windows and Linux** have no way to look.

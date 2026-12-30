@@ -562,7 +562,10 @@ class Merging:
         taken = looking.records(data_dir(), task)[-SHOWN:]
         screens: dict[str, Any] = {"screens": taken} if taken else {}
         if taken and sha and not (why or gone):
-            screens["tree"] = looking.mark_of_commit(self._tree(work).folder, sha)
+            named = self.store.project_of(work.task["conversation"])["settings"]
+            here = load_project(named) if named else None
+            screens["tree"] = looking.mark_of_commit(
+                self._tree(work).folder, sha, looking.declared(here.page_files) if here else [])
         seen = self.store.saw(task, workflow.LOOK, sha, not (why or gone), {
             "why": why or gone, "secrets": secret, **({"rewritten": True} if gone else {}), **screens}, _last(work))
         _begun(task).unlink(missing_ok=True)

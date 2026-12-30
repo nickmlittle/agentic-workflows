@@ -487,7 +487,8 @@ def about(work: Work, kind: str) -> dict[str, Any]:
 
 
 def _screens(work: Work) -> dict[str, Any]:
-    """The pictures that ae took for it, as the last look found them, or why it couldn't take one."""
+    """The pictures that ae took for it, as the last look found them. `blind` says why none of them is of the files as
+    they are now, also where there are older ones."""
     look = work.seen(LOOK)
     taken = (look["data"].get("screens") or []) if look else []
     if not taken:
@@ -497,7 +498,10 @@ def _screens(work: Work) -> dict[str, Any]:
         # Whether it's of the files as they are now.
         "current": bool(one.get("tree")) and one.get("tree") == look["data"].get("tree"),
     } for one in taken if one.get("picture") and not one.get("why")]
-    return {"pictures": pictures} if pictures else {"blind": str(taken[-1].get("why") or "")}
+    found: dict[str, Any] = {"pictures": pictures} if pictures else {}
+    if not any(one["current"] for one in pictures):
+        found["blind"] = str(taken[-1].get("why") or "") or "Every picture is from before the last change."
+    return found
 
 
 def code_of(task: Row) -> str:
@@ -688,12 +692,15 @@ def question(work: Work, kind: str) -> str:
     if now["unchecked"]:
         count = len(now["unchecked"])
         said.append(f"The agents say that they couldn't check {'1 thing' if count == 1 else f'{count} things'}.")
+    current = sum(one["current"] for one in now.get("pictures", ()))  # an older one shows another version
     if "design" in now:
-        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], now["seen"], len(now.get("pictures", ())))]
-    elif now.get("pictures"):
-        said.append(f"ae took {_pictures(len(now['pictures']))} of its screens. Look at them.")
+        said += [f"It's built from {designs.which(now['design'])}. The agents say that {_how_many_differ(now['differs'])}", look_first(now["design"], [] if now.get("blind") else now["seen"], current)]
+    elif current:
+        said.append(f"ae took {_pictures(current)} of its screens. Look at them.")
     if now.get("blind"):
         said.append(f"No agent has seen this: {now['blind']}")
+        if "design" not in now:
+            said.append("Look first at what it was to change.")
     return " ".join(said)
 
 

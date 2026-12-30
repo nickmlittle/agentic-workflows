@@ -1,10 +1,12 @@
 """A picture of a page that an agent made, for the agent. See docs/agents-see-screens.md.
 
 No browser starts inside an agent's sandbox, so ae takes the picture outside it. What makes the page is an agent's code,
-so there's one way to do that: in a container that's shut, on a Mac with Docker. The page's server and the browser both
-run in there, with no network and no folder of this laptop. What's sent in are the files of the agent's folder that git
-doesn't ignore and that don't usually hold secrets. Where that can't be had, ae says why and takes no picture: it never
-tries another way.
+so there's one way to do that: in a container that's shut, on a Mac with its own Docker Desktop. The page's server and
+the browser both run in there, with no network and no folder of this laptop. What's sent in is what the owner named as the
+files of the page, as far as git tracks them and they don't usually hold secrets. Where that can't be had, ae says why and
+takes no picture: it never tries another way.
+
+The same container can stay open, so that the owner tries a screen at the merge question: see `Screen`.
 """
 
 from __future__ import annotations
@@ -26,10 +28,10 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote, urlsplit
 
-from ae import process
+from ae import process, settings
 from ae.errors import AeError
 from ae.rules import secrets
 
@@ -64,20 +66,29 @@ DRAWING_COMMAND, DRAWING_ADDRESS = "python3 -m http.server 8000 --bind 127.0.0.1
 NOT_HERE = "ae can only look at a screen on a Mac, with Docker. There's no other way on this system."
 NO_DOCKER = "Docker isn't installed, and without it ae can't look at a screen."
 NOT_RUNNING = "Docker isn't running, so ae can't look at a screen."
+NOT_LOCAL = ("ae uses only the Docker Desktop on this Mac itself, and can't find it. So it can't look at a screen: it "
+             "sends nothing to a Docker that may be on another machine.")
 NO_IMAGE = "What ae looks at a screen with isn't made yet. The owner makes it with `ae screens set-up`."
-NO_PAGE = "This project doesn't say how its page is started with made-up data. The owner says it in its settings."
+NO_PAGE = ("This project doesn't say how its page is started with made-up data, and which files it needs for that. The "
+           "owner says it in its settings.")
+NOT_ALLOWED = "The owner chose that no browser is started on this laptop."
+IDLE = 15 * 60  # seconds that a screen stays open with nothing done on it
 
-# Runs in the container. Its input is a line that says what to do, and then the files.
+# Runs in the container. Its input is a line that says what to do, then the files, and for a screen that stays open a
+# line for each thing that's done on it.
 SCRIPT = r'''
 import base64, io, json, signal, socket, subprocess, sys, tarfile, time, urllib.parse
 signal.alarm(120)
 
-def done(**said):
+def say(**said):
     print("\n%s" % MARK + json.dumps(said), flush=True)
+
+def done(**said):
+    say(**said)
     sys.exit(0)
 
 asked = json.loads(sys.stdin.buffer.readline())
-tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read())).extractall("/work", filter="data")
+tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read(asked["size"]))).extractall("/work", filter="data")
 log = open("/tmp/page.log", "wb")
 server = subprocess.Popen(["sh", "-c", asked["command"]], cwd="/work", stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 where = urllib.parse.urlsplit(asked["address"])
@@ -96,6 +107,18 @@ try:
     with sync_playwright() as play:
         page = play.chromium.launch().new_page(viewport={"width": asked["width"], "height": asked["height"]})
         page.set_default_timeout(10000)
+        answered = [0]  # how its server answered for the page that's shown
+
+        def heard(response):
+            if response.request.is_navigation_request() and response.frame == page.main_frame:
+                answered[0] = response.status
+
+        page.on("response", heard)
+
+        def look(wait):
+            page.wait_for_timeout(wait)
+            return base64.b64encode(page.screenshot()).decode()
+
         page.goto("%s://%s%s" % (where.scheme, where.netloc, asked["path"]))
         for step in asked["steps"]:
             if "click" in step:
@@ -104,25 +127,77 @@ try:
                 page.fill(step["fill"], step["text"])
             else:
                 page.keyboard.press(step["press"])
-        page.wait_for_timeout(500)
-        picture = page.screenshot()
+        picture = look(500)
+        if answered[0] >= 400:
+            done(problem="Its server answered %d for that page, so there's no picture of it." % answered[0])
+        say(picture=picture)
+        while asked["open"]:
+            signal.alarm(asked["open"])
+            line = sys.stdin.buffer.readline()
+            if not line:
+                break
+            act = json.loads(line)
+            try:
+                if "click" in act:
+                    page.mouse.click(*act["click"])
+                elif "type" in act:
+                    page.keyboard.type(act["type"])
+                elif "press" in act:
+                    page.keyboard.press(act["press"])
+                else:
+                    page.mouse.wheel(0, act["scroll"])
+            except Exception:
+                pass  # what's shown next says what came of it
+            say(picture=look(250))
 except Exception as error:
     done(problem="The browser couldn't do that: %s" % str(error)[:1500])
-done(picture=base64.b64encode(picture).decode())
 '''.replace("MARK", repr(MARK))
 
 
-def why_not(platform: str = "", which: Any = shutil.which, run: Any = subprocess.run) -> str:
+def _sockets() -> list[Path]:
+    """Where Docker Desktop on a Mac answers."""
+    return [Path.home() / ".docker" / "run" / "docker.sock", Path("/var/run/docker.sock")]
+
+
+def _environment() -> dict[str, str]:
+    """Without what would lead `docker` to another daemon or builder than the one that's named."""
+    kept = {name: value for name, value in os.environ.items() if not name.startswith(("DOCKER_", "BUILDX_"))}
+    return {**kept, "BUILDX_BUILDER": "default"}
+
+
+def _local(which: Any, run: Any, sockets: Sequence[Path] | None) -> tuple[list[str], str]:
+    """The words that reach the Docker Desktop on this Mac and no other daemon, or why there are none. The owner's own
+    choice of context or `DOCKER_HOST` isn't gone by: it can name another machine."""
+    docker = which("docker")
+    if not docker:
+        return [], NO_DOCKER
+    socket = next((one for one in (_sockets() if sockets is None else sockets) if one.is_socket()), None)
+    if not socket:
+        return [], NOT_LOCAL
+    words = [docker, "--host", f"unix://{socket}"]
+    try:
+        said = run([*words, "info", "--format", "{{.OperatingSystem}}"], capture_output=True, timeout=process.QUICK,
+                   env=_environment())
+    except (OSError, subprocess.TimeoutExpired):
+        return [], NOT_RUNNING
+    if said.returncode:
+        return [], NOT_RUNNING
+    if said.stdout.strip() != b"Docker Desktop":
+        return [], NOT_LOCAL
+    return words, ""
+
+
+def why_not(platform: str = "", which: Any = shutil.which, run: Any = subprocess.run,
+            sockets: Sequence[Path] | None = None) -> str:
     """Why ae can't take a picture on this laptop, or nothing. It only asks."""
     if (platform or sys.platform) != "darwin":
         return NOT_HERE
-    docker = which("docker")
-    if not docker:
-        return NO_DOCKER
+    words, why = _local(which, run, sockets)
+    if why:
+        return why
     try:
-        if run([docker, "version"], capture_output=True, timeout=process.QUICK).returncode:
-            return NOT_RUNNING
-        if run([docker, "image", "inspect", IMAGE], capture_output=True, timeout=process.QUICK).returncode:
+        if run([*words, "image", "inspect", IMAGE], capture_output=True, timeout=process.QUICK,
+               env=_environment()).returncode:
             return NO_IMAGE
     except (OSError, subprocess.TimeoutExpired):
         return NOT_RUNNING
@@ -133,11 +208,11 @@ def set_up() -> None:
     """Makes the image. It fetches from the internet, so only the owner's own command does this."""
     if sys.platform != "darwin":
         raise AeError(NOT_HERE)
-    docker = shutil.which("docker")
-    if not docker:
-        raise AeError(NO_DOCKER, "It's never required: ae goes on without pictures.")
-    ran = subprocess.run([docker, "build", "--label", LABEL, "--tag", IMAGE, "-"], input=DOCKERFILE.encode(),
-                         timeout=BUILDS_WITHIN)
+    words, why = _local(shutil.which, subprocess.run, None)
+    if why:
+        raise AeError(why, "It's never required: ae goes on without pictures.")
+    ran = subprocess.run([*words, "build", "--label", LABEL, "--tag", IMAGE, "-"], input=DOCKERFILE.encode(),
+                         timeout=BUILDS_WITHIN, env=_environment())
     if ran.returncode:
         raise AeError("Docker couldn't make it. What it said is above.", "See that Docker is running, and try again.")
 
@@ -155,7 +230,26 @@ def address_problem(address: str) -> str:
     return ""
 
 
-def asked_for(given: Mapping[str, Any], mode: str) -> tuple[int, int, str, list[dict[str, str]]]:
+def path_of(address: str) -> str:
+    """The page that the project's address names, which is shown where no other is asked for."""
+    parts = urlsplit(address)
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+
+def declared(files: str) -> list[str]:
+    """The files and folders that the owner named for the page, as they typed them: with a comma between them."""
+    return [one.strip().rstrip("/") for one in files.split(",") if one.strip()]
+
+
+def files_problem(files: str) -> str:
+    """Why those can't be the files of a page, or nothing."""
+    for one in declared(files):
+        if not one.isprintable() or "\\" in one or any(part in ("", ".", "..") for part in one.split("/")):
+            return "Name files and folders inside the project, with a comma between them, such as demo.py, web"
+    return ""
+
+
+def asked_for(given: Mapping[str, Any], mode: str, usual: str = "/") -> tuple[int, int, str, list[dict[str, str]]]:
     """The width, height, path and steps that an agent asked for, checked."""
     sizes = []
     for name in ("width", "height"):
@@ -163,7 +257,7 @@ def asked_for(given: Mapping[str, Any], mode: str) -> tuple[int, int, str, list[
         if type(size) is not int or not SMALLEST <= size <= LARGEST:
             raise AeError(f"Give `{name}` in pixels, from {SMALLEST} to {LARGEST}.")
         sizes.append(size)
-    path = given.get("path") or "/"
+    path = given.get("path") or usual
     if not (isinstance(path, str) and path.startswith("/") and not path.startswith("//") and path.isprintable()):
         raise AeError("`path` begins with one `/`: it's a path on the project's own page.")
     steps = given.get("steps") or []
@@ -193,28 +287,48 @@ def _goes(name: str) -> bool:
     return not secrets.may_hold(name)
 
 
-def pack(folder: Path, only: Sequence[str] = ()) -> tuple[bytes, str]:
-    """The files to send in, as a tar, and a mark of what's in them. `only` names them, or else git does.
+def pack(folder: Path, only: Sequence[str] = (), named: Sequence[str] = ()) -> tuple[bytes, str]:
+    """The files to send in, as a tar, and a mark of what's in them. `only` is what ae itself names, as a drawing. Else
+    it's what the owner named for the page (`named`), as far as git tracks it: what's only on the laptop stays there.
 
     ae reads these outside the sandbox, so what an agent put in its folder mustn't lead it out: no link is followed,
     also not one in place of a folder, and a file with another name elsewhere is left out."""
-    names = only or os.fsdecode(_git(folder, "ls-files", "-co", "--exclude-standard", "-z")).split("\0")
+    names = list(only)
+    if not names and named:
+        names = os.fsdecode(_git(folder, "--literal-pathspecs", "ls-files", "--cached", "-z", "--", *named)).split("\0")
+        if missing := [one for one in named if not any(name == one or name.startswith(f"{one}/") for name in names)]:
+            raise AeError(f"git doesn't track {', '.join(missing)}, which the project names for its page. A new file "
+                          "goes along once it's added with `git add`.")
+    wanted = (name for name in sorted(set(filter(None, names))) if _goes(name))
+    read = ((name, _read(folder, name, MOST_PACKED)) for name in wanted)
+    return _tar((name, *content) for name, content in read if content is not None)
+
+
+def pack_of_commit(folder: Path, sha: str, named: Sequence[str]) -> bytes:
+    """The same files as this commit has them, whatever is in the folder by now."""
+    found = sorted(_listed(folder, sha, named).items())
+    if not found:
+        raise AeError("The commit has none of the files that the project names for its page.")
+    return _tar((name, _git(folder, "cat-file", "blob", blob), mode) for name, (blob, mode) in found)[0]
+
+
+def _tar(files: Iterable[tuple[str, bytes, int]]) -> tuple[bytes, str]:
+    """A tar of files, each with its name, content and mode, and the mark of what's in it."""
     packed, marks, size = io.BytesIO(), {}, 0
     with tarfile.open(fileobj=packed, mode="w") as tar:
-        for name in sorted(set(filter(None, names))):
-            if not _goes(name):
-                continue
-            content = _read(folder, name, MOST_PACKED - size)
-            if content is None:
-                continue
-            size += len(content[0])
+        for name, content, mode in files:
+            size += len(content)
             if size > MOST_PACKED or len(marks) >= MOST_FILES:
                 raise AeError("The project's files are too many or too large to send to the browser.")
             entry = tarfile.TarInfo(name)
-            entry.size, entry.mode = len(content[0]), content[1]
-            tar.addfile(entry, io.BytesIO(content[0]))
-            marks[name] = _blob(content[0])
+            entry.size, entry.mode = len(content), mode
+            tar.addfile(entry, io.BytesIO(content))
+            marks[name] = _blob(content)
     return packed.getvalue(), _mark(marks)
+
+
+def one_file(name: str, content: bytes) -> bytes:
+    return _tar([(name, content, 0o644)])[0]
 
 
 def _read(folder: Path, name: str, most: int) -> tuple[bytes, int] | None:
@@ -248,48 +362,97 @@ def _mark(marks: Mapping[str, str]) -> str:
     return hashlib.sha256("".join(f"{name}\0{marks[name]}\n" for name in sorted(marks)).encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def mark_of_commit(folder: Path, sha: str) -> str:
+def mark_of_commit(folder: Path, sha: str, named: Sequence[str]) -> str:
     """The mark that `pack` gives a folder that holds just this commit."""
-    marks = {}
-    for line in os.fsdecode(_git(folder, "ls-tree", "-r", "-z", "--full-tree", sha)).split("\0"):
+    return _mark({name: blob for name, (blob, _) in _listed(folder, sha, named).items()})
+
+
+def _listed(folder: Path, sha: str, named: Sequence[str]) -> dict[str, tuple[str, int]]:
+    """The plain files of a commit among those named, each with git's name for its content, and its mode."""
+    found = {}
+    listed = _git(folder, "--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", sha, "--", *named) if named else b""
+    for line in os.fsdecode(listed).split("\0"):
         about, _, name = line.partition("\t")
         if name and about.startswith("100") and _goes(name):
-            marks[name] = about.split()[2]
-    return _mark(marks)
+            mode, _, blob = about.split()[:3]
+            found[name] = (blob, 0o755 if mode == "100755" else 0o644)
+    return found
 
 
 # The picture.
 
 
+class Screen:
+    """A page in its shut container, as a picture. Where it stays open (`live`), clicks, keys and scrolling go in, and
+    a picture of what came of each comes out. Nothing else passes, so the code in there runs nowhere but there."""
+
+    def __init__(self, packed: bytes, command: str, address: str, width: int, height: int, path: str = "/",
+                 steps: Sequence[Mapping[str, str]] = (), live: bool = False, within: float = WITHIN) -> None:
+        words, why = _local(shutil.which, subprocess.run, None)
+        if why:
+            raise AeError(why)
+        self._docker, self._name = words, f"ae-look-{uuid.uuid4().hex[:12]}"
+        asked = {"command": command, "address": address, "path": path, "width": width, "height": height,
+                 "steps": list(steps), "size": len(packed), "open": IDLE if live else 0}
+        self._program = subprocess.Popen(
+            [*words, "run", "--rm", "--interactive", "--init", "--pull", "never", "--log-driver", "none",
+             "--name", self._name, "--label", LABEL, *SHUT, IMAGE, "python3", "-I", "-c", SCRIPT],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_environment())
+        try:
+            self.picture = self._hear(json.dumps(asked).encode() + b"\n" + packed, within)
+        except BaseException:
+            self.close()
+            raise
+
+    def _hear(self, said: bytes, within: float) -> bytes:
+        """Say that to it, and give the picture that it answers with."""
+        clock = threading.Timer(within, self._program.kill)
+        clock.start()
+        heard, size = b"", 0
+        try:
+            try:
+                self._program.stdin.write(said)
+                self._program.stdin.flush()
+            except (OSError, ValueError):
+                pass  # it has ended, and what it said first says why
+            while size < MOST_SAID and (line := self._program.stdout.readline(MOST_SAID - size)):
+                size += len(line)
+                if line.startswith(MARK.encode()):
+                    heard = line
+                    break
+        finally:
+            clock.cancel()
+        return read_answer(heard)
+
+    def do(self, act: Mapping[str, Any], within: float = 60.0) -> bytes:
+        self.picture = self._hear(json.dumps(act).encode() + b"\n", within)
+        return self.picture
+
+    def ended(self) -> bool:
+        return self._program.poll() is not None
+
+    def close(self) -> None:
+        self._program.kill()  # nothing, if it has ended
+        self._program.wait()
+        for pipe in (self._program.stdin, self._program.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        # It goes by itself once it ends. This is for one that was cut off.
+        try:
+            subprocess.run([*self._docker, "rm", "--force", self._name], capture_output=True, timeout=process.QUICK,
+                           env=_environment())
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def take(packed: bytes, command: str, address: str, width: int, height: int, path: str = "/",
          steps: Sequence[Mapping[str, str]] = (), within: float = WITHIN) -> bytes:
     """A PNG of the page. Ask `why_not` first."""
-    docker = shutil.which("docker")
-    if not docker:
-        raise AeError(NO_DOCKER)
-    name = f"ae-look-{uuid.uuid4().hex[:12]}"
-    asked = {"command": command, "address": address, "path": path, "width": width, "height": height, "steps": list(steps)}
-    words = [docker, "run", "--rm", "--interactive", "--init", "--pull", "never", "--log-driver", "none",
-             "--name", name, "--label", LABEL, *SHUT, IMAGE, "python3", "-I", "-c", SCRIPT]
-    with tempfile.TemporaryFile() as given:
-        given.write(json.dumps(asked).encode() + b"\n" + packed)
-        given.seek(0)
-        program = subprocess.Popen(words, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        clock = threading.Timer(within, program.kill)
-        clock.start()
-        try:
-            said = program.stdout.read(MOST_SAID)
-        finally:
-            clock.cancel()
-            program.kill()  # nothing, if it has ended
-            program.wait()
-            program.stdout.close()
-            # It goes by itself once it ends. This is for one that was cut off.
-            try:
-                subprocess.run([docker, "rm", "--force", name], capture_output=True, timeout=process.QUICK)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-    return read_answer(said)
+    screen = Screen(packed, command, address, width, height, path, steps, within=within)
+    screen.close()
+    return screen.picture
 
 
 def read_answer(said: bytes) -> bytes:
@@ -390,12 +553,16 @@ class Looks:
     command: str = ""  # the project's, which starts its page with made-up data
     address: str = ""
     drawings: Sequence[str] = ()  # the files that a designer is asked for, as named in its folder
+    files: Sequence[str] = ()  # what the owner named for the page: nothing else of the folder goes in
 
     def about(self) -> str:
         what = "one of the files that you make" if self.drawings else "the project's page, started with made-up data"
         how = " `steps` click, fill in and press keys first." if self.mode == STEER else ""
+        has = ("the file you name" if self.drawings
+               else f"of your folder only what the owner named for the page ({', '.join(self.files)}), as git tracks it: "
+                    "add a new file with `git add` first")
         return (f"Get a picture of {what}, in a browser, at the size you name. Read the file that's named in the "
-                f"answer.{how} The browser has no network, and nothing but your folder's files.")
+                f"answer.{how} The browser has no network, and {has}.")
 
     def takes(self) -> dict[str, Any]:
         number = {"type": "integer", "minimum": SMALLEST, "maximum": LARGEST}
@@ -414,8 +581,11 @@ class Looks:
                 "required": ["width", "height", *(["file"] if self.drawings else [])]}
 
     def __call__(self, temporary: Path, given: Mapping[str, Any]) -> str:
-        width, height, path, steps = asked_for(given, self.mode)
+        # As the owner has it set now, not as it was when this agent started.
+        mode = settings.load_settings().look_at_screens
         command, address, only = self.command, self.address, ()
+        width, height, path, steps = asked_for(given, STEER if mode == NONE else mode,
+                                               path_of(address) if address else "/")
         if self.drawings:
             file = given.get("file")
             if file not in self.drawings:
@@ -425,13 +595,14 @@ class Looks:
         about = {"width": width, "height": height, "path": path, "steps": len(steps), "by": self.by,
                  "shows": shows.strip()[:500] if isinstance(shows, str) else ""}
         try:
-            if why := why_not() or ("" if command and address else NO_PAGE):
+            if why := (NOT_ALLOWED if mode == NONE else
+                       why_not() or ("" if command and address and (only or self.files) else NO_PAGE)):
                 raise AeError(why)
-            packed, mark = pack(self.folder, only)
+            packed, mark = pack(self.folder, only, self.files)
             picture = take(packed, command, address, width, height, path, steps)
         except (AeError, OSError) as error:
             record(self.data, self.task, {**about, "why": str(error)})
             raise AeError(str(error), "Don't try another way. Go on without it, and say in `unchecked` that you "
                                       "haven't seen it.") from error
-        record(self.data, self.task, {**about, "why": "", "tree": mark}, picture)
+        record(self.data, self.task, {**about, "why": "", "tree": mark, "did": steps}, picture)
         return f"The picture is in {hand_over(temporary, picture)}. Read it to see it."

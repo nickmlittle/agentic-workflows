@@ -96,6 +96,7 @@ class ProjectSettings:
     local_main: str = ""  # this laptop's own main branch, when work stays here and is never pushed
     page_command: str = ""  # starts its page with made-up data, for a picture of it
     page_address: str = ""  # where that answers, such as http://127.0.0.1:8000/
+    page_files: str = ""  # what it needs to start, with a comma between: nothing else of the project goes to it
 
 
 def config_dir() -> Path:
