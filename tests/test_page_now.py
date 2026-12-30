@@ -50,6 +50,24 @@ def wait(kind="question", options=("a", "b"), many=False, about=None, question="
 
 
 @needs_node
+def test_talking_a_decision_over_names_it_in_the_chats_box_once_and_keeps_what_was_typed():
+    assert js('[r.aboutDecided("Beans"), r.aboutDecided("Beans", "but why"), r.aboutDecided("Beans", "About “Beans”: why")]') == [
+        "About “Beans”: ", "About “Beans”: but why", "About “Beans”: why"]
+
+
+@needs_node
+def test_a_decision_that_added_a_ticket_shows_it_among_what_is_lined_up():
+    lined = [{"ticket": "4", "title": "The gate"}, {"ticket": "5", "title": "A banner"}]
+    one = {"ticket": "5", "project": "p1", "stream": "s1"}
+    others = [{**one, **other} for other in ({"ticket": None}, {"ticket": "9"}, {"stream": "s2"}, {"project": "p2"})]
+    shown, *rest = js("[one, ...others].map((d) => r.preview(now, d))", now=now([stream(next=lined)]), one=one,
+                      others=others)
+    assert shown == {"title": "Harbour", "tickets": [{"title": "The gate", "added": False},
+                                                     {"title": "A banner", "added": True}]}
+    assert rest == [None] * 4
+
+
+@needs_node
 def test_a_question_with_choices_still_takes_words_of_their_own():
     assert js("r.takesWords(w)", w=wait()) is True
     assert js("r.takesWords(w)", w=wait(many=True)) is False

@@ -445,6 +445,9 @@ STEPS: tuple[tuple[str, ...], ...] = (
         """ALTER TABLE decided ADD COLUMN ticket TEXT""",
         """ALTER TABLE decided ADD COLUMN changed TEXT NOT NULL DEFAULT ''""",
         """ALTER TABLE decided ADD COLUMN how TEXT CHECK (how IN ('kept', 'undone'))""",
+        # The tickets that were in a stream when its agreed plan was put in place, to count those that were added after.
+        # None for a stream that was under way before this was noted.
+        """ALTER TABLE stream ADD COLUMN had TEXT""",
     ),
 )
 

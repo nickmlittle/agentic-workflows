@@ -293,7 +293,7 @@ function project(p) {
 
 /** The projects with nothing under way or paused: what's only planned there, and what waits, each under its name. */
 function others(shown) {
-  const ids = new Set([...now.planned, ...now.waits, ...now.pressed].map((one) => one.project).concat([...kept.projects.keys()]));
+  const ids = new Set([...now.planned, ...now.waits, ...now.pressed, ...now.over].map((one) => one.project).concat([...kept.projects.keys()]));
   return [...ids].filter((id) => !shown.has(id)).map((id) => {
     const lines = planned(id), inside = asks((w) => w.project === id).flat();
     if (!lines.length && !inside.length) return null;

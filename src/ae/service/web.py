@@ -24,6 +24,7 @@ import time
 import traceback
 from contextlib import suppress
 from dataclasses import asdict
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -92,7 +93,7 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "project": ({"name": TEXT, "folders": TEXTS, "once": TEXT}, {}),
     "say": ({"conversation": TEXT, "text": TEXT, "once": TEXT}, {"set": TEXT, "key": TEXT}),
     "answer": ({"decision": TEXT}, {"choices": TEXTS, "words": TEXT, "undoable": SWITCH}),
-    "take_answer_back": ({"decision": TEXT}, {}),
+    "take_answer_back": ({"decision": TEXT, "press": TEXT}, {}),
     "look_over": ({"decided": TEXT, "how": TEXT}, {}),
     "stop": ({"conversation": TEXT}, {}),
     "here": ({"at": TEXT}, {}),
@@ -128,7 +129,7 @@ NEW = "/new/index.html"  # the front page
 OPEN_HEADER = "X-AE-Open"  # another site can't send this without the browser asking us first
 CODE_LASTS = 30  # seconds, as a browser can be slow to start
 OPENS_AGAIN = 2  # seconds
-UNDO_WITHIN = 6  # seconds that an answer can be taken back, as long as the new screens say it
+UNDO_WITHIN = 6  # seconds that an answer can be taken back
 
 
 class Refused(Exception):
@@ -187,7 +188,7 @@ class Requests:
         self.store, self.runner, self.addresses = store, runner, Addresses()
         self._prototypes = prototypes.Prototypes(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
-        self._clears, self._making = None, threading.Lock()
+        self._clears, self._making, self._looking_over = None, threading.Lock(), threading.Lock()
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
         self._looks: list[threading.Thread] = []
         self._stopping = threading.Event()
@@ -207,6 +208,10 @@ class Requests:
         from ae.service import now  # as `checks` below
 
         answer = now.answer(self.store)
+        at = datetime.fromisoformat(answer["at"].replace("Z", "+00:00"))
+        for one in answer["pressed"]:  # how long it can still be taken back, by ae's own clock
+            ago = at - datetime.fromisoformat(one["press"].replace("Z", "+00:00"))
+            one["left"] = max(0.0, UNDO_WITHIN - ago.total_seconds())
         self._look_at_the_epics()
         return answer
 
@@ -291,12 +296,24 @@ class Requests:
         for one in self.store.pressed_answers():
             self._settle(one["id"])
 
-    def take_answer_back(self, decision: str) -> dict:
-        return {"decision": self.store.take_answer_back(decision)}
+    def take_answer_back(self, decision: str, press: str) -> dict:
+        return {"decision": self.store.take_answer_back(decision, press)}
 
     def look_over(self, decided: str, how: str) -> dict:
-        looked = self.store.look_over(decided, how)
-        if looked["how"] == "undone":
+        if how not in ("kept", "undone", "again"):
+            raise AeError("It's kept or undone, or looked at again.")
+        from ae.service import planning
+        from ae.service.desk import tickets_of
+
+        with self._looking_over:  # one at a time, so nothing is kept while it's being undone
+            if how == "kept":
+                looked = self.store.keep(decided)
+            elif how == "again":
+                looked = self.store.look_again(decided)
+            else:
+                project = self.store.project(self.store.decided(decided)["project"])
+                looked = planning.undo(self.store, tickets_of(project), decided)
+        if how == "undone" and looked["how"] == "undone":
             self._tell(self.runner.said, looked["conversation"])
         return {"decided": looked}
 

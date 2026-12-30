@@ -39,7 +39,7 @@ export function waitsHere(waits, conv, conversations) {
 export const refusesYes = (typed, waits) => likeAnAnswer(typed) && waits.some((w) => !['work', 'tickets'].includes(w.kind));
 
 /** Whether there's a plan, or a building, to show beside the chat. */
-export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.shown || it.plan));
+export const hasPane = (it) => Boolean(!it.task && (it.planAsks.length > 0 || it.planSaid?.length > 0 || it.shown || it.plan));
 
 /** The plan beside a chat: the one that was `wanted` by its id, or else the chat's own. */
 export function planFor(conv, plans, wanted = '') {

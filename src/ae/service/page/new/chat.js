@@ -101,6 +101,7 @@ function look() {
   const stream = conv.stream && ctx.kept.streams.get(conv.stream);
   const conversations = [...ctx.kept.conversations.values()];
   const waits = ctx.now ? says.waitsHere(ctx.now.waits, conv, conversations) : [];
+  const answered = ctx.now ? [...ctx.now.pressed, ...ctx.now.over] : [];
   const plan = says.planFor(conv, [...ctx.kept.plans.values()], wanted);
   // How the building goes, beside the chat: of the stream the plan is of, which a quick chat isn't tied to.
   const of = plan?.stream || conv.stream;
@@ -111,6 +112,8 @@ function look() {
     list: rules.items(entries, decisions, working),
     // The plan's own question is pinned beside the talk, the rest are under it.
     planAsks: says.planQuestions(ctx.now?.waits || [], waits, conv, wanted),
+    // And those of the plan that were just answered, whose line stays where the question was pinned.
+    planSaid: says.planQuestions(answered, says.waitsHere(answered, conv, conversations), conv, wanted),
   };
 }
 
@@ -244,7 +247,7 @@ function beside(it) {
   const other = asked && it.plan && asked.about.plan !== it.plan.id; // picked: the building is of another plan's stream
   redraw(box, has ? pane({
     plan: it.plan, stream: (!other && it.shown) || null, waits: it.planAsks, shown: asked,
-    mine: (w) => w.kind === 'plan' && (w.conversation === it.planAsks[0]?.conversation || w.about.plan === it.plan?.id),
+    mine: (w) => w.kind === 'plan' && (w.about.plan === it.plan?.id || w.conversation === (it.planAsks[0] || it.planSaid[0])?.conversation),
   }, ctx.forCards('', { shut: () => { sheet = false; asking.stir(); draw(); }, pick: showPlan })) : []);
 }
 

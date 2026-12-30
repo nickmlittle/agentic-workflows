@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 import traceback
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ae import tickets
 from ae.errors import AeError, MadeInPart
@@ -72,7 +72,7 @@ def start(store: Store, tracker: tickets.Store, decision: str, stopping: Callabl
             if not fresh:  # one that was made just now is as it should be, and GitHub may not show it yet
                 _into(tracker, epic, number)
         _write(tracker, epic, about, store.plan_wrote(plan["id"]))
-        if not _under_way(store, tracker, one, plan["id"], epic, stopping):
+        if not _under_way(store, tracker, one, plan["id"], epic, made.values(), stopping):
             return store.decision(decision)
         note(backlog.MADE)
     except AeError as error:
@@ -104,12 +104,32 @@ def add(store: Store, tracker: tickets.Store, plan: str) -> list[Row]:
         store.plan_made(plan, tickets={item["id"]: number}, own=item["id"])
         store.record_decided(its["conversation"], f"Added ticket {number} to the stream: {item['title']}",
                              item.get("why") or "The lead added it while the stream ran.",
-                             f"Close ticket {number}, and stop its work if it has begun.", its["stream"], number,
+                             f"ae takes ticket {number} out of the plan and drops it, while no work has begun on it.", its["stream"], number,
                              "The stream has one ticket more.")
         done.append({**item, "ticket": number})
     if done:
         looking.look(store, its["project"], tracker)
     return done
+
+
+def undo(store: Store, tracker: tickets.Store, decided: str) -> Row:
+    """The owner had what was decided without them undone. ae does that itself, for a ticket that it added: it takes it
+    out of the plan and drops it. It's noted as undone only once that's so. Dropping keeps the ticket and its text."""
+    its = store.decided(decided)
+    if its["how"]:
+        return its
+    number = its["ticket"]
+    ticket = number and tracker.show(number)
+    if ticket and ticket.status != "dropped":
+        epic = its["stream"] and store.stream(its["stream"])["epic"]
+        if ticket.status in ("in progress", "done"):
+            raise AeError(f"Work on ticket {number} has begun, so ae can't undo that.", "Talk about it instead.")
+        if ticket.parent and ticket.parent != epic:
+            raise AeError(f"Ticket {number} isn't in that stream any more, so ae leaves it.", "Talk about it instead.")
+    store.take_out(decided)
+    if ticket.status != "dropped":
+        tracker.drop(number, "The owner undid its being added to the stream.")
+    return store.undone(decided)
 
 
 def _title(outcome: str) -> str:
@@ -174,7 +194,8 @@ def write_agreed(store: Store, tracker: tickets.Store, plan: str) -> None:
         tracker.edit(epic, tickets.Changes(text=text))
 
 
-def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: str, stopping: Callable[[], bool]) -> bool:
+def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: str, made: Iterable[str],
+               stopping: Callable[[], bool]) -> bool:
     """False if ae is stopping, and the next start goes on with it."""
     project = one["project"]
     for again in range(LOOKS):
@@ -189,6 +210,8 @@ def _under_way(store: Store, tracker: tickets.Store, one: Row, plan: str, epic: 
         time.sleep(WAITS)
     phases = [phase for phase in streams.PHASES if phase in (*stream["phases"], streams.PLAN, streams.BUILD)]
     state = streams.PAUSED if stream["state"] == streams.PAUSED else streams.UNDER_WAY  # only Continue ends a pause
+    if stream["state"] == streams.PLANNED:  # one that runs already had its start, whether that was noted or not
+        store.had_when_agreed(stream["id"], made)
     store.change_stream(stream["id"], state=state, phases=phases, phase=streams.BUILD)
     store.plan_made(plan, stream=stream["id"])
     talk = next(each for each in store.state()["conversations"] if each["id"] == one["conversation"])

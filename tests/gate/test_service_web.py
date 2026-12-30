@@ -14,10 +14,11 @@ from urllib.parse import urlsplit
 import pytest
 from simulated_work import AGENTS, AGREED, switched_on
 
-from ae import service, settings
+from ae import service, settings, tickets
 from ae.errors import AeError
 from ae.rules.counting import Counting
 from ae.service import web
+from ae.service.desk import tickets_of
 
 
 NASTY = "<script>alert(1)</script><img src=x onerror=alert(1)>"
@@ -191,7 +192,7 @@ EVERY_REQUEST = [
     ("POST", "project", {"name": "Orchard", "folders": [], "once": "1"}),
     ("POST", "say", {"conversation": "{chat}", "text": "Beans", "once": "1"}),
     ("POST", "answer", {"decision": "{decision}", "words": "yes"}),
-    ("POST", "take_answer_back", {"decision": "{decision}"}),
+    ("POST", "take_answer_back", {"decision": "{decision}", "press": "2020-01-01T00:00:00.000Z"}),
     ("POST", "look_over", {"decided": "{decided}", "how": "kept"}),
     ("POST", "stop",{"conversation": "{chat}"}),
     ("GET", "folders", None),
@@ -355,16 +356,28 @@ def test_an_answer_that_can_be_taken_back_reaches_the_runner_only_afterwards(ser
     body = {"decision": made["id"], "words": "yes", "undoable": True}
     status, got = api(served, "answer", body)
     assert (status, got["seconds"], got["decision"]["state"]) == (200, web.UNDO_WITHIN, "open")
-    assert api(served, "take_answer_back", {"decision": made["id"]})[0] == 200
+    first = got["decision"]["pressed"]
+    [listed] = api(served, "now")[1]["pressed"]
+    assert listed["press"] == first and 0 < listed["left"] <= web.UNDO_WITHIN
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": first})[0] == 200
     assert served.runner.told == []
 
+    time.sleep(0.01)  # a press goes by its time
+    again = api(served, "answer", body)[1]["decision"]["pressed"]
+    # A page that still shows the first press takes nothing from the second.
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": first})[0] == 400
+    assert [one["press"] for one in api(served, "now")[1]["pressed"]] == [again]
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": again})[0] == 200
+
     monkeypatch.setattr(web, "UNDO_WITHIN", 0.05)
-    assert api(served, "answer", body)[0] == 200
+    third = api(served, "answer", body)[1]["decision"]["pressed"]
     end = time.monotonic() + 10
     while not served.runner.told and time.monotonic() < end:
         time.sleep(0.01)
     assert served.runner.told == [("answered", made["id"], None, "yes")]
-    assert api(served, "take_answer_back", {"decision": made["id"]})[0] == 400
+    assert api(served, "take_answer_back", {"decision": made["id"], "press": third})[0] == 400
+    now = api(served, "now")[1]
+    assert now["pressed"] == [] and [(one["press"], one["state"]) for one in now["over"]] == [(third, "answered")]
 
 
 def test_what_was_pressed_just_before_ae_ended_is_the_answer_when_it_starts_again(home, page):
@@ -376,11 +389,19 @@ def test_what_was_pressed_just_before_ae_ended_is_the_answer_when_it_starts_agai
         assert served.runner.told == [("answered", made["id"], None, "yes")]
 
 
-def test_undoing_what_was_decided_tells_the_lead(served, chat):
-    one, other = (served.store.record_decided(chat, what, "It keeps.", "Take it out.") for what in ("Kale", "Leeks"))
+def test_undoing_drops_the_ticket_that_ae_added_and_tells_the_lead(served, chat):
+    tracker = tickets_of(served.store.project_of(chat))
+    added = tracker.new(tickets.Draft("Kale")).id
+    one, other = (served.store.record_decided(chat, what, "It keeps.", "Take it out.") for what in ("Leeks", "Beans"))
+    its = served.store.record_decided(chat, "Kale", "It keeps.", "Take it out.", ticket=added)
     assert api(served, "look_over", {"decided": one["id"], "how": "kept"})[0] == 200
+    assert api(served, "look_over", {"decided": other["id"], "how": "undone"})[0] == 400  # nothing ae can do itself
+    assert api(served, "look_over", {"decided": other["id"], "how": "gone"})[0] == 400
+    assert api(served, "look_over", {"decided": one["id"], "how": "again"})[1]["decided"]["how"] is None  # back to it
     assert served.runner.told == []
-    assert api(served, "look_over", {"decided": other["id"], "how": "undone"})[0] == 200
+    assert api(served, "look_over", {"decided": its["id"], "how": "undone"})[0] == 200
+    assert served.runner.told == [("said", chat)] and tracker.show(added).status == "dropped"
+    assert api(served, "look_over", {"decided": its["id"], "how": "again"})[1]["decided"]["how"] == "undone"  # it stays so
     assert served.runner.told == [("said", chat)]
 
 

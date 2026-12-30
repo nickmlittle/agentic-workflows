@@ -23,6 +23,7 @@ FLOW = {"build": "Build", "first review": "First review", "fix": "Fix", "second 
 STEPS = len(FLOW)
 MERGE_STAGE = "done"  # its time is mostly the owner's
 ENOUGH = 2  # pieces of finished work, before the time left is told
+BEGUN = ("in progress", "done")  # statuses of a ticket that somebody has worked on
 
 
 def answer(records: Mapping[str, Any]) -> dict[str, Any]:
@@ -58,8 +59,12 @@ def answer(records: Mapping[str, Any]) -> dict[str, Any]:
         "planned": planned,  # apart from `projects`, as nothing of these has started
         "opens": {one["id"]: _opens(one, records) for one in listed},
         "waits": _waits(records, [one for one in records["decisions"] if not one["pressed"]]),
-        # Answers just pressed, that can still be taken back: nothing has acted on these yet.
-        "pressed": [{**one, "choices": row["choices"]} for row in records["pressed"] for one in _waits(records, [row])],
+        # Answers just pressed, that can still be taken back: nothing has acted on these yet. `press` says which press.
+        "pressed": [{**one, "press": row["pressed"], "choices": row["choices"]}
+                    for row in records["pressed"] for one in _waits(records, [row])],
+        # What became of those that can't be any more: answered, or the question was withdrawn and it wasn't taken.
+        "over": [{**one, "press": row["pressed"], "state": row["state"], "why": row["why"]}
+                 for row in records["over"] for one in _waits(records, [row])],
         "done": _done(tasks, since),
         "decided": _decided(records),
         "stopped": records["stopped"],  # all work, by the owner
@@ -210,27 +215,41 @@ def _done(tasks: Sequence[Row], since: str) -> list[dict[str, Any]]:
 
 def _decided(records: Mapping[str, Any]) -> list[dict[str, Any]]:
     """What was added or decided without the owner, and they haven't kept or undone, the latest first."""
-    return [{**{name: one[name] for name in ("id", "project", "stream", "what", "why", "changed", "back", "made")},
-             "chat": one["conversation"], "undo": can_undo(one, records["tasks"])}
+    return [{**{name: one[name] for name in ("id", "project", "stream", "what", "why", "changed", "back", "made", "ticket")},
+             "chat": _talk_about(one, records), "undo": can_undo(one, records["tasks"], records["stream_tickets"])}
             for one in sorted(records["decided"], key=lambda one: one["made"], reverse=True) if not one["how"]]
 
 
-def can_undo(decided: Row, tasks: Sequence[Row]) -> bool:
-    """Whether the owner can have it undone without the risk of losing anything: there's a chat to ask in, and no work has
-    begun on a ticket that was added by it."""
-    return bool(decided["conversation"]) and not (decided["ticket"] and any(
-        one["project"] == decided["project"] and one["ticket"] == decided["ticket"]
-        and (one["state"] != workflow.PROPOSED or one["worktree"]) for one in tasks))
+def _talk_about(decided: Row, records: Mapping[str, Any]) -> str | None:
+    """The chat to talk a decision over in: where it was made. For one from before that was noted, the first chat of its
+    stream, or else the project's latest chat of no stream. None if there's neither."""
+    if decided["conversation"]:
+        return decided["conversation"]
+    its = sorted((one for one in records["conversations"] if one["project"] == decided["project"] and not one["away"]),
+                 key=lambda one: one["made"])
+    own = [one for one in its if decided["stream"] and one["stream"] == decided["stream"]]
+    other = [one for one in its if not one["stream"]]
+    return own[0]["id"] if own else other[-1]["id"] if other else None
 
 
-def undo_words(decided: Row) -> str:
-    """What goes to the lead as the owner's message when they press Undo."""
-    return (f"Undo this, which you decided without me: {decided['what']}\n{decided['back']}\n"
-            "Don't delete any work or data for it. If it can't be undone without that, ask me first.")
+def can_undo(decided: Row, tasks: Sequence[Row], tickets: Sequence[Row] = ()) -> bool:
+    """Whether ae can undo it itself without the risk of losing anything. It can only take out a ticket that it added, and
+    only while no work has begun on it. What a lead decided otherwise is to be talked about."""
+    number, project = decided["ticket"], decided["project"]
+    return bool(number) and not any(
+        one["project"] == project and one["ticket"] == number
+        and (one["state"] not in (workflow.PROPOSED, workflow.DROPPED) or one["worktree"]) for one in tasks
+    ) and not any(one["project"] == project and one["ticket"] == number and one["status"] in BEGUN for one in tickets)
 
 
 def _added(stream: Row, records: Mapping[str, Any]) -> int:
-    """How many tickets of the stream were added to its plan after the owner first agreed to it."""
+    """How many tickets of the stream were added after the owner's plan for it was put in place, however they came: by
+    its plan, or straight under its epic. For a stream that was under way before ae noted what it had then, only those
+    that came by the plan can be told."""
+    in_it = {one["ticket"] for one in records["stream_tickets"]
+             if one["stream"] == stream["id"] and one["status"] != streams.DROPPED}
+    if stream["had"] is not None:
+        return len(in_it - set(stream["had"]))
     plans = {one["id"]: one for one in streams.plans_of(stream, records["plans"])}
     first = next((id for id in records["agreed"] if id in plans), None)
     if first is None:
@@ -238,8 +257,6 @@ def _added(stream: Row, records: Mapping[str, Any]) -> int:
     then = {(first, id) for id in records["agreed"][first]}
     tickets = [(plan["id"], one) for plan in plans.values() for one in plan["content"]["tickets"] if one.get("ticket")]
     had = {one["ticket"] for plan, one in tickets if (plan, one["id"]) in then}
-    in_it = {one["ticket"] for one in records["stream_tickets"]
-             if one["stream"] == stream["id"] and one["status"] != streams.DROPPED}
     return len(({one["ticket"] for _, one in tickets} - had) & in_it)
 
 

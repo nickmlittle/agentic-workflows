@@ -161,7 +161,7 @@ class Desk:
                                                    "changed": {"type": "string",
                                                                "description": "What's different now, for the owner, in a sentence"},
                                                    "back": {"type": "string", "description": "What it takes to undo it"}},
-                                                  "what", "why", "back")},
+                                                  "what", "why", "changed", "back")},
                      "change": {"type": "array", "description": "What would go against something agreed. It isn't changed: the owner is asked",
                                 "items": _object({"agreed": {"type": "string", "description": "Its id in the plan"},
                                                   "to": {"type": "string", "description": "What it'd be instead. Empty to take it out"},

@@ -26,6 +26,7 @@ export function pane({ plan, stream, waits, shown, mine }, ctx) {
         : building ? [ctx.building(stream), plan && h('details', {}, h('summary', {}, 'What was agreed'), agreed(plan, ctx))]
           : plan ? agreed(plan, ctx) : h('p', { class: 'muted' }, 'Nothing is agreed yet.'),
       others.map((w) => h('p', { class: 'muted' }, `Another plan waits: ${w.about.outcome || w.question} `, h('button', { type: 'button', class: 'underlined', 'data-f': `pick:${w.decision}`, onclick: () => ctx.pick(w.decision) }, 'Show')))),
-    (shown || waits.length > 0) && h('div', { class: 'pinned' }, asking.cards(shown ? [shown] : [], mine, { ...ctx, full: true })),
+    // Also with nothing left to ask: an answer that was just pressed keeps its Undo here. An empty one takes no room.
+    h('div', { class: 'pinned' }, asking.cards(shown ? [shown] : [], mine, { ...ctx, full: true })),
   ];
 }

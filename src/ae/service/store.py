@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
@@ -53,7 +53,7 @@ TOLD = {
     ),
     "stream": (
         "id", "project", "epic", "title", "outcome", "status", "state", "phases", "phase", "place", "comes_after",
-        "made", "began", "ended", "rev",
+        "made", "began", "ended", "had", "rev",
     ),
     "stream_ticket": ("id", "project", "ticket", "stream", "title", "status", "rev"),
     "plan": ("id", "project", "conversation", "stream", "content", "made", "rev"),
@@ -101,7 +101,7 @@ WORKERS = {
 UNDER_WAY = "task IN (SELECT id FROM task WHERE state NOT IN ('done', 'dropped'))"
 JSON = {
     "folders", "data", "about", "options", "pick", "choices", "outcome", "agreed", "workflow", "plan",
-    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content",
+    "sessions", "said", "turn", "designs", "failed", "ticked", "phases", "comes_after", "content", "had",
 }
 
 TURN = "session = ? AND kind = 'turn' AND how = 'going'"
@@ -111,6 +111,7 @@ LONGEST_NAME = 100
 LONGEST_ONCE = 100
 MOST = 500  # entries at once
 TAKEN_BACK = "taken back"
+SAID_OVER = 10  # seconds that Now still has what became of a pressed answer, for the pages to say it
 LONGEST_YES = 2_000  # letters of the message that's kept with what it started. The message has the rest
 
 
@@ -572,12 +573,19 @@ class Store:
                 raise AeError("You've answered that already.")
             return asked  # sent again
 
-    def take_answer_back(self, decision: str) -> Row:
+    def take_answer_back(self, decision: str, pressed: str) -> Row:
+        """Only the answer that was pressed then: not one that was given after it, on another page."""
         with self._change():
             asked = self._one("decision", decision)
-            if asked["state"] == "open":
-                return self._put("decision", decision, choices=None, words="", pressed=None) if asked["pressed"] else asked
-            raise AeError("ae has your answer already, so it can't be taken back.")
+            if asked["state"] == "withdrawn":
+                raise AeError(f"That question is closed. {asked['why']}")
+            if asked["state"] != "open":
+                raise AeError("ae has your answer already, so it can't be taken back.")
+            if asked["pressed"] == pressed:
+                return self._put("decision", decision, choices=None, words="", pressed=None)
+            if asked["pressed"]:
+                raise AeError("That answer was taken back already, and another has been given since.")
+            return asked  # taken back already
 
     def settle_answer(self, decision: str, pressed: str | None = None) -> Row | None:
         """An answer that could be taken back becomes the answer. With `pressed`, only the one that was pressed then. The
@@ -586,7 +594,9 @@ class Store:
             asked = self._one("decision", decision)
             if asked["state"] == "open" and asked["pressed"] and pressed in (None, asked["pressed"]):
                 try:
-                    return self.answer(decision, asked["choices"], asked["words"])
+                    self.answer(decision, asked["choices"], asked["words"])
+                    # Which press it was stays, so that every page can say that it can't be taken back any more.
+                    return self._put("decision", decision, pressed=asked["pressed"])
                 except AeError:  # it can't be answered like that any more, so it's asked again
                     self._put("decision", decision, choices=None, words="", pressed=None)
                     return None
@@ -595,6 +605,12 @@ class Store:
     def pressed_answers(self) -> list[Row]:
         with self._reading():
             return self._all("decision", "state = 'open' AND pressed IS NOT NULL", order="pressed, rowid")
+
+    def _over(self) -> list[Row]:
+        """Pressed answers that were settled, or whose question was withdrawn, just now."""
+        since = _ago(SAID_OVER)
+        return self._all("decision", "state != 'open' AND pressed IS NOT NULL AND coalesce(answered, withdrawn, pressed) >= ?",
+                         since, order="pressed, rowid")
 
     # Whether work can be built in a project. `ae.rules.switch` has what the owner is asked.
 
@@ -912,14 +928,13 @@ class Store:
             return self._put("decision", decision, told=_now())
 
     def withdraw(self, decision: str, why: str) -> Row:
-        """Nobody needs the answer any more. One that was given stays."""
+        """Nobody needs the answer any more. One that was given stays. One that was only pressed isn't taken, as it was
+        for what's no longer so: which press it was stays, so that every page can say so."""
         with self._change():
             asked = self._one("decision", decision)
-            if asked["state"] == "open" and asked["pressed"]:  # they gave it, so it stays
-                asked = self.settle_answer(decision) or self._one("decision", decision)
             if asked["state"] != "open":
                 return asked
-            return self._put("decision", decision, state="withdrawn", why=why, withdrawn=_now())
+            return self._put("decision", decision, state="withdrawn", choices=None, words="", why=why, withdrawn=_now())
 
     # Designs to try. Only `ae.service.designs` adds one, once it has checked all of it.
 
@@ -1522,6 +1537,15 @@ class Store:
             _refuse(streams.why_not_after(self._streams(its["project"]), id, after))
             return self._set_stream(its, state, phases=phases, phase=phase, comes_after=after)
 
+    def had_when_agreed(self, stream: str, made: Iterable[str]) -> None:
+        """Note, once, what's in a stream as its agreed plan is put in place: these tickets that were `made` for it, and
+        those that were under its epic already. What's in it later was added."""
+        with self._change():
+            its = self._one("stream", stream)
+            if its["had"] is None:
+                there = [one["ticket"] for one in self._all("stream_ticket", "stream = ?", stream)]
+                self._put("stream", stream, had=list(dict.fromkeys([*made, *there])))
+
     def _set_stream(self, its: Row, state: str, **values: Any) -> Row:
         paused = streams.PAUSED in (state, its["state"]) and state != its["state"]
         if state != its["state"]:
@@ -1796,20 +1820,57 @@ class Store:
             return self._add("decided", project=talk["project"], stream=stream or talk["stream"], what=what, why=why,
                              back=back, made=_now(), conversation=conversation, ticket=ticket or None, changed=changed)
 
-    def look_over(self, decided: str, how: str) -> Row:
-        """The owner kept what was decided without them, or had it undone. Undoing only asks the lead to, in words of
-        theirs, so that nothing is deleted by the press. The first of the two that they press stands."""
-        if how not in ("kept", "undone"):
-            raise AeError("It's kept or undone.")
+    def decided(self, id: str) -> Row:
+        with self._reading():
+            return self._one("decided", id)
+
+    def keep(self, decided: str) -> Row:
+        """The owner kept what was decided without them. What they pressed first stands, this or Undo."""
+        with self._change():
+            row = self._one("decided", decided)
+            return row if row["how"] else self._put("decided", decided, how="kept")
+
+    def look_again(self, decided: str) -> Row:
+        """The owner went back to one that they kept, to look at it again. Keeping did nothing but note it, so nothing is
+        lost. One that was undone stays undone."""
+        with self._change():
+            row = self._one("decided", decided)
+            return self._put("decided", decided, how=None) if row["how"] == "kept" else row
+
+    def take_out(self, decided: str) -> None:
+        """The first half of an Undo, before the ticket is dropped: no plan covers it any more and work on it that was only
+        proposed is dropped, all at once, so that nothing can begin on it from here on. It's all still so if the ticket
+        can't be dropped after that, and Undo can be pressed again."""
+        with self._change():
+            row = self._one("decided", decided)
+            number, project = row["ticket"], row["project"]
+            tasks = self._all("task", "project = ?", project)
+            tickets = self._all("stream_ticket", "project = ?", project)
+            if not now_rules.can_undo(row, tasks, tickets):
+                raise AeError("ae can't undo that now without the risk of losing work.", "Talk about it instead.")
+            for plan in self.plans(project):
+                content = plan["content"]
+                gone = {one["id"] for one in content["tickets"] if one.get("ticket") == number}
+                if gone:
+                    left = {**content, "tickets": [one for one in content["tickets"] if one["id"] not in gone]}
+                    if "own" in content:
+                        left["own"] = [id for id in content["own"] if id not in gone]
+                    self._put("plan", plan["id"], content=left)
+            for task in tasks:
+                if task["ticket"] == number and task["state"] == workflow.PROPOSED:
+                    self.drop(task["id"], "You undid its being added to the stream.")
+
+    def undone(self, decided: str) -> Row:
+        """The second half: the ticket is dropped, so it's undone. The lead is told, as a message of the owner's."""
         with self._change():
             row = self._one("decided", decided)
             if row["how"]:
                 return row
-            if how == "undone":
-                if not now_rules.can_undo(row, self._all("task", "project = ?", row["project"])):
-                    raise AeError("ae can't undo that now without the risk of losing work.", "Talk about it instead.")
-                self.say(row["conversation"], now_rules.undo_words(row), f"undo:{decided}")
-            return self._put("decided", decided, how=how)
+            for one in self._all("stream_ticket", "project = ? AND ticket = ?", row["project"], row["ticket"]):
+                self._put("stream_ticket", one["id"], status=streams.DROPPED)
+            self.say(row["conversation"], f"I undid this: {row['what']}\nae has taken ticket {row['ticket']} out of the "
+                     "plan and dropped it. Don't add it again unless I ask.", f"undo:{decided}")
+            return self._put("decided", decided, how="undone")
 
     def start_agreed(self, task: str) -> tuple[bool, str]:
         """Start a piece of work on the owner's yes to its stream's plan. Whether that was one for it, and if it was but
@@ -2507,7 +2568,7 @@ class Store:
             return {
                 **state, "at": _now(), "since": self.here(), "stages": [dict(one) for one in stages],
                 "decided": self._all("decided"), "stopped": self.all_stopped(),
-                "pressed": self.pressed_answers(), "agreed": self._first_yes(),
+                "pressed": self.pressed_answers(), "over": self._over(), "agreed": self._first_yes(),
                 # Also of approved work that can't begin, which is held or paused and still counts as proposed.
                 "works": {one["id"]: self._work(one["id"]) for one in state["tasks"]
                           if one["state"] == workflow.GOING or (one["state"] == workflow.PROPOSED and (one["held"] or one["paused"]))},
@@ -2747,7 +2808,7 @@ class Store:
             ):
                 why = (one["kind"] == decisions.WORK and workflow.why_not_this_design(work) or "The work changed after this was asked."
                        ) if work.switch else workflow.OFF_HERE
-                self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=_now())
+                self._put("decision", one["id"], state="withdrawn", choices=None, words="", why=why, withdrawn=_now())
 
     def _see(self, task: str, kind: str, sha: str, passed: bool, data: Row, attempt: str | None) -> Row:
         work = self._work(task)
@@ -2873,7 +2934,7 @@ class Store:
     ) -> None:
         for one in self._all("decision", "state = 'open' AND session = ?", session):
             if ask in (None, one["ask"]) and (helpers or "helper" not in one["about"]):
-                self._put("decision", one["id"], state="withdrawn", why=why, withdrawn=when)
+                self._put("decision", one["id"], state="withdrawn", choices=None, words="", why=why, withdrawn=when)
 
     def _stopped(self, session: str, state: str, when: str | None = None, helpers: bool = True) -> None:
         """`when` is None if nobody knows. Without `helpers`, those that are still at work go on, and so do their
@@ -2939,6 +3000,11 @@ def _now() -> str:
     """As all times are kept. They sort as text."""
     now = datetime.now(timezone.utc)
     return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03}Z"
+
+
+def _ago(seconds: float) -> str:
+    then = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+    return f"{then:%Y-%m-%dT%H:%M:%S}.{then.microsecond // 1000:03}Z"
 
 
 def _same_but_who(one: Row, other: Row) -> bool:
