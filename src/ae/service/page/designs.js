@@ -51,6 +51,11 @@ const isBuilding = (set) => { const its = workOf(set, true); return its && its.s
 
 /* ---- a design in its frame ---- */
 
+/** The one place where the page makes a frame for a design, wherever it's shown. */
+export function shutFrame(address, title, onload, more) {
+  return h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title, ...more, onload, src: address });
+}
+
 /** Opens it, or opens it anew. ae gives its address, or says why it can't be shown. */
 async function mount(holder, set, one, thumb) {
   close(lives.get(holder));
@@ -64,7 +69,7 @@ async function mount(holder, set, one, thumb) {
   if (told.problem) { became(live, 'gone', told.problem); return; }
   // Its address is ae's, but the browser gives it an origin of its own: no `allow-same-origin`, here or in what's sent with
   // it. What's there is ae's own page, which has the design in a frame within
-  live.frame = h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: thumb ? '' : `${rules.called(set, one)}, to try`, ...(thumb && { inert: true, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy' }), onload: () => loaded(live), src: told.address });
+  live.frame = shutFrame(told.address, thumb ? '' : `${rules.called(set, one)}, to try`, () => loaded(live), thumb && { inert: true, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy' });
   holder.prepend(live.frame);
   live.window = live.frame.contentWindow;
   follow();
@@ -155,7 +160,7 @@ export function draw(it) {
     cards.set(holder, { set, one, head, under, go, begun: false });
     return h('li', {}, h('button', { type: 'button', class: 'card', 'data-f': `d${set.id}${one.key}`, onclick: open(one.key) }, holder, h('span', { class: 'cap' }, h('b', {}, rules.called(set, one)), under, go)));
   });
-  return h('div', { class: 'ask' }, marked('·', '', head, h('div', { class: 'body' }, h('ul', { class: `trio n${list.length}` }, list), set.says && prose(set.says), h('p', { class: 'muted' }, `No agent has seen ${several ? 'them' : 'it'}. On this laptop you look yourself.`))));
+  return h('div', { class: 'ask' }, marked('·', '', head, h('div', { class: 'body' }, h('ul', { class: `trio n${list.length}` }, list), set.says && prose(set.says), h('p', { class: 'muted' }, set.pictures ? tookSome(set) : `No agent has seen ${several ? 'them' : 'it'}. On this laptop you look yourself.`))));
 }
 /** A note about them, in the talk. It's drawn again once what it says can no longer be done. */
 export const sigOfNote = (it) => { const set = setOf(it.set); return [canPickUp(it), set?.name]; };
@@ -247,7 +252,9 @@ function drawWrong(set) {
  { 'data-f': `again${each.key}` })]);
   }
 }
-const drawNobody = (set, one, went) => h('section', { class: 'beside nobody' }, h('h4', {}, 'No agent has seen this'), h('p', { class: 'muted' }, 'On this laptop you look yourself.'), h('h4', {}, 'Look at these first'), drawLooks(rules.idOf(set, one.key), one.look, drawTrying), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.'));
+/** ae's own count of pictures. What the designer made of them, ae can't tell. */
+const tookSome = (set) => `ae took ${set.pictures === 1 ? 'a picture' : `${set.pictures} pictures`} of this set for the designer, and can't tell what they made of ${set.pictures === 1 ? 'it' : 'them'}. Look yourself.`;
+const drawNobody = (set, one, went) => h('section', { class: 'beside nobody' }, h('h4', {}, set.pictures ? 'Look yourself' : 'No agent has seen this'), h('p', { class: 'muted' }, set.pictures ? tookSome(set) : 'On this laptop you look yourself.'),h('h4', {}, 'Look at these first'), drawLooks(rules.idOf(set, one.key), one.look, drawTrying), went?.how === 'opened' && h('p', { class: 'muted' }, 'It opened here, as far as it says itself.'));
 /** One that ae doesn't keep. Nobody wrote down what's good about it, or what to look at. */
 const drawBefore = (set, one) => [h('p', { class: 'muted' }, `${set.why}.`), h('p', { class: 'muted' }, 'It\'s from the project itself: ', h('code', {}, one.file), `, as commit ${one.sha.slice(0, 7)} has it. It's shown without the files beside it. What you do in it isn't kept, and changes nothing.`)];
 /** Making another version, dropping the idea and saying what's wrong are for designs that a designer made. */
@@ -380,7 +387,7 @@ function unheardIn(set, asked) {
 function drawSignDock(set, one, asked) {
   const missing = whoIsMissing(asked), wrong = wrongWith(set, one.key), left = one.look.length - ticksOf(rules.idOf(set, one.key)).length, unheard = unheardIn(set, asked);
   const say_ = (choice) => async () => { if (await page.answer(asked, [choice]) && ui.design) $('about').focus({ preventScroll: true }); };
-  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })), unheard && h('p', {}, unheard),
+  return [left > 0 && h('p', { class: 'muted' }, h('b', {}, set.pictures ? 'Look yourself.' : 'No agent has seen this.'), ' ', button(`${many(left, 'thing')} to look at`, () => { view.tab = 'read'; drawTrying(); $('about').querySelector('.nobody')?.scrollIntoView({ block: 'start' }); below(); }, 'plain', { 'data-f': 'tolook' })), unheard && h('p', {}, unheard),
     h('div', { class: 'do' }, button(wrong ? 'It doesn\'t open, so it can\'t be built' : missing ? `Choose who ${missing.role === 'builder' ? 'builds' : 'reviews'} first` : `Build ${which(designIn(asked))}`, say_('yes'), 'solid yes', { disabled: Boolean(wrong || missing || unheard || ui.down), 'data-f': 'build' }), button('Not yet', say_('no'), 'solid', { disabled: Boolean(ui.down), 'data-f': 'notyet' })),
     h('p', { class: 'muted' }, asked.options?.map((one) => one.detail && (one.id === 'yes' ? one.detail : ` Not yet: ${one.detail}`)))];
 }
@@ -389,7 +396,7 @@ function drawDock(set, one) {
   if (asked) return drawSignDock(set, one, asked);
   const take = !beside(set) && drawTake(set, one), none = isReady(set) && several(set) && newestOf(set) === set && !openAsk(set) && !busy(set) && button('None of these', () => tellLead('None of these'), 'solid', { 'data-f': 'none' });
   if (!small.matches && !beside(set)) return take || none ? [h('div', { class: 'do' }, take, none), take && h('p', { class: 'muted next_' }, 'Taking one builds nothing yet. You see what it does first.')] : null; // the rest stands beside the design
-  return [h('p', { class: 'muted' }, set.before ? `${set.why}.` : isDropped(set) || makingOf(set) ? `${isDropped(set) ? whoDropped(set) : stateOf(set)}.` : `No agent has seen this. ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' }), take, none];
+  return [h('p', { class: 'muted' }, set.before ? `${set.why}.` : isDropped(set) || makingOf(set) ? `${isDropped(set) ? whoDropped(set) : stateOf(set)}.` : `${set.pictures ? 'Look yourself.' : 'No agent has seen this.'} ${many(one.look.length, 'thing')} to look at.`), button(view.sheet ? 'Hide this' : 'About it', press(() => { view.sheet = !view.sheet; }), 'solid', { 'data-f': 'sheet', 'aria-expanded': String(view.sheet), 'aria-controls': 'about' }), take, none];
 }
 
 /** How large each one is. Its frame has the width of a phone or laptop, and is made smaller to fit. */

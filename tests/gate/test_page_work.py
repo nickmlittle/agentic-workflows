@@ -178,7 +178,7 @@ def test_the_merge_question_names_one_commit_and_keeps_apart_who_says_what():
     assert asks["sha"] == "a41c0de" and asks["plain"]
     assert [one["text"] for one in asks["checked"]] == [
         "make check", "It goes into main without conflicts", "The last review was of this commit"]
-    assert asks["nobody"] == [{"head": "How it looks.", "text": "Nobody has seen it on a screen."},
+    assert asks["nobody"] == [{"head": "How it looks.", "text": "No agent has seen this. If it changes a screen, look first at what it was to change, under What changes."},
                               {"head": "", "text": "A real payment.", "by": "the builder"}]
 
     asks = the_merge(merge(reviewed=OLDER, options=["unreviewed", "round", "no"]))

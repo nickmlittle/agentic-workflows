@@ -20,6 +20,7 @@ from ae import checks, projects, sessions, setup, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.projects import Answers, Repo
 from ae.rules import decisions, going, workflow
+from ae.service import looking
 from ae.service.store import Store
 from ae.settings import (
     ALLOWED,
@@ -36,7 +37,7 @@ from ae.settings import (
 Given = dict[str, str]
 WORK = ("everyday", "risky", "reviews")
 SWITCHES = ("copy_env_files", "install_dependencies", "lead_may_merge_small_fixes")
-TEXTS = ("tickets", "tickets_repo", "check_command")
+TEXTS = ("tickets", "tickets_repo", "check_command", "page_command", "page_address", "page_files")
 YES, NO = "yes", "no"
 ELSEWHERE = "These settings were changed elsewhere since this page read them, so nothing was saved."
 
@@ -63,11 +64,13 @@ class Preferences:
         offered = [{**{name: one[name] for name in ("name", "label", "there", "install", "models", "efforts")},
                     "terminal": _terminal(one["name"]) is not None} for one in self._offers()]
         values = {"tool": now.tool if now.tool in sessions.NAMES else USUAL, "projects_folder": now.projects_folder,
-                  "agents_at_once": str(now.agents_at_once)}
+                  "agents_at_once": str(now.agents_at_once), "look_at_screens": now.look_at_screens}
         for one in offered:
             values.update(_values(one["name"], _of(now, one["name"]), one["terminal"]))
         return {"mark": mark, "values": values, "tools": offered, "most": going.MOST,
-                "folder_note": setup.folder_note(now.projects_folder)}
+                "folder_note": setup.folder_note(now.projects_folder),
+                # With none chosen, ae doesn't even ask what there is.
+                "screens_note": "" if now.look_at_screens == looking.NONE else looking.why_not()}
 
     def save_laptop(self, changed: Given, mark: str) -> dict[str, Any]:
         from ae.service.leads import USUAL
@@ -214,6 +217,10 @@ def _changed(now: Settings, field: str, value: str, offered: dict[str, dict[str,
         if not (value.isascii() and value.isdigit() and len(value) < 4 and int(value)):
             raise Wrong("Give a whole number, 1 or more.")
         return replace(now, agents_at_once=int(value))
+    if field == "look_at_screens":
+        if value not in ALLOWED["look_at_screens"]:
+            raise Wrong("Choose one of these.")
+        return replace(now, look_at_screens=value)
     name, _, what = field.partition(".")
     if name not in offered or field not in _values(name, ToolSettings(), _terminal(name) is not None):
         raise AeError("There's no such setting.")
@@ -267,6 +274,12 @@ def _answered(
         wrong["tickets"] = "That needs gh, which isn't on this laptop or doesn't run."
     if not given["check_command"].isprintable():
         wrong["check_command"] = "Give it on one line."
+    if not given["page_command"].isprintable():
+        wrong["page_command"] = "Give it on one line."
+    if given["page_address"] and (problem := looking.address_problem(given["page_address"])):
+        wrong["page_address"] = problem
+    if problem := looking.files_problem(given["page_files"]):
+        wrong["page_files"] = problem
     if given["lead_may_merge_small_fixes"] == YES and "lead_may_merge_small_fixes" in changed and (stays or not has_gh):
         wrong.setdefault("lead_may_merge_small_fixes",
                          "While its work stays here, you approve every merge." if stays else "The lead can't merge without gh.")

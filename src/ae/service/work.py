@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from ae import sessions, settings, tickets, tools
 from ae.errors import AeError, NotBuilt
 from ae.rules import commands, decisions, going, rip, streams, switch, worker, workflow
-from ae.service import Runner, building, changed, checks, copies, designs, pythons, workers
+from ae.service import Runner, building, changed, checks, copies, designs, looking, pythons, workers
 from ae.service.desk import tickets_of, usual_choice
 from ae.service.leads import AE_STOPPED, LIMIT_AGAIN, Leads, as_answer
 from ae.service.merging import NEEDS_REVIEW, MainNow, Merging
@@ -967,8 +967,29 @@ class Works:
             design=design,
             standing=[] if makes else [*standing, *([checks_too] if checks_too else [])], merges="fits" in plan["shows"], makes=makes,
             copy_of=copy.of if copy else None, python_path=copy.python_path if copy else (),
-            ticks=ticks, agreed="" if makes else agreed["checks"],
+            ticks=ticks, agreed="" if makes else agreed["checks"], **self._screens(work, plan["role"], project, copy, makes),
         )
+
+    def _screens(
+        self, work: workflow.Work, role: str, project: Row, copy: copies.Copy | None, makes: Sequence[Path],
+    ) -> dict[str, Any]:
+        """What an agent has of the screens: its `look`, and for a reviewer the pictures taken before. Nothing while the
+        owner has chosen none, and `look` only where there's something to look at: a drawing, or a page that the project
+        says how to start."""
+        mode = settings.load_settings().look_at_screens
+        if mode == looking.NONE:
+            return {}
+        folder = copy.folder if copy else Path(work.task["worktree"])
+        here = (settings.load_project(project["settings"]) if project["settings"] else None) or settings.ProjectSettings()
+        drawings = [one.relative_to(Path(work.task["worktree"])).as_posix() for one in makes]
+        given: dict[str, Any] = {}
+        files = looking.declared(here.page_files)
+        if drawings or (here.page_command and here.page_address and files):
+            given["looks"] = looking.Looks(mode, folder, settings.data_dir(), work.task["id"], role, here.page_command,
+                                           here.page_address, drawings, files)
+        if role == workflow.REVIEWER:
+            given["shown"] = looking.for_a_reviewer(settings.data_dir(), work.task["id"])
+        return given
 
     def _goes_on_from(self, work: workflow.Work) -> str | None:
         """The last try whose conversation can go on, if its agent had done anything by then."""

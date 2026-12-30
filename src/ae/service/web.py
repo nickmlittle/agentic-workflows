@@ -11,6 +11,7 @@ What's sent there is shut in as `ae.service.shut_in` says, and the page's own ru
 
 from __future__ import annotations
 
+import base64
 import errno
 import hmac
 import json
@@ -31,10 +32,11 @@ from socketserver import TCPServer
 from typing import Any, Callable, Union
 from urllib.parse import parse_qsl
 
+from ae import settings
 from ae.errors import AeError
 from ae.rules import workflow
-from ae.service import designs, known, preferences, prototypes, shut_in
-from ae.service.store import Store
+from ae.service import designs, known, looking, preferences, prototypes, screens_tried, shut_in
+from ae.service.store import Store, with_pictures
 
 HERE = "127.0.0.1"
 WAIT = 20  # seconds, for something to change
@@ -82,6 +84,7 @@ GETS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "tools": ({}, {}),
     "building": ({"project": TEXT}, {}),
     "design": ({"set": TEXT, "key": TEXT}, {}),
+    "picture": ({"task": TEXT, "name": TEXT}, {}),
     "prototypes": ({"project": TEXT}, {}),
     "prototype": ({"project": TEXT, "place": TEXT}, {}),
     "health": ({"project": TEXT}, {}),
@@ -119,6 +122,9 @@ POSTS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "test_limit": ({"project": TEXT, "seconds": NUMBER}, {}),
     "design_opened": ({"set": TEXT, "key": TEXT, "opened": SWITCH}, {"words": TEXT}),
     "drop_designs": ({"set": TEXT}, {}),
+    "screen_open": ({"task": TEXT, "side": TEXT, "sha": TEXT}, {"name": TEXT}),
+    "screen_do": ({"screen": TEXT, "act": NAMED}, {}),
+    "screen_close": ({"screen": TEXT}, {}),
     "pick_up": ({}, {"entry": TEXT, "set": TEXT}),
     "save_settings": ({"changed": NAMED}, {"mark": TEXT}),
     "save_project": ({"project": TEXT, "changed": NAMED, "agreed": TEXTS}, {"mark": TEXT}),
@@ -181,12 +187,18 @@ class Addresses:
             return self._designs.get(path[len(shut_in.PLACE):])
 
 
+def _taken(task: str) -> int:
+    """How many pictures ae took of a piece of work."""
+    return sum(bool(each.get("picture")) for each in looking.records(settings.data_dir(), task))
+
+
 class Requests:
     """What the page can ask for."""
 
     def __init__(self, store: Store, runner: Any) -> None:
         self.store, self.runner, self.addresses = store, runner, Addresses()
         self._prototypes = prototypes.Prototypes(store)
+        self._screens = screens_tried.Screens(store)
         self._preferences = preferences.Preferences(store, lambda: runner.tools())
         self._clears, self._making, self._looking_over = None, threading.Lock(), threading.Lock()
         self._looked: dict[str, float] = {}  # project -> when its epics were last looked at
@@ -201,6 +213,7 @@ class Requests:
             problems.append(str(error))
         state = self.store.state()
         state["projects"], problem = known.with_folders(state["projects"])
+        state = with_pictures(state, _taken)
         return {**state, "problem": " ".join(filter(None, [*problems, problem]))}
 
     def now(self) -> dict:
@@ -243,6 +256,18 @@ class Requests:
     def stop_looking(self) -> None:
         """ae is ending: a look that's going asks no more, so that nobody behind it waits long."""
         self._stopping.set()
+        self._screens.close_all()
+
+    def screen_open(self, task: str, side: str, sha: str, name: str = "") -> dict:
+        """A screen of work to try, which runs in a shut container and never in the page."""
+        return self._screens.open(task, side, sha, name)
+
+    def screen_do(self, screen: str, act: dict) -> dict:
+        return self._screens.do(screen, act)
+
+    def screen_close(self, screen: str) -> dict:
+        self._screens.close(screen)
+        return {}
 
     def wait_for_looks(self) -> None:
         for one in list(self._looks):
@@ -252,7 +277,7 @@ class Requests:
         return self.store.conversation(id, before, most)
 
     def changes(self, after: int) -> dict:
-        changes = self.store.changes(after, WAIT)
+        changes = with_pictures(self.store.changes(after, WAIT), _taken)
         return {**changes, "projects": known.with_folders(changes["projects"])[0]}
 
     def project(self, name: str, folders: list[str], once: str) -> dict:
@@ -378,6 +403,11 @@ class Requests:
         self.store.designs(set)
         problem = designs.problem(self.store, set, key)
         return {"problem": problem, "address": "" if problem else self.addresses.of((set, key))}
+
+    def picture(self, task: str, name: str) -> dict:
+        """A picture that ae took for an agent, as an address the page can show without asking again."""
+        content = looking.kept(settings.data_dir(), task, name)
+        return {"url": f"data:image/png;base64,{base64.b64encode(content).decode()}" if content else ""}
 
     def design_opened(self, set: str, key: str, opened: bool, words: str = "") -> dict:
         """What the page saw of a design, with the design's own words, which can be anything."""
